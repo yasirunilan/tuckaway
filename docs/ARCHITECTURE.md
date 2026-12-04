@@ -194,7 +194,7 @@ The adapter is one internal interface with three jobs:
 | Embed | Text | Vector |
 | Answer (later) | Question and retrieved items | Answer with references to items |
 
-- **Provider, model, key and endpoint are settings, chosen per job.** Anthropic, OpenAI, Google and any OpenAI-compatible endpoint are supported. The last covers gateways and local models.
+- **Provider, model, key and endpoint are settings, chosen per job.** Anthropic, OpenAI, Google, Vercel AI Gateway and any OpenAI-compatible endpoint are supported. The last covers other gateways and local models.
 - **No provider-specific code outside the adapter.** The rest of the app sees only the three jobs.
 - **Every reply is validated against a fixed schema.** An invalid reply is retried once, then the item falls back to minimal metadata.
 - **Each vector records the model that produced it.** Vectors from different models cannot be mixed, so changing the embedding model means re-indexing from the stored text with one command.

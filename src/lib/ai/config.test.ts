@@ -22,6 +22,19 @@ describe("readAiConfig", () => {
     expect(config.embed).toMatchObject({ provider: "openai", model: "some-embedding-model" });
   });
 
+  it("accepts one gateway key for both jobs", () => {
+    const config = readAiConfig({
+      AI_DESCRIBE_PROVIDER: "gateway",
+      AI_DESCRIBE_MODEL: "anthropic/claude-haiku-5.5",
+      AI_DESCRIBE_API_KEY: "k",
+      AI_EMBED_PROVIDER: "gateway",
+      AI_EMBED_MODEL: "openai/text-embedding-3-small",
+      AI_EMBED_API_KEY: "k",
+    });
+    expect(config.describe).toMatchObject({ provider: "gateway", model: "anthropic/claude-haiku-5.5" });
+    expect(config.embed).toMatchObject({ provider: "gateway", model: "openai/text-embedding-3-small" });
+  });
+
   it("accepts a local openai-compatible endpoint with no key", () => {
     const config = readAiConfig({
       AI_DESCRIBE_PROVIDER: "openai-compatible",

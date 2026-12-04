@@ -2,7 +2,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogle } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { EmbeddingModel, LanguageModel } from "ai";
+import { createGateway, type EmbeddingModel, type LanguageModel } from "ai";
 
 import { AiConfigError, type JobConfig } from "./config";
 
@@ -17,6 +17,9 @@ export function languageModelFor(job: JobConfig): LanguageModel {
       return createOpenAI(settings).languageModel(job.model);
     case "google":
       return createGoogle(settings).languageModel(job.model);
+    case "gateway":
+      // Vercel AI Gateway: one key, model ids written as "vendor/model".
+      return createGateway(settings).languageModel(job.model);
     case "openai-compatible":
       return createOpenAICompatible({
         name: "openai-compatible",
@@ -33,6 +36,8 @@ export function embeddingModelFor(job: JobConfig): EmbeddingModel {
       return createOpenAI(settings).embeddingModel(job.model);
     case "google":
       return createGoogle(settings).embeddingModel(job.model);
+    case "gateway":
+      return createGateway(settings).embeddingModel(job.model);
     case "openai-compatible":
       return createOpenAICompatible({
         name: "openai-compatible",

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PROVIDERS = ["anthropic", "openai", "google", "openai-compatible"] as const;
+export const PROVIDERS = ["anthropic", "openai", "google", "gateway", "openai-compatible"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export type JobConfig = {
@@ -75,7 +75,7 @@ export function readAiConfig(env: Record<string, string | undefined> = process.e
   const embedConfigured = embed.provider !== undefined || embed.model !== undefined;
   if (embed.provider === "anthropic") {
     throw new AiConfigError(
-      "AI_EMBED_PROVIDER cannot be anthropic: Anthropic has no embedding models. Use openai, google or openai-compatible.",
+      "AI_EMBED_PROVIDER cannot be anthropic: Anthropic has no embedding models. Use openai, google, gateway or openai-compatible.",
     );
   }
 
