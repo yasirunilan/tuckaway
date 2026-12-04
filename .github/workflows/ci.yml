@@ -41,7 +41,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - uses: supabase/setup-cli@v1
+      - uses: supabase/setup-cli@v3
         with:
           version: 2.90.0
       - run: pnpm install --frozen-lockfile
