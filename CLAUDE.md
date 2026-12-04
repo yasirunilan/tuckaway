@@ -1,0 +1,31 @@
+# Tuckaway
+
+A private, open-source "save it now, find it later" app. Read `README.md` for setup, `docs/ARCHITECTURE.md` for the design and `docs/THREAT_MODEL.md` for the security position.
+
+@AGENTS.md
+
+## How work is run
+
+- Work is tracked in Linear: team "Use Tuck Away", project "Tuckaway", one milestone per phase.
+- Every change has a Linear issue with a "Done when" list. Move it to In Progress when starting and Done when merged.
+- Work on a branch, open a pull request, and merge it when CI is green.
+- The team roles are in `.claude/agents/`. The `/team` skill runs an issue through all of them.
+
+## Rules every change must keep
+
+1. Every new table has a non-null `user_id`, row-level security, and cross-account tests in `tests/db/`.
+2. The service key is used only by server-side worker code, and every query made with it filters by `user_id`.
+3. No provider-specific AI code outside `src/lib/ai/`.
+4. Fetched pages, uploaded images and AI replies are untrusted input.
+5. No secrets, personal data or item content in the repository or in logs.
+6. This is an independent implementation. Do not read or copy code, text or assets from other bookmarking or read-later products.
+7. No features that read, import or log chat messages.
+
+## Commands
+
+```sh
+pnpm check      # lint, type check, unit tests
+pnpm test:db    # isolation tests; needs `pnpm db:start`
+pnpm db:reset   # rebuild the local database from the migrations
+pnpm build
+```
