@@ -1,0 +1,45 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogle } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import type { EmbeddingModel, LanguageModel } from "ai";
+
+import { AiConfigError, type JobConfig } from "./config";
+
+// This file is the only place that knows about individual providers.
+
+export function languageModelFor(job: JobConfig): LanguageModel {
+  const settings = { apiKey: job.apiKey, baseURL: job.baseUrl };
+  switch (job.provider) {
+    case "anthropic":
+      return createAnthropic(settings).languageModel(job.model);
+    case "openai":
+      return createOpenAI(settings).languageModel(job.model);
+    case "google":
+      return createGoogle(settings).languageModel(job.model);
+    case "openai-compatible":
+      return createOpenAICompatible({
+        name: "openai-compatible",
+        apiKey: job.apiKey,
+        baseURL: job.baseUrl!,
+      }).languageModel(job.model);
+  }
+}
+
+export function embeddingModelFor(job: JobConfig): EmbeddingModel {
+  const settings = { apiKey: job.apiKey, baseURL: job.baseUrl };
+  switch (job.provider) {
+    case "openai":
+      return createOpenAI(settings).embeddingModel(job.model);
+    case "google":
+      return createGoogle(settings).embeddingModel(job.model);
+    case "openai-compatible":
+      return createOpenAICompatible({
+        name: "openai-compatible",
+        apiKey: job.apiKey,
+        baseURL: job.baseUrl!,
+      }).embeddingModel(job.model);
+    case "anthropic":
+      throw new AiConfigError("Anthropic has no embedding models.");
+  }
+}

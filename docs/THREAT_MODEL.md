@@ -1,0 +1,92 @@
+# Tuckaway threat model
+
+Status: 4 December 2026, end of Phase 0. Reviewed by the author only. An independent review is planned before any paid launch.
+
+This document lists what Tuckaway protects, who it protects it from, and the state of each defence. "Built" means the measure exists and has an automated test. "Planned" means it is designed but not yet written.
+
+## What is protected
+
+| Asset | Why it matters |
+|---|---|
+| Saved items: links, notes, images, and the text read out of them | Private by nature. Screenshots often hold messages, addresses, receipts and account details. |
+| Search index and vectors | Derived from the items, so equally private. |
+| Capture tokens | Let a device add items to an account. |
+| Sign-in sessions | Give full access to one account. |
+| The service key | Bypasses the per-user access rules. |
+| AI provider keys | Cost money if stolen. |
+
+## Who might attack
+
+| Attacker | Starting position |
+|---|---|
+| Another signed-in user | Has a valid session and the public API key. Can call the database API directly with any query. |
+| A signed-out visitor | Has only the public API key, which ships in the web app. |
+| The author of a saved page or image | Controls content that the server fetches and an AI model reads. |
+| Someone holding a leaked capture token | Can call the capture endpoint. |
+| Someone reading the public repository | Sees all code, history and configuration. |
+
+Out of scope: an attacker who controls the deployer's own hosting accounts, and the hosting providers themselves.
+
+## Trust boundaries
+
+1. **Browser to database API.** The browser talks to the database with the user's session. Nothing the browser sends is trusted. The database enforces ownership itself.
+2. **Capture token to capture endpoint.** A token proves only "may add items for this user".
+3. **Worker to database.** The worker holds the service key and is the only component that does. It must scope every query by the job's user.
+4. **Worker to the public web.** Fetched pages are untrusted input.
+5. **Worker to AI provider.** Item content leaves the deployment here. Replies are untrusted input.
+
+## Threats
+
+### Cross-user access
+
+| # | Threat | Measure | State |
+|---|---|---|---|
+| 1 | A user reads another user's rows by querying the API directly | Row-level security on every table, one rule: `user_id` equals the signed-in user | Built |
+| 2 | A user changes or deletes another user's rows | Same rule on update and delete, plus column-level grants | Built |
+| 3 | A user creates rows owned by someone else | The owner column cannot be set by clients; it defaults to the signed-in user | Built |
+| 4 | A user points an item at another user's file so the worker reads it for them | A database check requires an item's file to sit in its owner's folder | Built |
+| 5 | The worker attaches one user's content to another user's item | Child tables reference `(item_id, user_id)` together, so a mismatch is rejected even for the service key | Built |
+| 6 | A user reads another user's files | Private bucket; storage rules confine each user to their own folder | Built |
+| 7 | A new table is added without access rules | A catalog test fails if any table lacks row-level security or a `user_id` | Built |
+| 8 | A database view or function bypasses the rules | Catalog tests fail on views that run with their creator's rights and on any function exposed to the API | Built |
+| 9 | A signed-out visitor reads anything | No privileges at all for the anonymous role | Built |
+| 10 | A user forges enrichment results, job state or usage counters | Clients have read-only access to those tables and none to the job queue | Built |
+
+### Accounts and tokens
+
+| # | Threat | Measure | State |
+|---|---|---|---|
+| 11 | Strangers create accounts on a personal deployment | Sign-ups off by default | Built for local configuration; to be applied to each hosted project |
+| 12 | Password theft | Passwordless or Google sign-in; no passwords stored | Planned, Phase 1 |
+| 13 | Session theft leads to lasting access | Optional second factor; session list and sign-out everywhere | Planned, Phase 2 |
+| 14 | A stolen capture token reads data | Tokens are checked by the capture endpoint only, which can only insert | Planned, Phase 1 |
+| 15 | A database leak exposes capture tokens | Only a hash is stored, and the hash column is unreadable through the API | Built (storage); token issuing is Phase 1 |
+
+### Untrusted content
+
+| # | Threat | Measure | State |
+|---|---|---|---|
+| 16 | A saved link makes the server fetch internal addresses | A single fetcher that allows only public web addresses, re-checks every redirect, and caps size and time | Planned, Phase 1 |
+| 17 | Saved content runs script in the browser | Content shown as plain text; strict content security policy; only `http` and `https` links accepted | Link check built; rendering is Phase 1 |
+| 18 | An uploaded file is something other than an image | The bucket accepts only JPEG, PNG and WebP up to 10 MB; files cannot be overwritten | Built |
+| 19 | Hidden text in a page or image steers the AI | The model gets no tools and one item at a time; the reply must match a fixed schema; the instructions tell it to treat content as data | Built |
+| 20 | A manipulated AI reply damages the database | Replies are validated, trimmed to column limits, and restricted to a fixed list of types | Built |
+
+Threat 19 cannot be fully prevented. A hostile item can still cause a wrong description of itself. The design limits the damage to that one item.
+
+### Operations
+
+| # | Threat | Measure | State |
+|---|---|---|---|
+| 21 | Secrets committed to the repository | Secrets only in deployment settings; the full history is scanned on every change | Built |
+| 22 | A vulnerable dependency | Automated dependency alerts and weekly update pull requests | Built |
+| 23 | A flaw in the project's own code | Automated code scanning | Planned for when the repository becomes public, when it is free |
+| 24 | Item content leaks through logs or analytics | No analytics; no item content in logs | Planned, Phase 1 |
+| 25 | One user exhausts the AI budget | Per-user daily usage counters exist; enforcement of limits is planned | Counters built; limits are Phase 2 |
+| 26 | Data loss | Scheduled encrypted backups and full export | Planned, Phase 2 |
+| 27 | The AI provider keeps or trains on content | The deployer chooses the provider, including local models; per-item "don't analyze" switch | Switch built in the data model; interface is Phase 1 |
+
+## What is not promised
+
+- **A hosted operator can read searchable items.** The service must process content to tag and search it. Only the planned device-encrypted vault removes that ability, and vault items are not searchable by content.
+- **The service key is a single point of failure.** Anyone holding it can read everything in that deployment. It must exist only in server-side deployment settings.

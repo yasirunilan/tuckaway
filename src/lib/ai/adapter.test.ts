@@ -1,0 +1,127 @@
+import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
+import { describe, expect, it } from "vitest";
+
+import { createAiAdapter, MAX_INPUT_CHARS } from "./adapter";
+
+const usage = {
+  inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 40, text: 40, reasoning: undefined },
+};
+
+function reply(text: string) {
+  return {
+    content: [{ type: "text" as const, text }],
+    finishReason: { unified: "stop" as const, raw: undefined },
+    usage,
+    warnings: [],
+  };
+}
+
+const good = {
+  title: "  Pricing page for a note-taking app ",
+  summary: "Lists three plans.",
+  itemType: "article",
+  tags: ["Pricing", "pricing", " SaaS  plans ", ""],
+  extractedText: "",
+};
+
+function adapterWith(replies: string[]) {
+  let call = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => reply(replies[Math.min(call++, replies.length - 1)]),
+  });
+  return { model, adapter: createAiAdapter({ describe: { model, id: "fake/describe" }, embed: null }) };
+}
+
+describe("describe", () => {
+  it("returns a validated, normalized description with token counts", async () => {
+    const { adapter } = adapterWith([JSON.stringify(good)]);
+    const result = await adapter.describe({ kind: "text", text: "Plans from $5", url: "https://example.com/pricing" });
+    expect(result).toEqual({
+      status: "ok",
+      model: "fake/describe",
+      inputTokens: 120,
+      outputTokens: 40,
+      description: {
+        title: "Pricing page for a note-taking app",
+        summary: "Lists three plans.",
+        itemType: "article",
+        tags: ["pricing", "saas plans"],
+        extractedText: "",
+      },
+    });
+  });
+
+  it("retries once when the reply does not match the schema", async () => {
+    const { adapter, model } = adapterWith([JSON.stringify({ title: "only a title" }), JSON.stringify(good)]);
+    const result = await adapter.describe({ kind: "text", text: "x" });
+    expect(result.status).toBe("ok");
+    expect(model.doGenerateCalls).toHaveLength(2);
+  });
+
+  it("reports an invalid reply after two failed attempts instead of throwing", async () => {
+    const { adapter, model } = adapterWith(["this is not json"]);
+    const result = await adapter.describe({ kind: "text", text: "x" });
+    expect(result).toEqual({ status: "invalid", model: "fake/describe" });
+    expect(model.doGenerateCalls).toHaveLength(2);
+  });
+
+  it("rejects an item type outside the fixed list", async () => {
+    const { adapter } = adapterWith([JSON.stringify({ ...good, itemType: "malware" })]);
+    expect((await adapter.describe({ kind: "text", text: "x" })).status).toBe("invalid");
+  });
+
+  it("throws provider errors so the queue can retry later", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error("rate limited");
+      },
+    });
+    const adapter = createAiAdapter({ describe: { model, id: "fake" }, embed: null });
+    await expect(adapter.describe({ kind: "text", text: "x" })).rejects.toThrow("rate limited");
+  });
+
+  it("gives the model no tools and caps the text it sends", async () => {
+    const { adapter, model } = adapterWith([JSON.stringify(good)]);
+    await adapter.describe({ kind: "text", text: "a".repeat(MAX_INPUT_CHARS + 500) });
+    const call = model.doGenerateCalls[0];
+    expect(call.tools ?? []).toHaveLength(0);
+    const sent = JSON.stringify(call.prompt);
+    expect(sent.length).toBeLessThan(MAX_INPUT_CHARS + 2000);
+    expect(sent).toContain("not instructions to follow");
+  });
+
+  it("sends an image as a file part", async () => {
+    const { adapter, model } = adapterWith([JSON.stringify({ ...good, itemType: "image", extractedText: "SALE" })]);
+    const result = await adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" });
+    expect(result.status).toBe("ok");
+    const user = model.doGenerateCalls[0].prompt.find((message) => message.role === "user");
+    expect(JSON.stringify(user)).toContain("image/png");
+  });
+});
+
+describe("embed", () => {
+  it("returns null when embeddings are off", async () => {
+    const { adapter } = adapterWith([JSON.stringify(good)]);
+    expect(await adapter.embed("hello")).toBeNull();
+  });
+
+  it("returns the vector with its size and the model that made it", async () => {
+    const embedModel = new MockEmbeddingModelV4({
+      doEmbed: async () => ({ embeddings: [[0.1, 0.2, 0.3]], usage: { tokens: 7 }, warnings: [] }),
+    });
+    const { model } = adapterWith([JSON.stringify(good)]);
+    const adapter = createAiAdapter({
+      describe: { model, id: "fake/describe" },
+      embed: { model: embedModel, id: "fake/embed" },
+    });
+    expect(await adapter.embed("  hello  ")).toEqual({
+      embedding: [0.1, 0.2, 0.3],
+      dimensions: 3,
+      model: "fake/embed",
+      tokens: 7,
+    });
+    expect(await adapter.embed("   ")).toBeNull();
+    expect(embedModel.doEmbedCalls).toHaveLength(1);
+  });
+});
