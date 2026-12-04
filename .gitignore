@@ -2,17 +2,22 @@
 .env
 .env.*
 !.env.example
+*.pem
 .claude/settings.local.json
 
 # Dependencies and build output
 node_modules/
 .next/
-dist/
 out/
+build/
+dist/
 coverage/
+*.tsbuildinfo
+next-env.d.ts
 
 # Tooling
 .vercel/
 supabase/.temp/
+supabase/.branches/
 .DS_Store
 *.log

@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Planning. Nothing is built yet.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, and the AI adapter. The app itself, meaning capture, enrichment and search, is not built yet.
 
 ## Principles
 
@@ -18,6 +18,40 @@ Planning. Nothing is built yet.
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [Threat model](docs/THREAT_MODEL.md)
+- [Security policy](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
+
+## Running locally
+
+You need Node 22 or later, pnpm, Docker, and the [Supabase CLI](https://supabase.com/docs/guides/local-development).
+
+```sh
+pnpm install
+pnpm db:start            # starts a local database and applies the migrations
+cp .env.example .env.local
+pnpm dev                 # http://localhost:3000
+```
+
+Fill in `.env.local` using the values that `pnpm db:start` prints. The AI settings are described in `.env.example`.
+
+## Checks
+
+```sh
+pnpm check      # lint, type check and unit tests
+pnpm test:db    # cross-account isolation tests against the local database
+pnpm db:reset   # rebuild the local database from the migrations
+```
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `src/app` | The web app |
+| `src/lib/ai` | The AI adapter, the only code that talks to an AI provider |
+| `supabase/migrations` | The database schema and access rules |
+| `tests/db` | Cross-account isolation tests and schema checks |
+| `docs` | Architecture and threat model |
 
 ## License
 

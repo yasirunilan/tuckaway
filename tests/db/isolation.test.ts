@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+
+// User A is the attacker in these tests. User B is the victim.
+let a: TestUser;
+let b: TestUser;
+
+beforeAll(async () => {
+  [a, b] = await Promise.all([createUserWithData("alice"), createUserWithData("bob")]);
+});
+
+afterAll(async () => {
+  await Promise.all([deleteUser(a), deleteUser(b)]);
+});
+
+const READABLE = [
+  { table: "items", columns: "id, user_id", rows: 2 },
+  { table: "item_content", columns: "item_id, user_id", rows: 1 },
+  { table: "item_embeddings", columns: "item_id, user_id", rows: 1 },
+  { table: "capture_tokens", columns: "id, user_id", rows: 1 },
+  { table: "usage", columns: "user_id", rows: 1 },
+] as const;
+
+describe("a signed-in user", () => {
+  // Without these, every "cannot read" test below would pass on an empty database.
+  it.each(READABLE)("can read their own rows in $table", async ({ table, columns, rows }) => {
+    const { data, error } = await a.client.from(table).select(columns);
+    expect(error).toBeNull();
+    expect(data).toHaveLength(rows);
+    expect(data!.every((row) => (row as unknown as { user_id: string }).user_id === a.id)).toBe(true);
+  });
+
+  it.each(READABLE)("cannot read another user's rows in $table", async ({ table, columns }) => {
+    const { data, error } = await a.client.from(table).select(columns).eq("user_id", b.id);
+    expect(error).toBeNull();
+    expect(data).toEqual([]);
+  });
+
+  it("cannot read another user's item by its id", async () => {
+    const { data } = await a.client.from("items").select("id").eq("id", b.itemId);
+    expect(data).toEqual([]);
+    const content = await a.client.from("item_content").select("item_id").eq("item_id", b.itemId);
+    expect(content.data).toEqual([]);
+  });
+
+  it("cannot find another user's content through full-text search", async () => {
+    const own = await a.client.from("item_content").select("item_id").textSearch("search_text", "alice");
+    expect(own.data).toHaveLength(1);
+    const other = await a.client.from("item_content").select("item_id").textSearch("search_text", "bob");
+    expect(other.data).toEqual([]);
+  });
+
+  it("cannot change another user's item", async () => {
+    const { data } = await a.client.from("items").update({ user_note: "hacked" }).eq("id", b.itemId).select("id");
+    expect(data ?? []).toEqual([]);
+    const check = await admin.from("items").select("user_note").eq("id", b.itemId).single();
+    expect(check.data?.user_note).toBe("bob secret note");
+  });
+
+  it("cannot delete another user's item", async () => {
+    await a.client.from("items").delete().eq("id", b.itemId);
+    const check = await admin.from("items").select("id").eq("id", b.itemId);
+    expect(check.data).toHaveLength(1);
+  });
+
+  it("cannot create an item owned by another user", async () => {
+    const { error } = await a.client.from("items").insert({ user_id: b.id, kind: "note", user_note: "planted" });
+    expect(error).not.toBeNull();
+    const check = await admin.from("items").select("id").eq("user_id", b.id).eq("user_note", "planted");
+    expect(check.data).toEqual([]);
+  });
+
+  it("cannot point an item at another user's file", async () => {
+    const { error } = await a.client.from("items").insert({ kind: "image", file_path: b.filePath });
+    expect(error?.message).toMatch(/check constraint/);
+  });
+
+  it("cannot revoke or delete another user's capture token", async () => {
+    await a.client.from("capture_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", b.tokenId);
+    await a.client.from("capture_tokens").delete().eq("id", b.tokenId);
+    const check = await admin.from("capture_tokens").select("revoked_at").eq("id", b.tokenId);
+    expect(check.data).toEqual([{ revoked_at: null }]);
+  });
+
+  it("cannot read any capture token hash, even their own", async () => {
+    const { data, error } = await a.client.from("capture_tokens").select("token_hash");
+    expect(error).not.toBeNull();
+    expect(data).toBeNull();
+  });
+
+  it("cannot reach the job queue at all", async () => {
+    const read = await a.client.from("jobs").select("id");
+    expect(read.error).not.toBeNull();
+    const write = await a.client.from("jobs").insert({ user_id: a.id, item_id: a.itemId });
+    expect(write.error).not.toBeNull();
+  });
+
+  it("cannot write enrichment results, embeddings, tokens or usage, even for themselves", async () => {
+    const attempts = await Promise.all([
+      a.client.from("item_content").update({ title: "forged" }).eq("item_id", a.itemId),
+      a.client.from("item_content").delete().eq("item_id", a.itemId),
+      a.client.from("item_embeddings").insert({ item_id: a.imageItemId, user_id: a.id, model: "m", dimensions: 1, embedding: "[1]" }),
+      a.client.from("capture_tokens").insert({ user_id: a.id, token_hash: "h", label: "forged" }),
+      a.client.from("usage").update({ ai_input_tokens: 0 }).eq("user_id", a.id),
+    ]);
+    for (const attempt of attempts) expect(attempt.error).not.toBeNull();
+  });
+
+  it("cannot set the status or owner of their own item", async () => {
+    const insert = await a.client.from("items").insert({ kind: "note", user_note: "n", status: "ready" });
+    expect(insert.error).not.toBeNull();
+    const status = await a.client.from("items").update({ status: "ready" }).eq("id", a.itemId);
+    expect(status.error).not.toBeNull();
+    const owner = await a.client.from("items").update({ user_id: b.id }).eq("id", a.itemId);
+    expect(owner.error).not.toBeNull();
+  });
+});
+
+describe("a signed-out visitor", () => {
+  it.each(["items", "item_content", "item_embeddings", "capture_tokens", "jobs", "usage"])(
+    "cannot read %s",
+    async (table) => {
+      const { data } = await anon.from(table).select("*");
+      expect(data ?? []).toEqual([]);
+    },
+  );
+
+  it("cannot create an item", async () => {
+    const { error } = await anon.from("items").insert({ kind: "note", user_note: "anonymous" });
+    expect(error).not.toBeNull();
+  });
+
+  it("cannot read, list or upload files", async () => {
+    expect((await anon.storage.from("items").download(b.filePath)).error).not.toBeNull();
+    expect((await anon.storage.from("items").list(b.id)).data ?? []).toEqual([]);
+    expect((await anon.storage.from("items").upload(`${b.id}/x.png`, PNG, { contentType: "image/png" })).error).not.toBeNull();
+  });
+
+  it("cannot fetch a file through its public address", async () => {
+    const { data } = anon.storage.from("items").getPublicUrl(b.filePath);
+    const response = await fetch(data.publicUrl);
+    expect(response.ok).toBe(false);
+  });
+});
+
+describe("files", () => {
+  it("can be read by their owner", async () => {
+    const { data, error } = await a.client.storage.from("items").download(a.filePath);
+    expect(error).toBeNull();
+    expect(data?.size).toBe(PNG.length);
+  });
+
+  it("cannot be read, listed or signed by another user", async () => {
+    expect((await a.client.storage.from("items").download(b.filePath)).error).not.toBeNull();
+    expect((await a.client.storage.from("items").list(b.id)).data ?? []).toEqual([]);
+    expect((await a.client.storage.from("items").createSignedUrl(b.filePath, 60)).error).not.toBeNull();
+  });
+
+  it("cannot be written into another user's folder", async () => {
+    const path = `${b.id}/${randomUUID()}.png`;
+    const { error } = await a.client.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+    expect(error).not.toBeNull();
+    expect((await admin.storage.from("items").list(b.id)).data).toHaveLength(1);
+  });
+
+  it("cannot be deleted by another user", async () => {
+    await a.client.storage.from("items").remove([b.filePath]);
+    expect((await admin.storage.from("items").download(b.filePath)).error).toBeNull();
+  });
+
+  it("cannot be overwritten, even by their owner", async () => {
+    const { error } = await a.client.storage.from("items").upload(a.filePath, PNG, { contentType: "image/png", upsert: true });
+    expect(error).not.toBeNull();
+  });
+
+  it("must be an allowed image type", async () => {
+    const { error } = await a.client.storage.from("items").upload(`${a.id}/${randomUUID()}.html`, "<script>1</script>", { contentType: "text/html" });
+    expect(error).not.toBeNull();
+  });
+});
+
+describe("the data model", () => {
+  it("refuses a child row whose owner differs from its item's owner", async () => {
+    // Even the privileged worker cannot attach B's content to A's account.
+    const { error } = await admin.from("item_embeddings").insert({ item_id: b.imageItemId, user_id: a.id, model: "m", dimensions: 1, embedding: "[1]" });
+    expect(error?.message).toMatch(/foreign key/);
+  });
+
+  it("queues exactly one job and counts the capture when an item is saved", async () => {
+    const before = await admin.from("usage").select("captures").eq("user_id", a.id).single();
+    const { data, error } = await a.client.from("items").insert({ kind: "note", user_note: "queued" }).select("id, status").single();
+    expect(error).toBeNull();
+    expect(data?.status).toBe("pending");
+    const jobs = await admin.from("jobs").select("kind, status, user_id").eq("item_id", data!.id);
+    expect(jobs.data).toEqual([{ kind: "enrich", status: "queued", user_id: a.id }]);
+    const after = await admin.from("usage").select("captures").eq("user_id", a.id).single();
+    expect(after.data!.captures).toBe(before.data!.captures + 1);
+    await admin.from("items").delete().eq("id", data!.id);
+  });
+
+  it("does not queue AI work for an item marked don't analyze", async () => {
+    const { data } = await a.client.from("items").insert({ kind: "note", user_note: "private", skip_ai: true }).select("id, status").single();
+    expect(data?.status).toBe("ready");
+    expect((await admin.from("jobs").select("id").eq("item_id", data!.id)).data).toEqual([]);
+    await admin.from("items").delete().eq("id", data!.id);
+  });
+
+  it("removes content, vectors and jobs when an item is deleted", async () => {
+    const { data: item } = await a.client.from("items").insert({ kind: "note", user_note: "temporary" }).select("id").single();
+    await admin.from("item_content").insert({ item_id: item!.id, user_id: a.id, title: "t" });
+    await admin.from("item_embeddings").insert({ item_id: item!.id, user_id: a.id, model: "m", dimensions: 1, embedding: "[1]" });
+    expect((await a.client.from("items").delete().eq("id", item!.id)).error).toBeNull();
+    for (const table of ["item_content", "item_embeddings", "jobs"]) {
+      expect((await admin.from(table).select("item_id").eq("item_id", item!.id)).data).toEqual([]);
+    }
+  });
+
+  it("removes everything a user owns when the account is deleted", async () => {
+    const temp = await createUserWithData("carol");
+    await deleteUser(temp);
+    for (const table of ["items", "item_content", "item_embeddings", "capture_tokens", "jobs", "usage"]) {
+      expect((await admin.from(table).select("user_id").eq("user_id", temp.id)).data).toEqual([]);
+    }
+  });
+});

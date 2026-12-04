@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: design draft, 4 December 2026. Nothing here is built yet.
+Status: 4 December 2026. The data model, the access rules and the AI adapter are built and tested. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -117,7 +117,7 @@ erDiagram
         text source_url
         text file_path
         text user_note
-        bool analyze "false = don't analyze"
+        bool skip_ai "true = don't analyze"
         timestamp created_at
     }
     ITEM_CONTENT {
@@ -134,6 +134,7 @@ erDiagram
         uuid item_id
         uuid user_id
         text model
+        int dimensions
         vector embedding
     }
     CAPTURE_TOKENS {
@@ -155,14 +156,19 @@ erDiagram
     USAGE {
         uuid user_id
         date day
-        int ai_tokens
-        bigint storage_bytes
+        int captures
+        bigint ai_input_tokens
+        bigint ai_output_tokens
+        bigint embedding_tokens
     }
 ```
 
 Isolation rules:
 
 - **Every table carries `user_id`.** This includes child tables, so a rule never has to join to find the owner.
+- **Child rows reference `(item_id, user_id)` together.** A child row cannot name a different owner than its item, even when written with the privileged key.
+- **An item's file must sit in its owner's folder.** A database check enforces this, so an item cannot point at another user's file.
+- **Signed-in users get column-level privileges.** They can set an item's link, note and "don't analyze" switch, but never its owner or status. Enrichment results, vectors and usage are read-only to them, and the job queue is unreachable.
 - **Row-level security is on for every table, deny by default.** A policy allows a row only when its `user_id` matches the signed-in user.
 - **The privileged database key is used only by the worker.** Worker queries always filter by the job's `user_id`.
 - **No database views without caller-level security.** Views run as their creator by default and would bypass the rules.
@@ -171,7 +177,9 @@ Isolation rules:
 
 ## 4. Search
 
-- **Two indexes over the same items:** a full-text index for exact words and a vector index for meaning.
+- **Two signals over the same items:** a full-text index for exact words and stored vectors for meaning.
+- **Vectors are compared exactly, not approximately, for now.** The embedding model is a setting and models differ in vector size, so the column has no fixed size and no approximate index. Search is scoped to one user, so an exact scan over that user's vectors is fast. An approximate index per model size can be added when one library gets large.
+- **Embeddings are optional.** With no embedding model configured, search is keyword-only.
 - **One query runs both and merges the rankings.** Items that score well on either list rise to the top.
 - **Every query is filtered by `user_id` first.** Search cost depends on one person's items, not on the total number of users.
 - **Query understanding comes later.** A small model call can turn "pricing article from around March" into a text query plus a date filter.
@@ -270,6 +278,8 @@ Design choices that keep growth to configuration changes:
 | Capture on iPhone | Shortcut calling the capture endpoint | Safari does not let a web app appear in the share sheet. |
 | Queue location | Inside Postgres | One fewer service, and portable to any Postgres. |
 | Vector search | pgvector in the same database | Keyword and meaning search in one query, with the same access rules. |
+| Vector index | None yet; exact search per user | Keeps the embedding model swappable. Revisit when a single library is large. |
+| Job creation | A database trigger on item insert | The item and its job are saved together or not at all, whichever path created the item. |
 | Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
 | AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
 | Chat features | None | Out of scope by decision. |
