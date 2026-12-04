@@ -1,0 +1,276 @@
+# Tuckaway architecture
+
+Status: design draft, 4 December 2026. Nothing here is built yet.
+
+Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
+
+## Design principles
+
+1. **Private by default.** Each person's data is isolated by the database itself, not only by application code.
+2. **No lock-in.** The AI provider, the model and the hosting are replaceable settings.
+3. **Saving is instant.** All slow work happens in the background.
+4. **Built for one user, structured for many.** Every row belongs to a user from day one.
+
+## 1. System overview
+
+```mermaid
+flowchart LR
+    subgraph Device["Phone or browser"]
+        Share["Share sheet (Android)<br/>Shortcut (iPhone)"]
+        PWA["Installable web app"]
+    end
+
+    subgraph App["App server (stateless)"]
+        Capture["Capture endpoint"]
+        Search["Search endpoint"]
+        Worker["Enrichment worker"]
+        Fetcher["Safe page fetcher"]
+        Adapter["AI adapter"]
+    end
+
+    subgraph Data["Data (per-user isolation)"]
+        DB[("Postgres<br/>items, text index,<br/>vector index, job queue")]
+        Files[("Private file storage")]
+    end
+
+    AI["AI provider<br/>(configurable)"]
+    Web["Public web pages"]
+
+    Share --> Capture
+    PWA --> Capture
+    PWA --> Search
+    PWA -- "direct upload,<br/>signed link" --> Files
+    Capture --> DB
+    Search --> DB
+    DB -- "queued jobs" --> Worker
+    Worker --> Fetcher --> Web
+    Worker --> Adapter --> AI
+    Worker --> DB
+    Worker --> Files
+```
+
+| Part | Responsibility |
+|---|---|
+| Installable web app | Capture, search and browse. Compresses images on the device before upload. |
+| Capture endpoint | Authenticates the request, writes one item row, queues one job, returns immediately. |
+| Job queue | Lives in Postgres. Holds work until a worker takes it. Retries failed jobs. |
+| Enrichment worker | Turns a raw item into a searchable one: fetches the page or reads the screenshot, then stores the title, summary, tags, text and vector. |
+| Safe page fetcher | The only component allowed to call arbitrary URLs. Blocks internal addresses. |
+| AI adapter | The only component that talks to an AI provider. |
+| Search endpoint | Combines keyword and meaning search, scoped to the signed-in user. |
+| Postgres | Items, full-text index, vector index, job queue, usage counters. |
+| File storage | Original images and thumbnails, private, under a per-user path. |
+
+## 2. Capture and enrichment flow
+
+```mermaid
+sequenceDiagram
+    participant U as Phone
+    participant C as Capture endpoint
+    participant S as File storage
+    participant D as Postgres
+    participant W as Worker
+    participant A as AI adapter
+
+    U->>C: Save link, text, or request an upload link
+    C->>D: Insert item (status: pending) and queue job
+    C-->>U: Saved (under a second)
+    U->>S: Upload compressed image directly (signed link)
+    Note over D,W: Background from here on
+    D->>W: Job delivered
+    alt Link
+        W->>W: Fetch page through safe fetcher, extract text and thumbnail
+    else Screenshot
+        W->>S: Read image
+    end
+    W->>A: Describe item (title, summary, type, tags, text)
+    A-->>W: Structured result, validated against schema
+    W->>A: Embed text
+    A-->>W: Vector
+    W->>D: Store result, mark item ready
+```
+
+Rules for this flow:
+
+- **Capture never waits on AI or on the web.** If enrichment fails, the item still exists and can be found by date and by its raw link or note.
+- **Jobs are safe to run twice.** A job checks the item's status before writing, so a retry cannot duplicate work.
+- **Failed jobs back off and retry.** After a fixed number of attempts the item is marked failed and shown to the user with a retry button.
+- **Images do not pass through the app server.** They go straight to storage, which avoids request size limits and server cost.
+- **Items marked "don't analyze" skip the AI steps.** They are stored and searchable only by what the user typed.
+
+## 3. Data model
+
+```mermaid
+erDiagram
+    USERS ||--o{ ITEMS : owns
+    USERS ||--o{ CAPTURE_TOKENS : owns
+    USERS ||--o{ USAGE : accrues
+    ITEMS ||--o| ITEM_CONTENT : has
+    ITEMS ||--o{ ITEM_EMBEDDINGS : has
+    ITEMS ||--o{ JOBS : triggers
+
+    ITEMS {
+        uuid id
+        uuid user_id
+        text kind "link, image, note"
+        text status "pending, ready, failed"
+        text source_url
+        text file_path
+        text user_note
+        bool analyze "false = don't analyze"
+        timestamp created_at
+    }
+    ITEM_CONTENT {
+        uuid item_id
+        uuid user_id
+        text title
+        text summary
+        text item_type
+        text tags
+        text extracted_text
+        tsvector search_text
+    }
+    ITEM_EMBEDDINGS {
+        uuid item_id
+        uuid user_id
+        text model
+        vector embedding
+    }
+    CAPTURE_TOKENS {
+        uuid id
+        uuid user_id
+        text token_hash
+        text label
+        timestamp last_used_at
+        timestamp revoked_at
+    }
+    JOBS {
+        uuid id
+        uuid user_id
+        uuid item_id
+        text kind
+        int attempts
+        text status
+    }
+    USAGE {
+        uuid user_id
+        date day
+        int ai_tokens
+        bigint storage_bytes
+    }
+```
+
+Isolation rules:
+
+- **Every table carries `user_id`.** This includes child tables, so a rule never has to join to find the owner.
+- **Row-level security is on for every table, deny by default.** A policy allows a row only when its `user_id` matches the signed-in user.
+- **The privileged database key is used only by the worker.** Worker queries always filter by the job's `user_id`.
+- **No database views without caller-level security.** Views run as their creator by default and would bypass the rules.
+- **Files live under a per-user path.** Storage policies apply the same ownership rule as the tables.
+- **Automated tests sign in as user A and try to read, change and delete user B's rows and files.** These run on every change and must all fail to access anything.
+
+## 4. Search
+
+- **Two indexes over the same items:** a full-text index for exact words and a vector index for meaning.
+- **One query runs both and merges the rankings.** Items that score well on either list rise to the top.
+- **Every query is filtered by `user_id` first.** Search cost depends on one person's items, not on the total number of users.
+- **Query understanding comes later.** A small model call can turn "pricing article from around March" into a text query plus a date filter.
+
+## 5. AI adapter
+
+The adapter is one internal interface with three jobs:
+
+| Job | Input | Output |
+|---|---|---|
+| Describe | Page text or an image | Title, summary, type, tags and extracted text, as a validated structure |
+| Embed | Text | Vector |
+| Answer (later) | Question and retrieved items | Answer with references to items |
+
+- **Provider, model, key and endpoint are settings, chosen per job.** Anthropic, OpenAI, Google and any OpenAI-compatible endpoint are supported. The last covers gateways and local models.
+- **No provider-specific code outside the adapter.** The rest of the app sees only the three jobs.
+- **Every reply is validated against a fixed schema.** An invalid reply is retried once, then the item falls back to minimal metadata.
+- **Each vector records the model that produced it.** Vectors from different models cannot be mixed, so changing the embedding model means re-indexing from the stored text with one command.
+- **A comparison script runs a fixed set of sample items through any model.** It reports quality and cost, so a switch is a measured decision.
+
+## 6. Security design
+
+### Trust boundaries
+
+```mermaid
+flowchart TB
+    subgraph Untrusted["Untrusted input"]
+        Pages["Fetched web pages"]
+        Images["Uploaded images"]
+        Text["Text inside pages and screenshots"]
+    end
+    subgraph Trusted["Trusted, per user"]
+        Session["Signed-in session:<br/>read and write own data"]
+        Token["Capture token:<br/>add items only"]
+    end
+    subgraph Privileged["Privileged"]
+        WorkerKey["Worker key:<br/>bypasses row rules,<br/>always scoped by user_id"]
+    end
+    Untrusted -->|"treated as data,<br/>never as instructions or code"| Trusted
+    Trusted --> Privileged
+```
+
+### Threats and measures
+
+| Risk | Measure |
+|---|---|
+| Another user reads your items | Per-user access rules enforced inside the database for every table and file. Automated cross-account tests on every change. |
+| A file link leaks | Storage is private. Images are served through links that expire in minutes. |
+| A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device. |
+| Account takeover or strangers signing up | Passwordless or Google sign-in with an optional second factor. No passwords stored. Sign-ups off by default. |
+| A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only web addresses, blocks internal ranges, re-checks every redirect, and caps size and time. |
+| Saved page content runs code in the browser (XSS) | Saved content is shown as plain text only. Strict content security policy. Only web links are clickable. |
+| Hidden text manipulates the AI (prompt injection) | The describe job has no tools and sees one item at a time. Its output is validated and treated as untrusted text. Ask mode and the Claude connector are read-only. |
+| The AI provider keeps or trains on content | The deployer chooses the provider. Per-item "don't analyze" switch. Local models supported. |
+| Secrets or vulnerable dependencies in a public repo | Secrets only in deployment settings. Automated secret, dependency and code scanning on every change. |
+| Tracking and metadata leaks | No analytics. No item content in logs. Photo location data stripped on upload. Thumbnails stored locally. Outgoing links send no referrer. |
+| Abuse or runaway cost | Per-user rate limits and a daily AI budget. |
+| Data loss | Scheduled encrypted backups and full export. |
+
+### What the project promises
+
+- **Self-deployed copy:** the data lives in the deployer's own accounts. The project has no access and collects no telemetry.
+- **Hosted version, if it exists later:** users are protected from each other and from outsiders by design. The service must still process content to tag and search it, so it cannot promise that the operator is unable to read searchable items.
+- **Sensitive items:** an optional vault encrypted on the device, never sent to AI and not searchable by content.
+
+## 7. Deployment and scaling
+
+Default deployment, free at personal scale:
+
+| Part | Default | Replaceable with |
+|---|---|---|
+| App server | Next.js on Vercel | Any Node host or a container |
+| Database | Supabase Postgres with pgvector | Any Postgres with pgvector |
+| File storage | Supabase Storage | Any S3-compatible storage |
+| Sign-in | Supabase Auth | Any standard sign-in provider |
+| AI | Claude Haiku 5.5 | Any provider the adapter supports |
+
+Design choices that keep growth to configuration changes:
+
+- **Stateless app server.** Any number of instances can run side by side.
+- **Queue with per-user and global concurrency caps.** A large import by one user cannot starve others or exceed provider rate limits.
+- **Per-user query scope.** Tables can later be split by user without changing queries.
+- **Usage metering.** AI tokens and storage are counted per user, which gives quotas now and billing later.
+
+| Stage | Users | Changes |
+|---|---|---|
+| 1 | The owner | Free plans. |
+| 2 | Early users | Paid plans. Quotas switched on. |
+| 3 | Thousands | Split the large tables by user, add a read replica, move workers to a dedicated service. |
+
+## 8. Decision log
+
+| Decision | Choice | Reason |
+|---|---|---|
+| License | AGPL-3.0 | Anyone running a modified version as a service must publish their changes. |
+| Capture on iPhone | Shortcut calling the capture endpoint | Safari does not let a web app appear in the share sheet. |
+| Queue location | Inside Postgres | One fewer service, and portable to any Postgres. |
+| Vector search | pgvector in the same database | Keyword and meaning search in one query, with the same access rules. |
+| Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
+| AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
+| Chat features | None | Out of scope by decision. |
+| Relationship to similar tools | Independent design | Built only from this project's requirements. |
