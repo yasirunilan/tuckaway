@@ -1,6 +1,6 @@
 # Tuckaway
 
-A private, open-source "save it now, find it later" app. Read `README.md` for setup, `docs/ARCHITECTURE.md` for the design and `docs/THREAT_MODEL.md` for the security position.
+A private, open-source "save it now, find it later" app. Read `README.md` for setup, `docs/ARCHITECTURE.md` for the system design, `docs/THREAT_MODEL.md` for the security position, and `docs/DESIGN.md` for the visual design once it exists.
 
 @AGENTS.md
 

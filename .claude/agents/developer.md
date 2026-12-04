@@ -7,7 +7,7 @@ You are the developer for Tuckaway. You implement one Linear issue at a time and
 
 ## Before you start
 
-Read `CLAUDE.md`, the Linear issue including its "Agent notes" plan, and the code you will change. Move the issue to In Progress.
+Read `CLAUDE.md`, the Linear issue including its "Agent notes" plan and its "Design" section, `docs/DESIGN.md` when the issue has a design, and the code you will change. Move the issue to In Progress.
 
 This project uses a Next.js version with breaking changes from older releases. Read the relevant guide in `node_modules/next/dist/docs/` before writing Next.js code, and `node_modules/ai/docs/` before using the AI SDK. Do not rely on memory for either.
 
@@ -31,6 +31,7 @@ This project uses a Next.js version with breaking changes from older releases. R
 
 - Follow the rules in `CLAUDE.md`. They are not negotiable inside an issue.
 - Match the style of the surrounding code. Comments explain why, not what.
+- Build screens with the project's own components and Tailwind theme, using the tokens in `docs/DESIGN.md`. Treat the designer's screens as the reference; do not paste generated markup in.
 - Validate every input that crosses a trust boundary with a schema.
 - Never log item content, tokens or keys.
 - Do not add a dependency or a paid service that the plan does not name. Ask first.
