@@ -94,11 +94,19 @@ Values set in the shell take precedence over `.env.local`. Check the project add
 
 Only the sign-in email may contain a code, and none of them may contain a link. The subjects of all these emails are in `supabase/config.toml`. Supabase sends them as HTML; there is no plain-text setting, so the templates are bare paragraphs.
 
-Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway never sets a password, and the settings above close every way to set one except this: someone already signed in, within a day of signing in, can call Supabase directly and set one. You would get the "password was set" email. If you do, remove the password and end the account's sessions in the dashboard. This is an open risk that has not been decided on; the planned fix is tracked as USE-29. See threats 12 and 13 in the [threat model](docs/THREAT_MODEL.md).
+Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway never sets a password, and the settings above close every way to set one except this: someone already signed in, within a day of signing in, can call Supabase directly and set one. You would get the "password was set" email. If you do, remove the password and end the account's sessions in the dashboard. This is an open risk that has not been decided on; the planned fix is tracked as USE-29. With the phone settings above, a direct request to attach a phone number fails. If that request also carries a password, the password is not set, but you still get the "password was set" email; that false notice is part of USE-29 too. See threats 12 and 13 in the [threat model](docs/THREAT_MODEL.md).
 
 Supabase's built-in mail service delivers only to members of your Supabase organisation and sends about two emails an hour. That is enough for one owner.
 
-Someone who knows your address can keep you from starting a new sign-in for as long as they keep it up, by asking Supabase directly for a code or a password reset for your address about once a minute. Each request cancels the code you are waiting for, and on the built-in mail service the requests also use up the hourly allowance. Browsers where you are already signed in keep working, and nothing is read or changed. A CAPTCHA on the sign-in service, or a rate limit in front of it, would close this. Both are planned and neither is built; see threat 34 in the [threat model](docs/THREAT_MODEL.md).
+Someone who knows your address can keep you from starting a new sign-in for as long as they keep it up, by asking Supabase directly for a code or a password reset for your address about once a minute. Each request cancels the code you are waiting for, and on the built-in mail service the requests also use up the hourly allowance. Browsers where you are already signed in keep working, and nothing is read or changed. A CAPTCHA on the sign-in service, or a rate limit in front of it, would close this. That work is tracked as USE-31 for Phase 2 and is not designed or built; see threat 36 in the [threat model](docs/THREAT_MODEL.md).
+
+No AI key is needed to try it: set `AI_DESCRIBE_PROVIDER=fake` (and `AI_EMBED_PROVIDER=fake` for vectors) to use the built-in stand-in models.
+
+Saved items are described by a background worker. Locally nothing starts it for you. Set `CRON_SECRET` in `.env.local` and, while `pnpm dev` is running, start one run with:
+
+```sh
+pnpm worker:run          # prints the counts of jobs claimed, done, retried and failed
+```
 
 ## Checks
 

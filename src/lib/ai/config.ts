@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const PROVIDERS = ["anthropic", "openai", "google", "gateway", "openai-compatible"] as const;
+export const PROVIDERS = ["anthropic", "openai", "google", "gateway", "openai-compatible", "fake"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export type JobConfig = {
@@ -24,6 +24,12 @@ export class AiConfigError extends Error {
 }
 
 const DEFAULT_DESCRIBE = { provider: "anthropic", model: "claude-haiku-5-5" } as const;
+
+/**
+ * The built-in stand-in models. They call no provider, so a local setup needs
+ * no key. The ids are fixed because they are stored with every result.
+ */
+export const FAKE_MODELS = { AI_DESCRIBE: "describe-v1", AI_EMBED: "embed-v1" } as const;
 
 const optional = z
   .string()
@@ -50,7 +56,14 @@ function readJob(env: Record<string, string | undefined>, prefix: string): Parti
   };
 }
 
-function finishJob(job: Partial<JobConfig>, prefix: string): JobConfig {
+function finishJob(job: Partial<JobConfig>, prefix: keyof typeof FAKE_MODELS): JobConfig {
+  if (job.provider === "fake") {
+    const model = FAKE_MODELS[prefix];
+    if (job.model !== undefined && job.model !== model) {
+      throw new AiConfigError(`${prefix}_MODEL must be blank or "${model}" when the provider is fake.`);
+    }
+    return { provider: "fake", model };
+  }
   if (!job.provider) throw new AiConfigError(`${prefix}_PROVIDER is not set.`);
   if (!job.model) throw new AiConfigError(`${prefix}_MODEL is not set.`);
   if (job.provider === "openai-compatible" && !job.baseUrl) {

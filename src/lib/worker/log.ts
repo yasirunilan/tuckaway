@@ -1,0 +1,50 @@
+// Worker logs carry identifiers and outcomes only (threat 24). The logger
+// rebuilds every line from an allow-list and checks each value's shape, so
+// note text, links, AI replies and error messages cannot get into a line even
+// if a caller passes them by mistake.
+
+const CODE = /^[a-z_]{1,40}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isCode = (value: unknown): value is string => typeof value === "string" && CODE.test(value);
+const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+const ALLOWED = {
+  event: isCode,
+  jobId: isUuid,
+  itemId: isUuid,
+  kind: isCode,
+  outcome: isCode,
+  errorCode: isCode,
+  attempt: isCount,
+  ms: isCount,
+} as const;
+
+export type LogFields = {
+  event: string;
+  jobId?: string;
+  itemId?: string;
+  kind?: string;
+  outcome?: string;
+  errorCode?: string;
+  attempt?: number;
+  ms?: number;
+};
+
+export type WorkerLogger = (fields: LogFields) => void;
+
+/** Keep only the allow-listed fields whose values have the expected shape. */
+export function safeLogFields(fields: Record<string, unknown>): Record<string, string | number> {
+  const safe: Record<string, string | number> = {};
+  for (const [name, accepts] of Object.entries(ALLOWED)) {
+    const value = fields[name];
+    if (accepts(value)) safe[name] = value;
+  }
+  return safe;
+}
+
+export function createWorkerLogger(write: (line: string) => void = console.log): WorkerLogger {
+  return (fields) => write(JSON.stringify({ source: "worker", ...safeLogFields(fields) }));
+}

@@ -1,0 +1,18 @@
+import { EnrichError } from "../errors";
+import type { Enricher } from "./types";
+
+export const FALLBACK_TITLE_CHARS = 80;
+
+export const enrichNote: Enricher = async (item) => {
+  const note = item.userNote?.trim();
+  // A note of nothing but spaces has nothing to describe, and trying again
+  // would not help. Capture should refuse such a note in the first place.
+  if (!note) throw new EnrichError("empty_note", false);
+
+  const firstLine = note.split("\n", 1)[0].trim().slice(0, FALLBACK_TITLE_CHARS);
+  return {
+    input: { kind: "text", text: note },
+    embedText: note,
+    fallback: { title: firstLine, itemType: "note" },
+  };
+};

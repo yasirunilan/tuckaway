@@ -1,0 +1,32 @@
+/** The shape `jobs.last_error` accepts. A database check enforces the same pattern. */
+const CODE = /^[a-z_]{1,40}$/;
+
+/** Codes raised by the worker itself. Enrichers may add their own fixed codes. */
+export type WorkerErrorCode =
+  | "ai_error"
+  | "timeout"
+  | "internal"
+  | "item_missing"
+  | "empty_note"
+  | "unsupported_kind"
+  | "database_error";
+
+/**
+ * The only error an enricher may throw on purpose. It carries a fixed code and
+ * nothing else: no message from a provider, no URL, no item content. The code
+ * is what gets logged and stored.
+ */
+export class EnrichError extends Error {
+  readonly code: string;
+  readonly retryable: boolean;
+
+  constructor(code: WorkerErrorCode | (string & {}), retryable: boolean) {
+    // Anything that is not a plain code is replaced, so free text can never
+    // travel through this class into a log line or the database.
+    const safe = CODE.test(code) ? code : "internal";
+    super(safe);
+    this.name = "EnrichError";
+    this.code = safe;
+    this.retryable = retryable;
+  }
+}

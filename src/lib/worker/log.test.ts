@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+
+import { EnrichError } from "./errors";
+import { createWorkerLogger, type LogFields } from "./log";
+
+const JOB = "0b0e7a52-6c1f-4c56-9a53-0d6f5a7f3c11";
+const ITEM = "5f0d2a4e-9a3b-4b7c-8d1e-2f3a4b5c6d7e";
+
+function capture() {
+  const lines: string[] = [];
+  return { lines, log: createWorkerLogger((line) => lines.push(line)) };
+}
+
+describe("the worker logger", () => {
+  it("writes identifiers and outcomes as one JSON line", () => {
+    const { lines, log } = capture();
+    log({ event: "job_finished", jobId: JOB, itemId: ITEM, kind: "enrich", outcome: "retry", errorCode: "ai_error", attempt: 2, ms: 153 });
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0])).toEqual({
+      source: "worker",
+      event: "job_finished",
+      jobId: JOB,
+      itemId: ITEM,
+      kind: "enrich",
+      outcome: "retry",
+      errorCode: "ai_error",
+      attempt: 2,
+      ms: 153,
+    });
+  });
+
+  it("drops every field that is not on the allow-list", () => {
+    const { lines, log } = capture();
+    const fields = {
+      event: "job_finished",
+      note: "SENTINEL note text",
+      url: "https://example.com/SENTINEL",
+      error: new Error("SENTINEL"),
+      details: "Failing row contains (SENTINEL)",
+      message: "SENTINEL",
+    };
+    log(fields as unknown as LogFields);
+    expect(lines[0]).not.toContain("SENTINEL");
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "job_finished" });
+  });
+
+  it("drops allow-listed fields whose value is not an identifier, a code or a number", () => {
+    const { lines, log } = capture();
+    log({
+      event: "SENTINEL free text",
+      jobId: "SENTINEL",
+      itemId: `${ITEM} SENTINEL`,
+      kind: "https://example.com/SENTINEL",
+      outcome: "SENTINEL: provider said no",
+      errorCode: "Error: SENTINEL",
+      attempt: "SENTINEL" as unknown as number,
+      ms: Number.NaN,
+    });
+    expect(lines[0]).not.toContain("SENTINEL");
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker" });
+  });
+});
+
+describe("EnrichError", () => {
+  it("keeps a fixed code and its retryable flag", () => {
+    const error = new EnrichError("blocked_address", false);
+    expect(error.code).toBe("blocked_address");
+    expect(error.retryable).toBe(false);
+  });
+
+  it("replaces anything that is not a plain code, so free text cannot travel in it", () => {
+    const error = new EnrichError("fetch failed for https://example.com/SENTINEL", true);
+    expect(error.code).toBe("internal");
+    expect(error.message).not.toContain("SENTINEL");
+    expect(String(error)).not.toContain("SENTINEL");
+  });
+});
