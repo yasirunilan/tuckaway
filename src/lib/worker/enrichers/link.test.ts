@@ -273,6 +273,9 @@ describe("a link job through the worker", () => {
         failures.push(failed);
         return failed.retryable ? "retry" : "failed";
       },
+      readFile: async () => {
+        throw new Error("a link job must not read a file");
+      },
     };
     return { queue, completed, failures };
   }
@@ -339,6 +342,26 @@ describe("a link job through the worker", () => {
     const { queue, completed } = oneLinkJob("https://bread.test/");
     await run(queue, modelSays("TEXT THE MODEL MADE UP"), web.fetchPage);
     expect(completed[0].content).toMatchObject({ extractedText: "Sourdough\n\nMix flour and water.\n\nWait a day.", title: "T" });
+  });
+
+  it("embeds the page's text and never text the model returned, for a link and for a note", async () => {
+    const embedded: string[] = [];
+    const ai: AiAdapter = { ...modelSays("TEXT THE MODEL MADE UP"), embed: async (text) => (embedded.push(text), null) };
+    const web = createFakeWeb({ "https://app.test/": { body: "<html><body></body></html>" } });
+    const page = oneLinkJob("https://app.test/");
+    await run(page.queue, ai, web.fetchPage);
+    expect(page.completed).toHaveLength(1);
+
+    const note = oneLinkJob("https://unused.test/");
+    note.queue.loadItem = async () => ({ ...link(null), kind: "note", userNote: "my own words" });
+    await runWorker({ queue: note.queue, createAi: () => ai, now: Date.now, log: () => {}, enrichers: { note: enrichNote } }, {});
+    expect(note.completed).toHaveLength(1);
+
+    expect(embedded.join("\n")).toContain("my own words");
+    expect(embedded.join("\n")).not.toContain("MADE UP");
+    // Nor is it stored: a note has no extracted text, and this page had none.
+    expect(note.completed[0].content).toMatchObject({ title: "T", extractedText: null });
+    expect(page.completed[0].content).toMatchObject({ title: "T", extractedText: null });
   });
 
   it("stores no text for an empty page even when the model returns some", async () => {

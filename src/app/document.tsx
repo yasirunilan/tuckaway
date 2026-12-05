@@ -9,7 +9,7 @@ import "./globals.css";
 // whenever a navigation crosses from one root layout to another, so signing
 // in and signing out both throw away everything the browser held for the
 // page before: rows, drafts, signed image links and the router's own cache
-// (threat 51). A single layout here would turn both back into in-page
+// (threat 53). A single layout here would turn both back into in-page
 // navigations that keep them.
 
 const geistSans = Geist({

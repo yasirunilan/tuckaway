@@ -17,7 +17,7 @@ function run(actions: SaveAction[], from: SaveState = INITIAL_SAVE_STATE): SaveS
 
 const draft = (text: string): Draft => ({ ...EMPTY_DRAFT, id: crypto.randomUUID(), text });
 
-describe("whose rows the shared state holds (threat 51)", () => {
+describe("whose rows the shared state holds (threat 53)", () => {
   it("keeps what was saved before the first list arrived", () => {
     const early = note("saved while loading");
     const state = run([{ type: "open" }, { type: "add", key: 1, item: early, announce: "Saved." }, { type: "claim", owner: ALICE }]);

@@ -33,7 +33,7 @@ describe("the list held in the browser", () => {
 
   // The fault QA found: the list was filled for one account once and then
   // drawn for whoever signed in next.
-  it("draws only the new account's first page when the account changes (threat 51)", () => {
+  it("draws only the new account's first page when the account changes (threat 53)", () => {
     const alices = appendPage(startList(ALICE, page(["alice one", "alice two"], "c1")), ALICE, page(["alice three"], "c2"));
     const bobsFirst = page(["bob one"], "bob-cursor");
 

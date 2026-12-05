@@ -147,7 +147,10 @@ describe("the link enricher the app registers", () => {
     ["ftp://example.com/file", "scheme_not_allowed"],
   ])("goes through the safe fetcher: %s is refused and not retried", async (url, code) => {
     const item = { id: a.itemId, userId: a.id, kind: "link" as const, sourceUrl: url, filePath: null, userNote: null, skipAi: false };
-    const error = await realEnrichers.link!(item, { signal: new AbortController().signal }).then(
+    const readFile = async (): Promise<never> => {
+      throw new Error("a link must not read a file");
+    };
+    const error = await realEnrichers.link!(item, { signal: new AbortController().signal, readFile }).then(
       () => null,
       (thrown: unknown) => thrown,
     );

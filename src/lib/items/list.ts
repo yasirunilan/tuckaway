@@ -10,7 +10,7 @@ export const PAGE_SIZE = 30;
 // gets the "could not load" screen instead of a page that never arrives.
 export const BACKEND_TIMEOUT_MS = 5000;
 // Long enough to scroll one page of rows, short enough that a copied link is
-// soon useless (threat 48).
+// soon useless (threat 50).
 export const THUMBNAIL_LINK_SECONDS = 600;
 
 const BUCKET = "items";

@@ -12,6 +12,13 @@ export type WorkerErrorCode =
   | "item_missing"
   | "empty_note"
   | "missing_url"
+  | "missing_file"
+  | "file_outside_folder"
+  | "file_missing"
+  | "file_too_large"
+  | "file_unreadable"
+  | "not_an_image"
+  | "too_many_pixels"
   | "unsupported_kind"
   | "database_error";
 
