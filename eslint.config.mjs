@@ -12,6 +12,19 @@ const NETWORK_MESSAGE =
 // The same modules as a module name written in the source: "node:http",
 // "dns/promises", "undici" and so on.
 const NETWORK_SOURCE = `/^((node:)?(${NETWORK_MODULES.join("|")})|undici)(\\u002F.*)?$/`;
+// node:module carries createRequire, which builds a require() no rule can see.
+const MODULE_SOURCE = "/^(node:)?module$/";
+const MODULE_MESSAGE = "createRequire can load Node's network modules unseen. Use a static import.";
+
+// A module name written anywhere inside import(...) or require(...): on its
+// own, or wrapped in a cast, brackets or a condition, as in
+// import("node:http2" as string).
+const loadedByName = (source, message) => [
+  { selector: `ImportExpression Literal[value=${source}]`, message },
+  { selector: `ImportExpression TemplateElement[value.cooked=${source}]`, message },
+  { selector: `CallExpression[callee.name='require'] Literal[value=${source}]`, message },
+  { selector: `CallExpression[callee.name='require'] TemplateElement[value.cooked=${source}]`, message },
+];
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -19,22 +32,19 @@ const eslintConfig = defineConfig([
   {
     // The safe page fetcher is the only code allowed to call an address that
     // a user or a page chose (threat 16 in docs/THREAT_MODEL.md). These rules
-    // catch a module named in the source. They cannot catch a name built at
-    // run time, or a call to the global fetch: those are review rules.
+    // catch a module named in the source as one whole string. They cannot
+    // catch a name built at run time (joined, concatenated or held in a
+    // variable), or a call to the global fetch: those are review rules.
     files: ["src/**"],
     ignores: ["src/lib/fetcher/**"],
     rules: {
       "no-restricted-syntax": [
         "error",
-        { selector: `ImportExpression[source.value=${NETWORK_SOURCE}]`, message: NETWORK_MESSAGE },
-        {
-          selector: `ImportExpression[source.type='TemplateLiteral'][source.quasis.0.value.cooked=${NETWORK_SOURCE}]`,
-          message: NETWORK_MESSAGE,
-        },
-        {
-          selector: `CallExpression[callee.name='require'][arguments.0.value=${NETWORK_SOURCE}]`,
-          message: NETWORK_MESSAGE,
-        },
+        ...loadedByName(NETWORK_SOURCE, NETWORK_MESSAGE),
+        // A static import of node:module is judged by the names it takes (see
+        // no-restricted-imports below). import() and require() hand over the
+        // whole module, createRequire included, so they are refused outright.
+        ...loadedByName(MODULE_SOURCE, MODULE_MESSAGE),
         {
           // process.getBuiltinModule("node:http") loads a module with no import at all.
           selector: "CallExpression[callee.property.name='getBuiltinModule']",
@@ -48,7 +58,7 @@ const eslintConfig = defineConfig([
             name,
             // createRequire builds a require() that the rule above cannot see.
             importNames: ["createRequire", "default"],
-            message: "createRequire can load Node's network modules unseen. Use a static import.",
+            message: MODULE_MESSAGE,
           })),
           patterns: [
             {

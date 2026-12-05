@@ -1,13 +1,17 @@
 /** The shape `jobs.last_error` accepts. A database check enforces the same pattern. */
 const CODE = /^[a-z_]{1,40}$/;
 
-/** Codes raised by the worker itself. Enrichers may add their own fixed codes. */
+/**
+ * Codes raised by the worker itself. Enrichers may add their own fixed codes:
+ * the link enricher passes on the page fetcher's failure reasons.
+ */
 export type WorkerErrorCode =
   | "ai_error"
   | "timeout"
   | "internal"
   | "item_missing"
   | "empty_note"
+  | "missing_url"
   | "unsupported_kind"
   | "database_error";
 

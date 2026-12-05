@@ -1,4 +1,15 @@
+import { enrichNote } from "@/lib/worker/enrichers/note";
+import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
+
 import { admin, type TestUser } from "./helpers";
+
+/**
+ * A worker that handles notes only. The tests of the queue and the worker
+ * loop count jobs exactly, and every test user also owns a seeded link item;
+ * with this the link jobs stay queued and no test fetches a page.
+ * `link.test.ts` runs links, with a fake network.
+ */
+export const NOTES_ONLY: EnricherRegistry = { note: enrichNote };
 
 export type JobRow = {
   id: string;
