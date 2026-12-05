@@ -29,6 +29,9 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
+// Every email the sign-in service can send apart from the sign-in code itself.
+const NOTICES = ["confirmation", "invite", "recovery", "email_change", "reauthentication"];
+
 describe("sign-in settings in supabase/config.toml", () => {
   const auth = section("auth");
   const email = section("auth.email");
@@ -59,12 +62,41 @@ describe("sign-in settings in supabase/config.toml", () => {
 
   // Anyone can make the sign-in service send these. With a code or a link in
   // them they would be a second way in, or a way to set a password.
-  it.each(["recovery", "email_change", "reauthentication"])("sends a %s email that carries no code and no link", (name) => {
+  it.each(NOTICES)("sends a %s email that carries no code and no link", (name) => {
     const template = section(`auth.email.template.${name}`);
     const html = readFileSync(join(root, JSON.parse(template.content_path) as string), "utf8");
     expect(html.length).toBeGreaterThan(40);
     expect(html).not.toContain("{{");
     expect(html).not.toMatch(/href|https?:/i);
+  });
+
+  // A type left out of the configuration is sent with the sign-in service's
+  // default text, which holds a link and, for most types, a code.
+  it("replaces every email the sign-in service can send", () => {
+    const configured = [...config.matchAll(/^\[auth\.email\.template\.([a-z_]+)\]$/gm)].map((match) => match[1]);
+    expect(configured.sort()).toEqual(["magic_link", ...NOTICES].sort());
+  });
+
+  it("puts a code in the sign-in email only, and a link in none", () => {
+    const directory = join(root, "supabase/templates");
+    const files = readdirSync(directory).filter((name) => name.endsWith(".html"));
+    // Six templates and two notifications.
+    expect(files).toHaveLength(8);
+    for (const name of files) {
+      const html = readFileSync(join(directory, name), "utf8");
+      expect(html, name).not.toMatch(/href|https?:|ConfirmationURL|SiteURL|RedirectTo|TokenHash/i);
+      if (name === "magic_link.html") expect(html).toContain("{{ .Token }}");
+      else expect(html, name).not.toContain("{{");
+    }
+  });
+
+  it("does not attach a phone number to an account without confirmation, and has no way to send one", () => {
+    const sms = section("auth.sms");
+    expect(sms.enable_signup).toBe("false");
+    expect(sms.enable_confirmations).toBe("true");
+    const providers = [...config.matchAll(/^\[(auth\.sms\.[a-z_]+)\]$/gm)].map((match) => match[1]);
+    expect(providers.length).toBeGreaterThan(0);
+    for (const provider of providers) expect(section(provider).enabled, provider).toBe("false");
   });
 
   it.each(["password_changed", "email_changed"])("tells the owner by email when the account's %s", (name) => {
@@ -92,6 +124,23 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(html).not.toMatch(/href|https?:/i);
     // As plain as the template system allows: paragraphs only.
     expect(html).not.toMatch(/style=|<img|<a\b|<table|<div|<span|<strong|<h\d/i);
+  });
+});
+
+// Sign-out redirects to the sign-in page, and Next.js gives the reply to an
+// action the cache lifetime of the page it redirects to. A fully static page
+// would put a year's lifetime on the reply that clears the session cookie.
+describe("the sign-in page", () => {
+  const page = readFileSync(join(root, "src/app/sign-in/page.tsx"), "utf8");
+
+  it("reads the request on the server, so it is never fully static", () => {
+    expect(page).toMatch(/await searchParams\b/);
+    expect(page).toMatch(/async function Form\(/);
+    expect(page).toMatch(/<Suspense[^>]*>\s*<Form searchParams=\{searchParams\} \/>/);
+  });
+
+  it("is not cached or forced static", () => {
+    expect(page).not.toMatch(/["']use cache["']|["']use client["']|force-static|generateStaticParams|export const (dynamic|revalidate)\b/);
   });
 });
 

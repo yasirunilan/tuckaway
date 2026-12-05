@@ -73,6 +73,9 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Secure email change | On |
 | Secure password change | On |
 | "Magic Link" email template | Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/magic_link.html`. It must contain `{{ .Token }}` and no link. The default template contains only a link, and sign-in does not work with it |
+| "Confirm signup" email template | Subject and body from `supabase/templates/confirmation.html`. No code and no link. Tuckaway never asks for this email, but anyone can ask the sign-in service to send it again while an account is being created |
+| "Invite user" email template | Subject and body from `supabase/templates/invite.html`. No code and no link. The owner-creation script makes the account through an invitation without sending this email; the dashboard's "invite" button would send it |
+| Phone provider | Off, with "Confirm phone" on (it is called "Enable phone confirmations" in some versions). Otherwise someone signed in could attach a phone number to the account without any notice |
 | "Reset Password" email template | Subject and body from `supabase/templates/recovery.html`. No code and no link. The default template holds a code that the sign-in screen would accept |
 | "Change Email Address" email template | Subject and body from `supabase/templates/email_change.html`. No code and no link |
 | "Reauthentication" email template | Subject and body from `supabase/templates/reauthentication.html`. No code |
@@ -89,11 +92,13 @@ NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secr
 
 Values set in the shell take precedence over `.env.local`. Check the project address the script prints before trusting the result. Do not create the account with the dashboard's "create user" form, which requires a password.
 
-The subjects of all these emails are in `supabase/config.toml`. Supabase sends them as HTML; there is no plain-text setting, so the templates are bare paragraphs.
+Only the sign-in email may contain a code, and none of them may contain a link. The subjects of all these emails are in `supabase/config.toml`. Supabase sends them as HTML; there is no plain-text setting, so the templates are bare paragraphs.
 
-Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway never sets a password, and the settings above close every way to set one except this: someone already signed in, within a day of signing in, can call Supabase directly and set one. You would get the "password was set" email. If you do, remove the password and end the account's sessions in the dashboard. See threats 12 and 13 in the [threat model](docs/THREAT_MODEL.md).
+Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway never sets a password, and the settings above close every way to set one except this: someone already signed in, within a day of signing in, can call Supabase directly and set one. You would get the "password was set" email. If you do, remove the password and end the account's sessions in the dashboard. This is an open risk that has not been decided on; the planned fix is tracked as USE-29. See threats 12 and 13 in the [threat model](docs/THREAT_MODEL.md).
 
-Supabase's built-in mail service delivers only to members of your Supabase organisation and sends about two emails an hour. That is enough for one owner. It also means that someone who knows your address can use up the allowance and keep you from signing in for up to an hour; see threat 29 in the [threat model](docs/THREAT_MODEL.md).
+Supabase's built-in mail service delivers only to members of your Supabase organisation and sends about two emails an hour. That is enough for one owner.
+
+Someone who knows your address can keep you from starting a new sign-in for as long as they keep it up, by asking Supabase directly for a code or a password reset for your address about once a minute. Each request cancels the code you are waiting for, and on the built-in mail service the requests also use up the hourly allowance. Browsers where you are already signed in keep working, and nothing is read or changed. A CAPTCHA on the sign-in service, or a rate limit in front of it, would close this. Both are planned and neither is built; see threat 34 in the [threat model](docs/THREAT_MODEL.md).
 
 ## Checks
 

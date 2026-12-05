@@ -222,7 +222,8 @@ double_confirm_changes = true
 enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 # On: a session more than a day old cannot set a password. The sign-in service has no switch that
-# stops a newer session from setting one; see threat 12 in docs/THREAT_MODEL.md.
+# stops a newer session from setting one. That is an open risk; see threat 12 in
+# docs/THREAT_MODEL.md and Linear issue USE-29.
 secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
@@ -240,6 +241,14 @@ content_path = "./supabase/templates/magic_link.html"
 # Anyone can ask the sign-in service for the emails below without going through the app. Their
 # default wording carries a code or a link that would sign the reader in, so each is replaced by
 # a notice that carries neither. Nothing they would unlock can then be completed.
+[auth.email.template.confirmation]
+subject = "Nothing to confirm for Tuckaway"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.invite]
+subject = "About your Tuckaway account"
+content_path = "./supabase/templates/invite.html"
+
 [auth.email.template.recovery]
 subject = "Tuckaway has no passwords to reset"
 content_path = "./supabase/templates/recovery.html"
@@ -290,7 +299,9 @@ content_path = "./templates/email_changed.html"
 # Allow/disallow new user signups via SMS to your project.
 enable_signup = false
 # If enabled, users need to confirm their phone number before signing in.
-enable_confirmations = false
+# On, so that a phone number sent with a session is not attached to the account on the spot. No
+# SMS provider is set up, so the confirmation can never be sent or completed.
+enable_confirmations = true
 # Template for sending OTP to users
 template = "Your code is {{ .Code }}"
 # Controls the minimum amount of time that must pass before sending another sms otp.

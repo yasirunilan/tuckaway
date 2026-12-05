@@ -553,12 +553,32 @@ describe("the sign-in service, called directly", () => {
     expect((await storedAccount(owner.id)).password).toBe("");
   });
 
-  // ACCEPTED RISK, threat 12 in docs/THREAT_MODEL.md. The sign-in service has no
-  // setting that stops a session less than a day old from setting a password.
-  // This test records that, so the documents stay true: if it starts failing
-  // because the call is refused, the risk is closed and the threat model and
-  // this test should say so.
-  it("ACCEPTED RISK: lets a session less than a day old set a password, and tells the owner by email", async () => {
+  it("does not attach a phone number to the account when a session asks for it", async () => {
+    const owner = await createOwner("owner");
+    const client = await signedInClient(owner.email);
+    // Positive case: the session is good enough to change the account's own profile data.
+    expect((await client.auth.updateUser({ data: { probe: true } })).error).toBeNull();
+    const phone = "+15005550006";
+
+    const refused = await client.auth.updateUser({ phone });
+    expect(refused.error).not.toBeNull();
+
+    const rows = await sql`
+      select coalesce(phone, '') as phone, coalesce(phone_change, '') as pending, phone_confirmed_at
+      from auth.users where id = ${owner.id}`;
+    expect(rows[0]).toMatchObject({ phone: "", pending: "", phone_confirmed_at: null });
+    // And a phone number is not a way in.
+    const byPhone = await visitor().auth.signInWithOtp({ phone });
+    expect(byPhone.error?.code).toBe("phone_provider_disabled");
+  });
+
+  // OPEN RISK, threat 12 in docs/THREAT_MODEL.md; the planned fix is USE-29.
+  // The sign-in service has no setting that stops a session less than a day
+  // old from setting a password. Nobody has decided to live with this. The
+  // test records what happens today, so the documents stay true: when it
+  // starts failing because the call is refused, the risk is closed and the
+  // threat model and this test should say so.
+  it("OPEN RISK (USE-29): lets a session less than a day old set a password, and tells the owner by email", async () => {
     const owner = await createOwner("owner");
     const client = await signedInClient(owner.email);
     const password = randomUUID();
@@ -573,6 +593,43 @@ describe("the sign-in service, called directly", () => {
     const mail = await waitForMail(owner.email);
     expect(mail.map((message) => message.subject)).toContain("A password was set on your Tuckaway account");
     for (const message of mail) expectNoCodeAndNoLink(message);
+  });
+});
+
+// The app never asks for these two emails, but the sign-in service can still
+// send them. Neither may hold anything to type in or click.
+describe("the emails the app never asks for", () => {
+  it("sends a notice with no code and no link when a stranger asks for the confirmation email again", async () => {
+    // An account is unconfirmed only between the two steps of the owner script.
+    const email = address("unconfirmed");
+    const invited = await admin.auth.admin.generateLink({ type: "invite", email });
+    if (!invited.data.user) throw new Error(`invite: ${invited.error?.message}`);
+    created.push(invited.data.user.id);
+    // The service spaces out the emails it sends to one address.
+    await sql`update auth.users set confirmation_sent_at = null, invited_at = now() - interval '5 minutes' where id = ${invited.data.user.id}`;
+
+    const asked = await visitor().auth.resend({ type: "signup", email });
+    expect(asked.error).toBeNull();
+
+    // Positive case: the email does arrive.
+    const mail = await waitForMail(email);
+    expect(mail).toHaveLength(1);
+    expect(mail[0].subject).toBe("Nothing to confirm for Tuckaway");
+    expectNoCodeAndNoLink(mail[0]);
+    const rows = await sql`select email_confirmed_at from auth.users where id = ${invited.data.user.id}`;
+    expect(rows[0].email_confirmed_at).toBeNull();
+  });
+
+  it("sends an invitation with no code and no link", async () => {
+    const email = address("invited");
+    const invited = await admin.auth.admin.inviteUserByEmail(email);
+    if (!invited.data.user) throw new Error(`invite: ${invited.error?.message}`);
+    created.push(invited.data.user.id);
+
+    const mail = await waitForMail(email);
+    expect(mail).toHaveLength(1);
+    expect(mail[0].subject).toBe("About your Tuckaway account");
+    expectNoCodeAndNoLink(mail[0]);
   });
 });
 

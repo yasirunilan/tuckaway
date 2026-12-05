@@ -7,17 +7,25 @@ import { PadlockIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { requestCode, verifyCode } from "@/lib/auth/actions";
 import {
+  codeStepView,
   INITIAL_REQUEST_STATE,
   INITIAL_VERIFY_STATE,
   REQUEST_FAILED_MESSAGE,
   RESEND_WAIT_SECONDS,
   type RequestCodeState,
+  type VerifyCodeState,
 } from "@/lib/auth/sign-in-state";
 
-/** The server's reply, stamped with when it arrived so the resend countdown can start from it. */
+/**
+ * The server's reply, stamped with when it arrived. The stamp starts the
+ * resend countdown and names the request, so what was typed and answered for
+ * an earlier code can be told apart from the current one.
+ */
 type RequestState = RequestCodeState & { receivedAt: number };
+type VerifyState = VerifyCodeState & { requestId: number };
 
 const INITIAL_STATE: RequestState = { ...INITIAL_REQUEST_STATE, receivedAt: 0 };
+const INITIAL_VERIFY: VerifyState = { ...INITIAL_VERIFY_STATE, requestId: 0 };
 
 async function requestCodeFromBrowser(previous: RequestState, formData: FormData): Promise<RequestState> {
   try {
@@ -28,17 +36,24 @@ async function requestCodeFromBrowser(previous: RequestState, formData: FormData
   }
 }
 
+// No try/catch here: a correct code ends in a redirect, which Next.js delivers
+// as a rejection that must reach the router.
+async function verifyCodeFromBrowser(previous: VerifyState, formData: FormData): Promise<VerifyState> {
+  const requestId = Number(formData.get("requestId"));
+  return { ...(await verifyCode(previous, formData)), requestId };
+}
+
 function countdown(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 export function SignInForm({ next }: { next: string }) {
   const [request, requestAction, requesting] = useActionState(requestCodeFromBrowser, INITIAL_STATE);
-  const [verify, verifyAction, verifying] = useActionState(verifyCode, INITIAL_VERIFY_STATE);
+  const [verify, verifyAction, verifying] = useActionState(verifyCodeFromBrowser, INITIAL_VERIFY);
 
   // Both fields are controlled so they keep their text when a form is sent.
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
+  const [typed, setTyped] = useState({ requestId: 0, code: "" });
   // "Change" goes back to the email step until the server next replies.
   const [changing, setChanging] = useState<RequestState | null>(null);
   const [now, setNow] = useState(0);
@@ -47,6 +62,9 @@ export function SignInForm({ next }: { next: string }) {
   const codeField = useRef<HTMLInputElement>(null);
 
   const onCodeStep = request.step === "code" && changing !== request;
+  const requestId = request.receivedAt;
+  // An old code and its error never show beside a newly sent code.
+  const { code, error: codeError } = codeStepView(requestId, typed, verify);
 
   useEffect(() => {
     if (!onCodeStep) return;
@@ -108,7 +126,8 @@ export function SignInForm({ next }: { next: string }) {
       <p className="mt-4 text-body-sm">{request.message}</p>
       <p className="mt-2 flex flex-wrap items-center gap-x-3 text-body-sm text-muted">
         <span className="break-all">{request.email}</span>
-        <Button variant="text" onClick={() => setChanging(request)}>
+        {/* Underlined because it sits in a line of text and must not rely on colour alone. */}
+        <Button variant="text" className="underline underline-offset-2" onClick={() => setChanging(request)}>
           Change
         </Button>
       </p>
@@ -116,16 +135,19 @@ export function SignInForm({ next }: { next: string }) {
       <form action={verifyAction} noValidate className="mt-4">
         <input type="hidden" name="email" value={request.email} />
         <input type="hidden" name="next" value={next} />
+        <input type="hidden" name="requestId" value={requestId} />
         <TextField
+          // A new field for each code sent, so the cursor lands in it again.
+          key={requestId}
           ref={codeField}
           id="code"
           name="code"
           type="text"
           label="8-digit code"
-          error={verify.error}
+          error={codeError}
           value={code}
           // Spaces typed or pasted are ignored.
-          onChange={(event) => setCode(event.target.value.replace(/\s/g, ""))}
+          onChange={(event) => setTyped({ requestId, code: event.target.value.replace(/\s/g, "") })}
           inputMode="numeric"
           autoComplete="one-time-code"
           autoCapitalize="none"

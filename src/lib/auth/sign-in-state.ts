@@ -21,5 +21,21 @@ export const CODE_SENT_MESSAGE =
 export const WRONG_CODE_MESSAGE = "That code is wrong or has expired.";
 export const CODE_FORMAT_MESSAGE = "Enter the 8-digit code from the email.";
 
+/**
+ * What the code field shows for the code request that is current. Each request
+ * has an id. A code typed for an earlier request, and the error it earned, are
+ * dropped, so they never show beside a newly sent code.
+ */
+export function codeStepView(
+  requestId: number,
+  typed: { requestId: number; code: string },
+  verified: { requestId: number; error?: string },
+): { code: string; error?: string } {
+  return {
+    code: typed.requestId === requestId ? typed.code : "",
+    error: verified.requestId === requestId ? verified.error : undefined,
+  };
+}
+
 /** How long the screen waits before offering another code. The real limit is in the sign-in service. */
 export const RESEND_WAIT_SECONDS = 60;
