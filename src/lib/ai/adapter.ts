@@ -105,9 +105,14 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
             maxOutputTokens: input.kind === "image" ? 4000 : 1000,
             abortSignal: options?.signal,
           });
+          const description = normalizeDescription(result.output);
+          // A title of nothing but spaces or characters that cannot be
+          // stored is no title. Treated like any other invalid reply: asked
+          // once more, then the caller falls back to what it knows itself.
+          if (!description.title) continue;
           return {
             status: "ok",
-            description: normalizeDescription(result.output),
+            description,
             model,
             inputTokens: result.usage.inputTokens ?? 0,
             outputTokens: result.usage.outputTokens ?? 0,

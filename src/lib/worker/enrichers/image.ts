@@ -18,7 +18,8 @@ export const FALLBACK_IMAGE_TITLE = "Saved image";
  *
  * The file is untrusted: storage keeps whatever was uploaded under the type
  * it was labelled with. Nothing reaches a model unless the bytes are a whole
- * JPEG, PNG or WebP, and what is sent is a copy without metadata. Every
+ * JPEG, PNG or WebP of a bounded size in pixels, and what is sent is a copy
+ * built from the parts a decoder needs (see image-bytes.ts). Every
  * refusal is a fixed code; the path, the bytes and anything read from them
  * never go into an error or a log.
  */
@@ -46,7 +47,10 @@ export const enrichImage: Enricher<FileEnrichContext> = async (item, { readFile 
   if (file.status === "too_large") throw new EnrichError("file_too_large", false);
 
   const image = checkImage(file.data);
-  if (!image) throw new EnrichError("not_an_image", false);
+  if (image.status === "not_an_image") throw new EnrichError("not_an_image", false);
+  // A whole image that declares more pixels than is sent to any model. The
+  // file will not shrink, so this is not tried again.
+  if (image.status === "too_many_pixels") throw new EnrichError("too_many_pixels", false);
 
   const note = item.userNote?.trim() ?? "";
   const firstLine = cutText(note.split("\n", 1)[0].trim(), FALLBACK_TITLE_CHARS);

@@ -4,7 +4,7 @@ import { maxDuration } from "@/app/api/worker/run/route";
 import type { AiAdapter } from "@/lib/ai/adapter";
 
 import { QueueError, type ClaimedJob, type JobFailure, type JobResult, type Queue, type WorkerItem } from "./queue";
-import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
+import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(999);
@@ -112,8 +112,20 @@ describe("readWorkerOptions", () => {
     ).toMatchObject({ runConcurrency: 3, globalConcurrency: 8, perUserConcurrency: 8 });
   });
 
-  it.each(["0", "-1", "1.5", "many", "51"])("rejects %s", (value) => {
+  it.each(["0", "-1", "1.5", "many", "5", "50", "51"])("rejects %s jobs side by side in one run", (value) => {
     expect(() => readWorkerOptions({ WORKER_RUN_CONCURRENCY: value })).toThrow(WorkerConfigError);
+  });
+
+  it("allows at most four jobs side by side in one run, which is what fits in memory", () => {
+    expect(MAX_RUN_CONCURRENCY).toBe(4);
+    expect(readWorkerOptions({ WORKER_RUN_CONCURRENCY: "4" }).runConcurrency).toBe(4);
+    expect(DEFAULT_WORKER_OPTIONS.runConcurrency).toBeLessThanOrEqual(MAX_RUN_CONCURRENCY);
+  });
+
+  it("keeps the wider range for the limits that are counted in the database", () => {
+    expect(readWorkerOptions({ WORKER_GLOBAL_CONCURRENCY: "50", WORKER_PER_USER_CONCURRENCY: "50" })).toMatchObject({ globalConcurrency: 50, perUserConcurrency: 50 });
+    expect(() => readWorkerOptions({ WORKER_GLOBAL_CONCURRENCY: "51" })).toThrow(WorkerConfigError);
+    expect(() => readWorkerOptions({ WORKER_PER_USER_CONCURRENCY: "51" })).toThrow(WorkerConfigError);
   });
 });
 

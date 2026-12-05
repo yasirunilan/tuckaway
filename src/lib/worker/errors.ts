@@ -18,6 +18,7 @@ export type WorkerErrorCode =
   | "file_too_large"
   | "file_unreadable"
   | "not_an_image"
+  | "too_many_pixels"
   | "unsupported_kind"
   | "database_error";
 

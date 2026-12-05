@@ -57,18 +57,28 @@ export const DEFAULT_WORKER_OPTIONS: WorkerOptions = {
   ...WORKER_LIMITS,
 };
 
+/**
+ * Most jobs one run may work on side by side. Every job in a round holds its
+ * item in memory at once. Measured: the server about 130 MB at rest, a link
+ * job up to about 130 MiB while a hostile page is parsed, an image job about
+ * 32 MB with the fake model (a real provider call is estimated to add about
+ * 27 MB; see docs/ARCHITECTURE.md). Four of the worst case fit in 1 GB; the
+ * default of two fits in 512 MB.
+ */
+export const MAX_RUN_CONCURRENCY = 4;
+
 // A blank value means "use the default", as in the AI settings.
-const concurrency = (fallback: number) =>
+const concurrency = (fallback: number, max = 50) =>
   z
     .string()
     .trim()
     .optional()
     .transform((value) => (value ? Number(value) : fallback))
-    .pipe(z.number().int().min(1).max(50));
+    .pipe(z.number().int().min(1).max(max));
 
 export class WorkerConfigError extends Error {
   constructor() {
-    super("WORKER_RUN_CONCURRENCY, WORKER_GLOBAL_CONCURRENCY and WORKER_PER_USER_CONCURRENCY must be whole numbers from 1 to 50.");
+    super(`WORKER_RUN_CONCURRENCY must be a whole number from 1 to ${MAX_RUN_CONCURRENCY}; WORKER_GLOBAL_CONCURRENCY and WORKER_PER_USER_CONCURRENCY from 1 to 50.`);
     this.name = "WorkerConfigError";
   }
 }
@@ -77,7 +87,7 @@ export class WorkerConfigError extends Error {
 export function readWorkerOptions(env: Record<string, string | undefined> = process.env): WorkerOptions {
   const parsed = z
     .object({
-      runConcurrency: concurrency(DEFAULT_WORKER_OPTIONS.runConcurrency),
+      runConcurrency: concurrency(DEFAULT_WORKER_OPTIONS.runConcurrency, MAX_RUN_CONCURRENCY),
       globalConcurrency: concurrency(DEFAULT_WORKER_OPTIONS.globalConcurrency),
       perUserConcurrency: concurrency(DEFAULT_WORKER_OPTIONS.perUserConcurrency),
     })

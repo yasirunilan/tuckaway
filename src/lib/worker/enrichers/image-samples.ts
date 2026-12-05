@@ -43,31 +43,63 @@ function pngHeader(width: number, height: number): Uint8Array {
   return pngChunk("IHDR", data);
 }
 
-function pngPixels(width: number, height: number, seed: number): Uint8Array {
+function pngPixels(width: number, height: number, seed: Uint8Array): Uint8Array {
   const rows: number[] = [];
   for (let y = 0; y < height; y++) {
     rows.push(0);
-    for (let x = 0; x < width; x++) rows.push(...(x < width / 2 ? [200, 30 + seed, 30] : [30, 30 + seed, 200]));
+    for (let x = 0; x < width; x++) rows.push(...(x < width / 2 ? [200, 30, 30] : [30, 30, 200]));
   }
+  // The seed becomes the colours of the first pixels.
+  seed.forEach((value, index) => (rows[1 + index] = value));
   return pngChunk("IDAT", deflateSync(Buffer.from(rows)));
 }
 
 /**
  * A whole PNG. `extra` chunks go between the header and the pixels, where
- * text and EXIF chunks usually sit. A different `seed` gives different bytes.
+ * text and EXIF chunks usually sit. A different `seed` (up to 48 bytes) gives
+ * a picture with different pixels, and so different bytes.
  */
-export function makePng({ extra = [], seed = 0 }: { extra?: Uint8Array[]; seed?: number } = {}): Uint8Array {
+export function makePng({ extra = [], seed = new Uint8Array() }: { extra?: Uint8Array[]; seed?: Uint8Array } = {}): Uint8Array {
   return bytes(PNG_SIGNATURE, pngHeader(16, 8), ...extra, pngPixels(16, 8, seed), pngChunk("IEND"));
 }
+
+/** Only a PNG header chunk, for files that claim a size they do not have. */
+export const pngHeaderChunk = pngHeader;
 
 export const PNG_SAMPLE = makePng();
 
 // --- JPEG -------------------------------------------------------------------
 
-/** A baseline JPEG with a JFIF header and no metadata. */
-export const JPEG_SAMPLE = fromBase64(
+/**
+ * A baseline JPEG with no metadata. Its JFIF header is the plain one the
+ * worker writes (version 1.01, no unit, density 1 by 1), so the worker's copy
+ * of this file is the file itself.
+ */
+export const JPEG_SAMPLE = withPlainHeader(fromBase64(
   "/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAIABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAJCQkJCQkQCQkQFhAQEBYeFhYWFh4mHh4eHh4mLiYmJiYmJi4uLi4uLi4uNzc3Nzc3QEBAQEBISEhISEhISEhI/9sAQwELDAwSERIfEREfSzMqM0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tL/90ABAAB/9oADAMBAAIRAxEAPwDlaw63Kw69Th3/AJe/L9T2s+/5d/P9D//Z",
-);
+));
+
+function withPlainHeader(jpeg: Uint8Array): Uint8Array {
+  // Version, unit, horizontal and vertical density, thumbnail width and height.
+  jpeg.set([1, 1, 0, 0, 1, 0, 1, 0, 0], 11);
+  return jpeg;
+}
+
+/**
+ * The sample JPEG with other quantisation values, taken from `seed` (up to 64
+ * bytes or characters). Still a whole JPEG of the same size, with different
+ * bytes that are part of the picture data and so reach the model.
+ */
+export function makeJpeg(seed: Uint8Array | string): Uint8Array {
+  const jpeg = Uint8Array.from(JPEG_SAMPLE);
+  const table = Buffer.from(jpeg).indexOf(Buffer.from([0xff, 0xdb]));
+  // Marker, length, table id, then 64 values, none of which may be zero.
+  bytes(seed).subarray(0, 64).forEach((value, index) => (jpeg[table + 5 + index] = value || 1));
+  return jpeg;
+}
+
+/** The start of a JPEG and its JFIF header: 20 bytes. */
+export const JPEG_HEADER_BYTES = 20;
 
 /** One JPEG segment: marker, length and payload. */
 export function jpegSegment(marker: number, payload: Uint8Array | string): Uint8Array {
@@ -97,6 +129,16 @@ export function jpegWith(...segments: Uint8Array[]): Uint8Array {
   return bytes(JPEG_SAMPLE.subarray(0, 2), ...segments, JPEG_SAMPLE.subarray(2));
 }
 
+/** The sample JPEG with extra segments after its JFIF header, before its tables. */
+export function jpegWithAfterHeader(...segments: Uint8Array[]): Uint8Array {
+  return bytes(JPEG_SAMPLE.subarray(0, JPEG_HEADER_BYTES), ...segments, JPEG_SAMPLE.subarray(JPEG_HEADER_BYTES));
+}
+
+/** The sample JPEG with its own JFIF header replaced by other segments. */
+export function jpegWithHeader(...segments: Uint8Array[]): Uint8Array {
+  return bytes(JPEG_SAMPLE.subarray(0, 2), ...segments, JPEG_SAMPLE.subarray(JPEG_HEADER_BYTES));
+}
+
 // --- WebP -------------------------------------------------------------------
 
 /** A lossy WebP in the simple layout: one picture chunk. */
@@ -113,7 +155,8 @@ export function webpChunk(type: string, data: Uint8Array | string): Uint8Array {
   return bytes(type, size, body, body.length % 2 ? [0] : []);
 }
 
-function webpFile(...chunks: Uint8Array[]): Uint8Array {
+/** A WebP file around the given chunks. */
+export function webpFile(...chunks: Uint8Array[]): Uint8Array {
   const body = bytes("WEBP", ...chunks);
   const size = Buffer.alloc(4);
   size.writeUInt32LE(body.length);
@@ -125,10 +168,26 @@ function webpFile(...chunks: Uint8Array[]): Uint8Array {
  * metadata. `flags` is the header's first byte: 0x08 says "has EXIF", 0x04
  * "has XMP".
  */
-export function makeExtendedWebp({ flags = 0, extra = [] }: { flags?: number; extra?: Uint8Array[] } = {}): Uint8Array {
-  // Flags, three reserved bytes, width minus one and height minus one in three bytes each.
-  const header = webpChunk("VP8X", new Uint8Array([flags, 0, 0, 0, 15, 0, 0, 7, 0, 0]));
-  return webpFile(header, WEBP_SAMPLE.subarray(12), ...extra);
+export function makeExtendedWebp({ flags = 0, extra = [], width = 16, height = 8 }: { flags?: number; extra?: Uint8Array[]; width?: number; height?: number } = {}): Uint8Array {
+  return webpFile(webpExtendedHeader(flags, width, height), WEBP_SAMPLE.subarray(12), ...extra);
+}
+
+const u24 = (value: number) => [value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff];
+
+/** The extended header chunk: flags, three reserved bytes, width and height minus one. */
+export function webpExtendedHeader(flags: number, width: number, height: number): Uint8Array {
+  return webpChunk("VP8X", new Uint8Array([flags, 0, 0, 0, ...u24(width - 1), ...u24(height - 1)]));
+}
+
+/**
+ * An animated WebP of `frames` frames, each showing the sample picture.
+ * `inFrame` chunks are put inside every frame, after its picture.
+ */
+export function makeAnimatedWebp({ frames = 2, inFrame = [], extra = [] }: { frames?: number; inFrame?: Uint8Array[]; extra?: Uint8Array[] } = {}): Uint8Array {
+  // Position, width and height minus one, duration, flags; then the frame's own chunks.
+  const frame = webpChunk("ANMF", bytes([0, 0, 0, 0, 0, 0, ...u24(15), ...u24(7), 100, 0, 0, 0], WEBP_SAMPLE.subarray(12), ...inFrame));
+  const animation = webpChunk("ANIM", new Uint8Array([255, 255, 255, 255, 0, 0]));
+  return webpFile(webpExtendedHeader(0x02, 16, 8), animation, ...Array.from({ length: frames }, () => frame), ...extra);
 }
 
 // --- Things that are not images ---------------------------------------------

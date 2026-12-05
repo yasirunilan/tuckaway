@@ -59,6 +59,23 @@ describe("describe", () => {
     expect(model.doGenerateCalls).toHaveLength(2);
   });
 
+  it.each([
+    ["empty", ""],
+    ["only spaces", "  \n\t "],
+    ["only characters that cannot be stored", "\u0000\u0000"],
+    ["spaces around a character that cannot be stored", " \u0000 "],
+  ])("treats a title that is %s as an invalid reply: asked once more, then reported", async (_name, title) => {
+    const empty = JSON.stringify({ ...good, title });
+    const retried = adapterWith([empty, JSON.stringify(good)]);
+    expect(await retried.adapter.describe({ kind: "text", text: "x" })).toMatchObject({ status: "ok", description: { title: "Pricing page for a note-taking app" } });
+    expect(retried.model.doGenerateCalls).toHaveLength(2);
+
+    const twice = adapterWith([empty]);
+    expect(await twice.adapter.describe({ kind: "text", text: "x" })).toEqual({ status: "invalid", model: "fake/describe" });
+    expect(await twice.adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" })).toEqual({ status: "invalid", model: "fake/describe" });
+    expect(twice.model.doGenerateCalls).toHaveLength(4);
+  });
+
   it("reports an invalid reply after two failed attempts instead of throwing", async () => {
     const { adapter, model } = adapterWith(["this is not json"]);
     const result = await adapter.describe({ kind: "text", text: "x" });

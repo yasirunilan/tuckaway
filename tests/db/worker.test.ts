@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
+import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
+import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
 import { FAKE_EMBEDDING_DIMENSIONS } from "@/lib/ai/fake";
 import { createWorkerLogger } from "@/lib/worker/log";
@@ -190,6 +191,31 @@ describe("a job that fails", () => {
     expect(await itemStatus(note.itemId)).toBe("ready");
     const content = await admin.from("item_content").select("title, summary, item_type, tags, model").eq("item_id", note.itemId).single();
     expect(content.data).toEqual({ title: "x".repeat(80), summary: null, item_type: "note", tags: [], model: "test/describe" });
+  });
+});
+
+describe("a note whose reply has a title that is empty once it is cleaned", () => {
+  it.each([
+    ["only spaces", "   "],
+    ["only a character that cannot be stored", "\u0000"],
+  ])("gets the first line of the note as its title, never an empty one: %s", async (_name, title) => {
+    const note = await addNote(a, "buy oat milk\nand bread");
+    // The real adapter, around a model that answers as a provider would.
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: "text" as const, text: JSON.stringify({ title, summary: "S", itemType: "note", tags: ["t"], extractedText: "" }) }],
+        finishReason: { unified: "stop" as const, raw: undefined },
+        usage: { inputTokens: { total: 5, noCache: 5, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 2, text: 2, reasoning: undefined } },
+        warnings: [],
+      }),
+    });
+    const ai = createAiAdapter({ describe: { model, id: "test/describe" }, embed: null });
+    expect(await run(() => ai).result).toMatchObject({ claimed: 1, done: 1, retried: 0 });
+
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(await itemStatus(note.itemId)).toBe("ready");
+    const content = await admin.from("item_content").select("title, summary, item_type, tags").eq("item_id", note.itemId).single();
+    expect(content.data).toEqual({ title: "buy oat milk", summary: null, item_type: "note", tags: [] });
   });
 });
 

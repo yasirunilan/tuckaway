@@ -107,8 +107,10 @@ async function buildResult(
   if ((await loadCurrent()).skipAi) return withoutAi();
 
   // For an image the words in it are known only from the model's reply, so
-  // that text is embedded too. A link's page text is already in embedText.
-  const readByModel = ownText === undefined ? content.extractedText : null;
+  // that text is embedded too. A link's page text and a note's own text are
+  // already in embedText, and nothing a model returns as "text" for them is
+  // embedded.
+  const readByModel = item.kind === "image" ? content.extractedText : null;
   const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText, readByModel]
     .filter(Boolean)
     .join("\n");

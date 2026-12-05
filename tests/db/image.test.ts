@@ -11,7 +11,7 @@ import { createFakeWeb } from "@/lib/fetcher/testing";
 import { enrichers as realEnrichers, supportedItemKinds } from "@/lib/worker/enrich";
 import { enrichImage, FALLBACK_IMAGE_TITLE } from "@/lib/worker/enrichers/image";
 import { checkImage } from "@/lib/worker/enrichers/image-bytes";
-import { exifSegment, jpegSegment, jpegWith, makeExtendedWebp, makePng, NOT_IMAGES, pngChunk, webpChunk } from "@/lib/worker/enrichers/image-samples";
+import { exifSegment, jpegSegment, jpegWith, jpegWithHeader, makeExtendedWebp, makeJpeg, makePng, NOT_IMAGES, PNG_SAMPLE, pngHeaderChunk, webpChunk } from "@/lib/worker/enrichers/image-samples";
 import { createLinkEnricher } from "@/lib/worker/enrichers/link";
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
@@ -74,8 +74,17 @@ afterAll(async () => {
 const EXTENSION = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" } as const;
 type Label = keyof typeof EXTENSION;
 
-/** A PNG no other test or developer has: a random pixel-density chunk, which the worker keeps. */
-const uniquePng = () => makePng({ extra: [pngChunk("pHYs", randomBytes(9))] });
+/** A PNG no other test or developer has: its first pixels are random. */
+const uniquePng = () => makePng({ seed: randomBytes(24) });
+
+/** A JPEG no other test or developer has: its quantisation values are random. */
+const uniqueJpeg = () => makeJpeg(randomBytes(48));
+
+/** The copy the worker would send for these bytes, or the bytes themselves when it would refuse them. */
+function cleanedOf(bytes: Uint8Array): Uint8Array {
+  const checked = checkImage(bytes);
+  return checked.status === "ok" ? checked.data : bytes;
+}
 
 /**
  * Save an image the way capture does: the file first, under the type it is
@@ -129,7 +138,7 @@ function recordingAi(describeStep?: (input: DescribeInput) => ReturnType<AiAdapt
   return {
     ai,
     /** Whether these bytes, as stored or as the worker would clean them, reached the model. */
-    wasSent: (bytes: Uint8Array) => sent.has(base64(bytes)) || sent.has(base64(checkImage(bytes)?.data ?? bytes)),
+    wasSent: (bytes: Uint8Array) => sent.has(base64(bytes)) || sent.has(base64(cleanedOf(bytes))),
     sent,
     embeds: () => embeds,
   };
@@ -178,12 +187,12 @@ describe("the app's own enrichers", () => {
 describe("a saved image, with the fake AI setting", () => {
   it.each([
     ["PNG", () => uniquePng(), "image/png"],
-    ["JPEG", () => jpegWith(jpegSegment(0xe2, `ICC_PROFILE\0${randomUUID()}`)), "image/jpeg"],
+    ["JPEG", () => uniqueJpeg(), "image/jpeg"],
     ["WebP", () => makeExtendedWebp({ flags: 0x20, extra: [webpChunk("ICCP", randomUUID())] }), "image/webp"],
   ] as const)("%s becomes ready with a title, summary, tags and extracted text after one worker run", async (_name, make, mediaType) => {
     const bytes = make();
     // What the worker sends is what it read, since these carry no metadata.
-    const cleaned = checkImage(bytes)!.data;
+    const cleaned = cleanedOf(bytes);
     const image = await addImage(a, bytes, { label: mediaType, note: "from the trip" });
     expect(await itemStatus(image.itemId)).toBe("pending");
     const usageBefore = await usageTotal(a);
@@ -230,7 +239,7 @@ describe("a saved image, with the fake AI setting", () => {
   });
 
   it("goes by the bytes, not the label: a JPEG stored as image/png is described as a JPEG", async () => {
-    const bytes = jpegWith(jpegSegment(0xe2, `ICC_PROFILE\0${randomUUID()}`));
+    const bytes = uniqueJpeg();
     const image = await addImage(a, bytes, { label: "image/png" });
     const { ai, sent } = recordingAi();
     await run(ai).result;
@@ -240,13 +249,13 @@ describe("a saved image, with the fake AI setting", () => {
 
   it("sends the model a copy without the file's metadata, and leaves the stored file as it was", async () => {
     const marker = `GPS-${randomUUID()}`;
-    const withMetadata = jpegWith(exifSegment({ orientation: 6, text: marker }), jpegSegment(0xfe, marker), jpegSegment(0xe2, `ICC_PROFILE\0${randomUUID()}`));
+    const withMetadata = jpegWith(exifSegment({ orientation: 6, text: marker }), jpegSegment(0xfe, marker), jpegSegment(0xe2, `ICC_PROFILE\0${marker}`));
     const image = await addImage(a, withMetadata, { label: "image/jpeg" });
     const { ai, sent } = recordingAi();
     await run(ai).result;
     expect(await itemStatus(image.itemId)).toBe("ready");
 
-    const cleaned = checkImage(withMetadata)!.data;
+    const cleaned = cleanedOf(withMetadata);
     expect(sent.get(base64(cleaned))).toBe("image/jpeg");
     expect(sent.has(base64(withMetadata))).toBe(false);
     for (const data of sent.keys()) expect(Buffer.from(data, "base64").toString("latin1")).not.toContain(marker);
@@ -255,6 +264,23 @@ describe("a saved image, with the fake AI setting", () => {
 
     const stored = await admin.storage.from("items").download(image.path);
     expect(Buffer.from(await stored.data!.arrayBuffer()).equals(Buffer.from(withMetadata))).toBe(true);
+  });
+
+  it("sends no thumbnail: a smaller picture stored in the file's header does not reach the model", async () => {
+    const marker = `THUMB-${randomUUID()}`;
+    // A JFIF header with an 8 by 8 thumbnail, and a JFXX block with another.
+    const jfif = jpegSegment(0xe0, Buffer.concat([Buffer.from("JFIF\0"), Buffer.from([1, 2, 0, 0, 72, 0, 72, 8, 8]), Buffer.from(marker.repeat(5).slice(0, 192), "latin1")]));
+    const withThumbnails = jpegWithHeader(jfif, jpegSegment(0xe0, `JFXX\0\x10${marker}`));
+    const unique = makeJpeg(randomBytes(48));
+    const bytes = new Uint8Array(Buffer.concat([withThumbnails.subarray(0, withThumbnails.length - unique.length + 20), unique.subarray(20)]));
+    expect(Buffer.from(bytes).toString("latin1")).toContain(marker);
+
+    const image = await addImage(a, bytes, { label: "image/jpeg" });
+    const { ai, sent } = recordingAi();
+    await run(ai).result;
+    expect(await itemStatus(image.itemId)).toBe("ready");
+    expect(sent.get(base64(unique))).toBe("image/jpeg");
+    for (const data of sent.keys()) expect(Buffer.from(data, "base64").toString("latin1")).not.toContain(marker);
   });
 
   it("adds exactly the tokens the model reported to the owner's counters for today", async () => {
@@ -343,11 +369,37 @@ describe("a saved image when the AI reply is invalid twice", () => {
     expect(await itemStatus(image.itemId)).toBe("ready");
   });
 
+  it("gets the plain title when the reply's title is empty once it is cleaned", async () => {
+    const image = await addImage(a, uniquePng());
+    const reply = JSON.stringify({ title: "\u0000 \u0000", summary: "S", itemType: "image", tags: ["t"], extractedText: "words" });
+    await run(adapterReplying(reply).ai).result;
+    expect(await itemStatus(image.itemId)).toBe("ready");
+    expect(await contentOf(image.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, summary: null, tags: [], extracted_text: null });
+  });
+
   it("gets minimal details when the reply names a type outside the fixed list", async () => {
     const image = await addImage(a, uniquePng());
     const reply = JSON.stringify({ title: "Hacked", summary: "x", itemType: "admin", tags: [], extractedText: "x" });
     await run(adapterReplying(reply).ai).result;
     expect(await contentOf(image.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, item_type: "image", extracted_text: null });
+  });
+});
+
+describe("a stored image that declares more pixels than is sent to a model", () => {
+  it("fails with a fixed code, is not retried and is never sent to a model", async () => {
+    // A whole PNG of a few hundred bytes whose header claims 30 000 by 30 000.
+    const small = uniquePng();
+    const bytes = new Uint8Array(Buffer.concat([PNG_SAMPLE.subarray(0, 8), pngHeaderChunk(30_000, 30_000), small.subarray(33)]));
+    const image = await addImage(a, bytes);
+    const { ai, wasSent } = recordingAi();
+    const { result, lines } = run(ai);
+    expect(await result).toMatchObject({ status: "ok" });
+
+    expect(wasSent(bytes)).toBe(false);
+    expect(await getJob(image.jobId)).toMatchObject({ status: "failed", attempts: 1, last_error: "too_many_pixels", lock_token: null });
+    expect(await itemStatus(image.itemId)).toBe("failed");
+    expect(await contentOf(image.itemId)).toBeNull();
+    expect(finishedLine(lines, image.jobId)).toMatchObject({ outcome: "failed", errorCode: "too_many_pixels", attempt: 1 });
   });
 });
 
@@ -364,7 +416,7 @@ describe("a stored file that is not really an image", () => {
     ["a GIF", () => unique(NOT_IMAGES.gif)],
     ["a PDF", () => unique(NOT_IMAGES.pdf)],
     ["a PNG that was cut off", truncated],
-    ["a JPEG that was cut off", () => jpegWith(jpegSegment(0xe2, `ICC_PROFILE\0${randomUUID()}`)).subarray(0, 400)],
+    ["a JPEG that was cut off", () => uniqueJpeg().subarray(0, 400)],
     ["only the first bytes of a PNG", () => unique(makePng().subarray(0, 8))],
   ])("%s labelled image/png fails with a fixed code, is not retried and is never sent to a model", async (_name, make) => {
     const bytes = make();
@@ -749,8 +801,8 @@ describe("worker logs and stored errors for images", () => {
 
   it("never show the file path, the image bytes or the text read out of the image", async () => {
     const [inFile, inText] = [`BYTES-${randomUUID()}`, `TEXT-${randomUUID()}`];
-    // A marker inside the bytes that do reach the model: the colour profile is kept.
-    const bytes = jpegWith(jpegSegment(0xe2, `ICC_PROFILE\0${inFile}`));
+    // A marker inside the bytes that do reach the model: the picture's own tables.
+    const bytes = makeJpeg(inFile);
     const image = await addImage(a, bytes, { label: "image/jpeg", note: `NOTE-${inText}` });
     const { ai, wasSent } = recordingAi(async () => ({
       status: "ok",
@@ -782,7 +834,7 @@ describe("worker logs and stored errors for images", () => {
     ["the file is not an image", "not_an_image", "failed"],
   ])("never show them when %s, and the stored error is a code", async (_name, code, outcome) => {
     const [inFile, inError] = [`BYTES-${randomUUID()}`, `ERROR-${randomUUID()}`];
-    const bytes = code === "not_an_image" ? new Uint8Array(Buffer.from(`<html>${inFile}</html>`)) : jpegWith(jpegSegment(0xe2, `ICC_PROFILE\0${inFile}`));
+    const bytes = code === "not_an_image" ? new Uint8Array(Buffer.from(`<html>${inFile}</html>`)) : makeJpeg(inFile);
     const image = await addImage(a, bytes, { label: "image/jpeg" });
     const { ai } = recordingAi(async (input) => {
       // A provider's error can quote the request.

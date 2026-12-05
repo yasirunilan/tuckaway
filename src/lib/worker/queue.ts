@@ -129,10 +129,13 @@ const BUCKET = "items";
 export const DEFAULT_FILE_TIMEOUT_MS = 15_000;
 
 // Storage answers "not found" with the status inside the error body, and
-// depending on its version with or without the matching HTTP status.
+// depending on its version with or without the matching HTTP status. It says
+// the same 404 when the bucket itself is missing, which is a broken
+// deployment and not a missing file: only its answer about the object counts.
+// Any other answer is a storage error and the job is tried again.
 function isNotFound(error: unknown): boolean {
-  const { status, statusCode } = (error ?? {}) as { status?: unknown; statusCode?: unknown };
-  return status === 404 || String(statusCode) === "404";
+  const { status, statusCode, message } = (error ?? {}) as { status?: unknown; statusCode?: unknown; message?: unknown };
+  return (status === 404 || String(statusCode) === "404") && message === "Object not found";
 }
 
 /** Longest any one database call may take before the worker gives up on it. */

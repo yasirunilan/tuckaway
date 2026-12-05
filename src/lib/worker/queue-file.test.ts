@@ -97,6 +97,21 @@ describe("readFile", () => {
   });
 
   it.each([
+    ["with the HTTP status", 404],
+    ["with the status in the body only", 400],
+  ])("does not take a missing bucket for a missing file, answered %s: it is a storage error", async (_name, status) => {
+    const { queue } = storage(() => Response.json({ statusCode: "404", error: "Bucket not found", message: "Bucket not found" }, { status }));
+    await expect(queue.readFile(job, PATH, { maxBytes: 100 })).rejects.toBeInstanceOf(QueueError);
+  });
+
+  it("does not take a 404 it does not recognise for a missing file", async () => {
+    for (const body of [{ statusCode: "404", message: "Not Found" }, { statusCode: "404" }, { message: "Object not found" }]) {
+      const { queue } = storage(() => Response.json(body, { status: body.statusCode ? 404 : 500 }));
+      await expect(queue.readFile(job, PATH, { maxBytes: 100 })).rejects.toBeInstanceOf(QueueError);
+    }
+  });
+
+  it.each([
     ["a server error", () => Response.json({ statusCode: "500", error: "internal", message: `SENTINEL ${PATH}` }, { status: 500 })],
     ["a refusal", () => Response.json({ statusCode: "403", error: "Unauthorized", message: `SENTINEL ${PATH}` }, { status: 400 })],
     [

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EnrichError } from "../errors";
 import type { FileRead, WorkerItem } from "../queue";
 import { enrichImage, FALLBACK_IMAGE_TITLE, MAX_IMAGE_BYTES } from "./image";
-import { exifSegment, JPEG_SAMPLE, jpegWith, NOT_IMAGES, PNG_SAMPLE, WEBP_SAMPLE } from "./image-samples";
+import { exifSegment, JPEG_SAMPLE, jpegWith, makeExtendedWebp, NOT_IMAGES, PNG_SAMPLE, pngHeaderChunk, WEBP_SAMPLE } from "./image-samples";
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -130,6 +130,14 @@ describe("a file the image enricher cannot use", () => {
     const result = await failure(image(), { status: "ok", data: bytes });
     expect(result).toMatchObject({ code: "not_an_image", retryable: false });
     expect(result.asked).toHaveLength(1);
+  });
+
+  it("fails at once, with a code of its own, for an image that declares more pixels than is sent to a model", async () => {
+    const hugePng = new Uint8Array(Buffer.concat([PNG_SAMPLE.subarray(0, 8), pngHeaderChunk(30_000, 30_000), PNG_SAMPLE.subarray(33)]));
+    for (const data of [hugePng, makeExtendedWebp({ width: 16_385, height: 1 })]) {
+      const result = await failure(image(), { status: "ok", data });
+      expect(result).toMatchObject({ code: "too_many_pixels", retryable: false });
+    }
   });
 
   it("fails at once for an image that was cut off", async () => {

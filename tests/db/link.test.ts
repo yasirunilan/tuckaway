@@ -439,6 +439,15 @@ describe("a saved link when the AI reply is invalid twice", () => {
     expect(await getJob(link.jobId)).toMatchObject({ status: "done", attempts: 1 });
   });
 
+  it("gets the page's own title when the reply's title is empty once it is cleaned", async () => {
+    const link = await addLink(a, "https://bread.test/sourdough");
+    const { ai, model } = adapterReplying(JSON.stringify({ title: " \u0000 ", summary: "S", itemType: "article", tags: ["t"], extractedText: "" }));
+    expect(await run({ "https://bread.test/sourdough": { body: RECIPE } }, () => ai).result).toMatchObject({ claimed: 1, done: 1, retried: 0, failed: 0 });
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(await itemStatus(link.itemId)).toBe("ready");
+    expect(await contentOf(link.itemId)).toMatchObject({ title: "Sourdough for beginners", summary: null, tags: [] });
+  });
+
   it("becomes ready when the 80-character cut of the fallback title lands inside an emoji", async () => {
     const link = await addLink(a, "https://emoji.test/note.txt");
     const body = `${"a".repeat(79)}\u{1F600}\u{1F600} more words\nsecond line`;
