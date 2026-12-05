@@ -20,8 +20,9 @@ describe("loadItem", () => {
     expect(calls.filters).toEqual([`id=${ID}`, `user_id=${USER}`]);
     expect(calls.limit).toBe(1);
     expect(calls.columns[0]).not.toContain("*");
-    // Not on main yet: the read must work without the capture-token column.
-    expect(calls.columns[0]).not.toContain("capture_token");
+    // Of the token, the label only: never its hash, its id or its times.
+    expect(calls.columns[0]).toContain("capture_tokens(label)");
+    expect(calls.columns[0]).not.toMatch(/token_hash|revoked_at|last_used_at|capture_token_id/);
   });
 
   it("answers null for no row: never existed, deleted and another account's are the same read", async () => {
@@ -141,6 +142,17 @@ describe("toItemDetail", () => {
     expect(toItemDetail(stored({ kind: "image", file_path: `${USER}/x.png` })).image).toEqual({ url: null });
     expect(toItemDetail(stored({ kind: "note" }), `${STORAGE}/signed`).image).toBeNull();
     expect(toItemDetail(stored({ kind: "link" }), `${STORAGE}/signed`).image).toBeNull();
+  });
+
+  it("sends the label of the token that added the item, revoked or not, and none when there is no token", () => {
+    expect(toItemDetail(stored({ capture_tokens: { label: "Phone shortcut" } })).tokenLabel).toBe("Phone shortcut");
+    expect(toItemDetail(stored({ capture_tokens: [{ label: "Phone shortcut" }] })).tokenLabel).toBe("Phone shortcut");
+    // A session saved it, or the token row is gone.
+    for (const none of [null, undefined, [], { label: null }, { label: "" }, { label: "   " }]) {
+      expect(toItemDetail(stored({ capture_tokens: none })).tokenLabel).toBeNull();
+    }
+    // Shown also on an item marked don't analyze: it is not part of a description.
+    expect(toItemDetail(stored({ skip_ai: true, capture_tokens: { label: "Phone shortcut" } })).tokenLabel).toBe("Phone shortcut");
   });
 
   it("sends the address for a link only", () => {

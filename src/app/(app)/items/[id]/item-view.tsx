@@ -46,6 +46,11 @@ const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 // Kept under the link's lifetime on the server (5 minutes), so a link that is
 // about to stop working is replaced before it is used again.
 const LINK_FRESH_MS = 4 * 60_000;
+// "Checking…" stays at least this long, so a press is always seen to do something.
+const CHECKING_MIN_MS = 600;
+// A button that is busy keeps keyboard focus: it is marked, not disabled,
+// and its handler ignores presses meanwhile.
+const BUSY = "aria-disabled:text-muted";
 const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
 const browserFetch: Fetcher = (input, init) => fetch(input, init);
 
@@ -254,7 +259,9 @@ function PendingBlock({ item, owner, onItem, say, settle }: PendingProps) {
       setChecking(true);
       setProblem(null);
     }
+    const shown = pressed ? new Promise((resolve) => setTimeout(resolve, CHECKING_MIN_MS)) : null;
     const result = await fetchItem(browserFetch, item.id, STORAGE_BASE, owner);
+    await shown;
     busy.current = false;
     if (pressed) setChecking(false);
     if (isRefusal(result)) {
@@ -281,7 +288,7 @@ function PendingBlock({ item, owner, onItem, say, settle }: PendingProps) {
     <section className="mt-5">
       <StatusWords tone="pending">{rowView({ kind: item.kind, status: "pending", site: null }).status?.text ?? ""}</StatusWords>
       <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
-      <Button variant="text" onClick={() => void check(true)} disabled={checking} className="mt-1">
+      <Button variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
         {checking ? "Checking…" : "Check now"}
       </Button>
       {/* Always present, so a screen reader announces a problem when it appears. */}
@@ -415,7 +422,7 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
       </p>
       {short === null ? null : (
         <>
-          <Button variant="outlined" onClick={open ? showLess : () => void showAll()} disabled={phase === "loading"} aria-expanded={open} className="mt-2 w-auto!">
+          <Button variant="outlined" onClick={open ? showLess : () => void showAll()} aria-disabled={phase === "loading" || undefined} aria-expanded={open} className={`mt-2 w-auto! ${BUSY}`}>
             {phase === "loading" ? "Loading…" : open ? "Show less" : "Show all"}
             <span className="sr-only"> {what}</span>
           </Button>
@@ -437,7 +444,10 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
  */
 function LinkBlock({ address }: { address: string }) {
   const target = linkTarget(address);
-  const short = shortAddress(address);
+  // The address as the browser will read it, so its host is spelled as on the
+  // host line (`xn--` included). One that cannot be opened is shown as saved.
+  const written = target ? target.href : address;
+  const short = shortAddress(written);
   const [full, setFull] = useState(false);
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   const [announcement, setAnnouncement] = useState("");
@@ -469,7 +479,7 @@ function LinkBlock({ address }: { address: string }) {
       ) : null}
       {/* Left to right and on its own, so nothing in the address can reorder the text around it. */}
       <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : ""}`}>
-        <bdi>{full || short === null ? address : short}</bdi>
+        <bdi>{full || short === null ? written : short}</bdi>
         {short === null ? null : (
           <>
             {" "}

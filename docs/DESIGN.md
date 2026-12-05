@@ -566,6 +566,8 @@ For link items, in every status. It is where the owner sees where the link reall
 
 An address that is not `http` or `https`, or that the parser cannot read: no host line and no "Open link" button. The address shows as text, and under it one line in `meta`, `muted` says it cannot be opened. "Copy link" stays. Not rendered.
 
+The address line shows the host in the same form as the host line, including `xn--`. The two lines never show different spellings of one host.
+
 Link items show no picture. Link thumbnails are not built.
 
 ### Image block
@@ -729,7 +731,8 @@ Deleting an item; editing the note, title, summary or tags; changing "don't anal
 
 The item page is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
 
-- **No token line.** "Added with <label>" is not shown for any item: the column that records which capture token saved an item is not in the database yet. The page draws the line when the reply carries a label, so adding it later is a small change.
+- **Token line.** Built as designed: "Added with " and the label, also when the token has since been revoked. An item whose token has been deleted shows no line, because deleting a token clears the record of what it added.
+- **The address line shows the address as the browser reads it**, taken from the same parse as the host line and the button: the host in lower case and in its `xn--` form, and characters such as spaces or quotes in their percent-encoded form. An address that cannot be opened is shown exactly as saved. "Copy link" copies the address exactly as saved in both cases.
 - **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) is not built. A failed item's block ends after its paragraph.
 - **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
 - **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
@@ -738,7 +741,8 @@ The item page is built to this section. These are the places where the build dif
 - **Home on return.** The rows, the loaded pages, the scroll position and focus come back as designed, and a row whose item became ready while it was open shows that. Thumbnails on home are not asked for again on return, so one whose link has run out shows the placeholder until home is loaded again.
 - **Wordmark.** On the item page the wordmark goes to home as a new step, at the top of the list; "Back" and the browser's back button return to where the list was.
 - **Not found.** The screen is the one in [Built in USE-18](#built-in-use-18), with the wordmark alone in the top bar. The tab title stays "Saved item · Tuckaway".
-- **Out of date.** The notice replaces the item, and the top bar keeps only the wordmark. On a phone the floating Save button on home still shows next to the notice, as before.
+- "Checking…" shows for at least 600ms, so a press is always seen to do something.
+- Out of date: the notice replaces the page. The top bar shows the wordmark alone, and the floating Save button is not shown.
 
 ## Accessibility checks
 
@@ -749,6 +753,7 @@ The item page is built to this section. These are the places where the build dif
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
+- A button that shows a busy label, such as "Loading…" or "Checking…", keeps keyboard focus while busy and after. It is marked `aria-disabled`, never `disabled`.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
 - Two buttons with the same visible label on one page ("Show all", "Try again") have different accessible names.
 - An accessible name that includes saved data is made of text nodes, visible or visually hidden, never of an attribute.

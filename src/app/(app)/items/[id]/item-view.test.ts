@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -5,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ItemDetail } from "@/lib/items/detail";
 import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
+import { AddControl } from "../../add-control";
 import { SaveProvider } from "../../save-provider";
 import { ItemLoadError, ItemScreen } from "./item-view";
 
@@ -152,6 +156,9 @@ describe("the item page, rendered", () => {
     const html = render(detail({ url: "https://www.bücher.example:8443/katalog", title: null }));
     expect(html).toContain("<bdi>www.xn--bcher-kva.example:8443</bdi>");
     expect(anchors(html)[0].attributes.get("href")).toBe("https://www.xn--bcher-kva.example:8443/katalog");
+    // The address line spells the host as the host line does: never two spellings of one host.
+    expect(html).toContain('<bdi>https://www.xn--bcher-kva.example:8443/katalog</bdi>');
+    expect(html).not.toContain("b\u00fccher");
     // With no title, the heading is the host too, never the address.
     expect(html).toContain('<span class="sr-only">Link: </span><bdi>www.xn--bcher-kva.example:8443</bdi>');
     // A look-alike name is shown as what it is.
@@ -195,7 +202,8 @@ describe("the item page, rendered", () => {
     const address = 'https://example.com/"><script>alert(1)</script>';
     const html = render(detail({ url: address }));
     expectOnlyOwnMarkup(html);
-    expect(html).toContain(escaped(address));
+    // The address line shows the address as the browser reads it.
+    expect(html).toContain("<bdi>https://example.com/%22%3E%3Cscript%3Ealert(1)%3C/script%3E</bdi>");
     expect(anchors(html)[0].attributes.get("href")).toBe("https://example.com/%22%3E%3Cscript%3Ealert(1)%3C/script%3E");
   });
 
@@ -341,6 +349,45 @@ describe("the item page, rendered", () => {
 
   it("shows the label of the token an item was added with, when the reply carries one", () => {
     expect(render(detail({ tokenLabel: "My phone" }))).toContain("Added with <bdi>My phone</bdi>");
+  });
+});
+
+// A disabled button drops keyboard focus when it becomes disabled. The two
+// buttons that show a busy label are marked `aria-disabled` instead and ignore
+// presses in their handlers, so focus stays on them while busy and after.
+describe("buttons that show a busy label", () => {
+  const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+
+  it("are never given the disabled attribute, on any state of the page", () => {
+    expect(source).not.toMatch(/\sdisabled[={\s>]/);
+    for (const item of [detail({ status: "pending" }), detail({ note: "n".repeat(5000), text: { start: "x".repeat(1200), more: true } }), detail({ kind: "image", url: null, image: { url: null } })]) {
+      const html = render(item);
+      expect(tagsOf(html).filter((tag) => tag.name === "button").length).toBeGreaterThan(0);
+      expect(tagsOf(html).filter((tag) => tag.attributes.has("disabled"))).toEqual([]);
+    }
+  });
+
+  it("are marked aria-disabled while busy, by the busy state itself, and styled from that mark", () => {
+    expect(source).toContain("aria-disabled={checking || undefined}");
+    expect(source).toContain('aria-disabled={phase === "loading" || undefined}');
+    expect(source.match(/\$\{BUSY\}/g)).toHaveLength(2);
+    // Not busy when first drawn.
+    expect(render(detail({ status: "pending" }))).not.toContain("aria-disabled=");
+  });
+
+  it("ignore a press while busy, and keep Checking… on screen long enough to be seen", () => {
+    expect(source).toContain("if (busy.current) return;");
+    expect(source).toContain('if (!load || phase === "loading") return;');
+    expect(source).toMatch(/CHECKING_MIN_MS = 600;/);
+  });
+});
+
+describe("the floating Save button", () => {
+  const save = (shared: SaveState) => renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(AddControl)));
+
+  it("is not drawn while the page is out of date, and is drawn otherwise", () => {
+    expect(save(INITIAL_SAVE_STATE)).toMatch(/<button type="button" class="fixed [^"]*">/);
+    expect(save({ ...INITIAL_SAVE_STATE, owner: OWNER, stale: true })).not.toMatch(/<button type="button" class="fixed /);
   });
 });
 

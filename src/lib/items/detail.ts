@@ -27,9 +27,14 @@ const contentSchema = z.object({
   extracted_text: z.string().nullable(),
 });
 
-// Named columns only. When the capture-token column exists on main, the
-// token's label is read here (see `tokenLabel` below) and nowhere else.
-const COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title, summary, tags, extracted_text)";
+// Named columns only. Of the capture token that added an item, the label and
+// nothing else: its hash is not granted to a signed-in user, and its id, its
+// times and whether it is revoked are not the item page's to show. The token
+// row is read through the caller's own session like the item, so row-level
+// security decides that it exists; the item can only name its owner's token.
+const COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title, summary, tags, extracted_text), capture_tokens(label)";
+
+const tokenSchema = z.object({ label: z.string().nullable() });
 
 const rowSchema = z.object({
   id: z.string().refine(isUuid),
@@ -42,6 +47,8 @@ const rowSchema = z.object({
   file_path: z.string().nullable(),
   // One object or a list of at most one, depending on how the database API reads the relationship.
   item_content: z.union([contentSchema, z.array(contentSchema)]).nullable(),
+  // Null when a session saved the item, or when the token has been deleted.
+  capture_tokens: z.union([tokenSchema, z.array(tokenSchema)]).nullable().optional(),
 });
 
 /** The item as stored. It holds the file path and the whole read text, so it never leaves the server as it is. */
@@ -63,7 +70,7 @@ export type ItemDetail = {
   tags: string[];
   /** The start of the read text and whether there is more. Null when there is none. */
   text: { start: string; more: boolean } | null;
-  /** The label of the capture token that added the item. Always null until the token column is on main. */
+  /** The label of the capture token that added the item, revoked or not. Null when a session added it or the token is deleted. Untrusted text. */
   tokenLabel: string | null;
   /** Image items only. `url` is a signed link, or null when one could not be made. */
   image: { url: string | null } | null;
@@ -139,10 +146,7 @@ export function toItemDetail(row: StoredItem, imageUrl: string | null = null): I
     summary: filled(content?.summary),
     tags: (content?.tags ?? []).filter((tag) => tag !== ""),
     text: text === null ? null : takeCodePoints(text, TEXT_START_CODE_POINTS),
-    // To add the "Added with <label>" line: read the token's label in
-    // `COLUMNS`, add it to `rowSchema`, and set it here. The page already
-    // draws the line when this is not null.
-    tokenLabel: null,
+    tokenLabel: filled((Array.isArray(row.capture_tokens) ? row.capture_tokens[0] : row.capture_tokens)?.label?.trim()),
     image: row.kind === "image" ? { url: imageUrl } : null,
   };
 }

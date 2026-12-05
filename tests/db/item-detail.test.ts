@@ -323,6 +323,95 @@ describe.each(ROUTES)("another account's item, at the %s endpoint", (route) => {
   });
 });
 
+// "Added with <label>": which capture token saved an item. The column is
+// written here with the service key, standing in for the database function
+// that saves with a token; it is read with the owner's own session.
+describe("the label of the token that added an item", () => {
+  const HOSTILE_LABEL = '<img src=x onerror=alert(1)>"><script>alert(2)</script>';
+  let tokenId: string;
+
+  const labelSeenBy = async (user: User, id: string) => (await (await ask("detail", user, id)).json()).item?.tokenLabel;
+
+  beforeAll(async () => {
+    for (const user of [a, b]) {
+      const set = await admin.from("items").update({ capture_token_id: user.tokenId }).eq("id", user.itemId).eq("user_id", user.id);
+      if (set.error) throw new Error(`seed: ${set.error.message}`);
+    }
+    tokenId = a.tokenId;
+  });
+
+  it("is sent with the owner's own item, and is null for an item a session saved", async () => {
+    expect(await labelSeenBy(a, a.itemId)).toBe("alice phone");
+    expect(await labelSeenBy(a, a.imageItemId)).toBeNull();
+    // And each user sees their own, so the next test cannot pass on an empty table.
+    expect(await labelSeenBy(b, b.itemId)).toBe("bob phone");
+  });
+
+  it("never reaches another account, by any id", async () => {
+    for (const route of ROUTES) {
+      for (const id of [b.itemId, b.imageItemId, b.tokenId, b.id]) {
+        const text = await (await ask(route, a, id)).text();
+        expect(text).not.toContain("bob phone");
+        expect(text).not.toContain(b.tokenId);
+      }
+    }
+    for (const id of [a.itemId, a.imageItemId]) {
+      const text = await (await ask("detail", a, id)).text();
+      expect(text).not.toContain("bob");
+      // The token's id, its hash and its times are not sent, even the caller's own.
+      expect(text).not.toContain(a.tokenId);
+      expect(text).not.toMatch(/token_hash|revoked|last_used|capture_token/);
+    }
+    // A's own session cannot read B's token row, with or without the item.
+    const direct = await a.client.from("capture_tokens").select("label").eq("id", b.tokenId);
+    expect(direct.data ?? []).toEqual([]);
+    const joined = await a.client.from("items").select("id, capture_tokens(label)").eq("id", b.itemId);
+    expect(joined.data ?? []).toEqual([]);
+  });
+
+  it("cannot be made to name another account's token: the database refuses, also for the service key", async () => {
+    const crossed = await admin.from("items").update({ capture_token_id: b.tokenId }).eq("id", a.imageItemId).eq("user_id", a.id);
+    expect(crossed.error).not.toBeNull();
+    const own = await a.client.from("items").update({ capture_token_id: b.tokenId }).eq("id", a.imageItemId).select("id");
+    expect(own.data ?? []).toEqual([]);
+    expect(await labelSeenBy(a, a.imageItemId)).toBeNull();
+  });
+
+  it("cannot be read with the token's hash: that column is not granted to a session", async () => {
+    const hash = await a.client.from("items").select("id, capture_tokens(token_hash)").eq("id", a.itemId);
+    expect(hash.error).not.toBeNull();
+    expect(JSON.stringify(hash.data ?? null)).not.toMatch(/[0-9a-f]{64}/);
+  });
+
+  it("is sent as the text it is when it holds markup", async () => {
+    const renamed = await admin.from("capture_tokens").update({ label: HOSTILE_LABEL }).eq("id", tokenId).eq("user_id", a.id);
+    expect(renamed.error).toBeNull();
+    try {
+      const response = await ask("detail", a, a.itemId);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect((await response.json()).item.tokenLabel).toBe(HOSTILE_LABEL);
+    } finally {
+      await admin.from("capture_tokens").update({ label: "alice phone" }).eq("id", tokenId).eq("user_id", a.id);
+    }
+  });
+
+  it("is still sent after the token is revoked, and is gone once the token is deleted", async () => {
+    const revoked = await a.client.from("capture_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", tokenId).select("revoked_at");
+    expect(revoked.data?.[0]?.revoked_at).toEqual(expect.any(String));
+    expect(await labelSeenBy(a, a.itemId)).toBe("alice phone");
+
+    const deleted = await a.client.from("capture_tokens").delete().eq("id", tokenId).select("id");
+    expect(deleted.data).toEqual([{ id: tokenId }]);
+    const response = await ask("detail", a, a.itemId);
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(JSON.parse(text).item.tokenLabel).toBeNull();
+    expect(text).not.toContain("alice phone");
+    // B's is untouched.
+    expect(await labelSeenBy(b, b.itemId)).toBe("bob phone");
+  });
+});
+
 describe("the item page's loader", () => {
   it("loads the signed-in user's own item, with its owner", async () => {
     const page = await jars.current.run(a.jar, () => loadItemPage(a.itemId));
