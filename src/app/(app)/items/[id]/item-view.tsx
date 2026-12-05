@@ -24,7 +24,8 @@ import {
 import { noteSeen } from "@/lib/items/opened";
 import { rowView, toListItem } from "@/lib/items/summary";
 
-import { MetaPart, StaleNotice } from "../../item-list";
+import { StaleNotice } from "../../item-list";
+import { MetaPart } from "../../item-row";
 import { useSave } from "../../save-provider";
 
 // The item page. Everything saved is untrusted, whoever wrote it: a person, a

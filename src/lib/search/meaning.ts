@@ -1,0 +1,23 @@
+import { createEmbedderFromConfig } from "@/lib/ai/adapter";
+import { readEmbedConfig } from "@/lib/ai/config";
+
+import { readSearchSettings } from "./config";
+import type { Meaning } from "./search";
+
+/**
+ * The meaning half of search, from settings. With no embedding model set it
+ * is off, and the search settings are not read at all. Wrong settings, for
+ * the model or for search, are a configuration error: searches then run by
+ * keyword, and each one's log line says `config_error` until it is fixed.
+ * The provider is reached only through the AI adapter (`src/lib/ai/`).
+ */
+export function meaningFromEnv(env: Record<string, string | undefined> = process.env): Meaning {
+  try {
+    const embedder = createEmbedderFromConfig(readEmbedConfig(env));
+    if (!embedder) return { state: "off" };
+    return { state: "on", embedder, settings: readSearchSettings(env) };
+  } catch {
+    // The cause is not logged from here: only fixed codes leave search.
+    return { state: "config_error" };
+  }
+}

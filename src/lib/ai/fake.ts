@@ -11,7 +11,23 @@ export const FAKE_EMBEDDING_DIMENSIONS = 64;
 const SUMMARY = "Placeholder description written by the built-in fake model. No AI provider was called.";
 const TAGS = ["fake", "placeholder"];
 
-const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/**
+ * The only "meaning" the fake embedding model knows: each word on the left is
+ * read as the word on the right. It lets a test save "sell the automobile"
+ * and find it by "car", which shares no word with it, without a real model.
+ * The list is fixed. Changing it changes the vectors, so the model id
+ * (`FAKE_MODELS.AI_EMBED`) must change with it.
+ */
+export const FAKE_SYNONYMS: Readonly<Record<string, string>> = {
+  automobile: "car",
+  physician: "doctor",
+  film: "movie",
+  sofa: "couch",
+  purchase: "buy",
+};
+
+const words = (text: string) =>
+  (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => (Object.hasOwn(FAKE_SYNONYMS, word) ? FAKE_SYNONYMS[word] : word));
 
 // 32-bit FNV-1a. Not for security: it only spreads words over the vector.
 function hash(word: string): number {
@@ -57,8 +73,9 @@ export function fakeDescription(input: { text: string; image?: FakeImage }): Des
 }
 
 /**
- * A unit-length vector built from hashed words. Texts that share words get
- * similar vectors, which is enough for search tests to be meaningful.
+ * A unit-length vector built from hashed words. Texts that share words, or
+ * words the synonym list reads as the same, get similar vectors, which is
+ * enough for search tests to be meaningful.
  */
 export function fakeEmbedding(text: string): number[] {
   const vector = new Array<number>(FAKE_EMBEDDING_DIMENSIONS).fill(0);
@@ -119,7 +136,7 @@ export function createFakeLanguageModel(): LanguageModel {
 export function createFakeEmbeddingModel(): EmbeddingModel {
   const model = new MockEmbeddingModelV4({
     provider: "fake",
-    modelId: "embed-v1",
+    modelId: "embed-v2",
     doEmbed: async ({ values }) => {
       model.doEmbedCalls.length = 0;
       return {

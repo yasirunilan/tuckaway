@@ -12,7 +12,8 @@ const KINDS = ["link", "image", "note"];
 const STATUSES = ["pending", "ready", "failed"];
 const TIMEOUT_MS = 15_000;
 
-function toItem(value: unknown, storageBase: string): ListItem | null {
+/** One row of a reply, checked field by field, or null when it is not a row. Search results are read with it too. */
+export function toItem(value: unknown, storageBase: string): ListItem | null {
   if (value === null || typeof value !== "object") return null;
   const item = value as Record<string, unknown>;
   if (typeof item.id !== "string" || typeof item.title !== "string" || typeof item.createdAt !== "string") return null;

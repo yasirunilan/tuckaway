@@ -27,9 +27,11 @@ const DEFAULT_DESCRIBE = { provider: "anthropic", model: "claude-haiku-5-5" } as
 
 /**
  * The built-in stand-in models. They call no provider, so a local setup needs
- * no key. The ids are fixed because they are stored with every result.
+ * no key. The ids are fixed because they are stored with every result. The
+ * embedding id changes whenever the fake vectors do (v2 added a synonym
+ * list), so vectors of two versions are never compared with each other.
  */
-export const FAKE_MODELS = { AI_DESCRIBE: "describe-v1", AI_EMBED: "embed-v1" } as const;
+export const FAKE_MODELS = { AI_DESCRIBE: "describe-v1", AI_EMBED: "embed-v2" } as const;
 
 const optional = z
   .string()
@@ -77,6 +79,21 @@ function finishJob(job: Partial<JobConfig>, prefix: keyof typeof FAKE_MODELS): J
 }
 
 /**
+ * The embed job's settings alone, or null when embeddings are off. For a
+ * caller that never describes anything, such as search: it must work whether
+ * or not the describe job is set up.
+ */
+export function readEmbedConfig(env: Record<string, string | undefined> = process.env): JobConfig | null {
+  const embed = readJob(env, "AI_EMBED");
+  if (embed.provider === "anthropic") {
+    throw new AiConfigError(
+      "AI_EMBED_PROVIDER cannot be anthropic: Anthropic has no embedding models. Use openai, google, gateway or openai-compatible.",
+    );
+  }
+  return embed.provider !== undefined || embed.model !== undefined ? finishJob(embed, "AI_EMBED") : null;
+}
+
+/**
  * Read the AI settings. Each job (describe, embed) picks its own provider,
  * model, key and endpoint, so they can come from different vendors.
  */
@@ -84,16 +101,10 @@ export function readAiConfig(env: Record<string, string | undefined> = process.e
   const describe = readJob(env, "AI_DESCRIBE");
   if (!describe.provider && !describe.model) Object.assign(describe, DEFAULT_DESCRIBE);
 
-  const embed = readJob(env, "AI_EMBED");
-  const embedConfigured = embed.provider !== undefined || embed.model !== undefined;
-  if (embed.provider === "anthropic") {
-    throw new AiConfigError(
-      "AI_EMBED_PROVIDER cannot be anthropic: Anthropic has no embedding models. Use openai, google, gateway or openai-compatible.",
-    );
-  }
+  const embed = readEmbedConfig(env);
 
   return {
     describe: finishJob(describe, "AI_DESCRIBE"),
-    embed: embedConfigured ? finishJob(embed, "AI_EMBED") : null,
+    embed,
   };
 }

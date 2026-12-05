@@ -140,3 +140,12 @@ export function ExternalLinkIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function SearchIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="9" cy="9" r="5.25" />
+      <path d="m13 13 3.5 3.5" />
+    </Icon>
+  );
+}

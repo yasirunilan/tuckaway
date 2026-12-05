@@ -1046,7 +1046,7 @@ describe("a valid token is refused everywhere else", () => {
 
   it("finds the app's route handlers", () => {
     const found = routeFiles.map((file) => path.relative(apiRoot, path.dirname(file)).split(path.sep).join("/"));
-    expect(found).toEqual(expect.arrayContaining(["capture", "capture/upload", "worker/run", "items", "session"]));
+    expect(found).toEqual(expect.arrayContaining(["capture", "capture/upload", "worker/run", "items", "session", "search"]));
   });
 
   // The two routes that read for a session. Named here as well as found by
@@ -1069,6 +1069,35 @@ describe("a valid token is refused everywhere else", () => {
     // And the same routes do answer the owner's session, so the refusals above mean something.
     const own = await withJar(a.jar, () => GET(new NextRequest(`${SITE}${routePath}`, { method: "GET", headers: { host: HOST, cookie: cookieHeader(a.jar), "x-tuckaway-account": a.id } })));
     expect([200, 204]).toContain(own.status);
+  });
+
+  // Search reads everything its owner saved, so it is named here as well as
+  // found by the walk below. A token must not search (USE-20).
+  it("cannot search through POST /api/search: refused by the proxy, and by the route itself, with or without the account header", async () => {
+    const { POST } = await import("@/app/api/search/route");
+    const post = (headers: Record<string, string>) =>
+      new NextRequest(`${SITE}/api/search`, { method: "POST", headers: { host: HOST, origin: SITE, "sec-fetch-site": "same-origin", "content-type": "application/json", ...headers }, body: JSON.stringify({ q: "seed" }) });
+    const replies: string[] = [];
+    for (const account of [undefined, a.id, b.id]) {
+      const headers = { ...bearer(), ...(account ? { "x-tuckaway-account": account } : {}) };
+      const gate = await proxy(post(headers));
+      expect(gate.headers.get("x-middleware-next"), "proxy").not.toBe("1");
+      replies.push(await show(gate));
+      // Past the proxy, as if it were not there: the route wants a session too.
+      replies.push(await show(await withJar(undefined, () => POST(post(headers)))));
+    }
+    expect(new Set(replies)).toEqual(new Set([UNAUTHORIZED]));
+    // The same request with the owner's session is answered, so the refusals above mean something.
+    // No embedding model for this one search, so nothing is counted for it either.
+    const model = process.env.AI_EMBED_PROVIDER;
+    delete process.env.AI_EMBED_PROVIDER;
+    const own = await withJar(a.jar, () => POST(post({ cookie: cookieHeader(a.jar), "x-tuckaway-account": a.id })));
+    if (model !== undefined) process.env.AI_EMBED_PROVIDER = model;
+    expect(own.status).toBe(200);
+    expect((await own.json()).owner).toBe(a.id);
+    // And the token did not count a search against anyone.
+    const counted = await admin.from("usage").select("search_embeddings").in("user_id", [a.id, b.id]);
+    expect((counted.data ?? []).every((row) => row.search_embeddings === 0)).toBe(true);
   });
 
   it("is refused by every app route handler except the two capture routes, the worker route included", async () => {

@@ -68,7 +68,12 @@ function titleOf(row: Row): string | null {
  * rights. A page without thumbnails is still a page, so any failure here
  * means placeholders, not an error.
  */
-async function signThumbnails(supabase: SupabaseClient, userId: string, rows: Row[], storageBase: string): Promise<Map<string, string>> {
+export async function signThumbnails(
+  supabase: SupabaseClient,
+  userId: string,
+  rows: Pick<Row, "kind" | "file_path">[],
+  storageBase: string,
+): Promise<Map<string, string>> {
   const links = new Map<string, string>();
   // Storage applies the folder rule when it signs. This filter only keeps a
   // row that could never be signed from spoiling the request for the others.

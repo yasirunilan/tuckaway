@@ -12,7 +12,7 @@ import {
 
 import { cutText, hasVisibleCharacter } from "@/lib/text";
 
-import { readAiConfig, type AiConfig } from "./config";
+import { readAiConfig, readEmbedConfig, type AiConfig, type JobConfig } from "./config";
 import { embeddingModelFor, languageModelFor } from "./models";
 import { describeSchema, normalizeDescription, type Description } from "./schema";
 
@@ -28,13 +28,26 @@ export type DescribeResult =
 
 export type EmbedResult = { embedding: number[]; dimensions: number; model: string; tokens: number };
 
-/** `signal` lets the caller cut a call off at its deadline. An aborted call throws. */
-export type CallOptions = { signal?: AbortSignal };
+/**
+ * `signal` lets the caller cut a call off at its deadline. An aborted call
+ * throws. `maxRetries` is how often a failed embed call is sent again; left
+ * out, the AI SDK's own default applies (two more tries). A caller with
+ * someone waiting for the answer passes 0.
+ */
+export type CallOptions = { signal?: AbortSignal; maxRetries?: number };
 
 export type AiAdapter = {
   /** Turn one item into a title, summary, type, tags and extracted text. */
   describe(input: DescribeInput, options?: CallOptions): Promise<DescribeResult>;
   /** Turn text into a vector. Returns null when embeddings are switched off. */
+  embed(text: string, options?: CallOptions): Promise<EmbedResult | null>;
+};
+
+/** The embed job on its own, for a caller that only ever turns text into a vector. */
+export type Embedder = {
+  /** The id stored with every vector this model produced, as `provider/model`. */
+  model: string;
+  /** Returns null for text that is blank. */
   embed(text: string, options?: CallOptions): Promise<EmbedResult | null>;
 };
 
@@ -88,8 +101,27 @@ function userContent(input: DescribeInput) {
   ];
 }
 
+/** The embedder for a ready-made model. Tests pass fakes here. */
+export function createEmbedder(embed: NonNullable<AdapterModels["embed"]>): Embedder {
+  return {
+    model: embed.id,
+    async embed(text, options) {
+      const value = cutText(text.trim(), MAX_EMBED_CHARS);
+      if (!value) return null;
+      const result = await sdkEmbed({ model: embed.model, value, abortSignal: options?.signal, maxRetries: options?.maxRetries });
+      return {
+        embedding: result.embedding,
+        dimensions: result.embedding.length,
+        model: embed.id,
+        tokens: result.usage.tokens ?? 0,
+      };
+    },
+  };
+}
+
 /** Build an adapter from ready-made models. Tests pass fakes here. */
 export function createAiAdapter(models: AdapterModels): AiAdapter {
+  const embedder = models.embed ? createEmbedder(models.embed) : null;
   return {
     async describe(input, options) {
       const model = models.describe.id;
@@ -126,23 +158,24 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
     },
 
     async embed(text, options) {
-      if (!models.embed) return null;
-      const value = cutText(text.trim(), MAX_EMBED_CHARS);
-      if (!value) return null;
-      const result = await sdkEmbed({ model: models.embed.model, value, abortSignal: options?.signal });
-      return {
-        embedding: result.embedding,
-        dimensions: result.embedding.length,
-        model: models.embed.id,
-        tokens: result.usage.tokens ?? 0,
-      };
+      return embedder ? embedder.embed(text, options) : null;
     },
   };
 }
 
+const id = (job: { provider: string; model: string }) => `${job.provider}/${job.model}`;
+
+/**
+ * The embedder from settings, or null when no embedding model is set. It
+ * reads the embed settings only, so it works when the describe job is not set
+ * up. Throws `AiConfigError` when the embed settings are incomplete.
+ */
+export function createEmbedderFromConfig(config: JobConfig | null = readEmbedConfig()): Embedder | null {
+  return config ? createEmbedder({ model: embeddingModelFor(config), id: id(config) }) : null;
+}
+
 /** Build the adapter from settings. This is what the app uses. */
 export function createAiAdapterFromConfig(config: AiConfig = readAiConfig()): AiAdapter {
-  const id = (job: { provider: string; model: string }) => `${job.provider}/${job.model}`;
   return createAiAdapter({
     describe: { model: languageModelFor(config.describe), id: id(config.describe) },
     embed: config.embed ? { model: embeddingModelFor(config.embed), id: id(config.embed) } : null,

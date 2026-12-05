@@ -78,7 +78,7 @@ export function seenFor(owner: string): ReadonlyMap<string, SeenRow> {
 }
 
 /** The rows with what the item page has since seen of them laid over. An image still uploading is left alone. */
-export function withSeen(rows: ListItem[], seenRows: ReadonlyMap<string, SeenRow>): ListItem[] {
+export function withSeen<Row extends ListItem>(rows: Row[], seenRows: ReadonlyMap<string, SeenRow>): Row[] {
   if (seenRows.size === 0) return rows;
   return rows.map((row) => {
     const now = seenRows.get(row.id);

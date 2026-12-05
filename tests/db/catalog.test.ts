@@ -56,12 +56,47 @@ describe("the rest of the schema", () => {
     expect(views.map((row) => row.relname)).toEqual([]);
   });
 
-  it("exposes no function to the API", async () => {
+  // Every function a signed-in user can call through the API, exactly. A
+  // function runs code inside the database on a user's request, so each one
+  // is reviewed before it is listed: add a line here only together with
+  // cross-account tests for the function (threat 8). One entry per line, in
+  // alphabetical order.
+  const API_FUNCTIONS = [
+    { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
+    { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer", definer: false },
+  ];
+
+  it("exposes exactly the reviewed functions to signed-in users", async () => {
+    const functions = await sql`
+      select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, p.prosecdef as definer
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
+      order by p.proname, 2`;
+    expect(functions.map((row) => ({ ...row }))).toEqual(API_FUNCTIONS);
+  });
+
+  it("exposes no function to signed-out visitors or to everyone", async () => {
     const functions = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public'
-        and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))`;
+        and (has_function_privilege('anon', p.oid, 'execute')
+          -- a grant to PUBLIC, which every role inherits
+          or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE'))`;
     expect(functions.map((row) => row.proname)).toEqual([]);
+  });
+
+  it("lets no API function name a user, and keeps the service key away from them", async () => {
+    // The user is always the session's. A uuid parameter would be a way to
+    // name another one. The functions a user can call are for users: the
+    // service role, which bypasses row-level security, cannot run them.
+    const functions = await sql`
+      select p.proname as name,
+             exists (select 1 from unnest(p.proargtypes::oid[]) t where t = 'uuid'::regtype) as takes_uuid,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
+      order by p.proname`;
+    expect(functions.map((row) => ({ ...row }))).toEqual(API_FUNCTIONS.map(({ name }) => ({ name, takes_uuid: false, service_role: false })));
   });
 
   it("pins the search path of every privileged function", async () => {

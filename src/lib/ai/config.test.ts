@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AiConfigError, readAiConfig } from "./config";
+import { AiConfigError, readAiConfig, readEmbedConfig } from "./config";
 
 describe("readAiConfig", () => {
   it("defaults the describe job to Claude Haiku and leaves embeddings off", () => {
@@ -61,5 +61,29 @@ describe("readAiConfig", () => {
   ])("rejects bad settings %#", (env, message) => {
     expect(() => readAiConfig(env)).toThrow(AiConfigError);
     expect(() => readAiConfig(env)).toThrow(message);
+  });
+});
+
+describe("readEmbedConfig", () => {
+  it("is null when no embedding model is set, whatever the describe settings are", () => {
+    expect(readEmbedConfig({})).toBeNull();
+    // The describe job is not set up here: readAiConfig would throw.
+    expect(readEmbedConfig({ AI_DESCRIBE_PROVIDER: "openai" })).toBeNull();
+    expect(readEmbedConfig({ AI_EMBED_PROVIDER: " ", AI_EMBED_MODEL: "" })).toBeNull();
+  });
+
+  it("reads the embed job without needing the describe job", () => {
+    expect(readEmbedConfig({ AI_EMBED_PROVIDER: "openai", AI_EMBED_MODEL: "text-embedding-3-small", AI_EMBED_API_KEY: "k" })).toMatchObject({ provider: "openai", model: "text-embedding-3-small" });
+    expect(readEmbedConfig({ AI_EMBED_PROVIDER: "fake" })).toEqual({ provider: "fake", model: "embed-v2" });
+  });
+
+  it.each([
+    [{ AI_EMBED_PROVIDER: "anthropic", AI_EMBED_MODEL: "m", AI_EMBED_API_KEY: "k" }, /no embedding models/],
+    [{ AI_EMBED_MODEL: "m" }, /AI_EMBED_PROVIDER is not set/],
+    [{ AI_EMBED_PROVIDER: "openai", AI_EMBED_MODEL: "m" }, /AI_EMBED_API_KEY is not set/],
+    [{ AI_EMBED_PROVIDER: "fake", AI_EMBED_MODEL: "embed-v1" }, /must be blank or "embed-v2"/],
+  ])("rejects bad settings %#", (env, message) => {
+    expect(() => readEmbedConfig(env)).toThrow(AiConfigError);
+    expect(() => readEmbedConfig(env)).toThrow(message);
   });
 });

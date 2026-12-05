@@ -1,0 +1,531 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
+import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+
+import { DEFAULT_SEARCH_SETTINGS, type SearchSettings } from "./config";
+import { handleSearch, MAX_BODY_BYTES, type SearchDeps } from "./handlers";
+import { createSearchLogger } from "./log";
+import type { Meaning } from "./search";
+import { row, stubClient, type Calls, type Script } from "./testing";
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const HOST = "tuckaway.example";
+const ORIGIN = `https://${HOST}`;
+// A query that would be recognised anywhere it leaked to.
+const QUERY = "SENTINEL-7f3a9c divorce lawyer";
+const VECTOR = [0.6, 0.8];
+
+let lines: string[];
+let signedInAs: string | null;
+let calls: Calls;
+let meaning: () => Meaning;
+let deps: SearchDeps;
+
+function use(script: Script) {
+  const stub = stubClient(script);
+  calls = stub.calls;
+  deps = {
+    authenticate: async () => (signedInAs ? { userId: signedInAs, supabase: stub.client } : null),
+    meaning: () => meaning(),
+    storageBase: () => "http://storage.test",
+    log: createSearchLogger((line) => lines.push(line)),
+    now: (() => {
+      let clock = Date.parse("2026-12-05T10:00:00Z");
+      return () => (clock += 5);
+    })(),
+  };
+}
+
+type EmbedCall = { text: string; options: { signal?: AbortSignal; maxRetries?: number } | undefined };
+
+/** An embedding model that does what the test says and records how it was called. */
+function embedder(answer: (text: string) => Promise<EmbedResult | null>): { embedder: Embedder; asked: EmbedCall[] } {
+  const asked: EmbedCall[] = [];
+  return {
+    asked,
+    embedder: {
+      model: "test/embed",
+      embed(text, options) {
+        asked.push({ text, options });
+        return answer(text);
+      },
+    },
+  };
+}
+
+const vector = (embedding: number[] = VECTOR, tokens = 9): EmbedResult => ({ embedding, dimensions: embedding.length, model: "test/embed", tokens });
+
+function on(model: Embedder, settings: Partial<SearchSettings> = {}): () => Meaning {
+  return () => ({ state: "on", embedder: model, settings: { ...DEFAULT_SEARCH_SETTINGS, ...settings } });
+}
+
+beforeEach(() => {
+  lines = [];
+  signedInAs = USER;
+  meaning = () => ({ state: "off" });
+  use({ search: [{ data: [row()], error: null }] });
+});
+
+type Options = { headers?: Record<string, string | null>; raw?: BodyInit | null; method?: string };
+
+function post(body: unknown, { headers = {}, raw, method = "POST" }: Options = {}): Request {
+  const all = new Headers({ host: HOST, origin: ORIGIN, "content-type": "application/json" });
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === null) all.delete(name);
+    else all.set(name, value);
+  }
+  return new Request(`${ORIGIN}/api/search`, { method, headers: all, body: raw !== undefined ? raw : JSON.stringify(body) });
+}
+
+const searchFor = (body: unknown, options?: Options) => handleSearch(post(body, options), deps);
+
+async function expectRefused(response: Response, status: number, code: string) {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  const text = await response.text();
+  expect(JSON.parse(text).error).toBe(code);
+  expect(text).not.toContain("SENTINEL");
+  // Refused before anything was read, counted or sent to a model.
+  expect(calls.search).toEqual([]);
+  expect(calls.usage).toEqual([]);
+  expect(calls.record).toEqual([]);
+}
+
+function expectNoLeak() {
+  for (const line of lines) {
+    expect(line).not.toContain("SENTINEL");
+    expect(line).not.toContain("divorce");
+    expect(line).not.toContain(USER);
+  }
+}
+
+describe("POST /api/search: who may ask", () => {
+  it("refuses a signed-out request itself, with the proxy's own body", async () => {
+    signedInAs = null;
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(UNAUTHORIZED_BODY);
+    expect(calls.search).toEqual([]);
+  });
+
+  it.each([
+    ["no Origin header", { origin: null }],
+    ["another site's origin", { origin: "https://evil.example" }],
+    ["a request the browser marks cross-site", { "sec-fetch-site": "cross-site" }],
+    ["a request the browser marks same-site", { "sec-fetch-site": "same-site" }],
+    ["the literal null origin", { origin: "null" }],
+  ])("refuses %s", async (_name, headers) => {
+    await expectRefused(await searchFor({ q: QUERY }, { headers }), 403, "forbidden_origin");
+  });
+
+  it("refuses a page drawn for another account, before it reads anything", async () => {
+    const response = await searchFor({ q: QUERY }, { headers: { [PAGE_ACCOUNT_HEADER]: OTHER } });
+    await expectRefused(response, 409, "account_changed");
+  });
+
+  it("serves a page drawn for this account, and a caller that names none", async () => {
+    expect((await searchFor({ q: QUERY }, { headers: { [PAGE_ACCOUNT_HEADER]: USER } })).status).toBe(200);
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+  });
+});
+
+describe("POST /api/search: what may be sent", () => {
+  it.each([
+    ["a form post", "application/x-www-form-urlencoded"],
+    ["plain text", "text/plain"],
+    ["no content type", null],
+  ])("refuses %s", async (_name, type) => {
+    await expectRefused(await searchFor({ q: QUERY }, { headers: { "content-type": type } }), 415, "unsupported_media_type");
+  });
+
+  it("refuses a body over the limit by its declared length, and by its real length when none is declared", async () => {
+    const big = JSON.stringify({ q: "x".repeat(MAX_BODY_BYTES) });
+    await expectRefused(await searchFor(null, { raw: big }), 413, "body_too_large");
+
+    const chunks = [new TextEncoder().encode(big.slice(0, 3000)), new TextEncoder().encode(big.slice(3000))];
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const next = chunks.shift();
+        if (next) controller.enqueue(next);
+        else controller.close();
+      },
+    });
+    const request = new Request(`${ORIGIN}/api/search`, {
+      method: "POST",
+      headers: { host: HOST, origin: ORIGIN, "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    await expectRefused(await handleSearch(request, deps), 413, "body_too_large");
+  });
+
+  it.each([
+    ["an empty body", "", "empty_request"],
+    ["only spaces", "   ", "empty_request"],
+    ["text that is not JSON", "{q:", "invalid_json"],
+    ["bytes that are not UTF-8", new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]), "invalid_json"],
+    ["a JSON string", '"kumquat"', "invalid_json"],
+    ["a JSON list", '[{"q":"kumquat"}]', "invalid_json"],
+    ["JSON null", "null", "invalid_json"],
+    ["an object without q", "{}", "invalid_query"],
+    ["a number", '{"q":5}', "invalid_query"],
+    ["a list", '{"q":["kumquat"]}', "invalid_query"],
+    ["null", '{"q":null}', "invalid_query"],
+    ["nothing", '{"q":""}', "invalid_query"],
+    ["only spaces and line breaks", '{"q":" \\n\\t "}', "invalid_query"],
+    ["U+0000", '{"q":"kum\\u0000quat"}', "invalid_query"],
+    ["half a surrogate pair", '{"q":"kumquat\\ud83d"}', "invalid_query"],
+    ["201 characters", JSON.stringify({ q: "é".repeat(201) }), "query_too_long"],
+    ["201 characters outside the basic plane", JSON.stringify({ q: "🙂".repeat(201) }), "query_too_long"],
+    ["a field that names a user", JSON.stringify({ q: "kumquat", user_id: OTHER }), "unknown_field"],
+    ["a field that names a limit", JSON.stringify({ q: "kumquat", limit: 1000 }), "unknown_field"],
+    ["a field that names a model", JSON.stringify({ q: "kumquat", model: "x" }), "unknown_field"],
+    ["a cursor", JSON.stringify({ q: "kumquat", cursor: "x" }), "unknown_field"],
+  ])("refuses %s", async (_name, raw, code) => {
+    await expectRefused(await searchFor(null, { raw }), 400, code);
+  });
+
+  it("accepts 200 characters, counted as the database counts them", async () => {
+    expect((await searchFor({ q: "🙂".repeat(200) })).status).toBe(200);
+    expect(calls.search[0].args.p_query).toBe("🙂".repeat(200));
+  });
+
+  it("trims the query and turns control characters into spaces before searching", async () => {
+    expect((await searchFor({ q: "  pricing\n\tguide\u0007 " })).status).toBe(200);
+    expect(calls.search[0].args.p_query).toBe("pricing  guide");
+  });
+
+  it("answers no malformed body with a server error", async () => {
+    const pieces = ["{", "}", "[", "]", '"', "q", ":", ",", "\\", "u", "0000", "null", "1e999", "true", " ", "\n", "🙂", "\ud800", "'", "-", "é"];
+    let seed = 7;
+    const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    for (let round = 0; round < 400; round++) {
+      const raw = Array.from({ length: next() % 14 }, () => pieces[next() % pieces.length]).join("");
+      const response = await searchFor(null, { raw });
+      expect([200, 400], JSON.stringify(raw)).toContain(response.status);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    }
+    // And well-formed JSON of every other shape.
+    for (const value of [0, -1, 1.5, true, false, [], [[]], {}, { q: {} }, { q: [] }, { q: true }, { Q: "x" }, { q: "x", q2: "y" }, { __proto__: null, q: "x" }, { constructor: "x" }]) {
+      const response = await searchFor(value);
+      expect([200, 400], JSON.stringify(value)).toContain(response.status);
+    }
+  });
+});
+
+describe("POST /api/search: the reply", () => {
+  it("is the rows in the home list's shape, why each matched, and whose they are", async () => {
+    const link = row({ kind: "link", source_url: "https://www.example.com/blog/pricing-guide", user_note: null, title: null, matched: ["link"] });
+    const image = row({ kind: "image", file_path: `${USER}/abc.webp`, user_note: null, title: "Boarding pass", matched: ["text", "meaning"] });
+    const note = row({ user_note: "sell the automobile", matched: ["meaning"], skip_ai: true });
+    use({ search: [{ data: [link, image, note], error: null }] });
+
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const body = await response.json();
+    expect(Object.keys(body).sort()).toEqual(["items", "more", "owner"]);
+    expect(body.owner).toBe(USER);
+    expect(body.more).toBe(false);
+    expect(body.items).toEqual([
+      { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, titleFrom: "link", match: { in: ["link"], meaning: false } },
+      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `http://storage.test/sign/${USER}/abc.webp?token=t`, titleFrom: "title", match: { in: ["text"], meaning: true } },
+      { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, titleFrom: "note", match: { in: [], meaning: true } },
+    ]);
+    // Not the note beyond the title, not the path of the file, not a score.
+    expect(JSON.stringify(body)).not.toContain("file_path");
+    expect(JSON.stringify(body)).not.toContain("user_note");
+  });
+
+  it("asks for one more than it shows, and says so when there was one", async () => {
+    use({ search: [{ data: Array.from({ length: 51 }, () => row()), error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    expect(calls.search[0].args.p_limit).toBe(51);
+    expect(body.items).toHaveLength(50);
+    expect(body.more).toBe(true);
+  });
+
+  it("is an empty list of the same shape when nothing matched", async () => {
+    use({ search: [{ data: [], error: null }] });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [], more: false, owner: USER });
+  });
+
+  it("sends the query in the body of the database call, and names no user in it", async () => {
+    await searchFor({ q: QUERY });
+    expect(calls.search).toHaveLength(1);
+    // No third argument: `{ get: true }` would put the query in an address.
+    expect(calls.search[0].options).toBeUndefined();
+    expect(Object.keys(calls.search[0].args).sort()).toEqual(["p_embedding", "p_embedding_model", "p_limit", "p_min_similarity", "p_query"]);
+    expect(JSON.stringify(calls.search[0].args)).not.toContain(USER);
+  });
+
+  it("drops reasons it does not know and keeps the fixed order", async () => {
+    use({ search: [{ data: [row({ matched: ["link", "<b>x</b>", "note", "title", "score"] })], error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    expect(body.items[0].match).toEqual({ in: ["title", "note", "link"], meaning: false });
+  });
+
+  it("answers 500 with a fixed body when the database fails, and nothing of the query", async () => {
+    use({ search: [{ data: null, error: { code: "57014", message: `canceling statement: ${QUERY}` } }] });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(500);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: "server_error", message: "The search could not be run. Try again." });
+    expect(text).not.toContain("SENTINEL");
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["server_error"]);
+    expectNoLeak();
+  });
+
+  it("treats rows it cannot read as a database failure", async () => {
+    use({ search: [{ data: [{ ...row(), id: "not-a-uuid" }], error: null }] });
+    expect((await searchFor({ q: QUERY })).status).toBe(500);
+    use({ search: [{ data: { rows: [] }, error: null }] });
+    expect((await searchFor({ q: QUERY })).status).toBe(500);
+  });
+});
+
+describe("POST /api/search: the meaning half never fails a search", () => {
+  const embedOf = () => JSON.parse(lines.at(-1)!).embed;
+
+  it("with no model set: reads no counter, calls no provider, counts nothing", async () => {
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect(calls.usage).toEqual([]);
+    expect(calls.record).toEqual([]);
+    expect(calls.search[0].args).toMatchObject({ p_embedding: null, p_embedding_model: null });
+    expect(embedOf()).toBe("off");
+  });
+
+  it("with a model: embeds the query once, without retries, and passes the vector on", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder, { minSimilarity: 0.42 });
+    const response = await searchFor({ q: QUERY }, { headers: { [PAGE_ACCOUNT_HEADER]: USER } });
+    expect(response.status).toBe(200);
+    expect(model.asked).toHaveLength(1);
+    expect(model.asked[0].text).toBe(QUERY);
+    expect(model.asked[0].options?.maxRetries).toBe(0);
+    expect(model.asked[0].options?.signal).toBeInstanceOf(AbortSignal);
+    expect(calls.search).toHaveLength(1);
+    expect(calls.search[0].args).toMatchObject({ p_query: QUERY, p_embedding: VECTOR, p_embedding_model: "test/embed", p_min_similarity: 0.42 });
+    // The counter was read for this user and today, and took the call.
+    expect(calls.usage[0].filters).toEqual([
+      ["user_id", USER],
+      ["day", "2026-12-05"],
+    ]);
+    expect(calls.record).toEqual([{ args: { p_tokens: 9 } }]);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ source: "search", event: "search", outcome: "ok", embed: "ok", counted: "ok", results: 1 });
+    expectNoLeak();
+  });
+
+  it("at the daily cap: calls no provider and searches by keyword", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder, { dailyEmbedCap: 3 });
+    use({ usage: { data: [{ search_embeddings: 3 }], error: null }, search: [{ data: [row()], error: null }] });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect((await response.json()).items).toHaveLength(1);
+    expect(model.asked).toEqual([]);
+    expect(calls.record).toEqual([]);
+    expect(calls.search[0].args.p_embedding).toBeNull();
+    expect(embedOf()).toBe("capped");
+  });
+
+  it("one below the cap: still embeds", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder, { dailyEmbedCap: 3 });
+    use({ usage: { data: [{ search_embeddings: 2 }], error: null }, search: [{ data: [], error: null }] });
+    await searchFor({ q: QUERY });
+    expect(model.asked).toHaveLength(1);
+    expect(embedOf()).toBe("ok");
+  });
+
+  it("with the cap set to 0: the same as no model, and no counter read", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder, { dailyEmbedCap: 0 });
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(model.asked).toEqual([]);
+    expect(calls.usage).toEqual([]);
+    expect(embedOf()).toBe("off");
+  });
+
+  it.each([
+    ["answers with an error", { data: null, error: { code: "42501", message: "denied" } }],
+    ["answers with something that is not rows", { data: { search_embeddings: 0 }, error: null }],
+    ["answers with a count that is not a number", { data: [{ search_embeddings: "many" }], error: null }],
+    [
+      "throws",
+      () => {
+        throw new Error(`network down ${QUERY}`);
+      },
+    ],
+  ])("when the counter read %s: calls no provider (the cap fails closed)", async (_name, usage) => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
+    use({ usage: usage as Script["usage"], search: [{ data: [row()], error: null }] });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect(model.asked).toEqual([]);
+    expect(calls.record).toEqual([]);
+    expect(embedOf()).toBe("skipped");
+    expectNoLeak();
+  });
+
+  it("when the provider throws: keyword results, the call still counted, and the error never logged", async () => {
+    // A provider error carries the request it failed on.
+    const model = embedder(async () => {
+      throw Object.assign(new Error(`400 bad request: {"input":"${QUERY}"}`), { requestBodyValues: { input: QUERY } });
+    });
+    meaning = on(model.embedder);
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(JSON.parse(text).items).toHaveLength(1);
+    expect(text).not.toContain("SENTINEL");
+    expect(model.asked).toHaveLength(1);
+    expect(calls.search).toHaveLength(1);
+    expect(calls.search[0].args.p_embedding).toBeNull();
+    expect(calls.record).toEqual([{ args: { p_tokens: 0 } }]);
+    expect(embedOf()).toBe("failed");
+    expectNoLeak();
+  });
+
+  it("when the provider is slower than the deadline: keyword results without waiting for it", async () => {
+    let aborted = false;
+    const model = embedder(
+      () =>
+        new Promise<EmbedResult>((_resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`late failure ${QUERY}`)), 2000);
+          model.asked.at(-1)?.options?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            clearTimeout(timer);
+            reject(new Error(`aborted ${QUERY}`));
+          });
+        }),
+    );
+    meaning = on(model.embedder, { embedTimeoutMs: 100 });
+    const started = Date.now();
+    const response = await searchFor({ q: QUERY });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(response.status).toBe(200);
+    expect((await response.json()).items).toHaveLength(1);
+    expect(calls.search[0].args.p_embedding).toBeNull();
+    expect(calls.record).toEqual([{ args: { p_tokens: 0 } }]);
+    expect(embedOf()).toBe("timeout");
+    // The call was told to stop once nobody was waiting for it.
+    expect(aborted).toBe(true);
+    expectNoLeak();
+  });
+
+  it.each([
+    ["holds NaN", [0.1, Number.NaN]],
+    ["holds infinity", [0.1, Number.POSITIVE_INFINITY]],
+    ["is empty", []],
+    ["is longer than 4,096", new Array(4097).fill(0.1)],
+    ["holds a value the database cannot store", [1e300, 0]],
+    ["holds something that is not a number", [0.1, "0.2"]],
+  ])("when the vector %s: keyword results", async (_name, embedding) => {
+    const model = embedder(async () => vector(embedding as number[]));
+    meaning = on(model.embedder);
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect(calls.search[0].args).toMatchObject({ p_embedding: null, p_embedding_model: null });
+    expect(calls.record).toHaveLength(1);
+    expect(embedOf()).toBe("failed");
+  });
+
+  it("when the provider returns nothing: keyword results", async () => {
+    const model = embedder(async () => null);
+    meaning = on(model.embedder);
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(calls.search[0].args.p_embedding).toBeNull();
+    expect(embedOf()).toBe("failed");
+  });
+
+  it("when the search with a vector fails: searches once more by keyword", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
+    use({ search: [{ data: null, error: { code: "XX000", message: QUERY } }, { data: [row()], error: null }] });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect((await response.json()).items).toHaveLength(1);
+    expect(calls.search.map((call) => call.args.p_embedding)).toEqual([VECTOR, null]);
+    expect(embedOf()).toBe("failed");
+    expectNoLeak();
+  });
+
+  it("when both searches fail: 500, after exactly two tries", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
+    use({ search: [{ data: null, error: { code: "XX000", message: "x" } }] });
+    expect((await searchFor({ q: QUERY })).status).toBe(500);
+    expect(calls.search).toHaveLength(2);
+  });
+
+  it("when the counter cannot be written: the search still answers, and the log says so", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
+    use({ search: [{ data: [row()], error: null }], record: { data: null, error: { code: "42501", message: QUERY } } });
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "ok", embed: "ok", counted: "failed" });
+    expectNoLeak();
+  });
+
+  it("counts tokens as a whole number from 0 to 10,000, whatever the provider reports", async () => {
+    for (const [reported, counted] of [[-4, 0], [2.5, 0], [Number.NaN, 0], [50_000, 10_000], [12, 12]] as const) {
+      const model = embedder(async () => vector(VECTOR, reported));
+      meaning = on(model.embedder);
+      use({ search: [{ data: [], error: null }] });
+      await searchFor({ q: QUERY });
+      expect(calls.record).toEqual([{ args: { p_tokens: counted } }]);
+    }
+  });
+
+  it("when the settings are wrong: keyword results, and the log names a configuration error", async () => {
+    meaning = () => ({ state: "config_error" });
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(calls.usage).toEqual([]);
+    expect(embedOf()).toBe("config_error");
+
+    meaning = () => {
+      throw new Error("AI_EMBED_API_KEY is not set.");
+    };
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(embedOf()).toBe("config_error");
+  });
+
+  it("sends the same reply whether or not the meaning half ran", async () => {
+    const same = row();
+    const bodies: string[] = [];
+    for (const state of [() => ({ state: "off" }) as Meaning, on(embedder(async () => vector()).embedder), on(embedder(async () => Promise.reject(new Error("x"))).embedder)]) {
+      meaning = state;
+      use({ search: [{ data: [same], error: null }] });
+      bodies.push(await (await searchFor({ q: QUERY })).text());
+    }
+    expect(new Set(bodies).size).toBe(1);
+  });
+});
+
+describe("POST /api/search: the log", () => {
+  it("holds one line per request with fixed codes and numbers, and never the query", async () => {
+    await searchFor({ q: QUERY });
+    await searchFor({ q: QUERY, extra: 1 });
+    await searchFor(null, { raw: `{"q":"${QUERY}` });
+    signedInAs = null;
+    await searchFor({ q: QUERY });
+    expect(lines).toHaveLength(4);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["ok", "unknown_field", "invalid_json", "unauthorized"]);
+    for (const line of lines) {
+      const fields = JSON.parse(line);
+      expect(Object.keys(fields).every((name) => ["source", "event", "outcome", "embed", "counted", "results", "ms"].includes(name))).toBe(true);
+      expect(fields.source).toBe("search");
+    }
+    expectNoLeak();
+  });
+});
