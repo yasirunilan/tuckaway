@@ -1,0 +1,364 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+import { initialTokenScreen, tokenScreenReducer, type Sheet, type TokenScreenAction, type TokenScreenState } from "@/lib/tokens/screen";
+import type { TokenSummary } from "@/lib/tokens/types";
+
+import { SaveProvider } from "../save-provider";
+import { SettingsLoading, SettingsScreen } from "./settings-screen";
+
+// The settings page as the browser is first sent it, in every state of the
+// design. Each state is a value (src/lib/tokens/screen.ts), so it is drawn
+// here from that value, as the server draws the page, and the markup is read.
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {} }) }));
+// Server functions: never called while drawing.
+vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
+vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn() }));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const NOW = Date.parse("2026-12-05T12:00:00Z");
+// The shape of a token, built from parts so that no secret scanner mistakes it for one.
+const TOKEN = `tka_${"Kx7-_".repeat(8)}Q2z`;
+
+function token(n: number, change: Partial<TokenSummary> = {}): TokenSummary {
+  return { id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, label: `device ${n}`, createdAt: "2026-11-28T09:00:00Z", lastUsedAt: null, revokedAt: null, ...change };
+}
+
+const USED = token(1, { label: "iPhone Shortcut", createdAt: "2026-12-05T08:00:00Z", lastUsedAt: "2026-12-05T10:00:00Z" });
+const NEVER = token(2, { label: "iPad", createdAt: "2026-11-28T09:00:00Z" });
+const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z", lastUsedAt: "2026-11-30T09:00:00Z", revokedAt: "2026-12-01T09:00:00Z" });
+
+function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean } = {}): string {
+  const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
+  const props = { owner: OWNER, email: options.email === undefined ? "owner@example.com" : options.email, initial: state.tokens, serverNow: NOW, state };
+  return withoutFormScript(renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(SettingsScreen, props))));
+}
+
+/**
+ * React writes one script of its own beside a form whose action is a
+ * function (here "Sign out"), to replay a submit made before the page has
+ * loaded. It is React's fixed text and holds nothing of the page's; it is
+ * taken out so that every other tag can be held to the list below.
+ */
+function withoutFormScript(html: string): string {
+  return html.replace(/<script>addEventListener\("submit",[^<]*<\/script>/, "");
+}
+
+const withSheet = (tokens: TokenSummary[] | null, sheet: Sheet): TokenScreenState => ({ ...initialTokenScreen(tokens), sheet });
+const run = (state: TokenScreenState, ...actions: TokenScreenAction[]) => actions.reduce(tokenScreenReducer, state);
+const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+
+/** What a screen reader finds in the elements that read themselves out: live regions and the dialog's description. */
+function spoken(html: string): string {
+  const regions = [...html.matchAll(/<(p|div)[^>]*role="(status|alert)"[^>]*>([\s\S]*?)<\/\1>/g)].map((match) => match[3]);
+  const described = [...html.matchAll(/aria-describedby="([^"]+)"/g)].map((match) => html.match(new RegExp(`id="${match[1]}"[^>]*>([\\s\\S]*?)</p>`))?.[1] ?? "");
+  return [...regions, ...described].join("\n");
+}
+
+type Tag = { name: string; attributes: Map<string, string> };
+function tagsOf(html: string): Tag[] {
+  return [...html.matchAll(/<([^\s>/!]+)((?:\s+[^\s="/>]+(?:="[^"]*")?)*)\s*\/?>/g)].map(([, name, rest]) => ({
+    name,
+    attributes: new Map([...rest.matchAll(/([^\s="/]+)(?:="([^"]*)")?/g)].map(([, attribute, value]) => [attribute, value ?? ""])),
+  }));
+}
+
+const TAGS = new Set(["h1", "h2", "section", "div", "p", "span", "bdi", "time", "ul", "li", "button", "a", "form", "dialog", "input", "label", "svg", "path", "rect", "circle"]);
+
+/** Every tag is one the page wrote, and `marker` is in no attribute. */
+function expectTextOnly(html: string, marker: string) {
+  expect(html.replace(/<\/?[^\s>/]+[^>]*>/g, "")).not.toContain("<");
+  for (const tag of tagsOf(html)) {
+    expect(TAGS.has(tag.name), `tag <${tag.name}>`).toBe(true);
+    for (const [attribute, value] of tag.attributes) expect(value.includes(marker), `${attribute} on <${tag.name}>`).toBe(false);
+  }
+}
+
+describe("the token section", () => {
+  it("is empty: the paragraph, the limit line, the button and the empty text", () => {
+    const html = render(initialTokenScreen([]));
+    expect(html).toContain('<h1 class="px-4 pt-6 font-serif text-heading font-medium md:px-0">Settings</h1>');
+    expect(html).toContain(">Capture tokens</h2>");
+    expect(html).toContain("A token can add items and nothing else. It cannot read anything.");
+    expect(html).toContain("Tokens stop saving once 500 items have been saved in a day.");
+    expect(html).toContain("Create a token</button>");
+    expect(html).toContain("No tokens yet. Create one for each device, so you can revoke one without affecting the others.");
+    expect(html).not.toContain("<ul");
+  });
+
+  it("lists live tokens newest first, then revoked ones, each with its dates", () => {
+    const html = render(initialTokenScreen([REVOKED, NEVER, USED]));
+    expect(html).not.toContain("No tokens yet");
+    const labels = [...html.matchAll(/<li[^>]*><div[^>]*><p[^>]*><bdi>([^<]*)<\/bdi>/g)].map((match) => match[1]);
+    expect(labels).toEqual(["iPhone Shortcut", "iPad", "Old phone"]);
+    expect(html).toContain('Created <time dateTime="2026-12-05T08:00:00Z">5 Dec 2026</time></span> · <span class="whitespace-nowrap">Last used <time dateTime="2026-12-05T10:00:00Z">2 hours ago</time>');
+    expect(html).toContain('Created <time dateTime="2026-11-28T09:00:00Z">28 Nov 2026</time></span> · <span class="whitespace-nowrap">Never used</span>');
+    expect(html).toContain('Revoked <time dateTime="2026-12-01T09:00:00Z">1 Dec 2026</time></span> · <span class="whitespace-nowrap">Last used <time dateTime="2026-11-30T09:00:00Z">5 days ago</time>');
+  });
+
+  it("gives each live row a Revoke named with its label, as text; a revoked row has none, and its label is muted", () => {
+    const html = render(initialTokenScreen([REVOKED, USED]));
+    expect(html).toContain(`Revoke<span class="sr-only"> <bdi>iPhone Shortcut</bdi></span></button>`);
+    expect(html.match(/>Revoke<span/g)).toHaveLength(1);
+    expect(html).toContain('<p class="line-clamp-2 text-body font-medium wrap-anywhere text-muted"><bdi>Old phone</bdi></p>');
+    // Marked by an icon and the word, not by colour alone.
+    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg><span class="whitespace-nowrap">Revoked /);
+  });
+
+  it("shows only revoked tokens as a list, without the empty text", () => {
+    const html = render(initialTokenScreen([REVOKED]));
+    expect(html).toContain("<bdi>Old phone</bdi>");
+    expect(html).not.toContain("No tokens yet");
+    expect(html).toContain("Create a token</button>");
+  });
+
+  it("replaces the button with the limit line at ten live tokens, and not at nine plus a revoked one", () => {
+    const ten = Array.from({ length: 10 }, (_unused, n) => token(n + 1));
+    const html = render(initialTokenScreen(ten));
+    expect(html).not.toContain("Create a token");
+    expect(html).toContain("You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another.");
+    const nine = render(initialTokenScreen([...ten.slice(1), REVOKED]));
+    expect(nine).toContain("Create a token</button>");
+    expect(nine).not.toContain("You have 10 active tokens");
+  });
+
+  it("could not load: the error as an alert and Try again", () => {
+    const html = render(initialTokenScreen(null));
+    expect(html).toContain('<div role="alert"><p class="flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain("Couldn&#x27;t load your tokens. Check your connection and try again.");
+    expect(html).toContain(">Try again</button>");
+    const trying = render(run(initialTokenScreen(null), { type: "reload_start" }));
+    expect(trying).toContain('aria-disabled="true"');
+  });
+
+  it("signed out while trying again: the message and Sign in again, no Try again", () => {
+    const html = render(run(initialTokenScreen(null), { type: "reload_start" }, { type: "reload_failed", error: "signed_out" }));
+    expect(html).toContain("You&#x27;ve been signed out. Sign in again to continue.");
+    expect(html).toContain('href="/sign-in"');
+    expect(html).not.toContain(">Try again<");
+  });
+
+  it("loading: the fixed text, stand-ins, and a working Sign out", () => {
+    const html = withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)));
+    expect(html).toContain("A token can add items and nothing else. It cannot read anything.");
+    expect(html).toContain("Loading your tokens…");
+    expect(html.match(/<li /g)).toHaveLength(2);
+    expect(html).toContain('<button type="submit"');
+    expect(html).toContain("Sign out</button></form>");
+  });
+});
+
+describe("the account section", () => {
+  it("shows the address as text and Sign out as a form post", () => {
+    const html = render(initialTokenScreen([]));
+    expect(html).toContain(">Account</h2>");
+    expect(html).toContain("Signed in as <bdi class=\"wrap-anywhere\">owner@example.com</bdi>");
+    expect(html).toMatch(/<form[^>]*><button type="submit" class="[^"]*min-h-11[^"]*border-border-strong[^"]*">Sign out<\/button><\/form>/);
+  });
+
+  it("works without an address", () => {
+    expect(render(initialTokenScreen([]), { email: null })).toContain("<p>Signed in</p>");
+  });
+});
+
+describe("the create sheet", () => {
+  const sheet = (change: Partial<Extract<Sheet, { step: "create" }>> = {}): Sheet => ({ step: "create", label: "", error: null, busy: false, ...change });
+
+  it("has the heading, the field with its helper and no placeholder, and Create token", () => {
+    const html = render(withSheet([], sheet({ label: "My iPhone" })));
+    expect(html).toMatch(/<dialog aria-labelledby="token-sheet-heading" class="[^"]*">/);
+    expect(html).toContain('<h2 id="token-sheet-heading" tabindex="-1"');
+    expect(html).toContain(">Create a token</h2>");
+    expect(html).toContain('<label for="token-label" class="text-label font-medium">Label</label>');
+    expect(html).toContain('value="My iPhone"');
+    expect(html).not.toContain("placeholder=");
+    expect(html).not.toContain("maxLength");
+    expect(html).toContain("A name for the device that will use it, so you can tell your tokens apart.");
+    expect(html).toContain('aria-label="Close"');
+    expect(html).toContain(">Create token</button>");
+  });
+
+  it.each([
+    ["empty", "", "Enter a label."],
+    ["too_long", "x".repeat(101), "Use 100 characters or fewer."],
+    ["invalid", "tab\there", "This label has a line break, a tab or a hidden character in it. Type it again instead of pasting it."],
+  ] as const)("shows the %s label error under the field, with the label left as typed", (error, label, text) => {
+    const html = render(withSheet([], sheet({ label, error })));
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain(`<div id="token-label-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-danger">`);
+    expect(html).toContain(escaped(text));
+    expect(html).toContain(`value="${escaped(label)}"`);
+    expect(html).not.toContain("A name for the device");
+  });
+
+  it.each([
+    ["failed", "Couldn&#x27;t create the token. Check your connection and try again."],
+    ["too_many", "You already have 10 active tokens. Revoke one, then try again."],
+  ] as const)("shows %s above the button, as an alert", (error, text) => {
+    const html = render(withSheet([], sheet({ label: "phone", error })));
+    expect(html).toContain(`<div role="alert" class="mb-3 empty:hidden"><p class="flex items-start gap-2 text-label text-danger">`);
+    expect(html).toContain(text);
+    expect(html).not.toContain('aria-invalid="true"');
+  });
+
+  it("signed out: the message and Sign in again above the button", () => {
+    const html = render(withSheet([], sheet({ label: "phone", error: "signed_out" })));
+    expect(html).toContain("You&#x27;ve been signed out. Sign in again to continue.");
+    expect(html).toContain('href="/sign-in"');
+  });
+
+  it("while working: Creating…, the field read-only and the close button inert", () => {
+    const html = render(withSheet([], sheet({ label: "phone", busy: true })));
+    expect(html).toContain(">Creating…</button>");
+    expect(html).toContain("readOnly");
+    expect(html).toMatch(/aria-label="Close" aria-disabled="true"/);
+  });
+});
+
+describe("the token, shown once", () => {
+  const reveal = (change: Partial<Extract<Sheet, { step: "reveal" }>> = {}) =>
+    withSheet([token(9, { label: "New phone" })], { step: "reveal", id: token(9).id, token: TOKEN, copy: "none", copied: false, presses: 0, ...change });
+
+  it("draws the token once, whole, as text in the token box, and never in an attribute", () => {
+    const html = render(reveal());
+    expect(html.split(TOKEN)).toHaveLength(2);
+    expect(html).toContain(`<div role="group" aria-label="Token" translate="no" spellCheck="false" class="mt-3 rounded-control border border-border bg-sunken p-4 font-mono text-body font-normal tracking-normal wrap-anywhere select-all">${TOKEN}</div>`);
+    expectTextOnly(html, TOKEN);
+    expectTextOnly(html, TOKEN.slice(4, 20));
+  });
+
+  it("has the heading, the warning as the dialog's description, the note, Copy token and Done", () => {
+    const html = render(reveal());
+    expect(html).toContain(">Copy your token</h2>");
+    expect(html).toContain('aria-describedby="token-warning"');
+    expect(html).toContain('<p id="token-warning" class="mt-4 flex items-start gap-2 text-body-sm font-medium">');
+    expect(html).toContain("This is the only time you will see this token. Copy it now.");
+    expect(html).toContain("Paste it into the device that will save with it. Anyone who has it can add items to your library, but cannot read anything.");
+    expect(html).toContain("Copy token</button>");
+    expect(html).toContain(">Done</button>");
+    expect(html).not.toContain("alertdialog");
+  });
+
+  it("never puts the token in a live region or the description, in any copy state", () => {
+    for (const change of [{}, { copy: "copied" as const, copied: true, presses: 1 }, { copy: "failed" as const, presses: 1 }]) {
+      const html = render(reveal(change));
+      expect(spoken(html)).not.toContain(TOKEN);
+      expect(spoken(html)).not.toContain(TOKEN.slice(4, 20));
+      expect(spoken(html)).toContain("This is the only time you will see this token.");
+    }
+  });
+
+  it("says a copy worked politely, and a failed copy as an alert", () => {
+    const worked = render(reveal({ copy: "copied", copied: true, presses: 1 }));
+    expect(worked).toMatch(/<p role="status" class="empty:hidden"><span[^>]*><svg[\s\S]*?<\/svg><span>Copied. Paste it into your device now.<\/span><\/span><\/p>/);
+    const failed = render(reveal({ copy: "failed", presses: 1 }));
+    expect(failed).toMatch(/<div role="alert" class="empty:hidden"><p class="flex items-start gap-2 text-label text-danger">[\s\S]*Couldn&#x27;t copy. Press and hold the token to select it, then copy it yourself.<\/span>/);
+    // A second press says it again: the words change by a no-break space nobody sees or hears.
+    expect(render(reveal({ copy: "copied", copied: true, presses: 2 }))).toContain("Copied. Paste it into your device now. ");
+  });
+
+  it("leave without copying: an alert dialog described by its paragraph, with no token in it", () => {
+    const leaving = run(reveal(), { type: "done" });
+    const html = render(leaving);
+    expect(html).toContain('role="alertdialog"');
+    expect(html).toContain('aria-describedby="token-leave-text"');
+    expect(html).toContain(">Leave without copying?</h2>");
+    expect(html).toContain("This token will not be shown again. If you have not copied it, no device can use it and you will need to create a new one.");
+    expect(html).toContain(">Back to the token</button>");
+    expect(html).toContain(">Leave without copying</button>");
+    expect(html).not.toContain('aria-label="Close"');
+    expect(html).not.toContain(TOKEN);
+  });
+
+  it("is gone from the markup once the sheet has closed, by every way out, and the new row reads Never used", () => {
+    const outs = [run(reveal(), { type: "done" }, { type: "leave" }), run(reveal(), { type: "copied", ok: true }, { type: "done" })];
+    for (const state of outs) {
+      const html = render(state);
+      expect(html).not.toContain(TOKEN);
+      expect(html).not.toContain(TOKEN.slice(4, 20));
+      expect(html).toContain("<bdi>New phone</bdi>");
+      expect(html).toContain("Never used");
+    }
+  });
+});
+
+describe("the revoke confirmation", () => {
+  const confirm = (change: Partial<Extract<Sheet, { step: "revoke" }>> = {}) => withSheet([USED], { step: "revoke", id: USED.id, error: null, busy: false, ...change });
+
+  it("is an alert dialog with the label, the paragraph, Revoke token and Cancel", () => {
+    const html = render(confirm());
+    expect(html).toContain('role="alertdialog"');
+    expect(html).toContain('aria-describedby="token-revoke-text"');
+    expect(html).toContain(">Revoke this token?</h2>");
+    expect(html).toContain('<p class="mt-3 line-clamp-2 text-body font-medium wrap-anywhere"><bdi>iPhone Shortcut</bdi></p>');
+    expect(html).toContain("The device using it will stop being able to save, starting now. Items it has already saved stay in your library. A revoked token cannot be turned back on.");
+    expect(html).toMatch(/<button type="button" class="[^"]*bg-danger[^"]*text-background[^"]*">Revoke token<\/button>/);
+    expect(html).toContain('id="token-cancel"');
+    expect(html).toContain(">Cancel</button>");
+  });
+
+  it("while working: Revoking…, both buttons and the close button inert", () => {
+    const html = render(confirm({ busy: true }));
+    expect(html).toContain(">Revoking…</button>");
+    expect(html.match(/aria-disabled="true"/g)).toHaveLength(3);
+  });
+
+  it("could not revoke: says the token is still active", () => {
+    const html = render(confirm({ error: "failed" }));
+    expect(html).toContain("Couldn&#x27;t revoke the token. It is still active. Check your connection and try again.");
+  });
+
+  it("signed out: the message and Sign in again", () => {
+    expect(render(confirm({ error: "signed_out" }))).toContain('href="/sign-in"');
+  });
+
+  it("after revoking: the row is revoked, with no button, and Token revoked. is announced", () => {
+    const html = render(run(confirm(), { type: "revoked", id: USED.id, at: "2026-12-05T11:59:00Z" }));
+    expect(html).toContain('<p role="status" class="sr-only">Token revoked.</p>');
+    expect(html).toContain('Revoked <time dateTime="2026-12-05T11:59:00Z">5 Dec 2026</time>');
+    expect(html).not.toContain(">Revoke<");
+    expect(html).toContain("Create a token</button>");
+  });
+});
+
+describe("the out-of-date notice", () => {
+  it("replaces the whole screen, the sheet and any token in it", () => {
+    const state = withSheet([USED], { step: "reveal", id: USED.id, token: TOKEN, copy: "none", copied: false, presses: 0 });
+    const html = render(state, { stale: true });
+    expect(html).toContain("This tab is out of date");
+    expect(html).toContain(">Reload</button>");
+    expect(html).not.toContain(TOKEN);
+    expect(html).not.toContain("iPhone Shortcut");
+    expect(html).not.toContain("owner@example.com");
+    expect(html).not.toContain("Capture tokens");
+  });
+});
+
+describe("a hostile label", () => {
+  const HOSTILE = [
+    '<script>alert("x")</script>',
+    '<img src=x onerror="alert(1)">',
+    '"><svg onload=alert(1)>',
+    '" class="fixed inset-0" onclick="alert(1)" x="',
+    "' onmouseover='alert(1)",
+    '<a href="javascript:alert(1)">click</a>',
+    "</bdi></p></li></ul><form action=//evil.example><input name=x></form>",
+    "{{constructor.constructor('alert(1)')()}}",
+    "Revoke iPhone Shortcut",
+  ];
+
+  it.each(HOSTILE)("is drawn as text in bdi, in the list and in the confirmation, and in no attribute: %s", (label) => {
+    const hostile = token(7, { label });
+    for (const state of [initialTokenScreen([hostile, REVOKED]), withSheet([hostile], { step: "revoke", id: hostile.id, error: null, busy: false })]) {
+      const html = render(state);
+      expect(html).toContain(`<bdi>${escaped(label)}</bdi>`);
+      expectTextOnly(html, escaped(label));
+      expectTextOnly(html, label);
+      // Never read out by a live region either.
+      expect(spoken(html)).not.toContain(escaped(label));
+    }
+  });
+});

@@ -1,4 +1,4 @@
-import { hashToken, isTokenShaped } from "@/lib/tokens/format";
+import { hashToken, isTokenShaped, namesBearerScheme } from "@/lib/tokens/format";
 
 import type { CaptureContext } from "./context";
 
@@ -9,10 +9,6 @@ export type Authenticators = {
   token(tokenHash: string): Promise<CaptureContext | null>;
 };
 
-// The header names the Bearer scheme: the word, in any case, and then the end
-// of the header or a character that cannot be part of a scheme name. So
-// `Bearer`, `bearer x` and `Bearer,x` do; `Bearerx` and `Basic x` do not.
-const BEARER_SCHEME = /^bearer(?![A-Za-z0-9!#$%&'*+.^_`|~-])/i;
 // One scheme, one value, nothing else on the line.
 const BEARER = /^Bearer ([^\s,]+)$/i;
 
@@ -39,7 +35,7 @@ const BEARER = /^Bearer ([^\s,]+)$/i;
  */
 export async function authenticate(request: Request, by: Authenticators): Promise<CaptureContext | null> {
   const header = request.headers.get("authorization")?.trim();
-  if (header === undefined || !BEARER_SCHEME.test(header)) return by.session();
+  if (header === undefined || !namesBearerScheme(header)) return by.session();
 
   const token = BEARER.exec(header)?.[1];
   // Refused before the database is asked. The reply is the same as for a

@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in, home, search and item detail screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12), home with its add control (USE-18), search on home (USE-20), and the item page (USE-21). The settings screen is not built. Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18) and [Built in USE-21](#built-in-use-21).
+Status: 5 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -30,6 +30,12 @@ Screens, all at mobile width, light theme:
 | Home - Loaded | `96cfbcb58e72478e92ee498a0c3feb58` | USE-18 |
 | Home - Add sheet | `13936089dbe54129b9fcb74bb37ef266` | USE-18 |
 | Home - Add sheet, image chosen | `a731dcd735bb471b80e2e55ff422025c` | USE-18 |
+| Settings - Tokens list | `af048a31df0949fb82f4bdcd1a3d4ebe` | USE-17 |
+| Settings - Tokens empty | `ff2325c922ff41bc931d477f2dad530d` | USE-17 |
+| Settings - Create token sheet | `99f7ca6b200d4f3aa51a5373f8fcb234` | USE-17 |
+| Settings - Token reveal | `f5c31fb60f804ee885e0d58c5ebb8dd7` | USE-17 |
+| Settings - Leave without copying | `f78b68a79d214d468caee05f6a697610` | USE-17 |
+| Settings - Revoke confirm | `406aad6fb1814dfcb34152ad6b48fd17` | USE-17 |
 | Search - Box empty | `39a5933ddec14954adf641c3a71db111` | USE-20 |
 | Search - Results | `426c884cc5dc4f4c9aef0ecf64c2f497` | USE-20 |
 | Search - Best 50 | `dbffe11cb4984596a83d353eb9e6bf84` | USE-20 |
@@ -46,6 +52,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - Screens that can be deleted: the Workbench samples `20306c51f3a14d888a72f645780cf04e` and `50c904885d154b1e98f227ece0d3adbd`, the Soft Shelf samples `53b77819502b4464bbcd8a766e938571` and `5c87a3d7b1d742289d750e8b03529df2`, and the stray photo `b9208aca5fc54fdd90f3b66f52fd9897`.
 - One "Home - Empty" generation timed out before a retry succeeded. A second copy may appear in the project later.
 - The first generation of "Item - Link, ready" timed out on 5 December 2026; a copy may appear later and can be deleted. "Item - Image, ready" also left a stand-alone picture screen (`892994f3a4934915826adb84f6dc6a7d`) that is not a design.
+- Two earlier generations of "Settings - Create token sheet" timed out on 5 December 2026 before a third succeeded. One or two extra copies may appear in the project later and can be deleted.
 
 ## Design system
 
@@ -224,13 +231,13 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 ### Components
 
-**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left. Actions on the right, each at least 44px tall. The item page has "Back" in the same slot; there it returns to where the person came from. What sits on the right is chosen per page, and the Save button shows on home only. See [Top bar per page](#top-bar-per-page).
+**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left; it is a link to home with the accessible name "Tuckaway, home" and is not underlined. On the right, at least 44px tall, what the page puts there: on home a `muted` text button "Settings" that opens the settings page, with the Save button to its left on desktop; on the settings page a `muted` text button "Back", with a 16px left-arrow icon before the word, that returns to home. Both are links, in the same position, so going in and coming out use the same reach. The item page has "Back" in the same slot; there it returns to where the person came from. Some pages have nothing on the right, and the Save button shows on home only. See [Top bar per page](#top-bar-per-page). "Sign out" is not in the top bar; it is on the settings page.
 
 **Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
 
 **Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
 
-**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Sign out". A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
+**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
 
 **Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
 
@@ -271,6 +278,8 @@ A pending or failed item with no title shows its raw link or note as the title. 
 **Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
+
+**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17), the only screen that uses them so far.
 
 ## Sign-in (USE-12)
 
@@ -346,7 +355,7 @@ Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, co
 
 The search box sits 12px below the top bar and the section label 16px below the box. While the box holds a query the section label and rows show search results instead; see [Search](#search-use-20). In the empty state there is no search box.
 
-The top bar's only action is a text button, "Sign out", in `muted`. It moves into settings when settings exist.
+The top bar's only action on a phone is a text button, "Settings", in `muted`. It opens the settings page, where "Sign out" now is. See [Settings and capture tokens](#settings-and-capture-tokens-use-17).
 
 ### States
 
@@ -377,7 +386,7 @@ Coming back from an item, home shows what it showed before: the same rows with e
 | Empty paragraph | Tap Save to keep a link, a note or an image. It will be here when you need it. |
 | Empty quiet line, padlock icon | Only you can see what you save. |
 | Save button | Save |
-| Top bar action | Sign out |
+| Top bar action | Settings |
 | Section label, items saved while the list could not load | Saved in this visit |
 | Time | Just now, 5 minutes ago, 2 hours ago, Yesterday, 3 days ago, then a date such as 12 Nov, or 12 Nov 2025 for an earlier year |
 
@@ -433,7 +442,7 @@ The Save button opens a sheet. Focus goes to the text field.
 ### Desktop
 
 - From 768px wide, the list is a single column 640px wide, centred, with 24px side margins.
-- The Save button moves into the top bar, to the left of "Sign out", 44px tall. The top bar's content lines up with the column.
+- The Save button moves into the top bar, to the left of "Settings" with an 8px gap, 44px tall. The top bar's content lines up with the column.
 - The add control is a dialog, 480px wide, centred, 12px radius on all corners, 24px padding, over the same scrim. Same contents and order.
 - Rows are links and gain a `sunken` background on hover. From 768px a row has 12px side padding inside the column, so the fill and the focus outline never touch the text. The section label has the same 12px padding so it lines up with the titles.
 
@@ -470,9 +479,268 @@ Home is built to this section. These are the places where the build differs from
 - **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
 - **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
 - **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide; it appears at once.
-- **Top bar on desktop.** The Save button sits 8px to the left of "Sign out".
+- **Top bar on desktop.** The Save button sits 8px to the left of "Settings" ("Sign out" until USE-17).
 - **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
 - **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
+
+## Settings and capture tokens (USE-17)
+
+Stitch: Settings - Tokens list, Settings - Tokens empty, Settings - Create token sheet, Settings - Token reveal, Settings - Leave without copying, and Settings - Revoke confirm. All are phone width, light theme. Dark theme and desktop are in words. Each sheet render shows one state; the other states of that sheet are in the tables below.
+
+The settings page is at `/settings`. It holds two sections: capture tokens, and account. No other settings exist yet.
+
+### Reaching settings
+
+On home the top bar's right action is "Settings". On the settings page the same slot holds "Back", which returns to home. The wordmark is also a link to home. An installed web app on an iPhone has no browser back button, so "Back" must always be there. See **Top bar** in [Components](#components).
+
+### Page layout
+
+Phone, 16px side margins. Top to bottom:
+
+| Element | Measurement and style |
+|---|---|
+| Top bar | As in Components. Right action: "Back" |
+| Page heading "Settings" | 24px below the top bar. `heading`. This is the page's `h1` |
+| Section label "Capture tokens" | 24px below. `caps`, colour `muted`, hairline below, the same as "Recent" on home. An `h2` |
+| What a token is | 16px below. One paragraph, `body-sm`, colour `muted` |
+| Daily limit line | 8px below. `meta`, colour `muted` |
+| "Create a token" | 16px below. Outlined button, 48px tall, full width, 20px plus icon before the label |
+| Token list | 24px below. Token rows, hairline above the first row and between rows |
+| Section label "Account" | 40px below the list. Same style as the first label. An `h2` |
+| Account row | 16px below. "Signed in as" and the address in `body-sm`, colour `muted`, on the left. Outlined button "Sign out", 44px tall, on the right |
+| Bottom padding | 40px plus the safe area |
+
+Hairlines start and end where they do on home, so the two pages line up.
+
+### New components
+
+**Token row.** A flat row with the measurements of an item row: 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Text on the left, one action on the right, 12px between them, the action centred on the row's height.
+
+- Line 1: the label, Geist `body` weight 500, colour `foreground`. At most two lines, then an ellipsis. Plain text.
+- Line 2: `meta`, colour `muted`, parts separated by " · ". It wraps onto a second line when it does not fit; it is never cut.
+- Right side: an outlined button, list-row size (44px tall, 16px side padding, `label` size), reading "Revoke".
+
+| State | Line 1 | Line 2 | Right side |
+|---|---|---|---|
+| Active, used | Label in `foreground` | Created 5 Dec 2026 · Last used 2 hours ago | "Revoke" |
+| Active, never used | Label in `foreground` | Created 28 Nov 2026 · Never used | "Revoke" |
+| Revoked | Label in `muted`, not struck through | 16px blocked icon (circle with a slash), then: Revoked 1 Dec 2026 · Last used 30 Nov 2026. Or "· Never used" | Empty |
+
+- **Order.** Active tokens first, newest created at the top. Revoked tokens below them, most recently revoked at the top. No heading between the two groups: the icon and the word "Revoked" mark the difference, so it does not rest on the muted colour.
+- **Revoked tokens stay in the list.** They cannot be removed in this issue.
+- **Reserved place.** The right side of a revoked row is kept for a later action, "delete what this token added", which will be an outlined list-row button in the position "Revoke" had. In this issue it is empty and the text uses the full width. Nothing else in the row moves when that button arrives.
+- **Dates.** "Created" and "Revoked" always show day, month and year, such as 5 Dec 2026. "Last used" follows the time wording on home (Just now, 5 minutes ago, Yesterday, then a date). Each is a `time` element with the full date and time. "Last used" shows the value from when the page loaded; it does not tick.
+- **The token is never in the row.** Not the token, not part of it, not its hash.
+
+**Token box.** Shows the token once, in the reveal step. `sunken` fill, 1px `border` border, 6px radius, 16px padding. Text in Geist Mono at `body` size (16px), weight 400, line height 1.5, colour `foreground`, no letter spacing. The token is 47 characters and wraps onto two or three lines, breaking anywhere (`overflow-wrap: anywhere`). It is never cut, shortened, hidden behind dots or scrolled sideways. A tap or click selects the whole token (`user-select: all`). It is a text element, not a form field, so no browser or password manager offers to save it, and spell checking and translation are off (`translate="no"`). Contrast: `foreground` on `sunken` is 14.5 to 1 in light and 11.9 to 1 in dark.
+
+**Button, danger.** The primary button with a `danger` fill and a `background` label, for the confirming step of an action that cannot be undone. 52px tall, `body` weight 500, 6px radius. Hover and pressed: the fill is 88% `danger` mixed with 12% `foreground`. Busy and focus as the primary button. Label contrast is 6.8 to 1 in light and 9.1 to 1 in dark. Used once on this screen, for "Revoke token". It never appears on the page itself, only inside a confirmation.
+
+No other new components. The sheets are the Sheet; the label field is the Text field; "Create a token", "Revoke", "Done", "Cancel" and "Sign out" are outlined buttons; "Create token", "Copy token" and "Back to the token" are primary buttons.
+
+### States of the token section
+
+| State | What shows |
+|---|---|
+| Loading | The paragraph, the limit line and the button, then two skeleton rows without the square |
+| Empty | Stitch: Settings - Tokens empty. In place of the list, 16px below the button, one paragraph in `body-sm`, colour `muted` |
+| Loaded | Stitch: Settings - Tokens list |
+| Only revoked tokens | The list with revoked rows. No empty paragraph |
+| Ten active tokens | The "Create a token" button is replaced by the limit line below, with a 16px information icon, in `body-sm`, colour `foreground`. It returns when a token is revoked |
+| Could not load | In place of the list: error icon and message in `label` size, colour `danger`, then an outlined "Try again" button 12px below |
+
+### Copy for the page
+
+| Element | Text |
+|---|---|
+| Page heading | Settings |
+| Top bar action | Back |
+| Section label | Capture tokens |
+| What a token is | A capture token lets a device, such as an iPhone Shortcut, save to Tuckaway without signing in. A token can add items and nothing else. It cannot read anything. |
+| Daily limit line | Tokens stop saving once 500 items have been saved in a day. |
+| Create button | Create a token |
+| Empty paragraph | No tokens yet. Create one for each device, so you can revoke one without affecting the others. |
+| Ten active tokens | You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another. |
+| Row action | Revoke |
+| Row action, accessible name | Revoke, then the label. For example: Revoke iPhone Shortcut |
+| Row, never used | Never used |
+| Could not load | Couldn't load your tokens. Check your connection and try again. |
+| Could not load, button | Try again |
+| Section label | Account |
+| Account line | Signed in as, then the address |
+| Account button | Sign out |
+
+The 500 is the account's whole count of saves for the day, from any device and from the app itself. It is not a count per token, so the line does not say "per token".
+
+### Create a token
+
+Stitch: Settings - Create token sheet (label typed, field focused). "Create a token" opens the Sheet. Focus goes to the label field.
+
+Contents, top to bottom: header row (heading, close button); 16px; the Text field with its label and helper; 24px; the primary button, full width.
+
+| Element | Text |
+|---|---|
+| Heading | Create a token |
+| Close button, accessible name | Close |
+| Field label | Label |
+| Helper | A name for the device that will use it, so you can tell your tokens apart. |
+| Primary button | Create token |
+| Primary button while working | Creating… |
+| Error, label empty | Enter a label. |
+| Error, label too long | Use 100 characters or fewer. |
+| Error, label has a character that is not allowed | This label has a line break, a tab or a hidden character in it. Type it again instead of pasting it. |
+| Error, could not create | Couldn't create the token. Check your connection and try again. |
+| Error, an eleventh token | You already have 10 active tokens. Revoke one, then try again. |
+
+- The field has no placeholder. Spaces at the start and end are removed before checking. A label is 1 to 100 characters.
+- The field does not stop typing at 100 characters. A cut-off label with no explanation is worse than an error.
+- The primary button is always enabled. Pressing it with an empty or too-long label shows the error under the field and puts focus back in the field. This differs from the add sheet on purpose: here there is one field, and a disabled button would not say why.
+- The three label errors show under the field, as the Text field's error, and put focus back in the field. The other two show above the primary button with an error icon, as "could not save" does in the add sheet. The label stays in the field.
+- The third label error is for a label the server refuses because it holds a line break, a tab, another control character, an invisible character or a character that changes the direction of text. This usually comes from pasted text. The label is left as typed, not cleaned up silently, so the person sees what was refused.
+- Return on the keyboard does the same as the primary button.
+- While the button reads "Creating…", the field is read-only and the close button, Escape and the scrim do nothing. Otherwise a token could be created and its only showing lost.
+
+### The token, shown once
+
+Stitch: Settings - Token reveal (after a copy has worked). When the token is created the same sheet changes to this step. It does not close and reopen.
+
+Contents, top to bottom:
+
+| Element | Measurement and style |
+|---|---|
+| Header row | Heading on the left, close button on the right |
+| Warning | 16px below. 20px warning-triangle icon, then the text in `body-sm` weight 500, colour `foreground`. The icon and the words carry it, not a colour |
+| Token box | 12px below. Full width |
+| What it is | 8px below. `meta`, colour `muted` |
+| "Copy token" | 24px below. Primary button, full width, 20px copy icon before the label |
+| Copy result | 8px below the button. One line, `label` size. Empty until the button is pressed |
+| "Done" | 12px below. Outlined button, 48px tall, full width |
+
+| Element | Text |
+|---|---|
+| Heading | Copy your token |
+| Warning | This is the only time you will see this token. Copy it now. |
+| Token box, accessible name | Token |
+| What it is | Paste it into the device that will save with it. Anyone who has it can add items to your library, but cannot read anything. |
+| Primary button | Copy token |
+| Copy result, worked (check icon, colour `foreground`) | Copied. Paste it into your device now. |
+| Copy result, failed (error icon, colour `danger`) | Couldn't copy. Press and hold the token to select it, then copy it yourself. |
+| Outlined button | Done |
+| Close button, accessible name | Close |
+
+- "Copy token" keeps its label after a copy and can be pressed again. The result line stays until the sheet closes; it does not fade after a few seconds.
+- On this step a tap on the scrim and the Escape key do **not** close the sheet. Only "Done" and the close button leave it, and they do the same thing.
+- **Leaving after a copy worked:** the sheet closes, focus returns to "Create a token", and the new token is the first row, reading "Never used".
+- **Leaving before any copy worked:** the sheet shows the confirmation below instead of closing.
+- **Reloading the page or closing the app on this step:** the token is gone. The app does not show a browser "leave this page?" prompt, because phones do not show it reliably. The token's row is in the list as "Never used"; the owner revokes it and creates another.
+- The token lives only in this step's memory. It is never in the address, in storage, in the list or in a log, and it is cleared when the sheet closes. There is no way to show it again.
+
+### Leave without copying
+
+Stitch: Settings - Leave without copying. A third view of the same sheet, shown when "Done" or the close button is pressed and no copy has worked. Focus goes to the heading.
+
+Contents, top to bottom: heading (no close button); 12px; paragraph in `body-sm`, colour `foreground`; 24px; primary button, full width; 12px; outlined button, 48px tall, full width.
+
+| Element | Text |
+|---|---|
+| Heading | Leave without copying? |
+| Paragraph | This token will not be shown again. If you have not copied it, no device can use it and you will need to create a new one. |
+| Primary button | Back to the token |
+| Outlined button | Leave without copying |
+
+- "Back to the token" and Escape return to the token step with the token still showing. Focus goes to "Copy token".
+- "Leave without copying" closes the sheet. The row is in the list as "Never used". Focus returns to "Create a token".
+- A tap on the scrim does nothing.
+- Someone who selected and copied the token by hand also sees this view, because the app cannot tell. They press "Leave without copying". The paragraph is worded so that this is not alarming.
+
+### Revoke a token
+
+Stitch: Settings - Revoke confirm (focus on "Cancel"). "Revoke" on a row opens the Sheet as a confirmation. Focus goes to "Cancel", the safe choice.
+
+Contents, top to bottom: header row (heading, close button); 12px; the token's label in `body` weight 500, at most two lines; 8px; paragraph in `body-sm`, colour `muted`; 24px; danger button, full width; 12px; outlined button, 48px tall, full width.
+
+| Element | Text |
+|---|---|
+| Heading | Revoke this token? |
+| Paragraph | The device using it will stop being able to save, starting now. Items it has already saved stay in your library. A revoked token cannot be turned back on. |
+| Danger button | Revoke token |
+| Danger button while working | Revoking… |
+| Outlined button | Cancel |
+| Close button, accessible name | Close |
+| Error, could not revoke | Couldn't revoke the token. It is still active. Check your connection and try again. |
+| Announcement after revoking | Token revoked. |
+
+- "Cancel", the close button, Escape and the scrim close the sheet and change nothing. Focus returns to the row's "Revoke" button.
+- While the button reads "Revoking…", both buttons are disabled and the sheet cannot be closed.
+- On success the sheet closes and the row moves to the revoked group in its revoked state. Its "Revoke" button no longer exists, so focus goes to the row itself.
+- On failure the sheet stays open with the error above the danger button, with an error icon. The error says the token is still active, because someone revoking a leaked token must not believe it worked.
+
+### Focus order and screen readers
+
+- **Page focus order:** wordmark, "Back", "Create a token", each "Revoke" from the top, "Sign out".
+- **Headings:** "Settings" is the `h1`. "Capture tokens" and "Account" are `h2`, styled as section labels. Each sheet heading names its dialog.
+- **The list** is a list, so a screen reader says how many tokens there are. A row reads: label, then line 2 in full. A revoked row reads "Revoked" as a word; the icon is decorative.
+- **Sheets** are dialogs: focus moves in, stays in, and returns as described above. The revoke confirmation and the leave confirmation are alert dialogs described by their paragraph, so the consequence is read when they open.
+- **The reveal.** When the sheet changes to the token step, focus moves to the heading "Copy your token" and the warning is read as the dialog's description. The token itself is **not** in a live region and is not part of any description: it is never read out unasked, since it is 47 characters of noise and may be heard by someone nearby. A screen reader user reaches it by moving to it, where it is named "Token".
+- **Copy result.** The line is a status region: "Copied. Paste it into your device now." is announced politely each time the button is pressed (empty the line first so a second press is announced again). The failure text is announced as an alert.
+- **Errors** under the field and above buttons are announced when they appear, as on sign-in.
+- **After revoking,** "Token revoked." is announced politely from a status region on the page.
+- **Touch targets:** every button is at least 44px tall and wide. The smallest are "Back", "Revoke", "Sign out" and the close button.
+- **Larger text.** At 200% text size the rows, buttons and token box grow taller. When a token row or the account row is narrower than 320px, the button drops below the text, left aligned. The token box only ever grows downward.
+- **Colour.** Revoked is an icon and a word. The warning is an icon and a sentence. Copy success and failure differ by icon and wording.
+
+### Dark theme
+
+Not rendered. Every colour comes from the tokens, so no dark-only rules are needed. Three things to check on the real screen: the token box is `sunken` `#2E2924` with `foreground` text; the danger button is a light `#F2A69E` fill with a dark `background` label; a revoked label in `muted` `#A99F92` is still 6.8 to 1 on the page.
+
+### Desktop
+
+Not rendered.
+
+- From 768px wide, the page is a single column 640px wide, centred, with 24px side margins, the same as home. The top bar's content lines up with the column.
+- "Create a token" is as wide as its label plus 20px side padding, left aligned, not full width.
+- Each sheet is a dialog: 480px wide, centred, 12px radius, 24px padding, over the scrim. Same contents and order, buttons full width inside it. The token wraps onto two lines.
+- Escape and scrim rules are the same as on a phone, including the token step, where neither closes the dialog.
+
+### Do not approximate
+
+- The token is shown once, whole, wrapping, in Geist Mono, selectable. Never shortened, never masked, never shown again anywhere.
+- The sentence "A token can add items and nothing else. It cannot read anything." word for word.
+- The warning "This is the only time you will see this token. Copy it now." and the fact that the scrim and Escape do not close that step.
+- Leaving without a copy asks first.
+- "Couldn't revoke the token. It is still active." keeps the words "It is still active."
+- Revoked tokens stay listed, marked by an icon and the word "Revoked", with the right side left empty.
+- Focus starts on "Cancel" in the revoke confirmation.
+- The token is not announced by a live region.
+- "Sign out" stays a form post, not a link.
+
+### Open points for this issue
+
+- **Removing a revoked token for good** is not designed. It belongs with the later issue for "delete what this token added", because deleting a token row loses the trace to the items it saved.
+- **A long list of revoked tokens** is shown in full. If it grows past a screen, a later issue can fold revoked rows behind a "Show revoked" button.
+- **An upload link issued just before a revoke** stays usable for up to two hours and can store one file that never becomes an item. The confirmation says saving stops "starting now", which is true for items. The owner may want this mentioned in the documentation rather than on the screen.
+
+### Built in USE-17
+
+The settings page is built to this section. These are the places where the build differs from it or settles something it left open. Each was written by the team and needs the designer's review.
+
+- **Top bar.** Built in the per-page top bar that the item page introduced (see [Top bar per page](#top-bar-per-page)): home has Save (desktop only) and "Settings"; settings has "Back". "Back" on settings is a plain link to home, not a step back in history as the item page's is. When the tab is out of date the top bar shows the wordmark alone, as on every page.
+- **Loading.** The paragraph and the limit line show, then a `sunken` block, 48px tall, in place of "Create a token" (192px wide on desktop), then the two skeleton rows. The button cannot work before the page knows whose tokens it is showing, and no control is shown that does nothing. The account section shows "Sign out", which already works, with a `sunken` bar in place of the address.
+- **Signed out while pressing something** (create, revoke, "Try again"): the item page's message, "You've been signed out. Sign in again to continue.", with the text button "Sign in again" below it, where that press's other errors show. In the create sheet the label stays in the field.
+- **Tab out of date.** Home's notice takes the place of everything below the top bar, the account section included, and an open sheet goes with it, the token step too. "Reload" loads the page for whoever is signed in now, with its own "Sign out".
+- **Ten tokens after a sheet closes.** Focus goes to the limit line, which has taken the place of "Create a token".
+- **A token made while the list could not be read.** The list keeps its "Couldn't load" state after the sheet closes; the new token shows after "Try again" or a reload. One row alone would read as the whole list.
+- **Revoking a token that is no longer there** (deleted through the database API, for example): the sheet closes and the row goes. Nothing is announced.
+- **No address in the session.** The account line reads "Signed in".
+- **Escape on the leave step** goes back to the token step, as designed. If a browser closes the dialog anyway on a step that may not be closed, it opens again at once.
+- **Buttons at work** ("Creating…", "Revoking…", "Try again" while it asks) are marked `aria-disabled`, not `disabled`, so they keep focus, as the accessibility checks ask. A sheet's close button and "Cancel" are marked the same way while it works and do nothing.
+- **Line 2 of a row** wraps between its parts, so a wrapped line can start with " · ", unlike the item row's metadata line.
+- **Dates** are drawn in UTC by the server and in the device's time zone as soon as the page runs.
+- **Desktop dialog.** As the add sheet: a 1px `border` on all sides, and it appears at once.
+- **A copy that gets no answer.** If the browser has not said whether the copy worked after 3 seconds, the failure line shows. Chrome was seen leaving the request unanswered.
+- **Returning by "Settings" after leaving by "Back"** in the same visit shows the page as it was left (Next.js keeps a page it has left), so "Last used" is not read again until the page is loaded again. A token's row is never kept with its token.
+- **Focus outline on a row after revoking.** On desktop the row has no side padding, so the outline sits against the label's first letter. Needs the designer's look.
+- Looked at in Chrome against a production build: desktop in the dark theme (empty, create sheet with "Enter a label.", the refused-label error, the token step, Escape and a tap outside on the token step, leave without copying, copied, revoke confirmation, revoked row, ten active tokens, hostile and long labels); a 390px frame in the light theme (list, two-line labels, revoke confirmation, token step, copy failed, out of date) and in the dark theme at 200% text; keyboard order and focus on open and close of every sheet. Not seen in a browser, covered by render tests only: loading, could not load and "Try again", signed out, "Creating…", "Revoking…", could not create, could not revoke, an eleventh token refused, the create sheet at phone width, a real phone, a screen reader.
 
 ## Item detail (USE-21)
 
@@ -686,7 +954,7 @@ The top bar is the same component everywhere, but what sits on its right is chos
 
 | Page | Left | Right |
 |---|---|---|
-| Home | Wordmark | Save (desktop only), then "Settings" ("Sign out" until settings exists) |
+| Home | Wordmark | Save (desktop only), then "Settings" |
 | Settings | Wordmark | "Back" |
 | Item, in every state: loaded, loading, could not load | Wordmark | "Back" |
 | Page not found, signed in | Wordmark | Nothing |
@@ -960,6 +1228,8 @@ Built as specified above. Notes from the build, for the designer's review:
 - Words that are not controls, such as tags, are never styled as controls.
 - Search announces each settled result once through a polite status region: the number of matches, "No matches", or the failure. It never announces while typing and never reads the query back.
 - Content that is being replaced stays readable at full contrast until its replacement arrives; waiting is said in words ("Searching…"), not by dimming.
+- A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
+- A step that shows something once cannot be dismissed by a tap outside it or by Escape.
 
 ## Stitch drift
 
@@ -980,6 +1250,11 @@ Differences between the renders and this specification. Build to the specificati
 - "Search - Best 50" draws metadata and the reason line lighter than `muted`.
 - On the search screens hairlines render grey-green and run edge to edge under the section label, as on the settings screens. Both follow home.
 - "Search - Results" shows the box focused with a typing cursor while a keyboard is absent; on a phone the keyboard would cover the lower half.
+- On the settings screens, hairlines render grey-green, about `#C0C8C4`; they are `border`.
+- On the settings screens, the hairline under a section label runs to the screen edges while row hairlines stop at the margins. Both follow home.
+- "Settings - Tokens empty" reads "so you can turn one off"; the text is "so you can revoke one".
+- Behind each settings sheet the dimmed page is invented: a padlock in the top bar, serif token labels, chevrons, a red text "Revoke", the word "Active". Ignore it; the page is "Settings - Tokens list".
+- The token in "Settings - Token reveal" is a made-up example.
 
 ## Directions considered
 
@@ -993,7 +1268,8 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
-- Settings, capture tokens, Android share and install, import.
+- Android share and install, import.
+- Settings other than capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - On an item: delete, editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.

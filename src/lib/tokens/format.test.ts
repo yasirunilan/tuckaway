@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { generateToken, hashToken, isTokenShaped } from "./format";
+import { generateToken, hashToken, isTokenShaped, namesBearerScheme } from "./format";
 
 describe("generateToken", () => {
   it("makes tka_ plus 43 base64url characters, which is 32 bytes", () => {
@@ -66,5 +66,19 @@ describe("hashToken", () => {
 
   it("gives a different hash for a token that differs in one character", () => {
     expect(hashToken(`tka_${"B".repeat(43)}`)).not.toBe(hashToken(`tka_${"B".repeat(42)}C`));
+  });
+});
+
+describe("namesBearerScheme", () => {
+  it("is true for the Bearer scheme in any case, whatever follows the word", () => {
+    for (const header of ["Bearer tka_x", "bearer x", "BEARER", "Bearer", "Bearer,x", "Bearer  x y", "  Bearer x"]) {
+      expect(namesBearerScheme(header), header).toBe(true);
+    }
+  });
+
+  it("is false for another scheme, a longer word, or no header", () => {
+    for (const header of ["Basic dXNlcjpwYXNz", "Bearerx y", "Bearer-x", "Token x", "tka_x", "", null, undefined]) {
+      expect(namesBearerScheme(header), String(header)).toBe(false);
+    }
   });
 });

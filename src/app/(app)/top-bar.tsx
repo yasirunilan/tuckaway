@@ -1,11 +1,15 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { Button } from "@/components/button";
-import { signOut } from "@/lib/auth/actions";
+import { FOCUS } from "@/components/button";
+import { ArrowLeftIcon } from "@/components/icons";
 
 import { TopBarSave } from "./add-control";
 import { BackAction, WhenCurrent } from "./top-bar-actions";
 import { Wordmark } from "./wordmark";
+
+/** The muted text button of the top bar, as a link. */
+const TOP_BAR_LINK = `inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`;
 
 /**
  * The top bar: the wordmark, and on the right whatever the page puts there.
@@ -27,18 +31,16 @@ export function TopBar({ children }: { children?: ReactNode }) {
   );
 }
 
-/** Home: Save, on desktop, then "Sign out". */
+/** Home: Save, on desktop, then "Settings", where "Sign out" is. */
 export function HomeTopBar() {
   return (
     <TopBar>
       <div className="flex items-center gap-2">
         <TopBarSave />
-        {/* A form post, not a link: links are prefetched and can be opened from another site. */}
-        <form action={signOut}>
-          <Button type="submit" variant="text-muted">
-            Sign out
-          </Button>
-        </form>
+        {/* Not prefetched: the settings page reads the account's tokens, which nobody has asked to see yet. */}
+        <Link href="/settings" prefetch={false} className={TOP_BAR_LINK}>
+          Settings
+        </Link>
       </div>
     </TopBar>
   );
@@ -49,6 +51,22 @@ export function ItemTopBar() {
   return (
     <TopBar>
       <BackAction />
+    </TopBar>
+  );
+}
+
+/**
+ * Settings: "Back", a plain link to home. Not a step back in history: an
+ * installed web app has no back button of its own, and settings may be the
+ * first page of a visit.
+ */
+export function SettingsTopBar() {
+  return (
+    <TopBar>
+      <Link href="/" prefetch={false} className={TOP_BAR_LINK}>
+        <ArrowLeftIcon />
+        Back
+      </Link>
     </TopBar>
   );
 }

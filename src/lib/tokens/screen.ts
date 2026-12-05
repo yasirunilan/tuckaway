@@ -1,0 +1,190 @@
+import { isPlainLabel, LABEL_MAX_LENGTH } from "./label";
+import type { TokenSummary } from "./types";
+
+// The capture-token section of the settings page as a value: the list, and
+// the one sheet with its steps (create, the token shown once, leave without
+// copying, revoke). The rules are here so that each state can be rendered and
+// tested without a browser; the page only holds the value. The wording is in
+// docs/DESIGN.md, "Settings and capture tokens".
+
+/** The most live tokens an account may have. The database enforces it; the page only says so. */
+export const MAX_ACTIVE_TOKENS = 10;
+
+export type LabelProblem = "empty" | "too_long" | "invalid";
+export type CreateError = LabelProblem | "too_many" | "failed" | "signed_out";
+export type RevokeError = "failed" | "signed_out";
+export type CopyResult = "none" | "copied" | "failed";
+
+export type Sheet =
+  | { step: "closed" }
+  | { step: "create"; label: string; error: CreateError | null; busy: boolean }
+  /**
+   * `token` is the plain token, held here and nowhere else, and only until
+   * the sheet closes. `copy` is the result of the latest press of "Copy
+   * token", `copied` whether any press has worked, and `presses` counts them
+   * so that the same result is read out again on the next press.
+   */
+  | { step: "reveal"; id: string; token: string; copy: CopyResult; copied: boolean; presses: number }
+  | { step: "leave"; id: string; token: string; copy: CopyResult; copied: boolean; presses: number }
+  | { step: "revoke"; id: string; error: RevokeError | null; busy: boolean };
+
+/** Where focus goes after a change. `seq` makes the same target a new request. */
+export type Focus = {
+  target: "label" | "heading" | "copy" | "cancel" | "create" | "row" | "revoke";
+  id?: string;
+  seq: number;
+};
+
+export type TokenScreenState = {
+  /** Null while the list could not be read. */
+  tokens: TokenSummary[] | null;
+  /** Why the list is not shown, and whether "Try again" is on its way. */
+  load: { error: "failed" | "signed_out" | null; busy: boolean };
+  sheet: Sheet;
+  /** Read out politely from a region on the page. Never a label or a token. */
+  announcement: string;
+  focus: Focus | null;
+};
+
+export function initialTokenScreen(tokens: TokenSummary[] | null): TokenScreenState {
+  return { tokens, load: { error: tokens ? null : "failed", busy: false }, sheet: { step: "closed" }, announcement: "", focus: null };
+}
+
+export type TokenScreenAction =
+  | { type: "open_create" }
+  | { type: "label"; label: string }
+  | { type: "create_start" }
+  | { type: "create_failed"; error: CreateError }
+  | { type: "created"; id: string; token: string; label: string; createdAt: string }
+  | { type: "copied"; ok: boolean }
+  /** "Done" or the close button on the token step. */
+  | { type: "done" }
+  | { type: "back_to_token" }
+  | { type: "leave" }
+  /** The close button, Escape or the scrim, on a step that may be closed that way. */
+  | { type: "close" }
+  | { type: "open_revoke"; id: string }
+  | { type: "revoke_start" }
+  | { type: "revoke_failed"; error: RevokeError }
+  | { type: "revoked"; id: string; at: string }
+  /** The token is not there for this account any more. */
+  | { type: "revoke_gone"; id: string }
+  | { type: "reload_start" }
+  | { type: "reloaded"; tokens: TokenSummary[] }
+  | { type: "reload_failed"; error: "failed" | "signed_out" };
+
+/** Why a label cannot be sent, checked as the server will check it, or null. */
+export function labelProblem(label: string): LabelProblem | null {
+  const trimmed = label.trim();
+  if (trimmed.length === 0) return "empty";
+  if (Array.from(trimmed).length > LABEL_MAX_LENGTH) return "too_long";
+  return isPlainLabel(trimmed) ? null : "invalid";
+}
+
+export const isLabelProblem = (error: CreateError | null): error is LabelProblem => error === "empty" || error === "too_long" || error === "invalid";
+
+/** Live tokens first, newest created at the top; then revoked ones, most recently revoked at the top. */
+export function orderTokens(tokens: readonly TokenSummary[]): TokenSummary[] {
+  const time = (value: string | null) => (value ? Date.parse(value) || 0 : 0);
+  const live = tokens.filter((token) => token.revokedAt === null).sort((a, b) => time(b.createdAt) - time(a.createdAt));
+  const revoked = tokens.filter((token) => token.revokedAt !== null).sort((a, b) => time(b.revokedAt) - time(a.revokedAt));
+  return [...live, ...revoked];
+}
+
+export function activeCount(tokens: readonly TokenSummary[] | null): number {
+  return tokens ? tokens.filter((token) => token.revokedAt === null).length : 0;
+}
+
+/** True when no token can be created: the button gives way to the line that says why. */
+export function atLimit(tokens: readonly TokenSummary[] | null): boolean {
+  return activeCount(tokens) >= MAX_ACTIVE_TOKENS;
+}
+
+/**
+ * The same words twice in a row would not be read out the second time,
+ * because nothing changed. A trailing no-break space makes the second one a
+ * change that cannot be seen or heard.
+ */
+function again(now: string, text: string): string {
+  return now === text ? `${text} ` : text;
+}
+
+function focus(now: TokenScreenState, target: Focus["target"], id?: string): Focus {
+  return { target, id, seq: (now.focus?.seq ?? 0) + 1 };
+}
+
+/** Back to the page after the sheet: "Create a token", or the line that has taken its place. */
+function closed(now: TokenScreenState, tokens = now.tokens): TokenScreenState {
+  return { ...now, tokens, sheet: { step: "closed" }, focus: focus(now, "create") };
+}
+
+export function tokenScreenReducer(now: TokenScreenState, action: TokenScreenAction): TokenScreenState {
+  const sheet = now.sheet;
+  switch (action.type) {
+    case "open_create":
+      if (sheet.step !== "closed" || atLimit(now.tokens)) return now;
+      return { ...now, sheet: { step: "create", label: "", error: null, busy: false }, focus: focus(now, "label") };
+    case "label":
+      // While it is being sent, what is in the field is what is being sent.
+      if (sheet.step !== "create" || sheet.busy) return now;
+      return { ...now, sheet: { ...sheet, label: action.label } };
+    case "create_start":
+      if (sheet.step !== "create" || sheet.busy) return now;
+      return { ...now, sheet: { ...sheet, busy: true, error: null } };
+    case "create_failed":
+      if (sheet.step !== "create") return now;
+      // A label error puts focus back in the field; the others leave it on the button.
+      return { ...now, sheet: { ...sheet, busy: false, error: action.error }, focus: isLabelProblem(action.error) ? focus(now, "label") : now.focus };
+    case "created": {
+      if (sheet.step !== "create") return now;
+      const row: TokenSummary = { id: action.id, label: action.label, createdAt: action.createdAt, lastUsedAt: null, revokedAt: null };
+      // A list that could not be read stays unread: one row would pass for the whole list.
+      const tokens = now.tokens ? [row, ...now.tokens.filter((token) => token.id !== action.id)] : null;
+      return { ...now, tokens, sheet: { step: "reveal", id: action.id, token: action.token, copy: "none", copied: false, presses: 0 }, focus: focus(now, "heading") };
+    }
+    case "copied":
+      if (sheet.step !== "reveal") return now;
+      return { ...now, sheet: { ...sheet, copy: action.ok ? "copied" : "failed", copied: sheet.copied || action.ok, presses: sheet.presses + 1 } };
+    case "done":
+      if (sheet.step !== "reveal") return now;
+      // Once a copy has worked, the person may leave without being asked.
+      if (sheet.copied) return closed(now);
+      return { ...now, sheet: { ...sheet, step: "leave" }, focus: focus(now, "heading") };
+    case "back_to_token":
+      if (sheet.step !== "leave") return now;
+      return { ...now, sheet: { ...sheet, step: "reveal" }, focus: focus(now, "copy") };
+    case "leave":
+      return sheet.step === "leave" ? closed(now) : now;
+    case "close":
+      if (sheet.step === "create" && !sheet.busy) return closed(now);
+      if (sheet.step === "revoke" && !sheet.busy) return { ...now, sheet: { step: "closed" }, focus: focus(now, "revoke", sheet.id) };
+      // The token step, the leave step and a sheet at work are not closed this way.
+      return now;
+    case "open_revoke": {
+      const token = now.tokens?.find((found) => found.id === action.id);
+      if (sheet.step !== "closed" || !token || token.revokedAt !== null) return now;
+      return { ...now, sheet: { step: "revoke", id: action.id, error: null, busy: false }, focus: focus(now, "cancel") };
+    }
+    case "revoke_start":
+      if (sheet.step !== "revoke" || sheet.busy) return now;
+      return { ...now, sheet: { ...sheet, busy: true, error: null } };
+    case "revoke_failed":
+      if (sheet.step !== "revoke") return now;
+      return { ...now, sheet: { ...sheet, busy: false, error: action.error } };
+    case "revoked": {
+      if (sheet.step !== "revoke" || sheet.id !== action.id) return now;
+      const tokens = now.tokens?.map((token) => (token.id === action.id && token.revokedAt === null ? { ...token, revokedAt: action.at } : token)) ?? null;
+      // The row's "Revoke" is gone, so focus goes to the row itself.
+      return { ...now, tokens, sheet: { step: "closed" }, announcement: again(now.announcement, "Token revoked."), focus: focus(now, "row", action.id) };
+    }
+    case "revoke_gone":
+      if (sheet.step !== "revoke" || sheet.id !== action.id) return now;
+      return closed(now, now.tokens?.filter((token) => token.id !== action.id) ?? null);
+    case "reload_start":
+      return now.load.busy ? now : { ...now, load: { ...now.load, busy: true } };
+    case "reloaded":
+      return { ...now, tokens: action.tokens, load: { error: null, busy: false } };
+    case "reload_failed":
+      return { ...now, load: { error: action.error, busy: false } };
+  }
+}

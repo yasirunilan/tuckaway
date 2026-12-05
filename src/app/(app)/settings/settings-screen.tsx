@@ -1,0 +1,363 @@
+"use client";
+
+import { useEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+
+import { Button, FOCUS } from "@/components/button";
+import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
+import { signOut } from "@/lib/auth/actions";
+import { savedAt } from "@/lib/items/detail-view";
+import { relativeTime } from "@/lib/items/time";
+import { createToken, listTokens, revokeToken } from "@/lib/tokens/manage";
+import {
+  atLimit,
+  initialTokenScreen,
+  labelProblem,
+  orderTokens,
+  tokenScreenReducer,
+  type CreateError,
+  type TokenScreenAction,
+  type TokenScreenState,
+} from "@/lib/tokens/screen";
+import type { TokenSummary } from "@/lib/tokens/types";
+
+import { StaleNotice } from "../item-list";
+import { useSave } from "../save-provider";
+import { ErrorLine, SignedOut } from "./messages";
+import { TokenSheet } from "./token-sheet";
+
+// The settings page below the top bar: the capture-token section and the
+// account section. The wording and measurements are in docs/DESIGN.md,
+// "Settings and capture tokens". The rules for the token section are in
+// src/lib/tokens/screen.ts; this draws them and makes the calls.
+//
+// A label is text the owner typed, so it is drawn only as a text node inside
+// `bdi`, never in an attribute. A plain token is drawn only by the sheet, and
+// only while the sheet is on its token step.
+
+/** The section label, as "Recent" is on home: its hairline runs to the screen's edges on a phone. */
+const SECTION_LABEL = "border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0";
+/** An outlined button at list-row size: 44px tall, 16px side padding, `label` text. */
+const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${FOCUS}`;
+
+const never = () => () => {};
+
+/** The server's time zone for the first render, which must repeat the server's text; the device's own after that. */
+function useTimeZone(): string | undefined {
+  const inBrowser = useSyncExternalStore(
+    never,
+    () => true,
+    () => false,
+  );
+  return inBrowser ? undefined : "UTC";
+}
+
+function Intro() {
+  return (
+    <>
+      <h1 className="px-4 pt-6 font-serif text-heading font-medium md:px-0">Settings</h1>
+      <h2 id="tokens-heading" className={`mt-6 ${SECTION_LABEL}`}>
+        Capture tokens
+      </h2>
+      <div className="px-4 md:px-0">
+        <p className="mt-4 text-body-sm text-muted">
+          A capture token lets a device, such as an iPhone Shortcut, save to Tuckaway without signing in. A token can add items and nothing else. It cannot read anything.
+        </p>
+        {/* The account's whole count for the day, from every device and the app itself: not "per token". */}
+        <p className="mt-2 text-meta text-muted">Tokens stop saving once 500 items have been saved in a day.</p>
+      </div>
+    </>
+  );
+}
+
+/** "Sign out" stays a form post: a link can be prefetched, or opened from another site. */
+function SignOutButton() {
+  return (
+    <form action={signOut}>
+      <button type="submit" className={ROW_BUTTON}>
+        Sign out
+      </button>
+    </form>
+  );
+}
+
+function Account({ email }: { email: ReactNode }) {
+  return (
+    <section aria-labelledby="account-heading" className="mt-10">
+      <h2 id="account-heading" className={SECTION_LABEL}>
+        Account
+      </h2>
+      {/* Narrower than about 320px, at a large text size, the button drops below the address. */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 md:px-0">
+        <div className="min-w-0 flex-1 basis-48 text-body-sm text-muted">{email}</div>
+        <SignOutButton />
+      </div>
+    </section>
+  );
+}
+
+/** While the page is read: the fixed text, then stand-ins. "Sign out" already works. */
+export function SettingsLoading() {
+  return (
+    <>
+      <section aria-labelledby="tokens-heading" aria-busy="true">
+        <Intro />
+        <p role="status" className="sr-only">
+          Loading your tokens…
+        </p>
+        <div aria-hidden="true">
+          <div className="mx-4 mt-4 h-12 rounded-control bg-sunken md:mx-0 md:w-48" />
+          <ul className="mt-6 divide-y divide-border border-t border-border">
+            {[0, 1].map((row) => (
+              <li key={row} className="flex min-h-16 items-center px-4 py-3.5 md:px-0">
+                <div className="flex flex-1 flex-col gap-2.5">
+                  <span className="h-3.5 w-3/5 bg-sunken" />
+                  <span className="h-2.5 w-[35%] bg-sunken" />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+      <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} />
+    </>
+  );
+}
+
+type SettingsScreenProps = {
+  /** Whose settings these are, from the server. Every call the page makes names them. */
+  owner: string;
+  email: string | null;
+  /** Null when the list could not be read. */
+  initial: TokenSummary[] | null;
+  serverNow: number;
+  /** For tests: the state to start from. In the app it always starts from `initial`. */
+  state?: TokenScreenState;
+};
+
+/** The settings, or the out-of-date notice in their place. */
+export function SettingsScreen(props: SettingsScreenProps) {
+  const { state } = useSave();
+  // The notice takes the whole screen down, the sheet and anything it held with it.
+  return state.stale ? <StaleNotice /> : <Settings {...props} />;
+}
+
+function Settings({ owner, email, initial, serverNow, state }: SettingsScreenProps) {
+  const { dispatch: tell } = useSave();
+  const [screen, act] = useReducer(tokenScreenReducer, state ?? initialTokenScreen(initial));
+  const timeZone = useTimeZone();
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  const open = screen.sheet.step !== "closed";
+  // The sheet is a native dialog: it keeps focus inside while open. Whether
+  // it is open follows the state and nothing else.
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) element.showModal();
+    else if (!open && element.open) element.close();
+  }, [open]);
+
+  // Focus goes where the design says after each step, once the dialog has opened or closed.
+  const focus = screen.focus;
+  useEffect(() => {
+    if (!focus) return;
+    const ids: Record<typeof focus.target, string[]> = {
+      label: ["token-label"],
+      heading: ["token-sheet-heading"],
+      copy: ["token-copy"],
+      cancel: ["token-cancel"],
+      create: ["token-create", "token-limit"],
+      row: [`token-row-${focus.id}`],
+      revoke: [`token-revoke-${focus.id}`],
+    };
+    for (const id of ids[focus.target]) {
+      const element = document.getElementById(id);
+      if (element) {
+        element.focus();
+        return;
+      }
+    }
+  }, [focus]);
+
+  /** A refusal that is not the section's own to show. */
+  function changed(error: string): boolean {
+    if (error !== "account_changed") return false;
+    // Nothing from the reply is kept, and the whole screen goes.
+    tell({ type: "account_changed" });
+    return true;
+  }
+
+  async function create(label: string) {
+    const problem = labelProblem(label);
+    if (problem) return act({ type: "create_failed", error: problem });
+    act({ type: "create_start" });
+    const result = await createToken(owner, label).catch(() => ({ ok: false as const, error: "failed" as const }));
+    if (result.ok) {
+      act({ type: "created", id: result.id, token: result.token, label: label.trim(), createdAt: new Date().toISOString() });
+      return;
+    }
+    if (changed(result.error)) return;
+    const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out" };
+    act({ type: "create_failed", error: errors[result.error] ?? "failed" });
+  }
+
+  async function revoke(id: string) {
+    act({ type: "revoke_start" });
+    const result = await revokeToken(owner, id).catch(() => ({ ok: false as const, error: "failed" as const }));
+    if (result.ok) return act({ type: "revoked", id, at: new Date().toISOString() });
+    if (changed(result.error)) return;
+    if (result.error === "not_found") return act({ type: "revoke_gone", id });
+    act({ type: "revoke_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+  }
+
+  async function reload() {
+    if (screen.load.busy) return;
+    act({ type: "reload_start" });
+    const result = await listTokens(owner).catch(() => ({ ok: false as const, error: "failed" as const }));
+    if (result.ok) return act({ type: "reloaded", tokens: result.tokens });
+    if (changed(result.error)) return;
+    act({ type: "reload_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+  }
+
+  const limit = atLimit(screen.tokens);
+  return (
+    <>
+      <section aria-labelledby="tokens-heading">
+        <Intro />
+        <div className="px-4 md:px-0">
+          {limit ? (
+            // Focus comes here when a sheet closes, in place of the button it replaced.
+            <p id="token-limit" tabIndex={-1} className="mt-4 flex items-start gap-2 text-body-sm outline-none">
+              <InfoIcon className="mt-1" />
+              <span>You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another.</span>
+            </p>
+          ) : (
+            <Button id="token-create" variant="outlined" onClick={() => act({ type: "open_create" })} className="mt-4 flex items-center justify-center gap-2 md:w-auto! md:px-5">
+              <PlusIcon size={20} />
+              Create a token
+            </Button>
+          )}
+        </div>
+        <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} />
+      </section>
+
+      <Account
+        email={
+          email ? (
+            <p>
+              Signed in as <bdi className="wrap-anywhere">{email}</bdi>
+            </p>
+          ) : (
+            <p>Signed in</p>
+          )
+        }
+      />
+
+      {/* "Token revoked." is read out from here. It never holds a label or a token. */}
+      <p role="status" className="sr-only">
+        {screen.announcement}
+      </p>
+
+      <TokenSheet
+        ref={dialog}
+        sheet={screen.sheet}
+        tokens={screen.tokens}
+        act={act}
+        onCreate={(label) => void create(label)}
+        onRevoke={(id) => void revoke(id)}
+      />
+    </>
+  );
+}
+
+type TokenListProps = {
+  screen: TokenScreenState;
+  serverNow: number;
+  timeZone: string | undefined;
+  act(action: TokenScreenAction): void;
+  onReload(): void;
+};
+
+function TokenList({ screen, serverNow, timeZone, act, onReload }: TokenListProps) {
+  const { tokens, load } = screen;
+  if (tokens === null) {
+    return (
+      <div className="mt-6 px-4 md:px-0">
+        <div role="alert">{load.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>}</div>
+        {load.error === "signed_out" ? null : (
+          <Button variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
+            Try again
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (tokens.length === 0) {
+    return <p className="mt-4 px-4 text-body-sm text-muted md:px-0">No tokens yet. Create one for each device, so you can revoke one without affecting the others.</p>;
+  }
+  return (
+    <ul className="mt-6 divide-y divide-border border-t border-border">
+      {orderTokens(tokens).map((token) => (
+        <TokenRow key={token.id} token={token} serverNow={serverNow} timeZone={timeZone} onRevoke={() => act({ type: "open_revoke", id: token.id })} />
+      ))}
+    </ul>
+  );
+}
+
+/** "5 Dec 2026", always with the year. */
+function day(time: string, timeZone: string | undefined): string {
+  return savedAt(time, timeZone)?.date ?? "";
+}
+
+function LastUsed({ token, serverNow, timeZone }: { token: TokenSummary; serverNow: number; timeZone: string | undefined }) {
+  // Worded from when the page was read, and does not tick.
+  return token.lastUsedAt ? (
+    <span className="whitespace-nowrap">
+      Last used <time dateTime={token.lastUsedAt}>{relativeTime(token.lastUsedAt, serverNow, timeZone)}</time>
+    </span>
+  ) : (
+    <span className="whitespace-nowrap">Never used</span>
+  );
+}
+
+function TokenRow({ token, serverNow, timeZone, onRevoke }: { token: TokenSummary; serverNow: number; timeZone: string | undefined; onRevoke(): void }) {
+  const revoked = token.revokedAt !== null;
+  return (
+    // Focus comes to the row itself after it is revoked: its "Revoke" is gone.
+    <li id={`token-row-${token.id}`} tabIndex={-1} className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 outline-accent focus:outline-2 focus:-outline-offset-2 md:px-0">
+      {/* Narrower than about 320px, at a large text size, "Revoke" drops below the text. */}
+      <div className="min-w-0 flex-1 basis-48">
+        <p className={`line-clamp-2 text-body font-medium wrap-anywhere ${revoked ? "text-muted" : ""}`}>
+          <bdi>{token.label}</bdi>
+        </p>
+        <p className="mt-1 text-meta text-muted">
+          {revoked ? (
+            <>
+              <BlockedIcon className="mr-1.5 inline-block align-[-3px]" />
+              <span className="whitespace-nowrap">
+                Revoked <time dateTime={token.revokedAt ?? undefined}>{day(token.revokedAt ?? "", timeZone)}</time>
+              </span>
+            </>
+          ) : (
+            <span className="whitespace-nowrap">
+              Created <time dateTime={token.createdAt}>{day(token.createdAt, timeZone)}</time>
+            </span>
+          )}
+          {" · "}
+          <LastUsed token={token} serverNow={serverNow} timeZone={timeZone} />
+        </p>
+      </div>
+      {/* The right side of a revoked row is kept for a later action, "delete what this token added". */}
+      {revoked ? null : (
+        <button id={`token-revoke-${token.id}`} type="button" onClick={onRevoke} className={ROW_BUTTON}>
+          Revoke
+          {/* The label is part of the name as text, never as an attribute. */}
+          <span className="sr-only">
+            {" "}
+            <bdi>{token.label}</bdi>
+          </span>
+        </button>
+      )}
+    </li>
+  );
+}
