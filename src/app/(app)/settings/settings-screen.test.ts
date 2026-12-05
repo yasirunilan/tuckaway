@@ -47,7 +47,14 @@ function withoutFormScript(html: string): string {
   return html.replace(/<script>addEventListener\("submit",[^<]*<\/script>/, "");
 }
 
-const withSheet = (tokens: TokenSummary[] | null, sheet: Sheet): TokenScreenState => ({ ...initialTokenScreen(tokens), sheet });
+/** A row's line 2 as read: its parts joined by " · ", which the screen draws as each part's own separator. */
+function lineTwo(row: string): string {
+  const line = row.match(/<p class="mt-1 overflow-hidden text-meta text-muted">([\s\S]*?)<\/p>/)?.[1] ?? "";
+  const parts = line.split(/<span aria-hidden="true" class="absolute left-0 w-4 text-center text-muted">·<\/span>/).slice(1);
+  return parts.map((part) => part.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<[^>]+>/g, "").trim()).join(" · ");
+}
+
+const withSheet =(tokens: TokenSummary[] | null, sheet: Sheet): TokenScreenState => ({ ...initialTokenScreen(tokens), sheet });
 const run = (state: TokenScreenState, ...actions: TokenScreenAction[]) => actions.reduce(tokenScreenReducer, state);
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 
@@ -94,9 +101,20 @@ describe("the token section", () => {
     expect(html).not.toContain("No tokens yet");
     const labels = [...html.matchAll(/<li[^>]*><div[^>]*><p[^>]*><bdi>([^<]*)<\/bdi>/g)].map((match) => match[1]);
     expect(labels).toEqual(["iPhone Shortcut", "iPad", "Old phone"]);
-    expect(html).toContain('Created <time dateTime="2026-12-05T08:00:00Z">5 Dec 2026</time></span> · <span class="whitespace-nowrap">Last used <time dateTime="2026-12-05T10:00:00Z">2 hours ago</time>');
-    expect(html).toContain('Created <time dateTime="2026-11-28T09:00:00Z">28 Nov 2026</time></span> · <span class="whitespace-nowrap">Never used</span>');
-    expect(html).toContain('Revoked <time dateTime="2026-12-01T09:00:00Z">1 Dec 2026</time></span> · <span class="whitespace-nowrap">Last used <time dateTime="2026-11-30T09:00:00Z">5 days ago</time>');
+    const rows = [...html.matchAll(/<li[\s\S]*?<\/li>/g)].map((match) => lineTwo(match[0]));
+    expect(rows).toEqual(["Created 5 Dec 2026 · Last used 2 hours ago", "Created 28 Nov 2026 · Never used", "Revoked 1 Dec 2026 · Last used 5 days ago"]);
+    expect(html).toContain('Created <time dateTime="2026-12-05T08:00:00Z">5 Dec 2026</time>');
+    expect(html).toContain('Last used <time dateTime="2026-12-05T10:00:00Z">2 hours ago</time>');
+    expect(html).toContain('Revoked <time dateTime="2026-12-01T09:00:00Z">1 Dec 2026</time>');
+  });
+
+  // As the item row's metadata line: each part carries its own separator,
+  // hidden from screen readers, so no line can start or end with one.
+  it("builds line 2 from parts that each carry their own separator", () => {
+    const html = render(initialTokenScreen([USED]));
+    const line = html.match(/<p class="mt-1 overflow-hidden text-meta text-muted"><span class="-ml-4 flex flex-wrap items-center">([\s\S]*?)<\/span><\/p>/)?.[1] ?? "";
+    expect(line.match(/<span aria-hidden="true" class="absolute left-0 w-4 text-center text-muted">·<\/span>/g)).toHaveLength(2);
+    expect(line).not.toMatch(/<\/span> · </);
   });
 
   it("gives each live row a Revoke named with its label, as text; a revoked row has none, and its label is muted", () => {
@@ -105,7 +123,7 @@ describe("the token section", () => {
     expect(html.match(/>Revoke<span/g)).toHaveLength(1);
     expect(html).toContain('<p class="line-clamp-2 text-body font-medium wrap-anywhere text-muted"><bdi>Old phone</bdi></p>');
     // Marked by an icon and the word, not by colour alone.
-    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg><span class="whitespace-nowrap">Revoked /);
+    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg><span>Revoked /);
   });
 
   it("shows only revoked tokens as a list, without the empty text", () => {
@@ -225,7 +243,7 @@ describe("the token, shown once", () => {
   it("draws the token once, whole, as text in the token box, and never in an attribute", () => {
     const html = render(reveal());
     expect(html.split(TOKEN)).toHaveLength(2);
-    expect(html).toContain(`<div role="group" aria-label="Token" translate="no" spellCheck="false" class="mt-3 rounded-control border border-border bg-sunken p-4 font-mono text-body font-normal tracking-normal wrap-anywhere select-all">${TOKEN}</div>`);
+    expect(html).toContain(`<div role="group" aria-label="Token" translate="no" spellCheck="false" class="mt-3 rounded-control border border-border bg-sunken p-4 font-mono text-body font-normal tracking-normal break-all wrap-anywhere select-all">${TOKEN}</div>`);
     expectTextOnly(html, TOKEN);
     expectTextOnly(html, TOKEN.slice(4, 20));
   });

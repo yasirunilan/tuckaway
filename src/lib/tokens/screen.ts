@@ -71,7 +71,13 @@ export type TokenScreenAction =
   | { type: "revoke_gone"; id: string }
   | { type: "reload_start" }
   | { type: "reloaded"; tokens: TokenSummary[] }
-  | { type: "reload_failed"; error: "failed" | "signed_out" };
+  | { type: "reload_failed"; error: "failed" | "signed_out" }
+  /**
+   * The page is no longer on screen: Next.js keeps a page the person has
+   * left, hidden, and can show it again on Back, Forward or a link. Whatever
+   * step the sheet is on is given up, and a token on it is dropped.
+   */
+  | { type: "hidden" };
 
 /** Why a label cannot be sent, checked as the server will check it, or null. */
 export function labelProblem(label: string): LabelProblem | null {
@@ -136,10 +142,12 @@ export function tokenScreenReducer(now: TokenScreenState, action: TokenScreenAct
       // A label error puts focus back in the field; the others leave it on the button.
       return { ...now, sheet: { ...sheet, busy: false, error: action.error }, focus: isLabelProblem(action.error) ? focus(now, "label") : now.focus };
     case "created": {
-      if (sheet.step !== "create") return now;
       const row: TokenSummary = { id: action.id, label: action.label, createdAt: action.createdAt, lastUsedAt: null, revokedAt: null };
       // A list that could not be read stays unread: one row would pass for the whole list.
       const tokens = now.tokens ? [row, ...now.tokens.filter((token) => token.id !== action.id)] : null;
+      // The sheet was given up while the token was being made (the page was
+      // left): the token exists, so its row is listed, but it is not shown.
+      if (sheet.step !== "create") return { ...now, tokens };
       return { ...now, tokens, sheet: { step: "reveal", id: action.id, token: action.token, copy: "none", copied: false, presses: 0 }, focus: focus(now, "heading") };
     }
     case "copied":
@@ -172,14 +180,20 @@ export function tokenScreenReducer(now: TokenScreenState, action: TokenScreenAct
       if (sheet.step !== "revoke") return now;
       return { ...now, sheet: { ...sheet, busy: false, error: action.error } };
     case "revoked": {
-      if (sheet.step !== "revoke" || sheet.id !== action.id) return now;
       const tokens = now.tokens?.map((token) => (token.id === action.id && token.revokedAt === null ? { ...token, revokedAt: action.at } : token)) ?? null;
+      // The sheet was given up while revoking (the page was left): the row still shows what happened.
+      if (sheet.step !== "revoke" || sheet.id !== action.id) return { ...now, tokens };
       // The row's "Revoke" is gone, so focus goes to the row itself.
       return { ...now, tokens, sheet: { step: "closed" }, announcement: again(now.announcement, "Token revoked."), focus: focus(now, "row", action.id) };
     }
-    case "revoke_gone":
-      if (sheet.step !== "revoke" || sheet.id !== action.id) return now;
-      return closed(now, now.tokens?.filter((token) => token.id !== action.id) ?? null);
+    case "revoke_gone": {
+      const tokens = now.tokens?.filter((token) => token.id !== action.id) ?? null;
+      if (sheet.step !== "revoke" || sheet.id !== action.id) return { ...now, tokens };
+      return closed(now, tokens);
+    }
+    case "hidden":
+      // Focus is not moved: nothing on a hidden page can take it.
+      return sheet.step === "closed" ? now : { ...now, sheet: { step: "closed" } };
     case "reload_start":
       return now.load.busy ? now : { ...now, load: { ...now.load, busy: true } };
     case "reloaded":

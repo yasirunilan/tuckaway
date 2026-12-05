@@ -21,11 +21,19 @@ export function TopBar({ children }: { children?: ReactNode }) {
   return (
     <header className="border-b border-border">
       {/* From 768px the bar's content lines up with the 640px content column. */}
-      <div className="mx-auto flex min-h-14 w-full items-center justify-between px-4 md:w-[640px] md:px-0">
+      {/* At least 12px between the wordmark and the action. When the two do not
+          fit on one line (a narrow phone at a large text size), the action
+          moves to a line of its own, still on the right, instead of running
+          off the edge. */}
+      <div className="mx-auto flex min-h-14 w-full flex-wrap items-center justify-between gap-x-3 px-4 md:w-[640px] md:px-0">
         {/* A link to home. While a search is showing on home, it clears the search instead. */}
         <Wordmark />
         {/* Taken away with everything else when the tab is out of date. */}
-        {children ? <WhenCurrent>{children}</WhenCurrent> : null}
+        {children ? (
+          <div className="ml-auto flex items-center">
+            <WhenCurrent>{children}</WhenCurrent>
+          </div>
+        ) : null}
       </div>
     </header>
   );

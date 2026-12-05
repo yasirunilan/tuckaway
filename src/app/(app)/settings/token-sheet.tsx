@@ -66,11 +66,13 @@ type TokenSheetProps = {
   sheet: Sheet;
   tokens: readonly TokenSummary[] | null;
   act(action: TokenScreenAction): void;
+  /** True once the page has been hidden by a navigation. */
+  isHidden(): boolean;
   onCreate(label: string): void;
   onRevoke(id: string): void;
 };
 
-export function TokenSheet({ ref, sheet, tokens, act, onCreate, onRevoke }: TokenSheetProps) {
+export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevoke }: TokenSheetProps) {
   // Escape: on the leave step it goes back to the token; on the token step and
   // while at work it does nothing; otherwise it closes.
   function escape() {
@@ -100,6 +102,8 @@ export function TokenSheet({ ref, sheet, tokens, act, onCreate, onRevoke }: Toke
         escape();
       }}
       onClose={(event) => {
+        // Closed because the page was left: it stays closed.
+        if (isHidden()) return;
         // The browser closed it anyway. A step that may not be closed comes back.
         if (sheet.step !== "closed" && !closable(sheet)) event.currentTarget.showModal();
         else if (sheet.step !== "closed") act({ type: "close" });
@@ -191,7 +195,7 @@ function RevealStep({ sheet, act }: { sheet: Extract<Sheet, { step: "reveal" }>;
         <span>This is the only time you will see this token. Copy it now.</span>
       </p>
       {/* A text element, not a field: nothing offers to save it, and it is not translated or spell-checked. A tap selects all of it. */}
-      <div role="group" aria-label="Token" translate="no" spellCheck={false} className="mt-3 rounded-control border border-border bg-sunken p-4 font-mono text-body font-normal tracking-normal wrap-anywhere select-all">
+      <div role="group" aria-label="Token" translate="no" spellCheck={false} className="mt-3 rounded-control border border-border bg-sunken p-4 font-mono text-body font-normal tracking-normal break-all wrap-anywhere select-all">
         {sheet.token}
       </div>
       <p className="mt-2 text-meta text-muted">Paste it into the device that will save with it. Anyone who has it can add items to your library, but cannot read anything.</p>
@@ -200,7 +204,8 @@ function RevealStep({ sheet, act }: { sheet: Extract<Sheet, { step: "reveal" }>;
         Copy token
       </Button>
       {/* The result stays until the sheet closes. Fixed words only. */}
-      <div className="mt-2 text-label">
+      {/* Its height is kept while empty, so "Done" does not move when a result appears. */}
+      <div className="mt-2 min-h-5 text-label">
         <p role="status" className="empty:hidden">
           {sheet.copy === "copied" ? (
             <span className="flex items-start gap-2">

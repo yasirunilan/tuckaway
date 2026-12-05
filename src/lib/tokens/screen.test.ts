@@ -199,6 +199,39 @@ describe("revoking a token", () => {
   });
 });
 
+describe("the page being hidden (left by a navigation, kept by Next.js)", () => {
+  it("drops the token from the token step and from the leave step, and keeps its row", () => {
+    for (const state of [revealed(), run(revealed(), { type: "done" }), run(revealed(), { type: "copied", ok: true })]) {
+      const hidden = run(state, { type: "hidden" });
+      expect(hidden.sheet).toEqual({ step: "closed" });
+      expect(JSON.stringify(hidden)).not.toContain(TOKEN);
+      expect(hidden.tokens?.[0]).toMatchObject({ label: "New phone", lastUsedAt: null, revokedAt: null });
+    }
+  });
+
+  it("gives up the create and revoke steps too, and does nothing with no sheet open", () => {
+    expect(run(initialTokenScreen([]), { type: "open_create" }, { type: "hidden" }).sheet.step).toBe("closed");
+    expect(run(initialTokenScreen([token(1)]), { type: "open_revoke", id: token(1).id }, { type: "hidden" }).sheet.step).toBe("closed");
+    const quiet = initialTokenScreen([token(1)]);
+    expect(run(quiet, { type: "hidden" })).toBe(quiet);
+  });
+
+  it("does not show a token that arrives after the page was hidden, but lists it", () => {
+    const leftWhileCreating = run(initialTokenScreen([]), { type: "open_create" }, { type: "label", label: "New phone" }, { type: "create_start" }, { type: "hidden" }, created);
+    expect(leftWhileCreating.sheet).toEqual({ step: "closed" });
+    expect(JSON.stringify(leftWhileCreating)).not.toContain(TOKEN);
+    expect(leftWhileCreating.tokens?.map((found) => found.label)).toEqual(["New phone"]);
+  });
+
+  it("still marks a token revoked when the answer arrives after the page was hidden", () => {
+    const live = token(1);
+    const state = run(initialTokenScreen([live]), { type: "open_revoke", id: live.id }, { type: "revoke_start" }, { type: "hidden" }, { type: "revoked", id: live.id, at: "2026-12-05T12:00:00Z" });
+    expect(state.tokens?.[0].revokedAt).toBe("2026-12-05T12:00:00Z");
+    expect(state.sheet.step).toBe("closed");
+    expect(state.announcement).toBe("");
+  });
+});
+
 describe("trying the list again", () => {
   it("shows the list when it arrives, and the reason when it does not", () => {
     const busy = run(initialTokenScreen(null), { type: "reload_start" });

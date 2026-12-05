@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import { Button, FOCUS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { signOut } from "@/lib/auth/actions";
 import { savedAt } from "@/lib/items/detail-view";
 import { relativeTime } from "@/lib/items/time";
+import { callServer } from "@/lib/tokens/call";
 import { createToken, listTokens, revokeToken } from "@/lib/tokens/manage";
 import {
   atLimit,
@@ -21,6 +22,7 @@ import {
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { StaleNotice } from "../item-list";
+import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { TokenSheet } from "./token-sheet";
@@ -40,6 +42,7 @@ const SECTION_LABEL = "border-b border-border px-4 pb-2 text-caps font-medium tr
 const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${FOCUS}`;
 
 const never = () => () => {};
+const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 /** The server's time zone for the first render, which must repeat the server's text; the device's own after that. */
 function useTimeZone(): string | undefined {
@@ -147,6 +150,25 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
   const timeZone = useTimeZone();
   const dialog = useRef<HTMLDialogElement>(null);
 
+  // Next.js keeps a page the person has left, hidden, and can show it again
+  // on Back, Forward or a link, with its state as it was. This runs as the
+  // page is hidden (and as it unmounts): the sheet is given up, so a token on
+  // it leaves the state and the page, and the native dialog, which keeps its
+  // own open state, is closed. The browser's Back cannot be held up to ask
+  // "Leave without copying?" first, so the token is dropped without asking.
+  // While the token step is open the dialog is modal, so no link on the page
+  // can be pressed; Back, Forward and the address bar are the only ways out.
+  const hidden = useRef(false);
+  useLayoutEffect(() => {
+    hidden.current = false;
+    const element = dialog.current;
+    return () => {
+      hidden.current = true;
+      act({ type: "hidden" });
+      element?.close();
+    };
+  }, []);
+
   const open = screen.sheet.step !== "closed";
   // The sheet is a native dialog: it keeps focus inside while open. Whether
   // it is open follows the state and nothing else.
@@ -191,7 +213,7 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
     const problem = labelProblem(label);
     if (problem) return act({ type: "create_failed", error: problem });
     act({ type: "create_start" });
-    const result = await createToken(owner, label).catch(() => ({ ok: false as const, error: "failed" as const }));
+    const result = await callServer(() => createToken(owner, label), fetcher, owner);
     if (result.ok) {
       act({ type: "created", id: result.id, token: result.token, label: label.trim(), createdAt: new Date().toISOString() });
       return;
@@ -203,7 +225,7 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
 
   async function revoke(id: string) {
     act({ type: "revoke_start" });
-    const result = await revokeToken(owner, id).catch(() => ({ ok: false as const, error: "failed" as const }));
+    const result = await callServer(() => revokeToken(owner, id), fetcher, owner);
     if (result.ok) return act({ type: "revoked", id, at: new Date().toISOString() });
     if (changed(result.error)) return;
     if (result.error === "not_found") return act({ type: "revoke_gone", id });
@@ -213,7 +235,7 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
   async function reload() {
     if (screen.load.busy) return;
     act({ type: "reload_start" });
-    const result = await listTokens(owner).catch(() => ({ ok: false as const, error: "failed" as const }));
+    const result = await callServer(() => listTokens(owner), fetcher, owner);
     if (result.ok) return act({ type: "reloaded", tokens: result.tokens });
     if (changed(result.error)) return;
     act({ type: "reload_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
@@ -263,6 +285,7 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
         sheet={screen.sheet}
         tokens={screen.tokens}
         act={act}
+        isHidden={() => hidden.current}
         onCreate={(label) => void create(label)}
         onRevoke={(id) => void revoke(id)}
       />
@@ -312,11 +335,11 @@ function day(time: string, timeZone: string | undefined): string {
 function LastUsed({ token, serverNow, timeZone }: { token: TokenSummary; serverNow: number; timeZone: string | undefined }) {
   // Worded from when the page was read, and does not tick.
   return token.lastUsedAt ? (
-    <span className="whitespace-nowrap">
+    <span>
       Last used <time dateTime={token.lastUsedAt}>{relativeTime(token.lastUsedAt, serverNow, timeZone)}</time>
     </span>
   ) : (
-    <span className="whitespace-nowrap">Never used</span>
+    <span>Never used</span>
   );
 }
 
@@ -324,27 +347,33 @@ function TokenRow({ token, serverNow, timeZone, onRevoke }: { token: TokenSummar
   const revoked = token.revokedAt !== null;
   return (
     // Focus comes to the row itself after it is revoked: its "Revoke" is gone.
-    <li id={`token-row-${token.id}`} tabIndex={-1} className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 outline-accent focus:outline-2 focus:-outline-offset-2 md:px-0">
+    <li id={`token-row-${token.id}`} tabIndex={-1} className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 outline-accent focus:outline-2 focus:-outline-offset-2 md:px-0 md:focus:outline-offset-2">
       {/* Narrower than about 320px, at a large text size, "Revoke" drops below the text. */}
       <div className="min-w-0 flex-1 basis-48">
         <p className={`line-clamp-2 text-body font-medium wrap-anywhere ${revoked ? "text-muted" : ""}`}>
           <bdi>{token.label}</bdi>
         </p>
-        <p className="mt-1 text-meta text-muted">
-          {revoked ? (
-            <>
-              <BlockedIcon className="mr-1.5 inline-block align-[-3px]" />
-              <span className="whitespace-nowrap">
-                Revoked <time dateTime={token.revokedAt ?? undefined}>{day(token.revokedAt ?? "", timeZone)}</time>
-              </span>
-            </>
-          ) : (
-            <span className="whitespace-nowrap">
-              Created <time dateTime={token.createdAt}>{day(token.createdAt, timeZone)}</time>
-            </span>
-          )}
-          {" · "}
-          <LastUsed token={token} serverNow={serverNow} timeZone={timeZone} />
+        {/* As the item row's metadata line: each part carries its own separator, so no line starts or ends with one. */}
+        <p className="mt-1 overflow-hidden text-meta text-muted">
+          <span className="-ml-4 flex flex-wrap items-center">
+            {revoked ? (
+              <MetaPart>
+                <BlockedIcon />
+                <span>
+                  Revoked <time dateTime={token.revokedAt ?? undefined}>{day(token.revokedAt ?? "", timeZone)}</time>
+                </span>
+              </MetaPart>
+            ) : (
+              <MetaPart>
+                <span>
+                  Created <time dateTime={token.createdAt}>{day(token.createdAt, timeZone)}</time>
+                </span>
+              </MetaPart>
+            )}
+            <MetaPart>
+              <LastUsed token={token} serverNow={serverNow} timeZone={timeZone} />
+            </MetaPart>
+          </span>
         </p>
       </div>
       {/* The right side of a revoked row is kept for a later action, "delete what this token added". */}

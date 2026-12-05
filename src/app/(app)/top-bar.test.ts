@@ -43,6 +43,14 @@ describe("the top bar", () => {
     expect(header).not.toContain("<form");
   });
 
+  it("keeps at least 12px between the wordmark and the action on every page", () => {
+    for (const page of [HomeTopBar, SettingsTopBar, ItemTopBar]) {
+      // And the action wraps to a line of its own, on the right, rather than running off the edge.
+      expect(bar(render(createElement(page))).header).toMatch(/<div class="[^"]*\bflex-wrap\b[^"]*\bjustify-between gap-x-3\b[^"]*">/);
+      expect(bar(render(createElement(page))).header).toContain('<div class="ml-auto flex items-center">');
+    }
+  });
+
   it("on settings: the wordmark and Back, a plain link home", () => {
     const { controls } = bar(render(createElement(SettingsTopBar)));
     expect(controls).toEqual([WORDMARK, "Back -> /"]);
