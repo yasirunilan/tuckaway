@@ -6,6 +6,7 @@ for (const [network, prefix] of [
   ["10.0.0.0", 8], // private
   ["100.64.0.0", 10], // carrier-grade NAT
   ["127.0.0.0", 8], // loopback
+  ["168.63.129.16", 32], // Azure's platform address, reachable only from inside a VM
   ["169.254.0.0", 16], // link-local, includes the 169.254.169.254 metadata address
   ["172.16.0.0", 12], // private
   ["192.0.0.0", 24], // protocol assignments
@@ -48,10 +49,14 @@ function parseV6(ip: string): number[] | null {
   return groups.map((group) => parseInt(group, 16));
 }
 
+function v4FromGroups(high: number, low: number): string {
+  return [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
+}
+
 /** The IPv4 address inside an IPv4-mapped IPv6 address (::ffff:a.b.c.d), or null. */
 function mappedV4(groups: number[]): string | null {
   if (groups.slice(0, 5).some((group) => group !== 0) || groups[5] !== 0xffff) return null;
-  return [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".");
+  return v4FromGroups(groups[6], groups[7]);
 }
 
 function isPublicV6(groups: number[]): boolean {
@@ -63,6 +68,11 @@ function isPublicV6(groups: number[]): boolean {
   if (first === 0x2001 && second === 0x0db8) return false; // 2001:db8::/32, documentation
   if (first === 0x2002) return false; // 2002::/16, 6to4, embeds an IPv4 address
   if (first === 0x3fff && second < 0x1000) return false; // 3fff::/20, documentation
+  // ISATAP (...:0:5efe:a.b.c.d or ...:200:5efe:a.b.c.d) tunnels to the IPv4
+  // address in its last 32 bits, so that address must be public too.
+  if ((groups[4] & 0xfdff) === 0 && groups[5] === 0x5efe) {
+    return !blockedV4.check(v4FromGroups(groups[6], groups[7]), "ipv4");
+  }
   return true;
 }
 

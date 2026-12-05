@@ -23,7 +23,7 @@ export type FetchPageSuccess = {
   title: string | null;
   description: string | null;
   text: string;
-  /** The body hit the size cap and was cut. */
+  /** The body hit the size cap, or parsing hit a limit, and the page was cut. */
   truncated: boolean;
   redirects: number;
 };
@@ -84,6 +84,8 @@ export type FetchLimits = {
   maxTextChars: number;
   maxTitleChars: number;
   maxDescriptionChars: number;
+  maxParseNodes: number;
+  maxParseMs: number;
 };
 
 export const FETCH_LIMITS: Readonly<FetchLimits> = Object.freeze({
@@ -98,4 +100,8 @@ export const FETCH_LIMITS: Readonly<FetchLimits> = Object.freeze({
   maxTextChars: 200_000,
   maxTitleChars: 500,
   maxDescriptionChars: 1000,
+  // Bounds on HTML parsing, which the deadline alone cannot give: hostile
+  // markup can cost far more time and memory than its size suggests.
+  maxParseNodes: 100_000,
+  maxParseMs: 2000,
 });

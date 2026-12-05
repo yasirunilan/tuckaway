@@ -121,6 +121,7 @@ export async function readBody(input: ReadBodyInput): Promise<ReadBodyResult> {
 
   let sourceFailure: { error: unknown } | null = null;
   let wireCut = false;
+  let wireBytes = 0;
 
   // Feed the decoder one chunk at a time and wait when it is full. The
   // decoder stops producing when nobody reads its output, so a small
@@ -132,6 +133,7 @@ export async function readBody(input: ReadBodyInput): Promise<ReadBodyResult> {
         if (decoder.destroyed) return;
         const room = maxWireBytes - wire;
         wire += chunk.length;
+        wireBytes = wire;
         if (chunk.length > room) {
           wireCut = true;
           await writeChunk(decoder, chunk.subarray(0, room));
@@ -163,6 +165,8 @@ export async function readBody(input: ReadBodyInput): Promise<ReadBodyResult> {
   if (decodeFailed) {
     const failure = sourceFailure as { error: unknown } | null;
     if (failure) throw failure.error;
+    // No bytes at all is an empty page, whatever encoding the header named.
+    if (wireBytes === 0) return { bytes: new Uint8Array(0), truncated: false };
     // A stream that breaks part-way still gave usable text.
     if (size === 0 && !wireCut) throw new BodyDecodeError();
     truncated = true;

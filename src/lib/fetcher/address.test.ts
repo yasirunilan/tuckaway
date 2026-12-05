@@ -47,6 +47,12 @@ describe("isPublicAddress", () => {
 
   it.each([
     ["the cloud metadata address", "169.254.169.254"],
+    ["Azure's platform address", "168.63.129.16"],
+    ["Azure's platform address, IPv4-mapped", "::ffff:168.63.129.16"],
+    ["ISATAP around loopback", "2001:470:1f0b:1::5efe:127.0.0.1"],
+    ["ISATAP around a private address", "2606:4700::0:5efe:10.0.0.5"],
+    ["ISATAP around the metadata address, in hex", "2606:4700::5efe:a9fe:a9fe"],
+    ["ISATAP with the universal bit set", "2606:4700::200:5efe:192.168.1.1"],
     ["IPv6 loopback", "::1"],
     ["the unspecified address", "::"],
     ["link-local", "fe80::1"],
@@ -72,7 +78,21 @@ describe("isPublicAddress", () => {
     expect(isPublicAddress(ip)).toBe(false);
   });
 
-  it.each(["2606:4700:4700::1111", "2a00:1450:4001:81b::200e", "2001:4860:4860::8888", "::ffff:1.1.1.1", "3fff:1000::1"])(
+  it("allows the neighbours of Azure's platform address", () => {
+    expect(isPublicAddress("168.63.129.15")).toBe(true);
+    expect(isPublicAddress("168.63.129.17")).toBe(true);
+  });
+
+  it.each([
+    "2606:4700:4700::1111",
+    "2a00:1450:4001:81b::200e",
+    "2001:4860:4860::8888",
+    "::ffff:1.1.1.1",
+    "3fff:1000::1",
+    // ISATAP around a public IPv4 address, and an address that only looks like ISATAP.
+    "2606:4700::5efe:93.184.216.34",
+    "2606:4700::1:5efe:10.0.0.5",
+  ])(
     "allows the public IPv6 address %s",
     (ip) => {
       expect(isPublicAddress(ip)).toBe(true);

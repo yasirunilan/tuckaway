@@ -52,7 +52,8 @@ const KIND_BY_TYPE: Record<string, "html" | "text"> = {
 
 function fail(reason: FetchFailureReason, httpStatus?: number): FetchPageFailure {
   if (reason === "http_status" && httpStatus !== undefined) {
-    return { ok: false, reason, retryable: RETRYABLE_STATUSES.has(httpStatus) || httpStatus >= 500, httpStatus };
+    const serverError = httpStatus >= 500 && httpStatus <= 599;
+    return { ok: false, reason, retryable: RETRYABLE_STATUSES.has(httpStatus) || serverError, httpStatus };
   }
   return { ok: false, reason, retryable: RETRYABLE_REASONS.has(reason) };
 }
@@ -180,12 +181,16 @@ export function createPageFetcher(deps: PageFetcherDeps): FetchPage {
           if (state.cause) return fail(state.cause);
 
           const decoded = decodeBody(body.bytes, { charset: charsetOf(contentType), sniffMeta: kind === "html" });
+          const page = await extractPage(kind, decoded, limits, { shouldStop: () => state.cause !== null });
+          if (state.cause) return fail(state.cause);
           return {
             ok: true,
             finalUrl: checked.url.href,
             kind,
-            ...extractPage(kind, decoded, limits),
-            truncated: body.truncated,
+            title: page.title,
+            description: page.description,
+            text: page.text,
+            truncated: body.truncated || page.truncated,
             redirects,
           };
         } finally {

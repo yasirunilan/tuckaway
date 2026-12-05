@@ -72,6 +72,19 @@ export const pinnedRequest: Request = ({ url, address, family, signal }) =>
       },
     );
 
+    // Without a listener Node leaves a "101 Switching Protocols" answer
+    // hanging until the deadline. Nothing here speaks another protocol, so
+    // drop the socket and report the status.
+    request.on("upgrade", (response, socket) => {
+      socket.destroy();
+      resolve({
+        status: response.statusCode ?? 0,
+        headers: response.headers,
+        body: (async function* () {})(),
+        destroy: () => request.destroy(),
+      });
+    });
+
     request.on("socket", (socket) => {
       // A second lock: if a Node change ever bypassed the lookup hook, the
       // connection would still be refused here.

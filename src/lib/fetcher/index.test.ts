@@ -323,6 +323,19 @@ describe("fetchPage, redirects", () => {
     expect(responses[0]).toMatchObject({ closed: true, pulled: 0 });
   });
 
+  it("follows a redirect from https to http, by decision, and checks it like any other hop", async () => {
+    const { fetchPage, resolved } = setup({
+      dns,
+      request: (_request, call) => (call === 1 ? redirectTo("http://other.example/plain") : respond()),
+    });
+    expect(await fetchPage("https://example.com/")).toMatchObject({
+      ok: true,
+      finalUrl: "http://other.example/plain",
+      redirects: 1,
+    });
+    expect(resolved).toEqual(["example.com", "other.example"]);
+  });
+
   it("resolves a relative Location against the current address", async () => {
     const { fetchPage, requests } = setup({
       dns,
@@ -455,6 +468,12 @@ describe("fetchPage, caps and content types", () => {
     [429, true],
     [500, true],
     [503, true],
+    [599, true],
+    // Not real statuses. Some sites answer robots with them; a retry will not help.
+    [600, false],
+    [999, false],
+    [101, false],
+    [0, false],
   ])("reports status %i with retryable %s and does not read the body", async (status, retryable) => {
     const { fetchPage, responses } = setup({ request: () => respond({ status, body: "<p>error page</p>" }) });
     expect(await fetchPage("http://example.com/")).toEqual({
@@ -464,6 +483,19 @@ describe("fetchPage, caps and content types", () => {
       httpStatus: status,
     });
     expect(responses[0]).toMatchObject({ closed: true, pulled: 0 });
+  });
+
+  it.each(["gzip", "deflate", "br"])("reads an empty body that claims to be %s as an empty page", async (encoding) => {
+    const { fetchPage } = setup({ request: () => respond({ headers: { "content-encoding": encoding }, body: "" }) });
+    expect(await fetchPage("http://example.com/")).toMatchObject({ ok: true, title: null, text: "", truncated: false });
+  });
+
+  it("marks the page truncated when parsing stops at the node cap", async () => {
+    const { fetchPage } = setup({
+      limits: { maxParseNodes: 500 },
+      request: () => respond({ body: `<title>T</title>${"<p>x</p>".repeat(5000)}` }),
+    });
+    expect(await fetchPage("http://example.com/")).toMatchObject({ ok: true, title: "T", truncated: true });
   });
 
   it("reports a transport error as connection_failed, retryable", async () => {
@@ -628,6 +660,43 @@ describe("fetchPage, the deadline", () => {
     await fetchPage("http://example.com/");
     expect(vi.getTimerCount()).toBe(0);
   });
+});
+
+describe("fetchPage, a page that is slow to parse", () => {
+  // About 2 MiB that the parser needs many seconds for if nothing stops it:
+  // every link searches a list of 45 000 open formatting elements.
+  const slowPage =
+    Array.from({ length: 45_000 }, (_, i) => `<b a=${i}>`).join("") + "<a></a>".repeat(220_000);
+  const slow = () => respond({ body: `<title>Slow</title><p>early text</p>${slowPage}`, chunkSize: 64 * 1024 });
+
+  it("returns within the parse budget, with what it had and truncated set", async () => {
+    const { fetchPage } = setup({ request: slow });
+    const started = performance.now();
+    const result = await fetchPage("http://example.com/");
+    expect(performance.now() - started).toBeLessThan(FETCH_LIMITS.maxParseMs + 3000);
+    expect(result).toMatchObject({ ok: true, title: "Slow", truncated: true });
+  }, 30_000);
+
+  it("still honours the deadline while parsing, and returns soon after it", async () => {
+    const { fetchPage } = setup({ request: slow, limits: { totalTimeoutMs: 300, maxParseMs: 60_000 } });
+    const started = performance.now();
+    expect(await fetchPage("http://example.com/")).toEqual({ ok: false, reason: "timeout", retryable: true });
+    // 300 ms deadline; the rest is allowance for a slow CI machine.
+    expect(performance.now() - started).toBeLessThan(2500);
+  }, 30_000);
+
+  it("still honours the caller's abort while parsing", async () => {
+    const controller = new AbortController();
+    const { fetchPage } = setup({ request: slow, limits: { maxParseMs: 60_000 } });
+    setTimeout(() => controller.abort(), 200);
+    const started = performance.now();
+    expect(await fetchPage("http://example.com/", { signal: controller.signal })).toEqual({
+      ok: false,
+      reason: "aborted",
+      retryable: true,
+    });
+    expect(performance.now() - started).toBeLessThan(2500);
+  }, 30_000);
 });
 
 describe("fetchPage, the caller's signal", () => {

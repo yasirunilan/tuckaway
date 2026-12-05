@@ -1,5 +1,5 @@
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -76,6 +76,37 @@ describe("pinnedRequest", () => {
     expect((error as TransportError).kind).toBe("connection");
     expect((error as TransportError).message).not.toMatch(/127|pinned|invalid/);
     expect((error as TransportError).cause).toBeUndefined();
+  });
+
+  it("reports a 101 answer at once instead of waiting on the open socket", async () => {
+    let serverSawClose: () => void = () => {};
+    const closed = new Promise<void>((resolve) => {
+      serverSawClose = resolve;
+    });
+    // Node's own server will not send a bare 101, so this one speaks raw bytes
+    // and then keeps the socket open, as a protocol switch would.
+    const raw = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("close", serverSawClose);
+      socket.once("data", () => socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"));
+    });
+    await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+    const rawPort = (raw.address() as AddressInfo).port;
+
+    const started = Date.now();
+    const response = await pinnedRequest({
+      url: new URL(`http://pinned.invalid:${rawPort}/`),
+      address: "127.0.0.1",
+      family: 4,
+      signal: new AbortController().signal,
+    });
+    expect(response.status).toBe(101);
+    expect(await read(response.body)).toBe("");
+    expect(Date.now() - started).toBeLessThan(2000);
+    // The socket is dropped, not left open for the other side to use.
+    await closed;
+    response.destroy();
+    await new Promise((resolve) => raw.close(resolve));
   });
 
   it("drops the connection when the signal aborts", async () => {

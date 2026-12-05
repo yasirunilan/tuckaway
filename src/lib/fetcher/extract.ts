@@ -1,12 +1,27 @@
-import { parse } from "parse5";
+import { defaultTreeAdapter, Parser, type DefaultTreeAdapterMap, type TreeAdapter } from "parse5";
 
 export type ExtractLimits = {
   maxTextChars: number;
   maxTitleChars: number;
   maxDescriptionChars: number;
+  /** Elements, text nodes and comments the parser may create before it is stopped. */
+  maxParseNodes: number;
+  /** Time the parser may spend on one page before it is stopped. */
+  maxParseMs: number;
 };
 
-export type Extracted = { title: string | null; description: string | null; text: string };
+export type ExtractOptions = {
+  /** Asked between slices of parsing. When true, parsing ends early. */
+  shouldStop?: () => boolean;
+};
+
+export type Extracted = {
+  title: string | null;
+  description: string | null;
+  text: string;
+  /** Parsing was stopped at a limit, so the end of the page is missing. */
+  truncated: boolean;
+};
 
 // The part of parse5's tree this file reads.
 type Node = {
@@ -29,8 +44,92 @@ const BLOCKS = new Set([
 
 const MIN_MAIN_CHARS = 500;
 
-// Everything in C0 and C1 except tab and newline. Postgres rejects U+0000 in text.
-const CONTROL_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
+// The page is fed to the parser in pieces this size, with the limits checked
+// in between. Small, because one piece of hostile markup can cost far more
+// than its size suggests.
+const PARSE_CHUNK_CHARS = 2048;
+// After this long without a pause, let timers and aborts run.
+const YIELD_AFTER_MS = 25;
+
+class NodeLimitReached extends Error {}
+
+type ParsedPage = { document: Node; truncated: boolean };
+
+/**
+ * Parse under a node cap and a time budget, and return the tree built so far
+ * when either is reached. Hostile markup can make an HTML parser do work, and
+ * build nodes, out of all proportion to the size of the page.
+ */
+async function parseBounded(html: string, limits: ExtractLimits, shouldStop: () => boolean): Promise<ParsedPage> {
+  let nodes = 0;
+  const count = () => {
+    nodes += 1;
+    // Thrown from inside the parser: one tag can make it copy thousands of
+    // open elements, so waiting for the end of a chunk would be too late.
+    if (nodes > limits.maxParseNodes) throw new NodeLimitReached();
+  };
+  const adapter: TreeAdapter<DefaultTreeAdapterMap> = {
+    ...defaultTreeAdapter,
+    createElement(tagName, namespaceURI, attrs) {
+      count();
+      return defaultTreeAdapter.createElement(tagName, namespaceURI, attrs);
+    },
+    createCommentNode(data) {
+      count();
+      return defaultTreeAdapter.createCommentNode(data);
+    },
+    insertText(parentNode, text) {
+      const before = parentNode.childNodes.length;
+      defaultTreeAdapter.insertText(parentNode, text);
+      if (parentNode.childNodes.length > before) count();
+    },
+    insertTextBefore(parentNode, text, referenceNode) {
+      const before = parentNode.childNodes.length;
+      defaultTreeAdapter.insertTextBefore(parentNode, text, referenceNode);
+      if (parentNode.childNodes.length > before) count();
+    },
+  };
+
+  const parser = new Parser({ treeAdapter: adapter });
+  const started = performance.now();
+  let lastPause = started;
+  let truncated = false;
+
+  try {
+    for (let offset = 0; ; offset += PARSE_CHUNK_CHARS) {
+      const end = offset + PARSE_CHUNK_CHARS;
+      const last = end >= html.length;
+      parser.tokenizer.write(html.slice(offset, end), last);
+      if (last) break;
+
+      const now = performance.now();
+      if (now - started > limits.maxParseMs) {
+        truncated = true;
+        break;
+      }
+      if (now - lastPause > YIELD_AFTER_MS) {
+        // Parsing is synchronous. Without this pause the deadline and the
+        // caller's abort could not be noticed until it was over.
+        await new Promise((resolve) => setImmediate(resolve));
+        lastPause = performance.now();
+        if (shouldStop()) {
+          truncated = true;
+          break;
+        }
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof NodeLimitReached)) throw error;
+    truncated = true;
+  }
+
+  return { document: parser.document as unknown as Node, truncated };
+}
+
+// Everything in C0 and C1 except tab and newline (Postgres rejects U+0000 in
+// text), and the bidirectional controls, which can make text display in a
+// different order from the one it is stored and searched in.
+const CONTROL_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/g;
 
 function cut(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -68,10 +167,12 @@ function isHidden(node: Node): boolean {
 
 type Region = { start: number; end: number; chars: number };
 
-function extractHtml(html: string, limits: ExtractLimits): Extracted {
-  const document = parse(html) as unknown as Node;
+async function extractHtml(html: string, limits: ExtractLimits, shouldStop: () => boolean): Promise<Extracted> {
+  const { document, truncated } = await parseBounded(html, limits, shouldStop);
 
   const meta = new Map<string, string>();
+  // Decided once, by the first <title> with anything in it. Later titles are
+  // not looked at, so a page full of them costs nothing extra.
   let titleTag: string | undefined;
   const readMeta = (node: Node) => {
     const key = (attr(node, "property") ?? attr(node, "name"))?.trim().toLowerCase();
@@ -79,8 +180,9 @@ function extractHtml(html: string, limits: ExtractLimits): Extracted {
     if (key && content?.trim() && !meta.has(key)) meta.set(key, content);
   };
   const readTitle = (node: Node) => {
-    if (titleTag?.trim()) return;
-    titleTag = (node.childNodes ?? []).map((child) => child.value ?? "").join("");
+    if (titleTag !== undefined) return;
+    const text = (node.childNodes ?? []).map((child) => child.value ?? "").join("");
+    if (/\S/.test(text)) titleTag = text;
   };
 
   // Kept text in document order. Regions are index ranges into it, so each
@@ -178,6 +280,7 @@ function extractHtml(html: string, limits: ExtractLimits): Extracted {
       oneLine(meta.get("description"), limits.maxDescriptionChars) ??
       oneLine(meta.get("twitter:description"), limits.maxDescriptionChars),
     text,
+    truncated,
   };
 }
 
@@ -185,9 +288,14 @@ function extractHtml(html: string, limits: ExtractLimits): Extracted {
  * Turn a decoded page into plain text. The result holds no markup, no
  * attributes and no addresses lifted from the page. It is still untrusted.
  */
-export function extractPage(kind: "html" | "text", decoded: string, limits: ExtractLimits): Extracted {
+export async function extractPage(
+  kind: "html" | "text",
+  decoded: string,
+  limits: ExtractLimits,
+  options: ExtractOptions = {},
+): Promise<Extracted> {
   if (kind === "text") {
-    return { title: null, description: null, text: clean(decoded, limits.maxTextChars) };
+    return { title: null, description: null, text: clean(decoded, limits.maxTextChars), truncated: false };
   }
-  return extractHtml(decoded, limits);
+  return extractHtml(decoded, limits, options.shouldStop ?? (() => false));
 }
