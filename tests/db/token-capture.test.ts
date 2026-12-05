@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
-import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
+import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 
 // Saving with a capture token: the real route handlers, behind the real
@@ -50,13 +50,13 @@ let logged: string[];
 let spies: ReturnType<typeof vi.spyOn>[];
 
 async function issue(user: SessionUser, label = "phone"): Promise<Issued> {
-  const result = await withJar(user.jar, () => createToken(label));
+  const result = await withJar(user.jar, () => createToken(user.id, label));
   if (!result.ok) throw new Error(`issue: ${result.error}`);
   return result;
 }
 
 async function revoke(user: SessionUser, id: string) {
-  const result = await withJar(user.jar, () => revokeToken(id));
+  const result = await withJar(user.jar, () => revokeToken(user.id, id));
   if (!result.ok) throw new Error(`revoke: ${result.error}`);
 }
 
@@ -1153,11 +1153,10 @@ describe("a valid token is refused everywhere else", () => {
 
   it("cannot manage tokens: the server functions want a session, not a token", async () => {
     // A token request carries no cookie, so this is what those functions see.
-    const outcome = await withJar(undefined, () => revokeToken(tokenA.id)).then(
-      () => "returned",
-      (error: unknown) => String((error as { digest?: unknown }).digest),
-    );
-    expect(outcome).toMatch(/^NEXT_REDIRECT;.*\/sign-in/);
+    expect(await withJar(undefined, () => revokeToken(a.id, tokenA.id))).toEqual({ ok: false, error: "signed_out" });
+    // And beside the owner's own valid cookie, a token is refused before the session is looked at.
+    const bearer = { ...PAGE_HEADERS, authorization: `Bearer ${tokenA.token}` };
+    expect(await withJar(a.jar, () => revokeToken(a.id, tokenA.id), bearer)).toEqual({ ok: false, error: "forbidden" });
     expect((await admin.from("capture_tokens").select("revoked_at").eq("id", tokenA.id).single()).data?.revoked_at).toBeNull();
   });
 });

@@ -6,6 +6,10 @@ import { createHash, randomBytes } from "node:crypto";
 
 export const TOKEN_PREFIX = "tka_";
 const TOKEN_SHAPE = /^tka_[A-Za-z0-9_-]{43}$/;
+// The header names the Bearer scheme: the word, in any case, and then the end
+// of the header or a character that cannot be part of a scheme name. So
+// `Bearer`, `bearer x` and `Bearer,x` do; `Bearerx` and `Basic x` do not.
+const BEARER_SCHEME = /^bearer(?![A-Za-z0-9!#$%&'*+.^_`|~-])/i;
 
 /** A new token. The caller shows it once and keeps no copy. */
 export function generateToken(): string {
@@ -24,4 +28,14 @@ export function isTokenShaped(value: unknown): value is string {
  */
 export function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/**
+ * True when an `Authorization` header names the Bearer scheme, whatever
+ * follows the word. Such a request carries, or means to carry, a capture
+ * token. The capture endpoints treat it as a token request and nothing else;
+ * the settings page and its server functions refuse it.
+ */
+export function namesBearerScheme(header: string | null | undefined): boolean {
+  return typeof header === "string" && BEARER_SCHEME.test(header.trim());
 }

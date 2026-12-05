@@ -1,0 +1,40 @@
+import type { Metadata } from "next";
+import { Suspense } from "react";
+
+import { loadSettings } from "@/lib/tokens/settings";
+
+import { SessionWatch } from "../session-watch";
+import { SettingsTopBar } from "../top-bar";
+import { SettingsLoading, SettingsScreen } from "./settings-screen";
+
+export const metadata: Metadata = { title: "Settings · Tuckaway" };
+
+export default function SettingsPage() {
+  return (
+    <>
+      <SettingsTopBar />
+      {/* No side padding here: hairlines run to the screen's edges on a phone, as on home, and each block keeps its own margins. */}
+      <main className="mx-auto w-full pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
+        {/* Reading the session needs the request, so the page sits inside a boundary. */}
+        <Suspense fallback={<SettingsLoading />}>
+          <Settings />
+        </Suspense>
+      </main>
+    </>
+  );
+}
+
+// Read for each request and never cached: one person's tokens. A plain token
+// is never part of this render; see loadSettings.
+async function Settings() {
+  // Checks the session itself before it reads anything.
+  const page = await loadSettings();
+  return (
+    <>
+      {/* Loads the page again if the session stops being this account's. */}
+      <SessionWatch owner={page.owner} />
+      {/* Keyed by the account: another account's settings are a new screen, never this one updated. */}
+      <SettingsScreen key={page.owner} owner={page.owner} email={page.email} initial={page.tokens} serverNow={page.loadedAt} />
+    </>
+  );
+}

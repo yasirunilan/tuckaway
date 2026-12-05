@@ -14,8 +14,11 @@
  * A request with no `Origin` is refused. Programs that call an endpoint with
  * a session cookie must send it; programs without a browser should use a
  * capture token instead, which needs no origin check.
+ *
+ * Only the headers are read, so a server function can pass those of the
+ * request it is running for.
  */
-export function isSameOrigin(request: Request): boolean {
+export function isSameOrigin(request: { headers: Pick<Headers, "get"> }): boolean {
   // Sent by every current browser and not settable by page script.
   const site = request.headers.get("sec-fetch-site");
   if (site !== null && site !== "same-origin") return false;
