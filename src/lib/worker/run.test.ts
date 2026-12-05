@@ -225,6 +225,19 @@ describe("runWorker", () => {
     expect(memory.failures[0].failure).toEqual({ code: "ai_error", retryable: true, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
   });
 
+  it("reports the tokens of a reply that came before the job ran out of time", async () => {
+    const memory = memoryQueue(["one"]);
+    const ai = okAi({
+      // The first request is answered and billed; the second never returns.
+      describe: (_input, options) => {
+        options?.onUsage?.({ inputTokens: 10, outputTokens: 5, embeddingTokens: 0 });
+        return new Promise(() => {});
+      },
+    });
+    expect(await runWorker(deps(memory.queue, ai).deps, { jobTimeoutMs: 40 })).toMatchObject({ retried: 1 });
+    expect(memory.failures[0].failure).toEqual({ code: "timeout", retryable: true, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
+  });
+
   // USE-36: a failed job is described again, and that is paid for again.
   it("stores the description without a vector when the embed call throws, and does not fail the job", async () => {
     const memory = memoryQueue(["one"]);
