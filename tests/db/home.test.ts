@@ -372,7 +372,11 @@ describe("hostile content from enrichment", () => {
     expect(html).toContain("&lt;script&gt;alert(&quot;home&quot;)&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;");
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<img src=x");
-    expect(html).not.toContain("<a");
+    // Rows are links since the item page exists. Each goes to its own item's
+    // page in this app, built from the id, and to nowhere a title could name.
+    const links = [...html.matchAll(/<a\s[^>]*?href="([^"]*)"/g)].map(([, href]) => href);
+    expect(links).toEqual(all.items.map((found) => `/items/${found.id}`));
+    expect(html.match(/<a[\s>]/g)).toHaveLength(all.items.length);
   });
 });
 

@@ -1,0 +1,129 @@
+import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+
+import { isCursorTime, isUuid } from "./cursor";
+import type { ItemDetail } from "./detail";
+import { safeStorageUrl } from "./url";
+
+// What the item page asks for after it has loaded, from the browser. Every
+// request names the account the page was drawn for, and every reply is checked
+// field by field, and for that same account, before anything in it is used.
+
+export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
+
+const KINDS = ["link", "image", "note"];
+const STATUSES = ["pending", "ready", "failed"];
+const TIMEOUT_MS = 15_000;
+
+/**
+ * Why a request gave nothing to show.
+ * - `signed_out`: the session is gone.
+ * - `account_changed`: the session now belongs to another account than the
+ *   page was drawn for. Nothing from the reply is kept.
+ * - `not_found`: there is no such item for this account (any more).
+ * - `failed`: no usable answer.
+ */
+export type Refusal = "signed_out" | "account_changed" | "not_found" | "failed";
+
+const REFUSALS: readonly string[] = ["signed_out", "account_changed", "not_found", "failed"];
+
+/** True when a result is one of the fixed refusals and not the thing asked for. */
+export function isRefusal(result: unknown): result is Refusal {
+  return typeof result === "string" && REFUSALS.includes(result);
+}
+
+const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
+
+/** The item in a reply, or null if any field is not what the page draws. */
+export function toDetail(value: unknown, storageBase: string): ItemDetail | null {
+  if (value === null || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  if (!isUuid(item.id) || !isCursorTime(item.createdAt) || typeof item.skipAi !== "boolean") return null;
+  if (typeof item.kind !== "string" || !KINDS.includes(item.kind)) return null;
+  if (typeof item.status !== "string" || !STATUSES.includes(item.status)) return null;
+  if (!textOrNull(item.title) || !textOrNull(item.url) || !textOrNull(item.note) || !textOrNull(item.summary) || !textOrNull(item.tokenLabel)) return null;
+  if (!Array.isArray(item.tags) || !item.tags.every((tag) => typeof tag === "string")) return null;
+
+  let text: ItemDetail["text"] = null;
+  if (item.text !== null) {
+    const given = item.text as { start?: unknown; more?: unknown } | undefined;
+    if (typeof given !== "object" || typeof given.start !== "string" || typeof given.more !== "boolean") return null;
+    text = { start: given.start, more: given.more };
+  }
+  let image: ItemDetail["image"] = null;
+  if (item.image !== null) {
+    if (typeof item.image !== "object") return null;
+    // A picture is loaded only from this app's own storage.
+    image = { url: safeStorageUrl((item.image as { url?: unknown }).url, storageBase) };
+  }
+  return {
+    id: item.id,
+    kind: item.kind as ItemDetail["kind"],
+    status: item.status as ItemDetail["status"],
+    createdAt: item.createdAt,
+    skipAi: item.skipAi,
+    title: item.title,
+    url: item.url,
+    note: item.note,
+    summary: item.summary,
+    tags: item.tags as string[],
+    text,
+    tokenLabel: item.tokenLabel,
+    image,
+  };
+}
+
+type Reply = { body: Record<string, unknown> } | Refusal;
+
+/** One request to an item endpoint. Never throws. `id` goes into the address only as a checked UUID. */
+async function ask(fetcher: Fetcher, method: "GET" | "POST", id: string, suffix: "" | "/text" | "/image-link", owner: string): Promise<Reply> {
+  if (!isUuid(id)) return "not_found";
+  try {
+    const headers: Record<string, string> = { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner };
+    if (method === "POST") headers["content-type"] = "application/json";
+    const response = await fetcher(`/api/items/${id}${suffix}`, {
+      method,
+      headers,
+      body: method === "POST" ? "{}" : undefined,
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 401) return "signed_out";
+    if (response.status === 404) return "not_found";
+    if (response.status === 409) {
+      const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      return refusal?.error === "account_changed" ? "account_changed" : "failed";
+    }
+    if (response.status !== 200) return "failed";
+    const body = (await response.json()) as Record<string, unknown> | null;
+    if (body === null || typeof body !== "object") return "failed";
+    // A reply for anyone but this page's account is not looked at, let alone drawn.
+    if (body.owner !== owner) return "account_changed";
+    return { body };
+  } catch {
+    return "failed";
+  }
+}
+
+/** The item again, for "Check now". */
+export async function fetchItem(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<ItemDetail | Refusal> {
+  const reply = await ask(fetcher, "GET", id, "", owner);
+  if (typeof reply === "string") return reply;
+  const item = toDetail(reply.body.item, storageBase);
+  // An item other than the one asked for is not this page's to draw.
+  return item && item.id === id ? item : "failed";
+}
+
+/** The whole read text, for "Show all". */
+export async function fetchText(fetcher: Fetcher, id: string, owner: string): Promise<{ text: string } | Refusal> {
+  const reply = await ask(fetcher, "GET", id, "/text", owner);
+  if (typeof reply === "string") return reply;
+  return typeof reply.body.text === "string" ? { text: reply.body.text } : "failed";
+}
+
+/** A new signed link to the item's picture. Accepted only when it points at this app's own storage. */
+export async function fetchImageLink(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<{ url: string } | Refusal> {
+  const reply = await ask(fetcher, "POST", id, "/image-link", owner);
+  if (typeof reply === "string") return reply;
+  const url = safeStorageUrl(reply.body.url, storageBase);
+  return url ? { url } : "failed";
+}
