@@ -262,7 +262,7 @@ describe("the out-of-date notice", () => {
   it("replaces the whole list, with nothing of either account beside it", () => {
     const html = render(rows, "2026-12-05T11:00:00.000000Z~x", ALICE, stale);
     expect(html).toContain("This tab is out of date");
-    expect(html).toContain("You&#x27;re signed in to a different account now.");
+    expect(html).toContain("You&#x27;re signed in to a different account now. Reload to see that account&#x27;s items.");
     expect(html).toContain("Reload");
     expect(html).not.toContain("alice");
     expect(html).not.toContain("<ul");

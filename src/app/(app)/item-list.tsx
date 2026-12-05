@@ -62,7 +62,7 @@ export function StaleNotice() {
   return (
     <section className="px-6 pt-[120px] md:px-0" role="alert">
       <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
-      <p className="mt-3 text-body-sm text-muted">You&apos;re signed in to a different account now.</p>
+      <p className="mt-3 text-body-sm text-muted">You&apos;re signed in to a different account now. Reload to see that account&apos;s items.</p>
       <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
         Reload
       </Button>
