@@ -121,7 +121,7 @@ const STATIC_ROUTES = new Set(["/favicon.ico"]);
 
 describe("the route list of the build", () => {
   it("holds the pages and endpoints of the app", () => {
-    expect(ROUTES).toEqual(expect.arrayContaining(["/", "/sign-in", "/items/[id]", "/[...rest]", "/api/items", "/api/search", "/api/capture", "/api/session"]));
+    expect(ROUTES).toEqual(expect.arrayContaining(["/", "/sign-in", "/settings", "/items/[id]", "/[...rest]", "/api/items", "/api/search", "/api/capture", "/api/session"]));
   });
 });
 
@@ -151,6 +151,9 @@ describe("pages", () => {
     ["an item", "/items/{item}", true],
     ["an unknown address", "/no/such/page", true],
     ["the sign-in page", "/sign-in", false],
+    // Its sign-out form is a server action, so React adds an inline script
+    // that replays a submit made before the page is ready; it must carry the nonce.
+    ["settings", "/settings", true],
   ])("%s: every script carries the reply's nonce, which is new on every request", async (_what, pattern, signedIn) => {
     const address = pattern.replace("{item}", owner.itemId);
     const cookie = signedIn ? cookieHeader(owner.jar) : undefined;
@@ -273,6 +276,35 @@ describe("addresses the framework would answer before any header is added", () =
     expect(reply.status).toBe(308);
     expect(reply.headers.get("content-security-policy")).toBeUndefined();
     expect(reply.headers.get("x-frame-options")).toBeUndefined();
+  });
+
+  // OPEN RISK, threat 78 in docs/THREAT_MODEL.md; raised with the owner, not
+  // decided. Next.js builds a fetch Request to call the proxy, the fetch
+  // standard forbids TRACE, and the constructor throws (next-server.js,
+  // runMiddleware) before the proxy's code or headers() apply: a bare 500.
+  // A method Node's parser does not know gets a bare 400 before Next.js runs.
+  // Browsers can send neither. This records what happens today.
+  it.each([
+    ["TRACE", "/", 500],
+    ["TRACE", "/api/items", 500],
+    ["TRACE", "/sign-in", 500],
+    ["FOO", "/", 400],
+    ["FOO", "/api/items", 400],
+  ])("OPEN RISK (USE-34): %s %s gets a bare %s with no header of ours", async (method, address, status) => {
+    const reply = await send(address, { method });
+    expect(reply.status).toBe(status);
+    expect(reply.headers.get("content-security-policy")).toBeUndefined();
+    expect(reply.headers.get("x-frame-options")).toBeUndefined();
+  });
+
+  it("TRACE where the proxy does not run gets the fixed policy", async () => {
+    expectSecurityHeaders(await send("/_next/static/chunks/no-such-file.js", { method: "TRACE" }), false);
+  });
+
+  it("the image optimizer's 500 for a value broken after a second decoding carries the fixed policy", async () => {
+    const reply = await send("/_next/image?url=%2F%25zz&w=64&q=75");
+    expect(reply.status).toBe(500);
+    expectSecurityHeaders(reply, false);
   });
 
   it("a trailing slash under /_next/static/, which the proxy does not see, gets the fixed policy", async () => {

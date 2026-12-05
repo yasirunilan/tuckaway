@@ -154,8 +154,9 @@ describe("an address whose percent escape cannot be decoded", () => {
     expect(NOT_FOUND_BODY).toEqual({ error: "not_found", message: "There is nothing at this address." });
   });
 
-  // "/api/items/%2e%2e" was here: the URL parser reads it as "/api/items/",
-  // which now gets the proxy's trailing-slash redirect, as it got Next.js's.
+  // "/api/items/%2e%2e" was here: "%2e%2e" is a dot segment, so the address
+  // resolves to "/api/" and now gets the proxy's trailing-slash redirect, a
+  // 308 to "/api" with the policy.
   it.each(["/api/items/a%20b", "/items/%E2%9C%93", "/api/items/%2e%2ex", "/a%25zz"])("signed in, the well-formed escape in %s is passed on", async (path) => {
     session.signedIn = true;
     expect(passedOn(await ask(path))).toBe(true);
