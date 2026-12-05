@@ -7,7 +7,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 // Runs the project's real ESLint configuration over small pieces of source,
 // as if they were saved at the given path. This is the rule that keeps the
-// service key (CLAUDE.md, rule 2) inside the worker.
+// service key (CLAUDE.md, rule 2) inside the worker and the two capture-token
+// modules.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const RULE = "tuckaway/service-client-import";
