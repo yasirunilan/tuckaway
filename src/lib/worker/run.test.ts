@@ -174,8 +174,9 @@ describe("runWorker", () => {
       async loadItem(job) {
         const item = await base.queue.loadItem(job);
         loads++;
-        // Off when the job starts, on by the time describe has returned.
-        return item && { ...item, skipAi: loads > 1 };
+        // Off when the job starts and when it is read again just before
+        // describe; on by the time describe has returned.
+        return item && { ...item, skipAi: loads > 2 };
       },
     });
     let embedCalls = 0;
@@ -187,7 +188,7 @@ describe("runWorker", () => {
     });
 
     expect(await runWorker(deps(memory.queue, ai).deps)).toMatchObject({ claimed: 1, done: 1 });
-    expect(loads).toBe(2);
+    expect(loads).toBe(3);
     expect(embedCalls).toBe(0);
     // No description is handed over, but the describe call's tokens are still reported.
     expect(memory.completed[0].result).toEqual({ content: null, embedding: null, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });

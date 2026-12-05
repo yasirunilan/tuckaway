@@ -1,12 +1,25 @@
 import { isSameOrigin } from "@/lib/auth/origin";
+import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
 import { captureItem, reserveUpload } from "./capture";
 import type { CaptureContext } from "./context";
 import type { CaptureLogger } from "./log";
 import { parseCapture, parseUpload, VALIDATION_MESSAGES, type Parsed } from "./schema";
 
-/** Enough for the longest link and the longest note in UTF-8, with room to spare. */
-export const MAX_BODY_BYTES = 64 * 1024;
+/**
+ * The largest valid request, written the longest way JSON allows, with room
+ * to spare. JSON may write any character as a `\uXXXX` escape of six bytes,
+ * and a character outside the basic plane as two of them:
+ *
+ *   note: 10,000 characters x 12 bytes = 120,000
+ *   link:  2,048 characters x  6 bytes =  12,288
+ *   id, kind, skipAi, field names, punctuation: under 200
+ *
+ * That is about 132,500 bytes for a link saved with a note. 150,000 is the
+ * next round figure and leaves about 13% of headroom. Sent as plain UTF-8 the
+ * same request is about 42,000 bytes.
+ */
+export const MAX_BODY_BYTES = 150_000;
 
 export type CaptureDeps = {
   /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
@@ -16,7 +29,9 @@ export type CaptureDeps = {
 };
 
 const HTTP_MESSAGES = {
-  unauthorized: "Sign in first.",
+  // The same body the proxy sends, so a signed-out caller sees one reply
+  // whichever of the two turned it away.
+  unauthorized: UNAUTHORIZED_BODY.message,
   forbidden_origin: "This request did not come from the app.",
   unsupported_media_type: "Send the request as application/json.",
   body_too_large: "The request is too large.",

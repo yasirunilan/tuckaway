@@ -12,6 +12,13 @@ export const WORKER_RUN_PATH = "/api/worker/run";
  */
 export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH];
 
+/**
+ * The body of every 401 from an endpoint, whether the proxy or the endpoint's
+ * own check sent it. A fixed code in `error` and a sentence in `message`, the
+ * shape of every other refusal.
+ */
+export const UNAUTHORIZED_BODY = { error: "unauthorized", message: "Sign in first." } as const;
+
 export type RouteDecision =
   | { action: "continue" }
   | { action: "redirect"; to: string }

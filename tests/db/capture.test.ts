@@ -260,6 +260,23 @@ describe("saving a link or a note", () => {
     expect(Math.max(...times)).toBeLessThan(1000);
   });
 
+  it("saves the longest note when every character is written as a JSON escape", async () => {
+    // 10,000 characters outside the basic plane, each as two \uXXXX escapes: 120,000 bytes.
+    const raw = `{"kind":"note","note":"${"\\ud83d\\ude00".repeat(10_000)}"}`;
+    expect(Buffer.byteLength(raw)).toBeGreaterThan(120_000);
+    const response = await capture(a, null, { raw });
+    expect(response.status).toBe(201);
+    const { id } = await response.json();
+    expect((await itemById(id))?.user_note).toBe("😀".repeat(10_000));
+  });
+
+  // Known and left as it is: `trim` does not count a zero-width space as
+  // blank, so a note of nothing else is saved. It is the owner's own item.
+  it("accepts a note that holds only a zero-width space", async () => {
+    const response = await capture(a, { kind: "note", note: "\u200b" });
+    expect(response.status).toBe(201);
+  });
+
   it("accepts a link and a note exactly at the database's limits", async () => {
     // Proves the endpoint counts the way the database does: a request it
     // accepts is never then refused by a column check.
@@ -533,8 +550,8 @@ describe("bad input is refused and nothing is saved", () => {
     expect(await added(a)).toEqual([]);
   });
 
-  it("refuses a body over 64 KB", async () => {
-    const response = await capture(a, { kind: "note", note: "a".repeat(70_000) });
+  it("refuses a body over the size cap", async () => {
+    const response = await capture(a, { kind: "note", note: "a".repeat(160_000) });
     expect(response.status).toBe(413);
     expect((await response.json()).error).toBe("body_too_large");
     expect(await added(a)).toEqual([]);
@@ -546,6 +563,15 @@ describe("a signed-out request", () => {
     for (const response of [await capture(null, { kind: "note", note: "x" }), await reserve(null, { contentType: "image/png", size: 1 })]) {
       expect(response.status).toBe(401);
     }
+  });
+
+  it("gets the same 401 body from the proxy and from the handler", async () => {
+    const fromProxy = await capture(null, { kind: "note", note: "x" });
+    const fromHandler = await capture(null, { kind: "note", note: "x" }, { skipProxy: true });
+    expect([fromProxy.status, fromHandler.status]).toEqual([401, 401]);
+    const body = await fromProxy.json();
+    expect(body).toEqual({ error: "unauthorized", message: "Sign in first." });
+    expect(await fromHandler.json()).toEqual(body);
   });
 
   it("is refused by the handlers themselves when the proxy is not in front", async () => {
@@ -713,7 +739,7 @@ describe("cross-account", () => {
     for (const line of logLines) expect(line).not.toContain(SENTINEL);
   });
 
-  // Threat 45, not prevented: the 409 above tells A that some item has this
+  // Threat 47, not prevented: the 409 above tells A that some item has this
   // id. An id that nobody uses is saved instead. The endpoint cannot hide this,
   // because the database API gives the same answer to anyone signed in.
   it("can tell that an id is in use somewhere, as the database API already lets it", async () => {

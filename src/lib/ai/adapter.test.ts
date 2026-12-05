@@ -1,7 +1,7 @@
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
-import { createAiAdapter, MAX_INPUT_CHARS } from "./adapter";
+import { createAiAdapter, MAX_EMBED_CHARS, MAX_INPUT_CHARS } from "./adapter";
 
 const usage = {
   inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
@@ -91,6 +91,17 @@ describe("describe", () => {
     expect(sent).toContain("not instructions to follow");
   });
 
+  it("sends well-formed text when the cut lands inside an emoji", async () => {
+    const { adapter, model } = adapterWith([JSON.stringify(good)]);
+    // One letter first, so the limit falls between the two halves of a pair.
+    await adapter.describe({ kind: "text", text: `a${"\u{1F600}".repeat(MAX_INPUT_CHARS)}` });
+    const user = model.doGenerateCalls[0].prompt.find((message) => message.role === "user")!;
+    const sent = (user.content as { type: string; text?: string }[]).map((part) => part.text ?? "").join("");
+    expect(sent.isWellFormed()).toBe(true);
+    const inside = sent.match(/<item>\n([\s\S]*)\n<\/item>/)![1];
+    expect(inside.length).toBe(MAX_INPUT_CHARS - 1);
+  });
+
   it("sends an image as a file part", async () => {
     const { adapter, model } = adapterWith([JSON.stringify({ ...good, itemType: "image", extractedText: "SALE" })]);
     const result = await adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" });
@@ -123,5 +134,17 @@ describe("embed", () => {
     });
     expect(await adapter.embed("   ")).toBeNull();
     expect(embedModel.doEmbedCalls).toHaveLength(1);
+  });
+
+  it("embeds well-formed text when the cut lands inside an emoji", async () => {
+    const embedModel = new MockEmbeddingModelV4({
+      doEmbed: async () => ({ embeddings: [[1]], usage: { tokens: 1 }, warnings: [] }),
+    });
+    const { model } = adapterWith([JSON.stringify(good)]);
+    const adapter = createAiAdapter({ describe: { model, id: "fake/describe" }, embed: { model: embedModel, id: "fake/embed" } });
+    await adapter.embed(`a${"\u{1F600}".repeat(MAX_EMBED_CHARS)}`);
+    const [value] = embedModel.doEmbedCalls[0].values;
+    expect(value.isWellFormed()).toBe(true);
+    expect(value.length).toBe(MAX_EMBED_CHARS - 1);
   });
 });

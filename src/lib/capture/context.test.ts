@@ -1,0 +1,129 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it } from "vitest";
+
+import { BACKEND_TIMEOUT_MS, CaptureBackendError, sessionContext } from "./context";
+import { handleCapture, handleUpload, type CaptureDeps } from "./handlers";
+import { createCaptureLogger } from "./log";
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const ID = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
+const HOST = "tuckaway.example";
+const ORIGIN = `https://${HOST}`;
+// Short, so the tests do not wait the real five seconds.
+const TEST_TIMEOUT_MS = 40;
+
+const never = () => new Promise<never>(() => {});
+
+type Storage = { createSignedUploadUrl(path: string): Promise<unknown>; info(path: string): Promise<unknown> };
+
+/** A client whose storage is replaced. The database is never reached in these tests. */
+function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknown[] } {
+  const inserts: unknown[] = [];
+  const client = {
+    storage: { from: () => storage },
+    from: () => ({
+      insert: (row: unknown) => ({
+        abortSignal: async () => {
+          inserts.push(row);
+          return { error: null };
+        },
+      }),
+    }),
+  } as unknown as SupabaseClient;
+  return { client, inserts };
+}
+
+const silent: Storage = { createSignedUploadUrl: never, info: never };
+
+function depsFor(client: SupabaseClient, lines: string[]): CaptureDeps {
+  return {
+    authenticate: async () => sessionContext(USER, client, TEST_TIMEOUT_MS),
+    log: createCaptureLogger((line) => lines.push(line)),
+    now: Date.now,
+  };
+}
+
+function post(path: string, body: unknown): Request {
+  return new Request(`${ORIGIN}${path}`, {
+    method: "POST",
+    headers: { host: HOST, origin: ORIGIN, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("storage that never answers", () => {
+  it("is given five seconds, the same as the database", () => {
+    expect(BACKEND_TIMEOUT_MS).toBe(5000);
+  });
+
+  it("makes the context give up on signing and on the file lookup", async () => {
+    const ctx = sessionContext(USER, clientWith(silent).client, TEST_TIMEOUT_MS);
+    const started = Date.now();
+    await expect(ctx.createUploadUrl(`${USER}/${ID}.png`)).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx.fileInfo(`${USER}/${ID}.png`)).rejects.toBeInstanceOf(CaptureBackendError);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("gets the reserve step a fixed 500 and a log line, not a hung request", async () => {
+    const lines: string[] = [];
+    const started = Date.now();
+    const response = await handleUpload(post("/api/capture/upload", { contentType: "image/png", size: 10, id: ID }), depsFor(clientWith(silent).client, lines));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ error: "server_error", message: expect.any(String) });
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "capture", event: "upload_reserve", outcome: "server_error", ms: expect.any(Number) }]);
+  });
+
+  it("gets the confirm step a fixed 500 and a log line, and saves nothing", async () => {
+    const lines: string[] = [];
+    const { client, inserts } = clientWith(silent);
+    const started = Date.now();
+    const response = await handleCapture(post("/api/capture", { kind: "image", id: ID, contentType: "image/png" }), depsFor(client, lines));
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "server_error", message: expect.any(String) });
+    expect(inserts).toEqual([]);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "capture", event: "capture", outcome: "server_error", ms: expect.any(Number) }]);
+  });
+});
+
+describe("storage that answers", () => {
+  // Without these, the tests above would pass if the context always failed.
+  const working: Storage = {
+    createSignedUploadUrl: async (path) => ({ data: { signedUrl: `https://storage.invalid/${path}?token=t`, path, token: "t" }, error: null }),
+    info: async () => ({ data: { size: 70, contentType: "image/png" }, error: null }),
+  };
+
+  it("is used within the time limit", async () => {
+    const lines: string[] = [];
+    const { client, inserts } = clientWith(working);
+    const reserved = await handleUpload(post("/api/capture/upload", { contentType: "image/png", size: 70, id: ID }), depsFor(client, lines));
+    expect(reserved.status).toBe(200);
+    const saved = await handleCapture(post("/api/capture", { kind: "image", id: ID, contentType: "image/png" }), depsFor(client, lines));
+    expect(saved.status).toBe(201);
+    expect(inserts).toEqual([{ id: ID, kind: "image", skip_ai: false, file_path: `${USER}/${ID}.png` }]);
+  });
+
+  it("is still slower than the limit allows when it answers late", async () => {
+    const late: Storage = {
+      createSignedUploadUrl: (path) => new Promise((resolve) => setTimeout(() => resolve(working.createSignedUploadUrl(path)), TEST_TIMEOUT_MS * 5)),
+      info: never,
+    };
+    const ctx = sessionContext(USER, clientWith(late).client, TEST_TIMEOUT_MS);
+    await expect(ctx.createUploadUrl(`${USER}/${ID}.png`)).rejects.toBeInstanceOf(CaptureBackendError);
+  });
+
+  it("passes on storage's own answers: no file, and a file already there", async () => {
+    const ctx = sessionContext(
+      USER,
+      clientWith({
+        createSignedUploadUrl: async () => ({ data: null, error: { statusCode: "409", message: "The resource already exists" } }),
+        info: async () => ({ data: null, error: { statusCode: "404", message: "Object not found" } }),
+      }).client,
+      TEST_TIMEOUT_MS,
+    );
+    expect(await ctx.createUploadUrl(`${USER}/${ID}.png`)).toBe("exists");
+    expect(await ctx.fileInfo(`${USER}/${ID}.png`)).toBeNull();
+  });
+});

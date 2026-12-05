@@ -137,7 +137,9 @@ describe("handleCapture: saving", () => {
 describe("handleCapture: who and from where", () => {
   it("refuses a signed-out request before reading it", async () => {
     signedInAs = null;
-    await expectRefused(await capture({ kind: "note", note: "x" }), 401, "unauthorized");
+    const response = await capture({ kind: "note", note: "x" });
+    expect(await response.clone().json()).toEqual({ error: "unauthorized", message: "Sign in first." });
+    await expectRefused(response, 401, "unauthorized");
     await expectRefused(await capture(null, { raw: "{not json" }), 401, "unauthorized");
   });
 
@@ -198,6 +200,47 @@ describe("handleCapture: the body", () => {
       } as RequestInit);
       await expectRefused(await handleCapture(request, deps), 413, "body_too_large");
     }
+  });
+
+  it("holds the largest valid request written entirely as JSON escapes", async () => {
+    // 10,000 characters outside the basic plane, 12 bytes each, with a
+    // 2,048-character link at 6 bytes each: the arithmetic behind the cap.
+    const escaped = (text: string) =>
+      text
+        .split("")
+        .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
+        .join("");
+    const url = "https://example.com/" + "a".repeat(2048 - "https://example.com/".length);
+    const raw = `{"kind":"link","id":"${ID}","url":"${escaped(url)}","note":"${escaped("😀".repeat(10_000))}","skipAi":false}`;
+    const bytes = Buffer.byteLength(raw);
+    expect(bytes).toBeGreaterThan(132_000);
+    expect(bytes).toBeLessThan(MAX_BODY_BYTES);
+
+    const response = await capture(null, { raw });
+    expect(response.status).toBe(201);
+    expect(backend.items.get(ID)).toMatchObject({ source_url: url, user_note: "😀".repeat(10_000) });
+  });
+
+  it("accepts a body of exactly the cap and refuses one byte more", async () => {
+    // JSON allows white space after the value, so the same valid request can
+    // be padded to any size.
+    const json = JSON.stringify({ kind: "note", note: "x" });
+    const padded = (size: number) => json + " ".repeat(size - json.length);
+
+    const atCap = await capture(null, { raw: padded(MAX_BODY_BYTES) });
+    expect(atCap.status).toBe(201);
+    backend.items.clear();
+
+    // Once with the length declared and once streamed without it.
+    await expectRefused(await capture(null, { raw: padded(MAX_BODY_BYTES + 1) }), 413, "body_too_large");
+    const stream = new Blob([padded(MAX_BODY_BYTES + 1)]).stream();
+    const request = new Request(`${ORIGIN}/api/capture`, {
+      method: "POST",
+      headers: { host: HOST, origin: ORIGIN, "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    await expectRefused(await handleCapture(request, deps), 413, "body_too_large");
   });
 
   it("accepts the longest note in its largest plain encoding", async () => {

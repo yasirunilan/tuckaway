@@ -38,9 +38,27 @@ export class CaptureBackendError extends Error {
 
 const BUCKET = "items";
 const UNIQUE_VIOLATION = "23505";
-// Capture is one small write. A database that has not answered by now is not
-// going to in time for "saved in under a second", so give up and say so.
-const DATABASE_TIMEOUT_MS = 5000;
+// Capture is one small write. A database or a storage service that has not
+// answered by now is not going to in time for "saved in under a second", so
+// give up and say so.
+export const BACKEND_TIMEOUT_MS = 5000;
+
+/**
+ * Give up on a storage call after `ms`. The storage client takes no abort
+ * signal, so the call itself is left to finish or fail on its own; what
+ * matters is that the request waiting on it gets an answer.
+ */
+async function within<T>(call: PromiseLike<T>, ms: number, step: CaptureBackendError["step"]): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new CaptureBackendError(step)), ms);
+  });
+  try {
+    return await Promise.race([call, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Storage reports its own status as a string inside the error body.
 function storageStatus(error: unknown): string {
@@ -56,7 +74,7 @@ function storageStatus(error: unknown): string {
  * Errors from the database and storage are never passed on or logged: Postgres
  * puts the failing row, note text included, into its error details.
  */
-export function sessionContext(userId: string, supabase: SupabaseClient): CaptureContext {
+export function sessionContext(userId: string, supabase: SupabaseClient, timeoutMs: number = BACKEND_TIMEOUT_MS): CaptureContext {
   return {
     auth: "session",
     userId,
@@ -64,7 +82,7 @@ export function sessionContext(userId: string, supabase: SupabaseClient): Captur
     async insertItem(row) {
       // No `select` on the insert: capture needs no row back, and the reply
       // must not carry content.
-      const { error } = await supabase.from("items").insert(row).abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS));
+      const { error } = await supabase.from("items").insert(row).abortSignal(AbortSignal.timeout(timeoutMs));
       if (!error) return "created";
       if (error.code !== UNIQUE_VIOLATION) throw new CaptureBackendError("insert");
 
@@ -74,7 +92,7 @@ export function sessionContext(userId: string, supabase: SupabaseClient): Captur
         .from("items")
         .select("id")
         .eq("id", row.id)
-        .abortSignal(AbortSignal.timeout(DATABASE_TIMEOUT_MS))
+        .abortSignal(AbortSignal.timeout(timeoutMs))
         .maybeSingle();
       if (existing.error) throw new CaptureBackendError("lookup");
       return existing.data ? "duplicate" : "conflict";
@@ -83,7 +101,7 @@ export function sessionContext(userId: string, supabase: SupabaseClient): Captur
     async createUploadUrl(path) {
       // Signed with the user's own rights: storage applies the folder policy
       // when it signs. `upsert` is never set, so the link cannot overwrite.
-      const { data, error } = await supabase.storage.from(BUCKET).createSignedUploadUrl(path);
+      const { data, error } = await within(supabase.storage.from(BUCKET).createSignedUploadUrl(path), timeoutMs, "sign");
       if (error) {
         if (storageStatus(error) === "409") return "exists";
         throw new CaptureBackendError("sign");
@@ -92,7 +110,7 @@ export function sessionContext(userId: string, supabase: SupabaseClient): Captur
     },
 
     async fileInfo(path) {
-      const { data, error } = await supabase.storage.from(BUCKET).info(path);
+      const { data, error } = await within(supabase.storage.from(BUCKET).info(path), timeoutMs, "file_info");
       if (error) {
         // Storage answers "not found" both for a missing file and for one the
         // caller may not read.

@@ -44,8 +44,18 @@ describe("the network module rules", () => {
     ["createRequire from module", 'import { createRequire } from "module";\nexport default createRequire;\n'],
     ["the module default export, which carries createRequire", 'import module from "node:module";\nexport default module;\n'],
     ["process.getBuiltinModule", 'export const lib = process.getBuiltinModule("node:http");\n'],
+    ["process.getBuiltinModule in brackets", 'export const lib = process["getBuiltinModule"]("node:http");\n'],
     ["a re-export", 'export { request } from "node:https";\n'],
     ["a type-only import", 'import type { Socket } from "node:net";\nexport type S = Socket;\n'],
+    // A cast hides the name from a rule that looks only at the argument itself.
+    ["a dynamic import behind a cast", 'export const load = () => import("node:http2" as string);\n'],
+    ["a dynamic import behind two casts and brackets", 'export const load = () => import(("node:net" as unknown) as string);\n'],
+    ["a dynamic import behind a condition", 'export const load = (on: boolean) => import(on ? "node:tls" : "node:path");\n'],
+    ["a require behind a cast", 'export const lib = require("node:dns" as string);\n'],
+    ["createRequire reached through a dynamic import", 'export const load = async () => (await import("node:module")).createRequire;\n'],
+    ["createRequire reached through a cast dynamic import", 'export const load = async () => (await import("module" as string)).createRequire;\n'],
+    ["createRequire reached through require", 'export const make = require("node:module").createRequire;\n'],
+    ["createRequire reached through a namespace import", 'import * as mod from "node:module";\nexport default mod;\n'],
   ])("refuses %s outside the fetcher", async (_name, source) => {
     for (const file of OUTSIDE) expect(await refusals(source, file)).toHaveLength(1);
   }, 60_000);
@@ -79,10 +89,15 @@ describe("the network module rules", () => {
 
   // Stated so nobody reads the rules as more than they are: these get through
   // and are caught by review, as docs/ARCHITECTURE.md says.
-  it("does not catch a module name built at run time, or the global fetch", async () => {
+  it("does not catch a module name built at run time, require under another name, or the global fetch", async () => {
     const source = [
       'const name = ["node", "http"].join(":");',
       "export const load = () => import(name);",
+      "const r = require;",
+      'export const aliased = r("node:http");',
+      'export const viaModule = module.require("node:http");',
+      'const method = "getBuiltinModule" as const;',
+      'export const computed = process[method]("node:http");',
       'export const call = () => fetch("https://example.com/");',
       "",
     ].join("\n");

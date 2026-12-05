@@ -10,7 +10,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { addNote, deleteNotes, getJob, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
+import { addNote, deleteNotes, getJob, itemStatus, makeDue, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
 
 // The whole worker against the local database, with the built-in fake models
 // or hand-made ones. No test here can reach a real AI provider: any network
@@ -47,7 +47,7 @@ const WITH_EMBEDDINGS = { AI_DESCRIBE_PROVIDER: "fake", AI_EMBED_PROVIDER: "fake
 
 function run(createAi: () => AiAdapter, options: Partial<WorkerOptions> = {}) {
   const lines: string[] = [];
-  const result = runWorker({ queue: createQueue(admin), createAi, now: Date.now, log: createWorkerLogger((line) => lines.push(line)) }, options);
+  const result = runWorker({ queue: createQueue(admin), createAi, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
   return { result, lines };
 }
 
@@ -122,8 +122,8 @@ describe("one worker run with the fake AI setting and no AI key", () => {
     expect(await snapshot(a)).toBe(before);
   });
 
-  it("leaves link and image jobs queued and their items pending", async () => {
-    await addNote(a, "only notes are handled so far");
+  it("leaves jobs of a kind it has no enricher for queued, and their items pending", async () => {
+    await addNote(a, "this run handles notes only");
     await run(fakeAi(DESCRIBE_ONLY)).result;
     const items = [a.itemId, a.imageItemId, b.itemId, b.imageItemId];
     const jobs = await admin.from("jobs").select("status, attempts").in("item_id", items);
@@ -323,7 +323,7 @@ describe("processing one user's jobs", () => {
       return okDescribe(input, options);
     });
     const result = await runWorker(
-      { queue: createQueue(admin), createAi: () => ai, now: () => clock, log: () => {} },
+      { queue: createQueue(admin), createAi: () => ai, now: () => clock, log: () => {}, enrichers: NOTES_ONLY },
       { runConcurrency: 2 },
     );
 

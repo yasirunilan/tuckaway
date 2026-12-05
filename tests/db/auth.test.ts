@@ -362,6 +362,8 @@ describe("the request proxy", () => {
   it("answers a signed-out endpoint call with 401", async () => {
     const response = await proxy(request("/api/items"));
     expect(response.status).toBe(401);
+    // A code in `error`, like every other refusal an endpoint sends.
+    expect(await response.json()).toEqual({ error: "unauthorized", message: "Sign in first." });
     expect(getRedirectUrl(response)).toBeNull();
     expect(passedThrough(response)).toBe(false);
   });

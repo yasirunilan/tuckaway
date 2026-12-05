@@ -8,7 +8,7 @@ import { createQueue, QueueError, type ClaimedJob, type Queue } from "@/lib/work
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { addNote, deleteNotes, getJob, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
+import { addNote, deleteNotes, getJob, itemStatus, makeDue, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
 
 // Added by QA for USE-14: the worker against the local database in the
 // situations a normal run does not reach. Hand-made models only; nothing
@@ -40,7 +40,7 @@ const embedOk: AiAdapter["embed"] = async () => ({ embedding: [1, 0], dimensions
 
 function run(ai: AiAdapter, options: Partial<WorkerOptions> = {}, queue: Queue = createQueue(admin)) {
   const lines: string[] = [];
-  const result = runWorker({ queue, createAi: () => ai, now: Date.now, log: createWorkerLogger((line) => lines.push(line)) }, options);
+  const result = runWorker({ queue, createAi: () => ai, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
   return { result, lines };
 }
 
