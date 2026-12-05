@@ -513,6 +513,25 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     }
   });
 
+  it("when the host cannot keep work after the reply: the search still answers by keyword, and the log names a fixed code", async () => {
+    const { model } = slow(200, () => vector(VECTOR, 6));
+    meaning = on(model.embedder, { embedTimeoutMs: 50 });
+    deps.defer = (task) => {
+      // As Next.js `after` does without `waitUntil`. The task still runs, unowned.
+      deferred.push(task);
+      throw new Error(`no waitUntil ${QUERY}`);
+    };
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    expect((await response.json()).items).toHaveLength(1);
+    const logged = lines.map((line) => JSON.parse(line));
+    expect(logged).toContainEqual({ source: "search", event: "search", outcome: "defer_failed" });
+    expect(logged.at(-1)).toMatchObject({ outcome: "ok", embed: "timeout", counted: "deferred" });
+    await Promise.all(deferred);
+    expect(calls.record).toEqual([{ args: { p_tokens: 6 } }]);
+    expectNoLeak();
+  });
+
   it("when the database fails after a late call: 500, and the late call is still counted once", async () => {
     const { model } = slow(200, () => vector(VECTOR, 5));
     meaning = on(model.embedder, { embedTimeoutMs: 50 });
