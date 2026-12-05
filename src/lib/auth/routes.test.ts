@@ -50,10 +50,6 @@ describe("safeNextPath", () => {
 });
 
 describe("decideRoute", () => {
-  it("has only the sign-in page on the public list", () => {
-    expect(PUBLIC_PATHS).toEqual(["/sign-in"]);
-  });
-
   it("sends a signed-out visitor on the home page to sign-in", () => {
     expect(decideRoute("/", false)).toEqual({ action: "redirect", to: "/sign-in" });
   });
@@ -101,8 +97,38 @@ describe("decideRoute", () => {
     },
   );
 
-  it("keeps the worker endpoint behind the gate until it is listed on purpose", () => {
-    expect(decideRoute("/api/worker/run", false)).toEqual({ action: "unauthorized" });
+  // The worker trigger is called by a scheduler with a secret, not by a
+  // signed-in browser, and checks its caller itself.
+  it("lets the worker trigger through, signed out or signed in, with or without a query string", () => {
+    expect(decideRoute("/api/worker/run", false)).toEqual({ action: "continue" });
+    expect(decideRoute("/api/worker/run", false, "?x=1")).toEqual({ action: "continue" });
+    expect(decideRoute("/api/worker/run", true)).toEqual({ action: "continue" });
+  });
+
+  it.each([
+    "/api/worker/run/",
+    "/api/worker/run/x",
+    "/api/worker/runx",
+    "/api/worker",
+    "/api/worker/",
+    "/api/worker/Run",
+    "/api/worker/run%2F",
+    "/api/worker//run",
+    "/API/worker/run",
+  ])("still answers 401 for %s, which only looks like the worker trigger", (path) => {
+    expect(decideRoute(path, false)).not.toEqual({ action: "continue" });
+  });
+
+  it.each(["/api/worker/run/", "/api/worker/run/x", "/api/worker/runx", "/api/worker"])("answers %s with 401", (path) => {
+    expect(decideRoute(path, false)).toEqual({ action: "unauthorized" });
+  });
+
+  it("lists exactly the sign-in page and the worker trigger as public", () => {
+    expect(PUBLIC_PATHS).toEqual(["/sign-in", "/api/worker/run"]);
+  });
+
+  it("never sends the owner to the worker trigger after sign-in", () => {
+    expect(safeNextPath("/api/worker/run")).toBe("/");
   });
 
   it.each(["/", "/items/1", "/api/x"])("lets a signed-in user through to %s", (path) => {

@@ -572,6 +572,25 @@ describe("the sign-in service, called directly", () => {
     expect(byPhone.error?.code).toBe("phone_provider_disabled");
   });
 
+  // OPEN RISK, part of USE-29. The refusal above is the sign-in service failing
+  // for want of an SMS provider, not a designed refusal. When the refused
+  // request also carries a password, the password is not set, but the owner
+  // is still told that one was. This records what happens today.
+  it("OPEN RISK (USE-29): sends a false password notice when a refused phone request also carries a password", async () => {
+    const owner = await createOwner("owner");
+    const client = await signedInClient(owner.email);
+    const password = randomUUID();
+
+    const refused = await client.auth.updateUser({ phone: "+15005550006", password });
+    expect(refused.error?.status).toBe(500);
+
+    expect((await storedAccount(owner.id)).password).toBe("");
+    const byPassword = await visitor().auth.signInWithPassword({ email: owner.email, password });
+    expect(byPassword.data.session).toBeNull();
+    const mail = await waitForMail(owner.email);
+    expect(mail.map((message) => message.subject)).toEqual(["A password was set on your Tuckaway account"]);
+  });
+
   // OPEN RISK, threat 12 in docs/THREAT_MODEL.md; the planned fix is USE-29.
   // The sign-in service has no setting that stops a session less than a day
   // old from setting a password. Nobody has decided to live with this. The

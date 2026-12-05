@@ -1,4 +1,5 @@
 export const SIGN_IN_PATH = "/sign-in";
+export const WORKER_RUN_PATH = "/api/worker/run";
 
 /**
  * Paths a signed-out visitor may open. Everything else needs a session.
@@ -6,9 +7,10 @@ export const SIGN_IN_PATH = "/sign-in";
  * An endpoint called by a program instead of a signed-in browser (a worker
  * trigger, a capture token) is turned away by the proxy with a 401 unless it
  * is listed here. Listing it removes the proxy's check and nothing else, so
- * such an endpoint must check its caller itself.
+ * such an endpoint must check its caller itself. The worker trigger does: it
+ * runs only for a request that carries the server's secret.
  */
-export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH];
+export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH];
 
 export type RouteDecision =
   | { action: "continue" }
@@ -23,12 +25,14 @@ function withoutTrailingSlash(pathname: string): string {
   return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
 }
 
-function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.includes(withoutTrailingSlash(pathname));
-}
-
 function isApiPath(pathname: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/");
+}
+
+// A page is matched with or without a trailing slash. An endpoint is matched
+// exactly, so nothing that only looks like a listed endpoint gets past.
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.includes(isApiPath(pathname) ? pathname : withoutTrailingSlash(pathname));
 }
 
 /**
@@ -64,7 +68,10 @@ export function safeNextPath(input: unknown): string {
  */
 export function decideRoute(pathname: string, signedIn: boolean, search = ""): RouteDecision {
   if (isPublicPath(pathname)) {
-    return signedIn ? { action: "redirect", to: "/" } : { action: "continue" };
+    // Only the sign-in page is pointless with a session. A public endpoint
+    // answers the same whoever calls it.
+    const isSignIn = withoutTrailingSlash(pathname) === SIGN_IN_PATH;
+    return signedIn && isSignIn ? { action: "redirect", to: "/" } : { action: "continue" };
   }
   if (signedIn) return { action: "continue" };
   // A program calling an endpoint needs a status code, not a sign-in page.

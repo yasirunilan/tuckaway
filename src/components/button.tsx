@@ -1,12 +1,13 @@
 import type { ComponentProps } from "react";
 
-// The three buttons of docs/DESIGN.md. Heights are minimums, so a label that
-// wraps at a large text size makes the button taller instead of being cut off.
+// The three buttons of docs/DESIGN.md. Heights are minimums in rem, so a
+// button grows with the person's text size, and a label that wraps makes it
+// taller instead of being cut off.
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 const VARIANTS = {
   primary:
-    "min-h-[52px] w-full rounded-control bg-accent px-4 text-body font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover disabled:bg-disabled disabled:text-muted",
+    "min-h-[3.25rem] w-full rounded-control bg-accent px-4 text-body font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover disabled:bg-disabled disabled:text-muted",
   outlined:
     "min-h-12 w-full rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted",
   text: "min-h-11 text-label font-medium text-accent",

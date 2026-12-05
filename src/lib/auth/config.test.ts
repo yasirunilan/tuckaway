@@ -159,9 +159,16 @@ describe("the app's source", () => {
   });
 
   it("does not use the secret key in sign-in code", () => {
-    const signIn = files.filter((file) => /src\/(lib\/(auth|supabase)|app)\/|src\/proxy\.ts$/.test(file));
+    // The worker's client is the one file here that may read the key. A lint
+    // rule lets only the worker import it; this test keeps sign-in away too.
+    const workerClient = /src\/lib\/supabase\/service\.ts$/;
+    const signIn = files.filter(
+      (file) => /src\/(lib\/(auth|supabase)|app)\/|src\/proxy\.ts$/.test(file) && !workerClient.test(file),
+    );
     expect(signIn.length).toBeGreaterThan(5);
-    const offenders = signIn.filter((file) => /SUPABASE_SECRET_KEY|service_role/.test(readFileSync(file, "utf8")));
+    const offenders = signIn.filter((file) =>
+      /SUPABASE_SECRET_KEY|service_role|supabase\/service|\.\/service["']/.test(readFileSync(file, "utf8")),
+    );
     expect(offenders).toEqual([]);
   });
 });
