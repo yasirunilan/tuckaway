@@ -149,3 +149,42 @@ export function SearchIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 9.5v4" />
+      <path d="M10 6.5v.01" />
+    </Icon>
+  );
+}
+
+export function WarningIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8.7 3.75a1.5 1.5 0 0 1 2.6 0l6 10.5A1.5 1.5 0 0 1 16 16.5H4a1.5 1.5 0 0 1-1.3-2.25Z" />
+      <path d="M10 8v3.5" />
+      <path d="M10 14v.01" />
+    </Icon>
+  );
+}
+
+/** A circle with a slash: something that no longer works, such as a revoked token. */
+export function BlockedIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="m4.9 15.1 10.2-10.2" />
+    </Icon>
+  );
+}
+
+export function CopyIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="7" y="7" width="10" height="10" rx="1.5" />
+      <path d="M13 4.5A1.5 1.5 0 0 0 11.5 3h-7A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13" />
+    </Icon>
+  );
+}

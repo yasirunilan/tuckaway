@@ -54,6 +54,12 @@ describe("decideRoute", () => {
     expect(decideRoute("/", false)).toEqual({ action: "redirect", to: "/sign-in" });
   });
 
+  // A device with a capture token has no session, so this is what it gets too.
+  it("sends a signed-out visitor on the settings page to sign-in, and back to settings after", () => {
+    expect(decideRoute("/settings", false)).toEqual({ action: "redirect", to: "/sign-in?next=%2Fsettings" });
+    expect(decideRoute("/settings", true)).toEqual({ action: "continue" });
+  });
+
   it("sends a signed-out visitor on an unknown path to sign-in and remembers the path", () => {
     expect(decideRoute("/anything/at/all", false, "?x=1")).toEqual({
       action: "redirect",

@@ -1,0 +1,49 @@
+import "server-only";
+
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { requireUser } from "@/lib/auth/session";
+import { createClient } from "@/lib/supabase/server";
+
+import { namesBearerScheme } from "./format";
+import { readTokens } from "./list";
+import type { TokenSummary } from "./types";
+
+export type SettingsPage = {
+  /** Whose settings these are. The page names this account in every call it makes. */
+  owner: string;
+  /** The address the session was issued for, or null when the session does not say. */
+  email: string | null;
+  /** Null when the tokens could not be read. Never a token or a hash. */
+  tokens: TokenSummary[] | null;
+  /** When the list was read: "Last used" is worded from this moment and does not tick. */
+  loadedAt: number;
+};
+
+/**
+ * What the settings page shows, read for one request and never cached.
+ * Checks the session itself, next to the read: a signed-out visitor is sent
+ * to sign-in before any query is made. So is a request that carries a capture
+ * token, even beside a valid cookie: a token never reaches this page.
+ *
+ * Nothing here can hold a plain token. It exists only in the reply of
+ * `createToken`, which the page keeps in memory until the sheet closes, so a
+ * later render of this page, or the router's copy of one, cannot show it.
+ */
+export async function loadSettings(): Promise<SettingsPage> {
+  if (namesBearerScheme((await headers()).get("authorization"))) redirect(SIGN_IN_PATH);
+  const user = await requireUser();
+  const supabase = await createClient();
+  let email: string | null = null;
+  try {
+    const { data } = await supabase.auth.getClaims();
+    const claimed = data?.claims.email;
+    email = typeof claimed === "string" && claimed.length > 0 ? claimed : null;
+  } catch {
+    // The address is a courtesy; the page works without it.
+  }
+  const tokens = await readTokens(supabase, user.id);
+  return { owner: user.id, email, tokens, loadedAt: Date.now() };
+}
