@@ -19,6 +19,18 @@ describe("isInOwnFolder", () => {
     ["a climb out of the folder", `${A}/../${B}/${FILE}`],
     ["a climb written with a dot", `${A}/./../${B}/${FILE}`],
     ["a climb written with a percent escape", `${A}/%2e%2e/${B}/${FILE}`],
+    // The database check on items.file_path lets the next five through (it
+    // looks only for a literal ".."), and a signed-in user can insert such a
+    // row through the database API. A URL parser turns the first, fourth and
+    // fifth into "..": it reads %2e as a dot in either case and drops tabs
+    // and line breaks. The other two reach the server still escaped, where a
+    // decoding step could do the same. This function is therefore the only
+    // thing between them and storage.
+    ["a climb with one dot escaped", `${A}/.%2E/${B}/${FILE}`],
+    ["a climb escaped in upper case, slash included", `${A}/%2E%2E%2F${B}/${FILE}`],
+    ["a climb escaped twice", `${A}/%252e%252e/${B}/${FILE}`],
+    ["a climb with a tab between the dots", `${A}/.\t./${B}/${FILE}`],
+    ["a climb with a carriage return between the dots", `${A}/.\r./${B}/${FILE}`],
     ["a climb written with a backslash", `${A}\\..\\${B}\\${FILE}`],
     ["an empty part", `${A}//${B}/${FILE}`],
     ["a leading slash", `/${A}/${FILE}`],
