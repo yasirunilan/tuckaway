@@ -1,9 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
-
-import { isInOwnFolder } from "./file-path";
 
 // The only worker module that touches the service-key client. The client
 // bypasses row-level security, so every call here carries the job's user_id:
