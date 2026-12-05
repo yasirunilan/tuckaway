@@ -89,7 +89,7 @@ describe("the fake provider", () => {
     const again = await adapter().embed("a recipe for lemon cake");
     expect(first).not.toBeNull();
     expect(first).toEqual(again);
-    expect(first!.model).toBe("fake/embed-v1");
+    expect(first!.model).toBe("fake/embed-v2");
     expect(first!.dimensions).toBe(FAKE_EMBEDDING_DIMENSIONS);
     expect(first!.embedding).toHaveLength(FAKE_EMBEDDING_DIMENSIONS);
     expect(Math.hypot(...first!.embedding)).toBeCloseTo(1, 10);
@@ -101,6 +101,17 @@ describe("the fake provider", () => {
     const similar = fakeEmbedding("recipe for a lemon cake");
     const unrelated = fakeEmbedding("quarterly tax filing deadline");
     expect(cosine(cake, similar)).toBeGreaterThan(cosine(cake, unrelated) + 0.2);
+  });
+
+  // Search by meaning is shown with these (USE-20): "car" finds a note
+  // about an automobile, which shares no word and no word start with it.
+  it("places a word and its listed synonym at the same point, and no other pair", () => {
+    for (const [word, same] of [["automobile", "car"], ["physician", "doctor"], ["film", "movie"], ["sofa", "couch"], ["purchase", "buy"]]) {
+      expect(fakeEmbedding(word)).toEqual(fakeEmbedding(same));
+    }
+    expect(cosine(fakeEmbedding("car"), fakeEmbedding("sell the automobile"))).toBeGreaterThan(0.5);
+    expect(cosine(fakeEmbedding("car"), fakeEmbedding("tidy the garden shed"))).toBeLessThan(0.35);
+    expect(fakeEmbedding("cars")).not.toEqual(fakeEmbedding("car"));
   });
 
   it("returns a valid vector for text with no words", () => {
@@ -123,7 +134,7 @@ describe("readAiConfig with the fake provider", () => {
   it("needs no key, no model and no base URL", () => {
     expect(readAiConfig(settings)).toEqual({
       describe: { provider: "fake", model: "describe-v1" },
-      embed: { provider: "fake", model: "embed-v1" },
+      embed: { provider: "fake", model: "embed-v2" },
     });
   });
 

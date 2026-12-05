@@ -1,0 +1,249 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+
+import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
+import { isUuid, toCursorTime } from "@/lib/items/cursor";
+import { signThumbnails } from "@/lib/items/list";
+import { displayTitle, toListItem, type ItemSource } from "@/lib/items/summary";
+
+import type { SearchSettings } from "./config";
+import { MATCH_FIELDS, RESULT_LIMIT, type MatchField, type SearchItem, type SearchPage } from "./types";
+
+// One search: an optional query vector from the embedding model, then one
+// call to the database function `search_items` with the caller's own session.
+// The keyword half is the search; the meaning half is an extra. Whatever goes
+// wrong on the way to a vector (no model, the cap, a slow or failing
+// provider, a vector that cannot be used) the search goes on without one.
+
+/** The database gets this long for one call. */
+export const SEARCH_DB_TIMEOUT_MS = 5000;
+// The counter read decides whether a model may be called. It is not worth
+// waiting long for: without an answer the search simply goes on by keyword.
+const COUNTER_TIMEOUT_MS = 2000;
+// What the database function accepts (see the migration). A vector outside
+// these bounds would be ignored there; it is dropped here first.
+const MAX_VECTOR_LENGTH = 4096;
+const MAX_VECTOR_VALUE = 1e30;
+const MAX_COUNTED_TOKENS = 10_000;
+
+/** Thrown when the database answers in a way search cannot use. Carries nothing from the answer or the query. */
+export class SearchBackendError extends Error {
+  constructor() {
+    super("search backend failed");
+    this.name = "SearchBackendError";
+  }
+}
+
+/**
+ * What became of the meaning half:
+ * `off` no model is set, or the cap is 0; `ok` a vector was used;
+ * `failed` the provider threw or returned something unusable; `timeout` it
+ * was too slow; `capped` today's cap is reached; `skipped` the counter could
+ * not be read; `config_error` the settings are wrong. Only `ok` searched by
+ * meaning. The reply to the browser is the same shape in every case.
+ */
+export type EmbedOutcome = "off" | "ok" | "failed" | "timeout" | "capped" | "skipped" | "config_error";
+
+export type Meaning =
+  | { state: "off" }
+  | { state: "config_error" }
+  | { state: "on"; embedder: Embedder; settings: SearchSettings };
+
+export type SearchRun = {
+  page: SearchPage;
+  embed: EmbedOutcome;
+  /** Whether the usage counter took the provider call. Null when no provider was called. */
+  counted: "ok" | "failed" | null;
+};
+
+const rowSchema = z.object({
+  id: z.string().refine(isUuid),
+  kind: z.enum(["link", "image", "note"]),
+  status: z.enum(["pending", "ready", "failed"]),
+  source_url: z.string().nullable(),
+  user_note: z.string().nullable(),
+  skip_ai: z.boolean(),
+  created_at: z.string().refine((value) => toCursorTime(value) !== null),
+  file_path: z.string().nullable(),
+  title: z.string().nullable(),
+  matched: z.array(z.string()),
+});
+
+type Row = z.infer<typeof rowSchema>;
+
+/** `timeoutMs` from now, as a promise that never rejects, and the way to stop the clock. */
+function deadline(timeoutMs: number): { passed: Promise<"timeout">; clear(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const passed = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
+  return { passed, clear: () => clearTimeout(timer) };
+}
+
+function usableVector(result: EmbedResult | null): result is EmbedResult {
+  const vector = result?.embedding;
+  return (
+    Array.isArray(vector) &&
+    vector.length >= 1 &&
+    vector.length <= MAX_VECTOR_LENGTH &&
+    vector.every((value) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_VECTOR_VALUE)
+  );
+}
+
+/** Whether the user may still cause a query embedding today. Any doubt is a no: the cap exists to bound cost. */
+async function underCap(supabase: SupabaseClient, userId: string, cap: number, today: string): Promise<"yes" | "capped" | "skipped"> {
+  try {
+    const { data, error } = await supabase
+      .from("usage")
+      .select("search_embeddings")
+      .eq("user_id", userId)
+      .eq("day", today)
+      .abortSignal(AbortSignal.timeout(COUNTER_TIMEOUT_MS));
+    if (error || !Array.isArray(data)) return "skipped";
+    // No row yet today means nothing counted yet.
+    const used = data.length === 0 ? 0 : (data[0] as { search_embeddings?: unknown }).search_embeddings;
+    if (typeof used !== "number" || !Number.isFinite(used)) return "skipped";
+    return used >= cap ? "capped" : "yes";
+  } catch {
+    return "skipped";
+  }
+}
+
+type Embedded = { outcome: "ok"; vector: EmbedResult } | { outcome: "failed" | "timeout"; vector: null };
+
+/**
+ * The query's vector, or the reason there is none. One try, no retries, and
+ * given up at the deadline whether or not the provider honours the signal.
+ * The error is dropped unread: a provider error holds the request it failed
+ * on, which is the query.
+ */
+async function embedQuery(embedder: Embedder, query: string, timeoutMs: number): Promise<Embedded> {
+  const controller = new AbortController();
+  const limit = deadline(timeoutMs);
+  try {
+    const call = embedder.embed(query, { signal: controller.signal, maxRetries: 0 });
+    // If the deadline wins, the call's own failure arrives later with nobody waiting for it.
+    call.catch(() => {});
+    const result = await Promise.race([call, limit.passed]);
+    if (result === "timeout") return { outcome: "timeout", vector: null };
+    return usableVector(result) ? { outcome: "ok", vector: result } : { outcome: "failed", vector: null };
+  } catch {
+    return { outcome: "failed", vector: null };
+  } finally {
+    limit.clear();
+    // Stops a call that is still on its way once nobody is waiting for it.
+    controller.abort();
+  }
+}
+
+/** Add one query embedding to the caller's own usage row. Never throws, and a failure does not fail the search. */
+async function recordEmbedding(supabase: SupabaseClient, tokens: number): Promise<"ok" | "failed"> {
+  const counted = Number.isInteger(tokens) && tokens > 0 ? Math.min(tokens, MAX_COUNTED_TOKENS) : 0;
+  try {
+    const { error } = await supabase.rpc("record_search_embedding", { p_tokens: counted }).abortSignal(AbortSignal.timeout(SEARCH_DB_TIMEOUT_MS));
+    return error ? "failed" : "ok";
+  } catch {
+    return "failed";
+  }
+}
+
+/**
+ * The rows for one query, or null when the database did not answer usefully.
+ * `supabase.rpc` sends a POST, so the query travels in the request body. It
+ * must never be made a GET (`{ get: true }`): the query would then be in an
+ * address, and addresses are logged.
+ */
+async function callSearch(supabase: SupabaseClient, query: string, vector: EmbedResult | null, minSimilarity: number): Promise<Row[] | null> {
+  try {
+    const { data, error } = await supabase
+      .rpc("search_items", {
+        p_query: query,
+        p_embedding: vector ? vector.embedding : null,
+        p_embedding_model: vector ? vector.model : null,
+        p_min_similarity: minSimilarity,
+        // One more than is shown, to learn whether more matched.
+        p_limit: RESULT_LIMIT + 1,
+      })
+      .abortSignal(AbortSignal.timeout(SEARCH_DB_TIMEOUT_MS));
+    // The error is dropped, not passed on: it could quote an argument.
+    if (error) return null;
+    const parsed = z.array(rowSchema).safeParse(data);
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function toSearchItem(row: Row, thumbUrl: string | null): SearchItem {
+  const source: ItemSource = {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    sourceUrl: row.source_url,
+    note: row.user_note,
+    skipAi: row.skip_ai,
+    createdAt: row.created_at,
+    title: row.title,
+  };
+  return {
+    ...toListItem(source, thumbUrl),
+    titleFrom: displayTitle(source).from,
+    match: {
+      in: MATCH_FIELDS.filter((field: MatchField) => row.matched.includes(field)),
+      meaning: row.matched.includes("meaning"),
+    },
+  };
+}
+
+export type SearchOptions = {
+  meaning: Meaning;
+  storageBase: string;
+  /** The database's current day, as `YYYY-MM-DD`. The usage counter is kept per day. */
+  today: string;
+};
+
+/**
+ * Search `userId`'s items for `query`. `supabase` must be the caller's own
+ * client: row-level security then decides which rows exist, and the database
+ * function reads the user from the session, not from an argument. Nothing in
+ * `query` can widen the search. Throws `SearchBackendError` only when the
+ * database fails; nothing about the embedding model can fail a search.
+ */
+export async function searchItems(supabase: SupabaseClient, userId: string, query: string, options: SearchOptions): Promise<SearchRun> {
+  const { meaning } = options;
+  let embed: EmbedOutcome = meaning.state === "on" ? "off" : meaning.state;
+  let vector: EmbedResult | null = null;
+  let counting: Promise<"ok" | "failed"> | null = null;
+  let minSimilarity = 1;
+
+  // With the cap at 0 no counter is read and no provider is called.
+  if (meaning.state === "on" && meaning.settings.dailyEmbedCap > 0) {
+    minSimilarity = meaning.settings.minSimilarity;
+    const allowed = await underCap(supabase, userId, meaning.settings.dailyEmbedCap, options.today);
+    if (allowed !== "yes") {
+      embed = allowed;
+    } else {
+      const embedded = await embedQuery(meaning.embedder, query, meaning.settings.embedTimeoutMs);
+      embed = embedded.outcome;
+      vector = embedded.vector;
+      // The provider was called, so it is counted whatever came back. It runs
+      // beside the search and is waited for below, so it is not cut off when
+      // the reply is sent.
+      counting = recordEmbedding(supabase, vector?.tokens ?? 0);
+    }
+  }
+
+  let rows = await callSearch(supabase, query, vector, minSimilarity);
+  if (!rows && vector) {
+    // The call with a vector failed. Keyword results are still worth having.
+    embed = "failed";
+    rows = await callSearch(supabase, query, null, minSimilarity);
+  }
+  const counted = counting ? await counting : null;
+  if (!rows) throw new SearchBackendError();
+
+  const shown = rows.slice(0, RESULT_LIMIT);
+  const thumbnails = await signThumbnails(supabase, userId, shown, options.storageBase);
+  const items = shown.map((row) => toSearchItem(row, row.file_path ? (thumbnails.get(row.file_path) ?? null) : null));
+  return { page: { items, more: rows.length > RESULT_LIMIT }, embed, counted };
+}

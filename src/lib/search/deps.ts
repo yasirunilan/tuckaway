@@ -1,0 +1,22 @@
+import "server-only";
+
+import { getUser } from "@/lib/auth/session";
+import { supabaseEnv } from "@/lib/supabase/env";
+import { createClient } from "@/lib/supabase/server";
+
+import type { SearchDeps } from "./handlers";
+import { createSearchLogger } from "./log";
+import { meaningFromEnv } from "./meaning";
+
+/** What the search route runs with in the app. The user's own client, never the service key. */
+export const searchDeps: SearchDeps = {
+  async authenticate() {
+    const user = await getUser();
+    if (!user) return null;
+    return { userId: user.id, supabase: await createClient() };
+  },
+  meaning: () => meaningFromEnv(),
+  storageBase: () => supabaseEnv().url,
+  log: createSearchLogger(),
+  now: Date.now,
+};

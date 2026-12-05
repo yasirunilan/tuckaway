@@ -1,0 +1,306 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { fetchSearch } from "@/lib/search/client";
+import { setHomeAction } from "@/lib/search/home-action";
+import { MAX_QUERY_LENGTH } from "@/lib/search/query";
+import { reasonLine } from "@/lib/search/reason";
+import {
+  isSearching,
+  queryToSearch,
+  queryToSubmit,
+  resultsLabel,
+  searchFor,
+  SEARCHING_LABEL,
+  SEARCHING_LABEL_MS,
+  SEARCH_PAUSE_MS,
+  searchReducer,
+  startSearch,
+  type SearchAction,
+  type SearchState,
+} from "@/lib/search/state";
+
+import { ItemRow, SectionLabel } from "./item-row";
+import { useSave } from "./save-provider";
+
+const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+const BOX_ID = "search-box";
+const LABEL = "Search everything you've saved";
+
+type Search = {
+  state: SearchState;
+  type(text: string): void;
+  /** Search for what is in the box now, without waiting for a pause in typing. */
+  submit(): void;
+  /** Send the query that failed once more. */
+  retry(): void;
+  clear(): void;
+};
+
+/**
+ * The search of one account: what is typed, what is on screen, and the one
+ * request in flight. The rules are in src/lib/search/state.ts; this adds the
+ * two clocks (the pause after typing, the wait before "Searching…") and the
+ * request itself. Everything is held in memory, for `owner` only.
+ */
+function useSearch(owner: string, initial?: SearchState): Search {
+  const { dispatch: tellPage } = useSave();
+  const [held, setHeld] = useState(() => initial ?? startSearch(owner));
+  // Not `held` as it is: if it was filled for another account, it is not used.
+  const state = searchFor(held, owner);
+  const dispatch = useCallback((action: SearchAction) => setHeld((current) => searchReducer(searchFor(current, owner), action)), [owner]);
+  const flight = useRef<{ stop: AbortController; clock: ReturnType<typeof setTimeout> } | null>(null);
+
+  const cancel = useCallback(() => {
+    if (!flight.current) return;
+    flight.current.stop.abort();
+    clearTimeout(flight.current.clock);
+    flight.current = null;
+  }, []);
+
+  const run = useCallback(
+    (query: string) => {
+      // One request at a time: a newer search gives the earlier one up.
+      cancel();
+      const stop = new AbortController();
+      const clock = setTimeout(() => dispatch({ type: "slow", query }), SEARCHING_LABEL_MS);
+      flight.current = { stop, clock };
+      dispatch({ type: "start", query });
+      void fetchSearch((input, init) => fetch(input, init), query, STORAGE_BASE, owner, stop.signal).then((result) => {
+        clearTimeout(clock);
+        if (result === "aborted") return;
+        if (flight.current?.stop === stop) flight.current = null;
+        if (result === "account_changed") {
+          // Nothing from the reply is kept, and everything on screen goes.
+          tellPage({ type: "account_changed" });
+          return;
+        }
+        // The rules drop an answer to a query that is no longer in the box.
+        dispatch({ type: "settle", query, outcome: result });
+      });
+    },
+    [cancel, dispatch, owner, tellPage],
+  );
+
+  // Typing searches by itself, after a pause.
+  const waiting = queryToSearch(state);
+  useEffect(() => {
+    if (waiting === null) return;
+    const pause = setTimeout(() => run(waiting), SEARCH_PAUSE_MS);
+    return () => clearTimeout(pause);
+  }, [waiting, run]);
+
+  // The box no longer holds the query that is in flight: that request is given up.
+  const inFlight = state.pending?.query ?? null;
+  useEffect(() => {
+    if (inFlight === null) cancel();
+  }, [inFlight, cancel]);
+
+  useEffect(() => cancel, [cancel]);
+
+  const type = useCallback((text: string) => dispatch({ type: "type", text }), [dispatch]);
+  const clear = useCallback(() => dispatch({ type: "clear" }), [dispatch]);
+  const submit = () => {
+    const query = queryToSubmit(state);
+    if (query !== null) run(query);
+  };
+  const retry = () => {
+    if (state.view.kind === "error" && state.pending === null) run(state.view.query);
+  };
+  return { state, type, submit, retry, clear };
+}
+
+type SearchAreaProps = {
+  /** Whose search this is, from the server. */
+  owner: string;
+  now: number;
+  timeZone: string | undefined;
+  /**
+   * What home shows when no search is: the list. It is told when a search has
+   * been running long enough to say so, and puts "Searching…" in its label.
+   */
+  children(searching: boolean): ReactNode;
+  /** For tests, which have no other way to start from results. */
+  initial?: SearchState;
+};
+
+/**
+ * The search box, and below it either home's own content or the search
+ * results in its place. The content is not unmounted by typing: whatever was
+ * on screen stays, at full strength, until its replacement arrives.
+ */
+export function SearchArea({ owner, now, timeZone, children, initial }: SearchAreaProps) {
+  const search = useSearch(owner, initial);
+  const { state, clear } = search;
+  const box = useRef<HTMLInputElement>(null);
+
+  // Every way of clearing ends the same: the list is back, the page is at
+  // the top and the box has the focus.
+  const clearAndFocus = useCallback(() => {
+    clear();
+    window.scrollTo({ top: 0 });
+    box.current?.focus();
+  }, [clear]);
+
+  // While a search is showing, the wordmark in the top bar clears it.
+  const showing = isSearching(state);
+  useEffect(() => (showing ? setHomeAction(clearAndFocus) : undefined), [showing, clearAndFocus]);
+
+  // "/" puts the focus in the box, unless something is being typed into or a dialog is open.
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      box.current?.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // Not while a word is being composed: that Enter or Escape belongs to the keyboard.
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      search.submit();
+      // On a touch screen the keyboard closes, so the results can be seen.
+      if (window.matchMedia("(pointer: coarse)").matches) box.current?.blur();
+    } else if (event.key === "Escape" && state.text !== "") {
+      event.preventDefault();
+      clear();
+    }
+  }
+
+  const slow = state.pending?.slow === true;
+  const hasText = state.text !== "";
+
+  return (
+    <>
+      <div role="search" className="px-4 pt-3 md:px-0">
+        <label htmlFor={BOX_ID} className="sr-only">
+          {LABEL}
+        </label>
+        <div className="relative">
+          <SearchIcon size={20} className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-muted" />
+          <input
+            ref={box}
+            id={BOX_ID}
+            type="text"
+            value={state.text}
+            onChange={(event) => search.type(event.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={LABEL}
+            maxLength={MAX_QUERY_LENGTH}
+            enterKeyHint="search"
+            // The query is personal: the browser is asked not to keep it or offer it again.
+            autoComplete="off"
+            autoCapitalize="none"
+            // One pixel less padding with the 2px border, so the text does not
+            // move. Counted from rem, so it also holds at a larger text size.
+            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-12 text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[calc(3rem-1px)] ${hasText ? "pr-12 focus:pr-[calc(3rem-1px)]" : "pr-4 focus:pr-[calc(1rem-1px)]"}`}
+          />
+          {hasText ? (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={clearAndFocus}
+              className={`absolute top-1/2 right-1 flex size-11 -translate-y-1/2 items-center justify-center rounded-control text-muted ${FOCUS}`}
+            >
+              <CloseIcon size={20} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Written once each time a search settles. Never the query, never while typing. */}
+      <p role="status" className="sr-only">
+        {state.announcement}
+      </p>
+
+      <div aria-busy={state.pending ? true : undefined}>
+        {state.view.kind === "recent" ? children(slow) : <SearchView search={search} slow={slow} now={now} timeZone={timeZone} onClear={clearAndFocus} />}
+      </div>
+    </>
+  );
+}
+
+type SearchViewProps = { search: Search; slow: boolean; now: number; timeZone: string | undefined; onClear(): void };
+
+/** What shows in place of the home list while a search is on screen. */
+function SearchView({ search, slow, now, timeZone, onClear }: SearchViewProps) {
+  const { view, pending } = search.state;
+  if (view.kind === "recent") return null;
+
+  if (view.kind === "results") {
+    return (
+      // The bottom space keeps the floating Save button off the last row.
+      <section className="pb-24 md:pb-10">
+        <SectionLabel>{slow ? SEARCHING_LABEL : (resultsLabel(view) ?? "")}</SectionLabel>
+        {/* The server's order, best first. Not sorted again here. */}
+        <ul>
+          {view.items.map((item) => (
+            <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} reason={reasonLine(item)} />
+          ))}
+        </ul>
+        {view.more ? <p className="px-4 pt-4 text-body-sm text-muted md:px-0">These are the 50 best matches. More items matched, so add a word to narrow it down.</p> : null}
+      </section>
+    );
+  }
+
+  return (
+    <>
+      {slow ? <SectionLabel>{SEARCHING_LABEL}</SectionLabel> : null}
+      <section className="px-4 pt-8 pb-24 md:px-0 md:pb-10">
+        {view.kind === "none" ? (
+          <>
+            <h2 className="font-serif text-heading font-medium">No matches</h2>
+            <p className="mt-3 text-body-sm text-muted">Try fewer words or a different spelling. Search doesn&apos;t fix typing mistakes.</p>
+            <p className="mt-3 text-body-sm text-muted">
+              Pictures saved without a note can only be found once they&apos;ve been described. A picture marked &quot;Not analyzed&quot; is never described, so add a note when you
+              save one.
+            </p>
+            <Button variant="text" onClick={onClear} className="mt-2">
+              Clear search
+            </Button>
+          </>
+        ) : view.kind === "error" ? (
+          <>
+            <h2 className="font-serif text-heading font-medium">Search didn&apos;t work</h2>
+            <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+            <div className="mt-5 flex flex-col items-start gap-1">
+              {/* The outlined button, but as wide as its label and 44px tall, as the design gives it here. */}
+              <button
+                type="button"
+                onClick={search.retry}
+                disabled={pending !== null}
+                className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
+              >
+                Try again
+              </button>
+              <Button variant="text" onClick={onClear}>
+                Clear search
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="flex items-start gap-2 text-label text-danger">
+              <ErrorIcon className="mt-0.5" />
+              <span>You&apos;ve been signed out. Sign in again to search.</span>
+            </p>
+            {/* A plain link, so the sign-in page loads as a new document. */}
+            <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+              Sign in again
+            </a>
+          </>
+        )}
+      </section>
+    </>
+  );
+}

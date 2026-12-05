@@ -172,7 +172,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     expect(content!.summary).toMatch(/fake model/);
     expect(content!.tags.length).toBeGreaterThan(0);
     const vectors = await admin.from("item_embeddings").select("user_id, model").eq("item_id", link.itemId);
-    expect(vectors.data).toEqual([{ user_id: a.id, model: "fake/embed-v1" }]);
+    expect(vectors.data).toEqual([{ user_id: a.id, model: "fake/embed-v2" }]);
     expect(await getJob(link.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null, lock_token: null });
 
     // The tokens used are on the owner's counters.
@@ -346,8 +346,15 @@ describe("a saved link whose page cannot be fetched", () => {
     // The owner still has the item, and finds it by the link as saved.
     const byLink = await a.client.from("items").select("id, status, source_url, user_note").eq("source_url", url);
     expect(byLink.data).toEqual([{ id: link.itemId, status: "failed", source_url: url, user_note: "why did I save this" }]);
-    const bySearch = await a.client.from("items").select("id").textSearch("search_text", url, { type: "plain", config: "english" });
-    expect(bySearch.data!.map((row) => row.id)).toContain(link.itemId);
+    // Through the search function, as the app searches (USE-20). A link is
+    // now indexed by its separate words, so the whole address is no longer one
+    // term of the column, and a plain text-search of the column by the whole
+    // address, which this test used before, no longer matches.
+    const bySearch = await a.client.rpc("search_items", { p_query: url, p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_limit: 51 });
+    expect(bySearch.error).toBeNull();
+    expect((bySearch.data as { id: string }[]).map((row) => row.id)).toContain(link.itemId);
+    const byWord = await a.client.from("items").select("id").textSearch("search_text", new URL(url).hostname.split(".")[0], { type: "plain", config: "english" });
+    expect(byWord.data!.map((row) => row.id)).toContain(link.itemId);
     // And only the owner.
     expect((await b.client.from("items").select("id").eq("source_url", url)).data).toEqual([]);
   });

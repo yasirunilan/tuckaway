@@ -1,0 +1,91 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+// A stand-in for the user's database client in the search unit tests. It
+// answers the three calls search makes (the usage counter, the two database
+// functions, signed links) from a script, and records what it was asked.
+
+type Answer = { data: unknown; error: { code: string; message: string } | null };
+
+export type Script = {
+  /** Rows of the usage read, or an error, or a function that throws. */
+  usage?: Answer | (() => Answer);
+  /** One answer per call to `search_items`, in order. The last one repeats. */
+  search?: (Answer | (() => Answer))[];
+  record?: Answer | (() => Answer);
+};
+
+export type Calls = {
+  usage: { filters: [string, unknown][] }[];
+  search: { args: Record<string, unknown>; options: unknown }[];
+  record: { args: Record<string, unknown> }[];
+  signed: string[][];
+};
+
+const OK: Answer = { data: [], error: null };
+
+function settle(answer: Answer | (() => Answer) | undefined): Promise<Answer> {
+  try {
+    return Promise.resolve(typeof answer === "function" ? answer() : (answer ?? OK));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+export function stubClient(script: Script = {}): { client: SupabaseClient; calls: Calls } {
+  const calls: Calls = { usage: [], search: [], record: [], signed: [] };
+  const client = {
+    from(table: string) {
+      if (table !== "usage") throw new Error(`search read the table ${table}`);
+      const call = { filters: [] as [string, unknown][] };
+      calls.usage.push(call);
+      const query = {
+        select: () => query,
+        eq(column: string, value: unknown) {
+          call.filters.push([column, value]);
+          return query;
+        },
+        abortSignal: () => settle(script.usage),
+      };
+      return query;
+    },
+    rpc(name: string, args: Record<string, unknown>, options?: unknown) {
+      if (name === "search_items") {
+        const answers = script.search ?? [OK];
+        const answer = answers[Math.min(calls.search.length, answers.length - 1)];
+        calls.search.push({ args, options });
+        return { abortSignal: () => settle(answer) };
+      }
+      if (name === "record_search_embedding") {
+        calls.record.push({ args });
+        return { abortSignal: () => settle(script.record) };
+      }
+      throw new Error(`search called the function ${name}`);
+    },
+    storage: {
+      from: () => ({
+        async createSignedUrls(paths: string[]) {
+          calls.signed.push(paths);
+          return { data: paths.map((path) => ({ path, signedUrl: `http://storage.test/sign/${path}?token=t`, error: null })), error: null };
+        },
+      }),
+    },
+  };
+  return { client: client as unknown as SupabaseClient, calls };
+}
+
+/** A row as `search_items` returns it. */
+export function row(change: Record<string, unknown> = {}) {
+  return {
+    id: crypto.randomUUID(),
+    kind: "note",
+    status: "ready",
+    source_url: null,
+    user_note: "a note",
+    skip_ai: false,
+    created_at: "2026-12-05T11:00:00+00:00",
+    file_path: null,
+    title: null,
+    matched: ["note"],
+    ...change,
+  };
+}

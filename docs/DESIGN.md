@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12), and home with its add control (USE-18). Where the built home differs from this file is listed under [Built in USE-18](#built-in-use-18).
+Status: 5 December 2026. The design system is set and the sign-in, home and search screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12), home with its add control (USE-18), and search on home (USE-20). Where the built home differs from this file is listed under [Built in USE-18](#built-in-use-18).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -30,6 +30,11 @@ Screens, all at mobile width, light theme:
 | Home - Loaded | `96cfbcb58e72478e92ee498a0c3feb58` | USE-18 |
 | Home - Add sheet | `13936089dbe54129b9fcb74bb37ef266` | USE-18 |
 | Home - Add sheet, image chosen | `a731dcd735bb471b80e2e55ff422025c` | USE-18 |
+| Search - Box empty | `39a5933ddec14954adf641c3a71db111` | USE-20 |
+| Search - Results | `426c884cc5dc4f4c9aef0ecf64c2f497` | USE-20 |
+| Search - Best 50 | `dbffe11cb4984596a83d353eb9e6bf84` | USE-20 |
+| Search - No matches | `94fb184381e74cbebbae3dee130c3d58` | USE-20 |
+| Search - Error | `2acf6d3083e64261ae15927ec0d5c72d` | USE-20 |
 | Tuckaway Home (first Quiet Paper sample) | `670ded29c8694636885eba62bf606805` | superseded by Home - Loaded |
 
 Housekeeping in the Stitch project, for whoever next opens it:
@@ -227,11 +232,11 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 **Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text.
 
-**Search box.** A text field with a magnifier icon on the left. Placeholder "Search everything you've saved". Designed here for position only; it is built in the search issue.
+**Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
 **Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
-**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one.
+**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -259,7 +264,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
 
-**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation.
+**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
 ## Sign-in (USE-12)
 
@@ -331,9 +336,9 @@ The same column, 400px wide, centred horizontally, starting 20% down the window.
 
 ## Home (USE-18)
 
-Layout, top to bottom: top bar; search box (later issue); section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 96px of bottom padding so the Save button never covers the last row.
+Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 96px of bottom padding so the Save button never covers the last row.
 
-In USE-18 the search box is not built. The section label sits 16px below the top bar.
+The search box sits 12px below the top bar and the section label 16px below the box. While the box holds a query the section label and rows show search results instead; see [Search](#search-use-20). In the empty state there is no search box.
 
 The top bar's only action is a text button, "Sign out", in `muted`. It moves into settings when settings exist.
 
@@ -341,13 +346,13 @@ The top bar's only action is a text button, "Sign out", in `muted`. It moves int
 
 | State | What shows |
 |---|---|
-| Loading, first visit | Top bar, section label, six skeleton rows. The Save button works |
+| Loading, first visit | Top bar, a skeleton block in place of the search box, section label, six skeleton rows. The Save button works |
 | Empty | Stitch: Home - Empty. No section label and no search box |
 | Loaded | Stitch: Home - Loaded. Newest first |
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
 | Loading more | The button reads "Loading…" and is disabled |
 | No more | No button and no message |
-| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row |
+| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row. The search box stays above all of it |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
 | Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
 | The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Copy reviewed by the designer |
@@ -463,6 +468,200 @@ Home is built to this section. These are the places where the build differs from
 - **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
 - **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
 
+## Search (USE-20)
+
+One search box at the top of home. While it holds a query, the results take the place of the "Recent" list on the same screen. There is no separate search page, no filters, no history and no suggestions.
+
+### Decisions
+
+- **Where the box lives.** On home, 12px below the top bar, inside the same 16px margins as the list, on phone and desktop alike. It is not in the top bar on desktop: the top bar already holds Save and "Settings", and a box that changes place between widths has to be found twice. It is not sticky; it scrolls away with the page.
+- **Searching happens while typing.** A search starts 400 ms after the last keystroke once the box holds at least two characters, and the earlier request is cancelled. Enter, or the search key on a phone keyboard, searches at once with one character or more. A query equal to the one already answered is not sent again.
+- **Results replace the list in place.** The section label and the rows change; nothing else on the screen moves. Clearing the box brings the "Recent" list back exactly as it was, with every page already loaded, without fetching it again.
+- **Why a row matched is said in words, on its own quiet line, only when the row does not already show it.** No highlighted words, no excerpt, no icon, no colour.
+- **The query is never stored and never in the address.** It lives in memory for the current stay on home. Reload, back, sign-out, an account change or leaving home drops it.
+
+### Layout
+
+Top to bottom on home, when the library has items: top bar; search box 12px below; section label 16px below the box; rows; then "Show more" (recent list) or the best-50 line (results); the Save button as on home.
+
+Search adds nothing to the top bar and does not move the Save button. On a phone the Save button floats over results as it does over the list, and the same 96px bottom padding applies.
+
+### Search box
+
+Replaces the earlier **Search box** entry in Components.
+
+| Part | Spec |
+|---|---|
+| Field | A text field: at least 3.25rem tall (52px), `surface` fill, 1px `border-strong` border, 6px radius, `body` text (16px), colour `foreground` |
+| Magnifier | 20px icon, colour `muted`, 16px from the left edge, 12px before the text. Decorative, hidden from screen readers. It never changes into a spinner |
+| Placeholder | "Search everything you've saved" in `muted` |
+| Clear button | Shown whenever the box holds any character. A 20px cross icon in `muted` inside a 44 by 44px button, 4px from the right edge, vertically centred. Accessible name "Clear search". The field's text stops 48px from the right edge while it shows |
+| Focus | The field's border becomes 2px `accent`. The clear button shows the usual 2px `accent` outline with 2px offset |
+| Name | A visually hidden label "Search everything you've saved". The placeholder is not the label |
+| Landmark | The box and its clear button sit in a `search` landmark |
+| Attributes | `maxlength` 200, `enterkeyhint="search"`, `autocomplete="off"`, `autocapitalize="none"`. Spell checking stays on, because search does not correct spelling. If `type="search"` is used, the browser's own clear button and decoration are hidden |
+
+The box is never disabled and never shows an error border. It is not focused when home opens, so a phone keyboard does not cover the list.
+
+When the box shows:
+
+| Home state | Search box |
+|---|---|
+| Loading, first visit | A skeleton block in its place: 52px tall, full width, 6px radius, `sunken`, not focusable |
+| Empty library | No search box, as before |
+| Loaded | Shown |
+| Could not load | Shown, above "Saved in this visit" and the error block. Searching still works if the search request does |
+| First item saved into an empty library | The box appears with the list |
+
+### States
+
+| State | Section label | Below it |
+|---|---|---|
+| Box empty, or only spaces, or one character not yet submitted | Recent | The home list, unchanged. Stitch: Search - Box empty |
+| Searching | See "Searching" below | What was on screen stays |
+| Results, 1 to 50 and no more | "1 match" or "12 matches" | The rows, best match first. No "Show more". Stitch: Search - Results |
+| Results, more than 50 matched | Best 50 matches | 50 rows, then the best-50 line 16px below the last row. Stitch: Search - Best 50 |
+| No matches | none | The no-matches block. Stitch: Search - No matches |
+| Error | none | The error block. Stitch: Search - Error |
+| Signed out | none | The signed-out block |
+| Tab out of date | none | The out-of-date notice from home. The query and any results are dropped |
+
+The section label is the same element and style as "Recent": an `h2` in `caps`, uppercase, 0.06em letter spacing, weight 500, colour `muted`, hairline below.
+
+**Searching.** Not rendered. Nothing changes for the first 300 ms of a request, so a fast answer never flickers. After that the section label reads "Searching…", and whatever was on screen (the recent list, the previous results, the no-matches block or the error block) stays below it at full strength, not dimmed. If no label was on screen, "Searching…" appears in the label's place, 16px below the box. There is no spinner and no skeleton. The region holding the rows is marked busy for assistive technology. An answer to a query that is no longer in the box is thrown away.
+
+**Results.** Each row is the home item row, with its status, "Not analyzed", time and thumbnail exactly as on home. Pending and failed items appear with their home status. Order is the server's; do not re-sort. No score, rank number or kind grouping.
+
+**No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 22px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 44px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
+
+**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query; while it is in flight the button is disabled. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
+
+**Signed out.** Not rendered. Follows the home signed-out pattern. 32px below the box: error icon and the message in `label` size, colour `danger`; directly below with no gap, the text button "Sign in again" (`accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, a link to `/sign-in`). Previous results are removed. The query stays in the box; it is not carried through sign-in.
+
+**Meaning search off, capped or failing.** There is no state for this. The screen is identical: no banner, no badge, no disabled look, no different wording, and no count of how results were found.
+
+### Why a row matched
+
+A third line in the row, under the metadata line with a 2px gap: `meta` size (13px), colour `muted`, plain text, no icon. It wraps. It is part of the row's text, so a screen reader reads it after the metadata.
+
+Rules, applied in this order:
+
+1. If the match includes the title, show no line. The title is on screen.
+2. Otherwise collect the reasons in this order: note, description, text, link.
+3. Drop a reason when the row's title is that same text: a note shown by its own opening words drops "note"; a link shown by its address drops "link".
+4. If one or two reasons remain, show "Found in" and their wording, two joined by "and". If more than two remain, show the first two.
+5. If no field matched and the meaning flag is set, show "Similar in meaning".
+6. Otherwise show no line. The meaning flag is ignored whenever a field matched.
+
+| Reason from the server | Wording |
+|---|---|
+| note | your note |
+| description | the description |
+| text, on a link | the page text |
+| text, on an image | the text in the image |
+| text, on anything else | the saved text |
+| link | the link |
+
+Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning".
+
+### Copy
+
+| Element | Text |
+|---|---|
+| Placeholder and field label | Search everything you've saved |
+| Clear button, accessible name | Clear search |
+| Section label, searching | Searching… |
+| Section label, one result | 1 match |
+| Section label, 2 to 50 results | 12 matches |
+| Section label, more than 50 matched | Best 50 matches |
+| Best-50 line, `body-sm`, `muted` | These are the 50 best matches. More items matched, so add a word to narrow it down. |
+| No matches, heading | No matches |
+| No matches, first paragraph | Try fewer words or a different spelling. Search doesn't fix typing mistakes. |
+| No matches, second paragraph | Pictures saved without a note can only be found once they've been described. A picture marked "Not analyzed" is never described, so add a note when you save one. |
+| No matches and error, text button | Clear search |
+| Error, heading | Search didn't work |
+| Error, paragraph | Check your connection and try again. |
+| Error, button | Try again |
+| Signed out, message | You've been signed out. Sign in again to search. |
+| Signed out, action | Sign in again |
+| Reason line | Found in …, or: Similar in meaning (see the table above) |
+
+The words are "match" and "matches" throughout, never "results" or "hits".
+
+### Keyboard and focus
+
+- **Typing** searches after the 400 ms pause. Focus stays in the box; results never take focus.
+- **Enter** searches at once. On a device whose main pointer is coarse (a touch screen) the box is then blurred so the on-screen keyboard closes and the results show. Otherwise focus stays in the box. Enter never submits a form or changes the address.
+- **Escape** in the box clears it when it holds text and keeps focus there. With the box empty, Escape does nothing.
+- **Clear button** and **"Clear search"** empty the box, bring back the list, scroll to the top and put focus in the box.
+- **The wordmark** on home, while a query is showing, does the same as "Clear search".
+- **"/"** on desktop puts focus in the box when focus is not in a field and no dialog is open. It is not advertised on screen.
+- Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Rows are not focusable until they are links.
+- Saving while a query is showing does not change the results and does not clear the box. The new item is at the top of "Recent" when the search is cleared.
+
+### Screen readers
+
+A visually hidden polite status region, separate from the visible label, is written to once each time a search settles. It never contains the query. Nothing is announced while typing or while a request is in flight.
+
+| When | Announcement |
+|---|---|
+| Results, one | 1 match |
+| Results, 2 to 50 | 12 matches |
+| More than 50 matched | Best 50 matches shown. More items matched. |
+| No matches | No matches |
+| Error | Search didn't work |
+| Signed out | You've been signed out |
+| Search cleared | Search cleared. Showing recent items. |
+
+The same text twice in a row is still announced. The error and signed-out blocks do not also use an alert role, so nothing is read twice.
+
+### Sizes, text size and themes
+
+- Every target is at least 44px: the clear button is 44 by 44px inside the box, text buttons are 44px tall.
+- At 200% text: the box grows with its text (height in rem); the magnifier and cross icons stay 20px and the clear button stays at least 44px; the placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 56px.
+- At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
+- Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
+- Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
+- Nothing animates.
+
+### Desktop
+
+Not rendered. From 768px the box, label and rows sit in the same 640px centred column as home, the box at the column's full width. Save is in the top bar as on home. The only addition is the "/" key. The no-matches and error blocks stay left aligned in the column.
+
+### When rows become links (USE-21)
+
+- A result row opens its item like any home row. The reason line is inside the link, after the metadata.
+- Leaving for an item and coming back must return to the same results at the same scroll position, so the query and its results are then kept in memory across that one step. Still never in the address and never in storage.
+- Rows left on screen during "Searching…" stay usable; each is a real item.
+
+### Do not approximate
+
+- No highlighting, bold or excerpt of matched words, and no markup built from the query, a title, a note or an address. All of them are text nodes.
+- The query never appears in the address, in storage, in a log, in an announcement or in a title. `autocomplete="off"` stays.
+- No sign of how a result was found beyond the reason line, and no sign at all when meaning search is not running.
+- No "Show more", paging or automatic loading in results.
+- The 300 ms wait before "Searching…" shows, and the 400 ms pause before a search starts, are both kept.
+- The content on screen is never dimmed or replaced by skeletons while searching.
+- The reason line is words in `muted`; it is never a chip, a badge or an icon.
+
+### Open points for this issue
+
+- Whether searching while typing is acceptable to the owner when a model is set, since each pause sends the text typed so far to the embedding provider. Searching only on Enter is the alternative; the screen is otherwise the same.
+- Whether "Similar in meaning" should be shown at all.
+- Back does not return from results to the list, because the query is not in the address. A history step without the query could be added later.
+- "The description" names something a person cannot open until item detail exists.
+
+### Built in USE-20
+
+Built as specified above. Notes from the build, for the designer's review:
+
+- The add control now comes after the list in the document, so the phone Save button is last in the tab order, as the order above gives it. On desktop Save is in the top bar as before.
+- With one character in the box and no Enter, the list stays as "Recent" and nothing is announced.
+- The box's focus border takes one pixel from the padding, counted from rem, so the text does not move on focus at any text size. The older fields count that pixel from px and shift slightly at a larger text size; they are unchanged.
+- At 320px wide with 200% text the box has room for about five characters between the magnifier and the clear button. Nothing scrolls sideways.
+- With the fake embedding model, a word can come back as "Similar in meaning" for an unrelated item by chance. That is the stand-in model, not the screen.
+- Looked at in Chrome against a production build, dark theme: box empty, results with each reason line, best 50, no matches, error and "Try again", clearing by the button, Escape, the wordmark and "/", desktop width, 390px and 320px wide in a frame, 200% text. Not seen in a browser, covered by render tests only: "Searching…", signed out, the out-of-date notice over a search, the light theme, a real phone keyboard, a screen reader.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -472,6 +671,8 @@ Home is built to this section. These are the places where the build differs from
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
+- Search announces each settled result once through a polite status region: the number of matches, "No matches", or the failure. It never announces while typing and never reads the query back.
+- Content that is being replaced stays readable at full contrast until its replacement arrives; waiting is said in words ("Searching…"), not by dimming.
 
 ## Stitch drift
 
@@ -483,6 +684,11 @@ Differences between the renders and this specification. Build to the specificati
 - The email placeholder and the disabled "Send a new code" label render lighter than `muted`.
 - The add sheet renders with empty space under the Save button; the sheet fits its content.
 - The add sheet's dimmed background shows an invented list with thumbnails on the left. Ignore it.
+- "Search - Results" labels the list "3 results"; the text is "3 matches".
+- "Search - No matches" has an image icon and older wording in its second paragraph, and reads "does not correct typing mistakes". There is no icon, and the copy table under Search is the text.
+- "Search - Best 50" draws metadata and the reason line lighter than `muted`.
+- On the search screens hairlines render grey-green and run edge to edge under the section label, as on the settings screens. Both follow home.
+- "Search - Results" shows the box focused with a typing cursor while a keyboard is absent; on a phone the keyboard would cover the lower half.
 
 ## Directions considered
 
@@ -496,6 +702,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
-- Search results, item detail, settings, capture tokens, Android share and install, import.
+- Item detail, settings, capture tokens, Android share and install, import.
+- Search filters, dates, history and suggestions. Returning from results to the list with the back button.
 - The offline state and live updates when an item becomes ready.
 - Dark theme renders and desktop renders. Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.

@@ -1,0 +1,261 @@
+import { describe, expect, it } from "vitest";
+
+import { reasonLine } from "./reason";
+import { isSearching, queryToSearch, queryToSubmit, resultsLabel, searchFor, searchReducer, startSearch, type SearchAction, type SearchState } from "./state";
+import type { SearchItem } from "./types";
+
+const ALICE = "11111111-1111-4111-8111-111111111111";
+const BOB = "22222222-2222-4222-8222-222222222222";
+
+function item(change: Partial<SearchItem> = {}): SearchItem {
+  return {
+    id: crypto.randomUUID(),
+    kind: "note",
+    status: "ready",
+    title: "A title",
+    site: null,
+    notAnalyzed: false,
+    createdAt: "2026-12-05T11:00:00+00:00",
+    thumbUrl: null,
+    titleFrom: "title",
+    match: { in: ["note"], meaning: false },
+    ...change,
+  };
+}
+
+const run = (state: SearchState, ...actions: SearchAction[]) => actions.reduce(searchReducer, state);
+const start = () => startSearch(ALICE);
+const page = (count: number, more = false) => ({ items: Array.from({ length: count }, () => item()), more });
+/** Typed, started and answered. */
+const answered = (query: string, outcome: Parameters<typeof settle>[1]) => run(start(), { type: "type", text: query }, { type: "start", query }, settle(query, outcome));
+function settle(query: string, outcome: Extract<SearchAction, { type: "settle" }>["outcome"]): SearchAction {
+  return { type: "settle", query, outcome };
+}
+
+describe("when a search starts", () => {
+  it("starts with the home list and nothing to search", () => {
+    expect(start()).toEqual({ owner: ALICE, text: "", view: { kind: "recent" }, pending: null, announcement: "" });
+    expect(queryToSearch(start())).toBeNull();
+    expect(queryToSubmit(start())).toBeNull();
+    expect(isSearching(start())).toBe(false);
+  });
+
+  it("searches by itself from two characters, and on Enter from one", () => {
+    const one = run(start(), { type: "type", text: "a" });
+    expect(queryToSearch(one)).toBeNull();
+    expect(queryToSubmit(one)).toBe("a");
+    const two = run(start(), { type: "type", text: "ab" });
+    expect(queryToSearch(two)).toBe("ab");
+    expect(queryToSubmit(two)).toBe("ab");
+    // One character outside the basic plane is still one character.
+    expect(queryToSearch(run(start(), { type: "type", text: "🙂" }))).toBeNull();
+  });
+
+  it("treats only spaces as an empty box", () => {
+    const spaces = run(start(), { type: "type", text: "   " });
+    expect(queryToSearch(spaces)).toBeNull();
+    expect(queryToSubmit(spaces)).toBeNull();
+    expect(spaces.view).toEqual({ kind: "recent" });
+    // The box still holds what was typed.
+    expect(spaces.text).toBe("   ");
+  });
+
+  it("compares queries after trimming, so a trailing space is not a new search", () => {
+    const done = answered("pricing", page(2));
+    const spaced = run(done, { type: "type", text: "pricing " });
+    expect(queryToSearch(spaced)).toBeNull();
+    expect(queryToSubmit(spaced)).toBeNull();
+    expect(spaced.view.kind).toBe("results");
+  });
+
+  it("does not search again for the query in flight", () => {
+    const flying = run(start(), { type: "type", text: "pricing" }, { type: "start", query: "pricing" });
+    expect(queryToSearch(flying)).toBeNull();
+    expect(queryToSubmit(flying)).toBeNull();
+    expect(flying.pending).toEqual({ query: "pricing", slow: false });
+  });
+
+  it("ignores a start for something that is not in the box", () => {
+    const typed = run(start(), { type: "type", text: "pricing" });
+    expect(run(typed, { type: "start", query: "other" })).toBe(typed);
+    expect(run(typed, { type: "start", query: "" })).toBe(typed);
+  });
+});
+
+describe("while a search is on its way", () => {
+  it("keeps what is on screen, and says Searching only once the request is slow", () => {
+    const shown = answered("pricing", page(3));
+    const next = run(shown, { type: "type", text: "pricing guide" }, { type: "start", query: "pricing guide" });
+    expect(next.view).toBe(shown.view);
+    expect(next.pending?.slow).toBe(false);
+    const slow = run(next, { type: "slow", query: "pricing guide" });
+    expect(slow.pending?.slow).toBe(true);
+    expect(slow.view).toBe(shown.view);
+    // Nothing is announced while typing or waiting.
+    expect(slow.announcement).toBe(shown.announcement);
+  });
+
+  it("ignores the slow clock of a search that is no longer the one in flight", () => {
+    const flying = run(start(), { type: "type", text: "ab" }, { type: "start", query: "ab" });
+    expect(run(flying, { type: "slow", query: "other" })).toBe(flying);
+    expect(run(start(), { type: "slow", query: "ab" })).toEqual(start());
+  });
+
+  it("throws away an answer to a query that is no longer in the box", () => {
+    const moved = run(start(), { type: "type", text: "pricing" }, { type: "start", query: "pricing" }, { type: "type", text: "pricing guide" });
+    expect(moved.pending).toBeNull();
+    const late = run(moved, settle("pricing", page(3)));
+    expect(late).toBe(moved);
+    expect(late.view).toEqual({ kind: "recent" });
+  });
+
+  it("goes back to the list when the text is cut to one character, since nothing will answer it", () => {
+    const shown = answered("pricing", page(3));
+    const cut = run(shown, { type: "type", text: "p" });
+    expect(cut.view).toEqual({ kind: "recent" });
+    expect(queryToSearch(cut)).toBeNull();
+    expect(queryToSubmit(cut)).toBe("p");
+  });
+});
+
+describe("when a search settles", () => {
+  it.each([
+    [1, false, "1 match", "1 match"],
+    [12, false, "12 matches", "12 matches"],
+    [50, false, "50 matches", "50 matches"],
+    [50, true, "Best 50 matches", "Best 50 matches shown. More items matched."],
+  ])("shows %s rows (more: %s) under the label %s and announces it", (count, more, label, said) => {
+    const done = answered("pricing", page(count, more));
+    expect(done.view.kind).toBe("results");
+    expect(resultsLabel(done.view)).toBe(label);
+    expect(done.announcement).toBe(said);
+    expect(done.pending).toBeNull();
+    expect(queryToSearch(done)).toBeNull();
+    // A query equal to the one already answered is not sent again.
+    expect(queryToSubmit(done)).toBeNull();
+  });
+
+  it("shows no matches for an empty answer", () => {
+    const done = answered("qqq", page(0));
+    expect(done.view).toEqual({ kind: "none", query: "qqq" });
+    expect(done.announcement).toBe("No matches");
+    expect(resultsLabel(done.view)).toBeNull();
+    expect(queryToSubmit(done)).toBeNull();
+  });
+
+  it("shows the error for a failure, does not try again by itself, and does on a press", () => {
+    const failed = answered("pricing", null);
+    expect(failed.view).toEqual({ kind: "error", query: "pricing" });
+    expect(failed.announcement).toBe("Search didn't work");
+    // Not by itself: that would ask again every 400 ms for as long as it fails.
+    expect(queryToSearch(failed)).toBeNull();
+    expect(queryToSubmit(failed)).toBe("pricing");
+    // Typing something else searches again.
+    expect(queryToSearch(run(failed, { type: "type", text: "pricing guide" }))).toBe("pricing guide");
+  });
+
+  it("keeps the error on screen while it is tried again", () => {
+    const retrying = run(answered("pricing", null), { type: "start", query: "pricing" });
+    expect(retrying.view).toEqual({ kind: "error", query: "pricing" });
+    expect(retrying.pending).toEqual({ query: "pricing", slow: false });
+    expect(run(retrying, settle("pricing", page(1))).view.kind).toBe("results");
+  });
+
+  it("shows signed out, and removes the rows that were there", () => {
+    const shown = answered("pricing", page(3));
+    const out = run(shown, { type: "type", text: "pricing guide" }, { type: "start", query: "pricing guide" }, settle("pricing guide", "signed_out"));
+    expect(out.view).toEqual({ kind: "signed_out", query: "pricing guide" });
+    expect(out.announcement).toBe("You've been signed out");
+    // The query stays in the box.
+    expect(out.text).toBe("pricing guide");
+  });
+
+  it("announces the same words again when two searches end the same way", () => {
+    const first = answered("qqq", page(0));
+    const second = run(first, { type: "type", text: "zzz" }, { type: "start", query: "zzz" }, settle("zzz", page(0)));
+    expect(second.announcement).not.toBe(first.announcement);
+    expect(second.announcement.trim()).toBe("No matches");
+  });
+
+  it("never puts the query into an announcement", () => {
+    const states = [answered("SENTINEL", page(2)), answered("SENTINEL", page(0)), answered("SENTINEL", null), answered("SENTINEL", "signed_out"), run(answered("SENTINEL", page(2)), { type: "clear" })];
+    for (const state of states) expect(state.announcement).not.toContain("SENTINEL");
+  });
+});
+
+describe("clearing", () => {
+  it("empties the box, brings the list back, gives up the search in flight and says so", () => {
+    const flying = run(answered("pricing", page(3)), { type: "type", text: "pricing guide" }, { type: "start", query: "pricing guide" });
+    const cleared = run(flying, { type: "clear" });
+    expect(cleared).toMatchObject({ text: "", view: { kind: "recent" }, pending: null, announcement: "Search cleared. Showing recent items." });
+    expect(isSearching(cleared)).toBe(false);
+    // An answer that still arrives is dropped.
+    expect(run(cleared, settle("pricing guide", page(3)))).toBe(cleared);
+  });
+
+  it("is the same as deleting the text", () => {
+    const deleted = run(answered("pricing", page(3)), { type: "type", text: "" });
+    expect(deleted).toMatchObject({ text: "", view: { kind: "recent" }, pending: null, announcement: "Search cleared. Showing recent items." });
+  });
+
+  it("says nothing when there was nothing to clear", () => {
+    expect(run(start(), { type: "clear" })).toEqual(start());
+    // Typed and deleted before anything was shown.
+    expect(run(start(), { type: "type", text: "ab" }, { type: "type", text: "" }).announcement).toBe("");
+  });
+
+  it("counts a box that holds text, results on screen or a request in flight as a search showing", () => {
+    expect(isSearching(run(start(), { type: "type", text: "a" }))).toBe(true);
+    expect(isSearching(answered("pricing", page(1)))).toBe(true);
+  });
+});
+
+describe("a search belongs to one account", () => {
+  it("is not used for another account: that one starts empty", () => {
+    const alices = answered("SENTINEL", page(3));
+    expect(searchFor(alices, ALICE)).toBe(alices);
+    const bobs = searchFor(alices, BOB);
+    expect(bobs).toEqual(startSearch(BOB));
+    expect(JSON.stringify(bobs)).not.toContain("SENTINEL");
+  });
+});
+
+describe("why a row matched", () => {
+  const line = (change: Partial<SearchItem>) => reasonLine(item(change));
+
+  it("says nothing when the title matched: the title is on screen", () => {
+    expect(line({ match: { in: ["title", "note", "text"], meaning: true } })).toBeNull();
+  });
+
+  it.each([
+    [["note"], "note", "Found in your note"],
+    [["description"], "link", "Found in the description"],
+    [["text"], "link", "Found in the page text"],
+    [["text"], "image", "Found in the text in the image"],
+    [["text"], "note", "Found in the saved text"],
+    [["link"], "link", "Found in the link"],
+    [["note", "description"], "link", "Found in your note and the description"],
+    [["text", "link"], "image", "Found in the text in the image and the link"],
+    [["note", "description", "text", "link"], "link", "Found in your note and the description"],
+  ] as const)("%j on a %s reads %s", (found, kind, text) => {
+    expect(line({ kind, match: { in: [...found], meaning: false } })).toBe(text);
+  });
+
+  it("drops a reason the title already shows", () => {
+    // A note shown by its own opening words.
+    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: false } })).toBeNull();
+    // A link shown by its address.
+    expect(line({ kind: "link", titleFrom: "link", match: { in: ["link"], meaning: false } })).toBeNull();
+    expect(line({ kind: "link", titleFrom: "link", match: { in: ["note", "link"], meaning: false } })).toBe("Found in your note");
+    // The note of a link whose title is its address is not on screen.
+    expect(line({ kind: "link", titleFrom: "link", match: { in: ["note"], meaning: false } })).toBe("Found in your note");
+  });
+
+  it("says Similar in meaning only when no field matched at all", () => {
+    expect(line({ match: { in: [], meaning: true } })).toBe("Similar in meaning");
+    expect(line({ match: { in: ["note"], meaning: true } })).toBe("Found in your note");
+    // A field matched and the title shows it: the meaning flag is still ignored.
+    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: true } })).toBeNull();
+    expect(line({ match: { in: [], meaning: false } })).toBeNull();
+  });
+});
