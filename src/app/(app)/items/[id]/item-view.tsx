@@ -122,8 +122,10 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const [item, setItem] = useState(initial);
   const [gone, setGone] = useState(false);
-  // "Try again" started a retry: the pending block that replaces it takes the keyboard focus.
-  const [retried, setRetried] = useState(false);
+  // When an answer removes the control that had focus, where focus goes. A new
+  // object each time, so asking twice for the same place still moves it.
+  const [focusTo, setFocusTo] = useState<{ target: FocusTarget } | null>(null);
+  const moveFocus = (target: FocusTarget) => setFocusTo({ target });
   // Read out by screen readers when it changes. Fixed words only: nothing
   // saved is ever placed in a status message.
   const [announcement, setAnnouncement] = useState("");
@@ -155,12 +157,12 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
   const waiting = item.status === "pending" || item.status === "failed";
   return (
     <article className="px-4 pt-6 md:px-0">
-      <Header item={item} />
+      <Header item={item} focus={focusTo?.target === "title" ? focusTo : null} />
       <p role="status" className="sr-only">
         {announcement}
       </p>
-      {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} takeFocus={retried} /> : null}
-      {item.status === "failed" ? <FailedBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} onStarted={() => setRetried(true)} /> : null}
+      {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "check" ? focusTo : null} /> : null}
+      {item.status === "failed" ? <FailedBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
       {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} /> : null}
       {item.note ? (
@@ -179,8 +181,27 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
   );
 }
 
-function Header({ item }: { item: ItemDetail }) {
+/** Where focus goes when an answer removes the control that had it. */
+type FocusTarget = "title" | "check" | "retry";
+/** A request to take the focus: set when this part is where it should go. */
+type FocusRequest = { target: FocusTarget } | null;
+
+/**
+ * Focus the element when a request for it arrives. A layout effect, so focus
+ * moves in the same task as the change that removed the old control, before
+ * anything is painted or read out.
+ */
+function useTakeFocus<Element extends HTMLElement>(request: FocusRequest) {
+  const element = useRef<Element>(null);
+  useLayoutEffect(() => {
+    if (request) element.current?.focus();
+  }, [request]);
+  return element;
+}
+
+function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
   const Icon = KIND_ICON[item.kind];
+  const title = useTakeFocus<HTMLHeadingElement>(focus);
   // The first render in the browser repeats the server's, which has no device
   // time zone; the device's own takes over straight after.
   const inBrowser = useSyncExternalStore(
@@ -191,7 +212,8 @@ function Header({ item }: { item: ItemDetail }) {
   const saved = savedAt(item.createdAt, inBrowser ? undefined : "UTC");
   return (
     <header>
-      <h1 className="font-serif text-heading font-medium wrap-anywhere">
+      {/* Focusable from script only, for when the item becomes ready under a control that had focus. */}
+      <h1 ref={title} tabIndex={-1} className="font-serif text-heading font-medium wrap-anywhere outline-none">
         <span className="sr-only">{KIND_WORD[item.kind]}: </span>
         <bdi>{detailTitle(item)}</bdi>
       </h1>
@@ -247,22 +269,31 @@ function StatusWords({ tone, children }: { tone: "pending" | "danger"; children:
 /** The same words twice in a row would not be read out the second time; a trailing no-break space makes them a change. */
 const said = (before: string, text: string) => (before === text ? `${text} ` : text);
 
-type PendingProps = { item: ItemDetail; owner: string; onItem(item: ItemDetail): void; say(text: string): void; settle: Settle };
+type PendingProps = {
+  item: ItemDetail;
+  owner: string;
+  onItem(item: ItemDetail): void;
+  say(text: string): void;
+  settle: Settle;
+  moveFocus(target: FocusTarget): void;
+  /** Set when this block's button should take the focus. */
+  focus: FocusRequest;
+};
+
+const failedWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "failed", site: null }).status?.text ?? "";
+const readingWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "pending", site: null }).status?.text ?? "";
 
 /**
  * A pending item does not update by itself. "Check now" asks again, and so
  * does the tab coming back to the front; only the press says what it found.
- * `takeFocus`: it has just replaced "Try again", which had the focus.
+ * When the answer removes "Check now" while it has focus, focus goes to what
+ * replaced it: the title when ready, "Try again" when failed.
  */
-function PendingBlock({ item, owner, onItem, say, settle, takeFocus = false }: PendingProps & { takeFocus?: boolean }) {
+function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus }: PendingProps) {
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<"signed_out" | "failed" | null>(null);
   const busy = useRef(false);
-  const checkNow = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (takeFocus) checkNow.current?.focus();
-  }, [takeFocus]);
+  const checkNow = useTakeFocus<HTMLButtonElement>(focus);
 
   async function check(pressed: boolean) {
     if (busy.current) return;
@@ -283,6 +314,10 @@ function PendingBlock({ item, owner, onItem, say, settle, takeFocus = false }: P
     }
     if (pressed && result.status === "pending") say("Still reading");
     if (pressed && result.status === "ready") say("Ready");
+    if (pressed && result.status === "failed") say(failedWords(result.kind));
+    const hadFocus = pressed || document.activeElement === checkNow.current;
+    if (hadFocus && result.status === "ready") moveFocus("title");
+    if (hadFocus && result.status === "failed") moveFocus("retry");
     onItem(result);
   }
 
@@ -298,7 +333,7 @@ function PendingBlock({ item, owner, onItem, say, settle, takeFocus = false }: P
 
   return (
     <section className="mt-5">
-      <StatusWords tone="pending">{rowView({ kind: item.kind, status: "pending", site: null }).status?.text ?? ""}</StatusWords>
+      <StatusWords tone="pending">{readingWords(item.kind)}</StatusWords>
       <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
       <Button ref={checkNow} variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
         {checking ? "Checking…" : "Check now"}
@@ -314,24 +349,27 @@ function PendingBlock({ item, owner, onItem, say, settle, takeFocus = false }: P
 
 const CANNOT_RETRY = "This can't be read, and trying again won't help. What you saved is still here.";
 
-type FailedProps = PendingProps & { onStarted(): void };
+// Ends the button's name for screen readers, after the visible "Try again",
+// so the name starts with the words on the button. Fixed words.
+const RETRY_NAME: Record<ItemDetail["kind"], string> = { link: " to read this page", image: " to read this image", note: " to read this note" };
 
 /**
  * A failed item says so, and says what is kept and what is missing. Never
  * why: the page is not told, and "Try again" promises nothing. Only the
  * answer to a press says that trying again cannot help, and only in fixed
- * words.
+ * words. An item marked "don't analyze" is never read, so it gets no button:
+ * its "Not analyzed" paragraph further down says why.
  */
-function FailedBlock({ item, owner, onItem, say, settle, onStarted }: FailedProps) {
-  // An item marked "don't analyze" is never read, so the page knows without asking.
-  const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "failed" | "signed_out">(item.skipAi ? "not_retryable" : "idle");
+function FailedBlock({ item, owner, onItem, say, settle, moveFocus, focus }: PendingProps) {
+  const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
+  const tryAgain = useTakeFocus<HTMLButtonElement>(focus);
   const cannot = useRef<HTMLDivElement>(null);
 
   // The button is gone: focus goes to the sentence that took its place, not to the top of the page.
-  useEffect(() => {
-    if (phase === "not_retryable" && !item.skipAi) cannot.current?.focus();
-  }, [phase, item.skipAi]);
+  useLayoutEffect(() => {
+    if (phase === "not_retryable") cannot.current?.focus();
+  }, [phase]);
 
   async function retry() {
     if (busy.current) return;
@@ -342,8 +380,8 @@ function FailedBlock({ item, owner, onItem, say, settle, onStarted }: FailedProp
     await shown;
     if (result === "waiting") {
       busy.current = false;
-      say(rowView({ kind: item.kind, status: "pending", site: null }).status?.text ?? "");
-      onStarted();
+      say(readingWords(item.kind));
+      moveFocus("check");
       onItem({ ...item, status: "pending" });
       return;
     }
@@ -356,6 +394,7 @@ function FailedBlock({ item, owner, onItem, say, settle, onStarted }: FailedProp
         return;
       }
       say("Ready");
+      moveFocus(fresh.status === "ready" ? "title" : fresh.status === "pending" ? "check" : "retry");
       onItem(fresh);
       return;
     }
@@ -366,27 +405,27 @@ function FailedBlock({ item, owner, onItem, say, settle, onStarted }: FailedProp
 
   return (
     <section className="mt-5">
-      <StatusWords tone="danger">{rowView({ kind: item.kind, status: "failed", site: null }).status?.text ?? ""}</StatusWords>
+      <StatusWords tone="danger">{failedWords(item.kind)}</StatusWords>
       <p className="mt-2 text-body-sm text-muted">{FAILED_PARAGRAPH[item.kind]}</p>
-      {phase === "not_retryable" ? (
-        <div ref={cannot} tabIndex={item.skipAi ? undefined : -1} className="mt-4 outline-none">
+      {item.skipAi ? null : phase === "not_retryable" ? (
+        <div ref={cannot} tabIndex={-1} className="mt-4 outline-none">
           <ErrorLine>{CANNOT_RETRY}</ErrorLine>
         </div>
       ) : (
         <>
           {/* Marked busy, not disabled, so keyboard focus stays on it while it starts. */}
-          <Button variant="outlined" onClick={() => void retry()} aria-disabled={phase === "starting" || undefined} className={`mt-4 w-auto! ${BUSY}`}>
+          <Button ref={tryAgain} variant="outlined" onClick={() => void retry()} aria-disabled={phase === "starting" || undefined} className={`mt-4 w-auto! ${BUSY}`}>
             {phase === "starting" ? (
               "Starting…"
             ) : (
               <>
-                Try<span className="sr-only"> reading</span> again
+                Try again<span className="sr-only">{RETRY_NAME[item.kind]}</span>
               </>
             )}
           </Button>
           {/* Always present, so a screen reader announces a problem when it appears. */}
           <div role="alert" className="mt-2 empty:hidden">
-            {phase === "retry_limit" ? <ErrorLine>This has been tried as often as allowed for now. Try again tomorrow.</ErrorLine> : null}
+            {phase === "retry_limit" ? <ErrorLine>This has been tried as often as allowed for now. Try again in 24 hours.</ErrorLine> : null}
             {phase === "failed" ? <ErrorLine>Couldn&apos;t start. Check your connection and try again.</ErrorLine> : null}
             {phase === "signed_out" ? <SignedOut /> : null}
           </div>
@@ -747,7 +786,7 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       </div>
       {phase === "failed" ? (
         <Button variant="text" onClick={() => void renew()}>
-          Try<span className="sr-only"> showing the image</span> again
+          Try again<span className="sr-only"> to show the image</span>
         </Button>
       ) : null}
 

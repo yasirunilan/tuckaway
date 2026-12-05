@@ -824,9 +824,9 @@ Not built in USE-21. Everything about retry is here, so the item page above stan
 | Button | Try again |
 | Button while starting | Starting… |
 | It can never work | This can't be read, and trying again won't help. What you saved is still here. |
-| Limit reached | This has been tried as often as allowed for now. Try again tomorrow. |
+| Limit reached | This has been tried as often as allowed for now. Try again in 24 hours. |
 | Could not start | Couldn't start. Check your connection and try again. |
-| Button, accessible name | Try reading again |
+| Button, accessible name | Try again to read this page / Try again to read this image / Try again to read this note: the visible words first, then visually hidden text inside the button |
 
 Tab order: "Try again" comes straight after "Back". A failed row on home never has a button; the item page is the only place to try again.
 
@@ -835,11 +835,11 @@ Tab order: "Try again" comes straight after "Back". A failed row on home never h
 "Try again" is built to the section above, with the copy word for word. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
 
 - **"Starting…" is marked busy, not disabled.** The button carries `aria-disabled` and ignores presses while it starts, so keyboard focus stays on it, as on "Check now" and "Show all". It reads "Starting…" for at least 600ms, as "Checking…" does.
-- **Where focus goes when the button goes.** When the block becomes the pending block, focus moves to its "Check now". When `not_retryable` removes the button, focus moves to the sentence that takes its place, so it is read out and focus does not fall to the top of the page.
-- **A failed item marked "don't analyze" shows no button.** The page knows that trying again cannot help, so the "can't be read" line is shown in the button's place from the start. This differs from the table above, which has the line only as the answer to a press.
+- **Where focus goes when the button goes.** When the block becomes the pending block, focus moves to its "Check now". When `not_retryable` removes the button, focus moves to the sentence that takes its place, so it is read out and focus does not fall to the top of the page. When the item turns out to be ready, focus moves to the title. See [Headings, names and focus](#headings-names-and-focus). Focus is moved in the same task as the change that removed the old control, before anything is painted.
+- **A failed item marked "don't analyze" shows no button and no "can't be read" line.** The page knows trying again cannot help, so the failed block is its two lines; the "Not analyzed" paragraph further down already says why. A control that cannot work is not shown.
 - **Already ready.** The page asks for the item again and shows it, and "Ready" is announced. If that request gets no answer, the button returns with the "couldn't start" line, although the retry was not needed.
-- **The limit line says "Try again tomorrow."** The per-item limit counts 24 hours and the account limit a UTC day, so "tomorrow" is approximate for both. The owner decided the numbers on 5 December 2026 (3 retries of an item in 24 hours, 50 a day per account); the designer has not yet confirmed the sentence against them.
-- **The button's accessible name is "Try reading again"**, built from the visible words and a visually hidden "reading" inside the button, not from `aria-label`.
+- **The limit line says "Try again in 24 hours."** The per-item limit counts the last 24 hours and the account limit a UTC day, so 24 hours from the refusal is always enough for both, wherever the person is. "Tomorrow" was untrue near midnight and far from UTC. Numbers: the owner's decision of 5 December 2026 (3 retries of an item in 24 hours, 50 a day per account).
+- **The button's accessible name starts with its visible words**: "Try again" followed by visually hidden " to read this page" (or image, note) inside the button, not from aria-label, so a voice command that says the visible label finds it.
 
 ### Link block
 
@@ -956,10 +956,11 @@ Every block of saved text sets its own reading direction from its content, and l
 | View full size | View full size |
 | Show all, note | Show all of your note, with its expanded state |
 | Show all, read text | Show all of the text from the page, or: of the text in the image |
-| Try again, picture | Try showing the image again |
+| Try again, picture | Try again to show the image |
 | Tags | A list named "Tags" |
 
-- Status messages, polite, once each: "Link copied"; "Ready" when "Check now" finds the item ready; "Still reading" when it does not. Nothing saved is ever placed in a status message.
+- Status messages, polite, once each: "Link copied"; "Ready" when "Check now" or "Try again" finds the item ready; "Still reading" when "Check now" finds it still pending; the failed status words ("Couldn't read this page", or image, note) when "Check now" finds it failed. Nothing saved is ever placed in a status message.
+- When the control that had focus is removed by the answer, focus moves: to "Check now" when the block becomes pending; to "Try again" when it becomes failed; to the title (h1, tabindex -1, no visible outline) when the item becomes ready; to the "can't be read" sentence when not_retryable removes the button.
 - **Saved data is only ever a text node.** A name that includes saved data, such as the host in "Open link to example.com in a new tab" or the title after "Link: ", is built from the visible text plus visually hidden text inside the control. It is never put in `aria-label`, `title`, `alt` or any other attribute. The picture's alt text is the fixed "Saved image". Names made only of fixed words may use any means.
 - The spinner does not turn when reduced motion is asked for.
 

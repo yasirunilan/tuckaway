@@ -28,8 +28,9 @@ alter table public.usage add column retries integer not null default 0;
 --
 -- The limits (the owner's decision of 5 December 2026) are constants here and
 -- never parameters, because the caller is the user:
---   * 3 retries of one item in 24 hours: at most 4 enrich jobs created for
---     the item in the last 24 hours, the first job included;
+--   * 3 retries of one item in any 24 hours: at most 3 enrich jobs created
+--     for the item in the last 24 hours, not counting the item's first job
+--     (the one its save queued), however recent that is;
 --   * 50 retries per account per day (UTC);
 --   * 3 attempts for a retried job (waits of about 30 s and 2 min).
 --
@@ -52,7 +53,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  c_item_jobs_per_day constant integer := 4;   -- the first job and 3 retries
+  c_retries_per_item  constant integer := 3;   -- in any 24 hours
   c_account_per_day   constant integer := 50;
   c_attempts          constant integer := 3;
   -- Failures that depend only on the stored file or the stored address,
@@ -67,7 +68,7 @@ declare
   v_status  text;
   v_skip_ai boolean;
   v_error   text;
-  v_jobs    integer;
+  v_retries integer;
   v_counted integer;
   -- "Today" is the UTC date, worked out from the clock. current_date would
   -- follow the session's time zone, which a caller of the database API can
@@ -107,11 +108,21 @@ begin
     return 'not_retryable';
   end if;
 
-  select count(*) into v_jobs
+  -- Retries are the item's enrich jobs after its first one, the job its save
+  -- queued. The first is left out by its place in the order (created_at,
+  -- then id), never by its settings, so an item saved long ago and one saved
+  -- a minute ago get the same 3 retries in any 24 hours.
+  select count(*) into v_retries
     from public.jobs j
    where j.item_id = p_item_id and j.user_id = v_uid and j.kind = 'enrich'
-     and j.created_at > pg_catalog.now() - interval '24 hours';
-  if v_jobs >= c_item_jobs_per_day then
+     and j.created_at > pg_catalog.now() - interval '24 hours'
+     and (j.created_at, j.id) > (
+           select f.created_at, f.id
+             from public.jobs f
+            where f.item_id = p_item_id and f.user_id = v_uid and f.kind = 'enrich'
+            order by f.created_at, f.id
+            limit 1);
+  if v_retries >= c_retries_per_item then
     return 'limit';
   end if;
 

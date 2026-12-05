@@ -426,11 +426,57 @@ describe("retry_item: the limits (the owner's decision of 5 December 2026)", () 
     await removeItem(a, itemId);
   });
 
-  it("counts only the last 24 hours: four jobs older than that do not stop a retry", async () => {
-    const itemId = await failedItem(a, { jobs: 4, jobAgeHours: 25 });
-    await heldQueue(async () => {
-      expect(await retry(a, itemId)).toBe("queued");
-    });
+  /** Retry until refused, failing each retried job as a worker would. Returns the answers. */
+  async function retryUntilRefused(itemId: string): Promise<string[]> {
+    const answers: string[] = [];
+    for (let round = 0; round < 6; round++) {
+      const answer = await heldQueue(async () => {
+        const said = await retry(a, itemId);
+        if (said === "queued") {
+          await admin.from("jobs").update({ status: "failed", last_error: "ai_error", attempts: 3 }).eq("item_id", itemId).eq("status", "queued");
+          await setStatus(a, itemId, "failed");
+        }
+        return said;
+      });
+      answers.push(answer);
+      if (answer !== "queued") break;
+    }
+    return answers;
+  }
+
+  it("gives an item saved 48 hours ago exactly 3 retries", async () => {
+    await setRetriesToday(a, 0);
+    const itemId = await failedItem(a, { jobs: 1, jobAgeHours: 48 });
+    expect(await retryUntilRefused(itemId)).toEqual(["queued", "queued", "queued", "limit"]);
+    expect(await jobsOf(itemId)).toHaveLength(4);
+    await removeItem(a, itemId);
+  });
+
+  it("gives an item saved a moment ago exactly 3 retries: its first job is not one", async () => {
+    await setRetriesToday(a, 0);
+    const itemId = await failedItem(a, { jobs: 1 });
+    expect(await retryUntilRefused(itemId)).toEqual(["queued", "queued", "queued", "limit"]);
+    await removeItem(a, itemId);
+  });
+
+  it("stops counting a retry once it is older than 24 hours", async () => {
+    await setRetriesToday(a, 0);
+    // Saved 3 days ago, retried 30 and 26 hours ago (no longer counted) and 23 hours ago (counted).
+    const itemId = await failedItem(a, { jobs: 1, jobAgeHours: 72 });
+    for (const hours of [30, 26, 23]) {
+      const at = new Date(Date.now() - hours * 3_600_000).toISOString();
+      const job = await admin.from("jobs").insert({ user_id: a.id, item_id: itemId, kind: "enrich", status: "failed", attempts: 3, max_attempts: 3, last_error: "ai_error", created_at: at, claimed_at: at });
+      expect(job.error).toBeNull();
+    }
+    expect(await retryUntilRefused(itemId)).toEqual(["queued", "queued", "limit"]);
+    await removeItem(a, itemId);
+  });
+
+  it("does not take the first job's settings to tell it apart: a first job with 3 attempts is still the first", async () => {
+    await setRetriesToday(a, 0);
+    const itemId = await failedItem(a, { jobs: 1, jobAgeHours: 48 });
+    await admin.from("jobs").update({ max_attempts: 3 }).eq("item_id", itemId);
+    expect(await retryUntilRefused(itemId)).toEqual(["queued", "queued", "queued", "limit"]);
     await removeItem(a, itemId);
   });
 
@@ -700,6 +746,9 @@ async function rpcOutcome(call: PromiseLike<{ data: unknown; error: { code?: str
 }
 
 describe("races", () => {
+  // In each round the claim lock is held only from the race until whatever it
+  // queued is parked; the checks and the clean-up run after it is released.
+
   it(`two retries of one item, ${RACES} times: one job, one count`, async () => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
@@ -707,14 +756,12 @@ describe("races", () => {
       await setRetriesToday(a, 0);
       const itemId = await failedItem(a);
       const counted = await retriesToday(a);
-      await heldQueue(async () => {
-        const answers = await Promise.all([rpcOutcome(a.client.rpc("retry_item", { p_item_id: itemId })), rpcOutcome(a.client.rpc("retry_item", { p_item_id: itemId }))]);
-        tally(outcomes, answers.sort().join("+"));
-        expect(answers).toEqual(["already_pending", "queued"]);
-        expect(await jobsOf(itemId)).toHaveLength(2);
-        expect(await retriesToday(a)).toBe(counted + 1);
-        await removeItem(a, itemId);
-      });
+      const answers = await heldQueue(() => Promise.all([rpcOutcome(a.client.rpc("retry_item", { p_item_id: itemId })), rpcOutcome(a.client.rpc("retry_item", { p_item_id: itemId }))]));
+      tally(outcomes, [...answers].sort().join("+"));
+      expect([...answers].sort()).toEqual(["already_pending", "queued"]);
+      expect(await jobsOf(itemId)).toHaveLength(2);
+      expect(await retriesToday(a)).toBe(counted + 1);
+      await removeItem(a, itemId);
     }
     console.info(`[race] two retries: ${JSON.stringify(outcomes)}`);
   }, 300_000);
@@ -722,18 +769,14 @@ describe("races", () => {
   it(`two retries of different items at the account's 50th, ${RACES} times: one gets it`, async () => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
-      // Each round starts with the day's retries unused, so the account limit is not what answers.
-      await setRetriesToday(a, 0);
       const [first, second] = [await failedItem(a), await failedItem(a)];
       await setRetriesToday(a, 49);
-      await heldQueue(async () => {
-        const answers = await Promise.all([rpcOutcome(a.client.rpc("retry_item", { p_item_id: first })), rpcOutcome(a.client.rpc("retry_item", { p_item_id: second }))]);
-        tally(outcomes, [...answers].sort().join("+"));
-        expect([...answers].sort()).toEqual(["limit", "queued"]);
-        expect(await retriesToday(a)).toBe(50);
-        await removeItem(a, first);
-        await removeItem(a, second);
-      });
+      const answers = await heldQueue(() => Promise.all([rpcOutcome(a.client.rpc("retry_item", { p_item_id: first })), rpcOutcome(a.client.rpc("retry_item", { p_item_id: second }))]));
+      tally(outcomes, [...answers].sort().join("+"));
+      expect([...answers].sort()).toEqual(["limit", "queued"]);
+      expect(await retriesToday(a)).toBe(50);
+      await removeItem(a, first);
+      await removeItem(a, second);
     }
     await setRetriesToday(a, 0);
     console.info(`[race] the 50th retry: ${JSON.stringify(outcomes)}`);
@@ -742,28 +785,27 @@ describe("races", () => {
   it(`retry against complete_enrich_job, ${RACES} times`, async () => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
-      // Each round starts with the day's retries unused, so the account limit is not what answers.
       await setRetriesToday(a, 0);
       const running = await runningItem(a);
       const counted = await retriesToday(a);
-      await heldQueue(async () => {
-        const [retried, completed] = await Promise.all([
+      const [retried, completed] = await heldQueue(() =>
+        Promise.all([
           rpcOutcome(a.client.rpc("retry_item", { p_item_id: running.itemId })),
           rpcOutcome(
             admin.rpc("complete_enrich_job", {
               p_job_id: running.jobId, p_user_id: a.id, p_lock_token: running.lockToken, p_store_content: true, p_title: "t", p_summary: "s", p_item_type: "note", p_tags: [], p_extracted_text: null, p_model: "test/describe", p_embedding: null, p_embedding_model: null, p_ai_input_tokens: 1, p_ai_output_tokens: 1, p_embedding_tokens: 0,
             }),
           ),
-        ]);
-        tally(outcomes, `${retried}/${completed}`);
-        expect(completed).toBe("true");
-        // Before the worker finished it was pending; after, ready. Never queued.
-        expect(["already_pending", "ready"]).toContain(retried);
-        expect(await statusOf(running.itemId)).toBe("ready");
-        expect((await jobsOf(running.itemId)).map((job) => job.status)).toEqual(["done"]);
-        expect(await retriesToday(a)).toBe(counted);
-        await removeItem(a, running.itemId);
-      });
+        ]),
+      );
+      tally(outcomes, `${retried}/${completed}`);
+      expect(completed).toBe("true");
+      // Before the worker finished it was pending; after, ready. Never queued.
+      expect(["already_pending", "ready"]).toContain(retried);
+      expect(await statusOf(running.itemId)).toBe("ready");
+      expect((await jobsOf(running.itemId)).map((job) => job.status)).toEqual(["done"]);
+      expect(await retriesToday(a)).toBe(counted);
+      await removeItem(a, running.itemId);
     }
     console.info(`[race] retry vs complete_enrich_job: ${JSON.stringify(outcomes)}`);
   }, 300_000);
@@ -771,31 +813,30 @@ describe("races", () => {
   it(`retry against a final fail_job, ${RACES} times`, async () => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
-      // Each round starts with the day's retries unused, so the account limit is not what answers.
       await setRetriesToday(a, 0);
       const running = await runningItem(a);
       const counted = await retriesToday(a);
-      await heldQueue(async () => {
-        const [retried, failed] = await Promise.all([
+      const [retried, failed] = await heldQueue(() =>
+        Promise.all([
           rpcOutcome(a.client.rpc("retry_item", { p_item_id: running.itemId })),
           rpcOutcome(admin.rpc("fail_job", { p_job_id: running.jobId, p_user_id: a.id, p_lock_token: running.lockToken, p_error_code: "ai_error", p_retryable: false, p_ai_input_tokens: 0, p_ai_output_tokens: 0, p_embedding_tokens: 0 })),
-        ]);
-        tally(outcomes, `${retried}/${failed}`);
-        expect(failed).toBe("failed");
-        const jobs = await jobsOf(running.itemId);
-        if (retried === "queued") {
-          // The failure came first and the retry queued after it.
-          expect(await statusOf(running.itemId)).toBe("pending");
-          expect(jobs.map((job) => [job.status, job.max_attempts])).toEqual([["failed", 1], ["queued", 3]]);
-          expect(await retriesToday(a)).toBe(counted + 1);
-        } else {
-          expect(retried).toBe("already_pending");
-          expect(await statusOf(running.itemId)).toBe("failed");
-          expect(jobs.map((job) => job.status)).toEqual(["failed"]);
-          expect(await retriesToday(a)).toBe(counted);
-        }
-        await removeItem(a, running.itemId);
-      });
+        ]),
+      );
+      tally(outcomes, `${retried}/${failed}`);
+      expect(failed).toBe("failed");
+      const jobs = await jobsOf(running.itemId);
+      if (retried === "queued") {
+        // The failure came first and the retry queued after it.
+        expect(await statusOf(running.itemId)).toBe("pending");
+        expect(jobs.map((job) => [job.status, job.max_attempts])).toEqual([["failed", 1], ["queued", 3]]);
+        expect(await retriesToday(a)).toBe(counted + 1);
+      } else {
+        expect(retried).toBe("already_pending");
+        expect(await statusOf(running.itemId)).toBe("failed");
+        expect(jobs.map((job) => job.status)).toEqual(["failed"]);
+        expect(await retriesToday(a)).toBe(counted);
+      }
+      await removeItem(a, running.itemId);
     }
     console.info(`[race] retry vs fail_job: ${JSON.stringify(outcomes)}`);
   }, 300_000);
@@ -803,11 +844,10 @@ describe("races", () => {
   it(`retry against the owner's delete, ${RACES} times`, async () => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
-      // Each round starts with the day's retries unused, so the account limit is not what answers.
       await setRetriesToday(a, 0);
       const itemId = await failedItem(a);
-      await heldQueue(async () => {
-        const [retried, deleted] = await Promise.all([
+      const [retried, deleted] = await heldQueue(() =>
+        Promise.all([
           rpcOutcome(a.client.rpc("retry_item", { p_item_id: itemId })),
           a.client
             .from("items")
@@ -815,51 +855,54 @@ describe("races", () => {
             .eq("id", itemId)
             .select("id")
             .then(({ data, error }) => (error ? `error:${error.code}` : `deleted:${data?.length}`)),
-        ]);
-        tally(outcomes, `${retried}/${deleted}`);
-        expect(deleted).toBe("deleted:1");
-        expect(["queued", "not_found"]).toContain(retried);
-        // Either way the item and every job of it are gone.
-        expect(await statusOf(itemId)).toBeNull();
-        expect(await jobsOf(itemId)).toEqual([]);
-      });
+        ]),
+      );
+      tally(outcomes, `${retried}/${deleted}`);
+      expect(deleted).toBe("deleted:1");
+      expect(["queued", "not_found"]).toContain(retried);
+      // Either way the item and every job of it are gone.
+      expect(await statusOf(itemId)).toBeNull();
+      expect(await jobsOf(itemId)).toEqual([]);
     }
     console.info(`[race] retry vs delete: ${JSON.stringify(outcomes)}`);
   }, 300_000);
 
   it(`retry against claim_jobs failing an expired lock on the same item, ${RACES} times`, async () => {
+    // claim_jobs fails every running job whose lock is older than the timeout
+    // it is given. Our jobs are locked at the start of 2000 and the timeout
+    // reaches back only to the start of 2001, which no job of a real run or of
+    // a stack started since can match: this race fails only our own jobs.
+    const LOCKED_AT = Date.UTC(2000, 0, 1);
+    const visibility = () => Math.floor((Date.now() - Date.UTC(2001, 0, 1)) / 1000);
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
-      // Each round starts with the day's retries unused, so the account limit is not what answers.
       await setRetriesToday(a, 0);
-      await heldQueue(async () => {
-        // Out of attempts, and locked 40 days ago by a worker that died. Made
-        // while the claim lock is held, or another run's worker would fail it first.
-        const running = await runningItem(a, { maxAttempts: 1, lockedSecondsAgo: 40 * 86_400 });
-        // On the connection that holds the claim lock, so it runs. Room for
-        // no claim at all, and a 30-day timeout: it only fails expired locks,
-        // and of those only ones older than any other test run's.
-        const [retried, claimed] = await Promise.all([
+      const [retried, claimed, itemId] = await heldQueue(async () => {
+        // Made while the claim lock is held, or another run's worker would fail it first.
+        const running = await runningItem(a, { maxAttempts: 1, lockedSecondsAgo: (Date.now() - LOCKED_AT) / 1000 });
+        // On the connection that holds the claim lock, so it runs, with room for no claim at all.
+        const answers = await Promise.all([
           rpcOutcome(a.client.rpc("retry_item", { p_item_id: running.itemId })),
-          sql`select count(*)::int as n from public.claim_jobs(0, 0, 0, ${30 * 86_400}, array['link', 'image', 'note'])`.then(
+          sql`select count(*)::int as n from public.claim_jobs(0, 0, 0, ${visibility()}, array['link', 'image', 'note'])`.then(
             ([row]) => `claimed:${row.n}`,
             (error: { code?: string }) => `error:${error.code}`,
           ),
         ]);
-        tally(outcomes, `${retried}/${claimed}`);
-        expect(claimed).toBe("claimed:0");
-        const jobs = await jobsOf(running.itemId);
-        expect(jobs[0]).toMatchObject({ status: "failed", last_error: "timed_out" });
-        if (retried === "queued") {
-          expect(await statusOf(running.itemId)).toBe("pending");
-          expect(jobs.map((job) => job.status)).toEqual(["failed", "queued"]);
-        } else {
-          expect(retried).toBe("already_pending");
-          expect(await statusOf(running.itemId)).toBe("failed");
-          expect(jobs).toHaveLength(1);
-        }
-        await removeItem(a, running.itemId);
+        return [...answers, running.itemId] as const;
       });
+      tally(outcomes, `${retried}/${claimed}`);
+      expect(claimed).toBe("claimed:0");
+      const jobs = await jobsOf(itemId);
+      expect(jobs[0]).toMatchObject({ status: "failed", last_error: "timed_out" });
+      if (retried === "queued") {
+        expect(await statusOf(itemId)).toBe("pending");
+        expect(jobs.map((job) => job.status)).toEqual(["failed", "queued"]);
+      } else {
+        expect(retried).toBe("already_pending");
+        expect(await statusOf(itemId)).toBe("failed");
+        expect(jobs).toHaveLength(1);
+      }
+      await removeItem(a, itemId);
     }
     console.info(`[race] retry vs claim_jobs reclaim: ${JSON.stringify(outcomes)}`);
   }, 300_000);

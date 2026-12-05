@@ -78,7 +78,7 @@ const HOSTILE = [
 // attribute that is not on these lists.
 const TAGS = new Set(["article", "header", "section", "h1", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "a", "dialog", "svg", "path", "rect", "circle"]);
 const ATTRIBUTES = new Set([
-  ...["class", "role", "type", "disabled", "dir", "id", "dateTime", "aria-hidden", "aria-expanded", "aria-labelledby", "aria-label", "focusable"],
+  ...["class", "role", "type", "disabled", "dir", "id", "dateTime", "aria-hidden", "aria-expanded", "aria-labelledby", "aria-label", "focusable", "tabindex"],
   ...["href", "target", "rel", "referrerPolicy", "src", "alt", "loading", "decoding"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
@@ -124,7 +124,7 @@ const hostileEverywhere = (text: string) =>
 describe("the item page, rendered", () => {
   it("draws a ready link with its title, kind, time, host, address, note, summary, tags and page text", () => {
     const html = render(detail({ note: "my note\nline two", summary: "A summary.", tags: ["one", "two"], text: { start: "page text", more: false } }));
-    expect(html).toContain('<h1 class="font-serif text-heading font-medium wrap-anywhere"><span class="sr-only">Link: </span><bdi>A title</bdi></h1>');
+    expect(html).toContain('<h1 tabindex="-1" class="font-serif text-heading font-medium wrap-anywhere outline-none"><span class="sr-only">Link: </span><bdi>A title</bdi></h1>');
     expect(html).toContain('<time dateTime="2026-11-12T14:05:09.000000Z">12 Nov 2026 at 14:05</time>');
     expect(html).toContain("<bdi>www.example.com</bdi>");
     expect(html).toContain("<bdi>https://www.example.com/page?x=1</bdi>");
@@ -303,22 +303,52 @@ describe("the item page, rendered", () => {
     expect(html).toContain(words);
     expect(html).toContain(paragraph);
     expect(html).toContain("kept");
-    // One "Try again", named "Try reading again" by text inside it, straight after the paragraph.
+    // One "Try again" straight after the paragraph. Its name starts with the
+    // visible words, then hidden text inside it: "Try again to read this page".
     expect(html).toMatch(/be read\. There is no summary[^<]*<\/p><button type="button" class="min-h-12 /);
-    expect(html.match(/Try<span class="sr-only"> reading<\/span> again/g)).toHaveLength(1);
+    const object = { link: "page", image: "image", note: "note" }[kind];
+    expect(html.match(new RegExp(`>Try again<span class="sr-only"> to read this ${object}</span></button>`, "g"))).toHaveLength(1);
     expect(html).not.toMatch(/Check now|Retry|won&#x27;t help|tried as often|Couldn&#x27;t start/);
     expectOnlyOwnMarkup(html);
   });
 
-  it.each(["link", "image", "note"] as const)("says a failed %s marked don't analyze cannot be helped by trying again, with no button", (kind) => {
+  it.each(["link", "image", "note"] as const)("shows a failed %s marked don't analyze with no button and no line about trying again", (kind) => {
     const html = render(detail({ kind, status: "failed", skipAi: true, url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
-    expect(html).toContain("This can&#x27;t be read, and trying again won&#x27;t help. What you saved is still here.");
-    expect(html).not.toMatch(/Try<span|Starting/);
+    expect(html).toContain("Not analyzed, as you chose when saving.");
+    expect(html).not.toMatch(/to read this|won&#x27;t help|Starting/);
     expectOnlyOwnMarkup(html);
   });
 
   it("offers no Try again on a ready or pending item", () => {
-    for (const status of ["ready", "pending"] as const) expect(render(detail({ status }))).not.toContain("Try<span");
+    for (const status of ["ready", "pending"] as const) expect(render(detail({ status }))).not.toContain("to read this");
+  });
+
+  it("names the picture's Try again with its visible words first", () => {
+    const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+    expect(source).toContain('Try again<span className="sr-only"> to show the image</span>');
+    expect(source).not.toMatch(/Try<span/);
+  });
+
+  it("says the limit lasts 24 hours, not until tomorrow", () => {
+    const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+    expect(source).toContain("This has been tried as often as allowed for now. Try again in 24 hours.");
+    expect(source).not.toContain("tomorrow");
+  });
+
+  it("moves focus to what replaced the control that had it, and announces a failure that Check now finds", () => {
+    const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+    // Check now: failed again goes to Try again and says the failed words; ready goes to the title.
+    expect(source).toContain('if (pressed && result.status === "failed") say(failedWords(result.kind));');
+    expect(source).toContain('if (hadFocus && result.status === "ready") moveFocus("title");');
+    expect(source).toContain('if (hadFocus && result.status === "failed") moveFocus("retry");');
+    // Try again: started goes to Check now.
+    expect(source).toContain('moveFocus("check");');
+    // In the same task as the change, before anything is painted.
+    expect(source).toMatch(/useLayoutEffect\(\(\) => \{\n\s+if \(request\) element\.current\?\.focus\(\);/);
+  });
+
+  it("makes the title focusable from script only, with no visible outline", () => {
+    expect(render(detail())).toMatch(/<h1 tabindex="-1" class="[^"]*outline-none[^"]*">/);
   });
 
   it.each([
