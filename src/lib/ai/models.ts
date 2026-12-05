@@ -5,6 +5,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createGateway, type EmbeddingModel, type LanguageModel } from "ai";
 
 import { AiConfigError, type JobConfig } from "./config";
+import { createFakeEmbeddingModel, createFakeLanguageModel } from "./fake";
 
 // This file is the only place that knows about individual providers.
 
@@ -26,6 +27,8 @@ export function languageModelFor(job: JobConfig): LanguageModel {
         apiKey: job.apiKey,
         baseURL: job.baseUrl!,
       }).languageModel(job.model);
+    case "fake":
+      return createFakeLanguageModel();
   }
 }
 
@@ -44,6 +47,8 @@ export function embeddingModelFor(job: JobConfig): EmbeddingModel {
         apiKey: job.apiKey,
         baseURL: job.baseUrl!,
       }).embeddingModel(job.model);
+    case "fake":
+      return createFakeEmbeddingModel();
     case "anthropic":
       throw new AiConfigError("Anthropic has no embedding models.");
   }

@@ -1,0 +1,156 @@
+import { admin, type TestUser } from "./helpers";
+
+export type JobRow = {
+  id: string;
+  user_id: string;
+  item_id: string;
+  kind: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  run_after: string;
+  locked_at: string | null;
+  lock_token: string | null;
+  last_error: string | null;
+  updated_at: string;
+};
+
+export type Claimed = {
+  job_id: string;
+  user_id: string;
+  item_id: string;
+  kind: string;
+  attempts: number;
+  max_attempts: number;
+  lock_token: string;
+};
+
+/** Save a note for a user. The insert trigger queues its job. */
+export async function addNote(user: TestUser, text: string): Promise<{ itemId: string; jobId: string }> {
+  const item = await admin.from("items").insert({ user_id: user.id, kind: "note", user_note: text }).select("id").single();
+  if (item.error) throw new Error(`add note: ${item.error.message}`);
+  const job = await getJobForItem(item.data.id);
+  return { itemId: item.data.id, jobId: job.id };
+}
+
+export async function getJobForItem(itemId: string): Promise<JobRow> {
+  const { data, error } = await admin.from("jobs").select("*").eq("item_id", itemId).single();
+  if (error) throw new Error(`job for item: ${error.message}`);
+  return data as JobRow;
+}
+
+export async function getJob(jobId: string): Promise<JobRow> {
+  const { data, error } = await admin.from("jobs").select("*").eq("id", jobId).single();
+  if (error) throw new Error(`job: ${error.message}`);
+  return data as JobRow;
+}
+
+export async function itemStatus(itemId: string): Promise<string> {
+  const { data, error } = await admin.from("items").select("status").eq("id", itemId).single();
+  if (error) throw new Error(`item status: ${error.message}`);
+  return data.status;
+}
+
+/** Claim note jobs through the database function, as the worker does. */
+export async function claim(overrides: Partial<Record<"p_limit" | "p_global_max" | "p_per_user_max" | "p_visibility_seconds", number>> & { p_item_kinds?: string[] } = {}): Promise<Claimed[]> {
+  const { data, error } = await admin.rpc("claim_jobs", {
+    p_limit: 20,
+    p_global_max: 20,
+    p_per_user_max: 20,
+    p_visibility_seconds: 300,
+    p_item_kinds: ["note"],
+    ...overrides,
+  });
+  if (error) throw new Error(`claim_jobs: ${error.message}`);
+  return data as Claimed[];
+}
+
+export const completeArgs = (job: Pick<Claimed, "job_id" | "user_id" | "lock_token">, overrides: Record<string, unknown> = {}) => ({
+  p_job_id: job.job_id,
+  p_user_id: job.user_id,
+  p_lock_token: job.lock_token,
+  p_store_content: true,
+  p_title: "A title",
+  p_summary: "A summary",
+  p_item_type: "note",
+  p_tags: ["one", "two"],
+  p_extracted_text: null,
+  p_model: "test/describe",
+  p_embedding: [0.6, 0.8],
+  p_embedding_model: "test/embed",
+  p_ai_input_tokens: 100,
+  p_ai_output_tokens: 20,
+  p_embedding_tokens: 7,
+  ...overrides,
+});
+
+export const failArgs = (job: Pick<Claimed, "job_id" | "user_id" | "lock_token">, overrides: Record<string, unknown> = {}) => ({
+  p_job_id: job.job_id,
+  p_user_id: job.user_id,
+  p_lock_token: job.lock_token,
+  p_error_code: "ai_error",
+  p_retryable: true,
+  p_ai_input_tokens: 0,
+  p_ai_output_tokens: 0,
+  p_embedding_tokens: 0,
+  ...overrides,
+});
+
+/** Make a queued job due now, as if its wait had passed. */
+export async function makeDue(jobId: string) {
+  const { error } = await admin.from("jobs").update({ run_after: new Date(Date.now() - 1000).toISOString() }).eq("id", jobId);
+  if (error) throw new Error(`make due: ${error.message}`);
+}
+
+/** Age a running job's lock, as if its worker had died that long ago. */
+export async function ageLock(jobId: string, seconds: number) {
+  const { error } = await admin.from("jobs").update({ locked_at: new Date(Date.now() - seconds * 1000).toISOString() }).eq("id", jobId);
+  if (error) throw new Error(`age lock: ${error.message}`);
+}
+
+const OWNED = [
+  ["items", "id"],
+  ["item_content", "item_id"],
+  ["item_embeddings", "item_id"],
+  ["jobs", "id"],
+  ["usage", "day"],
+  ["capture_tokens", "id"],
+] as const;
+
+/** Every row a user owns, as text, to prove that nothing of theirs changed. */
+export async function snapshot(user: TestUser): Promise<string> {
+  const tables: Record<string, unknown> = {};
+  for (const [table, order] of OWNED) {
+    const { data, error } = await admin.from(table).select("*").eq("user_id", user.id).order(order);
+    if (error) throw new Error(`snapshot ${table}: ${error.message}`);
+    tables[table] = data;
+  }
+  return JSON.stringify(tables);
+}
+
+/** A user's counters, summed over all days so a run that crosses midnight still adds up. */
+export async function usageTotal(user: TestUser) {
+  const { data, error } = await admin
+    .from("usage")
+    .select("captures, ai_input_tokens, ai_output_tokens, embedding_tokens")
+    .eq("user_id", user.id);
+  if (error) throw new Error(`usage: ${error.message}`);
+  return (data ?? []).reduce(
+    (sum, row) => ({
+      captures: sum.captures + row.captures,
+      input: sum.input + Number(row.ai_input_tokens),
+      output: sum.output + Number(row.ai_output_tokens),
+      embedding: sum.embedding + Number(row.embedding_tokens),
+    }),
+    { captures: 0, input: 0, output: 0, embedding: 0 },
+  );
+}
+
+/** Remove the notes a test added, and with them their jobs and results. */
+export async function deleteNotes(...users: (TestUser | undefined)[]) {
+  for (const user of users) {
+    if (!user) continue;
+    const { error } = await admin.from("items").delete().eq("user_id", user.id).eq("kind", "note");
+    if (error) throw new Error(`delete notes: ${error.message}`);
+  }
+}

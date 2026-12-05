@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: 4 December 2026. The data model, the access rules and the AI adapter are built and tested. Everything else is design.
+Status: 5 December 2026. The data model, the access rules, the AI adapter, the job queue and the enrichment worker (for text notes) are built and tested. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -93,10 +93,14 @@ sequenceDiagram
 Rules for this flow:
 
 - **Capture never waits on AI or on the web.** If enrichment fails, the item still exists and can be found by date and by its raw link or note.
-- **Jobs are safe to run twice.** A job checks the item's status before writing, so a retry cannot duplicate work.
-- **Failed jobs back off and retry.** After a fixed number of attempts the item is marked failed and shown to the user with a retry button.
+- **Jobs are safe to run twice.** Three database functions own every change to a job: `claim_jobs`, `complete_enrich_job` and `fail_job`. Each claim hands out a new lock token, and finishing or failing a job requires that token. A worker that lost its lock, or a second call for a finished job, writes nothing.
+- **A result is stored all at once.** The description, the vector, the item's status, the usage counters and the job's state change in one transaction, so a crash cannot leave half a result or count usage twice.
+- **A job is claimed by one worker only.** Claims lock rows with `FOR UPDATE SKIP LOCKED` and run one at a time. A lock older than 5 minutes belongs to a worker that died, and the job is handed out again.
+- **Failed jobs back off and retry.** The wait is about 30 seconds, 2 minutes, 8 minutes and 32 minutes. After five attempts the item is marked failed and shown to the user with a retry button. Attempts are counted when a job is claimed, so a job that crashes its worker still runs out.
+- **A worker run is short and bounded.** A run is started by a request to `/api/worker/run` that carries the server secret. It stops taking new jobs after about a minute and leaves the rest queued for the next run. One job is cut off after 40 seconds and retried later.
+- **Only kinds with an enricher are claimed.** Text notes are handled today. Link and image jobs wait in the queue until their enrichers exist.
 - **Images do not pass through the app server.** They go straight to storage, which avoids request size limits and server cost.
-- **Items marked "don't analyze" skip the AI steps.** They are stored and searchable only by what the user typed.
+- **Items marked "don't analyze" skip the AI steps.** They are stored and searchable only by what the user typed. The worker reads the switch again just before any AI call, in case it was turned on after the item was saved.
 
 ## 3. Data model
 
@@ -195,6 +199,7 @@ The adapter is one internal interface with three jobs:
 | Answer (later) | Question and retrieved items | Answer with references to items |
 
 - **Provider, model, key and endpoint are settings, chosen per job.** Anthropic, OpenAI, Google, Vercel AI Gateway and any OpenAI-compatible endpoint are supported. The last covers other gateways and local models.
+- **A built-in `fake` provider needs no key.** It makes no network call and returns a placeholder description and a small vector that depend only on the input. It exists for local development and tests. Every stored result records the model that produced it, so fake results are easy to spot.
 - **No provider-specific code outside the adapter.** The rest of the app sees only the three jobs.
 - **Every reply is validated against a fixed schema.** An invalid reply is retried once, then the item falls back to minimal metadata.
 - **Each vector records the model that produced it.** Vectors from different models cannot be mixed, so changing the embedding model means re-indexing from the stored text with one command.
@@ -260,7 +265,7 @@ Default deployment, free at personal scale:
 Design choices that keep growth to configuration changes:
 
 - **Stateless app server.** Any number of instances can run side by side.
-- **Queue with per-user and global concurrency caps.** A large import by one user cannot starve others or exceed provider rate limits.
+- **Queue with per-user and global concurrency caps.** A large import by one user cannot starve others or exceed provider rate limits. Built: `claim_jobs` enforces both caps and serves users in turn. The caps are settings (`WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY`).
 - **Per-user query scope.** Tables can later be split by user without changing queries.
 - **Usage metering.** AI tokens and storage are counted per user, which gives quotas now and billing later.
 
@@ -280,6 +285,9 @@ Design choices that keep growth to configuration changes:
 | Vector search | pgvector in the same database | Keyword and meaning search in one query, with the same access rules. |
 | Vector index | None yet; exact search per user | Keeps the embedding model swappable. Revisit when a single library is large. |
 | Job creation | A database trigger on item insert | The item and its job are saved together or not at all, whichever path created the item. |
+| Job claiming | Database functions with `FOR UPDATE SKIP LOCKED` and a lock token | Two workers never take the same job, a stale worker cannot write, and the final write is one transaction. Plain Postgres, so still portable. |
+| Worker trigger | A route protected by a server secret; the scheduler is chosen in the first deployment issue (USE-26) | No always-on server. Any scheduler that can send one header can start a run. |
+| Local AI | A built-in fake provider | The app and its tests run with no AI key and no network. |
 | Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
 | AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
 | Chat features | None | Out of scope by decision. |

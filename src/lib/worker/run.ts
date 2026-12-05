@@ -1,0 +1,153 @@
+import { z } from "zod";
+
+import type { AiAdapter } from "@/lib/ai/adapter";
+
+import { processJob, supportedItemKinds, type JobOutcome } from "./enrich";
+import type { WorkerLogger } from "./log";
+import type { Queue } from "./queue";
+
+/**
+ * Fixed time limits. They depend on each other:
+ *   job timeout < stop-claiming margin, so a round that starts always ends
+ *   inside the run budget; run budget < the route's maxDuration; and
+ *   maxDuration < visibility timeout, so a lock can only expire after the
+ *   run that took it is certainly over. A unit test checks these relations.
+ */
+export const WORKER_LIMITS = {
+  /** A run stops starting work after this long. */
+  runBudgetMs: 100_000,
+  /** One job is cut off after this long and retried later. */
+  jobTimeoutMs: 40_000,
+  /** No new jobs are claimed with less than this left in the budget. */
+  minRemainingMs: 45_000,
+  /** A lock older than this is treated as abandoned. */
+  visibilitySeconds: 300,
+} as const;
+
+export type WorkerOptions = {
+  /** Jobs claimed per round and run side by side. */
+  runConcurrency: number;
+  /** Most jobs running at once across all workers. */
+  globalConcurrency: number;
+  /** Most jobs running at once for one user. */
+  perUserConcurrency: number;
+  runBudgetMs: number;
+  jobTimeoutMs: number;
+  minRemainingMs: number;
+  visibilitySeconds: number;
+};
+
+export const DEFAULT_WORKER_OPTIONS: WorkerOptions = {
+  runConcurrency: 2,
+  globalConcurrency: 4,
+  perUserConcurrency: 2,
+  ...WORKER_LIMITS,
+};
+
+// A blank value means "use the default", as in the AI settings.
+const concurrency = (fallback: number) =>
+  z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => (value ? Number(value) : fallback))
+    .pipe(z.number().int().min(1).max(50));
+
+export class WorkerConfigError extends Error {
+  constructor() {
+    super("WORKER_RUN_CONCURRENCY, WORKER_GLOBAL_CONCURRENCY and WORKER_PER_USER_CONCURRENCY must be whole numbers from 1 to 50.");
+    this.name = "WorkerConfigError";
+  }
+}
+
+/** Read the concurrency settings. The time limits are not settings. */
+export function readWorkerOptions(env: Record<string, string | undefined> = process.env): WorkerOptions {
+  const parsed = z
+    .object({
+      runConcurrency: concurrency(DEFAULT_WORKER_OPTIONS.runConcurrency),
+      globalConcurrency: concurrency(DEFAULT_WORKER_OPTIONS.globalConcurrency),
+      perUserConcurrency: concurrency(DEFAULT_WORKER_OPTIONS.perUserConcurrency),
+    })
+    .safeParse({
+      runConcurrency: env.WORKER_RUN_CONCURRENCY,
+      globalConcurrency: env.WORKER_GLOBAL_CONCURRENCY,
+      perUserConcurrency: env.WORKER_PER_USER_CONCURRENCY,
+    });
+  if (!parsed.success) throw new WorkerConfigError();
+  return { ...DEFAULT_WORKER_OPTIONS, ...parsed.data };
+}
+
+export type WorkerDeps = {
+  queue: Queue;
+  /** Called once per run, before any job is claimed. May throw on bad settings. */
+  createAi: () => AiAdapter;
+  now: () => number;
+  log: WorkerLogger;
+};
+
+export type WorkerCounts = { claimed: number; done: number; retried: number; failed: number; stale: number; errors: number };
+
+export type WorkerResult = WorkerCounts & {
+  /**
+   * `ai_config`: the AI settings are wrong; nothing was claimed.
+   * `queue_error`: claiming failed; jobs already claimed were still finished.
+   */
+  status: "ok" | "ai_config" | "queue_error";
+};
+
+const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
+  done: "done",
+  retry: "retried",
+  failed: "failed",
+  stale: "stale",
+  error: "errors",
+};
+
+/**
+ * One worker run: claim due jobs in small rounds and process them until the
+ * queue is empty or the time budget is nearly used. Jobs it does not reach
+ * stay queued for the next run.
+ */
+export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions> = {}): Promise<WorkerResult> {
+  const settings = { ...DEFAULT_WORKER_OPTIONS, ...options };
+  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, errors: 0 };
+  const started = deps.now();
+  const finish = (status: WorkerResult["status"]): WorkerResult => {
+    deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });
+    return { status, ...counts };
+  };
+
+  // Built before claiming: a claim uses up one of a job's attempts, and a bad
+  // setting must not burn attempts on jobs that never had a chance.
+  let ai: AiAdapter;
+  try {
+    ai = deps.createAi();
+  } catch {
+    return finish("ai_config");
+  }
+
+  const itemKinds = supportedItemKinds();
+  while (settings.runBudgetMs - (deps.now() - started) >= settings.minRemainingMs) {
+    let jobs;
+    try {
+      jobs = await deps.queue.claimJobs({
+        limit: settings.runConcurrency,
+        globalMax: settings.globalConcurrency,
+        perUserMax: settings.perUserConcurrency,
+        visibilitySeconds: settings.visibilitySeconds,
+        itemKinds,
+      });
+    } catch {
+      return finish("queue_error");
+    }
+    if (jobs.length === 0) break;
+    counts.claimed += jobs.length;
+
+    const outcomes = await Promise.all(
+      jobs.map((job) => processJob(job, { queue: deps.queue, ai, log: deps.log, now: deps.now }, settings.jobTimeoutMs)),
+    );
+    for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
+  }
+
+  return finish("ok");
+}

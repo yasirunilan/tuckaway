@@ -1,6 +1,6 @@
 # Tuckaway threat model
 
-Status: 4 December 2026, end of Phase 0. Reviewed by the author only. An independent review is planned before any paid launch.
+Status: 5 December 2026, Phase 1 in progress. Reviewed by the author only. An independent review is planned before any paid launch.
 
 This document lists what Tuckaway protects, who it protects it from, and the state of each defence. "Built" means the measure exists and has an automated test. "Planned" means it is designed but not yet written.
 
@@ -50,7 +50,7 @@ Out of scope: an attacker who controls the deployer's own hosting accounts, and 
 | 7 | A new table is added without access rules | A catalog test fails if any table lacks row-level security or a `user_id` | Built |
 | 8 | A database view or function bypasses the rules | Catalog tests fail on views that run with their creator's rights and on any function exposed to the API | Built |
 | 9 | A signed-out visitor reads anything | No privileges at all for the anonymous role | Built |
-| 10 | A user forges enrichment results, job state or usage counters | Clients have read-only access to those tables and none to the job queue | Built |
+| 10 | A user forges enrichment results, job state or usage counters | Clients have read-only access to those tables and none to the job queue. The queue functions can be executed by the service role only | Built |
 
 ### Accounts and tokens
 
@@ -81,12 +81,15 @@ Threat 19 cannot be fully prevented. A hostile item can still cause a wrong desc
 | 21 | Secrets committed to the repository | Secrets only in deployment settings; the full history is scanned on every change | Built |
 | 22 | A vulnerable dependency | Automated dependency alerts and weekly update pull requests | Built |
 | 23 | A flaw in the project's own code | Automated code scanning | Planned for when the repository becomes public, when it is free |
-| 24 | Item content leaks through logs or analytics | No analytics; no item content in logs | Planned, Phase 1 |
-| 25 | One user exhausts the AI budget | Per-user daily usage counters exist; enforcement of limits is planned | Counters built; limits are Phase 2 |
+| 24 | Item content leaks through logs or analytics | No analytics; no item content in logs. The worker's logger keeps only job and item identifiers, outcomes and fixed error codes, and drops everything else. Provider and database error messages are reduced to a code before they can be logged or stored; a database check allows only codes in `jobs.last_error` | Built for the worker; other components are Phase 1 |
+| 25 | One user exhausts the AI budget | Per-user daily usage counters, filled by the worker for every job, including failed attempts; enforcement of limits is planned. The counters can undercount when a worker dies mid-job, never overcount | Counters built; limits are Phase 2 |
 | 26 | Data loss | Scheduled encrypted backups and full export | Planned, Phase 2 |
-| 27 | The AI provider keeps or trains on content | The deployer chooses the provider, including local models; per-item "don't analyze" switch | Switch built in the data model; interface is Phase 1 |
+| 27 | The AI provider keeps or trains on content | The deployer chooses the provider, including local models; per-item "don't analyze" switch. The worker reads the switch again just before any AI call | Switch and worker check built; interface is Phase 1 |
+| 28 | An outsider starts worker runs to burn compute or the AI budget | The worker route requires a server secret of at least 32 characters, compared in constant time. With no secret set, every request is refused. A run only processes jobs that already exist, so even a caller with the secret cannot create work | Built |
+| 29 | A slow worker that lost its lock overwrites newer results, or a job is processed twice | Every claim hands out a new lock token. Storing a result or a failure requires the current token, and the whole result is written in one transaction | Built |
 
 ## What is not promised
 
 - **A hosted operator can read searchable items.** The service must process content to tag and search it. Only the planned device-encrypted vault removes that ability, and vault items are not searchable by content.
-- **The service key is a single point of failure.** Anyone holding it can read everything in that deployment. It must exist only in server-side deployment settings.
+- **The service key is a single point of failure.** Anyone holding it can read everything in that deployment. It must exist only in server-side deployment settings. In the code it is read in one module, and a lint rule allows only worker code to import that module.
+- **The fake AI provider is not blocked in production.** A deployment configured with it stores placeholder descriptions. They are marked with the model id `fake/describe-v1`.

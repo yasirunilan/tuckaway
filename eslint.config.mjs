@@ -13,6 +13,25 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  {
+    // The service key bypasses the per-user access rules (CLAUDE.md, rule 2).
+    // Only worker code may reach the module that reads it.
+    files: ["**/*.{ts,tsx,mts,js,mjs}"],
+    ignores: ["src/lib/worker/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@/lib/supabase/service", "**/supabase/service", "**/supabase/service.*"],
+              message: "The service-key client may be imported only from src/lib/worker/.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;
