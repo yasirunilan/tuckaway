@@ -46,6 +46,13 @@ const NETWORK_PATTERN = {
 };
 
 // The code that may accept a capture token, and the two modules that do.
+//
+// This rule is a first notice to someone writing the import, not the
+// enforcement. It matches a static import of either module by its usual name.
+// It does not see `import()` or `require()`, a path with a `./` in the middle,
+// or a file outside the capture code that imports `deps.ts` and reaches the
+// modules through it. `src/lib/capture/token-reach.test.ts` follows the
+// imports and covers those; a name computed at run time is seen by neither.
 const CAPTURE_CODE = ["src/lib/capture/**", "src/app/api/capture/**"];
 const TOKEN_PATTERN = {
   group: ["**/capture/token-context", "**/capture/token-context.*", "**/capture/authenticate", "**/capture/authenticate.*"],

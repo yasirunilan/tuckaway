@@ -30,12 +30,39 @@ const HASH = /^[0-9a-f]{64}$/;
  * saving. It is the one ceiling on what a leaked token can cost in AI spend.
  * A value that is not a whole number is a fault, not a reason to drop the
  * ceiling, so it throws and token captures fail until it is fixed.
+ *
+ * Accepted: nothing or blanks (the default), or a number from 0 to 9999999
+ * written in plain digits, with blanks around it ignored. 0 turns saving with
+ * a token off. Everything else is refused, including a sign, a decimal point,
+ * an exponent and leading zeros: `007` is more likely a slip than a seven.
  */
 export function readDailyCap(env: Record<string, string | undefined> = process.env): number {
   const raw = env.CAPTURE_TOKEN_DAILY_CAP?.trim();
   if (!raw) return DEFAULT_DAILY_CAP;
-  if (!/^\d{1,7}$/.test(raw)) throw new Error("CAPTURE_TOKEN_DAILY_CAP must be a whole number of at most 7 digits.");
+  if (!/^(?:0|[1-9]\d{0,6})$/.test(raw)) throw new Error(BAD_DAILY_CAP);
   return Number(raw);
+}
+
+const BAD_DAILY_CAP = "CAPTURE_TOKEN_DAILY_CAP is not a whole number from 0 to 9999999. Saving with a capture token is refused until it is corrected.";
+
+let badCapReported = false;
+
+/**
+ * The ceiling for this request. A bad setting still throws, and is named in
+ * the log so an operator can find it. The line is fixed text: it has neither
+ * the value nor anything from the request. It is written once per process,
+ * because anyone can cause this path to run by sending a token-shaped header.
+ */
+function dailyCapOrReport(): number {
+  try {
+    return readDailyCap();
+  } catch (error) {
+    if (!badCapReported) {
+      badCapReported = true;
+      console.error(BAD_DAILY_CAP);
+    }
+    throw error;
+  }
 }
 
 export type TokenContextOptions = {
@@ -56,7 +83,7 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
   // Only a digest is ever sent to the database, never a token.
   if (!HASH.test(tokenHash)) return null;
   const timeoutMs = options.timeoutMs ?? BACKEND_TIMEOUT_MS;
-  const dailyCap = options.dailyCap ?? readDailyCap();
+  const dailyCap = options.dailyCap ?? dailyCapOrReport();
   const client = options.client ?? createServiceClient();
 
   const verified = await client.rpc("verify_capture_token", { p_token_hash: tokenHash }).abortSignal(AbortSignal.timeout(timeoutMs));

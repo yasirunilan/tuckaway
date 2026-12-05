@@ -433,11 +433,59 @@ describe("a request with a capture token", () => {
 
   it("does not let a bad token fall back to the signed-in session", async () => {
     signedInAs = USER;
-    for (const value of [`Bearer ${generateToken()}`, "Bearer tka_short", "Bearer", "Basic abc", ""]) {
+    const values = [
+      `Bearer ${generateToken()}`,
+      "Bearer tka_short",
+      "Bearer",
+      "bearer",
+      `Bearer,${TOKEN}`,
+      `Bearer  ${TOKEN}`,
+      `Bearer ${TOKEN} ${TOKEN}`,
+      `Bearer ${TOKEN}, Bearer ${TOKEN}`,
+      `Bearer ${TOKEN}, Basic abc`,
+      "Bearer eyJhbGciOiJIUzI1NiJ9.e30.x",
+    ];
+    for (const value of values) {
+      // Same origin and a good cookie: everything a session request needs.
       const response = await capture({ kind: "note", note: "x" }, { headers: { authorization: value } });
       await expectRefused(response, 401, "unauthorized");
+      await expectRefused(await upload({ contentType: "image/png", size: 5 }, { headers: { authorization: value } }), 401, "unauthorized");
     }
     expect(backend.items.size).toBe(0);
+    expect(backend.signed).toEqual([]);
+  });
+
+  // A reverse proxy in front of the app may add HTTP Basic credentials to
+  // every request. That header is not ours: the request is a session request.
+  it.each(["Basic dXNlcjpwYXNz", `Basic ${TOKEN}`, 'Digest username="u"', `Bearerx ${TOKEN}`, ""])("saves for a signed-in browser that also sends the header %j", async (value) => {
+    signedInAs = USER;
+    const response = await capture({ kind: "note", note: "by hand", id: ID }, { headers: { authorization: value } });
+    expect(response.status).toBe(201);
+    expect(backend.items.get(ID)).toMatchObject({ owner: USER, user_note: "by hand" });
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "session", outcome: "created" });
+  });
+
+  it("gives Basic with no session the same 401 as no header at all", async () => {
+    signedInAs = null;
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: "Basic dXNlcjpwYXNz" } }),
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: `Basic ${TOKEN}`, origin: null } }),
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: TOKEN, origin: null } }),
+      await capture({ kind: "note", note: "x" }),
+      await upload({ contentType: "image/png", size: 5 }, { headers: { authorization: "Basic dXNlcjpwYXNz" } }),
+    ];
+    const texts = await Promise.all(replies.map(async (response) => `${response.status} ${await response.text()}`));
+    expect(new Set(texts)).toEqual(new Set(['401 {"error":"unauthorized","message":"Sign in first."}']));
+    expect(backend.items.size).toBe(0);
+  });
+
+  it("holds a session request that carries a Basic header to the Origin check", async () => {
+    signedInAs = USER;
+    const from: Record<string, string | null>[] = [{ origin: null }, { origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }];
+    for (const headers of from) {
+      const response = await capture({ kind: "note", note: "x" }, { headers: { authorization: "Basic dXNlcjpwYXNz", ...headers } });
+      await expectRefused(response, 403, "forbidden_origin");
+    }
   });
 
   it("gives a token revoked while its request was on the way the same 401", async () => {

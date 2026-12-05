@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { connect, type AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -378,9 +380,165 @@ describe("a token that is wrong, malformed, revoked or missing", () => {
       const response = await capture({ kind: "note", note: "x" }, { token, session: a });
       expect(await show(response), token.slice(0, 9)).toBe(UNAUTHORIZED);
     }
-    const otherScheme = await capture({ kind: "note", note: "x" }, { session: a, headers: { authorization: "Basic abc" } });
-    expect(await show(otherScheme)).toBe(UNAUTHORIZED);
+    // Anything that names the Bearer scheme, whatever follows the word.
+    const malformed = ["Bearer", "bearer", `Bearer,${tokenA.token}`, `Bearer  ${tokenA.token}`, `Bearer ${tokenA.token} ${tokenA.token}`, `Bearer ${tokenA.token}, Bearer ${tokenA.token}`, `Bearer ${tokenA.token}, Basic abc`];
+    for (const authorization of malformed) {
+      const response = await capture({ kind: "note", note: "x" }, { session: a, headers: { authorization } });
+      expect(await show(response), authorization.slice(0, 11)).toBe(UNAUTHORIZED);
+      const link = await reserve({ contentType: "image/png", size: 5 }, { session: a, headers: { authorization } });
+      expect(await show(link), authorization.slice(0, 11)).toBe(UNAUTHORIZED);
+    }
     expect((await added(a)).map((item) => item.user_note)).toEqual(["by hand"]);
+  });
+});
+
+// A reverse proxy in front of the app may add HTTP Basic credentials to every
+// request. The header is not the app's: such a request is a session request.
+describe("an Authorization header of another scheme", () => {
+  const BASIC = "Basic dXNlcjpwYXNz";
+
+  it("does not stop a signed-in browser on the app's own origin from saving", async () => {
+    const saved = await capture({ kind: "note", note: "behind a proxy" }, { session: a, headers: { authorization: BASIC } });
+    expect(saved.status).toBe(201);
+    const { id } = await saved.json();
+    // Saved by the session: for the cookie's user, and by no token.
+    expect(await itemById(id)).toMatchObject({ user_id: a.id, user_note: "behind a proxy", capture_token_id: null });
+
+    const link = await reserve({ contentType: "image/png", size: PNG.byteLength }, { session: a, headers: { authorization: BASIC } });
+    expect(link.status).toBe(200);
+    expect((await link.json()).upload.url).toContain(`/${a.id}/`);
+    expect(logged.map((line) => JSON.parse(line).auth)).toEqual(["session", "session"]);
+  });
+
+  it("is the same 401 as no header at all when there is no session", async () => {
+    const before = [await snapshot(a), await snapshot(b)];
+    for (const authorization of [BASIC, `Basic ${tokenA.token}`, 'Digest username="alice"', `Token ${tokenA.token}`, `Bearerx ${tokenA.token}`, tokenA.token]) {
+      for (const skipProxy of [false, true]) {
+        expect(await show(await capture({ kind: "note", note: "x" }, { headers: { authorization }, skipProxy }))).toBe(UNAUTHORIZED);
+        expect(await show(await reserve({ contentType: "image/png", size: 5 }, { headers: { authorization }, skipProxy }))).toBe(UNAUTHORIZED);
+      }
+    }
+    expect(await show(await capture({ kind: "note", note: "x" }))).toBe(UNAUTHORIZED);
+    expect([await snapshot(a), await snapshot(b)]).toEqual(before);
+  });
+
+  it("keeps the Origin check: a session request from another site is refused, header or not", async () => {
+    const from: Record<string, string | null>[] = [{ origin: "https://evil.example" }, { origin: null }, { "sec-fetch-site": "cross-site" }];
+    for (const headers of from) {
+      const response = await capture({ kind: "note", note: "x" }, { session: a, headers: { authorization: BASIC, ...headers } });
+      expect(response.status).toBe(403);
+      expect((await response.json()).error).toBe("forbidden_origin");
+    }
+    expect(await added(a)).toEqual([]);
+  });
+
+  it("never makes the request act as anyone but the cookie's user", async () => {
+    // User A's token inside a Basic header, with user B's session: B saves, as B.
+    const saved = await capture({ kind: "note", note: "bob's own" }, { session: b, headers: { authorization: `Basic ${tokenA.token}` } });
+    expect(saved.status).toBe(201);
+    expect((await added(b)).map((item) => item.user_note)).toEqual(["bob's own"]);
+    expect(await added(a)).toEqual([]);
+  });
+});
+
+// A request with two `Authorization` lines. A `Headers` object built by hand
+// joins them with a comma, which is not what reaches the app: Node's HTTP
+// server, which Next.js runs on, keeps the first line and drops the rest.
+// These write the bytes to a real server, which hands what it parsed to the
+// real proxy and route handler.
+describe("a request with two Authorization lines, as the server receives it", () => {
+  let server: Server;
+  let port: number;
+  let seen: (string | undefined)[];
+  /** The browser session that comes with the next request, if any. */
+  let browser: SessionUser | undefined;
+
+  beforeAll(async () => {
+    server = createServer((incoming, outgoing) => {
+      seen.push(incoming.headers.authorization);
+      const chunks: Buffer[] = [];
+      incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+      incoming.on("end", () => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(incoming.headers)) {
+          if (typeof value === "string" && name !== "content-length" && name !== "connection") headers.set(name, value);
+        }
+        const request = new NextRequest(`${SITE}/api/capture`, { method: "POST", headers, body: Buffer.concat(chunks) });
+        void (async () => {
+          const gate = await proxy(request);
+          const response = gate.headers.get("x-middleware-next") === "1" ? await withJar(browser?.jar, () => captureRoute(request)) : gate;
+          const text = await response.text();
+          outgoing.writeHead(response.status, { "content-length": Buffer.byteLength(text), connection: "close" });
+          outgoing.end(text);
+        })();
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    port = (server.address() as AddressInfo).port;
+  });
+
+  afterAll(() => new Promise<void>((done) => void server.close(() => done())));
+
+  beforeEach(() => {
+    seen = [];
+    browser = undefined;
+  });
+
+  /** One request written by hand, because `fetch` will not send a header twice. Resolves to "status body". */
+  function sendLines(lines: string[], note: string): Promise<string> {
+    const body = JSON.stringify({ kind: "note", note });
+    const head = ["POST /api/capture HTTP/1.1", `Host: ${HOST}`, "Content-Type: application/json", ...lines, `Content-Length: ${Buffer.byteLength(body)}`, "Connection: close", "", ""];
+    return new Promise((done, failed) => {
+      let reply = "";
+      const socket = connect(port, "127.0.0.1", () => void socket.write(head.join("\r\n") + body));
+      socket.setEncoding("utf8");
+      socket.on("data", (text: string) => (reply += text));
+      socket.on("error", failed);
+      socket.on("close", () => done(`${reply.slice(9, 12)} ${reply.slice(reply.indexOf("\r\n\r\n") + 4)}`));
+    });
+  }
+
+  const good = () => `Authorization: Bearer ${tokenA.token}`;
+  const BAD = [`Authorization: Bearer ${generateToken()}`, "Authorization: Bearer nope", "Authorization: Bearer"];
+
+  it("saves with the first line when it is good, whatever the second is", async () => {
+    for (const second of [...BAD, "Authorization: Basic dXNlcjpwYXNz", good()]) {
+      const reply = await sendLines([good(), second], "first line wins");
+      expect(reply.slice(0, 3), second.slice(0, 24)).toBe("201");
+    }
+    expect(seen).toEqual(Array.from({ length: 5 }, () => `Bearer ${tokenA.token}`));
+    const saved = await added(a);
+    expect(saved).toHaveLength(5);
+    expect(saved.every((item) => item.capture_token_id === tokenA.id)).toBe(true);
+  });
+
+  it("refuses when the first line is a bad Bearer value and the second is good", async () => {
+    for (const first of BAD) {
+      expect(await sendLines([first, good()], "x"), first.slice(0, 24)).toBe(UNAUTHORIZED);
+    }
+    expect(seen.some((value) => value?.includes(tokenA.token))).toBe(false);
+    expect(await added(a)).toEqual([]);
+  });
+
+  it("refuses bad-then-good from a signed-in browser too: the good line is never seen and the cookie is never used", async () => {
+    browser = a;
+    const cookies = [`Cookie: ${cookieHeader(a.jar)}`, `Origin: ${SITE}`];
+    // Without this, the refusal below could come from a session that does not work.
+    expect((await sendLines(cookies, "by hand")).slice(0, 3)).toBe("201");
+    expect(await sendLines(["Authorization: Bearer nope", good(), ...cookies], "x")).toBe(UNAUTHORIZED);
+    expect((await added(a)).map((item) => item.user_note)).toEqual(["by hand"]);
+  });
+
+  it("treats Basic-then-Bearer as a session request: the token on the second line is never read", async () => {
+    // No session: the same 401 as no header, though a good token follows.
+    expect(await sendLines(["Authorization: Basic dXNlcjpwYXNz", good()], "x")).toBe(UNAUTHORIZED);
+    expect(await added(a)).toEqual([]);
+    // User B's session: saved for B by the session, not for A by the token.
+    browser = b;
+    const reply = await sendLines(["Authorization: Basic dXNlcjpwYXNz", good(), `Cookie: ${cookieHeader(b.jar)}`, `Origin: ${SITE}`], "bob's own");
+    expect(reply.slice(0, 3)).toBe("201");
+    expect((await added(b)).map((item) => [item.user_note, item.capture_token_id])).toEqual([["bob's own", null]]);
+    expect(await added(a)).toEqual([]);
   });
 });
 
@@ -400,17 +558,45 @@ describe("revoking", () => {
     expect((await capture({ kind: "note", note: "other device" }, { token: tokenA.token })).status).toBe(201);
   });
 
-  it("stops an image that was reserved before the revoke from becoming an item", async () => {
+  it("stops the revoked token from confirming an image it reserved before the revoke", async () => {
     const mine = await issue(a, "to be lost");
     const { id, upload } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: mine.token })).json();
     await revoke(a, mine.id);
 
     // The link was signed before the revoke and storage still honours it...
     expect((await put(upload.url, PNG, "image/png")).status).toBe(200);
-    // ...but the file can never be confirmed with that token.
+    // ...but the file cannot be confirmed with that token.
     expect(await show(await capture({ kind: "image", id, contentType: "image/png" }, { token: mine.token }))).toBe(UNAUTHORIZED);
     expect(await added(a)).toEqual([]);
     expect(await itemById(id)).toBeNull();
+  });
+
+  // What a revoke does not do. The file is in the owner's folder, and whoever
+  // may save for the owner may confirm it: it is not tied to the token that
+  // reserved the link. THREAT_MODEL.md, threat 45.
+  it("leaves a file uploaded with an old link confirmable by the owner's session or another live token of the owner, and by nobody else", async () => {
+    const lost = await issue(a, "to be lost");
+    const first = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: lost.token })).json();
+    const second = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: lost.token })).json();
+    await revoke(a, lost.id);
+    expect((await put(first.upload.url, PNG, "image/png")).status).toBe(200);
+    expect((await put(second.upload.url, PNG, "image/png")).status).toBe(200);
+
+    // Not the revoked token, and not another account's token or session.
+    expect(await show(await capture({ kind: "image", id: first.id, contentType: "image/png" }, { token: lost.token }))).toBe(UNAUTHORIZED);
+    expect((await capture({ kind: "image", id: first.id, contentType: "image/png" }, { token: tokenB.token })).status).toBe(400);
+    expect((await capture({ kind: "image", id: first.id, contentType: "image/png" }, { session: b })).status).toBe(400);
+    expect(await itemById(first.id)).toBeNull();
+
+    // Another live token of the same owner can, and the item is recorded as saved by that token.
+    const byToken = await capture({ kind: "image", id: first.id, contentType: "image/png" }, { token: tokenA.token });
+    expect(byToken.status).toBe(201);
+    expect(await itemById(first.id)).toMatchObject({ user_id: a.id, kind: "image", capture_token_id: tokenA.id });
+    // So can the owner's own session.
+    const bySession = await capture({ kind: "image", id: second.id, contentType: "image/png" }, { session: a });
+    expect(bySession.status).toBe(201);
+    expect(await itemById(second.id)).toMatchObject({ user_id: a.id, kind: "image", capture_token_id: null });
+    expect(await added(b)).toEqual([]);
   });
 
   it("refuses inside the database when the revoke lands after the request was let in", async () => {
@@ -474,6 +660,59 @@ describe("the daily ceiling", () => {
     // Another account's token is not affected.
     process.env.CAPTURE_TOKEN_DAILY_CAP = String((await capturesToday(b)) + 1);
     expect((await capture({ kind: "note", note: "bob's" }, { token: tokenB.token })).status).toBe(201);
+  });
+
+  it("answers a repeat of a save that already succeeded with 200 at the ceiling, and refuses only a new save", async () => {
+    const start = await capturesToday(a);
+    process.env.CAPTURE_TOKEN_DAILY_CAP = String(start + 2);
+    const [first, last] = [randomUUID(), randomUUID()];
+    expect((await capture({ kind: "note", note: "one", id: first }, { token: tokenA.token })).status).toBe(201);
+    // The save that reaches the ceiling. Its reply is the one a device may never hear.
+    expect((await capture({ kind: "link", url: "https://example.com/a", id: last }, { token: tokenA.token })).status).toBe(201);
+    expect(await capturesToday(a)).toBe(start + 2);
+    const second = await issue(a, "tablet");
+    // Not the whole snapshot: a repeat is a use of the token, and is recorded as one.
+    const before = JSON.stringify(await added(a));
+
+    // The device sends both again: each is answered as below the ceiling.
+    for (const [id, body] of [[first, { kind: "note", note: "one" }], [last, { kind: "link", url: "https://example.com/a" }]] as const) {
+      const again = await capture({ ...body, id }, { token: tokenA.token });
+      expect(await show(again)).toBe(`200 ${JSON.stringify({ id, status: "saved" })}`);
+    }
+    // With another token of the same owner too, and with different content: still the first save.
+    expect((await capture({ kind: "note", note: "changed", id: first }, { token: second.token })).status).toBe(200);
+    expect((await itemById(first))?.user_note).toBe("one");
+
+    // A new save is still refused, with a new id or with none.
+    expect((await capture({ kind: "note", note: "three", id: randomUUID() }, { token: tokenA.token })).status).toBe(429);
+    expect((await capture({ kind: "note", note: "three" }, { token: tokenA.token })).status).toBe(429);
+    // Nothing was saved, counted or queued by any of that.
+    expect(JSON.stringify(await added(a))).toBe(before);
+    expect(await added(a)).toHaveLength(2);
+    expect(await capturesToday(a)).toBe(start + 2);
+    expect(await jobsFor(first)).toHaveLength(1);
+    expect(await jobsFor(last)).toHaveLength(1);
+    expect(await lastUsed(second.id)).not.toBeNull();
+  });
+
+  it("does not say at the ceiling whether an id belongs to another account, and does not answer it as a repeat", async () => {
+    process.env.CAPTURE_TOKEN_DAILY_CAP = String(await capturesToday(a));
+    const before = await snapshot(b);
+    // User B's item: neither a repeat (200) nor a conflict (409) for user A.
+    const theirs = await capture({ kind: "note", note: "x", id: b.itemId }, { token: tokenA.token });
+    const unused = await capture({ kind: "note", note: "x", id: randomUUID() }, { token: tokenA.token });
+    expect(await show(theirs)).toBe(await show(unused));
+    expect(theirs.status).toBe(429);
+    expect(await snapshot(b)).toBe(before);
+  });
+
+  it("refuses a repeat from a revoked token at the ceiling like any other request from it", async () => {
+    const mine = await issue(a, "to be lost");
+    const id = randomUUID();
+    expect((await capture({ kind: "note", note: "one", id }, { token: mine.token })).status).toBe(201);
+    process.env.CAPTURE_TOKEN_DAILY_CAP = String(await capturesToday(a));
+    await revoke(a, mine.id);
+    expect(await show(await capture({ kind: "note", note: "one", id }, { token: mine.token }))).toBe(UNAUTHORIZED);
   });
 
   it("is 500 a day unless set, and a setting that is not a number stops token captures instead of lifting it", async () => {
@@ -848,14 +1087,21 @@ describe("logs", () => {
     expect(replies.map((response) => response.status)).toEqual([201, 201, 409, 400, 401, 401, 401, 400, 429, 500]);
 
     const texts = await Promise.all(replies.map(async (response) => `${[...response.headers].join(" ")} ${await response.text()}`));
+    // The bad setting is named once per process, in fixed text, so it is here
+    // only if no earlier test set one. It is checked for secrets below like
+    // every other line, then set aside: it is not a request.
+    const fixed = logged.filter((line) => line.startsWith("CAPTURE_TOKEN_DAILY_CAP "));
+    expect(fixed.length).toBeLessThanOrEqual(1);
+    for (const line of fixed) expect(line).not.toContain("many");
+    const requests = logged.filter((line) => !fixed.includes(line));
     // One line per request, the reserve at the top included.
-    expect(logged).toHaveLength(11);
+    expect(requests).toHaveLength(11);
     const secrets = [tokenA.token, revoked.token, stray].flatMap((token) => [token, token.slice(4), sha256(token)]);
     for (const text of [...texts, ...logged]) {
       for (const secret of [...secrets, "tka_", "Bearer", "authorization"]) expect(text).not.toContain(secret);
       // Nor who the owner is.
       expect(text).not.toContain(a.id);
     }
-    expect(logged.map((line) => JSON.parse(line).auth)).toEqual(["token", "token", "token", "token", "token", undefined, undefined, undefined, "token", "token", undefined]);
+    expect(requests.map((line) => JSON.parse(line).auth)).toEqual(["token", "token", "token", "token", "token", undefined, undefined, undefined, "token", "token", undefined]);
   });
 });

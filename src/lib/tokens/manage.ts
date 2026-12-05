@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 
 import { generateToken, hashToken } from "./format";
+import { isPlainLabel } from "./label";
 
 // The owner's capture tokens: create, list, revoke. These are server
 // functions for the settings screen. Each one is reachable by a direct
@@ -38,14 +39,9 @@ export type ListTokensResult = { ok: true; tokens: TokenSummary[] } | { ok: fals
 
 export type RevokeTokenResult = { ok: true } | { ok: false; error: "invalid_id" | "not_found" | "failed" };
 
-// The database's limit, counted its way: by code point.
-const labelSchema = z
-  .string()
-  .trim()
-  .refine((value) => {
-    const length = Array.from(value).length;
-    return length >= 1 && length <= 100 && !value.includes("\u0000") && value.isWellFormed();
-  });
+// Blanks at the ends are dropped; what is left must pass the same rule the
+// database applies (`capture_tokens_label_is_plain`).
+const labelSchema = z.string().trim().refine(isPlainLabel);
 const idSchema = z.uuid().transform((value) => value.toLowerCase());
 
 // Only a database error code is logged. The token, its hash and the label never are.

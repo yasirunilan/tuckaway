@@ -72,23 +72,55 @@ describe("authenticate", () => {
     expect(sessionCalls).toBe(0);
   });
 
+  // Anything that names the Bearer scheme is a token request, whatever follows.
   it.each([
-    ["an empty header", ""],
     ["the scheme alone", "Bearer"],
+    ["the scheme in small letters alone", "bearer"],
     ["the scheme and a space", "Bearer "],
-    ["no scheme", TOKEN],
-    ["another scheme", `Basic ${TOKEN}`],
+    ["the scheme and a comma", `Bearer,${TOKEN}`],
+    ["the scheme and a tab", `Bearer\t${TOKEN}`],
+    ["the scheme and two spaces", `Bearer  ${TOKEN}`],
     ["a token one character short", `Bearer ${TOKEN.slice(0, -1)}`],
     ["a token one character long", `Bearer ${TOKEN}A`],
     ["a token without its prefix", `Bearer ${TOKEN.slice(4)}`],
     ["two tokens", `Bearer ${TOKEN} ${TOKEN}`],
-    ["two header values joined", `Bearer ${TOKEN}, Bearer ${TOKEN}`],
+    // Not what the server passes on for a request with two header lines: it
+    // keeps the first and drops the rest (tested against a real server in
+    // tests/db/token-capture.test.ts). This is what a client or a proxy
+    // sends if it joins two values into one line itself.
+    ["two values joined into one line", `Bearer ${TOKEN}, Bearer ${TOKEN}`],
+    ["a good value joined with a bad one", `Bearer ${TOKEN}, Bearer nope`],
+    ["a Bearer value joined with a Basic one", `Bearer ${TOKEN}, Basic abc`],
     ["a stored hash instead of a token", `Bearer ${hashToken(TOKEN)}`],
     ["a session token", "Bearer eyJhbGciOiJIUzI1NiJ9.e30.x"],
   ])("refuses %s before the database is asked, even from a signed-in browser", async (_name, value) => {
-    expect(await authenticate(request({ authorization: value }), by)).toBeNull();
+    expect(await authenticate(request({ authorization: value, cookie: "sb-session=anything" }), by)).toBeNull();
     expect(tokenCalls).toEqual([]);
     expect(sessionCalls).toBe(0);
+  });
+
+  // A header that is not ours. A reverse proxy may add one to every request.
+  const NOT_BEARER: [string, string][] = [
+    ["HTTP Basic credentials", "Basic dXNlcjpwYXNz"],
+    ["Basic with a token as its value", `Basic ${TOKEN}`],
+    ["a Digest header", 'Digest username="u", realm="r"'],
+    ["a scheme that only starts with the word", `Bearerx ${TOKEN}`],
+    ["a scheme that only starts with the word and a dash", `Bearer-ish ${TOKEN}`],
+    ["a Basic value joined with a Bearer one", `Basic abc, Bearer ${TOKEN}`],
+    ["a token with no scheme", TOKEN],
+    ["an empty header", ""],
+  ];
+
+  it.each(NOT_BEARER)("ignores %s and uses the session", async (_name, value) => {
+    expect(await authenticate(request({ authorization: value }), by)).toMatchObject({ auth: "session", userId: SESSION_USER });
+    expect(tokenCalls).toEqual([]);
+    expect(sessionCalls).toBe(1);
+  });
+
+  it.each(NOT_BEARER)("gives %s nothing without a session: the header is never a credential", async (_name, value) => {
+    signedIn = false;
+    expect(await authenticate(request({ authorization: value }), by)).toBeNull();
+    expect(tokenCalls).toEqual([]);
   });
 
   it("does not accept a token in the address", async () => {

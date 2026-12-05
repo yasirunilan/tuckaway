@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CaptureBackendError, CaptureRefused, type NewItem } from "./context";
 import { DEFAULT_DAILY_CAP, openTokenContext, readDailyCap } from "./token-context";
@@ -170,11 +170,101 @@ describe("readDailyCap", () => {
 
   it("takes a whole number, including zero, which stops token captures", () => {
     expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "50" })).toBe(50);
-    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: " 2000 " })).toBe(2000);
     expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "0" })).toBe(0);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "1" })).toBe(1);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "9999999" })).toBe(9999999);
   });
 
-  it.each(["-1", "1.5", "1e9", "many", "500 a day", "99999999", "Infinity"])("throws on %s instead of dropping the ceiling", (value) => {
+  it.each([
+    [" 70 ", 70],
+    ["\t70\n", 70],
+    [" 0 ", 0],
+  ])("ignores blanks around the number in %j", (value, cap) => {
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toBe(cap);
+  });
+
+  it.each(["", " ", "\t", "\n"])("treats %j as not set, which is the default and not zero", (value) => {
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toBe(500);
+  });
+
+  it.each([
+    "007",
+    "00",
+    "0500",
+    "+5",
+    "-1",
+    "-0",
+    "1.5",
+    "5.0",
+    "1e9",
+    "0x10",
+    "1_000",
+    "1,000",
+    "7 0",
+    "many",
+    "unlimited",
+    "500 a day",
+    "10000000",
+    "99999999",
+    "Infinity",
+    "NaN",
+    "null",
+    "५००",
+  ])("throws on %j instead of dropping the ceiling or guessing", (value) => {
     expect(() => readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toThrow(/CAPTURE_TOKEN_DAILY_CAP/);
+  });
+});
+
+describe("a bad CAPTURE_TOKEN_DAILY_CAP, when a token request arrives", () => {
+  const FIXED = "CAPTURE_TOKEN_DAILY_CAP is not a whole number from 0 to 9999999. Saving with a capture token is refused until it is corrected.";
+  let errors: string[];
+  let spy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    errors = [];
+    spy = vi.spyOn(console, "error").mockImplementation((...parts: unknown[]) => void errors.push(parts.map(String).join(" ")));
+    // The "already said so" mark lives in the module: start from a fresh one.
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    spy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("fails closed before the database is asked, and names the setting in one fixed line", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", `${SENTINEL} 007`);
+    const fresh = await import("./token-context");
+    await expect(fresh.openTokenContext(HASH, { client })).rejects.toThrow(/CAPTURE_TOKEN_DAILY_CAP/);
+    expect(calls).toEqual([]);
+    expect(errors).toEqual([FIXED]);
+  });
+
+  it("writes the line once, however many requests follow: anyone can send a token-shaped header", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", "many");
+    const fresh = await import("./token-context");
+    for (let request = 0; request < 5; request += 1) {
+      await expect(fresh.openTokenContext(HASH, { client })).rejects.toThrow();
+    }
+    expect(errors).toEqual([FIXED]);
+  });
+
+  it("puts neither the value nor the hash in the line or in the error", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", SENTINEL);
+    const fresh = await import("./token-context");
+    const failure = await fresh.openTokenContext(HASH, { client }).catch((error: unknown) => String(error));
+    for (const text of [...errors, String(failure)]) {
+      expect(text).not.toContain(SENTINEL);
+      expect(text).not.toContain(HASH);
+    }
+  });
+
+  it("says nothing when the setting is good or absent", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", " 70 ");
+    const fresh = await import("./token-context");
+    const ctx = await fresh.openTokenContext(HASH, { client });
+    await ctx!.insertItem(note);
+    expect(calls.at(-1)?.args.p_daily_cap).toBe(70);
+    expect(errors).toEqual([]);
   });
 });

@@ -7,9 +7,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 // A capture token can add items and do nothing else (threat 14). One half of
 // that is here: only the capture endpoints can accept a token at all, because
-// only the capture code may load the two modules that read one. Lint enforces
-// it for imports; the scan below also catches `import()`, `require()` and any
-// other mention.
+// only the capture code may load the two modules that read one. Lint refuses
+// a static import of them by name; the scan below also catches `import()`,
+// `require()` and any other mention of those names. Neither sees a path with
+// a `./` in the middle or a file that reaches them through `deps.ts`:
+// `token-reach.test.ts` follows the imports and covers both.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const ALLOWED = ["src/lib/capture/", "src/app/api/capture/"];

@@ -4,6 +4,9 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { signIn, withJar, type SessionUser } from "./app-session";
+import { isPlainLabel } from "@/lib/tokens/label";
+
+import { PLAIN_LABELS, REFUSED_LABELS } from "../label-cases";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs } from "./helpers";
 
 // Issuing, listing and revoking capture tokens: the real server functions of
@@ -456,6 +459,105 @@ describe("the database functions", () => {
     expect((await admin.rpc("verify_capture_token", { p_token_hash: token })).data).toBeNull();
     await withJar(a.jar, () => revokeToken(id));
     expect((await admin.rpc("verify_capture_token", { p_token_hash: sha256(token) })).data).toBeNull();
+  });
+});
+
+// The label is shown back to the owner in the list where they pick a token to
+// revoke. The app checks it, and so does the table, because the owner may
+// write `label` through the database API without the app. Both are given the
+// labels of `tests/label-cases.ts`.
+describe("a token's label", () => {
+  const RULE = /capture_tokens_label_is_plain|capture_tokens_label_check/;
+
+  it.each(REFUSED_LABELS)("cannot hold %s: refused by the app, and by the database for the owner and for the service key", async (_name, label) => {
+    const before = (await tokenRow(a.tokenId)).label;
+    expect(isPlainLabel(label)).toBe(false);
+    expect(await withJar(a.jar, () => createToken(label))).toEqual({ ok: false, error: "invalid_label" });
+
+    // The owner, straight to the database API with their own session.
+    const relabel = await a.client.from("capture_tokens").update({ label }).eq("id", a.tokenId).select("id");
+    expect(relabel.error?.code).toBe("23514");
+    expect(relabel.error?.message).toMatch(RULE);
+    // The service key is held to it as well, by insert and through the function.
+    const direct = await admin.from("capture_tokens").insert({ user_id: a.id, token_hash: sha256(randomUUID()), label });
+    expect(direct.error?.message).toMatch(RULE);
+    const viaFunction = await admin.rpc("create_capture_token", { p_user_id: a.id, p_token_hash: sha256(randomUUID()), p_label: label });
+    expect(viaFunction.error?.message).toMatch(RULE);
+
+    const rows = await tokenRows(a);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].label).toBe(before);
+  });
+
+  it.each(PLAIN_LABELS)("can hold %s: accepted by the app and by the database, and stored unchanged", async (_name, label) => {
+    const before = (await tokenRow(a.tokenId)).label;
+    expect(isPlainLabel(label)).toBe(true);
+    const made = await withJar(a.jar, () => createToken(label));
+    expect(made.ok).toBe(true);
+    if (made.ok) expect((await tokenRow(made.id)).label).toBe(label);
+
+    const relabel = await a.client.from("capture_tokens").update({ label }).eq("id", a.tokenId).select("label");
+    expect(relabel.error).toBeNull();
+    expect(relabel.data).toEqual([{ label }]);
+    await admin.from("capture_tokens").update({ label: before }).eq("id", a.tokenId).eq("user_id", a.id);
+  });
+
+  it("is refused by the database when empty or only spaces, which the app also refuses", async () => {
+    const before = (await tokenRow(a.tokenId)).label;
+    for (const label of ["", " ", "     "]) {
+      expect(await withJar(a.jar, () => createToken(label))).toEqual({ ok: false, error: "invalid_label" });
+      const relabel = await a.client.from("capture_tokens").update({ label }).eq("id", a.tokenId).select("id");
+      expect(relabel.error?.message, JSON.stringify(label)).toMatch(RULE);
+    }
+    expect((await tokenRow(a.tokenId)).label).toBe(before);
+  });
+
+  it("is trimmed by the app before the rule is applied, so what is stored passes the database's check", async () => {
+    // A byte order mark, a no-break space and a line separator count as
+    // blanks at the ends of a string and are dropped there, as spaces are.
+    const padded = `${String.fromCodePoint(0xfeff, 0xa0)} kitchen tablet ${String.fromCodePoint(0x2028)}`;
+    const made = await withJar(a.jar, () => createToken(padded));
+    expect(made.ok).toBe(true);
+    if (made.ok) expect((await tokenRow(made.id)).label).toBe("kitchen tablet");
+    // The database does not trim: the same text sent to it directly is refused.
+    const direct = await a.client.from("capture_tokens").update({ label: padded }).eq("id", a.tokenId).select("id");
+    expect(direct.error?.message).toMatch(RULE);
+  });
+
+  it("is shown by the list exactly as stored, so nothing hidden can reach the screen", async () => {
+    const before = (await tokenRow(a.tokenId)).label;
+    const hidden = `phone${String.fromCodePoint(0x202e)}dekover`;
+    await a.client.from("capture_tokens").update({ label: hidden }).eq("id", a.tokenId);
+    const listed = await withJar(a.jar, () => listTokens());
+    expect(listed.ok && listed.tokens.map((token) => token.label)).toEqual([before]);
+  });
+
+  it("does not let user A relabel user B's token, with a good label or a bad one", async () => {
+    const before = (await tokenRow(b.tokenId)).label;
+    for (const label of ["mine now", `a${String.fromCodePoint(0x200b)}b`]) {
+      const attempt = await a.client.from("capture_tokens").update({ label }).eq("id", b.tokenId).select("id");
+      // A bad label fails the check only if a row was reached; none is.
+      expect(attempt).toMatchObject({ error: null, data: [] });
+    }
+    expect((await tokenRow(b.tokenId)).label).toBe(before);
+  });
+
+  it("holds for every row that was there before the rule: the check is validated", async () => {
+    const [constraint] = await sql`
+      select convalidated, pg_get_constraintdef(oid) as definition
+        from pg_constraint
+       where conname = 'capture_tokens_label_is_plain' and conrelid = 'public.capture_tokens'::regclass`;
+    expect(constraint.convalidated).toBe(true);
+    const [{ breaking }] = await sql`
+      select count(*)::int as breaking from public.capture_tokens
+       where label ~ '[\\x01-\\x1F\\x7F-\\x9F]' or label !~ '[^ ]'`;
+    expect(breaking).toBe(0);
+  });
+
+  it("logs no label, accepted or refused", async () => {
+    await withJar(a.jar, () => createToken("SENTINEL-label-41c7"));
+    await withJar(a.jar, () => createToken(`SENTINEL-label-41c7${String.fromCodePoint(0x202e)}`));
+    for (const line of logged) expect(line).not.toContain("SENTINEL-label-41c7");
   });
 });
 
