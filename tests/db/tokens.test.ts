@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
-import { signIn, withJar, type SessionUser } from "./app-session";
+import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { isPlainLabel } from "@/lib/tokens/label";
 
 import { PLAIN_LABELS, REFUSED_LABELS } from "../label-cases";
@@ -21,6 +21,7 @@ process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
 process.env.SUPABASE_SECRET_KEY = local.serviceRoleKey;
 
 const { createToken, listTokens, revokeToken } = await import("@/lib/tokens/manage");
+const { loadSettings } = await import("@/lib/tokens/settings");
 
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -48,7 +49,7 @@ async function tokenRow(id: string): Promise<TokenRow> {
 
 /** Create a token as this signed-in user, through the server function. */
 async function issue(user: SessionUser, label = "phone"): Promise<{ id: string; token: string }> {
-  const result = await withJar(user.jar, () => createToken(label));
+  const result = await withJar(user.jar, () => createToken(user.id, label));
   if (!result.ok) throw new Error(`issue: ${result.error}`);
   return result;
 }
@@ -92,7 +93,7 @@ afterAll(async () => {
 
 describe("creating a token", () => {
   it("returns a token of the right shape, once, and stores only its SHA-256", async () => {
-    const result = await withJar(a.jar, () => createToken("My iPhone"));
+    const result = await withJar(a.jar, () => createToken(a.id, "My iPhone"));
     expect(result).toEqual({ ok: true, id: expect.stringMatching(/^[0-9a-f-]{36}$/), token: expect.stringMatching(/^tka_[A-Za-z0-9_-]{43}$/) });
     if (!result.ok) return;
 
@@ -125,9 +126,9 @@ describe("creating a token", () => {
 
   it("gives no way to see a token again", async () => {
     const { id, token } = await issue(a);
-    const listed = await withJar(a.jar, () => listTokens());
+    const listed = await withJar(a.jar, () => listTokens(a.id));
     const direct = await a.client.from("capture_tokens").select("*").eq("id", id);
-    const again = await withJar(a.jar, () => revokeToken(id));
+    const again = await withJar(a.jar, () => revokeToken(a.id, id));
     for (const reply of [listed, direct.data, direct.error, again]) {
       const text = JSON.stringify(reply);
       expect(text).not.toContain(token.slice(4));
@@ -141,9 +142,9 @@ describe("creating a token", () => {
   });
 
   it("accepts a label of 100 characters and refuses 101", async () => {
-    const ok = await withJar(a.jar, () => createToken("😀".repeat(100)));
+    const ok = await withJar(a.jar, () => createToken(a.id, "😀".repeat(100)));
     expect(ok.ok).toBe(true);
-    expect(await withJar(a.jar, () => createToken("😀".repeat(101)))).toEqual({ ok: false, error: "invalid_label" });
+    expect(await withJar(a.jar, () => createToken(a.id, "😀".repeat(101)))).toEqual({ ok: false, error: "invalid_label" });
   });
 
   it.each([
@@ -156,7 +157,7 @@ describe("creating a token", () => {
     ["a list", ["x"]],
     ["a label with a NUL character", "a\u0000b"],
   ])("refuses %s and stores nothing", async (_name, label) => {
-    expect(await withJar(a.jar, () => createToken(label))).toEqual({ ok: false, error: "invalid_label" });
+    expect(await withJar(a.jar, () => createToken(a.id, label))).toEqual({ ok: false, error: "invalid_label" });
     expect(await tokenRows(a)).toHaveLength(1);
   });
 
@@ -164,18 +165,18 @@ describe("creating a token", () => {
     // A starts with one seeded token, so nine more reach the limit of ten.
     const made: { id: string; token: string }[] = [];
     for (let n = 0; n < 9; n += 1) made.push(await issue(a, `device ${n}`));
-    expect(await withJar(a.jar, () => createToken("one too many"))).toEqual({ ok: false, error: "too_many_tokens" });
+    expect(await withJar(a.jar, () => createToken(a.id, "one too many"))).toEqual({ ok: false, error: "too_many_tokens" });
     expect(await tokenRows(a)).toHaveLength(10);
 
-    expect(await withJar(a.jar, () => revokeToken(made[0].id))).toEqual({ ok: true });
-    expect((await withJar(a.jar, () => createToken("replacement"))).ok).toBe(true);
-    expect(await withJar(a.jar, () => createToken("one too many"))).toEqual({ ok: false, error: "too_many_tokens" });
+    expect(await withJar(a.jar, () => revokeToken(a.id, made[0].id))).toEqual({ ok: true });
+    expect((await withJar(a.jar, () => createToken(a.id, "replacement"))).ok).toBe(true);
+    expect(await withJar(a.jar, () => createToken(a.id, "one too many"))).toEqual({ ok: false, error: "too_many_tokens" });
     // B's limit is B's own.
-    expect((await withJar(b.jar, () => createToken("bob's phone"))).ok).toBe(true);
+    expect((await withJar(b.jar, () => createToken(b.id, "bob's phone"))).ok).toBe(true);
   });
 
   it("holds the limit when many are created at once", async () => {
-    const results = await Promise.all(Array.from({ length: 14 }, (_unused, n) => withJar(a.jar, () => createToken(`burst ${n}`))));
+    const results = await Promise.all(Array.from({ length: 14 }, (_unused, n) => withJar(a.jar, () => createToken(a.id, `burst ${n}`))));
     expect(results.filter((result) => result.ok)).toHaveLength(9);
     expect(results.filter((result) => !result.ok).map((result) => (result.ok ? "" : result.error))).toEqual(Array(5).fill("too_many_tokens"));
     expect((await tokenRows(a)).filter((row) => row.revoked_at === null)).toHaveLength(10);
@@ -186,7 +187,7 @@ describe("creating a token", () => {
     const broken = process.env.SUPABASE_SECRET_KEY;
     process.env.SUPABASE_SECRET_KEY = "not-the-key";
     try {
-      expect(await withJar(a.jar, () => createToken("SENTINEL-label-91c2"))).toEqual({ ok: false, error: "failed" });
+      expect(await withJar(a.jar, () => createToken(a.id, "SENTINEL-label-91c2"))).toEqual({ ok: false, error: "failed" });
     } finally {
       process.env.SUPABASE_SECRET_KEY = broken;
     }
@@ -202,9 +203,9 @@ describe("listing tokens", () => {
   it("shows label, created, last used and revoked, newest first, and never a hash", async () => {
     const first = await issue(a, "older");
     const second = await issue(a, "newer");
-    await withJar(a.jar, () => revokeToken(first.id));
+    await withJar(a.jar, () => revokeToken(a.id, first.id));
 
-    const result = await withJar(a.jar, () => listTokens());
+    const result = await withJar(a.jar, () => listTokens(a.id));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.tokens.map((token) => token.id)).toEqual([second.id, first.id, a.tokenId]);
@@ -243,24 +244,24 @@ describe("revoking a token", () => {
   it("marks it revoked with the database's own time", async () => {
     const { id } = await issue(a);
     const before = Date.now();
-    expect(await withJar(a.jar, () => revokeToken(id))).toEqual({ ok: true });
+    expect(await withJar(a.jar, () => revokeToken(a.id, id))).toEqual({ ok: true });
     const at = Date.parse((await tokenRow(id)).revoked_at!);
     expect(Math.abs(at - before)).toBeLessThan(30_000);
   });
 
   it("is idempotent: a second revoke succeeds and keeps the first time", async () => {
     const { id } = await issue(a);
-    await withJar(a.jar, () => revokeToken(id));
+    await withJar(a.jar, () => revokeToken(a.id, id));
     const first = (await tokenRow(id)).revoked_at;
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(await withJar(a.jar, () => revokeToken(id))).toEqual({ ok: true });
-    expect(await withJar(a.jar, () => revokeToken(id.toUpperCase()))).toEqual({ ok: true });
+    expect(await withJar(a.jar, () => revokeToken(a.id, id))).toEqual({ ok: true });
+    expect(await withJar(a.jar, () => revokeToken(a.id, id.toUpperCase()))).toEqual({ ok: true });
     expect((await tokenRow(id)).revoked_at).toBe(first);
   });
 
   it("cannot be undone by the owner's session", async () => {
     const { id } = await issue(a);
-    await withJar(a.jar, () => revokeToken(id));
+    await withJar(a.jar, () => revokeToken(a.id, id));
     const revokedAt = (await tokenRow(id)).revoked_at;
     expect(revokedAt).not.toBeNull();
 
@@ -274,7 +275,7 @@ describe("revoking a token", () => {
 
   it("cannot be undone with the service key either", async () => {
     const { id } = await issue(a);
-    await withJar(a.jar, () => revokeToken(id));
+    await withJar(a.jar, () => revokeToken(a.id, id));
     const revokedAt = (await tokenRow(id)).revoked_at;
     await admin.from("capture_tokens").update({ revoked_at: null }).eq("id", id).eq("user_id", a.id);
     expect((await tokenRow(id)).revoked_at).toBe(revokedAt);
@@ -294,27 +295,129 @@ describe("revoking a token", () => {
     ["an object", { id: "x" }],
     ["a filter instead of an id", "not.is.null"],
   ])("refuses %s", async (_name, id) => {
-    expect(await withJar(a.jar, () => revokeToken(id))).toEqual({ ok: false, error: "invalid_id" });
+    expect(await withJar(a.jar, () => revokeToken(a.id, id))).toEqual({ ok: false, error: "invalid_id" });
     expect((await tokenRows(a)).every((row) => row.revoked_at === null)).toBe(true);
   });
 
   it("says not found for an id that is no token", async () => {
-    expect(await withJar(a.jar, () => revokeToken(randomUUID()))).toEqual({ ok: false, error: "not_found" });
+    expect(await withJar(a.jar, () => revokeToken(a.id, randomUUID()))).toEqual({ ok: false, error: "not_found" });
   });
 });
 
 describe("signed out", () => {
-  it("cannot create, list or revoke: each function sends the caller to sign-in and does nothing", async () => {
+  // The settings page shows "signed out" under what was pressed, as the item
+  // page does, so the functions answer instead of sending the caller away.
+  it("cannot create, list or revoke: each function says signed out and does nothing", async () => {
     const before = JSON.stringify([await tokenRows(a), await tokenRows(b)]);
-    const calls = [() => createToken("x"), () => listTokens(), () => revokeToken(a.tokenId)];
+    const calls = [() => createToken(a.id, "x"), () => listTokens(a.id), () => revokeToken(a.id, a.tokenId)];
     for (const call of calls) {
-      const outcome = await withJar(undefined, () => call()).then(
-        (value) => ({ returned: value }),
-        (error: unknown) => ({ thrown: String((error as { digest?: unknown }).digest) }),
-      );
-      expect(outcome).toEqual({ thrown: expect.stringMatching(/^NEXT_REDIRECT;.*\/sign-in/) });
+      expect(await withJar(undefined, () => call())).toEqual({ ok: false, error: "signed_out" });
     }
     expect(JSON.stringify([await tokenRows(a), await tokenRows(b)])).toBe(before);
+  });
+});
+
+describe("the caller", () => {
+  const calls = (owner: unknown, id: string) => [() => createToken(owner, "x"), () => listTokens(owner), () => revokeToken(owner, id)];
+
+  // The positive case: the same calls, from the page, for the page's own account, work.
+  it("is served when the page names its own account and the request comes from the app's pages", async () => {
+    const made = await withJar(a.jar, () => createToken(a.id, "from the page"));
+    expect(made.ok).toBe(true);
+    const listed = await withJar(a.jar, () => listTokens(a.id));
+    expect(listed.ok && listed.tokens.some((token) => made.ok && token.id === made.id)).toBe(true);
+    expect(await withJar(a.jar, () => revokeToken(a.id, made.ok ? made.id : ""))).toEqual({ ok: true });
+  });
+
+  // A tab drawn for B, while the browser has since signed in as A (or the
+  // other way round): nothing is read or changed, and the page is told.
+  it("is refused when the page was drawn for another account: nothing is created, listed or revoked", async () => {
+    const before = JSON.stringify([await tokenRows(a), await tokenRows(b)]);
+    for (const owner of [b.id, randomUUID(), "", null, undefined, a.id.toUpperCase(), { id: a.id }, [a.id]]) {
+      for (const call of calls(owner, a.tokenId)) {
+        expect(await withJar(a.jar, () => call()), JSON.stringify(owner) ?? "undefined").toEqual({ ok: false, error: "account_changed" });
+      }
+    }
+    // B's own token, by id, through A's session that names B as the page's account.
+    expect(await withJar(a.jar, () => revokeToken(b.id, b.tokenId))).toEqual({ ok: false, error: "account_changed" });
+    expect(JSON.stringify([await tokenRows(a), await tokenRows(b)])).toBe(before);
+  });
+
+  it("is refused when the request does not come from the app's own pages", async () => {
+    const before = JSON.stringify(await tokenRows(a));
+    const others: Record<string, string>[] = [
+      { host: "localhost:3000" },
+      { host: "localhost:3000", origin: "https://evil.example" },
+      { host: "localhost:3000", origin: "null" },
+      { host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "cross-site" },
+      { host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "same-site" },
+    ];
+    for (const headers of others) {
+      for (const call of calls(a.id, a.tokenId)) {
+        expect(await withJar(a.jar, () => call(), headers), JSON.stringify(headers)).toEqual({ ok: false, error: "forbidden" });
+      }
+    }
+    expect(JSON.stringify(await tokenRows(a))).toBe(before);
+  });
+
+  it("is refused when it carries a capture token, even beside a valid session cookie", async () => {
+    const token = await issue(a, "on the phone");
+    const before = JSON.stringify(await tokenRows(a));
+    for (const authorization of [`Bearer ${token.token}`, `bearer ${token.token}`, "Bearer", `Bearer,${token.token}`]) {
+      for (const call of calls(a.id, token.id)) {
+        expect(await withJar(a.jar, () => call(), { ...PAGE_HEADERS, authorization })).toEqual({ ok: false, error: "forbidden" });
+      }
+    }
+    // Without the cookie, as a device holding the token would call it.
+    expect(await withJar(undefined, () => listTokens(a.id), { ...PAGE_HEADERS, authorization: `Bearer ${token.token}` })).toEqual({ ok: false, error: "forbidden" });
+    expect(JSON.stringify(await tokenRows(a))).toBe(before);
+    // Another scheme is not ours, as at the capture endpoints: a reverse proxy may add HTTP Basic.
+    expect((await withJar(a.jar, () => listTokens(a.id), { ...PAGE_HEADERS, authorization: "Basic dXNlcjpwYXNz" })).ok).toBe(true);
+  });
+});
+
+describe("the settings page's read", () => {
+  const read = (user: SessionUser | undefined, headers?: Record<string, string>) =>
+    withJar(user?.jar, () => loadSettings(), headers).then(
+      (page) => ({ page }),
+      (error: unknown) => ({ thrown: String((error as { digest?: unknown }).digest) }),
+    );
+
+  it("shows the owner their own tokens and address, and never another account's", async () => {
+    const mine = await issue(a, "alice's phone");
+    const theirs = await issue(b, "bob's secret label");
+    const result = await read(a);
+    if (!("page" in result)) throw new Error(result.thrown);
+    expect(result.page.owner).toBe(a.id);
+    expect(result.page.email).toMatch(/@example\.test$/);
+    expect(result.page.tokens?.map((token) => token.id).sort()).toEqual([mine.id, a.tokenId].sort());
+    const sent = JSON.stringify(result.page);
+    expect(sent).not.toContain(theirs.id);
+    expect(sent).not.toContain(b.tokenId);
+    expect(sent).not.toContain("bob's secret label");
+  });
+
+  // A later render of the page must not be able to show a token again.
+  it("holds no plain token and no hash, also straight after one was made", async () => {
+    const made = await issue(a, "just made");
+    const result = await read(a);
+    if (!("page" in result)) throw new Error(result.thrown);
+    const sent = JSON.stringify(result.page);
+    expect(sent).toContain(made.id);
+    expect(sent).not.toContain(made.token);
+    expect(sent).not.toContain(made.token.slice(4));
+    expect(sent).not.toContain(sha256(made.token));
+  });
+
+  it("sends a signed-out visitor, or a request with a capture token, to sign-in and reads nothing", async () => {
+    const token = await issue(a, "on the phone");
+    for (const [user, headers] of [
+      [undefined, undefined],
+      [undefined, { ...PAGE_HEADERS, authorization: `Bearer ${token.token}` }],
+      [a, { ...PAGE_HEADERS, authorization: `Bearer ${token.token}` }],
+    ] as const) {
+      expect(await read(user, headers)).toEqual({ thrown: expect.stringMatching(/^NEXT_REDIRECT;.*\/sign-in/) });
+    }
   });
 });
 
@@ -323,18 +426,18 @@ describe("cross-account", () => {
   it("lets each user manage their own tokens", async () => {
     const mine = await issue(a, "alice's");
     const theirs = await issue(b, "bob's");
-    const listA = await withJar(a.jar, () => listTokens());
-    const listB = await withJar(b.jar, () => listTokens());
+    const listA = await withJar(a.jar, () => listTokens(a.id));
+    const listB = await withJar(b.jar, () => listTokens(b.id));
     expect(listA.ok && listA.tokens.map((token) => token.id).sort()).toEqual([mine.id, a.tokenId].sort());
     expect(listB.ok && listB.tokens.map((token) => token.id).sort()).toEqual([theirs.id, b.tokenId].sort());
-    expect(await withJar(b.jar, () => revokeToken(theirs.id))).toEqual({ ok: true });
+    expect(await withJar(b.jar, () => revokeToken(b.id, theirs.id))).toEqual({ ok: true });
     expect((await tokenRow(mine.id)).user_id).toBe(a.id);
     expect((await tokenRow(theirs.id)).user_id).toBe(b.id);
   });
 
   it("does not show user A any of user B's tokens", async () => {
     const theirs = await issue(b, "bob's secret label");
-    const listed = await withJar(a.jar, () => listTokens());
+    const listed = await withJar(a.jar, () => listTokens(a.id));
     expect(JSON.stringify(listed)).not.toContain(theirs.id);
     expect(JSON.stringify(listed)).not.toContain("bob's secret label");
 
@@ -350,8 +453,8 @@ describe("cross-account", () => {
     const theirs = await issue(b, "bob's");
     const before = JSON.stringify(await tokenRows(b));
 
-    expect(await withJar(a.jar, () => revokeToken(theirs.id))).toEqual({ ok: false, error: "not_found" });
-    expect(await withJar(a.jar, () => revokeToken(b.tokenId))).toEqual({ ok: false, error: "not_found" });
+    expect(await withJar(a.jar, () => revokeToken(a.id, theirs.id))).toEqual({ ok: false, error: "not_found" });
+    expect(await withJar(a.jar, () => revokeToken(a.id, b.tokenId))).toEqual({ ok: false, error: "not_found" });
     await a.client.from("capture_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", theirs.id);
     await a.client.from("capture_tokens").update({ label: "mine now" }).eq("id", theirs.id);
     await a.client.from("capture_tokens").update({ label: "mine now" }).eq("user_id", b.id);
@@ -371,8 +474,8 @@ describe("cross-account", () => {
   });
 
   it("always creates for the signed-in user: nothing in the call can name another owner", async () => {
-    // The label is the only argument. An object that names B is refused as a label.
-    const sneaky = await withJar(a.jar, () => createToken({ label: "x", user_id: b.id, p_user_id: b.id } as unknown));
+    // The label is the only argument that reaches the database; the first one is only compared. An object that names B is refused as a label.
+    const sneaky = await withJar(a.jar, () => createToken(a.id, { label: "x", user_id: b.id, p_user_id: b.id } as unknown));
     expect(sneaky).toEqual({ ok: false, error: "invalid_label" });
     await issue(a, b.id);
     expect(await tokenRows(b)).toHaveLength(1);
@@ -457,7 +560,7 @@ describe("the database functions", () => {
     const { id, token } = await issue(a);
     expect((await admin.rpc("verify_capture_token", { p_token_hash: hash() })).data).toBeNull();
     expect((await admin.rpc("verify_capture_token", { p_token_hash: token })).data).toBeNull();
-    await withJar(a.jar, () => revokeToken(id));
+    await withJar(a.jar, () => revokeToken(a.id, id));
     expect((await admin.rpc("verify_capture_token", { p_token_hash: sha256(token) })).data).toBeNull();
   });
 });
@@ -472,7 +575,7 @@ describe("a token's label", () => {
   it.each(REFUSED_LABELS)("cannot hold %s: refused by the app, and by the database for the owner and for the service key", async (_name, label) => {
     const before = (await tokenRow(a.tokenId)).label;
     expect(isPlainLabel(label)).toBe(false);
-    expect(await withJar(a.jar, () => createToken(label))).toEqual({ ok: false, error: "invalid_label" });
+    expect(await withJar(a.jar, () => createToken(a.id, label))).toEqual({ ok: false, error: "invalid_label" });
 
     // The owner, straight to the database API with their own session.
     const relabel = await a.client.from("capture_tokens").update({ label }).eq("id", a.tokenId).select("id");
@@ -492,7 +595,7 @@ describe("a token's label", () => {
   it.each(PLAIN_LABELS)("can hold %s: accepted by the app and by the database, and stored unchanged", async (_name, label) => {
     const before = (await tokenRow(a.tokenId)).label;
     expect(isPlainLabel(label)).toBe(true);
-    const made = await withJar(a.jar, () => createToken(label));
+    const made = await withJar(a.jar, () => createToken(a.id, label));
     expect(made.ok).toBe(true);
     if (made.ok) expect((await tokenRow(made.id)).label).toBe(label);
 
@@ -505,7 +608,7 @@ describe("a token's label", () => {
   it("is refused by the database when empty or only spaces, which the app also refuses", async () => {
     const before = (await tokenRow(a.tokenId)).label;
     for (const label of ["", " ", "     "]) {
-      expect(await withJar(a.jar, () => createToken(label))).toEqual({ ok: false, error: "invalid_label" });
+      expect(await withJar(a.jar, () => createToken(a.id, label))).toEqual({ ok: false, error: "invalid_label" });
       const relabel = await a.client.from("capture_tokens").update({ label }).eq("id", a.tokenId).select("id");
       expect(relabel.error?.message, JSON.stringify(label)).toMatch(RULE);
     }
@@ -516,7 +619,7 @@ describe("a token's label", () => {
     // A byte order mark, a no-break space and a line separator count as
     // blanks at the ends of a string and are dropped there, as spaces are.
     const padded = `${String.fromCodePoint(0xfeff, 0xa0)} kitchen tablet ${String.fromCodePoint(0x2028)}`;
-    const made = await withJar(a.jar, () => createToken(padded));
+    const made = await withJar(a.jar, () => createToken(a.id, padded));
     expect(made.ok).toBe(true);
     if (made.ok) expect((await tokenRow(made.id)).label).toBe("kitchen tablet");
     // The database does not trim: the same text sent to it directly is refused.
@@ -528,7 +631,7 @@ describe("a token's label", () => {
     const before = (await tokenRow(a.tokenId)).label;
     const hidden = `phone${String.fromCodePoint(0x202e)}dekover`;
     await a.client.from("capture_tokens").update({ label: hidden }).eq("id", a.tokenId);
-    const listed = await withJar(a.jar, () => listTokens());
+    const listed = await withJar(a.jar, () => listTokens(a.id));
     expect(listed.ok && listed.tokens.map((token) => token.label)).toEqual([before]);
   });
 
@@ -555,8 +658,8 @@ describe("a token's label", () => {
   });
 
   it("logs no label, accepted or refused", async () => {
-    await withJar(a.jar, () => createToken("SENTINEL-label-41c7"));
-    await withJar(a.jar, () => createToken(`SENTINEL-label-41c7${String.fromCodePoint(0x202e)}`));
+    await withJar(a.jar, () => createToken(a.id, "SENTINEL-label-41c7"));
+    await withJar(a.jar, () => createToken(a.id, `SENTINEL-label-41c7${String.fromCodePoint(0x202e)}`));
     for (const line of logged) expect(line).not.toContain("SENTINEL-label-41c7");
   });
 });

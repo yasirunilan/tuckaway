@@ -19,22 +19,34 @@ export type Jar = Map<string, string>;
 export type SessionUser = TestUser & { jar: Jar };
 
 const local = inject("supabase");
-const jars = new AsyncLocalStorage<Jar>();
+const requests = new AsyncLocalStorage<{ jar: Jar; headers: Headers }>();
+
+/**
+ * The headers of a call from one of the app's own pages: the browser names
+ * the page's origin, and it is the app's own host. A test that wants another
+ * request passes its own headers to `withJar`.
+ */
+export const PAGE_HEADERS: Readonly<Record<string, string>> = { host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "same-origin" };
 
 /** Stands in for the `next/headers` module. */
 export const nextHeaders = {
   cookies: async () => {
-    const jar = jars.getStore() ?? new Map<string, string>();
+    const jar = requests.getStore()?.jar ?? new Map<string, string>();
     return {
       getAll: () => [...jar].map(([name, value]) => ({ name, value })),
       set: (name: string, value: string) => void (value ? jar.set(name, value) : jar.delete(name)),
     };
   },
+  headers: async () => requests.getStore()?.headers ?? new Headers(PAGE_HEADERS),
 };
 
-/** Run app code as it runs for a request that carries this cookie jar. No jar: signed out. */
-export function withJar<T>(jar: Jar | undefined, run: () => T): T {
-  return jars.run(jar ?? new Map(), run);
+/**
+ * Run app code as it runs for a request that carries this cookie jar. No jar:
+ * signed out. `headers` are the request's other headers, a same-origin page
+ * request unless given.
+ */
+export function withJar<T>(jar: Jar | undefined, run: () => T, headers: Record<string, string> = PAGE_HEADERS): T {
+  return requests.run({ jar: jar ?? new Map(), headers: new Headers(headers) }, run);
 }
 
 function clientWithJar(jar: Jar) {
