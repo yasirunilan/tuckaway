@@ -144,9 +144,9 @@ const RECIPE = `<!doctype html><html><head><title>Sourdough for beginners</title
 const RECIPE_TEXT = "Sourdough\n\nMix flour and water.\n\nWait a day.";
 
 describe("the app's own enrichers", () => {
-  it("handle notes and links, and not images yet", () => {
-    expect(supportedItemKinds()).toEqual(["note", "link"]);
-    expect(realEnrichers.image).toBeUndefined();
+  it("handle notes, links and images", () => {
+    expect(supportedItemKinds()).toEqual(["note", "link", "image"]);
+    expect(realEnrichers.image).toBeDefined();
   });
 });
 
@@ -437,6 +437,27 @@ describe("a saved link when the AI reply is invalid twice", () => {
       model: "test/describe",
     });
     expect(await getJob(link.jobId)).toMatchObject({ status: "done", attempts: 1 });
+  });
+
+  it("gets the page's own title when the reply's title is empty once it is cleaned", async () => {
+    const link = await addLink(a, "https://bread.test/sourdough");
+    const { ai, model } = adapterReplying(JSON.stringify({ title: " \u0000 ", summary: "S", itemType: "article", tags: ["t"], extractedText: "" }));
+    expect(await run({ "https://bread.test/sourdough": { body: RECIPE } }, () => ai).result).toMatchObject({ claimed: 1, done: 1, retried: 0, failed: 0 });
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(await itemStatus(link.itemId)).toBe("ready");
+    expect(await contentOf(link.itemId)).toMatchObject({ title: "Sourdough for beginners", summary: null, tags: [] });
+  });
+
+  it("stores and finds no text the model returned for a page that has none", async () => {
+    const word = `madeup${randomUUID().replaceAll("-", "")}`;
+    const link = await addLink(a, "https://app.test/");
+    const reply = JSON.stringify({ title: "An app", summary: "S", itemType: "article", tags: [], extractedText: `text the model returned ${word}` });
+    const { ai } = adapterReplying(reply);
+    expect(await run({ "https://app.test/": { body: "<html><body></body></html>" } }, () => ai).result).toMatchObject({ claimed: 1, done: 1 });
+    expect(await contentOf(link.itemId)).toMatchObject({ title: "An app", extracted_text: null });
+    const found = await a.client.from("item_content").select("item_id").textSearch("search_text", word);
+    expect(found.error).toBeNull();
+    expect(found.data).toEqual([]);
   });
 
   it("becomes ready when the 80-character cut of the fallback title lands inside an emoji", async () => {
