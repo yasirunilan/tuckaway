@@ -1,146 +1,458 @@
 # Tuckaway design
 
-Status: 5 December 2026. Three visual directions exist for the owner to choose from. No final design system exists yet.
+Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Nothing here is built yet.
 
-**Chosen direction: pending owner decision.** The designer recommends Quiet Paper (see [Recommendation](#recommendation)).
+**Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
+
+## How to use this file
+
+- Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
+- The app is built with the project's own components and Tailwind theme, from the tokens and measurements in this file. Do not paste generated code.
+- Where a Stitch render and this file disagree, this file wins. Known differences are listed under [Stitch drift](#stitch-drift).
 
 ## Stitch project
-
-Designs are made in Google Stitch. Stitch output is a reference for layout and style. The app is built with the project's own components and Tailwind theme, using the tokens in this file.
 
 | | |
 |---|---|
 | Project | Tuckaway |
 | Project id | `8161054487235058509` |
 | Open | https://stitch.withgoogle.com/projects/8161054487235058509 |
+| Design system asset | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper) |
 
-Each direction is shown on the same screen: the mobile home screen, with one search box and five recently saved items. The items are a link with a thumbnail, a screenshot, a plain note, a link still being processed, and a link with a long title and no thumbnail.
+Screens, all at mobile width, light theme:
 
-| Direction | Screen title in Stitch | Screen id | Design system asset |
+| Screen title in Stitch | Screen id | Issue |
+|---|---|---|
+| Sign in - Email | `9b1b38602bf24edd8e259de01d4dbb0c` | USE-12 |
+| Sign in - Code | `d77bce3428b24068bfbe4b93bed3c46f` | USE-12 |
+| Sign in - Code error | `3557b2e3dfbc46dca3fd668088e9edd5` | USE-12 |
+| Home - Empty | `09de1437764c4553a75906ad69fa7dc8` | USE-18 |
+| Home - Loaded | `96cfbcb58e72478e92ee498a0c3feb58` | USE-18 |
+| Home - Add sheet | `13936089dbe54129b9fcb74bb37ef266` | USE-18 |
+| Home - Add sheet, image chosen | `a731dcd735bb471b80e2e55ff422025c` | USE-18 |
+| Tuckaway Home (first Quiet Paper sample) | `670ded29c8694636885eba62bf606805` | superseded by Home - Loaded |
+
+Housekeeping in the Stitch project, for whoever next opens it:
+
+- `list_screens` lags by hours. A new screen can be fetched by id at once but is not listed until later.
+- Screens that can be deleted: the Workbench samples `20306c51f3a14d888a72f645780cf04e` and `50c904885d154b1e98f227ece0d3adbd`, the Soft Shelf samples `53b77819502b4464bbcd8a766e938571` and `5c87a3d7b1d742289d750e8b03529df2`, and the stray photo `b9208aca5fc54fdd90f3b66f52fd9897`.
+- One "Home - Empty" generation timed out before a retry succeeded. A second copy may appear in the project later.
+
+## Design system
+
+### Principles
+
+- Flat. No cards and no shadows. Structure comes from hairlines, whitespace and type.
+- One accent colour, used for the main action and for links.
+- Serif for things the person saved and for headings. Sans for everything the app says.
+- Status is always words plus an icon. Colour alone never carries meaning.
+- Every touch target is at least 44px in both directions.
+
+### Colour
+
+Light is the default. Dark follows the system setting. There is no theme switch yet.
+
+| Token | Use | Light | Dark |
 |---|---|---|---|
-| Quiet Paper | Tuckaway Home | `670ded29c8694636885eba62bf606805` | `assets/fbe5982c3dd2450caaac5a2e03c44165` |
-| Workbench | Tuckaway Home (Workbench) | `20306c51f3a14d888a72f645780cf04e` | `assets/59383d57306c4a73b4570f995acf67a2` |
-| Soft Shelf | Tuckaway — Soft Shelf | `53b77819502b4464bbcd8a766e938571` | `assets/edd22c08c23f423da0c38ce0c8e4d248` |
+| `background` | Page, sheet | `#FAF7F2` | `#1A1714` |
+| `surface` | Text fields | `#FFFFFF` | `#24201C` |
+| `sunken` | Thumbnail placeholder, skeleton | `#F1ECE3` | `#2E2924` |
+| `foreground` | Text | `#1F1B16` | `#EFE9E0` |
+| `muted` | Secondary text, placeholder text, icons | `#6B6257` | `#A99F92` |
+| `border` | Hairline dividers | `#E4DDD1` | `#3A342D` |
+| `border-strong` | Field and outlined button borders, switch track when off | `#8C8275` | `#8C8275` |
+| `accent` | Primary button, links, focus ring, switch track when on | `#2F5D50` | `#8FC7B4` |
+| `accent-hover` | Primary button, hover and pressed | `#264D42` | `#A6D6C5` |
+| `on-accent` | Text on accent | `#FFFFFF` | `#12241E` |
+| `pending` | Pending status text | `#7A4F00` | `#E0B565` |
+| `danger` | Error text, error border | `#A3271F` | `#F2A69E` |
+| `disabled` | Disabled button fill | `#E4DDD1` | `#3A342D` |
+| `scrim` | Behind the sheet or dialog | `rgb(31 27 22 / 0.4)` | `rgb(0 0 0 / 0.6)` |
 
-Notes on the Stitch project:
+Contrast, computed from these values:
 
-- The three design system assets were created by Stitch automatically, one per direction. None of them is the final design system.
-- Two duplicate screens exist because of connector timeouts during generation: `50c904885d154b1e98f227ece0d3adbd` (Workbench) and `5c87a3d7b1d742289d750e8b03529df2` (Soft Shelf). They show the same designs and can be deleted in Stitch.
-- The hex values in this file are the specification. Stitch drifted from them in places, listed under each direction.
+| Pair | Light | Dark |
+|---|---|---|
+| `foreground` on `background` | 16.0 | 14.8 |
+| `foreground` on `surface` | 17.1 | 13.4 |
+| `muted` on `background` | 5.6 | 6.9 |
+| `muted` on `surface` | 6.0 | 6.2 |
+| `muted` on `sunken` | 5.1 | 5.5 |
+| `accent` on `background` | 7.0 | 9.4 |
+| `on-accent` on `accent` | 7.5 | 8.5 |
+| `pending` on `background` | 6.7 | 9.3 |
+| `danger` on `background` | 6.9 | 9.1 |
+| `border-strong` on `background` (not text) | 3.5 | 4.7 |
 
-## What every direction shares
+The dark theme has not been rendered in Stitch. Its values are chosen by contrast and need a look on a real screen during design review.
 
-These hold whichever look is chosen.
+### Theme for `src/app/globals.css`
 
-- **Layout:** one search field at the top, then the recent items, then one "Save" button at the bottom right within thumb reach. No tab bar, no feed features.
-- **Fonts:** self-hosted through `next/font` at build time. Nothing is loaded from another site at run time.
-- **Status:** always shown with words and an icon, never by colour alone.
-- **Thumbnails:** every thumbnail has a placeholder, because images load through short-lived links.
-- **Pending items:** appear at once with the raw link as the title, and fill in later.
-- **Touch targets:** at least 44px.
-- **Contrast:** every text pair listed below is at least 4.5 to 1. Ratios are computed from the specified hex values, not measured on the Stitch render.
+This replaces the current contents. Tailwind v4 syntax; check the names against the installed version before relying on them.
 
-Copy used on the screen:
+```css
+@import "tailwindcss";
 
-| Place | Text |
+:root {
+  --background: #faf7f2;
+  --surface: #ffffff;
+  --sunken: #f1ece3;
+  --foreground: #1f1b16;
+  --muted: #6b6257;
+  --border: #e4ddd1;
+  --border-strong: #8c8275;
+  --accent: #2f5d50;
+  --accent-hover: #264d42;
+  --on-accent: #ffffff;
+  --pending: #7a4f00;
+  --danger: #a3271f;
+  --disabled: #e4ddd1;
+  --scrim: rgb(31 27 22 / 0.4);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1a1714;
+    --surface: #24201c;
+    --sunken: #2e2924;
+    --foreground: #efe9e0;
+    --muted: #a99f92;
+    --border: #3a342d;
+    --border-strong: #8c8275;
+    --accent: #8fc7b4;
+    --accent-hover: #a6d6c5;
+    --on-accent: #12241e;
+    --pending: #e0b565;
+    --danger: #f2a69e;
+    --disabled: #3a342d;
+    --scrim: rgb(0 0 0 / 0.6);
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-pending: var(--pending);
+  --color-danger: var(--danger);
+  --color-disabled: var(--disabled);
+  --color-scrim: var(--scrim);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-serif: var(--font-newsreader);
+
+  --text-caps: 0.75rem;
+  --text-caps--line-height: 1.2;
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.4;
+  --text-label: 0.875rem;
+  --text-label--line-height: 1.4;
+  --text-body-sm: 0.9375rem;
+  --text-body-sm--line-height: 1.5;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5;
+  --text-title: 1.0625rem;
+  --text-title--line-height: 1.3;
+  --text-wordmark: 1.125rem;
+  --text-wordmark--line-height: 1.2;
+  --text-code: 1.25rem;
+  --text-code--line-height: 1.2;
+  --text-heading: 1.375rem;
+  --text-heading--line-height: 1.3;
+  --text-display: 1.75rem;
+  --text-display--line-height: 1.2;
+
+  --radius-control: 6px;
+  --radius-sheet: 12px;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+```
+
+Fonts: add Newsreader through `next/font/google` in `src/app/layout.tsx`, weight 500, variable `--font-newsreader`, next to Geist and Geist Mono. `next/font` downloads the files at build time and serves them from the app, so nothing is loaded from another site at run time. Fallback stack for the serif: `Georgia, "Times New Roman", serif`.
+
+### Type
+
+Sizes are in rem so they follow the person's text size setting.
+
+| Style | Font | Size | Weight | Line height | Use |
+|---|---|---|---|---|---|
+| `display` | Newsreader | 28px | 500 | 1.2 | Wordmark on sign-in |
+| `heading` | Newsreader | 22px | 500 | 1.3 | Screen and sheet headings, empty state |
+| `wordmark` | Newsreader | 18px | 500 | 1.2 | Wordmark in the top bar |
+| `title` | Newsreader | 17px | 500 | 1.3 | Item titles |
+| `body` | Geist | 16px | 400, buttons 500 | 1.5 | Field text, buttons, switch label |
+| `body-sm` | Geist | 15px | 400 | 1.5 | Paragraphs, secondary buttons |
+| `label` | Geist | 14px | 500 | 1.4 | Field labels, text buttons, error text (400) |
+| `meta` | Geist | 13px | 400 | 1.4 | Item metadata, helper text |
+| `caps` | Geist | 12px | 500 | 1.2 | Section labels, uppercase, 0.06em letter spacing |
+| `code` | Geist Mono | 20px | 400 | 1.2 | Sign-in code field, 0.12em letter spacing |
+
+Field text is never smaller than 16px, so phones do not zoom the page on focus.
+
+### Spacing, shape and motion
+
+- **Spacing:** Tailwind's default 4px scale. Steps in use: 4, 8, 12, 14, 16, 20, 24, 32, 40.
+- **Page margin:** 16px for lists and sheets, 24px for sign-in and the empty state.
+- **Radius:** 6px on fields, buttons, thumbnails. 12px on the top corners of the sheet and all corners of the desktop dialog. Rows and dividers are square.
+- **Borders:** 1px. A field in error has a 2px `danger` border.
+- **Shadows:** none.
+- **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`.
+- **Motion:** the sheet slides up in 200ms; the pending spinner turns once a second. With "reduce motion" on, the sheet appears without sliding and the spinner is replaced by a still clock icon.
+- **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
+
+### Components
+
+**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left. Actions on the right, each at least 44px tall.
+
+**Button, primary.** 52px tall, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
+
+**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
+
+**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Sign out".
+
+**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
+
+**Text field.** Label above in `label`. Field 52px tall (a text area grows from 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text.
+
+**Search box.** A text field with a magnifier icon on the left. Placeholder "Search everything you've saved". Designed here for position only; it is built in the search issue.
+
+**Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`.
+
+**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one.
+
+| Kind | Title | Metadata when ready | Right side |
+|---|---|---|---|
+| Link | Page title, or the link without `https://` when there is no title | link icon, site name, time | Thumbnail, or placeholder with link icon |
+| Image | Title, or "Image" when there is none | image icon, "Image", time | Thumbnail of the image, or placeholder with image icon |
+| Note | Title, or the first words of the note | note icon, "Note", time | Nothing. Text uses the full width |
+
+Titles, notes and links are plain text. Nothing saved is rendered as markup.
+
+**Item status.** Shown in the metadata line.
+
+| Status | What shows | Colour |
+|---|---|---|
+| Uploading (image only) | spinner, "Uploading…" | `pending` |
+| Pending | spinner, "Reading this page…", "Reading this image…" or "Reading this note…" | `pending` |
+| Ready | The normal metadata. No badge | `muted` |
+| Ready, not analyzed | Normal metadata, then a crossed-eye icon and "Not analyzed" | `muted` |
+| Failed | error icon, "Couldn't read this page", "Couldn't read this image" or "Couldn't read this note". An outlined "Try again" button replaces the thumbnail | `danger` |
+
+A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`.
+
+**Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image link is loading, when it fails to load, and when the item has no image.
+
+**Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration.
+
+**Sheet.** Slides up from the bottom over a `scrim`. `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
+
+**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation.
+
+## Sign-in (USE-12)
+
+One page, `/sign-in`, with two steps. Step two replaces the form of step one; the wordmark and tagline do not move.
+
+Layout: one left-aligned column, 24px side margins, starting 96px from the top. Wordmark in `display`, tagline 8px below in `body-sm` colour `muted`, heading 40px below in `heading`.
+
+### Step 1: email
+
+Stitch: Sign in - Email.
+
+| Element | Text |
 |---|---|
-| Search placeholder | Search everything you've saved |
-| Section label | Recent (Soft Shelf: Recently saved) |
-| Pending item status | Reading this page… |
+| Wordmark | Tuckaway |
+| Tagline | Save it now, find it later. |
+| Heading | Sign in |
+| Field label | Email |
+| Field placeholder | name@example.com |
+| Helper | We'll email you an 8-digit code. There is no password. |
+| Button | Send code |
+| Button while sending | Sending… |
+| Quiet line, padlock icon | Private by default. Only you can see what you save. |
+| Error, address not valid | Enter a valid email address, like name@example.com. |
+| Error, request could not be sent at all | Something went wrong. Check your connection and try again. |
+
+### Step 2: code
+
+Stitch: Sign in - Code, and Sign in - Code error.
+
+| Element | Text |
+|---|---|
+| Heading | Check your email |
+| Paragraph | If this address has an account, a code is on its way. Codes can be requested once a minute. |
+| Address line | the address typed, in `muted`, then a link: Change |
+| Field label | 8-digit code |
+| Button | Sign in |
+| Button while checking | Signing in… |
+| Second button, waiting | Send a new code in 0:42 |
+| Second button, ready | Send a new code |
+| Error, wrong or expired code | That code is wrong or has expired. |
+| Error, not 8 digits | Enter the 8-digit code from the email. |
+
+- The paragraph is the same whether or not the address has an account. Do not add wording that confirms an email was sent.
+- The code is one field, not eight boxes, in the `code` style. Spaces typed or pasted are ignored.
+- "Change" returns to step 1 with the address still filled in.
+- The second button is disabled and counts down for 60 seconds after each request, then becomes "Send a new code". After it is used, the paragraph stays as it is and the countdown restarts.
+- On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
+
+### Sign-in email
+
+| | |
+|---|---|
+| Subject | Your Tuckaway sign-in code |
+| Body | Your Tuckaway sign-in code is {code}. It works once and expires in 10 minutes. If you didn't ask for it, you can ignore this email. |
+
+Plain text, the code on its own line in a large size, no link and no image.
+
+### Desktop
+
+The same column, 400px wide, centred horizontally, starting 20% down the window. Nothing else changes.
+
+### Do not approximate
+
+- No password field, no "create account" link and no social sign-in button anywhere.
+- The wording of the paragraph and of the two code errors, which come from the architect's plan.
+- Field text at 16px or more.
+- Error shown with icon, text and border together.
+
+## Home (USE-18)
+
+Layout, top to bottom: top bar; search box (later issue); section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 96px of bottom padding so the Save button never covers the last row.
+
+In USE-18 the search box is not built. The section label sits 16px below the top bar.
+
+The top bar's only action is a text button, "Sign out", in `muted`. It moves into settings when settings exist.
+
+### States
+
+| State | What shows |
+|---|---|
+| Loading, first visit | Top bar, section label, six skeleton rows. The Save button works |
+| Empty | Stitch: Home - Empty. No section label and no search box |
+| Loaded | Stitch: Home - Loaded. Newest first |
+| More to load | An outlined "Show more" button, full width, 16px below the last row |
+| Loading more | The button reads "Loading…" and is disabled |
+| No more | No button and no message |
+| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again" |
+| Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
+| Offline | Not part of USE-18. A later issue adds a line under the top bar |
+
+"Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
+
+### Copy
+
+| Element | Text |
+|---|---|
+| Section label | Recent |
+| Empty heading | Nothing saved yet |
+| Empty paragraph | Tap Save to keep a link, a note or an image. It will be here when you need it. |
+| Empty quiet line, padlock icon | Only you can see what you save. |
 | Save button | Save |
-| Padlock button label | Privacy |
+| Top bar action | Sign out |
+| Time | Just now, 5 minutes ago, 2 hours ago, Yesterday, 3 days ago, then a date such as 12 Nov, or 12 Nov 2025 for an earlier year |
 
-## Direction 1: Quiet Paper
+On desktop the empty paragraph reads "Use Save to keep a link, a note or an image. It will be here when you need it."
 
-A well-kept paper notebook: flat ruled rows, serif titles, warm paper colours.
+Item rows and their status wording are in [Components](#components).
 
-| Token | Light | Dark (proposed, not rendered) |
-|---|---|---|
-| Background | `#FAF7F2` | `#1A1714` |
-| Surface (search field) | `#FFFFFF` | `#24201C` |
-| Thumbnail placeholder | `#F1ECE3` | `#24201C` |
-| Text | `#1F1B16` (16.0) | `#EFE9E0` (14.8) |
-| Secondary text | `#6B6257` (5.6) | `#A99F92` (6.9) |
-| Divider | `#E4DDD1` | `#3A342D` |
-| Input border | `#8C8275` | `#8C8275` |
-| Accent | `#2F5D50`, white text on it (7.5) | `#8FC7B4`, `#12241E` text on it (8.5) |
-| Pending status text | `#7A4F00` (6.7) | `#A99F92` |
+### Add control
 
-Numbers in brackets are contrast ratios against the background.
+Stitch: Home - Add sheet, and Home - Add sheet, image chosen.
 
-- **Type:** Newsreader for item titles (17px, weight 500, line height 1.3) and the wordmark (18px). Geist for everything else: search 16px, metadata 13px, section label 12px uppercase with 0.06em letter spacing.
-- **Shape:** 6px radius on the search field, thumbnails and buttons. No cards and no shadows.
-- **List:** flat rows with a 1px divider, 16px side margins, 14px vertical padding, rows at least 64px tall. Thumbnail 56px on the right, so titles share one left edge. Long titles wrap to two lines, then truncate.
-- **Cost:** one extra self-hosted font, Newsreader. A system serif stack is the fallback if the owner wants no new font.
-- **Stitch drift:** the pending status text rendered as a dark red-brown, not `#7A4F00`. The background rendered as `#FCF9F4`.
+The Save button opens a sheet. Focus goes to the text field.
 
-## Direction 2: Workbench
+| Element | Text |
+|---|---|
+| Heading | Save something |
+| Close button, accessible name | Close |
+| Field label | Link or note |
+| Field label once an image is chosen | Note (optional) |
+| Helper, field holds one web address and nothing else | This will be saved as a link. |
+| Helper, field holds anything else | This will be saved as a note. |
+| Image button | Choose an image |
+| Image row, line 1 | 1 image chosen |
+| Image row, line 2 | Made smaller and location removed before upload. |
+| Image row action | Remove |
+| Switch label | Don't analyze |
+| Switch helper | Never sent to AI. Search will only match what you typed. |
+| Primary button | Save |
+| Primary button while saving | Saving… |
+| Error, could not save | Couldn't save. Check your connection and try again. |
+| Error, file is not a usable image | That file can't be saved as an image. Choose a different one. |
 
-A precise index: dense rows, monospaced metadata, no decoration.
+- **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
+- **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
+- **Switch.** Off every time the sheet opens. It is never remembered.
+- **Save** is disabled until the field has text or an image is chosen.
+- **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
+- **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
+- Pasting is the system's own paste. The app does not read the clipboard, so no permission prompt appears and nothing is saved before the person has had the chance to set the switch.
 
-| Token | Light | Dark (proposed, not rendered) |
-|---|---|---|
-| Background | `#FFFFFF` | `#0E1012` |
-| Surface (search field, placeholders) | `#F4F5F7` | `#181B1F` |
-| Text | `#14171A` (18.0) | `#E8EBEE` (15.9) |
-| Secondary text | `#5C6570` (5.9) | `#9AA3AD` (7.5) |
-| Divider | `#E1E4E8` | `#2A2F35` |
-| Input border | `#7C8590` | `#7C8590` |
-| Accent | `#2F4FD8`, white text on it (6.5) | `#8FA4FF`, `#0B1445` text on it (7.4) |
+### Desktop
 
-- **Type:** Geist for titles (15px, weight 600) and search (16px). Geist Mono for metadata (12px) and section labels (11px uppercase, 0.08em letter spacing). Both fonts are already in the app.
-- **Shape:** 8px radius on the search field and buttons, 4px on thumbnails. No cards and no shadows.
-- **List:** compact rows with a 1px divider, 16px side margins, 10px vertical padding, rows at least 56px tall. Thumbnail 40px on the left. Every row has a thumbnail slot; notes and items without an image show an icon in it. Metadata starts with a type label: LINK, SCREENSHOT or NOTE. Long titles truncate to one line.
-- **No title bar:** the search field is the first thing on the screen, with the Privacy button beside it.
-- **Cost:** none. Metadata at 12px is the smallest text of the three directions and needs care at larger text sizes.
-- **Stitch drift:** none worth noting.
+- From 768px wide, the list is a single column 640px wide, centred, with 24px side margins.
+- The Save button moves into the top bar, to the left of "Sign out", 44px tall. The top bar's content lines up with the column.
+- The add control is a dialog, 480px wide, centred, 12px radius on all corners, 24px padding, over the same scrim. Same contents and order.
+- Rows gain a `sunken` background on hover once rows become links, in the item detail issue. In USE-18 rows are not interactive.
 
-## Direction 3: Soft Shelf
+### Do not approximate
 
-Friendly rounded tiles resting on a tinted background.
+- Thumbnails on the right, so every title starts at the same left edge.
+- Status as icon plus words, in the wording above.
+- The switch label "Don't analyze" and its helper text, and the switch starting off.
+- Saved text shown as plain text only, with long titles cut at two lines.
+- No cards, no shadows, no tab bar.
 
-| Token | Light | Dark (proposed, not rendered) |
-|---|---|---|
-| Background | `#EEF1EC` | `#141815` |
-| Tile and search field surface | `#FFFFFF` | `#1F2521` |
-| Thumbnail placeholder | `#E3E8E1` | `#141815` |
-| Text | `#1B211D` (16.4 on a tile) | `#E9EEE9` (13.3) |
-| Secondary text | `#5A655E` (6.1 on a tile, 5.3 on the background) | `#A3AEA6` (6.8) |
-| Input border | `#7A857D` | `#7A857D` |
-| Accent | `#B4471F`, white text on it (5.4) | `#F0A07E`, `#3A1505` text on it (7.8) |
+### Open points for this issue
 
-- **Type:** Geist only. Titles 16px weight 600, search 16px, metadata 13px weight 500, section label 13px weight 600 in sentence case.
-- **Shape:** the search field is a full pill. Each item is a white tile with 16px radius, 12px padding, an 8px gap and a very soft shadow. Thumbnails have 12px radius. The Save button is a pill.
-- **List:** tiles at least 72px tall, thumbnail 64px on the left. Notes have no thumbnail and use the full tile width. Long titles wrap to two lines, then truncate.
-- **Cost:** the lowest density of the three. The terracotta accent has the least contrast headroom (5.4 on white, 4.8 on the background).
-- **Stitch drift:** the background rendered as a pale mint green, not the specified sage grey `#EEF1EC`, and secondary text rendered brown. The raw link on the pending item was cut to one line.
+- **Ready has no badge.** The issue asks that each row shows whether it is pending, ready or failed. This design shows ready as the absence of a status line. The product owner should confirm that is acceptable.
+- **"Try again" on a failed row** needs a retry action. If USE-18 does not include one, show the failed status without the button and add the button with the worker issue.
 
-## Comparison
+## Accessibility checks
 
-| | Quiet Paper | Workbench | Soft Shelf |
-|---|---|---|---|
-| Height of the five sample items | about 455px | about 325px | about 475px |
-| Fonts to add | Newsreader | none | none |
-| Feels like | a notebook | a tool | a consumer app |
-| Dark theme difficulty | low | low | medium, tiles and shadow need rethinking |
+- Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
+- Field and outlined button borders are at least 3 to 1 against the page.
+- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button.
+- At 200% text size: rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons grow in height and never clip their label.
+- Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
+- The disabled "Send a new code" label uses `muted`, not a lighter grey.
 
-## Recommendation
+## Stitch drift
 
-Quiet Paper.
+Differences between the renders and this specification. Build to the specification.
 
-- **It is the calmest of the three.** Flat rows and serif titles make saved items read as things you kept, not as posts or as records in a tool.
-- **It is the most distinct.** Workbench looks like many developer tools, and Soft Shelf looks like many card-based consumer apps. Quiet Paper looks like Tuckaway.
-- **It handles mixed items best.** With the thumbnail on the right, a note with no image and a link with one share the same left edge, so the list stays easy to scan.
-- **Its accent has the most contrast headroom,** which leaves room for the dark theme and for larger text.
+- Background renders as `#FCF9F4`; it is `#FAF7F2`.
+- Pending status text renders red-brown; it is `pending`.
+- Error text renders a brighter red; it is `danger`.
+- The email placeholder and the disabled "Send a new code" label render lighter than `muted`.
+- The add sheet renders with empty space under the Save button; the sheet fits its content.
+- The add sheet's dimmed background shows an invented list with thumbnails on the left. Ignore it.
 
-What it costs: one extra self-hosted font, and about 40% more height per item than Workbench. If the library gets large, Workbench's row density can be borrowed as a compact list option without changing the look.
+## Directions considered
 
-Workbench is the better choice if the owner cares most about items per screen and adding no font.
+Three looks were shown on the same home screen before Quiet Paper was taken.
+
+| Direction | Idea | Type | Radius | Accent | Why not |
+|---|---|---|---|---|---|
+| Quiet Paper | A well-kept notebook: flat ruled rows, serif titles | Newsreader, Geist | 6px | `#2F5D50` | Chosen |
+| Workbench | A precise index: dense rows, monospaced metadata | Geist, Geist Mono | 8px | `#2F4FD8` | Reads like a developer tool. About 30% less height per item, which can be borrowed later as a compact list |
+| Soft Shelf | Rounded tiles on a tinted background | Geist | 16px | `#B4471F` | Lowest density, least contrast headroom, looks like many card-based apps |
 
 ## Not designed yet
 
-- The final design system and component list. They follow the owner's choice.
-- Dark theme renders. The dark values above are proposals with computed contrast.
-- Every other screen and state: empty, loading, error, offline, failed with retry, search results, capture, item detail, settings.
-- Desktop width.
-- Focus styles and the reduced-motion version of the pending spinner.
+- Search results, item detail, settings, capture tokens, Android share and install, import.
+- The offline state and live updates when an item becomes ready.
+- Dark theme renders and desktop renders. Both are specified in words above.
