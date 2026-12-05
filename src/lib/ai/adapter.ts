@@ -138,6 +138,97 @@ function isInvalidReply(error: unknown): boolean {
 const count = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
 /**
+ * Whether a cut reply, read as raw text, is one JSON object whose last key is
+ * `extractedText` and that stops inside that key's string, right after it, or
+ * right after the object closes. No key may appear twice at any depth.
+ *
+ * This is decided on the raw text, not on the parsed object: a parser lets a
+ * repeated key's later value win while the key keeps its first place, so a
+ * reply that writes `extractedText` and then starts `"title":"Half` again
+ * would look like it stopped in the text, with the half title stored as
+ * whole. Anything at all after the text other than the closing brace, even a
+ * comma or a space, means the model went on writing, and is refused.
+ */
+function stopsInsideLastText(text: string): boolean {
+  const CUT = Symbol("cut");
+  let at = 0;
+  const space = () => {
+    while (at < text.length && /\s/.test(text[at])) at++;
+  };
+  // A string starting at `at`: its value, CUT when the text ends inside it,
+  // or null when it is malformed.
+  const string = (): string | typeof CUT | null => {
+    if (text[at] !== '"') return null;
+    const start = at++;
+    while (at < text.length) {
+      if (text[at] === "\\") at += 2;
+      else if (text[at++] === '"') {
+        try {
+          return JSON.parse(text.slice(start, at)) as string;
+        } catch {
+          return null;
+        }
+      }
+    }
+    return CUT;
+  };
+  // A key, whole, not seen before in its object, and followed by its colon.
+  const key = (keys: Set<string>): string | null => {
+    space();
+    const read = string();
+    if (typeof read !== "string" || keys.has(read)) return null;
+    keys.add(read);
+    space();
+    if (text[at++] !== ":") return null;
+    space();
+    return read;
+  };
+  // A whole value of any kind: false when the text ends first, the value is
+  // malformed, or an object in it repeats a key.
+  const value = (): boolean => {
+    space();
+    if (text[at] === '"') return typeof string() === "string";
+    if (text[at] === "{" || text[at] === "[") {
+      const close = text[at++] === "{" ? "}" : "]";
+      const keys = new Set<string>();
+      space();
+      if (text[at] === close) return (at++, true);
+      for (;;) {
+        if (close === "}" && key(keys) === null) return false;
+        if (!value()) return false;
+        space();
+        const next = text[at++];
+        if (next === close) return true;
+        if (next !== ",") return false;
+      }
+    }
+    // A number or a literal is whole only when something follows it.
+    const match = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)(?=[\s,\]}])/.exec(text.slice(at));
+    if (!match) return false;
+    at += match[0].length;
+    return true;
+  };
+
+  space();
+  if (text[at++] !== "{") return false;
+  const keys = new Set<string>();
+  for (;;) {
+    const name = key(keys);
+    if (name === null) return false;
+    if (name === "extractedText") {
+      const read = string();
+      // Stopping inside the text is what a cut reply should do. A text the
+      // model closed may be followed by the closing brace and nothing else.
+      if (read === CUT) return true;
+      return read !== null && /^(?:\s*}\s*)?$/.test(text.slice(at));
+    }
+    if (!value()) return false;
+    space();
+    if (text[at++] !== ",") return false;
+  }
+}
+
+/**
  * The description inside a reply that was cut at the output limit, or null.
  *
  * A cut reply is the start of a JSON object. It is closed where it stops and
@@ -149,6 +240,7 @@ const count = (value: number | undefined) => (typeof value === "number" && Numbe
  * halfway would pass for a whole one.
  */
 async function salvageCutReply(text: string): Promise<Description | null> {
+  if (!stopsInsideLastText(text)) return null;
   const { value } = await parsePartialJson(text);
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   if (Object.keys(value).at(-1) !== "extractedText") return null;

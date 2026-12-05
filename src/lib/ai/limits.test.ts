@@ -110,6 +110,17 @@ describe("a describe reply that is cut at the output limit", () => {
     ["before the name of the last field is whole", json.slice(0, json.indexOf("extractedText") + 5)],
     ["before any text", ""],
     ["in a field that was not written last", `{"extractedText":"Item one.","itemType":"document","tags":["minutes"],"summary":"Notes.","title":"Minutes of the allot`],
+    // A repeated key: the parsed object keeps the key in its first place with
+    // the later, half value, so it looks like a reply that stopped in the text.
+    ["in a title written again after the text", `${cutInText}","title":"Half of a ti`],
+    ["in a summary written again after the text", `${cutInText}","summary":"Half a summ`],
+    ["in tags written again after the text", `${cutInText}","tags":["gam`],
+    ["in the text written a second time", `${cutInText}","extractedText":"Item one. Item`],
+    ["after a key written twice before the text", cutInText.replace('"summary"', '"title":"An earlier title","summary"')],
+    ["after a key written twice inside a nested value", cutInText.replace('"tags"', '"extra":{"a":1,"a":2},"tags"')],
+    ["after the text, at a space", `${json.slice(0, -1)} `],
+    ["after the text, at a comma", `${json.slice(0, -1)},`],
+    ["after the text, in the name of another field", `${json.slice(0, -1)},"tit`],
   ])("does not use a reply cut %s, and asks once more without the long text", async (_where, text) => {
     const short = JSON.stringify({ title: whole.title, summary: whole.summary, itemType: whole.itemType, tags: whole.tags });
     const { adapter, model } = scripted([{ text, finish: "length", output: 4000 }, { text: short, output: 60 }]);
@@ -127,6 +138,16 @@ describe("a describe reply that is cut at the output limit", () => {
     expect(asked[0]).toEqual(["title", "summary", "itemType", "tags", "extractedText"]);
     expect(asked[1]).toEqual(["title", "summary", "itemType", "tags"]);
     expect(JSON.stringify(model.doGenerateCalls[1].responseFormat)).not.toBe(JSON.stringify(model.doGenerateCalls[0].responseFormat));
+  });
+
+  it.each([
+    ["inside the text, after spaces and escapes", `${json.slice(0, json.indexOf("Item one"))}Item one.\\n\\"Item`.replace(/":/g, '" : '), 'Item one.\n"Item'],
+    ["right after the text is closed", json.slice(0, -1), whole.extractedText],
+    ["inside an escape in the text", `${cutInText}\\`, "Item one. "],
+  ])("still uses a reply cut %s, from one request", async (_where, text, read) => {
+    const { adapter, model } = scripted([{ text, finish: "length", output: 4000 }]);
+    expect(await adapter.describe(IMAGE)).toMatchObject({ status: "ok", cut: true, description: { ...whole, extractedText: read } });
+    expect(model.doGenerateCalls).toHaveLength(1);
   });
 
   it("puts a cut reply through the same schema and cleaning as a whole one", async () => {
