@@ -20,3 +20,22 @@ export function runHomeAction(): boolean {
   action();
   return true;
 }
+
+// The wordmark pressed on another page (an item) leads to home, and home
+// means the list. The router may show the home it kept, search and all, so
+// the press leaves a note here and home's search clears itself when it is
+// next shown. In memory only, like everything else about a search.
+
+let listWanted = false;
+
+/** Note that home was asked for from another page. */
+export function askForList(): void {
+  listWanted = true;
+}
+
+/** Whether home was asked for from another page since this was last called. */
+export function takeListWanted(): boolean {
+  const wanted = listWanted;
+  listWanted = false;
+  return wanted;
+}

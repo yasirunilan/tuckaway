@@ -12,7 +12,7 @@ import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
-import { ItemRow, SectionLabel } from "./item-row";
+import { ItemRow, SectionLabel, useReturnFocus, useSeen } from "./item-row";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 
@@ -114,7 +114,8 @@ function LoadedList({ owner, initial, serverNow, search }: ItemListProps) {
   const [held, setHeld] = useState(() => startList(owner, initial));
   // Not `held` as it is: if it was filled for another account, it is not drawn.
   const list = listFor(held, owner, initial);
-  const items = rowsOf(list, added);
+  const items = useSeen(owner, rowsOf(list, added));
+  useReturnFocus();
 
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;
@@ -196,6 +197,7 @@ export function LoadError(props: LoadErrorProps) {
 
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const added = useAdded(owner);
+  useReturnFocus();
   const { now, timeZone } = useClock(serverNow);
   return (
     // The search box stays above all of it: a search may work when the list did not.

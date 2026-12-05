@@ -4,6 +4,8 @@ import { getUser, requireUser } from "@/lib/auth/session";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
+import { loadItem, signImageLink, toItemDetail, type ItemDetail } from "./detail";
+import type { ItemDetailDeps } from "./detail-handlers";
 import type { ItemsDeps } from "./handlers";
 import { ItemsBackendError, listItems } from "./list";
 import type { ItemsPage } from "./summary";
@@ -44,4 +46,35 @@ export async function loadFirstPage(): Promise<FirstPage> {
     if (!(error instanceof ItemsBackendError)) throw error;
   }
   return { owner: user.id, page, loadedAt: Date.now() };
+}
+
+/** What the three item endpoints run with in the app: the same wiring as the list, and a clock. */
+export const itemDetailDeps: ItemDetailDeps = { ...itemsDeps, now: Date.now };
+
+export type ItemPage = {
+  /** Whose item this is. The browser keys what it holds to it and names it in every request. */
+  owner: string;
+  /** The item, `not_found`, or `failed` when it could not be read. */
+  result: ItemDetail | "not_found" | "failed";
+};
+
+/**
+ * One item for its page. Checks the session itself, next to the read: a
+ * signed-out caller is sent to sign-in before any query is made. `id` is the
+ * text from the address, as it came.
+ */
+export async function loadItemPage(id: unknown): Promise<ItemPage> {
+  const user = await requireUser();
+  try {
+    const supabase = await createClient();
+    const row = await loadItem(supabase, user.id, id);
+    if (!row) return { owner: user.id, result: "not_found" };
+    const base = supabaseEnv().url;
+    return { owner: user.id, result: toItemDetail(row, await signImageLink(supabase, user.id, row, base)) };
+  } catch (error) {
+    // Only a failed read becomes the error screen. The framework's own
+    // signals must pass through.
+    if (!(error instanceof ItemsBackendError)) throw error;
+    return { owner: user.id, result: "failed" };
+  }
 }

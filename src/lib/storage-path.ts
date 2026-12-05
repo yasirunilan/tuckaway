@@ -5,12 +5,15 @@ const MAX_PATH_CHARS = 512;
  * of the path is exactly the user's id, and no part can climb out of it.
  *
  * This is the one rule for every storage call made with the service key,
- * which no storage rule holds back (threat 4). It belongs to neither caller:
+ * which no storage rule holds back (threat 4). It belongs to none of its callers:
  *
  *   - the worker asks it twice before every read: the image step with the
  *     item's owner, and the queue module with the job's owner;
  *   - the capture-token context asks it before it signs an upload link or
- *     looks a file up, with the user the database returned for the token.
+ *     looks a file up, with the user the database returned for the token;
+ *   - the item page asks it before it signs a link to an item's picture,
+ *     with the signed-in user. That call is made with the user's own rights,
+ *     so storage's rule applies as well.
  *
  * The database check on `items.file_path` is weaker and is not the defence:
  * it looks only for a literal "..".

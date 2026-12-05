@@ -6,7 +6,7 @@ import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { fetchSearch } from "@/lib/search/client";
-import { setHomeAction } from "@/lib/search/home-action";
+import { setHomeAction, takeListWanted } from "@/lib/search/home-action";
 import { MAX_QUERY_LENGTH } from "@/lib/search/query";
 import { reasonLine } from "@/lib/search/reason";
 import {
@@ -26,12 +26,15 @@ import {
   type SearchState,
 } from "@/lib/search/state";
 
-import { ItemRow, SectionLabel } from "./item-row";
+import { ItemRow, SectionLabel, useSeen } from "./item-row";
+import type { SearchItem } from "@/lib/search/types";
+
 import { useSave } from "./save-provider";
 
 const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const BOX_ID = "search-box";
 const LABEL = "Search everything you've saved";
+const NO_ITEMS: SearchItem[] = [];
 
 type Search = {
   state: SearchState;
@@ -153,6 +156,14 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
   const showing = isSearching(state);
   useEffect(() => (showing ? setHomeAction(clearAndFocus) : undefined), [showing, clearAndFocus]);
 
+  // Runs when home is drawn and each time it is shown again after another
+  // page: if the wordmark was pressed there, home shows its list, from the top.
+  useEffect(() => {
+    if (!takeListWanted()) return;
+    clear();
+    window.scrollTo({ top: 0 });
+  }, [clear]);
+
   // "/" puts the focus in the box, unless something is being typed into or a dialog is open.
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
@@ -232,17 +243,19 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
       </p>
 
       <div aria-busy={state.pending ? true : undefined}>
-        {state.view.kind === "recent" ? children(slow) : <SearchView search={search} slow={slow} now={now} timeZone={timeZone} onClear={clearAndFocus} onRetry={retryAndFocus} />}
+        {state.view.kind === "recent" ? children(slow) : <SearchView owner={owner} search={search} slow={slow} now={now} timeZone={timeZone} onClear={clearAndFocus} onRetry={retryAndFocus} />}
       </div>
     </>
   );
 }
 
-type SearchViewProps = { search: Search; slow: boolean; now: number; timeZone: string | undefined; onClear(): void; onRetry(): void };
+type SearchViewProps = { owner: string; search: Search; slow: boolean; now: number; timeZone: string | undefined; onClear(): void; onRetry(): void };
 
 /** What shows in place of the home list while a search is on screen. */
-function SearchView({ search, slow, now, timeZone, onClear, onRetry }: SearchViewProps) {
+function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: SearchViewProps) {
   const { view, pending } = search.state;
+  // A result is a row of home: what the item page has since seen of it shows here too.
+  const found = useSeen(owner, view.kind === "results" ? view.items : NO_ITEMS);
   if (view.kind === "recent") return null;
 
   if (view.kind === "results") {
@@ -252,7 +265,7 @@ function SearchView({ search, slow, now, timeZone, onClear, onRetry }: SearchVie
         <SectionLabel>{slow ? SEARCHING_LABEL : (resultsLabel(view) ?? "")}</SectionLabel>
         {/* The server's order, best first. Not sorted again here. */}
         <ul>
-          {view.items.map((item) => (
+          {found.map((item) => (
             <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} reason={reasonLine(item)} />
           ))}
         </ul>
