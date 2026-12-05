@@ -168,12 +168,44 @@ describe("QA re-check: the raw-text check before the salvage", () => {
     expect(result).toMatchObject({ status: "ok", cut: true, description: { title: "Allotment club minutes" } });
   });
 
-  it.each([1_000, 3_000])("survives %i open levels of nesting before the text, quickly", async (depth) => {
+  it.each([1_000, 3_000, 6_000, 10_000, 20_000, 100_000, 200_000])("survives %i open levels of nesting before the text, quickly", async (depth) => {
     const text = `{"title":"T","summary":"S","itemType":"document","tags":${"[".repeat(depth)}`;
     const started = Date.now();
-    const { result } = await run(text);
+    const { result, calls } = await run(text);
     expect(Date.now() - started).toBeLessThan(2_000);
-    expect(result).toMatchObject({ status: "ok", description: { title: "Short title" } });
+    expect(calls).toBe(2);
+    expect(result).toMatchObject({ status: "ok", inputTokens: 240, outputTokens: 4060, description: { title: "Short title" } });
+  });
+
+  it.each([
+    ["objects", (n: number) => `{"title":"T","summary":"S","itemType":"document","tags":${'{"a":'.repeat(n)}`],
+    ["objects and arrays mixed", (n: number) => `{"title":"T","summary":"S","itemType":"document","tags":${'[{"a":'.repeat(n)}`],
+    ["closed objects, then the text", (n: number) => `{"title":"T","summary":"S","itemType":"document","x":${'{"a":'.repeat(n)}1${"}".repeat(n)},"tags":["a"],"extractedText":"abc`],
+    ["right after the text", (n: number) => `${head}",${"[".repeat(n)}`],
+    ["inside the first key's value", (n: number) => `{"title":${"[".repeat(n)}`],
+    ["deep and long: nesting then 2 MB of text", (n: number) => `{"title":"T","x":${"[".repeat(n)}${"]".repeat(n)},"summary":"S","itemType":"document","tags":["a"],"extractedText":"${"\\u00e9 ".repeat(300_000)}`],
+  ])("survives 100,000 levels of %s, quickly, with one short request", async (_name, build) => {
+    const started = Date.now();
+    const { result, calls } = await run(build(100_000));
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(calls).toBe(2);
+    expect(result).toMatchObject({ status: "ok", inputTokens: 240, outputTokens: 4060, description: { title: "Short title" } });
+  });
+
+  it("scans a wide reply quickly: one object with 100,000 keys before the text", async () => {
+    const wide = Array.from({ length: 100_000 }, (_, i) => `"k${i}":${i}`).join(",");
+    const text = `{"title":"T","summary":"S","itemType":"document","tags":["a"],"x":{${wide}},"extractedText":"abc`;
+    const started = Date.now();
+    const { result, calls } = await run(text);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(calls).toBe(1);
+    expect(result).toMatchObject({ status: "ok", description: { title: "T", extractedText: "abc" } });
+  });
+
+  it("uses a reply nested exactly as the schema needs, from one request", async () => {
+    const { result, calls } = await run(head);
+    expect(calls).toBe(1);
+    expect(result).toMatchObject({ status: "ok", cut: true, inputTokens: 120, outputTokens: 4000, description: { title: "Whole title", tags: ["alpha", "beta"] } });
   });
 
   it.each([1_000, 3_000])("survives %i closed levels of nesting before the text, quickly", async (depth) => {
