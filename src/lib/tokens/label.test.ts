@@ -72,7 +72,7 @@ describe("isPlainLabel", () => {
   });
 
   // Not a wish: a record of what the list does not cover (THREAT_MODEL.md,
-  // threat 53). If one of these starts to be refused, update that row.
+  // threat 55). If one of these starts to be refused, update that row.
   it("still accepts invisible characters that are not on the list", () => {
     for (const point of [0x1bca0, 0x13430, 0xe0fff, 0xe01f0, 0xfff0, 0xe000]) {
       expect(isPlainLabel(`phone${String.fromCodePoint(point)}`), `U+${point.toString(16)}`).toBe(true);

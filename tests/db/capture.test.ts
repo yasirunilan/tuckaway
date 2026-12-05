@@ -486,9 +486,9 @@ describe("saving an image", () => {
   });
 
   // Known limit, recorded as threat 18: storage believes the declared type and
-  // capture does not read the bytes. The image enricher (USE-19) must check the
-  // bytes before anything is sent to a model. This test pins today's behaviour
-  // so that the limit is visible, not hidden.
+  // capture does not read the bytes. The worker's image step checks the bytes
+  // before anything is sent to a model (tests/db/image.test.ts). This test pins
+  // capture's behaviour so that the limit is visible, not hidden.
   it("does not look inside the file: bytes that are not an image are saved if they are labelled as one", async () => {
     const { id, url } = await reserved(a, { contentType: "image/png", size: 30 });
     expect((await put(url, Buffer.from("<html><script>alert(1)</script>"), "image/png")).status).toBe(200);

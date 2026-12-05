@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAiAdapterFromConfig } from "./adapter";
 import { readAiConfig } from "./config";
-import { createFakeLanguageModel, FAKE_EMBEDDING_DIMENSIONS, fakeEmbedding } from "./fake";
+import { createFakeLanguageModel, FAKE_EMBEDDING_DIMENSIONS, fakeEmbedding, fakeFingerprint, fakeImageText } from "./fake";
 import { describeSchema } from "./schema";
 
 const settings = { AI_DESCRIBE_PROVIDER: "fake", AI_EMBED_PROVIDER: "fake" };
@@ -46,9 +46,42 @@ describe("the fake provider", () => {
     expect(other).not.toEqual(first);
   });
 
-  it("describes an image without reading it", async () => {
+  it("describes an image without reading it, with placeholder text that names its type, size and fingerprint", async () => {
     const result = await adapter().describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" });
-    expect(result).toMatchObject({ status: "ok", description: { title: "Saved image", itemType: "image" } });
+    expect(result).toMatchObject({ status: "ok", model: "fake/describe-v1", description: { title: "Saved image", itemType: "image" } });
+    if (result.status !== "ok") return;
+    expect(describeSchema.safeParse(result.description).success).toBe(true);
+    expect(result.description.extractedText).toBe(fakeImageText({ mediaType: "image/png", bytes: 3, fingerprint: fakeFingerprint(Uint8Array.of(1, 2, 3)) }));
+    expect(result.description.extractedText).toMatch(/does not read images\. Type image\/png, 3 bytes, fingerprint [0-9a-f]{8}\.$/);
+    expect(result.description.summary).not.toBe("");
+    expect(result.description.tags.length).toBeGreaterThan(0);
+    expect(result.inputTokens).toBeGreaterThan(0);
+    expect(result.outputTokens).toBeGreaterThan(0);
+  });
+
+  it("gives the same image the same description, and a different image a different one", async () => {
+    const image = (...bytes: number[]) => adapter().describe({ kind: "image", data: Uint8Array.from(bytes), mediaType: "image/jpeg" });
+    const [first, again, other] = [await image(9, 8, 7), await image(9, 8, 7), await image(9, 8, 6)];
+    expect(again).toEqual(first);
+    expect(other).not.toEqual(first);
+  });
+
+  it("counts more input tokens for a larger image", async () => {
+    const sized = async (bytes: number) => {
+      const result = await adapter().describe({ kind: "image", data: new Uint8Array(bytes), mediaType: "image/webp" });
+      return result.status === "ok" ? result.inputTokens : -1;
+    };
+    expect(await sized(50_000)).toBeGreaterThan(await sized(1000));
+  });
+
+  it("fingerprints bytes the same whether they arrive as bytes or as base64 text", async () => {
+    const model = createFakeLanguageModel() as unknown as { doGenerate: (o: unknown) => Promise<{ content: { text: string }[] }> };
+    const reply = async (data: Uint8Array | string) => {
+      const prompt = [{ role: "user", content: [{ type: "file", mediaType: "image/png", data: { type: "data", data } }] }];
+      return (await model.doGenerate({ prompt })).content[0].text;
+    };
+    const bytes = Uint8Array.of(0, 255, 16, 32);
+    expect(await reply(Buffer.from(bytes).toString("base64"))).toBe(await reply(bytes));
   });
 
   it("embeds text as a deterministic unit vector", async () => {
