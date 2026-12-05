@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { A as PATH_OWNER, FILE as PATH_FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
 import { CaptureBackendError, CaptureRefused, type NewItem } from "./context";
 import { DEFAULT_DAILY_CAP, openTokenContext, readDailyCap } from "./token-context";
 
@@ -157,6 +158,28 @@ describe("storage with a token", () => {
     await expect(ctx!.createUploadUrl(path)).rejects.toBeInstanceOf(CaptureBackendError);
     await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
     expect(storageCalls).toEqual([]);
+  });
+
+  // The worker's list: every spelling it refuses before a read is refused
+  // here before a link is signed or a file looked up. One rule, two callers.
+  it.each(REFUSED_PATHS)("refuses %s, as the worker does, before any storage request", async (_name, path) => {
+    replies.verify_capture_token = { data: PATH_OWNER, error: null };
+    const ctx = await open();
+    expect(ctx?.userId).toBe(PATH_OWNER);
+    await expect(ctx!.createUploadUrl(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    expect(storageCalls).toEqual([]);
+    // Only the token lookup reached the database.
+    expect(calls.map((call) => call.name)).toEqual(["verify_capture_token"]);
+  });
+
+  it("still reaches storage for a good path of that owner, so the refusals above are the rule's", async () => {
+    replies.verify_capture_token = { data: PATH_OWNER, error: null };
+    const ctx = await open();
+    const path = `${PATH_OWNER}/${PATH_FILE}`;
+    await ctx!.createUploadUrl(path);
+    await ctx!.fileInfo(path);
+    expect(storageCalls).toEqual([`sign items ${path}`, `info items ${path}`]);
   });
 });
 

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
 
 import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, storageSteps, type CaptureContext } from "./context";
@@ -93,9 +94,10 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
 
   const storage = storageSteps(client, timeoutMs);
   // The service key is not held to the folder rules, so this check is what
-  // keeps a token inside its owner's folder. The core builds every path from
-  // `userId` already; a path that fails here is a fault in the caller.
-  const ownFolder = (path: string) => path.startsWith(`${userId}/`) && !path.includes("..");
+  // keeps a token inside its owner's folder. It is the same rule the worker
+  // applies before it reads a file, not a second one. The core builds every
+  // path from `userId` already; a path that fails here is a fault in the caller.
+  const ownFolder = (path: string) => isInOwnFolder(userId, path);
 
   return {
     auth: "token",

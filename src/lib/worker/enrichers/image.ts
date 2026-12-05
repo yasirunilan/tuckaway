@@ -1,7 +1,7 @@
+import { isInOwnFolder } from "@/lib/storage-path";
 import { cutText } from "@/lib/text";
 
 import { EnrichError } from "../errors";
-import { isInOwnFolder } from "../file-path";
 import type { FileRead } from "../queue";
 import { checkImage } from "./image-bytes";
 import { FALLBACK_TITLE_CHARS } from "./note";
