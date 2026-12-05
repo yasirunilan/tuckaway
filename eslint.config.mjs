@@ -2,6 +2,8 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+import tuckaway from "./eslint-rules/service-client-import.mjs";
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -15,22 +17,12 @@ const eslintConfig = defineConfig([
   ]),
   {
     // The service key bypasses the per-user access rules (CLAUDE.md, rule 2).
-    // Only worker code may reach the module that reads it.
-    files: ["**/*.{ts,tsx,mts,js,mjs}"],
-    ignores: ["src/lib/worker/**"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          patterns: [
-            {
-              group: ["@/lib/supabase/service", "**/supabase/service", "**/supabase/service.*"],
-              message: "The service-key client may be imported only from src/lib/worker/.",
-            },
-          ],
-        },
-      ],
-    },
+    // Only worker code may load the module that reads it. The rule resolves
+    // each specifier to a file, so it holds for every way of writing the
+    // import; see eslint-rules/service-client-import.mjs for what it covers.
+    files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+    plugins: { tuckaway },
+    rules: { "tuckaway/service-client-import": "error" },
   },
 ]);
 

@@ -31,9 +31,12 @@ async function buildResult(
   const item = await deps.queue.loadItem(job);
   if (!item) throw new EnrichError("item_missing", false);
 
-  // "Don't analyze" may have been switched on after the job was queued.
-  // Checked here, as late as possible before anything is sent to a provider.
-  if (item.skipAi) return { content: null, embedding: null, ...spent };
+  // "Don't analyze" may be switched on at any time after the job was queued.
+  // The switch is read again before each call that sends content to a
+  // provider. The database checks it once more when the result is stored,
+  // which is the check that cannot be raced.
+  const withoutAi = (): JobResult => ({ content: null, embedding: null, ...spent });
+  if (item.skipAi) return withoutAi();
 
   const enricher = enrichers[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
@@ -74,6 +77,10 @@ async function buildResult(
       model: described.model,
     };
   }
+
+  const current = await deps.queue.loadItem(job);
+  if (!current) throw new EnrichError("item_missing", false);
+  if (current.skipAi) return withoutAi();
 
   const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText]
     .filter(Boolean)

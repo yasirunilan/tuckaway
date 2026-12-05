@@ -7,6 +7,7 @@ export type WorkerErrorCode =
   | "timeout"
   | "internal"
   | "item_missing"
+  | "empty_note"
   | "unsupported_kind"
   | "database_error";
 

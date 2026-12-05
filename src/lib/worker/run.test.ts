@@ -4,7 +4,7 @@ import { maxDuration } from "@/app/api/worker/run/route";
 import type { AiAdapter } from "@/lib/ai/adapter";
 
 import { QueueError, type ClaimedJob, type JobFailure, type JobResult, type Queue, type WorkerItem } from "./queue";
-import { DEFAULT_WORKER_OPTIONS, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
+import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(999);
@@ -85,6 +85,15 @@ describe("the fixed time limits", () => {
     expect(WORKER_LIMITS.minRemainingMs).toBeGreaterThan(WORKER_LIMITS.jobTimeoutMs);
     expect(WORKER_LIMITS.minRemainingMs).toBeLessThan(WORKER_LIMITS.runBudgetMs);
   });
+
+  it("ends even the slowest possible last round before maxDuration", () => {
+    // The last round may start with only the margin left. It then takes at
+    // most: one claim, one job cut off at its timeout, one attempt to store
+    // the result and one attempt to record a failure.
+    const lastStart = WORKER_LIMITS.runBudgetMs - WORKER_LIMITS.minRemainingMs;
+    const slowestRound = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
+    expect(lastStart + slowestRound).toBeLessThan(maxDuration * 1000);
+  });
 });
 
 describe("readWorkerOptions", () => {
@@ -142,6 +151,46 @@ describe("runWorker", () => {
     const result = await runWorker(deps(memory.queue, okAi()).deps);
     expect(result).toMatchObject({ claimed: 1, failed: 1 });
     expect(memory.failures[0].failure).toMatchObject({ code: "item_missing", retryable: false });
+  });
+
+  it("fails a note of nothing but spaces with its own code, without retrying or calling the model", async () => {
+    const memory = memoryQueue(["  \n\t "]);
+    let calls = 0;
+    const ai = okAi({
+      async describe() {
+        calls++;
+        throw new Error("must not be called");
+      },
+    });
+    expect(await runWorker(deps(memory.queue, ai).deps)).toMatchObject({ claimed: 1, failed: 1, retried: 0 });
+    expect(calls).toBe(0);
+    expect(memory.failures[0].failure).toMatchObject({ code: "empty_note", retryable: false });
+  });
+
+  it("reads \"don't analyze\" again before the embed call and sends nothing more once it is on", async () => {
+    let loads = 0;
+    const base = memoryQueue(["a note"]);
+    const memory = memoryQueue(["a note"], {
+      async loadItem(job) {
+        const item = await base.queue.loadItem(job);
+        loads++;
+        // Off when the job starts, on by the time describe has returned.
+        return item && { ...item, skipAi: loads > 1 };
+      },
+    });
+    let embedCalls = 0;
+    const ai = okAi({
+      async embed() {
+        embedCalls++;
+        return { embedding: [1], dimensions: 1, model: "test/embed", tokens: 3 };
+      },
+    });
+
+    expect(await runWorker(deps(memory.queue, ai).deps)).toMatchObject({ claimed: 1, done: 1 });
+    expect(loads).toBe(2);
+    expect(embedCalls).toBe(0);
+    // No description is handed over, but the describe call's tokens are still reported.
+    expect(memory.completed[0].result).toEqual({ content: null, embedding: null, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
   });
 
   it("retries with ai_error when a provider call throws, and still reports tokens already spent", async () => {

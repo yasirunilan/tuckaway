@@ -19,6 +19,11 @@ update public.jobs
 
 alter table public.jobs add column lock_token uuid;
 
+-- When the job was last handed to a worker. Unlike locked_at it is kept after
+-- the job ends: a user's newest claimed_at says when that user was last
+-- served, which is what makes claiming fair between users.
+alter table public.jobs add column claimed_at timestamptz;
+
 alter table public.jobs add constraint jobs_running_is_locked check (
   status <> 'running' or (locked_at is not null and lock_token is not null)
 );
@@ -30,6 +35,7 @@ alter table public.jobs add constraint jobs_last_error_is_code check (
 );
 
 create index jobs_running_idx on public.jobs (locked_at) where status = 'running';
+create index jobs_user_claimed_idx on public.jobs (user_id, claimed_at desc) where claimed_at is not null;
 
 -- ---------------------------------------------------------------------------
 -- claim_jobs: take up to p_limit due jobs, within the global and per-user caps
@@ -115,14 +121,26 @@ begin
        and j.run_after <= pg_catalog.now()
        and i.kind = any (p_item_kinds)
   ),
+  served as (
+    -- When each waiting user last had any job claimed. Null: never.
+    select w.user_id,
+           (select max(j.claimed_at) from public.jobs j where j.user_id = w.user_id) as last_claimed
+      from (select distinct r.user_id from ranked r) w
+  ),
   chosen as (
-    -- Ordering by position first serves users round-robin: everyone's oldest
-    -- job comes before anyone's second.
+    -- Fairness between users, within one claim and across claims:
+    --   1. everyone's oldest job comes before anyone's second (position);
+    --   2. among jobs at the same position, the user who was served longest
+    --      ago goes first, and a user who was never served goes before all;
+    --   3. remaining ties go to the job that has been due longest.
+    -- So a user with a large backlog is never chosen ahead of a user who
+    -- was served less recently, or never, and has a job due.
     select r.id
       from ranked r
+      join served s on s.user_id = r.user_id
       left join running u on u.user_id = r.user_id
      where r.position <= p_per_user_max - coalesce(u.n, 0)
-     order by r.position, r.run_after, r.id
+     order by r.position, s.last_claimed asc nulls first, r.run_after, r.id
      limit v_room
   ),
   locked as (
@@ -136,6 +154,7 @@ begin
   update public.jobs j
      set status = 'running',
          locked_at = pg_catalog.clock_timestamp(),
+         claimed_at = pg_catalog.clock_timestamp(),
          lock_token = pg_catalog.gen_random_uuid(),
          attempts = j.attempts + 1
     from locked l
@@ -175,6 +194,12 @@ $$;
 --
 -- There is no item parameter on purpose. The item always comes from the job
 -- row, so a caller cannot attach content to any other item.
+--
+-- "Don't analyze" is enforced here, at the moment of writing. If the item's
+-- skip_ai is true now, the description and vector passed in are discarded:
+-- the job still finishes, the item still becomes ready, and tokens already
+-- spent are still counted. The worker checks the switch earlier too, but only
+-- this check cannot be raced.
 -- ---------------------------------------------------------------------------
 create function public.complete_enrich_job(
   p_job_id           uuid,
@@ -199,8 +224,30 @@ security invoker
 set search_path = ''
 as $$
 declare
-  v_job public.jobs%rowtype;
+  v_item_id uuid;
+  v_job     public.jobs%rowtype;
+  v_skip_ai boolean;
 begin
+  -- A job's item never changes, so it can be read before any lock is taken.
+  select j.item_id into v_item_id
+    from public.jobs j
+   where j.id = p_job_id and j.user_id = p_user_id;
+  if not found then
+    return false;
+  end if;
+
+  -- The item is locked before the job, the same order in which deleting an
+  -- item reaches its jobs, so the two cannot deadlock. The lock also makes a
+  -- concurrent change to skip_ai wait until this transaction ends, so the
+  -- value read here is the value at commit.
+  select i.skip_ai into v_skip_ai
+    from public.items i
+   where i.id = v_item_id and i.user_id = p_user_id
+     for update;
+  if not found then
+    return false;
+  end if;
+
   select * into v_job
     from public.jobs j
    where j.id = p_job_id and j.user_id = p_user_id
@@ -213,7 +260,7 @@ begin
     return false;
   end if;
 
-  if coalesce(p_store_content, false) then
+  if coalesce(p_store_content, false) and not v_skip_ai then
     insert into public.item_content (item_id, user_id, title, summary, item_type, tags, extracted_text, model)
     values (v_job.item_id, v_job.user_id, p_title, p_summary, p_item_type, coalesce(p_tags, '{}'), p_extracted_text, p_model)
     on conflict (item_id) do update
@@ -226,7 +273,7 @@ begin
       where public.item_content.user_id = excluded.user_id;
   end if;
 
-  if p_embedding is not null then
+  if p_embedding is not null and not v_skip_ai then
     insert into public.item_embeddings (item_id, user_id, model, dimensions, embedding)
     values (v_job.item_id, v_job.user_id, p_embedding_model, pg_catalog.cardinality(p_embedding), p_embedding::extensions.vector)
     on conflict (item_id, model) do update
@@ -268,9 +315,23 @@ security invoker
 set search_path = ''
 as $$
 declare
-  v_job  public.jobs%rowtype;
-  v_wait interval;
+  v_item_id uuid;
+  v_job     public.jobs%rowtype;
+  v_wait    interval;
 begin
+  select j.item_id into v_item_id
+    from public.jobs j
+   where j.id = p_job_id and j.user_id = p_user_id;
+  if not found then
+    return 'stale';
+  end if;
+
+  -- Item before job, as in complete_enrich_job.
+  perform 1
+     from public.items i
+    where i.id = v_item_id and i.user_id = p_user_id
+      for update;
+
   select * into v_job
     from public.jobs j
    where j.id = p_job_id and j.user_id = p_user_id

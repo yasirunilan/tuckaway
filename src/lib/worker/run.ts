@@ -8,8 +8,10 @@ import type { Queue } from "./queue";
 
 /**
  * Fixed time limits. They depend on each other:
- *   job timeout < stop-claiming margin, so a round that starts always ends
- *   inside the run budget; run budget < the route's maxDuration; and
+ *   the last round can start when the stop-claiming margin is all that is
+ *   left of the budget, and then takes at most one claim, one job timeout and
+ *   two more database calls (store the result; record a failure if that
+ *   fails). That worst case must end before the route's maxDuration, and
  *   maxDuration < visibility timeout, so a lock can only expire after the
  *   run that took it is certainly over. A unit test checks these relations.
  */
@@ -23,6 +25,12 @@ export const WORKER_LIMITS = {
   /** A lock older than this is treated as abandoned. */
   visibilitySeconds: 300,
 } as const;
+
+/**
+ * One database call is given up after this long. Not a per-run option: it
+ * belongs to the queue, which the route builds with its default.
+ */
+export { DEFAULT_DB_TIMEOUT_MS } from "./queue";
 
 export type WorkerOptions = {
   /** Jobs claimed per round and run side by side. */
