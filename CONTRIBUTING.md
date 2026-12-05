@@ -19,6 +19,7 @@ Setup is described in the [README](README.md). Before you push:
 ```sh
 pnpm check     # lint, type check, unit tests
 pnpm test:db   # cross-account isolation tests; needs `pnpm db:start`
+pnpm build && pnpm test:built   # security headers on every reply of the built app; needs `pnpm db:start`
 ```
 
 Rules that every change must keep:

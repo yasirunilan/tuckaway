@@ -1,0 +1,197 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+
+import { COMPANION_HEADERS, contentSecurityPolicy, storageOrigin } from "@/lib/security/headers";
+
+import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
+import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
+
+// Every reply of the built app carries the content security policy and its
+// companion headers, each exactly once, with exactly the expected value:
+// pages and endpoints from the route list of the build, signed out and as two
+// accounts, the proxy's own redirects and refusals, error replies and static
+// files. A page's scripts all carry that reply's nonce, and it is new on every
+// request. Needs `pnpm build` and the local Supabase stack.
+
+const BASE = inject("builtApp");
+const ROOT = process.cwd();
+const STORAGE = storageOrigin(inject("supabase").url);
+const NONCE = /'nonce-([A-Za-z0-9+/]{24})'/;
+const FIXED = contentSecurityPolicy({ nonce: null, storageOrigin: STORAGE, development: false });
+const withNonce = (nonce: string) => contentSecurityPolicy({ nonce, storageOrigin: STORAGE, development: false });
+
+type Reply = { status: number; headers: Map<string, string[]>; body: string };
+
+/** One request, no redirects followed, every header line kept so a repeat is seen. */
+function send(pathname: string, options: { method?: string; cookie?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { ...options.headers };
+    if (options.cookie) headers.cookie = options.cookie;
+    const req = request(new URL(pathname, BASE), { method: options.method ?? "GET", headers }, (res) => {
+      const lines = new Map<string, string[]>();
+      for (let i = 0; i < res.rawHeaders.length; i += 2) {
+        const name = res.rawHeaders[i].toLowerCase();
+        lines.set(name, [...(lines.get(name) ?? []), res.rawHeaders[i + 1]]);
+      }
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => (body += chunk));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: lines, body }));
+    });
+    req.on("error", reject);
+    req.end(options.body);
+  });
+}
+
+/** The policy a reply must carry: with a nonce where the proxy ran, the fixed one where it does not. */
+function expectSecurityHeaders(reply: Reply, proxied: boolean): string | null {
+  const policies = reply.headers.get("content-security-policy") ?? [];
+  expect(policies).toHaveLength(1);
+  const [policy] = policies;
+  for (const loose of ["'unsafe-inline'", "'unsafe-eval'", "data:", "*"]) expect(policy.split(/[ ;]+/)).not.toContain(loose);
+  let nonce: string | null = null;
+  if (proxied) {
+    nonce = policy.match(NONCE)?.[1] ?? null;
+    expect(nonce).not.toBeNull();
+    expect(policy).toBe(withNonce(nonce!));
+  } else {
+    expect(policy).toBe(FIXED);
+  }
+  for (const { key, value } of COMPANION_HEADERS) expect(reply.headers.get(key.toLowerCase())).toEqual([value]);
+  return nonce;
+}
+
+/** Every script in a page carries this reply's nonce, and nothing in it is an inline handler. */
+function expectNoncedPage(reply: Reply, nonce: string) {
+  const scripts = reply.body.match(/<script\b[^>]*>/g) ?? [];
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const tag of scripts) expect(tag).toContain(` nonce="${nonce}"`);
+  expect(reply.body).not.toMatch(/<[a-z][^>]*\son[a-z]+=/i);
+}
+
+/** The routes of the build, from its own manifest, so a new route is covered without being listed. */
+function builtRoutes(): string[] {
+  const manifest = JSON.parse(readFileSync(path.join(ROOT, ".next", "app-path-routes-manifest.json"), "utf8")) as Record<string, string>;
+  return [...new Set(Object.values(manifest))].sort();
+}
+
+const ROUTES = builtRoutes();
+let owner: SessionUser;
+let other: SessionUser;
+
+beforeAll(async () => {
+  owner = await signIn(await createUserWithData("csp-owner"));
+  other = await signIn(await createUserWithData("csp-other"));
+  await parkQueuedJobs(owner, other);
+});
+
+afterAll(async () => {
+  await deleteUser(owner);
+  await deleteUser(other);
+});
+
+function concrete(route: string, itemId: string): string {
+  return route.replace("[...rest]", "no/such/page").replace("[id]", itemId);
+}
+
+const STATIC_ROUTES = new Set(["/favicon.ico"]);
+
+describe("the route list of the build", () => {
+  it("holds the pages and endpoints of the app", () => {
+    expect(ROUTES).toEqual(expect.arrayContaining(["/", "/sign-in", "/items/[id]", "/[...rest]", "/api/items", "/api/search", "/api/capture", "/api/session"]));
+  });
+});
+
+describe("every route, signed out and as two accounts", () => {
+  const visitors = ["signed out", "owner", "other account"] as const;
+  const cookieOf = (who: (typeof visitors)[number]) => (who === "signed out" ? undefined : cookieHeader((who === "owner" ? owner : other).jar));
+
+  it.each(ROUTES.flatMap((route) => visitors.flatMap((who) => ["GET", "POST"].map((method) => [route, who, method] as const))))(
+    "%s, %s, %s",
+    async (route, who, method) => {
+      // The owner's own item, so the other account asks for an item that is not theirs.
+      const reply = await send(concrete(route, owner.itemId), { method, cookie: cookieOf(who), headers: { "content-type": "application/json" }, body: method === "POST" ? "{" : undefined });
+      const nonce = expectSecurityHeaders(reply, !STATIC_ROUTES.has(route));
+      if (nonce && reply.status === 200 && (reply.headers.get("content-type")?.[0] ?? "").startsWith("text/html")) expectNoncedPage(reply, nonce);
+    },
+  );
+
+  it("sends both accounts the same policy, apart from the nonce", async () => {
+    const policies = await Promise.all([owner, other].map(async (user) => (await send("/", { cookie: cookieHeader(user.jar) })).headers.get("content-security-policy")?.[0]));
+    expect(policies.map((policy) => policy?.replace(NONCE, "'nonce-…'"))).toEqual([withNonce("x".repeat(24)).replace(NONCE, "'nonce-…'"), withNonce("x".repeat(24)).replace(NONCE, "'nonce-…'")]);
+  });
+});
+
+describe("pages", () => {
+  it.each([
+    ["home", "/", true],
+    ["an item", "/items/{item}", true],
+    ["an unknown address", "/no/such/page", true],
+    ["the sign-in page", "/sign-in", false],
+  ])("%s: every script carries the reply's nonce, which is new on every request", async (_what, pattern, signedIn) => {
+    const address = pattern.replace("{item}", owner.itemId);
+    const cookie = signedIn ? cookieHeader(owner.jar) : undefined;
+    const nonces = new Set<string>();
+    for (let i = 0; i < 5; i += 1) {
+      const reply = await send(address, { cookie });
+      expect(reply.status).toBe(200);
+      const nonce = expectSecurityHeaders(reply, true)!;
+      expectNoncedPage(reply, nonce);
+      nonces.add(nonce);
+    }
+    expect(nonces.size).toBe(5);
+  });
+});
+
+describe("replies the proxy and the framework make", () => {
+  const signedIn = () => cookieHeader(owner.jar);
+
+  it.each([
+    ["the redirect to sign-in", "/", undefined, undefined, 307],
+    ["the 401 from an endpoint", "/api/items", undefined, undefined, 401],
+    ["the redirect home from sign-in", "/sign-in", signedIn, undefined, 307],
+    ["the 404 for an undecodable endpoint", "/api/items/%zz", signedIn, undefined, 404],
+    ["the redirect for an undecodable page", "/items/%zz", signedIn, undefined, 307],
+    ["the 405 for a method a route lacks", "/api/search", signedIn, "GET", 405],
+    ["a refused POST", "/api/search", signedIn, "POST", 403],
+    // The catch-all page answers it, and pages are now rendered per request,
+    // so the not-found screen comes with 200.
+    ["an endpoint no route has", "/api/nothing-here", signedIn, undefined, 200],
+  ])("%s", async (_what, address, cookie, method, status) => {
+    const reply = await send(address, { cookie: cookie?.(), method });
+    expect(reply.status).toBe(status);
+    expectSecurityHeaders(reply, true);
+  });
+
+  const media = readdirSync(path.join(ROOT, ".next", "static", "media")).filter((name) => name.endsWith(".woff2"));
+  const chunks = readdirSync(path.join(ROOT, ".next", "static", "chunks"));
+
+  it.each([
+    ["a script file", `/_next/static/chunks/${chunks.find((name) => name.endsWith(".js"))}`, 200],
+    ["a style file", `/_next/static/chunks/${chunks.find((name) => name.endsWith(".css"))}`, 200],
+    ["a font file", `/_next/static/media/${media[0]}`, 200],
+    ["the favicon", "/favicon.ico", 200],
+    // Both are answered by the catch-all page, without the proxy, so without
+    // a nonce: the fixed policy lets no script run and the page stays blank.
+    ["an unknown static file", "/_next/static/chunks/no-such-file.js", 200],
+    ["an unknown address under /_next/static/", "/_next/static/no-such-thing", 200],
+    ["a refused image optimizer request", "/_next/image?url=%2Fno-such.png&w=64&q=75", 400],
+  ])("%s, which the proxy never sees, carries the fixed policy", async (_what, address, status) => {
+    const reply = await send(address);
+    expect(reply.status).toBe(status);
+    expectSecurityHeaders(reply, false);
+  });
+
+  it("an image from the image optimizer carries Next.js's own, stricter image policy in place of the fixed one", async () => {
+    // The app draws no image through it, but the address answers. Next.js sets
+    // this header itself on the image it returns, and it replaces ours; the
+    // companions stay.
+    const reply = await send("/_next/image?url=%2Ffavicon.ico&w=64&q=75");
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("content-security-policy")).toEqual(["script-src 'none'; frame-src 'none'; sandbox;"]);
+    for (const { key, value } of COMPANION_HEADERS) expect(reply.headers.get(key.toLowerCase())).toEqual([value]);
+  });
+});

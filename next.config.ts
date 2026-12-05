@@ -1,5 +1,13 @@
 import type { NextConfig } from "next";
 
+// By relative path: the "@/" alias is not available to this file.
+import { fixedSecurityHeaders, storageOrigin } from "./src/lib/security/headers";
+
+// Read here, when the app is built and when it starts, so a storage setting
+// that cannot be used stops both. Unset is allowed: the policy is then built
+// without a storage origin (CI builds with no settings).
+const STORAGE_ORIGIN = storageOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL);
+
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
@@ -8,6 +16,19 @@ const nextConfig: NextConfig = {
     // The app has two root layouts and none above them (see src/app/document.tsx),
     // so the page for an address that matches no route cannot come from a layout.
     globalNotFound: true,
+  },
+  // Every reply gets the companion headers and the fixed content security
+  // policy, which allows no script. The proxy replaces that policy with one
+  // holding a fresh nonce on every reply it handles; this rule is what covers
+  // the paths it does not see, such as /_next/static/. See
+  // src/lib/security/headers.ts.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: fixedSecurityHeaders({ storageOrigin: STORAGE_ORIGIN, development: process.env.NODE_ENV === "development" }),
+      },
+    ];
   },
   turbopack: {
     rules: {

@@ -23,6 +23,7 @@ process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "test-publishable-key";
 const { proxy, config } = await import("./proxy");
 const { NOT_FOUND_BODY, NOT_FOUND_PATH, PUBLIC_PATHS, UNAUTHORIZED_BODY } = await import("./lib/auth/routes");
 const { unstable_doesMiddlewareMatch } = await import("next/experimental/testing/server");
+const { contentSecurityPolicy, storageOrigin } = await import("./lib/security/headers");
 
 const ORIGIN = "http://localhost:3000";
 const NO_STORE = "private, no-store";
@@ -63,7 +64,13 @@ const BROKEN_PATHS = [
 
 const ask = (path: string, method = "GET") => proxy(new NextRequest(new URL(path, ORIGIN), { method }));
 const passedOn = (response: Response) => response.headers.get("x-middleware-next") === "1";
-const whole = async (response: Response) => ({ status: response.status, headers: [...response.headers].sort(), body: await response.text() });
+// The policy's nonce is new on every request, so two replies are compared with it masked.
+const masked = (value: string) => value.replace(/'nonce-[^']+'/g, "'nonce-…'");
+const whole = async (response: Response) => ({
+  status: response.status,
+  headers: [...response.headers].map(([name, value]) => [name, masked(value)]).sort(),
+  body: await response.text(),
+});
 
 beforeEach(() => {
   session.signedIn = false;
@@ -148,5 +155,67 @@ describe("an address whose percent escape cannot be decoded", () => {
   it.each(["/api/items/a%20b", "/items/%E2%9C%93", "/api/items/%2e%2e", "/a%25zz"])("signed in, the well-formed escape in %s is passed on", async (path) => {
     session.signedIn = true;
     expect(passedOn(await ask(path))).toBe(true);
+  });
+});
+
+describe("the content security policy on every reply the proxy handles", () => {
+  const NONCE = /'nonce-([A-Za-z0-9+/]{24})'/;
+  const nonceOf = (response: Response) => response.headers.get("content-security-policy")?.match(NONCE)?.[1];
+  const expected = (nonce: string) =>
+    contentSecurityPolicy({ nonce, storageOrigin: storageOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL), development: false });
+
+  const cases: [string, boolean, string, string][] = [
+    ["a page passed on, signed in", true, "GET", "/"],
+    ["an endpoint passed on, signed in", true, "GET", "/api/items"],
+    ["a form post passed on, signed in", true, "POST", "/"],
+    ["the sign-in page, signed out", false, "GET", "/sign-in"],
+    ["the redirect to sign-in", false, "GET", "/"],
+    ["the 401 from an endpoint", false, "GET", "/api/items"],
+    ["the redirect home from sign-in", true, "GET", "/sign-in"],
+    ["the 404 for an undecodable endpoint", true, "GET", "/api/items/%zz"],
+    ["the redirect to not-found", true, "GET", "/items/%zz"],
+  ];
+
+  it.each(cases)("%s carries the policy with its own nonce", async (_what, signedIn, method, path) => {
+    session.signedIn = signedIn;
+    const response = await ask(path, method);
+    const nonce = nonceOf(response);
+    expect(nonce).toBeDefined();
+    expect(response.headers.get("content-security-policy")).toBe(expected(nonce!));
+  });
+
+  it.each(cases.slice(0, 4))("%s hands Next.js the same policy, so the page's scripts get the nonce", async (_what, signedIn, method, path) => {
+    session.signedIn = signedIn;
+    const response = await ask(path, method);
+    expect(passedOn(response)).toBe(true);
+    expect(response.headers.get("x-middleware-override-headers")?.split(",")).toContain("content-security-policy");
+    expect(response.headers.get("x-middleware-request-content-security-policy")).toBe(response.headers.get("content-security-policy"));
+  });
+
+  it("makes a new nonce for every request", async () => {
+    session.signedIn = true;
+    const nonces = new Set<string | undefined>();
+    for (let i = 0; i < 50; i += 1) nonces.add(nonceOf(await ask("/")));
+    expect(nonces.size).toBe(50);
+    expect(nonces.has(undefined)).toBe(false);
+  });
+
+  it("replaces a policy the visitor sent with the request", async () => {
+    session.signedIn = true;
+    const sent = "script-src 'unsafe-inline' 'nonce-AAAAAAAAAAAAAAAAAAAAAAAA'";
+    const response = await proxy(new NextRequest(new URL("/", ORIGIN), { headers: { "content-security-policy": sent } }));
+    expect(response.headers.get("x-middleware-request-content-security-policy")).toBe(response.headers.get("content-security-policy"));
+    expect(response.headers.get("content-security-policy")).not.toContain("unsafe-inline");
+    expect(nonceOf(response)).not.toBe("AAAAAAAAAAAAAAAAAAAAAAAA");
+  });
+
+  it("sets none of the companion headers, which come from next.config.ts alone", async () => {
+    for (const signedIn of [false, true]) {
+      session.signedIn = signedIn;
+      const response = await ask("/");
+      for (const name of ["x-content-type-options", "x-frame-options", "referrer-policy", "permissions-policy"]) {
+        expect(response.headers.get(name)).toBeNull();
+      }
+    }
   });
 });

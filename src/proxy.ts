@@ -2,18 +2,37 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { contentSecurityPolicy, CSP_HEADER, storageOrigin } from "@/lib/security/headers";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
 
 type CookieToSet = { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] };
 
 /**
- * Runs before every page and endpoint. It keeps the session fresh and turns
- * signed-out visitors away. It is the first gate only: server actions, route
- * handlers and data reads check the session again with requireUser().
+ * A fresh nonce for one request: 18 bytes from the platform's secure random
+ * source, as base64. This is the only place the app makes one.
+ */
+function newNonce(): string {
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
+}
+
+/**
+ * Runs before every page and endpoint. It keeps the session fresh, turns
+ * signed-out visitors away and sets the content security policy. It is the
+ * first gate only: server actions, route handlers and data reads check the
+ * session again with requireUser().
  */
 export async function proxy(request: NextRequest) {
   const { url, publishableKey } = supabaseEnv();
+  // The nonce goes on the request, where Next.js reads it and stamps it on
+  // every script it renders for this page, and on the reply, where the
+  // browser enforces it. Any policy header the visitor sent is overwritten.
+  const policy = contentSecurityPolicy({
+    nonce: newNonce(),
+    storageOrigin: storageOrigin(url),
+    development: process.env.NODE_ENV === "development",
+  });
+  request.headers.set(CSP_HEADER, policy);
   const refreshed: CookieToSet[] = [];
   const cacheHeaders: Record<string, string> = {};
 
@@ -63,6 +82,10 @@ export async function proxy(request: NextRequest) {
   // refresh token works once, so dropping the new one would end the session.
   for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
   for (const [name, value] of Object.entries(cacheHeaders)) response.headers.set(name, value);
+  // Replaces the fixed policy from next.config.ts on every reply that passes
+  // through here, the proxy's own redirects and refusals included. The other
+  // security headers come from next.config.ts alone.
+  response.headers.set(CSP_HEADER, policy);
   // A reply made here (a redirect, a 401, a 404) is one visitor's answer and
   // is never for a cache, whatever the method. Neither is the reply to a form
   // post. Next.js sets its own header on the reply to a server action, from

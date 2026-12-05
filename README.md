@@ -37,6 +37,8 @@ pnpm dev                            # http://localhost:3000
 
 Fill in `.env.local` using the values that `pnpm db:start` prints: the project URL, the publishable key and the secret key. The AI settings are described in `.env.example`.
 
+The project URL is also written into the app's content security policy, as the one other origin pages may load images from and send requests to. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another shows no images and cannot upload. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
+
 ## Sign-in setup
 
 There are no passwords. You type your email address, receive an 8-digit code that works once and expires in 10 minutes, and type it in. You stay signed in on that browser until you sign out.
@@ -113,6 +115,7 @@ pnpm worker:run          # prints the counts of jobs claimed, done, retried and 
 ```sh
 pnpm check      # lint, type check and unit tests
 pnpm test:db    # cross-account isolation tests against the local database
+pnpm build && pnpm test:built   # security headers on every reply of the built app; needs the local database
 pnpm db:reset   # rebuild the local database from the migrations
 ```
 
