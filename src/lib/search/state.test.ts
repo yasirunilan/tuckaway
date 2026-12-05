@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { reasonLine } from "./reason";
-import { isSearching, queryToSearch, queryToSubmit, resultsLabel, searchFor, searchReducer, startSearch, type SearchAction, type SearchState } from "./state";
+import { isSearching, queryToRetry, queryToSearch, queryToSubmit, resultsLabel, retryFromButton, searchFor, searchReducer, startSearch, type SearchAction, type SearchState } from "./state";
 import type { SearchItem } from "./types";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
@@ -180,6 +180,31 @@ describe("when a search settles", () => {
   it("never puts the query into an announcement", () => {
     const states = [answered("SENTINEL", page(2)), answered("SENTINEL", page(0)), answered("SENTINEL", null), answered("SENTINEL", "signed_out"), run(answered("SENTINEL", page(2)), { type: "clear" })];
     for (const state of states) expect(state.announcement).not.toContain("SENTINEL");
+  });
+});
+
+describe("Try again", () => {
+  it("sends the query that failed, once", () => {
+    const failed = answered("pricing", null);
+    expect(queryToRetry(failed)).toBe("pricing");
+    // While it is on its way a second press sends nothing.
+    expect(queryToRetry(run(failed, { type: "start", query: "pricing" }))).toBeNull();
+    // Nothing failed: nothing to try again.
+    expect(queryToRetry(start())).toBeNull();
+    expect(queryToRetry(answered("pricing", page(1)))).toBeNull();
+    expect(queryToRetry(answered("pricing", "signed_out"))).toBeNull();
+  });
+
+  it("moves the focus to the search box before the button is disabled, then searches", () => {
+    const order: string[] = [];
+    retryFromButton({ focus: () => order.push("focus") }, () => order.push("retry"));
+    expect(order).toEqual(["focus", "retry"]);
+  });
+
+  it("still searches when the box is not there to focus", () => {
+    let sent = 0;
+    retryFromButton(null, () => sent++);
+    expect(sent).toBe(1);
   });
 });
 

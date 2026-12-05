@@ -123,8 +123,46 @@ describe("decideRoute", () => {
     expect(decideRoute(path, false)).toEqual({ action: "unauthorized" });
   });
 
-  it("lists exactly the sign-in page and the worker trigger as public", () => {
-    expect(PUBLIC_PATHS).toEqual(["/sign-in", "/api/worker/run"]);
+  // Changed with USE-17: a device with a capture token has no session, so the
+  // two capture endpoints are listed and check their caller themselves. A new
+  // entry here removes the proxy's check from a path, so adding one must be a
+  // deliberate change to this test.
+  it("lists exactly the sign-in page, the worker trigger and the two capture endpoints as public", () => {
+    expect(PUBLIC_PATHS).toEqual(["/sign-in", "/api/worker/run", "/api/capture", "/api/capture/upload"]);
+  });
+
+  it.each(["/api/capture", "/api/capture/upload"])(
+    "lets %s through, signed out or signed in, with or without a query string",
+    (path) => {
+      expect(decideRoute(path, false)).toEqual({ action: "continue" });
+      expect(decideRoute(path, false, "?x=1")).toEqual({ action: "continue" });
+      expect(decideRoute(path, true)).toEqual({ action: "continue" });
+    },
+  );
+
+  it.each([
+    "/api/capture/",
+    "/api/capture/upload/",
+    "/api/capture/upload/x",
+    "/api/capture/uploads",
+    "/api/capture/x",
+    "/api/capturex",
+    "/api/capture/Upload",
+    "/api/Capture",
+    "/API/capture",
+    "/api//capture",
+    "/api/capture%2Fupload",
+    "/api/capture/..",
+    "/api/capture/../items",
+    "/api/items",
+  ])("still turns a signed-out caller away from %s, which only looks like a capture endpoint", (path) => {
+    // 401 for an endpoint; a path in capitals is not an endpoint and is sent to sign-in.
+    expect(decideRoute(path, false)).toEqual(path.startsWith("/api/") ? { action: "unauthorized" } : { action: "redirect", to: expect.stringMatching(/^\/sign-in/) });
+  });
+
+  it("never sends the owner to a capture endpoint after sign-in", () => {
+    expect(safeNextPath("/api/capture")).toBe("/");
+    expect(safeNextPath("/api/capture/upload")).toBe("/");
   });
 
   it("never sends the owner to the worker trigger after sign-in", () => {

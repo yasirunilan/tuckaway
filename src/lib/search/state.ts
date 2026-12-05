@@ -144,6 +144,21 @@ export function queryToSubmit(state: SearchState): string | null {
   return answered && viewQuery(state.view) === query ? null : query;
 }
 
+/** The query "Try again" sends: the one that failed, unless it is already on its way. */
+export function queryToRetry(state: SearchState): string | null {
+  return state.view.kind === "error" && state.pending === null ? state.view.query : null;
+}
+
+/**
+ * What a press of "Try again" does, in this order. The button is disabled
+ * while the query is in flight and removed when it settles, so the focus is
+ * moved to the search box first and is never left on a button that is going.
+ */
+export function retryFromButton(box: { focus(): void } | null, retry: () => void): void {
+  box?.focus();
+  retry();
+}
+
 /** The section label for a search view, or null when the view has none. The home list names its own. */
 export function resultsLabel(view: SearchView): string | null {
   if (view.kind !== "results") return null;

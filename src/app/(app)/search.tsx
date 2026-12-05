@@ -11,9 +11,11 @@ import { MAX_QUERY_LENGTH } from "@/lib/search/query";
 import { reasonLine } from "@/lib/search/reason";
 import {
   isSearching,
+  queryToRetry,
   queryToSearch,
   queryToSubmit,
   resultsLabel,
+  retryFromButton,
   searchFor,
   SEARCHING_LABEL,
   SEARCHING_LABEL_MS,
@@ -109,7 +111,8 @@ function useSearch(owner: string, initial?: SearchState): Search {
     if (query !== null) run(query);
   };
   const retry = () => {
-    if (state.view.kind === "error" && state.pending === null) run(state.view.query);
+    const query = queryToRetry(state);
+    if (query !== null) run(query);
   };
   return { state, type, submit, retry, clear };
 }
@@ -180,6 +183,10 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
   const slow = state.pending?.slow === true;
   const hasText = state.text !== "";
 
+  // "Try again" is disabled and then removed once it is pressed, so the
+  // focus goes to the box at once and is never left on a button that is going.
+  const retryAndFocus = () => retryFromButton(box.current, search.retry);
+
   return (
     <>
       <div role="search" className="px-4 pt-3 md:px-0">
@@ -187,7 +194,7 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
           {LABEL}
         </label>
         <div className="relative">
-          <SearchIcon size={20} className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-muted" />
+          <SearchIcon size={20} className="pointer-events-none absolute top-1/2 left-[16px] -translate-y-1/2 text-muted" />
           <input
             ref={box}
             id={BOX_ID}
@@ -201,16 +208,17 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
             // The query is personal: the browser is asked not to keep it or offer it again.
             autoComplete="off"
             autoCapitalize="none"
-            // One pixel less padding with the 2px border, so the text does not
-            // move. Counted from rem, so it also holds at a larger text size.
-            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-12 text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[calc(3rem-1px)] ${hasText ? "pr-12 focus:pr-[calc(3rem-1px)]" : "pr-4 focus:pr-[calc(1rem-1px)]"}`}
+            // The side padding is in px, like the icons it makes room for,
+            // so the room for typing does not shrink at a larger text size.
+            // One pixel less with the 2px focus border, so the text does not move.
+            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-[48px] text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[47px] ${hasText ? "pr-[48px] focus:pr-[47px]" : "pr-[16px] focus:pr-[15px]"}`}
           />
           {hasText ? (
             <button
               type="button"
               aria-label="Clear search"
               onClick={clearAndFocus}
-              className={`absolute top-1/2 right-1 flex size-11 -translate-y-1/2 items-center justify-center rounded-control text-muted ${FOCUS}`}
+              className={`absolute top-1/2 right-[4px] flex size-[44px] -translate-y-1/2 items-center justify-center rounded-control text-muted ${FOCUS}`}
             >
               <CloseIcon size={20} />
             </button>
@@ -224,16 +232,16 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
       </p>
 
       <div aria-busy={state.pending ? true : undefined}>
-        {state.view.kind === "recent" ? children(slow) : <SearchView search={search} slow={slow} now={now} timeZone={timeZone} onClear={clearAndFocus} />}
+        {state.view.kind === "recent" ? children(slow) : <SearchView search={search} slow={slow} now={now} timeZone={timeZone} onClear={clearAndFocus} onRetry={retryAndFocus} />}
       </div>
     </>
   );
 }
 
-type SearchViewProps = { search: Search; slow: boolean; now: number; timeZone: string | undefined; onClear(): void };
+type SearchViewProps = { search: Search; slow: boolean; now: number; timeZone: string | undefined; onClear(): void; onRetry(): void };
 
 /** What shows in place of the home list while a search is on screen. */
-function SearchView({ search, slow, now, timeZone, onClear }: SearchViewProps) {
+function SearchView({ search, slow, now, timeZone, onClear, onRetry }: SearchViewProps) {
   const { view, pending } = search.state;
   if (view.kind === "recent") return null;
 
@@ -277,7 +285,7 @@ function SearchView({ search, slow, now, timeZone, onClear }: SearchViewProps) {
               {/* The outlined button, but as wide as its label and 44px tall, as the design gives it here. */}
               <button
                 type="button"
-                onClick={search.retry}
+                onClick={onRetry}
                 disabled={pending !== null}
                 className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
               >

@@ -595,6 +595,7 @@ The words are "match" and "matches" throughout, never "results" or "hits".
 - **Escape** in the box clears it when it holds text and keeps focus there. With the box empty, Escape does nothing.
 - **Clear button** and **"Clear search"** empty the box, bring back the list, scroll to the top and put focus in the box.
 - **The wordmark** on home, while a query is showing, does the same as "Clear search".
+- **"Try again"** sends the same query and puts focus in the box, so focus is never left on a button that is about to go.
 - **"/"** on desktop puts focus in the box when focus is not in a field and no dialog is open. It is not advertised on screen.
 - Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Rows are not focusable until they are links.
 - Saving while a query is showing does not change the results and does not clear the box. The new item is at the top of "Recent" when the search is cleared.
@@ -618,7 +619,7 @@ The same text twice in a row is still announced. The error and signed-out blocks
 ### Sizes, text size and themes
 
 - Every target is at least 44px: the clear button is 44 by 44px inside the box, text buttons are 44px tall.
-- At 200% text: the box grows with its text (height in rem); the magnifier and cross icons stay 20px and the clear button stays at least 44px; the placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 56px.
+- At 200% text: the box grows taller with its text (height in rem). The magnifier and cross icons stay 20px, the clear button stays 44 by 44px, and the space kept for them stays 48px on each side, all in px, so the room for typing does not shrink. The placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 56px.
 - At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
 - Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
 - Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
@@ -657,8 +658,7 @@ Built as specified above. Notes from the build, for the designer's review:
 
 - The add control now comes after the list in the document, so the phone Save button is last in the tab order, as the order above gives it. On desktop Save is in the top bar as before.
 - With one character in the box and no Enter, the list stays as "Recent" and nothing is announced.
-- The box's focus border takes one pixel from the padding, counted from rem, so the text does not move on focus at any text size. The older fields count that pixel from px and shift slightly at a larger text size; they are unchanged.
-- At 320px wide with 200% text the box has room for about five characters between the magnifier and the clear button. Nothing scrolls sideways.
+- The box's side padding and its focus-border pixel are counted in px, because the icons beside the text do not grow with text size. At 320px wide with 200% text about nine characters fit. Nothing scrolls sideways.
 - With the fake embedding model, a word can come back as "Similar in meaning" for an unrelated item by chance. That is the stand-in model, not the screen.
 - Looked at in Chrome against a production build, dark theme: box empty, results with each reason line, best 50, no matches, error and "Try again", clearing by the button, Escape, the wordmark and "/", desktop width, 390px and 320px wide in a frame, 200% text. Not seen in a browser, covered by render tests only: "Searching…", signed out, the out-of-date notice over a search, the light theme, a real phone keyboard, a screen reader.
 

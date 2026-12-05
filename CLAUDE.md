@@ -14,7 +14,7 @@ A private, open-source "save it now, find it later" app. Read `README.md` for se
 ## Rules every change must keep
 
 1. Every new table has a non-null `user_id`, row-level security, and cross-account tests in `tests/db/`.
-2. The service key is used only by server-side worker code, and every query made with it filters by `user_id`.
+2. The service key is used only by server-side worker code and the two capture-token modules (`src/lib/tokens/manage.ts`, `src/lib/capture/token-context.ts`), and every call made with it is tied to exactly one user.
 3. No provider-specific AI code outside `src/lib/ai/`.
 4. Fetched pages, uploaded images and AI replies are untrusted input.
 5. No secrets, personal data or item content in the repository or in logs.

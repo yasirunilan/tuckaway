@@ -315,6 +315,8 @@ describe("search on home", () => {
     expect(html).toContain('placeholder="Search everything you&#x27;ve saved"');
     expect(html).toContain('maxLength="200"');
     expect(html).toContain('autoComplete="off"');
+    // The room kept for the icons is in px, like the icons, so it does not grow with text size.
+    expect(html).toMatch(/<input[^>]*class="[^"]*\bpl-\[48px\][^"]*\bpr-\[16px\]/);
     expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("home-row"));
     // An empty box has no clear button, and the status region is empty.
     expect(html).not.toContain("Clear search");
@@ -388,7 +390,9 @@ describe("search on home", () => {
   it("shows the error with a way to try again", () => {
     const html = show(settled(null));
     expect(html).toContain("Search didn&#x27;t work");
-    expect(html).toContain("Try again");
+    expect(html).toMatch(/<button type="button" class="[^"]*">Try again<\/button>/);
+    // While the same query is on its way again the button cannot be pressed twice.
+    expect(show(searched(ALICE, { type: "settle", query: QUERY, outcome: null }, { type: "start", query: QUERY }))).toMatch(/<button type="button" disabled="" class="[^"]*">Try again<\/button>/);
     expect(html).not.toContain("home-row");
     expectOnlyOwnMarkup(html);
   });
