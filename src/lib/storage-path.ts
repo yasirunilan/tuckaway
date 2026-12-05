@@ -4,10 +4,16 @@ const MAX_PATH_CHARS = 512;
  * Whether a stored file path lies in this user's own folder: the first part
  * of the path is exactly the user's id, and no part can climb out of it.
  *
- * The worker reads files with the service key, which no storage rule holds
- * back, so this is asked twice before every read: by the image step with the
- * item's owner, and by the queue module with the job's owner. A database
- * check on `items.file_path` says the same and is the backstop (threat 4).
+ * This is the one rule for every storage call made with the service key,
+ * which no storage rule holds back (threat 4). It belongs to neither caller:
+ *
+ *   - the worker asks it twice before every read: the image step with the
+ *     item's owner, and the queue module with the job's owner;
+ *   - the capture-token context asks it before it signs an upload link or
+ *     looks a file up, with the user the database returned for the token.
+ *
+ * The database check on `items.file_path` is weaker and is not the defence:
+ * it looks only for a literal "..".
  */
 export function isInOwnFolder(userId: string, path: string): boolean {
   if (!userId || path.length > MAX_PATH_CHARS) return false;

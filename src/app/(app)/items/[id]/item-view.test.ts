@@ -1,0 +1,374 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import type { ItemDetail } from "@/lib/items/detail";
+import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
+
+import { SaveProvider } from "../../save-provider";
+import { ItemLoadError, ItemScreen } from "./item-view";
+
+// There is no router outside the app. The page asks it for nothing while it
+// is drawn; `notFound` is called only after a reply these tests never get.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh() {}, back() {} }),
+  notFound: () => {
+    throw new Error("NEXT_NOT_FOUND");
+  },
+}));
+
+// What the browser is sent for a hostile item (threats 17 and 19). The page
+// is rendered to a string the way the server renders it, and the string is
+// searched for any element or attribute the page did not write itself.
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
+const STORAGE_LINK = "http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.png?token=signed-token-value";
+
+function detail(change: Partial<ItemDetail> = {}): ItemDetail {
+  return {
+    id: ID,
+    kind: "link",
+    status: "ready",
+    createdAt: "2026-11-12T14:05:09.000000Z",
+    skipAi: false,
+    title: "A title",
+    url: "https://www.example.com/page?x=1",
+    note: null,
+    summary: null,
+    tags: [],
+    text: null,
+    tokenLabel: null,
+    image: null,
+    ...change,
+  };
+}
+
+function render(item: ItemDetail, shared: SaveState = INITIAL_SAVE_STATE): string {
+  return renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(ItemScreen, { owner: OWNER, initial: item })));
+}
+
+const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+
+const HOSTILE = [
+  '<script>alert("x")</script>',
+  '<img src=x onerror="alert(1)">',
+  '"><svg onload=alert(1)>',
+  '<a href="javascript:alert(1)">click</a>',
+  "javascript:alert(1)",
+  "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+  "vbscript:msgbox(1)",
+  "</p></section><iframe src=//evil.example></iframe>",
+  '" class="fixed inset-0" style="background:url(//evil.example)" onclick="alert(1)" x="',
+  "' onmouseover='alert(1)",
+  "{{constructor.constructor('alert(1)')()}}",
+  "photo‮gnp.exe",
+  "nul\u0000byte",
+  "lone \ud800 surrogate \udc00 pair",
+  "<style>*{display:none}</style><base href=//evil.example><meta http-equiv=refresh content=0>",
+];
+
+// Everything the page itself is built from. React escapes every `<` and `"`
+// in text and in attribute values, so each real tag in the output is one the
+// page wrote. Saved text that became markup would show up as a tag or an
+// attribute that is not on these lists.
+const TAGS = new Set(["article", "header", "section", "h1", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "a", "dialog", "svg", "path", "rect", "circle"]);
+const ATTRIBUTES = new Set([
+  ...["class", "role", "type", "disabled", "dir", "id", "dateTime", "aria-hidden", "aria-expanded", "aria-labelledby", "aria-label", "focusable"],
+  ...["href", "target", "rel", "referrerPolicy", "src", "alt", "loading", "decoding"],
+  ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
+]);
+// The two attributes saved data may reach, each through its one function.
+const DATA_ATTRIBUTES = new Set(["href", "src", "dateTime"]);
+
+type Tag = { name: string; attributes: Map<string, string> };
+
+function tagsOf(html: string): Tag[] {
+  return [...html.matchAll(/<([^\s>/!]+)((?:\s+[^\s="/>]+(?:="[^"]*")?)*)\s*\/?>/g)].map(([, name, rest]) => ({
+    name,
+    attributes: new Map([...rest.matchAll(/([^\s="/]+)(?:="([^"]*)")?/g)].map(([, attribute, value]) => [attribute, value ?? ""])),
+  }));
+}
+
+function expectOnlyOwnMarkup(html: string) {
+  // Every `<` in the output opens or closes a tag: none is left over from text.
+  const all = [...html.matchAll(/<\/?([^\s>/]+)([^>]*)>/g)];
+  expect(all.length).toBeGreaterThan(0);
+  expect(html.replace(/<\/?[^\s>/]+[^>]*>/g, "")).not.toContain("<");
+  for (const [, name, attributes] of all) {
+    expect(TAGS.has(name), `tag <${name}>`).toBe(true);
+    for (const [, attribute] of attributes.matchAll(/([^\s="/]+)(?:="[^"]*")?/g)) {
+      expect(ATTRIBUTES.has(attribute), `attribute ${attribute} on <${name}>`).toBe(true);
+    }
+  }
+}
+
+/** No attribute but the two allowed ones holds `marker`. */
+function expectNotInAttributes(html: string, marker: string) {
+  for (const tag of tagsOf(html)) {
+    for (const [attribute, value] of tag.attributes) {
+      if (DATA_ATTRIBUTES.has(attribute)) continue;
+      expect(value.includes(marker), `${attribute} on <${tag.name}>`).toBe(false);
+    }
+  }
+}
+
+const anchors = (html: string) => tagsOf(html).filter((tag) => tag.name === "a");
+const hostileEverywhere = (text: string) =>
+  detail({ title: text, note: text, summary: text, tags: [text, text], text: { start: text, more: false }, url: `https://example.com/${encodeURI("p")}`, tokenLabel: text });
+
+describe("the item page, rendered", () => {
+  it("draws a ready link with its title, kind, time, host, address, note, summary, tags and page text", () => {
+    const html = render(detail({ note: "my note\nline two", summary: "A summary.", tags: ["one", "two"], text: { start: "page text", more: false } }));
+    expect(html).toContain('<h1 class="font-serif text-heading font-medium wrap-anywhere"><span class="sr-only">Link: </span><bdi>A title</bdi></h1>');
+    expect(html).toContain('<time dateTime="2026-11-12T14:05:09.000000Z">12 Nov 2026 at 14:05</time>');
+    expect(html).toContain("<bdi>www.example.com</bdi>");
+    expect(html).toContain("<bdi>https://www.example.com/page?x=1</bdi>");
+    expect(html).toContain("Your note");
+    expect(html).toContain("my note\nline two");
+    expect(html).toContain("Summary");
+    expect(html).toContain("Written automatically. It may be wrong.");
+    expect(html).toContain("<bdi>one</bdi>");
+    expect(html).toContain("Text from the page");
+    expect(html).toContain("Copy link");
+    expect(html).not.toContain("Added with");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("has exactly one link out, to the parsed address, in a new tab that is told nothing", () => {
+    const html = render(detail({ note: "https://other.example/", summary: "see https://third.example/", text: { start: "http://fourth.example", more: false } }));
+    const links = anchors(html);
+    expect(links).toHaveLength(1);
+    expect(Object.fromEntries(links[0].attributes)).toMatchObject({
+      href: "https://www.example.com/page?x=1",
+      target: "_blank",
+      rel: "noopener noreferrer",
+      referrerPolicy: "no-referrer",
+    });
+    expect(html).toContain('Open link<span class="sr-only"> to <bdi>www.example.com</bdi> in a new tab</span>');
+  });
+
+  it("shows the host in its ASCII form, whole, with its port, and links to that same host", () => {
+    const html = render(detail({ url: "https://www.bücher.example:8443/katalog", title: null }));
+    expect(html).toContain("<bdi>www.xn--bcher-kva.example:8443</bdi>");
+    expect(anchors(html)[0].attributes.get("href")).toBe("https://www.xn--bcher-kva.example:8443/katalog");
+    // With no title, the heading is the host too, never the address.
+    expect(html).toContain('<span class="sr-only">Link: </span><bdi>www.xn--bcher-kva.example:8443</bdi>');
+    // A look-alike name is shown as what it is.
+    const cyrillic = render(detail({ url: "https://аpple.example/" }));
+    expect(cyrillic).toContain("<bdi>xn--pple-43d.example</bdi>");
+    expect(cyrillic).not.toContain("<bdi>аpple.example</bdi>");
+  });
+
+  it.each([
+    "javascript:alert(1)",
+    "JaVaScRiPt:alert(1)",
+    "java\tscript:alert(1)",
+    "java\nscript:alert(1)",
+    " javascript:alert(1)",
+    "\u0001javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "DATA:text/html;base64,PHNjcmlwdD4=",
+    "vbscript:msgbox(1)",
+    "VbScRiPt:msgbox(1)",
+    "file:///etc/passwd",
+    "blob:https://example.com/x",
+    "ftp://example.com/x",
+    "//example.com/x",
+    "/relative",
+    "https://user:secret@example.com/inside",
+    "https://example.com/\u0000",
+    "not an address",
+    `https://example.com/${"a".repeat(3000)}`,
+  ])("never makes a link of an address that is not a plain web address: %s", (address) => {
+    const html = render(detail({ url: address, title: null }));
+    expect(anchors(html)).toHaveLength(0);
+    expect(html).not.toContain("href=");
+    expect(html).toContain("This address can&#x27;t be opened from here.");
+    // Still there to read and to copy, as text.
+    expect(html).toContain("Copy link");
+    expect(html).toContain('<span class="sr-only">Link: </span><bdi>Link</bdi>');
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("keeps markup in an address out of the page: it is text, and percent-encoded in the one link", () => {
+    const address = 'https://example.com/"><script>alert(1)</script>';
+    const html = render(detail({ url: address }));
+    expectOnlyOwnMarkup(html);
+    expect(html).toContain(escaped(address));
+    expect(anchors(html)[0].attributes.get("href")).toBe("https://example.com/%22%3E%3Cscript%3Ealert(1)%3C/script%3E");
+  });
+
+  it.each(HOSTILE)("shows hostile text as text in every field: %s", (text) => {
+    const html = render(hostileEverywhere(text));
+    expectOnlyOwnMarkup(html);
+    // The same characters, escaped: there to read, and doing nothing.
+    const shown = escaped(text);
+    expect(html.split(shown).length - 1).toBeGreaterThanOrEqual(6);
+    // The one link is still the item's own address.
+    expect(anchors(html).map((link) => link.attributes.get("href"))).toEqual(["https://example.com/p"]);
+    expect(tagsOf(html).filter((tag) => ["script", "iframe", "style", "base", "meta", "object", "embed", "form", "input"].includes(tag.name))).toEqual([]);
+  });
+
+  it("puts nothing saved into any attribute but the link's href and the picture's src", () => {
+    const marker = "zz-hostile-marker";
+    const html = render(
+      detail({
+        kind: "image",
+        url: null,
+        title: marker,
+        note: marker,
+        summary: marker,
+        tags: [marker],
+        text: { start: marker, more: false },
+        tokenLabel: marker,
+        image: { url: STORAGE_LINK },
+      }),
+    );
+    expect(html.split(marker).length - 1).toBe(6);
+    expectNotInAttributes(html, marker);
+    const link = render(detail({ url: `https://${marker}.example/${marker}?${marker}`, title: null }));
+    expect(link).toContain(marker);
+    expectNotInAttributes(link, marker);
+    // And the allowed ones hold only what their function returned.
+    expect(anchors(link)[0].attributes.get("href")).toBe(`https://${marker}.example/${marker}?${marker}`);
+  });
+
+  it("gives every saved string its own direction, so it cannot reorder the words around it", () => {
+    const reversed = "photo‮gnp.exe";
+    const html = render(detail({ title: reversed, tags: [reversed], note: reversed, summary: reversed, tokenLabel: reversed, text: { start: reversed, more: false } }));
+    expect(html).toContain(`<bdi>${reversed}</bdi></h1>`);
+    expect(html).toContain(`<li class="relative max-w-full pl-4 wrap-anywhere"><span aria-hidden="true" class="absolute left-0 w-4 text-center text-muted">·</span><bdi>${reversed}</bdi></li>`);
+    expect(html).toContain(`Added with <bdi>${reversed}</bdi>`);
+    // The note, the summary and the read text are paragraphs with their own direction.
+    expect(html.match(new RegExp(`<p dir="auto" class="[^"]*">${reversed}</p>`, "g"))).toHaveLength(3);
+    // The address is left to right, whatever it holds.
+    expect(html).toContain('<p dir="ltr"');
+  });
+
+  it("draws a 200,000 character text collapsed to its start, and a long note too", () => {
+    const start = "word ".repeat(240);
+    const html = render(detail({ note: "n".repeat(200_000), text: { start, more: true } }));
+    expect(html.length).toBeLessThan(20_000);
+    expect(html).toContain(`${"n".repeat(1200)}…`);
+    expect(html).not.toContain("n".repeat(1201));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Show all<span class="sr-only"> of your note</span>');
+    expect(html).toContain('Show all<span class="sr-only"> of the text from the page</span>');
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("shows a short text whole, with no button", () => {
+    const html = render(detail({ note: "short", text: { start: "short text", more: false } }));
+    expect(html).not.toContain("Show all");
+  });
+
+  it("shortens a long address on screen and still links to all of it", () => {
+    const address = `https://example.com/${"segment-".repeat(100)}end`;
+    const html = render(detail({ url: address }));
+    expect(html).toContain(`<bdi>${address.slice(0, 200)}…</bdi>`);
+    expect(html).toContain("Show full address");
+    expect(anchors(html)[0].attributes.get("href")).toBe(address);
+  });
+
+  it.each([
+    ["link", "Reading this page…", "The summary and tags will show here"],
+    ["image", "Reading this image…", "The summary and tags will show here"],
+    ["note", "Reading this note…", "The summary and tags will show here"],
+  ] as const)("says a pending %s is being read, offers to check, and shows no description", (kind, words, paragraph) => {
+    const html = render(detail({ kind, status: "pending", url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", summary: "LEFTOVER", tags: ["LEFTOVER"], text: { start: "LEFTOVER", more: false }, image: kind === "image" ? { url: STORAGE_LINK } : null }));
+    expect(html).toContain(words);
+    expect(html).toContain(paragraph);
+    expect(html).toContain("Check now");
+    expect(html).toContain("kept");
+    expect(html).not.toContain("LEFTOVER");
+    expect(html).not.toContain("Not analyzed");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it.each([
+    ["link", "Couldn&#x27;t read this page", "The link is saved, but the page couldn&#x27;t be read."],
+    ["image", "Couldn&#x27;t read this image", "The image is saved, but it couldn&#x27;t be read."],
+    ["note", "Couldn&#x27;t read this note", "The note is saved, but it couldn&#x27;t be read."],
+  ] as const)("says a failed %s could not be read, with no reason and no button that does nothing", (kind, words, paragraph) => {
+    const html = render(detail({ kind, status: "failed", url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
+    expect(html).toContain(words);
+    expect(html).toContain(paragraph);
+    expect(html).toContain("kept");
+    // Trying again is a separate issue: nothing here offers it.
+    expect(html).not.toMatch(/Try again|Retry|Check now/);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it.each([
+    ["link", "search finds this only by its link and your note."],
+    ["image", "search finds this only by your note."],
+    ["note", "There is no summary or tags."],
+  ] as const)("says a %s marked don't analyze was not analyzed, in place of a description", (kind, words) => {
+    const html = render(detail({ kind, skipAi: true, url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
+    expect(html).toContain("Not analyzed, as you chose when saving.");
+    expect(html).toContain(words);
+    expect(html).toContain("kept");
+    expect(html).not.toContain("Summary");
+    expect(html).not.toContain("Tags");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("loads the picture only from the signed address, with fixed alternative text and no referrer", () => {
+    const html = render(detail({ kind: "image", url: null, title: "TITLE-MARK", summary: "SUMMARY-MARK", image: { url: STORAGE_LINK } }));
+    const images = tagsOf(html).filter((tag) => tag.name === "img");
+    expect(images).toHaveLength(1);
+    expect(Object.fromEntries(images[0].attributes)).toMatchObject({ src: escaped(STORAGE_LINK), alt: "Saved image", referrerPolicy: "no-referrer" });
+    // The signed link is the src and appears nowhere else: not as text, not as a link.
+    expect(html.split("signed-token-value").length - 1).toBe(1);
+    expect(anchors(html)).toHaveLength(0);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("draws an image item with no link yet as a placeholder, with no img at all", () => {
+    const html = render(detail({ kind: "image", url: null, image: { url: null } }));
+    expect(html).not.toContain("<img");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("draws a note with no link block, no picture and no read text", () => {
+    const html = render(detail({ kind: "note", url: "https://example.com/ignored", title: null, note: "the note", text: { start: "IGNORED", more: false } }));
+    expect(html).toContain('<span class="sr-only">Note: </span><bdi>Note</bdi>');
+    expect(html).not.toContain("IGNORED");
+    expect(anchors(html)).toHaveLength(0);
+    expect(html).not.toContain("<img");
+  });
+
+  it("shows the label of the token an item was added with, when the reply carries one", () => {
+    expect(render(detail({ tokenLabel: "My phone" }))).toContain("Added with <bdi>My phone</bdi>");
+  });
+});
+
+// Threat 53: the server has said that the session belongs to another account
+// than the page was drawn for.
+describe("the item page after the account changes", () => {
+  const stale: SaveState = { ...INITIAL_SAVE_STATE, owner: OWNER, stale: true };
+
+  it("shows the out-of-date notice and nothing of the item", () => {
+    const html = render(detail({ title: "alice-title", note: "alice-note", summary: "alice-summary", tags: ["alice-tag"], url: "https://alice-site.example/", image: { url: STORAGE_LINK } }), stale);
+    expect(html).toContain("This tab is out of date");
+    expect(html).not.toContain("alice");
+    expect(anchors(html)).toHaveLength(0);
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("signed-token-value");
+  });
+
+  it("replaces the could-not-load screen too", () => {
+    const html = renderToStaticMarkup(createElement(SaveProvider, { initial: stale }, createElement(ItemLoadError)));
+    expect(html).toContain("This tab is out of date");
+    expect(html).not.toContain("Couldn&#x27;t load this item");
+  });
+});
+
+describe("the could-not-load screen of the item page", () => {
+  it("offers to try again", () => {
+    const html = renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemLoadError)));
+    expect(html).toContain("Couldn&#x27;t load this item");
+    expect(html).toContain("Try again");
+  });
+});

@@ -1,13 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, PadlockIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { fetchMore } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList } from "@/lib/items/list-state";
+import { itemPath, noteOpened, seenFor, takeReturnFocus, watchSeen, withSeen } from "@/lib/items/opened";
 import { rowView, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { relativeTime } from "@/lib/items/time";
 import { addedFor } from "@/lib/save/state";
@@ -102,7 +104,7 @@ function Thumbnail({ item }: { item: ListItem }) {
  * same amount and clipped. So the dot of whichever part starts a line falls
  * outside the line, and no line can start or end with a separator.
  */
-function MetaPart({ className = "", children }: { className?: string; children: ReactNode }) {
+export function MetaPart({ className = "", children }: { className?: string; children: ReactNode }) {
   return (
     <span className={`relative flex max-w-full min-w-0 items-center gap-1.5 pl-4 ${className}`}>
       <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
@@ -113,20 +115,41 @@ function MetaPart({ className = "", children }: { className?: string; children: 
   );
 }
 
+// A row that is a link: filled on hover and press, and outlined just inside
+// its own edges when its link has keyboard focus.
+const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
+
 function ItemRow({ item, now, timeZone }: { item: ListItem; now: number; timeZone: string | undefined }) {
   const view = rowView(item);
   const Icon = KIND_ICON[item.kind];
   const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
+  // Where the row leads: the item's own page, by an id of the fixed shape and
+  // nothing else from the item. An image still on its way has no page yet.
+  const href = item.status === "uploading" ? null : itemPath(item.id);
+  const title = (
+    <>
+      <span className="sr-only">{view.kindLabel}: </span>
+      <bdi>{item.title}</bdi>
+    </>
+  );
 
   // Everything saved is drawn as text. Nothing from an item becomes markup,
-  // a class name, a style or a link. Saved text sits in <bdi>, so the
+  // a class name, a style or an address. Saved text sits in <bdi>, so the
   // direction of its letters cannot reorder the text around it.
   return (
-    <li className="flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-0">
+    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-0 ${href ? ROW_LINK : ""}`}>
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-2 font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
-          <span className="sr-only">{view.kindLabel}: </span>
-          <bdi>{item.title}</bdi>
+          {href ? (
+            // The title is the link, and its hit area is stretched over the
+            // whole row, above the thumbnail. Not prefetched: no item is read
+            // and no picture link is signed until the row is pressed.
+            <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
+              {title}
+            </Link>
+          ) : (
+            title
+          )}
         </p>
         <p className="mt-1 overflow-hidden text-meta text-muted">
           <span className="-ml-4 flex flex-wrap items-center">
@@ -212,7 +235,30 @@ function LoadedList({ owner, initial, serverNow }: ItemListProps) {
   const [held, setHeld] = useState(() => startList(owner, initial));
   // Not `held` as it is: if it was filled for another account, it is not drawn.
   const list = listFor(held, owner, initial);
-  const items = rowsOf(list, added);
+  // What the item page has since seen of a row (it became ready, say) is laid
+  // over what the list was loaded with. Only ever this account's.
+  const seen = useSyncExternalStore(
+    watchSeen,
+    () => seenFor(owner),
+    () => seenFor(owner),
+  );
+  const items = withSeen(rowsOf(list, added), seen);
+
+  // Runs when the list is drawn and again each time it is shown after being
+  // left: coming back from an item puts focus on the row that was opened. It
+  // waits a moment, because the router shows the list again from inside the
+  // very history event that says the person came back.
+  const rows = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const path = takeReturnFocus();
+      if (!path) return;
+      for (const link of rows.current?.querySelectorAll("a") ?? []) {
+        if (link.getAttribute("href") === path) link.focus({ preventScroll: true });
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;
@@ -235,7 +281,7 @@ function LoadedList({ owner, initial, serverNow }: ItemListProps) {
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
       <SectionLabel />
-      <ul>
+      <ul ref={rows}>
         {items.map((item) => (
           <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
         ))}

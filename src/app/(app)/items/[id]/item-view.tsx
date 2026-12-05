@@ -1,0 +1,670 @@
+"use client";
+
+import { notFound, useRouter } from "next/navigation";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import type { ItemDetail } from "@/lib/items/detail";
+import { fetchImageLink, fetchItem, fetchText, isRefusal, type Fetcher, type Refusal } from "@/lib/items/detail-client";
+import {
+  collapsed,
+  detailTitle,
+  FAILED_PARAGRAPH,
+  KIND_WORD,
+  linkTarget,
+  NOT_ANALYZED_PARAGRAPH,
+  PENDING_PARAGRAPH,
+  READ_TEXT_LABEL,
+  savedAt,
+  shortAddress,
+} from "@/lib/items/detail-view";
+import { noteSeen } from "@/lib/items/opened";
+import { rowView, toListItem } from "@/lib/items/summary";
+
+import { MetaPart, StaleNotice } from "../../item-list";
+import { useSave } from "../../save-provider";
+
+// The item page. Everything saved is untrusted, whoever wrote it: a person, a
+// fetched page or a model (threats 17 and 19). The rules, which the render
+// test beside this file checks:
+//
+// - Every saved string is drawn as a text node, through React's escaping.
+//   Never as markup, and never in a class, a style, an id, a title, an alt
+//   text, an aria-label or the document's title.
+// - Saved data reaches exactly two attributes, each through one function: the
+//   "Open link" href (`linkTarget`, which is `safeHttpUrl`) and the picture's
+//   src (`safeStorageUrl`, applied by the server and again by the browser).
+// - A name for screen readers that includes saved data, such as the host in
+//   "Open link to example.com in a new tab", is made of text nodes: the
+//   visible words plus visually hidden ones inside the control.
+
+// Public by design: the address of this deployment's storage. A picture is
+// loaded only from there.
+const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+// Kept under the link's lifetime on the server (5 minutes), so a link that is
+// about to stop working is replaced before it is used again.
+const LINK_FRESH_MS = 4 * 60_000;
+const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
+const browserFetch: Fetcher = (input, init) => fetch(input, init);
+
+const BLOCK = "mt-5 border-t border-border pt-5";
+const SAVED_TEXT = "whitespace-pre-wrap wrap-anywhere";
+const never = () => () => {};
+
+/** What to do with a refusal that is not the control's own to show. Returns what is left for the control. */
+type Settle = (refusal: Refusal) => "signed_out" | "failed" | null;
+
+function ErrorLine({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 text-label text-danger">
+      <ErrorIcon className="mt-0.5" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** Under the control that was pressed, when the reply says the session is gone. */
+function SignedOut() {
+  return (
+    <>
+      <ErrorLine>You&apos;ve been signed out. Sign in again to continue.</ErrorLine>
+      {/* A plain link, so the sign-in page loads as a new document. */}
+      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+        Sign in again
+      </a>
+    </>
+  );
+}
+
+function SectionLabel({ id, children }: { id?: string; children: string }) {
+  return (
+    <h2 id={id} className="scroll-mt-4 text-caps font-medium tracking-[0.06em] text-muted uppercase">
+      {children}
+    </h2>
+  );
+}
+
+/** Shown in place of the item when it could not be read. */
+export function ItemLoadError() {
+  const router = useRouter();
+  const { state } = useSave();
+  if (state.stale) return <StaleNotice />;
+  return (
+    <section className="px-6 pt-[120px] md:px-0" role="alert">
+      <h1 className="font-serif text-heading font-medium">Couldn&apos;t load this item</h1>
+      <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+      <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
+        Try again
+      </Button>
+    </section>
+  );
+}
+
+type ItemScreenProps = {
+  /** Whose item this is, from the server. Every request the page makes names them. */
+  owner: string;
+  initial: ItemDetail;
+};
+
+/** One saved item, or the out-of-date notice in its place. */
+export function ItemScreen({ owner, initial }: ItemScreenProps) {
+  const { state, dispatch } = useSave();
+  const [item, setItem] = useState(initial);
+  const [gone, setGone] = useState(false);
+  // Read out by screen readers when it changes. Fixed words only: nothing
+  // saved is ever placed in a status message.
+  const [announcement, setAnnouncement] = useState("");
+  const say = (text: string) => setAnnouncement((before) => said(before, text));
+
+  // The list, if the person came from it, shows this item as it is now.
+  useEffect(() => {
+    const row = toListItem({ id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title });
+    noteSeen(owner, item.id, { status: row.status, title: row.title, site: row.site, notAnalyzed: row.notAnalyzed });
+  }, [owner, item]);
+
+  const settle: Settle = (refusal) => {
+    if (refusal === "account_changed") {
+      // Nothing from the reply is kept, and everything on screen goes.
+      dispatch({ type: "account_changed" });
+      return null;
+    }
+    if (refusal === "not_found") {
+      setGone(true);
+      return null;
+    }
+    return refusal;
+  };
+
+  // The item is not there any more: the same screen as for any other missing item.
+  if (gone) notFound();
+  if (state.stale) return <StaleNotice />;
+
+  const waiting = item.status === "pending" || item.status === "failed";
+  return (
+    <article className="px-4 pt-6 md:px-0">
+      <Header item={item} />
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+      {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} /> : null}
+      {item.status === "failed" ? <FailedBlock kind={item.kind} /> : null}
+      {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
+      {item.kind === "link" && item.url ? <LinkBlock address={item.url} /> : null}
+      {item.note ? (
+        <section className={BLOCK}>
+          <LongText label="Your note" what="of your note" start={item.note} more={false} bodyClass="text-body" settle={settle} />
+        </section>
+      ) : null}
+      {item.skipAi ? (
+        // In place of the summary, the tags and the read text. No label and no
+        // icon: the metadata line already carries both.
+        <p className={`${BLOCK} text-body-sm text-muted`}>{NOT_ANALYZED_PARAGRAPH[item.kind]}</p>
+      ) : waiting ? null : (
+        <Described item={item} owner={owner} settle={settle} />
+      )}
+    </article>
+  );
+}
+
+function Header({ item }: { item: ItemDetail }) {
+  const Icon = KIND_ICON[item.kind];
+  // The first render in the browser repeats the server's, which has no device
+  // time zone; the device's own takes over straight after.
+  const inBrowser = useSyncExternalStore(
+    never,
+    () => true,
+    () => false,
+  );
+  const saved = savedAt(item.createdAt, inBrowser ? undefined : "UTC");
+  return (
+    <header>
+      <h1 className="font-serif text-heading font-medium wrap-anywhere">
+        <span className="sr-only">{KIND_WORD[item.kind]}: </span>
+        <bdi>{detailTitle(item)}</bdi>
+      </h1>
+      <p className="mt-2 overflow-hidden text-meta text-muted">
+        <span className="-ml-4 flex flex-wrap items-center">
+          <MetaPart>
+            <Icon />
+            {KIND_WORD[item.kind]}
+          </MetaPart>
+          {saved ? (
+            <MetaPart>
+              <span>
+                Saved{" "}
+                <time dateTime={item.createdAt}>
+                  {saved.date} at {saved.time}
+                </time>
+              </span>
+            </MetaPart>
+          ) : null}
+          {item.skipAi && item.status === "ready" ? (
+            <MetaPart>
+              <EyeOffIcon />
+              Not analyzed
+            </MetaPart>
+          ) : null}
+        </span>
+      </p>
+      {item.tokenLabel ? (
+        <p className="mt-1 text-meta text-muted wrap-anywhere">
+          Added with <bdi>{item.tokenLabel}</bdi>
+        </p>
+      ) : null}
+    </header>
+  );
+}
+
+function StatusWords({ tone, children }: { tone: "pending" | "danger"; children: string }) {
+  return (
+    <p className={`flex items-center gap-1.5 text-label font-medium ${tone === "danger" ? "text-danger" : "text-pending"}`}>
+      {tone === "danger" ? (
+        <ErrorIcon />
+      ) : (
+        <>
+          <SpinnerIcon className="animate-spin motion-reduce:hidden" />
+          <ClockIcon className="hidden motion-reduce:block" />
+        </>
+      )}
+      {children}
+    </p>
+  );
+}
+
+/** The same words twice in a row would not be read out the second time; a trailing no-break space makes them a change. */
+const said = (before: string, text: string) => (before === text ? `${text} ` : text);
+
+type PendingProps = { item: ItemDetail; owner: string; onItem(item: ItemDetail): void; say(text: string): void; settle: Settle };
+
+/**
+ * A pending item does not update by itself. "Check now" asks again, and so
+ * does the tab coming back to the front; only the press says what it found.
+ */
+function PendingBlock({ item, owner, onItem, say, settle }: PendingProps) {
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState<"signed_out" | "failed" | null>(null);
+  const busy = useRef(false);
+
+  async function check(pressed: boolean) {
+    if (busy.current) return;
+    busy.current = true;
+    if (pressed) {
+      setChecking(true);
+      setProblem(null);
+    }
+    const result = await fetchItem(browserFetch, item.id, STORAGE_BASE, owner);
+    busy.current = false;
+    if (pressed) setChecking(false);
+    if (isRefusal(result)) {
+      const left = settle(result);
+      if (pressed) setProblem(left);
+      return;
+    }
+    if (pressed && result.status === "pending") say("Still reading");
+    if (pressed && result.status === "ready") say("Ready");
+    onItem(result);
+  }
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check(false);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+    // `check` is a new function on every render and does the same each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id, owner]);
+
+  return (
+    <section className="mt-5">
+      <StatusWords tone="pending">{rowView({ kind: item.kind, status: "pending", site: null }).status?.text ?? ""}</StatusWords>
+      <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
+      <Button variant="text" onClick={() => void check(true)} disabled={checking} className="mt-1">
+        {checking ? "Checking…" : "Check now"}
+      </Button>
+      {/* Always present, so a screen reader announces a problem when it appears. */}
+      <div role="alert" className="empty:hidden">
+        {problem === "signed_out" ? <SignedOut /> : null}
+        {problem === "failed" ? <ErrorLine>Couldn&apos;t check. Check your connection and try again.</ErrorLine> : null}
+      </div>
+    </section>
+  );
+}
+
+/** A failed item says so, and says what is kept and what is missing. Never why, and no button here. */
+function FailedBlock({ kind }: { kind: ItemDetail["kind"] }) {
+  return (
+    <section className="mt-5">
+      <StatusWords tone="danger">{rowView({ kind, status: "failed", site: null }).status?.text ?? ""}</StatusWords>
+      <p className="mt-2 text-body-sm text-muted">{FAILED_PARAGRAPH[kind]}</p>
+    </section>
+  );
+}
+
+/** Summary, tags and read text: what a description produced. Parts with nothing to show are left out. */
+function Described({ item, owner, settle }: { item: ItemDetail; owner: string; settle: Settle }) {
+  const tagsLabel = useId();
+  const readLabel = item.kind === "note" ? null : READ_TEXT_LABEL[item.kind];
+  return (
+    <>
+      {item.summary ? (
+        <section className={BLOCK}>
+          <SectionLabel>Summary</SectionLabel>
+          <p dir="auto" className={`mt-2 text-body ${SAVED_TEXT}`}>
+            {item.summary}
+          </p>
+          <p className="mt-2 text-meta text-muted">Written automatically. It may be wrong.</p>
+        </section>
+      ) : null}
+      {item.tags.length > 0 ? (
+        <section className={BLOCK}>
+          <SectionLabel id={tagsLabel}>Tags</SectionLabel>
+          {/* Plain words in a list, so a screen reader says how many there are. Not buttons, links or chips. */}
+          <div className="mt-2 overflow-hidden text-body-sm">
+            <ul aria-labelledby={tagsLabel} className="-ml-4 flex flex-wrap">
+              {item.tags.map((tag, index) => (
+                <li key={index} className="relative max-w-full pl-4 wrap-anywhere">
+                  <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
+                    ·
+                  </span>
+                  <bdi>{tag}</bdi>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      ) : null}
+      {item.text && readLabel ? (
+        <section className={BLOCK}>
+          <LongText
+            label={readLabel}
+            what={item.kind === "image" ? "of the text in the image" : "of the text from the page"}
+            start={item.text.start}
+            more={item.text.more}
+            load={() => fetchText(browserFetch, item.id, owner)}
+            bodyClass="text-body-sm"
+            settle={settle}
+          />
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+type LongTextProps = {
+  label: string;
+  /** Ends the button's name for screen readers, so two "Show all" buttons on one page differ. Fixed words. */
+  what: string;
+  /** The whole text, or its start when `more` is true. */
+  start: string;
+  more: boolean;
+  /** Fetches the whole text. Needed when `more` is true. */
+  load?: () => Promise<{ text: string } | Refusal>;
+  bodyClass: string;
+  settle: Settle;
+};
+
+/**
+ * A block of saved text under its label. Longer than 1,200 characters, it is
+ * collapsed with "Show all"; expanded, it is all in the page, with no scroll
+ * area of its own. Text that had to be fetched is kept for the visit.
+ */
+function LongText({ label, what, start, more, load, bodyClass, settle }: LongTextProps) {
+  const [open, setOpen] = useState(false);
+  const [fetched, setFetched] = useState<string | null>(null);
+  const [phase, setPhase] = useState<"idle" | "loading" | "failed" | "signed_out">("idle");
+  const heading = useRef<HTMLDivElement>(null);
+
+  const whole = more ? fetched : start;
+  const short = collapsed(start, more);
+  const shown = open && whole !== null ? whole : (short ?? start);
+
+  async function showAll() {
+    if (whole !== null) {
+      setOpen(true);
+      return;
+    }
+    if (!load || phase === "loading") return;
+    setPhase("loading");
+    const result = await load();
+    if (isRefusal(result)) {
+      setPhase(settle(result) ?? "idle");
+      return;
+    }
+    setFetched(result.text);
+    setPhase("idle");
+    setOpen(true);
+  }
+
+  function showLess() {
+    setOpen(false);
+    // The end of a long text can be far below its start.
+    heading.current?.scrollIntoView({ block: "start" });
+  }
+
+  return (
+    <>
+      <div ref={heading} className="scroll-mt-4">
+        <SectionLabel>{label}</SectionLabel>
+      </div>
+      {/* Its own reading direction, line breaks kept, and long unbroken strings break instead of widening the page. */}
+      <p dir="auto" className={`mt-2 ${bodyClass} ${SAVED_TEXT}`}>
+        {shown}
+      </p>
+      {short === null ? null : (
+        <>
+          <Button variant="outlined" onClick={open ? showLess : () => void showAll()} disabled={phase === "loading"} aria-expanded={open} className="mt-2 w-auto!">
+            {phase === "loading" ? "Loading…" : open ? "Show less" : "Show all"}
+            <span className="sr-only"> {what}</span>
+          </Button>
+          {/* Always present, so a screen reader announces a problem when it appears. */}
+          <div role="alert" className="mt-2 empty:hidden">
+            {phase === "failed" ? <ErrorLine>Couldn&apos;t load the rest. Try again.</ErrorLine> : null}
+            {phase === "signed_out" ? <SignedOut /> : null}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * Where a saved link goes, shown before it is opened. The host and the button
+ * come from one parsed address, so what is shown is where it leads. The
+ * address itself is text and never a link.
+ */
+function LinkBlock({ address }: { address: string }) {
+  const target = linkTarget(address);
+  const short = shortAddress(address);
+  const [full, setFull] = useState(false);
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const [announcement, setAnnouncement] = useState("");
+
+  useEffect(() => {
+    if (copy === "idle") return;
+    const timer = setTimeout(() => setCopy("idle"), 2000);
+    return () => clearTimeout(timer);
+  }, [copy]);
+
+  async function copyLink() {
+    try {
+      // The address exactly as saved, as plain text.
+      await navigator.clipboard.writeText(address);
+      setCopy("copied");
+      setAnnouncement((before) => said(before, "Link copied"));
+    } catch {
+      setCopy("failed");
+    }
+  }
+
+  return (
+    <section className={BLOCK}>
+      <h2 className="sr-only">Link</h2>
+      {target ? (
+        <p className="text-body font-medium wrap-anywhere">
+          <bdi>{target.host}</bdi>
+        </p>
+      ) : null}
+      {/* Left to right and on its own, so nothing in the address can reorder the text around it. */}
+      <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : ""}`}>
+        <bdi>{full || short === null ? address : short}</bdi>
+        {short === null ? null : (
+          <>
+            {" "}
+            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center text-label font-medium text-accent underline ${FOCUS}`}>
+              {full ? "Show less" : "Show full address"}
+            </button>
+          </>
+        )}
+      </p>
+      {target ? (
+        // The only link out of the app. It opens in a new tab that cannot
+        // reach this one, and the site it opens is told nothing about where
+        // the visitor came from.
+        <a
+          href={target.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          className={`mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-body font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover md:w-auto md:min-w-48 ${FOCUS}`}
+        >
+          <span>
+            Open link
+            <span className="sr-only">
+              {" "}
+              to <bdi>{target.host}</bdi> in a new tab
+            </span>
+          </span>
+          <ExternalLinkIcon />
+        </a>
+      ) : (
+        <p className="mt-1 text-meta text-muted">This address can&apos;t be opened from here.</p>
+      )}
+      <div className="mt-1">
+        <Button variant="text" onClick={() => void copyLink()}>
+          {copy === "copied" ? "Copied" : copy === "failed" ? "Couldn't copy" : "Copy link"}
+        </Button>
+      </div>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+    </section>
+  );
+}
+
+type PictureProps = { id: string; owner: string; initialUrl: string | null; settle: Settle };
+
+/**
+ * The stored picture, through a signed link that works for a few minutes. Not
+ * next/image: that would pull a private picture through the app server's
+ * image cache. The link is only ever the `src` of an `img`: it is never shown
+ * as text, put in an address, opened in a tab or copied.
+ */
+function Picture({ id, owner, initialUrl, settle }: PictureProps) {
+  const [link, setLink] = useState<string | null>(initialUrl);
+  // When the link on screen was made, as near as the browser knows.
+  const linkAt = useRef(0);
+  const image = useRef<HTMLImageElement>(null);
+  const [phase, setPhase] = useState<"loading" | "shown" | "failed" | "signed_out">("loading");
+  const [full, setFull] = useState(false);
+  // One new link is asked for without a press; after that, only "Try again" asks.
+  const askedAlone = useRef(false);
+  const asking = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  async function renew(): Promise<boolean> {
+    if (asking.current) return false;
+    asking.current = true;
+    setPhase("loading");
+    const result = await fetchImageLink(browserFetch, id, STORAGE_BASE, owner);
+    asking.current = false;
+    if (isRefusal(result)) {
+      // A picture that is not there is this block's failure, not a missing page.
+      setPhase(result === "not_found" ? "failed" : (settle(result) ?? "failed"));
+      return false;
+    }
+    linkAt.current = Date.now();
+    setLink(result.url);
+    return true;
+  }
+
+  function failedToLoad() {
+    if (askedAlone.current) {
+      setPhase("failed");
+      return;
+    }
+    askedAlone.current = true;
+    void renew();
+  }
+
+  useEffect(() => {
+    linkAt.current = Date.now();
+    if (link === null) {
+      // The server could not make the first link: ask once.
+      if (!askedAlone.current) {
+        askedAlone.current = true;
+        void renew();
+      }
+      return;
+    }
+    // The picture can finish, or fail, before the page's script is running,
+    // and then no event arrives here.
+    const element = image.current;
+    if (!element?.complete) return;
+    if (element.naturalWidth > 0) setPhase("shown");
+    else failedToLoad();
+    // Only for the state the page arrived in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function viewFull() {
+    // A link that may have run out is replaced first, with the placeholder showing meanwhile.
+    if (Date.now() - linkAt.current > LINK_FRESH_MS && !(await renew())) return;
+    setFull(true);
+  }
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (full && !element.open) element.showModal();
+    else if (!full && element.open) element.close();
+  }, [full]);
+
+  // Leaving the page (it is kept, hidden, by the router) closes the full-size view.
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    return () => {
+      if (element?.open) element.close();
+    };
+  }, []);
+
+  const shown = phase === "shown";
+  return (
+    <section className={BLOCK}>
+      <h2 className="sr-only">Image</h2>
+      {/* Sized in px and viewport units: the picture box does not grow with the text size. */}
+      <div className={`relative flex items-center justify-center overflow-hidden rounded-control bg-sunken text-muted ${shown ? "min-h-[120px]" : "aspect-4/3"}`}>
+        {shown ? null : <ImageIcon size={20} className="scale-[1.2]" />}
+        {link && phase !== "failed" && phase !== "signed_out" ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={link}
+            ref={image}
+            src={link}
+            alt="Saved image"
+            // Lazy, so that React writes no preload for it: a preload would
+            // put the signed link in a second element, and could put it in a
+            // response header. The picture is on screen, so it loads at once.
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onLoad={() => setPhase("shown")}
+            onError={failedToLoad}
+            // Whole and uncropped at the column's width, at most 70% of the screen's height.
+            className={shown ? "max-h-[70vh] min-h-[120px] w-full object-contain" : "absolute size-px opacity-0"}
+          />
+        ) : null}
+      </div>
+      {shown ? (
+        <Button variant="text" onClick={() => void viewFull()} className="mt-1">
+          View full size
+        </Button>
+      ) : null}
+      {/* Always present, so a screen reader announces a problem when it appears. */}
+      <div role="alert" className="mt-2 empty:hidden">
+        {phase === "failed" ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
+        {phase === "signed_out" ? <SignedOut /> : null}
+      </div>
+      {phase === "failed" ? (
+        <Button variant="text" onClick={() => void renew()}>
+          Try<span className="sr-only"> showing the image</span> again
+        </Button>
+      ) : null}
+
+      {/* The picture at its own size, over the page. Escape and the button close it, and focus goes back to "View full size". */}
+      <dialog
+        ref={dialog}
+        aria-label="Saved image, full size"
+        onClose={() => setFull(false)}
+        className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-background text-foreground open:flex"
+      >
+        <div className="flex min-h-14 shrink-0 items-center justify-end px-4">
+          <button type="button" onClick={() => setFull(false)} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+            <CloseIcon size={20} />
+          </button>
+        </div>
+        {/* Scrolls both ways and starts at the top left; a picture narrower than the screen is centred. */}
+        <div className="min-h-0 flex-1 overflow-auto">
+          <div className="flex w-max min-w-full justify-center">
+            {full && link ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={link} alt="Saved image" referrerPolicy="no-referrer" onError={() => setFull(false)} className="max-w-none" />
+            ) : null}
+          </div>
+        </div>
+      </dialog>
+    </section>
+  );
+}

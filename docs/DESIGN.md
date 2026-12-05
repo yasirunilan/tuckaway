@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12), and home with its add control (USE-18). Where the built home differs from this file is listed under [Built in USE-18](#built-in-use-18).
+Status: 5 December 2026. The design system is set and the sign-in, home and item detail screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12), home with its add control (USE-18), and the item page (USE-21). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18) and [Built in USE-21](#built-in-use-21).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -31,12 +31,16 @@ Screens, all at mobile width, light theme:
 | Home - Add sheet | `13936089dbe54129b9fcb74bb37ef266` | USE-18 |
 | Home - Add sheet, image chosen | `a731dcd735bb471b80e2e55ff422025c` | USE-18 |
 | Tuckaway Home (first Quiet Paper sample) | `670ded29c8694636885eba62bf606805` | superseded by Home - Loaded |
+| Item - Link, ready | `94b830390fbf4f38aefdfcbe982eccd6` | USE-21 |
+| Item - Image, ready | `1db62250170e4fc38c9b832149d62bd6` | USE-21 |
+| Item - Link, failed | `2f80f949f6814d26995817131b83b2ab` | USE-21 |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
 - `list_screens` lags by hours. A new screen can be fetched by id at once but is not listed until later.
 - Screens that can be deleted: the Workbench samples `20306c51f3a14d888a72f645780cf04e` and `50c904885d154b1e98f227ece0d3adbd`, the Soft Shelf samples `53b77819502b4464bbcd8a766e938571` and `5c87a3d7b1d742289d750e8b03529df2`, and the stray photo `b9208aca5fc54fdd90f3b66f52fd9897`.
 - One "Home - Empty" generation timed out before a retry succeeded. A second copy may appear in the project later.
+- The first generation of "Item - Link, ready" timed out on 5 December 2026; a copy may appear later and can be deleted. "Item - Image, ready" also left a stand-alone picture screen (`892994f3a4934915826adb84f6dc6a7d`) that is not a design.
 
 ## Design system
 
@@ -215,7 +219,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 ### Components
 
-**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left. Actions on the right, each at least 44px tall.
+**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left. Actions on the right, each at least 44px tall. The item page has "Back" in the same slot; there it returns to where the person came from. What sits on the right is chosen per page, and the Save button shows on home only. See [Top bar per page](#top-bar-per-page).
 
 **Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
 
@@ -233,6 +237,8 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one.
 
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. The row of an image that is still uploading is not a link.
+
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
 | Link | Page title, or the link without `https://` when there is no title | link icon, site name, time | Thumbnail, or placeholder with link icon |
@@ -249,7 +255,7 @@ Titles, notes and links are plain text. Nothing saved is rendered as markup.
 | Pending | spinner, "Reading this page…", "Reading this image…" or "Reading this note…" | `pending` |
 | Ready | The normal metadata. No badge | `muted` |
 | Ready, not analyzed | Normal metadata, then a crossed-eye icon and "Not analyzed" | `muted` |
-| Failed | error icon, "Couldn't read this page", "Couldn't read this image" or "Couldn't read this note". An outlined "Try again" button replaces the thumbnail | `danger` |
+| Failed | error icon, "Couldn't read this page", "Couldn't read this image" or "Couldn't read this note". The row keeps its thumbnail or placeholder and has no button | `danger` |
 
 A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`.
 
@@ -355,6 +361,8 @@ The top bar's only action is a text button, "Sign out", in `muted`. It moves int
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
 
+Coming back from an item, home shows what it showed before: the same rows with every loaded page, at the same scroll position, with focus on the row that was opened. This is kept in memory only.
+
 ### Copy
 
 | Element | Text |
@@ -422,7 +430,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - From 768px wide, the list is a single column 640px wide, centred, with 24px side margins.
 - The Save button moves into the top bar, to the left of "Sign out", 44px tall. The top bar's content lines up with the column.
 - The add control is a dialog, 480px wide, centred, 12px radius on all corners, 24px padding, over the same scrim. Same contents and order.
-- Rows gain a `sunken` background on hover once rows become links, in the item detail issue. In USE-18 rows are not interactive.
+- Rows are links and gain a `sunken` background on hover.
 
 ### Do not approximate
 
@@ -435,15 +443,13 @@ The Save button opens a sheet. Focus goes to the text field.
 ### Open points for this issue
 
 - **Ready has no badge.** The issue asks that each row shows whether it is pending, ready or failed. This design shows ready as the absence of a status line. The product owner should confirm that is acceptable. Built as designed: a ready row has no status line.
-- **"Try again" on a failed row** needs a retry action. USE-18 has none, so a failed row shows its status without the button and keeps its thumbnail placeholder. The button is still to be built, together with a retry action.
 
 ### Built in USE-18
 
 Home is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
 
-- **A failed row has no "Try again" button.** See the open point above.
+- **Rows are links** to the item page since USE-21. A failed row has no button of its own.
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
-- **Rows are not links and nothing in a row can be clicked.** A saved link cannot be opened from home until the item detail screen exists.
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
 - **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.". Any other 4xx shows "Couldn't save this.", with no invitation to retry. A refused upload link (401 or 403 from storage) counts as "try again", since the next try gets a new link.
@@ -463,6 +469,277 @@ Home is built to this section. These are the places where the build differs from
 - **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
 - **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
 
+## Item detail (USE-21)
+
+One page per saved item, at `/items/<id>`. It is a reading page: everything the app knows about the item, top to bottom in one column, with two actions (open the link, copy the link). Trying a failed item again is a separate issue; its design is under [Trying again](#trying-again-separate-issue). Nothing on it can be edited or deleted.
+
+Everything that came from a page, a picture or a model is shown as plain text. That is the title, the summary, the tags, the read text, and also the address. The owner's note and a token label are treated the same way.
+
+### Getting there and back
+
+- Every row on home and in search results is a link to its item. See [Item row](#components).
+- The top bar has the wordmark on the left and one action on the right: the `muted` text button "Back" with a 16px left-arrow icon, the same control in the same place as on settings. There is no Save button on this page, on phone or desktop. The top bar is therefore set per page, not once for the whole signed-in area; see [Top bar per page](#top-bar-per-page).
+- **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
+- Home's list, the search query and its results are kept in memory for this step only. Never in the address, never in storage. A reload of home starts fresh, as before.
+- If the item's status changed while it was open, its row shows the new status on return.
+- A thumbnail whose short-lived link ran out while the person was away falls back to its placeholder or is fetched again. It never shows a broken image.
+- The browser tab title is the fixed text "Saved item", in the app's usual title pattern. It never contains the item's title, so saved content does not go into browser history.
+
+### Layout
+
+One column, 16px side margins, everything left aligned. Parts with nothing to show are left out entirely: no empty label, no "None". Blocks after the header are separated by a 1px `border` hairline with 20px above and below it.
+
+Order for every kind:
+
+1. Header: title, metadata line, token line
+2. Status block (pending or failed only)
+3. Image block (image items)
+4. Link block (link items)
+5. Your note
+6. Summary
+7. Tags
+8. Read text: "Text from the page" or "Text in the image"
+9. Not-analyzed line (items saved with "don't analyze"), in place of 6 to 8
+
+| Kind | Ready | Pending | Failed | Not analyzed |
+|---|---|---|---|---|
+| Link | 1, 4, 5, 6, 7, 8. Stitch: Item - Link, ready | 1, 2, 4, 5 | 1, 2, 4, 5. Stitch: Item - Link, failed, without its "Try again" button | 1, 4, 5, 9 |
+| Image | 1, 3, 5, 6, 7, 8. Stitch: Item - Image, ready | 1, 2, 3, 5 | 1, 2, 3, 5 | 1, 3, 5, 9 |
+| Note | 1, 5, 6, 7 | 1, 2, 5 | 1, 2, 5 | 1, 5, 9 |
+
+### Header
+
+| Part | Spec |
+|---|---|
+| Title | An `h1` in `heading` (Newsreader 22px, weight 500), `foreground`, 24px below the top bar. Never cut off: it wraps to as many lines as it needs and long words break. Always `foreground`, also while pending |
+| Title when the item has none | Link: the host, as in the link block. Note: "Note". Image: "Image". Never the first words of the note or the whole address; both are shown in full further down |
+| Metadata line | 8px below, `meta`, `muted`: kind icon, kind word ("Link", "Note", "Image"), " · ", "Saved 12 Nov 2026 at 14:05". The date is day, short month, year; the time is 24-hour, in the device's time zone; both inside a `time` element. For a not-analyzed item: " · ", crossed-eye icon, "Not analyzed". The wrap rule for " · " from the item row applies |
+| Token line | Only when a capture token added the item. 4px below, `meta`, `muted`: "Added with " and the token's label. Shown the same way when the token has since been revoked. Not a link |
+
+### Status block
+
+Only for pending and failed items. 20px below the header. No box and no fill.
+
+**Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is disabled. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
+
+**Failed.** Error icon and the status words in `label` size, weight 500, colour `danger`. 8px below, a paragraph in `body-sm`, `muted`, which says what is kept and what is missing. In USE-21 there is no button: the block is these two lines. The reason for the failure is never shown.
+
+### Trying again (separate issue)
+
+Not built in USE-21. Everything about retry is here, so the item page above stands without it.
+
+- 16px below the failed paragraph, an outlined button "Try again", 48px tall, as wide as its label. Stitch: Item - Link, failed.
+- Pressing it: the button reads "Starting…" and is disabled. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
+- The button promises nothing. The page cannot know beforehand whether a retry can work, and is not told why one cannot.
+
+| Answer | What shows |
+|---|---|
+| Started, or already pending | The pending block |
+| Already ready | The page shows the ready item, and "Ready" is announced |
+| It can never work (`not_retryable`) | The button is removed. In its place: error icon and the "can't be read" line in `label` size, `danger`. The button is back after a reload, since the page cannot know; pressing it gives the same answer |
+| Limit reached (`retry_limit`) | The button stays and is enabled. 8px below it: error icon and the "limit" line in `label` size, `danger` |
+| No answer, or a server error | The button returns. 8px below it: error icon and the "couldn't start" line in `label` size, `danger` |
+| Signed out | The signed-out message and "Sign in again" under the button |
+| Not found | The not-found screen |
+
+| Element | Text |
+|---|---|
+| Button | Try again |
+| Button while starting | Starting… |
+| It can never work | This can't be read, and trying again won't help. What you saved is still here. |
+| Limit reached | This has been tried as often as allowed for now. Try again tomorrow. |
+| Could not start | Couldn't start. Check your connection and try again. |
+| Button, accessible name | Try reading again |
+
+Tab order: "Try again" comes straight after "Back". A failed row on home never has a button; the item page is the only place to try again.
+
+### Link block
+
+For link items, in every status. It is where the owner sees where the link really goes before opening it.
+
+| Part | Spec |
+|---|---|
+| Host | Alone on a line, `body` (16px), weight 500, `foreground`. It is the host of the saved address as the browser's address parser reads it, never a guess from the text. The whole host is shown, every label of it, with `www.` and a port if the address has one. It is never shortened; it wraps and breaks anywhere. A host with letters outside ASCII is shown in its `xn--` form, so look-alike letters cannot pass for a known name |
+| Address | 4px below, `meta`, `muted`, plain text, wraps and breaks anywhere. It is not a link and not underlined. Shown exactly as saved. Over 200 characters: the first 200, then "…", then the underlined text button "Show full address", which becomes "Show less" |
+| Open link | 16px below. A primary button, full width on a phone: "Open link" and a 16px external-link icon after the label. It is a link element: new tab, no opener, no referrer |
+| Copy link | 4px below. A text button in `accent`. Copies the address exactly as saved. The label reads "Copied" for 2 seconds, then returns |
+
+An address that is not `http` or `https`, or that the parser cannot read: no host line and no "Open link" button. The address shows as text, and under it one line in `meta`, `muted` says it cannot be opened. "Copy link" stays. Not rendered.
+
+Link items show no picture. Link thumbnails are not built.
+
+### Image block
+
+For image items, in every status.
+
+- **The picture.** Full column width, 6px radius, the whole picture uncropped (`contain`) on a `sunken` box. The box takes the picture's own shape, at most 70% of the screen height and at least 120px tall. Alt text: "Saved image".
+- **While it loads.** The `sunken` box at 4:3 with a 24px image icon in `muted`, centred. No spinner. The box takes the picture's shape when it arrives.
+- **If it does not load.** The page asks once, by itself, for a new link and tries again. If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks for a new link.
+- **When the link runs out while the page is open.** Nothing is seen: a picture already on screen stays. A new link is asked for only when one is needed again.
+- **"View full size."** A text button in `accent`, 4px below the picture, shown once the picture has loaded. It opens the picture over the whole screen in a dialog; it never opens a new tab and the picture's link is never shown as text. Not rendered.
+- **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". If a new link is needed it is asked for first, with the placeholder showing meanwhile.
+
+### Text sections
+
+"Your note", "Summary", "Tags" and the read text. Each has a label: an `h2` in `caps`, uppercase, 0.06em letter spacing, weight 500, `muted`, with no hairline under it. Content starts 8px below.
+
+| Section | Content |
+|---|---|
+| Your note | `body` (16px), `foreground`. Line breaks kept |
+| Summary | `body`, `foreground`. 8px below, one line in `meta`, `muted`: the "written automatically" line |
+| Tags | `body-sm` (15px), `foreground`. Plain words separated by " · ", wrapping, with the row's wrap rule for the separator. In markup a list, so a screen reader says how many there are. They are not buttons, links, chips or pills, and nothing about them suggests they can be pressed |
+| Text from the page, Text in the image | `body-sm`, `foreground`, line height 1.5. Line breaks kept. Not monospaced |
+
+Every block of saved text sets its own reading direction from its content, and long unbroken strings break instead of widening the page. All of it can be selected and copied.
+
+**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is disabled until it arrives. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
+
+**Not analyzed.** In place of summary, tags and read text: one paragraph in `body-sm`, `muted`, after a hairline. No label and no icon; the metadata line already carries the icon and the words.
+
+### Other states
+
+| State | What shows |
+|---|---|
+| Loading | Top bar with "Back". Below: `sunken` bars for the title (70% wide, 22px tall) and metadata (40%, 10px), then two bars (100% and 60%, 14px). No animation |
+| Could not load | Top bar with "Back". Heading in `heading`, paragraph in `body-sm` `muted`, outlined "Try again". Same layout as home's |
+| Not found | The app's existing "Page not found" screen, word for word, with one reply for every id and the top bar given under [Top bar per page](#top-bar-per-page). Used for an item that was deleted, an id that never existed, an id that is not well formed, and another account's item. Nothing tells these apart: no kind, no title, no different wording, no different top bar |
+| Signed out on arrival | The usual move to sign-in |
+| Signed out while pressing something | Under the control that was pressed: error icon and the message in `label` size, `danger`, then the text button "Sign in again", as on home |
+| Tab out of date | Home's notice, taking the place of everything below the top bar |
+
+### Copy
+
+| Element | Text |
+|---|---|
+| Top bar action | Back |
+| Browser tab title | Saved item |
+| Title, note with none | Note |
+| Title, image with none | Image |
+| Metadata | Link · Saved 12 Nov 2026 at 14:05 |
+| Metadata, not analyzed | Not analyzed |
+| Token line | Added with Phone shortcut |
+| Pending, status | Reading this page… / Reading this image… / Reading this note… |
+| Pending, paragraph | The summary and tags will show here when it's done. That can take a few minutes. |
+| Pending, text button | Check now |
+| Pending, text button while asking | Checking… |
+| Failed, status | Couldn't read this page / Couldn't read this image / Couldn't read this note |
+| Failed, paragraph, link | The link is saved, but the page couldn't be read. There is no summary, tags or page text. |
+| Failed, paragraph, image | The image is saved, but it couldn't be read. There is no summary, tags or text from it. |
+| Failed, paragraph, note | The note is saved, but it couldn't be read. There is no summary or tags. |
+| Open link | Open link |
+| Copy link | Copy link |
+| Copy link, done | Copied |
+| Copy link, not possible | Couldn't copy |
+| Long address | Show full address / Show less |
+| Address that cannot be opened | This address can't be opened from here. |
+| Image, alt text | Saved image |
+| Image, did not load | Couldn't show this image. |
+| Image, try again | Try again |
+| Image, full size | View full size |
+| Full-size view, close button name | Close |
+| Section labels | Your note / Summary / Tags / Text from the page / Text in the image |
+| Under the summary | Written automatically. It may be wrong. |
+| Long text | Show all / Show less / Loading… |
+| Long text, rest did not load | Couldn't load the rest. Try again. |
+| Not analyzed, link | Not analyzed, as you chose when saving. There is no summary, tags or page text, and search finds this only by its link and your note. |
+| Not analyzed, image | Not analyzed, as you chose when saving. There is no summary, tags or text from the image, and search finds this only by your note. |
+| Not analyzed, note | Not analyzed, as you chose when saving. There is no summary or tags. |
+| Could not load, heading | Couldn't load this item |
+| Could not load, paragraph | Check your connection and try again. |
+| Could not load, button | Try again |
+| Signed out, message | You've been signed out. Sign in again to continue. |
+| Signed out, action | Sign in again |
+
+### Headings, names and focus
+
+- Headings: the title is the only `h1`. Each section label is an `h2`. The link block and the image block each start with a visually hidden `h2`, "Link" and "Image".
+- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all".
+
+| Control | Name a screen reader hears |
+|---|---|
+| Back | Back |
+| Title | "Link: ", "Note: " or "Image: " before the title, as on a row |
+| Open link | Open link to example.com in a new tab |
+| Copy link | Copy link; then the status message "Link copied" |
+| Show full address | Show full address, with its expanded state |
+| The picture | Saved image |
+| View full size | View full size |
+| Show all, note | Show all of your note, with its expanded state |
+| Show all, read text | Show all of the text from the page, or: of the text in the image |
+| Try again, picture | Try showing the image again |
+| Tags | A list named "Tags" |
+
+- Status messages, polite, once each: "Link copied"; "Ready" when "Check now" finds the item ready; "Still reading" when it does not. Nothing saved is ever placed in a status message.
+- **Saved data is only ever a text node.** A name that includes saved data, such as the host in "Open link to example.com in a new tab" or the title after "Link: ", is built from the visible text plus visually hidden text inside the control. It is never put in `aria-label`, `title`, `alt` or any other attribute. The picture's alt text is the fixed "Saved image". Names made only of fixed words may use any means.
+- The spinner does not turn when reduced motion is asked for.
+
+### Top bar per page
+
+The top bar is the same component everywhere, but what sits on its right is chosen by the page, not by the shared signed-in layout. The Save button belongs to home alone.
+
+| Page | Left | Right |
+|---|---|---|
+| Home | Wordmark | Save (desktop only), then "Settings" ("Sign out" until settings exists) |
+| Settings | Wordmark | "Back" |
+| Item, in every state: loaded, loading, could not load | Wordmark | "Back" |
+| Page not found, signed in | Wordmark | Nothing |
+| Tab out of date | Wordmark | Nothing |
+
+The not-found page has no "Back", because it must look the same whether a missing item or a mistyped address led to it, and no Save, because a control that does nothing must not be shown. Its own link "Go to your items" and the wordmark both lead home. A phone never shows the floating Save button anywhere but home.
+
+### Sizes, text size and themes
+
+- Every control is at least 44px tall: text buttons 44px, outlined buttons 48px, "Open link" at least 3.25rem.
+- At 200% text everything wraps and buttons grow with their labels. The picture box does not change. The host wraps and is never cut off. Icons keep their size.
+- At 320px nothing scrolls sideways, including a 2,048-character address and text with no spaces.
+- Dark theme uses the same tokens; the picture sits on `sunken`. Not rendered.
+- Nothing is said by colour alone: pending and failed each have an icon and words; "Not analyzed" has an icon and words.
+
+### Desktop
+
+Not rendered. From 768px the page sits in the same 640px centred column as home. "Open link" is as wide as its label, at least 12rem, left aligned. The picture box is at most 70% of the window height. The full-size view covers the whole window. Everything else is the same.
+
+### Do not approximate
+
+- Saved text is a text node. No markup, no links made from text inside a note, summary or page text, no highlighting, no rich preview, no embedded page.
+- The address is text. The only link out of the app is the "Open link" button, and it exists only for `http` and `https`.
+- The host line comes from parsing the address, shows the whole host, and is never shortened or prettified.
+- The picture opens over the page, never in a new tab, and its link is never shown or copied by a control.
+- Tags must not look pressable.
+- Not found is the existing screen, identical in every case, top bar included.
+- No control is shown that does nothing on the page it is on. Save shows on home only.
+- No attribute ever carries saved data.
+- The tab title never holds the item's title.
+- No delete, edit, share or "don't analyze" control, and no menu that would hold one.
+
+### Not designed in this issue
+
+Deleting an item; editing the note, title, summary or tags; changing "don't analyze" after saving; sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
+
+### Open points for this issue
+
+- The fixed tab title keeps saved titles out of browser history, at the cost of every item tab reading "Saved item".
+- A host outside ASCII is shown as `xn--…`. That is safe against look-alikes and unfriendly to real names in other scripts.
+- "Written automatically. It may be wrong." under every summary.
+- The picture is enlarged inside the app. Opening it in a new tab would be simpler and would put the signed link in the address bar.
+- A pending item is refreshed by "Check now" or by coming back to the tab, not by itself.
+- The token line shows for revoked tokens too.
+
+### Built in USE-21
+
+The item page is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
+
+- **No token line.** "Added with <label>" is not shown for any item: the column that records which capture token saved an item is not in the database yet. The page draws the line when the reply carries a label, so adding it later is a small change.
+- **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) is not built. A failed item's block ends after its paragraph.
+- **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
+- **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
+- **One new picture link is asked for without a press** when the first does not load. After that only "Try again" asks.
+- **Search is not built yet.** What this section says about returning to a search applies once it is.
+- **Home on return.** The rows, the loaded pages, the scroll position and focus come back as designed, and a row whose item became ready while it was open shows that. Thumbnails on home are not asked for again on return, so one whose link has run out shows the placeholder until home is loaded again.
+- **Wordmark.** On the item page the wordmark goes to home as a new step, at the top of the list; "Back" and the browser's back button return to where the list was.
+- **Not found.** The screen is the one in [Built in USE-18](#built-in-use-18), with the wordmark alone in the top bar. The tab title stays "Saved item · Tuckaway".
+- **Out of date.** The notice replaces the item, and the top bar keeps only the wordmark. On a phone the floating Save button on home still shows next to the notice, as before.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -472,6 +749,10 @@ Home is built to this section. These are the places where the build differs from
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
+- A link that leaves the app says so in its name: where it goes and that it opens a new tab.
+- Two buttons with the same visible label on one page ("Show all", "Try again") have different accessible names.
+- An accessible name that includes saved data is made of text nodes, visible or visually hidden, never of an attribute.
+- Words that are not controls, such as tags, are never styled as controls.
 
 ## Stitch drift
 
@@ -483,6 +764,10 @@ Differences between the renders and this specification. Build to the specificati
 - The email placeholder and the disabled "Send a new code" label render lighter than `muted`.
 - The add sheet renders with empty space under the Save button; the sheet fits its content.
 - The add sheet's dimmed background shows an invented list with thumbnails on the left. Ignore it.
+- "Item - Link, failed" draws the status in a brighter red than `danger`, and its paragraph reads "The link and your note are saved."; the text is in the copy table.
+- "Item - Image, ready" shows the picture box wider than the picture with `sunken` at the sides; the box takes the picture's shape, so bands show only when the 70% height limit applies.
+- On the item screens hairlines render grey-green; they are `border`.
+- "Item - Link, failed" shows the "Try again" button, which belongs to the retry issue. In USE-21 the block ends after the paragraph.
 
 ## Directions considered
 
@@ -496,6 +781,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
-- Search results, item detail, settings, capture tokens, Android share and install, import.
+- Search results, settings, capture tokens, Android share and install, import.
+- On an item: delete, editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - The offline state and live updates when an item becomes ready.
 - Dark theme renders and desktop renders. Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.

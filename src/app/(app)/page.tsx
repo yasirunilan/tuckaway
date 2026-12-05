@@ -5,8 +5,18 @@ import { loadFirstPage } from "@/lib/items/deps";
 import { AddControl } from "./add-control";
 import { ItemList, LoadError, SectionLabel } from "./item-list";
 import { SessionWatch } from "./session-watch";
+import { HomeTopBar } from "./top-bar";
 
 export default function Home() {
+  return (
+    <>
+      <HomeTopBar />
+      <HomeMain />
+    </>
+  );
+}
+
+function HomeMain() {
   return (
     <main className="mx-auto w-full md:w-[640px]">
       <h1 className="sr-only">Saved items</h1>

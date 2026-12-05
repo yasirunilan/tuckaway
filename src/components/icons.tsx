@@ -121,3 +121,22 @@ export function CheckIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function ArrowLeftIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M16 10H4" />
+      <path d="m9 5-5 5 5 5" />
+    </Icon>
+  );
+}
+
+export function ExternalLinkIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M11.5 4H16v4.5" />
+      <path d="M16 4 9 11" />
+      <path d="M14 11.5v3A1.5 1.5 0 0 1 12.500 16h-7A1.5 1.5 0 0 1 4 14.5v-7A1.5 1.5 0 0 1 5.5 6h3" />
+    </Icon>
+  );
+}

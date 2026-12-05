@@ -62,10 +62,10 @@ const HOSTILE = [
 // in text and in attribute values, so each real tag in the output is one the
 // list wrote. Saved text that became markup would show up as a tag or an
 // attribute that is not on these lists.
-const TAGS = new Set(["section", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "svg", "path", "rect", "circle"]);
+const TAGS = new Set(["section", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "a", "svg", "path", "rect", "circle"]);
 const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "aria-hidden", "focusable", "dateTime"],
-  ...["src", "alt", "loading", "decoding", "referrerPolicy"],
+  ...["src", "alt", "loading", "decoding", "referrerPolicy", "href"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 
@@ -78,6 +78,15 @@ function expectOnlyOwnMarkup(html: string) {
       expect(ATTRIBUTES.has(attribute), `attribute ${attribute} on <${name}>`).toBe(true);
     }
   }
+}
+
+/** Every link in the output: where it goes. */
+const hrefs = (html: string) => [...html.matchAll(/<a\s[^>]*?href="([^"]*)"/g)].map(([, href]) => href);
+
+/** A row leads to its own item's page, built from the item's id and nothing else saved. */
+function expectOnlyItemLinks(html: string, ids: string[]) {
+  expect(html.match(/<a[\s>]/g) ?? []).toHaveLength(ids.length);
+  expect(hrefs(html)).toEqual(ids.map((id) => `/items/${id}`));
 }
 
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
@@ -101,25 +110,30 @@ describe("the home list, rendered", () => {
   });
 
   it.each(HOSTILE)("shows a hostile title as text: %s", (text) => {
-    const html = render([toListItem(source({ title: text }))]);
+    const item = toListItem(source({ title: text }));
+    const html = render([item]);
     expectOnlyOwnMarkup(html);
+    expectOnlyItemLinks(html, [item.id]);
     // The same characters, escaped: it is there to read and does nothing.
     expect(html).toContain(escaped(text));
   });
 
   it.each(HOSTILE)("shows a hostile note as text: %s", (text) => {
-    const html = render([toListItem(source({ kind: "note", sourceUrl: null, note: text }))]);
+    const item = toListItem(source({ kind: "note", sourceUrl: null, note: text }));
+    const html = render([item]);
     expectOnlyOwnMarkup(html);
+    expectOnlyItemLinks(html, [item.id]);
     expect(html).toContain(escaped(text));
   });
 
   it.each(["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", 'https://example.com/"><script>alert(1)</script>', "vbscript:msgbox(1)"])(
     "never turns a stored address into a link: %s",
     (address) => {
-      const html = render([toListItem(source({ sourceUrl: address }))]);
+      const item = toListItem(source({ sourceUrl: address }));
+      const html = render([item]);
       expectOnlyOwnMarkup(html);
-      expect(html).not.toContain("<a");
-      expect(html).not.toContain("href=");
+      // The row's one link is to the item's page in this app.
+      expectOnlyItemLinks(html, [item.id]);
     },
   );
 
@@ -128,11 +142,24 @@ describe("the home list, rendered", () => {
     expect(html).toContain('<bdi class="truncate">Link</bdi>');
   });
 
-  it("renders no link at all, for any item", () => {
-    const html = render([toListItem(source({ title: "t", sourceUrl: "https://example.com/safe" })), toListItem(source({ kind: "note", note: "https://example.com", sourceUrl: null }))]);
-    expect(html).not.toContain("<a");
-    expect(html).not.toContain("href=");
+  it("links each row to its own item's page and to nothing else, with the title as the link", () => {
+    const items = [toListItem(source({ title: "t", sourceUrl: "https://example.com/safe" })), toListItem(source({ kind: "note", note: "https://example.com", sourceUrl: null }))];
+    const html = render(items);
+    expectOnlyItemLinks(html, items.map((item) => item.id));
+    // The name of the link is the kind and the title, as text.
+    expect(html).toMatch(new RegExp(`<a [^>]*href="/items/${items[0].id}"[^>]*><span class="sr-only">Link: </span><bdi>t</bdi></a>`));
+    // No saved address is a link, and none opens another site or a new tab.
+    expect(html).not.toContain('href="http');
+    expect(html).not.toContain("target=");
     expectOnlyOwnMarkup(html);
+  });
+
+  it("makes no link of a row whose id is not a UUID, or of an image still uploading", () => {
+    const odd = { ...toListItem(source({ title: "odd" })), id: "../../sign-out" };
+    const uploading = { ...toListItem(source({ kind: "image", sourceUrl: null })), status: "uploading" } as ListItem;
+    const html = render([odd, uploading]);
+    expectOnlyItemLinks(html, []);
+    expect(html).toContain("<bdi>odd</bdi>");
   });
 
   it("puts nothing from an item into a class, a style, an id or an image address", () => {

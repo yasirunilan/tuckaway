@@ -84,6 +84,13 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  {
+    // Saved content is untrusted and is only ever drawn as text (threat 17).
+    // This prop is the one way React turns a string into markup, so nothing
+    // under src/ may use it. The plugin comes with eslint-config-next.
+    files: ["src/**"],
+    rules: { "react/no-danger": "error" },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
