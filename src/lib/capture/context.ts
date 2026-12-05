@@ -14,13 +14,17 @@ export type StoredFile = { size: number; contentType: string };
 
 /**
  * Everything the capture core needs from whoever is saving. The core never
- * learns how the caller was authenticated; a capture token will be a second
- * context beside the session one.
+ * learns how the caller was authenticated. There are two contexts: the session
+ * one below and the capture-token one in `token-context.ts`.
  */
 export type CaptureContext = {
   auth: "session" | "token";
   userId: string;
-  /** `duplicate`: the caller already has an item with this id. `conflict`: the id is taken and not the caller's. */
+  /**
+   * `duplicate`: the caller already has an item with this id. `conflict`: the
+   * id is taken and not the caller's. Throws `CaptureRefused` when the caller
+   * may not save at all.
+   */
   insertItem(row: NewItem): Promise<"created" | "duplicate" | "conflict">;
   /** A link that can create one file at exactly this path. `exists`: a file is already there. */
   createUploadUrl(path: string): Promise<{ url: string } | "exists">;
@@ -33,6 +37,18 @@ export class CaptureBackendError extends Error {
   constructor(readonly step: "insert" | "lookup" | "sign" | "file_info") {
     super(`capture backend failed: ${step}`);
     this.name = "CaptureBackendError";
+  }
+}
+
+/**
+ * Thrown by `insertItem` when the caller is turned away at the moment of
+ * saving: a token that was revoked after the request was let in, or an
+ * account that has reached the token path's daily ceiling. Nothing was saved.
+ */
+export class CaptureRefused extends Error {
+  constructor(readonly reason: "unauthorized" | "over_limit") {
+    super(`capture refused: ${reason}`);
+    this.name = "CaptureRefused";
   }
 }
 
@@ -67,6 +83,37 @@ function storageStatus(error: unknown): string {
 }
 
 /**
+ * The storage half of a context. With the caller's own client, storage applies
+ * the folder policy to both calls. A context built on any other client must
+ * check that the path is inside the right folder before it calls these.
+ */
+export function storageSteps(supabase: SupabaseClient, timeoutMs: number): Pick<CaptureContext, "createUploadUrl" | "fileInfo"> {
+  return {
+    async createUploadUrl(path) {
+      // `upsert` is never set, so the link cannot overwrite.
+      const { data, error } = await within(supabase.storage.from(BUCKET).createSignedUploadUrl(path), timeoutMs, "sign");
+      if (error) {
+        if (storageStatus(error) === "409") return "exists";
+        throw new CaptureBackendError("sign");
+      }
+      return { url: data.signedUrl };
+    },
+
+    async fileInfo(path) {
+      const { data, error } = await within(supabase.storage.from(BUCKET).info(path), timeoutMs, "file_info");
+      if (error) {
+        // Storage answers "not found" both for a missing file and for one the
+        // caller may not read.
+        if (storageStatus(error) === "404") return null;
+        throw new CaptureBackendError("file_info");
+      }
+      if (typeof data.size !== "number" || typeof data.contentType !== "string") return null;
+      return { size: data.size, contentType: data.contentType };
+    },
+  };
+}
+
+/**
  * Capture for a signed-in session. `supabase` must be the caller's own client:
  * every call below runs as that user, so row-level security, the column grants
  * and the storage policies decide what is allowed. No service key is involved.
@@ -98,27 +145,8 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
       return existing.data ? "duplicate" : "conflict";
     },
 
-    async createUploadUrl(path) {
-      // Signed with the user's own rights: storage applies the folder policy
-      // when it signs. `upsert` is never set, so the link cannot overwrite.
-      const { data, error } = await within(supabase.storage.from(BUCKET).createSignedUploadUrl(path), timeoutMs, "sign");
-      if (error) {
-        if (storageStatus(error) === "409") return "exists";
-        throw new CaptureBackendError("sign");
-      }
-      return { url: data.signedUrl };
-    },
-
-    async fileInfo(path) {
-      const { data, error } = await within(supabase.storage.from(BUCKET).info(path), timeoutMs, "file_info");
-      if (error) {
-        // Storage answers "not found" both for a missing file and for one the
-        // caller may not read.
-        if (storageStatus(error) === "404") return null;
-        throw new CaptureBackendError("file_info");
-      }
-      if (typeof data.size !== "number" || typeof data.contentType !== "string") return null;
-      return { size: data.size, contentType: data.contentType };
-    },
+    // Signed and looked up with the user's own rights: storage applies the
+    // folder policy to both.
+    ...storageSteps(supabase, timeoutMs),
   };
 }

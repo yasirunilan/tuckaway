@@ -1,0 +1,108 @@
+import "server-only";
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { createServiceClient } from "@/lib/supabase/service";
+
+import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, storageSteps, type CaptureContext } from "./context";
+
+// Capture for a request that carries a capture token. A token is not a
+// database session, so this is one of the two places outside the worker that
+// use the service key (CLAUDE.md, rule 2). It is tied to one user in two ways:
+//
+//   * saving goes through `capture_with_token`, which is given the token's
+//     hash and no user id: the database finds the owner itself and refuses a
+//     token that is unknown or revoked, in the same transaction as the insert;
+//   * storage calls are made only for a path inside the folder of the user
+//     that `verify_capture_token` returned for this hash.
+//
+// The client never leaves this module, and the context offers three things
+// only: insert one item, sign one upload link, look one file up. It cannot
+// read, list, change or delete anything.
+
+export const DEFAULT_DAILY_CAP = 500;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const HASH = /^[0-9a-f]{64}$/;
+
+/**
+ * The most captures an account may make in a day before the token path stops
+ * saving. It is the one ceiling on what a leaked token can cost in AI spend.
+ * A value that is not a whole number is a fault, not a reason to drop the
+ * ceiling, so it throws and token captures fail until it is fixed.
+ */
+export function readDailyCap(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.CAPTURE_TOKEN_DAILY_CAP?.trim();
+  if (!raw) return DEFAULT_DAILY_CAP;
+  if (!/^\d{1,7}$/.test(raw)) throw new Error("CAPTURE_TOKEN_DAILY_CAP must be a whole number of at most 7 digits.");
+  return Number(raw);
+}
+
+export type TokenContextOptions = {
+  /** Tests pass their own. The app's is made here and goes nowhere else. */
+  client?: SupabaseClient;
+  dailyCap?: number;
+  timeoutMs?: number;
+};
+
+const INSERT_RESULTS = ["created", "duplicate", "conflict"] as const;
+
+/**
+ * The context for the holder of a live token, or null when the hash belongs
+ * to no token or to a revoked one. Database errors are never passed on or
+ * logged, as in the session context.
+ */
+export async function openTokenContext(tokenHash: string, options: TokenContextOptions = {}): Promise<CaptureContext | null> {
+  // Only a digest is ever sent to the database, never a token.
+  if (!HASH.test(tokenHash)) return null;
+  const timeoutMs = options.timeoutMs ?? BACKEND_TIMEOUT_MS;
+  const dailyCap = options.dailyCap ?? readDailyCap();
+  const client = options.client ?? createServiceClient();
+
+  const verified = await client.rpc("verify_capture_token", { p_token_hash: tokenHash }).abortSignal(AbortSignal.timeout(timeoutMs));
+  if (verified.error) throw new CaptureBackendError("lookup");
+  const userId: unknown = verified.data;
+  if (typeof userId !== "string" || !UUID.test(userId)) return null;
+
+  const storage = storageSteps(client, timeoutMs);
+  // The service key is not held to the folder rules, so this check is what
+  // keeps a token inside its owner's folder. The core builds every path from
+  // `userId` already; a path that fails here is a fault in the caller.
+  const ownFolder = (path: string) => path.startsWith(`${userId}/`) && !path.includes("..");
+
+  return {
+    auth: "token",
+    userId,
+
+    async insertItem(row) {
+      const { data, error } = await client
+        .rpc("capture_with_token", {
+          p_token_hash: tokenHash,
+          p_id: row.id,
+          p_kind: row.kind,
+          p_source_url: row.source_url ?? null,
+          p_file_path: row.file_path ?? null,
+          p_user_note: row.user_note ?? null,
+          p_skip_ai: row.skip_ai,
+          p_daily_cap: dailyCap,
+        })
+        .abortSignal(AbortSignal.timeout(timeoutMs));
+      if (error) throw new CaptureBackendError("insert");
+      // Revoked since the request was let in, or over today's ceiling.
+      if (data === "unauthorized" || data === "over_limit") throw new CaptureRefused(data);
+      const outcome = INSERT_RESULTS.find((known) => known === data);
+      if (!outcome) throw new CaptureBackendError("insert");
+      return outcome;
+    },
+
+    async createUploadUrl(path) {
+      if (!ownFolder(path)) throw new CaptureBackendError("sign");
+      return storage.createUploadUrl(path);
+    },
+
+    async fileInfo(path) {
+      if (!ownFolder(path)) throw new CaptureBackendError("file_info");
+      return storage.fileInfo(path);
+    },
+  };
+}

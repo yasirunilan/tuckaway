@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { CaptureBackendError, type CaptureContext, type NewItem, type StoredFile } from "./context";
+import { generateToken, hashToken } from "@/lib/tokens/format";
+
+import { authenticate } from "./authenticate";
+import { CaptureBackendError, CaptureRefused, type CaptureContext, type NewItem, type StoredFile } from "./context";
 import { handleCapture, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
 import { createCaptureLogger } from "./log";
 
@@ -363,6 +366,136 @@ describe("images", () => {
   ])("refuses to confirm a file that %s", async (_name, file) => {
     backend.files.set(path, file);
     await expectRefused(await capture({ kind: "image", id: ID, contentType: "image/png" }), 400, "upload_invalid");
+  });
+});
+
+describe("a request with a capture token", () => {
+  const TOKEN = generateToken();
+  let refuseAtInsert: "unauthorized" | "over_limit" | null;
+
+  beforeEach(() => {
+    refuseAtInsert = null;
+    // The real `authenticate`, over the in-memory backend: OTHER owns the token.
+    deps.authenticate = (request) =>
+      authenticate(request, {
+        session: async () => (signedInAs ? backend.context(signedInAs) : null),
+        token: async (tokenHash) => {
+          if (tokenHash !== hashToken(TOKEN)) return null;
+          const ctx = backend.context(OTHER);
+          return {
+            ...ctx,
+            auth: "token",
+            async insertItem(row) {
+              if (refuseAtInsert) throw new CaptureRefused(refuseAtInsert);
+              return ctx.insertItem(row);
+            },
+          };
+        },
+      });
+  });
+
+  // A device sends no Origin and no cookie.
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}`, origin: null });
+
+  it("saves for the token's owner, with no Origin header", async () => {
+    const response = await capture({ kind: "note", note: "from the phone", id: ID }, { headers: bearer(TOKEN) });
+    expect(response.status).toBe(201);
+    expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: "from the phone" });
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "created" });
+  });
+
+  it("acts as the token's owner even when the browser is signed in as someone else", async () => {
+    signedInAs = USER;
+    await capture({ kind: "note", note: "x", id: ID }, { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(backend.items.get(ID)?.owner).toBe(OTHER);
+  });
+
+  it("reserves an upload in the token owner's folder", async () => {
+    const response = await upload({ contentType: "image/png", size: 5, id: ID }, { headers: bearer(TOKEN) });
+    expect(response.status).toBe(200);
+    expect(backend.signed).toEqual([`${OTHER}/${ID}.png`]);
+  });
+
+  it("gives a wrong, a malformed and a missing token the same reply, and saves nothing", async () => {
+    signedInAs = null;
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: bearer(generateToken()) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer("tka_short") }),
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: "Bearer", origin: null } }),
+      await capture({ kind: "note", note: "x" }, { headers: { origin: null } }),
+      await upload({ contentType: "image/png", size: 5 }, { headers: bearer(generateToken()) }),
+    ];
+    const texts = await Promise.all(replies.map(async (response) => `${response.status} ${await response.text()}`));
+    expect(new Set(texts)).toEqual(new Set(['401 {"error":"unauthorized","message":"Sign in first."}']));
+    expect(backend.items.size).toBe(0);
+    expect(backend.signed).toEqual([]);
+  });
+
+  it("does not let a bad token fall back to the signed-in session", async () => {
+    signedInAs = USER;
+    for (const value of [`Bearer ${generateToken()}`, "Bearer tka_short", "Bearer", "Basic abc", ""]) {
+      const response = await capture({ kind: "note", note: "x" }, { headers: { authorization: value } });
+      await expectRefused(response, 401, "unauthorized");
+    }
+    expect(backend.items.size).toBe(0);
+  });
+
+  it("gives a token revoked while its request was on the way the same 401", async () => {
+    refuseAtInsert = "unauthorized";
+    const response = await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) });
+    expect(`${response.status} ${await response.text()}`).toBe('401 {"error":"unauthorized","message":"Sign in first."}');
+    expect(backend.items.size).toBe(0);
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "unauthorized" });
+  });
+
+  it("answers 429 when the account is over the day's ceiling", async () => {
+    refuseAtInsert = "over_limit";
+    const response = await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) });
+    await expectRefused(response, 429, "over_limit");
+    expect(backend.items.size).toBe(0);
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "over_limit" });
+  });
+
+  it("still checks the content type and the body", async () => {
+    await expectRefused(await capture({ kind: "note", note: "x" }, { headers: { ...bearer(TOKEN), "content-type": "text/plain" } }), 415, "unsupported_media_type");
+    await expectRefused(await capture({ kind: "note", note: "x", user_id: USER }, { headers: bearer(TOKEN) }), 400, "unknown_field");
+  });
+
+  it("adds no cross-origin headers to any reply", async () => {
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer(generateToken()) }),
+    ];
+    for (const response of replies) {
+      expect([...response.headers.keys()].filter((name) => name.startsWith("access-control-"))).toEqual([]);
+    }
+  });
+
+  it("keeps the token and its hash out of every log line and every reply", async () => {
+    const stray = generateToken();
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }),
+      await capture({ kind: "note", note: "" }, { headers: bearer(TOKEN) }),
+      await capture(null, { raw: "{not json", headers: bearer(TOKEN) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer(stray) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer(`${TOKEN}x`) }),
+      await upload({ contentType: "image/png", size: 5 }, { headers: bearer(TOKEN) }),
+      await upload({ contentType: "text/html", size: 5 }, { headers: bearer(TOKEN) }),
+    ];
+    refuseAtInsert = "over_limit";
+    replies.push(await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }));
+    refuseAtInsert = "unauthorized";
+    replies.push(await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }));
+    backend.fail();
+    replies.push(await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }));
+
+    const texts = await Promise.all(replies.map(async (response) => `${[...response.headers].join(" ")} ${await response.text()}`));
+    expect(lines).toHaveLength(10);
+    for (const text of [...texts, ...lines]) {
+      for (const secret of [TOKEN, TOKEN.slice(4), stray, hashToken(TOKEN), hashToken(stray), "tka_", "Bearer"]) {
+        expect(text).not.toContain(secret);
+      }
+    }
   });
 });
 

@@ -101,9 +101,11 @@ sequenceDiagram
 Rules for this flow:
 
 - **Capture never waits on AI or on the web.** If enrichment fails, the item still exists and can be found by date and by its raw link or note. The capture code makes no network call except to the database and storage, and a test keeps the fetcher, the AI adapter and the worker out of it.
-- **Capture is one insert, made as the signed-in user.** The endpoint uses the user's own session, never the privileged key. The database sets the owner from the session and chooses the status, and a trigger queues the job and counts the capture in the same transaction. An item marked "don't analyze" is saved as ready with no job.
+- **Capture is one insert.** The database chooses the status, and a trigger queues the job and counts the capture in the same transaction. An item marked "don't analyze" is saved as ready with no job. Who the owner is depends on how the request was authenticated:
+  - **With a session, the insert is made as the signed-in user.** The endpoint uses the user's own session, never the privileged key, and the database sets the owner from the session.
+  - **With a capture token, the insert is made by a database function.** `capture_with_token` is given the token's hash and the item, and no user id. It finds the live token, takes the owner from that row and inserts the item in the same transaction, recording which token saved it. Only the privileged key may call it. See "Capture tokens" in section 6.
 - **An image is saved in three steps: reserve, upload, confirm.** `POST /api/capture/upload` checks the announced type and size and returns an item id and an upload link; it saves nothing. The device uploads the bytes straight to storage with that link. `POST /api/capture` with kind `image` then looks the file up, checks the size and type that storage recorded, and inserts the item. No item exists until its file does, so a refused or abandoned upload leaves no item. It can leave a file with no item; removing those is planned (USE-28) and not built.
-- **The server builds the file path.** It is `<user id>/<item id>.<extension>`: the user id comes from the session, the item id is a checked UUID and the extension follows from the accepted type. A request cannot name a path, a folder or a file. Storage signs the link with the user's own rights and so applies the folder rule, and the database check on `file_path` is the last line.
+- **The server builds the file path.** It is `<user id>/<item id>.<extension>`: the user id comes from the session or from the token's row in the database, the item id is a checked UUID and the extension follows from the accepted type. A request cannot name a path, a folder or a file. For a session, storage signs the link with the user's own rights and so applies the folder rule. For a token, the link is signed with the privileged key, which the folder rule does not bind, so the token code refuses any path outside the token owner's folder before it calls storage. The database check on `file_path` is the last line for both.
 - **An upload link is for one file at one path.** It cannot overwrite a file, so it stops working once that file exists, and it cannot read. The storage service fixes its lifetime at 2 hours. Whoever holds the link before the owner has uploaded can place a file of their own at that path, and the owner's confirm would then save that file if its type matches. This is threat 45, recorded by the team and awaiting the owner's decision.
 - **A repeated request is harmless.** A request may carry `id`, a UUID chosen by the client, which becomes the item's id. A repeat with the same `id` gets 200 and the same id, and nothing new is saved. The first save stands even if the repeat says something else: the different content is dropped without an error. The client can tell the two apart only by the status, 201 for a new item and 200 for a repeat. An `id` that belongs to another user's item gets 409 and nothing of that item.
 - **Bad input is refused before anything is saved.** The body must be JSON of at most 150,000 bytes with only the listed fields. That is the largest valid request, about 132,500 bytes when every character is written as a JSON escape, with headroom; the size is counted while the body is read. A link must be `http` or `https`, at most 2048 characters, with no username or password; it is stored in the form the URL parser prints. A note must not be blank and is at most 10,000 characters, counted as the database counts them. "Blank" means only white space as JavaScript's `trim` defines it, so a note holding only a zero-width space is accepted and saved. An image must be JPEG, PNG or WebP of at most 10 MB. Every refusal has a fixed code and message that quote nothing from the request.
@@ -127,6 +129,7 @@ erDiagram
     USERS ||--o{ ITEMS : owns
     USERS ||--o{ CAPTURE_TOKENS : owns
     USERS ||--o{ USAGE : accrues
+    CAPTURE_TOKENS |o--o{ ITEMS : saved
     ITEMS ||--o| ITEM_CONTENT : has
     ITEMS ||--o{ ITEM_EMBEDDINGS : has
     ITEMS ||--o{ JOBS : triggers
@@ -140,6 +143,7 @@ erDiagram
         text file_path
         text user_note
         bool skip_ai "true = don't analyze"
+        uuid capture_token_id "token that saved it; null = a session"
         timestamp created_at
     }
     ITEM_CONTENT {
@@ -162,8 +166,9 @@ erDiagram
     CAPTURE_TOKENS {
         uuid id
         uuid user_id
-        text token_hash
+        text token_hash "SHA-256 in hex; unreadable through the API"
         text label
+        timestamp created_at
         timestamp last_used_at
         timestamp revoked_at
     }
@@ -192,7 +197,9 @@ Isolation rules:
 - **An item's file must sit in its owner's folder.** A database check enforces this, so an item cannot point at another user's file.
 - **Signed-in users get column-level privileges.** They can set an item's link, note and "don't analyze" switch, but never its owner or status. Enrichment results, vectors and usage are read-only to them, and the job queue is unreachable.
 - **Row-level security is on for every table, deny by default.** A policy allows a row only when its `user_id` matches the signed-in user.
-- **The privileged database key is used only by the worker.** Worker queries always filter by the job's `user_id`.
+- **An item can only name a token of its own owner.** `items` references `(capture_token_id, user_id)` together, so the rule holds even when written with the privileged key. Signed-in users can read the column on their own items and cannot set or change it. Deleting a token keeps its items and clears the column on them; the owner is never touched.
+- **A token's hash has a fixed shape and its revocation is write-once.** A check allows only a lowercase hex SHA-256 in `token_hash`, so a plain token cannot be stored by mistake. A trigger keeps `revoked_at` once it is set and uses the database's own time, so neither a session nor the privileged key can bring a revoked token back.
+- **The privileged database key is used only by the worker and by the capture-token code.** Worker queries always filter by the job's `user_id`. The token code is two modules: `src/lib/tokens/manage.ts` creates a token for the signed-in user and passes that session's user id; `src/lib/capture/token-context.ts` saves through a database function that derives the owner from the token's hash, and touches storage only at paths inside the folder of the user that the database returned for that hash. A lint rule names these two files; no other file outside the worker may load the key's client.
 - **No database views without caller-level security.** Views run as their creator by default and would bypass the rules.
 - **Files live under a per-user path.** Storage policies apply the same ownership rule as the tables.
 - **Automated tests sign in as user A and try to read, change and delete user B's rows and files.** These run on every change and must all fail to access anything.
@@ -239,7 +246,8 @@ flowchart TB
         Token["Capture token:<br/>add items only"]
     end
     subgraph Privileged["Privileged"]
-        WorkerKey["Worker key:<br/>bypasses row rules,<br/>always scoped by user_id"]
+        WorkerKey["Privileged key, in the worker:<br/>bypasses row rules,<br/>always scoped by user_id"]
+        TokenKey["Privileged key, in the token code:<br/>owner taken from the session<br/>or from the token's hash"]
     end
     Untrusted -->|"treated as data,<br/>never as instructions or code"| Trusted
     Trusted --> Privileged
@@ -251,7 +259,7 @@ flowchart TB
 |---|---|
 | Another user reads your items | Per-user access rules enforced inside the database for every table and file. Automated cross-account tests on every change. |
 | A file link leaks | Storage is private. Images are served through links that expire in minutes. |
-| A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device. |
+| A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device, at once. A daily ceiling bounds what a leaked token can add, and every item records which token saved it. |
 | Account takeover or strangers signing up | Sign-in by one-time email code, with Google as an optional addition and an optional second factor later. No passwords stored. Sign-ups off by default. |
 | A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only `http` and `https` on default ports, refuses internal addresses in every IPv4 and IPv6 form, connects only to the address it checked (so a second DNS answer cannot redirect it), re-checks every redirect, and caps size, time and parsing work. It is the only code that may call an address chosen by a user or a page. The database and AI clients still open their own connections, to addresses fixed in the deployment's settings. |
 | Saved page content runs code in the browser (XSS) | Saved content is shown as plain text only. Strict content security policy. Only web links are clickable. |
@@ -265,22 +273,38 @@ flowchart TB
 ### Sign-in and sessions (built, Phase 1)
 
 - **Sign-in is a one-time code sent by email.** The owner types an email address, receives an 8-digit code that expires in 10 minutes, and types it into the same screen. There is no password and no link to click, so sign-in works inside the installed app on a phone and cannot be used up by a mail scanner that opens links.
-- **Accounts are created by the deployer, never by the sign-in screen.** Sign-ups are off. The owner's account is created once with an operator script (`pnpm owner:create`) run from the deployer's terminal. This is the one use of the privileged key outside the worker. It calls only the account-administration API and touches no item tables. It makes the account through an invitation that it confirms at once and never sends, because that is the one path on which the sign-in service stores no password at all.
+- **Accounts are created by the deployer, never by the sign-in screen.** Sign-ups are off. The owner's account is created once with an operator script (`pnpm owner:create`) run from the deployer's terminal. This is the one use of the privileged key outside the running app. It calls only the account-administration API and touches no item tables. It makes the account through an invitation that it confirms at once and never sends, because that is the one path on which the sign-in service stores no password at all.
 - **The session lives in cookies that page scripts cannot read.** The app server reads them, and talks to the database as the signed-in user with the public key, so the per-user access rules still apply to everything the app does.
-- **A request proxy refreshes the session and turns signed-out visitors away.** It denies by default: every path needs a session unless it is on a short public list. Today that list holds the sign-in page and the worker trigger `/api/worker/run`, which is called by a scheduler and checks its caller's secret itself. An endpoint on the list is matched exactly. Other endpoints under `/api/` get a 401 instead of a redirect.
+- **A request proxy refreshes the session and turns signed-out visitors away.** It denies by default: every path needs a session unless it is on a short public list. Today that list holds the sign-in page, the worker trigger `/api/worker/run`, which is called by a scheduler and checks its caller's secret itself, and the two capture endpoints, which are called by devices that hold a capture token and no session and which check their caller themselves. An endpoint on the list is matched exactly, and listing it removes the proxy's check for it and nothing else. Other endpoints under `/api/` get a 401 instead of a redirect.
 - **The proxy is only the first gate.** Every server action, route handler and data read checks the session again itself. The database rules remain the final barrier.
 - **Asking for a code uses no cookies.** The reply to the browser is the same in every case, so the screen cannot be used to learn which addresses have accounts.
 - **The sign-in service's other doors are shut where its settings allow.** It has password-reset, change-of-address and set-password calls that the app never uses but anyone can reach. Their emails are replaced by notices with no code and no link, a change of address needs confirmation, and an older session must prove itself before a password change. The emails for confirming an address and for an invitation, which the app never asks for, are notices too, and a phone number cannot be attached to an account. Locally the phone number is refused only because the service has no SMS provider and fails; a designed refusal is part of USE-29. Three gaps remain as open risks awaiting the owner's decision. A session less than a day old can set a password (threat 12; the planned fix is USE-29). Someone who knows the owner's address can keep the owner from starting a new sign-in for as long as they keep asking the service for codes (threat 36); a CAPTCHA on the service or a rate limit in front of it is tracked as USE-31 for Phase 2, and is not designed or built. And whether an address has an account can be learned from the sign-in service's own API, and from how quickly the sign-in screen answers (threat 37).
 - **Sign-out ends one browser's session.** Its cookies are cleared and its refresh token stops working. Signing out everywhere is Phase 2.
 - **Limits on sign-in emails and code attempts are set in the sign-in service.** Anyone holding the public key can call that service directly, so a limit in the app alone would be bypassed.
 
-### Capture endpoint (built, Phase 1, signed-in session only)
+### Capture endpoint (built, Phase 1)
 
-- **Two endpoints, one gate.** `POST /api/capture` and `POST /api/capture/upload` each check, in order: the session (401), that the request came from the app's own pages (403), that the body is JSON (415), its size (413) and its content (400). The proxy also turns signed-out requests away, but the handlers do not rely on it. Both send the same 401 body, `{ "error": "unauthorized", "message": ... }`, the shape of every other refusal.
+- **Two endpoints, one gate.** `POST /api/capture` and `POST /api/capture/upload` each check, in order: who is asking (401), for a session that the request came from the app's own pages (403), that the body is JSON (415), its size (413) and its content (400). The proxy lets every request to these two paths through, so the handlers are the only gate: a request with neither a live capture token nor a valid session gets 401 from the handler. Every 401 has the same body, `{ "error": "unauthorized", "message": ... }`, the shape of every other refusal.
 - **Requests from other sites are refused.** A session cookie is sent by the browser whoever wrote the page, so a session request must carry an `Origin` header that names the app's own host, taken from `X-Forwarded-Host` or `Host` as Next.js does for server actions. A request with no `Origin`, or one the browser marks as not same-origin, is refused. Only the host is compared, not the scheme. The JSON-only rule is the second half: a plain HTML form cannot send that content type. The check lives in `src/lib/auth/origin.ts` for later route handlers to reuse.
 - **Replies and logs hold no content.** A reply is the item id and "saved", or a fixed error code and message. A log line holds the event, the item id, the kind, the kind of authentication, the outcome and the time taken; the logger drops everything else. Database and storage errors are reduced to a fixed outcome before they can be logged, because Postgres quotes the failing row in its error.
 - **Every call to the database and to storage is given up after 5 seconds.** The request then gets the fixed 500 reply `server_error` and one log line, instead of waiting for as long as the service is silent. The storage client takes no cancel signal, so an abandoned storage call is left to end on its own.
-- **Capture tokens are not built.** The capture core takes a context that says who is saving and how to reach the database and storage; the session is the only context today. Tokens (USE-17) add a second one.
+- **The capture core does not know how the caller was authenticated.** It takes a context that says who is saving and how to reach the database and storage. There are two: one for a session and one for a capture token.
+
+### Capture tokens (built, Phase 1; the settings screen is not built)
+
+A device that cannot hold a session, such as the iPhone Shortcut, saves with a capture token.
+
+- **Format.** `tka_` followed by 32 random bytes in base64url: 47 characters, 256 random bits. The prefix lets secret scanners recognise one. Guessing is bounded by those 256 bits; there is no lockout and none is needed.
+- **Only a hash is stored.** The database holds the lowercase hex SHA-256 of the whole token. A fast hash is enough because the token is random, not a password, and it allows a lookup through the unique index: no secret is compared in application code, and an attacker cannot choose the bits of a digest, so the time a lookup takes says nothing about a token. The hash column cannot be read through the database API, by anyone.
+- **A token is shown once.** `createToken` in `src/lib/tokens/manage.ts` returns the plain token in its reply and keeps no copy. Nothing can show it again. The same module lists the owner's tokens (label, created, last used, revoked; never the hash) and revokes one. These are server functions that each check the session themselves. The settings screen that calls them is not built; it waits for a design.
+- **An owner can have 10 tokens that are not revoked.**
+- **How a request is authenticated.** A request with an `Authorization` header is a token request and nothing else: its cookies are ignored, and a header that is malformed, unknown or revoked gets 401 without falling back to a session. A value that does not have a token's shape is refused before the database is asked. A request without the header is a session request. A token is accepted in that header only, never in the address or the body. A token request needs no `Origin`: it is sent on purpose by its holder, and there is no cookie for another site to abuse. No cross-origin headers are added.
+- **The token is checked inside the database, in the same transaction as the insert.** `capture_with_token` selects the live token with a row lock, so a revoke either lands first, and the insert is refused, or waits for it. The lock is the one an update takes: captures with one token run one at a time, each for the length of one insert. The request is first let in by `verify_capture_token`, which returns the owner so the file path can be built; that check is not what guards the insert.
+- **A token can add items and do nothing else.** Three things enforce it. Only the capture code may load the modules that read a token: a lint rule and a test keep every other file out, and a test sends a valid token to every other route handler and to the database and storage APIs. The token context offers insert, upload link and file lookup only. And the two database functions it calls can only check a token and insert one item. The token is not a database session, so the database API, storage and the sign-in service refuse it as a credential.
+- **Revoking takes effect at once.** The next request with the token is refused and saves nothing. One limit: an upload link signed before the revoke still works for up to 2 hours, because the storage service fixes that lifetime. It can create one file at one path in the owner's folder. That file never becomes an item, because confirming it checks the token again.
+- **A daily ceiling on the token path.** A token capture is refused with 429 once the account has made `CAPTURE_TOKEN_DAILY_CAP` captures that day (default 500), counting captures by token and by session. A signed-in capture is not blocked by it. It is the one hard limit on what a leaked token can cost; per-token limits, limits on reserving upload links and limits for sessions are Phase 2. The count is read before the insert without a lock on the counter, so captures made at the same moment with two tokens, or with a token and a session, can pass it by a few.
+- **Every item records which token saved it**, in `items.capture_token_id`, so what a leaked token added can be found. Revoking keeps that trace. Deleting a token clears it, so a screen that deletes tokens must offer to delete what the token added first. No screen uses the column yet.
+- **Tokens, hashes and the `Authorization` header are never logged.** A log line for a token request says `auth: "token"` and nothing about which token.
 - **Nothing starts the worker after a capture yet.** The job waits for the next worker run. Starting a run from the capture route is part of the first deployment issue (USE-26).
 
 ### Safe page fetcher
@@ -345,7 +369,12 @@ Design choices that keep growth to configuration changes:
 | Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
 | Image capture | Reserve, upload, confirm; the item is inserted only after the file is in storage (built, Phase 1) | An item never exists without its file, the worker needs no "file not there yet" path, and a refused upload saves nothing. One flow serves the web app and, later, devices with a capture token. |
 | Capture idempotency | A client-chosen item id (built, Phase 1) | A retry, a double tap or a later offline queue cannot save an item twice. Needs no new column or table. |
-| Capture and the privileged key | Capture writes as the signed-in user (built, Phase 1) | The database rules, not the endpoint's own care, decide what a capture may write. |
+| Capture and the privileged key | A signed-in capture writes as the signed-in user (built, Phase 1) | The database rules, not the endpoint's own care, decide what a capture may write. |
+| Token check | Inside the database, in the same transaction as the insert (built, Phase 1) | The code on the token path never names a `user_id` for an insert, and a revoke cannot be missed between the check and the insert. Checking in application code and then inserting with the privileged key would leave that gap. |
+| Token format | `tka_` plus 256 random bits, stored as SHA-256 (built, Phase 1) | A slow password hash adds nothing to a random token, costs time on every capture and prevents an indexed lookup. |
+| Token row lock | The lock an update takes, not a shared lock (built, Phase 1) | Two captures holding a shared lock on the token row would deadlock when both went on to write `last_used_at`. |
+| Items saved with a token record which token | `items.capture_token_id`, cleared when the token is deleted (built, Phase 1; no screen uses it yet) | After a leak the owner can find what the token added. |
+| Daily ceiling for tokens | 500 captures a day per account on the token path, as a setting (built, Phase 1) | A leaked token is the one place where no limit means unbounded AI spend. Reuses the usage counter; no new table. |
 | AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
 | Sign-in method | One-time email code (built, Phase 1) | Works inside the installed app, needs no redirect address, and survives mail scanners that open links. A magic link opens in the browser instead of the installed app. |
 | Session storage | Cookies set by the app server, unreadable by page scripts (built, Phase 1) | Server rendering needs the session, and script in a page cannot steal it. The browser holds no database client. |

@@ -559,13 +559,16 @@ describe("bad input is refused and nothing is saved", () => {
 });
 
 describe("a signed-out request", () => {
-  it("is turned away by the proxy", async () => {
+  // Since USE-17 the proxy lets the two capture paths through, because a device
+  // with a capture token has no session. The handlers are the gate; the
+  // assertions in this block did not change.
+  it("is turned away", async () => {
     for (const response of [await capture(null, { kind: "note", note: "x" }), await reserve(null, { contentType: "image/png", size: 1 })]) {
       expect(response.status).toBe(401);
     }
   });
 
-  it("gets the same 401 body from the proxy and from the handler", async () => {
+  it("gets the same 401 body with the proxy in front and without it", async () => {
     const fromProxy = await capture(null, { kind: "note", note: "x" });
     const fromHandler = await capture(null, { kind: "note", note: "x" }, { skipProxy: true });
     expect([fromProxy.status, fromHandler.status]).toEqual([401, 401]);

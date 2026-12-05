@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -74,8 +75,39 @@ describe("the service-key client", () => {
     ["a nested worker module, relatively", "src/lib/worker/enrichers/image.ts", `import { createServiceClient } from "../../supabase/service";\nexport const client = createServiceClient();`],
     ["a worker test", "src/lib/worker/queue.test.ts", `import { createServiceClient } from "@/lib/supabase/service";\nexport const client = createServiceClient();`],
     ["the module's own test", "src/lib/supabase/service.test.ts", `import { createServiceClient } from "./service";\nexport const client = createServiceClient();`],
+    // The two capture-token modules (USE-17), each named as a file.
+    ["the token management module", "src/lib/tokens/manage.ts", `import { createServiceClient } from "@/lib/supabase/service";\nexport const client = createServiceClient();`],
+    ["the capture token context", "src/lib/capture/token-context.ts", `import { createServiceClient } from "../supabase/service";\nexport const client = createServiceClient();`],
   ])("can be loaded from %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual([]);
+  });
+
+  // The two token modules are allowed as files. Nothing beside them is.
+  it.each([
+    ["the token format module", "src/lib/tokens/format.ts"],
+    ["another file in the tokens directory", "src/lib/tokens/other.ts"],
+    ["a file below the tokens directory", "src/lib/tokens/manage/index.ts"],
+    ["a look-alike of the management module", "src/lib/tokens/manage.tsx"],
+    ["a test beside the management module", "src/lib/tokens/manage.test.ts"],
+    ["the capture core", "src/lib/capture/capture.ts"],
+    ["the session capture context", "src/lib/capture/context.ts"],
+    ["the capture wiring", "src/lib/capture/deps.ts"],
+    ["the capture authentication", "src/lib/capture/authenticate.ts"],
+    ["the capture handlers", "src/lib/capture/handlers.ts"],
+    ["a look-alike of the token context", "src/lib/capture/token-context-extra.ts"],
+    ["a token context somewhere else", "src/lib/auth/token-context.ts"],
+    ["a capture route", "src/app/api/capture/route.ts"],
+    ["the settings page", "src/app/(app)/settings/page.tsx"],
+  ])("cannot be loaded from %s", async (_name, file) => {
+    const source = `import { createServiceClient } from "@/lib/supabase/service";\nexport const client = createServiceClient();`;
+    expect(await violations(file, source)).toEqual(["restricted"]);
+  });
+
+  it.each([
+    ["the token management module", "src/lib/tokens/manage.ts"],
+    ["the capture token context", "src/lib/capture/token-context.ts"],
+  ])("cannot be re-exported from %s", async (_name, file) => {
+    expect(await violations(file, `export { createServiceClient } from "@/lib/supabase/service";`)).toEqual(["reexport"]);
   });
 
   it.each([
@@ -89,10 +121,17 @@ describe("the service-key client", () => {
     expect(await violations(file, source)).toEqual([]);
   });
 
-  it("is not loaded anywhere in the real source tree outside the worker", async () => {
+  it("is not loaded anywhere in the real source tree outside the allowed files", async () => {
     const results = await eslint.lintFiles(["src", "tests", "scripts"]);
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
     expect(found).toEqual([]);
+    // Outside the worker, exactly the two token modules load it. A third file
+    // would have to be added to the rule and to this list.
+    const users = results
+      .filter((result) => /supabase\/service["'`]/.test(result.source ?? readFileSync(result.filePath, "utf8")))
+      .map((result) => path.relative(root, result.filePath).split(path.sep).join("/"))
+      .filter((file) => !file.startsWith("src/lib/worker/") && !file.endsWith(".test.ts"));
+    expect(users.sort()).toEqual(["src/lib/capture/token-context.ts", "src/lib/tokens/manage.ts"]);
     // And the tree does include a legitimate use, so the check above looked at something.
     expect(results.some((result) => result.filePath.endsWith(path.join("src", "lib", "worker", "queue.ts")))).toBe(true);
   });

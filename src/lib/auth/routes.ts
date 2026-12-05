@@ -8,9 +8,13 @@ export const WORKER_RUN_PATH = "/api/worker/run";
  * trigger, a capture token) is turned away by the proxy with a 401 unless it
  * is listed here. Listing it removes the proxy's check and nothing else, so
  * such an endpoint must check its caller itself. The worker trigger does: it
- * runs only for a request that carries the server's secret.
+ * runs only for a request that carries the server's secret. The two capture
+ * endpoints do: `authenticate` in `src/lib/capture/` accepts a live capture
+ * token or a valid session and answers 401 to everything else.
  */
-export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH];
+export const CAPTURE_PATH = "/api/capture";
+export const CAPTURE_UPLOAD_PATH = "/api/capture/upload";
+export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH, CAPTURE_PATH, CAPTURE_UPLOAD_PATH];
 
 /**
  * The body of every 401 from an endpoint, whether the proxy or the endpoint's
