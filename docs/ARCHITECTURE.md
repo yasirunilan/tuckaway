@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: 4 December 2026. The data model, the access rules and the AI adapter are built and tested. Everything else is design.
+Status: 5 December 2026. The data model, the access rules, the AI adapter and the safe page fetcher are built and tested. Nothing calls the fetcher yet. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -230,7 +230,7 @@ flowchart TB
 | A file link leaks | Storage is private. Images are served through links that expire in minutes. |
 | A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device. |
 | Account takeover or strangers signing up | Passwordless or Google sign-in with an optional second factor. No passwords stored. Sign-ups off by default. |
-| A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only web addresses, blocks internal ranges, re-checks every redirect, and caps size and time. |
+| A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only `http` and `https` on default ports, refuses internal addresses in every IPv4 and IPv6 form, connects only to the address it checked (so a second DNS answer cannot redirect it), re-checks every redirect, and caps size and time. No other code may open a network connection; a lint rule enforces this. |
 | Saved page content runs code in the browser (XSS) | Saved content is shown as plain text only. Strict content security policy. Only web links are clickable. |
 | Hidden text manipulates the AI (prompt injection) | The describe job has no tools and sees one item at a time. Its output is validated and treated as untrusted text. Ask mode and the Claude connector are read-only. |
 | The AI provider keeps or trains on content | The deployer chooses the provider. Per-item "don't analyze" switch. Local models supported. |
@@ -238,6 +238,18 @@ flowchart TB
 | Tracking and metadata leaks | No analytics. No item content in logs. Photo location data stripped on upload. Thumbnails stored locally. Outgoing links send no referrer. |
 | Abuse or runaway cost | Per-user rate limits and a daily AI budget. |
 | Data loss | Scheduled encrypted backups and full export. |
+
+### Safe page fetcher
+
+`src/lib/fetcher/` exports `fetchPage(url, { signal? })`. It is the only path from the server to an address that a user or a page chose.
+
+- **What it returns.** On success: the final address, the kind (`html` or `text`), a title, a description, the readable text, whether the body was cut, and the number of redirects. On failure: a reason from a fixed list and whether a retry could help. A failure holds no address, header or page content, so the reason is safe to log. The fetcher itself logs nothing and never throws for a bad address or response.
+- **Per hop.** Check the address (scheme, no credentials, default port, no internal host names), resolve the name once, refuse if any answer is not a public address, connect to the checked address without a second lookup, then either follow the redirect from the top or read the body.
+- **Limits.** Addresses up to 2048 characters. Five redirects. Ten seconds for the whole chain. 2 MiB of body, counted after decompression, then cut. Output capped at 200 000 characters of text, 500 of title and 1000 of description, which fit the `item_content` columns.
+- **Content.** Only `text/html`, `application/xhtml+xml` and `text/plain`, decided from the header before the body is read. The page is parsed, never run. Scripts, styles, hidden elements and page furniture are dropped. The output is plain text and is still untrusted input.
+- **Stopping.** The caller's signal is honoured at every stage and reports `aborted`. The fetcher's own deadline reports `timeout`. Nothing partial is returned in either case.
+- **The only path.** ESLint refuses imports of Node's network modules (`http`, `https`, `http2`, `net`, `tls`, `dns`, `dgram`) and `undici` anywhere under `src/` outside the fetcher. A bare `fetch(` elsewhere is allowed only with a fixed first-party target. That part cannot be linted reliably, so it is a review rule and QA searches for it on each pull request.
+- **Runtime.** The fetcher needs the Node runtime, so the route that runs the worker must not use the edge runtime. Do not enable `NODE_USE_ENV_PROXY` for the worker: a proxy would make the address check meaningless.
 
 ### What the project promises
 
@@ -282,5 +294,7 @@ Design choices that keep growth to configuration changes:
 | Job creation | A database trigger on item insert | The item and its job are saved together or not at all, whichever path created the item. |
 | Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
 | AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
+| Page fetching | Node built-in HTTP with the connection pinned to the checked address, not `fetch` | `fetch` resolves the name again when it connects, which allows DNS rebinding. Pinning with `fetch` would need another dependency. |
+| HTML parsing | `parse5`, text only, no reader-mode library | Reads broken markup the way a browser does, in pure JavaScript with one small dependency. A browser-like DOM with a readability library is too heavy for a serverless function. |
 | Chat features | None | Out of scope by decision. |
 | Relationship to similar tools | Independent design | Built only from this project's requirements. |
