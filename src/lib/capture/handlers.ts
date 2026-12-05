@@ -1,0 +1,175 @@
+import { isSameOrigin } from "@/lib/auth/origin";
+
+import { captureItem, reserveUpload } from "./capture";
+import type { CaptureContext } from "./context";
+import type { CaptureLogger } from "./log";
+import { parseCapture, parseUpload, VALIDATION_MESSAGES, type Parsed } from "./schema";
+
+/** Enough for the longest link and the longest note in UTF-8, with room to spare. */
+export const MAX_BODY_BYTES = 64 * 1024;
+
+export type CaptureDeps = {
+  /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
+  authenticate(request: Request): Promise<CaptureContext | null>;
+  log: CaptureLogger;
+  now(): number;
+};
+
+const HTTP_MESSAGES = {
+  unauthorized: "Sign in first.",
+  forbidden_origin: "This request did not come from the app.",
+  unsupported_media_type: "Send the request as application/json.",
+  body_too_large: "The request is too large.",
+  id_conflict: "This id cannot be used. Send the request again with a new id.",
+  upload_missing: "No uploaded file was found for this id. Upload the image first.",
+  upload_invalid: "The uploaded file is not the image that was announced. Start again with a new id.",
+  upload_exists: "A file is already uploaded for this id. Save it, or start again with a new id.",
+  server_error: "The item could not be saved. Try again.",
+} as const;
+
+type ErrorCode = keyof typeof HTTP_MESSAGES | keyof typeof VALIDATION_MESSAGES;
+
+const NO_STORE = { "cache-control": "no-store" };
+
+function reply(status: number, body: Record<string, unknown>): Response {
+  return Response.json(body, { status, headers: NO_STORE });
+}
+
+// Every refusal has a fixed code and a fixed message. Nothing from the
+// request, the database or storage is ever put into a reply.
+function refuse(status: number, code: ErrorCode): Response {
+  const message = code in HTTP_MESSAGES ? HTTP_MESSAGES[code as keyof typeof HTTP_MESSAGES] : VALIDATION_MESSAGES[code as keyof typeof VALIDATION_MESSAGES];
+  return reply(status, { error: code, message });
+}
+
+function isJson(request: Request): boolean {
+  const type = request.headers.get("content-type") ?? "";
+  return type.split(";")[0].trim().toLowerCase() === "application/json";
+}
+
+type Body = { ok: true; value: unknown } | { ok: false; code: "body_too_large" | "invalid_json" | "empty_request" };
+
+/**
+ * Read at most MAX_BODY_BYTES. The size is counted while reading, because the
+ * Content-Length header is the sender's claim and may be missing or wrong.
+ */
+async function readJsonBody(request: Request): Promise<Body> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return { ok: false, code: "body_too_large" };
+  if (!request.body) return { ok: false, code: "empty_request" };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      return { ok: false, code: "body_too_large" };
+    }
+    chunks.push(value);
+  }
+  if (size === 0) return { ok: false, code: "empty_request" };
+
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  } catch {
+    return { ok: false, code: "invalid_json" };
+  }
+  if (text.trim() === "") return { ok: false, code: "empty_request" };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false, code: "invalid_json" };
+  }
+}
+
+type Checked<T> = { ok: true; ctx: CaptureContext; input: T } | { ok: false; response: Response; outcome: string; auth?: string };
+
+/** The checks both endpoints share, in order: who, from where, what format, what content. */
+async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unknown) => Parsed<T>): Promise<Checked<T>> {
+  const ctx = await deps.authenticate(request);
+  if (!ctx) return { ok: false, response: refuse(401, "unauthorized"), outcome: "unauthorized" };
+  const auth = ctx.auth;
+
+  // A cookie is attached by the browser to requests from any site, so a
+  // session request must prove it came from the app's own pages. A token is
+  // sent on purpose by its holder and needs no such proof.
+  if (auth === "session" && !isSameOrigin(request)) {
+    return { ok: false, response: refuse(403, "forbidden_origin"), outcome: "forbidden_origin", auth };
+  }
+  // JSON only: a plain HTML form cannot send this content type, which is the
+  // second half of the cross-site defence.
+  if (!isJson(request)) {
+    return { ok: false, response: refuse(415, "unsupported_media_type"), outcome: "unsupported_media_type", auth };
+  }
+
+  const body = await readJsonBody(request);
+  if (!body.ok) {
+    return { ok: false, response: refuse(body.code === "body_too_large" ? 413 : 400, body.code), outcome: body.code, auth };
+  }
+  const parsed = parse(body.value);
+  if (!parsed.ok) return { ok: false, response: refuse(400, parsed.code), outcome: parsed.code, auth };
+
+  return { ok: true, ctx, input: parsed.value };
+}
+
+/** `POST /api/capture`: save a link or a note, or confirm an uploaded image. */
+export async function handleCapture(request: Request, deps: CaptureDeps): Promise<Response> {
+  const started = deps.now();
+  const ms = () => Math.max(0, deps.now() - started);
+  try {
+    const checked = await check(request, deps, parseCapture);
+    if (!checked.ok) {
+      deps.log({ event: "capture", auth: checked.auth, outcome: checked.outcome, ms: ms() });
+      return checked.response;
+    }
+    const { ctx, input } = checked;
+    const result = await captureItem(ctx, input);
+    const itemId = "id" in result ? result.id : undefined;
+    deps.log({ event: "capture", itemId, kind: input.kind, auth: ctx.auth, outcome: result.outcome, ms: ms() });
+
+    switch (result.outcome) {
+      case "created":
+        return reply(201, { id: result.id, status: "saved" });
+      case "duplicate":
+        // A repeat of a request that was already saved. The first one stands.
+        return reply(200, { id: result.id, status: "saved" });
+      case "conflict":
+        return refuse(409, "id_conflict");
+      default:
+        return refuse(400, result.outcome);
+    }
+  } catch {
+    // The error is not logged: a database error can quote the row it refused.
+    deps.log({ event: "capture", outcome: "server_error", ms: ms() });
+    return refuse(500, "server_error");
+  }
+}
+
+/** `POST /api/capture/upload`: get a link to upload one image. Saves nothing. */
+export async function handleUpload(request: Request, deps: CaptureDeps): Promise<Response> {
+  const started = deps.now();
+  const ms = () => Math.max(0, deps.now() - started);
+  try {
+    const checked = await check(request, deps, parseUpload);
+    if (!checked.ok) {
+      deps.log({ event: "upload_reserve", auth: checked.auth, outcome: checked.outcome, ms: ms() });
+      return checked.response;
+    }
+    const { ctx, input } = checked;
+    const result = await reserveUpload(ctx, input);
+    if (result.outcome === "upload_exists") {
+      deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
+      return refuse(409, "upload_exists");
+    }
+    deps.log({ event: "upload_reserve", itemId: result.id, kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
+    return reply(200, { id: result.id, upload: result.upload });
+  } catch {
+    deps.log({ event: "upload_reserve", outcome: "server_error", ms: ms() });
+    return refuse(500, "server_error");
+  }
+}

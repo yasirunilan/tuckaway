@@ -1,0 +1,390 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { CaptureBackendError, type CaptureContext, type NewItem, type StoredFile } from "./context";
+import { handleCapture, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
+import { createCaptureLogger } from "./log";
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const ID = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
+const HOST = "tuckaway.example";
+const ORIGIN = `https://${HOST}`;
+const SENTINEL = "SENTINEL-7f3a9c";
+
+/** An in-memory stand-in for the database and storage, as one user sees them. */
+function fakeBackend() {
+  const items = new Map<string, NewItem & { owner: string }>();
+  const files = new Map<string, StoredFile>();
+  const signed: string[] = [];
+  let failing = false;
+
+  const context = (userId: string): CaptureContext => ({
+    auth: "session",
+    userId,
+    async insertItem(row) {
+      if (failing) throw new CaptureBackendError("insert");
+      const existing = items.get(row.id);
+      if (existing) return existing.owner === userId ? "duplicate" : "conflict";
+      items.set(row.id, { ...row, owner: userId });
+      return "created";
+    },
+    async createUploadUrl(path) {
+      if (failing) throw new Error(`storage said: ${SENTINEL}`);
+      if (files.has(path)) return "exists";
+      signed.push(path);
+      return { url: `https://storage.invalid/upload/${path}?token=t` };
+    },
+    async fileInfo(path) {
+      return files.get(path) ?? null;
+    },
+  });
+
+  return { items, files, signed, context, fail: () => (failing = true) };
+}
+
+let backend: ReturnType<typeof fakeBackend>;
+let lines: string[];
+let signedInAs: string | null;
+let deps: CaptureDeps;
+
+beforeEach(() => {
+  backend = fakeBackend();
+  lines = [];
+  signedInAs = USER;
+  let clock = 1000;
+  deps = {
+    authenticate: async () => (signedInAs ? backend.context(signedInAs) : null),
+    log: createCaptureLogger((line) => lines.push(line)),
+    now: () => (clock += 5),
+  };
+});
+
+type Options = { headers?: Record<string, string | null>; raw?: BodyInit | null };
+
+function post(path: string, body: unknown, { headers = {}, raw }: Options = {}): Request {
+  const all = new Headers({ host: HOST, origin: ORIGIN, "content-type": "application/json" });
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === null) all.delete(name);
+    else all.set(name, value);
+  }
+  return new Request(`${ORIGIN}${path}`, { method: "POST", headers: all, body: raw !== undefined ? raw : JSON.stringify(body) });
+}
+
+const capture = (body: unknown, options?: Options) => handleCapture(post("/api/capture", body, options), deps);
+const upload = (body: unknown, options?: Options) => handleUpload(post("/api/capture/upload", body, options), deps);
+
+async function expectRefused(response: Response, status: number, code: string) {
+  expect(response.status).toBe(status);
+  const body = await response.json();
+  expect(body.error).toBe(code);
+  expect(typeof body.message).toBe("string");
+  expect(Object.keys(body).sort()).toEqual(["error", "message"]);
+  expect(backend.items.size).toBe(0);
+}
+
+describe("handleCapture: saving", () => {
+  it("saves a link and replies 201 with the id only", async () => {
+    const response = await capture({ kind: "link", url: "https://example.com/article", id: ID });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ id: ID, status: "saved" });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "link", source_url: "https://example.com/article", skip_ai: false, owner: USER });
+  });
+
+  it("saves a note and picks an id when none is sent", async () => {
+    const response = await capture({ kind: "note", note: "remember this" });
+    expect(response.status).toBe(201);
+    const { id } = await response.json();
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(backend.items.get(id)).toMatchObject({ kind: "note", user_note: "remember this", skip_ai: false });
+  });
+
+  it('passes "don\'t analyze" through', async () => {
+    await capture({ kind: "note", note: "private", skipAi: true, id: ID });
+    expect(backend.items.get(ID)?.skip_ai).toBe(true);
+  });
+
+  it("answers a repeat with 200 and the same id, and keeps the first content", async () => {
+    await capture({ kind: "note", note: "first", id: ID });
+    const again = await capture({ kind: "note", note: "second", id: ID });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ id: ID, status: "saved" });
+    expect(backend.items.size).toBe(1);
+    expect(backend.items.get(ID)?.user_note).toBe("first");
+  });
+
+  it("answers 409 when the id belongs to someone else, with nothing of theirs in the reply", async () => {
+    signedInAs = OTHER;
+    await capture({ kind: "note", note: `${SENTINEL} theirs`, id: ID });
+    signedInAs = USER;
+    const response = await capture({ kind: "note", note: "mine", id: ID });
+    expect(response.status).toBe(409);
+    const text = await response.text();
+    expect(JSON.parse(text).error).toBe("id_conflict");
+    expect(text).not.toContain(SENTINEL);
+    expect(text).not.toContain(OTHER);
+    expect(text).not.toContain(ID);
+    expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: `${SENTINEL} theirs` });
+  });
+
+  it("sends only the columns a capture may set", async () => {
+    await capture({ kind: "link", url: "https://example.com/", note: "n", skipAi: false, id: ID });
+    // "owner" is the fake backend's own bookkeeping, not a column capture sent.
+    expect(Object.keys(backend.items.get(ID)!).sort()).toEqual(["id", "kind", "owner", "skip_ai", "source_url", "user_note"]);
+  });
+});
+
+describe("handleCapture: who and from where", () => {
+  it("refuses a signed-out request before reading it", async () => {
+    signedInAs = null;
+    await expectRefused(await capture({ kind: "note", note: "x" }), 401, "unauthorized");
+    await expectRefused(await capture(null, { raw: "{not json" }), 401, "unauthorized");
+  });
+
+  it.each([
+    ["no Origin", { origin: null }],
+    ["another site", { origin: "https://evil.example" }],
+    ["a look-alike", { origin: `https://${HOST}.evil.example` }],
+    ["a sibling site", { origin: `https://app.${HOST}` }],
+    ["the null origin", { origin: "null" }],
+    ["a cross-site fetch", { "sec-fetch-site": "cross-site" }],
+  ])("refuses a signed-in request from %s", async (_name, headers) => {
+    await expectRefused(await capture({ kind: "note", note: "x" }, { headers }), 403, "forbidden_origin");
+  });
+
+  it.each([
+    "text/plain",
+    "application/x-www-form-urlencoded",
+    "multipart/form-data; boundary=x",
+    "application/jsonp",
+    "text/json",
+  ])("refuses the content type %s, which a plain form could send", async (type) => {
+    await expectRefused(await capture({ kind: "note", note: "x" }, { headers: { "content-type": type } }), 415, "unsupported_media_type");
+  });
+
+  it("refuses a request with no content type", async () => {
+    const request = post("/api/capture", null, { raw: new Blob(['{"kind":"note","note":"x"}']), headers: { "content-type": null } });
+    await expectRefused(await handleCapture(request, deps), 415, "unsupported_media_type");
+  });
+
+  it("accepts a charset on the content type", async () => {
+    const response = await capture({ kind: "note", note: "x" }, { headers: { "content-type": "Application/JSON; charset=utf-8" } });
+    expect(response.status).toBe(201);
+  });
+});
+
+describe("handleCapture: the body", () => {
+  it("refuses a body over the cap by its declared length", async () => {
+    const response = await capture(null, { raw: "{}", headers: { "content-length": String(MAX_BODY_BYTES + 1) } });
+    await expectRefused(response, 413, "body_too_large");
+  });
+
+  it("refuses a body over the cap when the length is not declared or understated", async () => {
+    const big = JSON.stringify({ kind: "note", note: "a".repeat(MAX_BODY_BYTES) });
+    const stream = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          const bytes = new TextEncoder().encode(big);
+          for (let at = 0; at < bytes.length; at += 4096) controller.enqueue(bytes.subarray(at, at + 4096));
+          controller.close();
+        },
+      });
+    for (const headers of [{}, { "content-length": "10" }]) {
+      const request = new Request(`${ORIGIN}/api/capture`, {
+        method: "POST",
+        headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", ...headers },
+        body: stream(),
+        duplex: "half",
+      } as RequestInit);
+      await expectRefused(await handleCapture(request, deps), 413, "body_too_large");
+    }
+  });
+
+  it("accepts the longest note in its largest plain encoding", async () => {
+    // 10,000 four-byte characters: 40 KB of UTF-8.
+    const response = await capture({ kind: "note", note: "😀".repeat(10_000) });
+    expect(response.status).toBe(201);
+  });
+
+  it.each([
+    ["nothing", ""],
+    ["white space", "  \n"],
+  ])("refuses %s as an empty request", async (_name, raw) => {
+    await expectRefused(await capture(null, { raw }), 400, "empty_request");
+  });
+
+  it("refuses an empty object as an empty request", async () => {
+    await expectRefused(await capture({}), 400, "empty_request");
+  });
+
+  it.each([
+    ["broken JSON", "{kind: note}"],
+    ["a string", '"note"'],
+    ["a list", '[{"kind":"note","note":"x"}]'],
+    ["null", "null"],
+    ["bytes that are not UTF-8", new Uint8Array([0x7b, 0xff, 0xfe, 0x7d])],
+  ])("refuses %s as invalid JSON", async (_name, raw) => {
+    await expectRefused(await capture(null, { raw }), 400, "invalid_json");
+  });
+
+  // One case for each "bad input" line of the issue, each with its own code.
+  it.each([
+    ["an ftp link", { kind: "link", url: "ftp://example.com/x" }, "unsupported_url_scheme"],
+    ["a javascript link", { kind: "link", url: "javascript:alert(document.cookie)" }, "unsupported_url_scheme"],
+    ["a data link", { kind: "link", url: "data:text/html,<script>1</script>" }, "unsupported_url_scheme"],
+    ["a 2049-character link", { kind: "link", url: "https://example.com/" + "a".repeat(2029) }, "url_too_long"],
+    ["a link with a password", { kind: "link", url: "https://me:secret@example.com/" }, "url_has_credentials"],
+    ["a 10,001-character note", { kind: "note", note: "a".repeat(10_001) }, "note_too_long"],
+    ["a blank note", { kind: "note", note: " \n\t " }, "empty_note"],
+    ["a note with NUL", { kind: "note", note: "a\u0000" }, "invalid_note"],
+    ["an owner", { kind: "note", note: "x", user_id: OTHER }, "unknown_field"],
+    ["a status", { kind: "note", note: "x", status: "ready" }, "unknown_field"],
+    ["a file path", { kind: "image", id: ID, contentType: "image/png", file_path: `${OTHER}/${ID}.png` }, "unknown_field"],
+    ["a path as the id", { kind: "image", id: `../${OTHER}/${ID}`, contentType: "image/png" }, "invalid_id"],
+    ["a GIF", { kind: "image", id: ID, contentType: "image/gif" }, "unsupported_file_type"],
+    ["an unknown kind", { kind: "video" }, "invalid_kind"],
+  ])("refuses %s and saves nothing", async (_name, body, code) => {
+    await expectRefused(await capture(body), 400, code);
+  });
+});
+
+describe("images", () => {
+  const path = `${USER}/${ID}.png`;
+
+  it("reserves a link for a path in the caller's own folder, and saves nothing", async () => {
+    const response = await upload({ contentType: "image/png", size: 2048, id: ID });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toEqual({ id: ID, upload: { url: expect.stringContaining(path), method: "PUT", contentType: "image/png" } });
+    expect(backend.signed).toEqual([path]);
+    expect(backend.items.size).toBe(0);
+  });
+
+  it.each([
+    ["image/jpeg", "jpg"],
+    ["image/png", "png"],
+    ["image/webp", "webp"],
+  ])("names the file for %s with .%s", async (contentType, extension) => {
+    const { id } = await (await upload({ contentType, size: 1 })).json();
+    expect(backend.signed).toEqual([`${USER}/${id}.${extension}`]);
+  });
+
+  it.each([
+    ["a GIF", { contentType: "image/gif", size: 10 }, "unsupported_file_type"],
+    ["an SVG", { contentType: "image/svg+xml", size: 10 }, "unsupported_file_type"],
+    ["a declared size over 10 MB", { contentType: "image/png", size: 10_485_761 }, "file_too_large"],
+    ["an empty file", { contentType: "image/png", size: 0 }, "invalid_size"],
+    ["a path", { contentType: "image/png", size: 10, path: `${OTHER}/${ID}.png` }, "unknown_field"],
+    ["a path as the id", { contentType: "image/png", size: 10, id: `${OTHER}/${ID}` }, "invalid_id"],
+    ["an encoded path as the id", { contentType: "image/png", size: 10, id: "..%2f..%2f" + ID }, "invalid_id"],
+    ["an absolute path as the id", { contentType: "image/png", size: 10, id: "/etc/passwd" }, "invalid_id"],
+  ])("refuses to reserve for %s", async (_name, body, code) => {
+    await expectRefused(await upload(body), 400, code);
+    expect(backend.signed).toEqual([]);
+  });
+
+  it("applies the same gate to the upload endpoint", async () => {
+    await expectRefused(await upload({ contentType: "image/png", size: 1 }, { headers: { origin: "https://evil.example" } }), 403, "forbidden_origin");
+    await expectRefused(await upload({ contentType: "image/png", size: 1 }, { headers: { "content-type": "text/plain" } }), 415, "unsupported_media_type");
+    signedInAs = null;
+    await expectRefused(await upload({ contentType: "image/png", size: 1 }), 401, "unauthorized");
+    expect(backend.signed).toEqual([]);
+  });
+
+  it("answers 409 when a file is already there", async () => {
+    backend.files.set(path, { size: 10, contentType: "image/png" });
+    await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+  });
+
+  it("confirms an uploaded image and points the item at the rebuilt path", async () => {
+    backend.files.set(path, { size: 70, contentType: "image/png" });
+    const response = await capture({ kind: "image", id: ID, contentType: "image/png", note: "receipt" });
+    expect(response.status).toBe(201);
+    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "image", file_path: path, user_note: "receipt", skip_ai: false, owner: USER });
+  });
+
+  it("refuses to confirm when nothing was uploaded", async () => {
+    await expectRefused(await capture({ kind: "image", id: ID, contentType: "image/png" }), 400, "upload_missing");
+  });
+
+  it("looks only in the caller's own folder", async () => {
+    backend.files.set(`${OTHER}/${ID}.png`, { size: 70, contentType: "image/png" });
+    await expectRefused(await capture({ kind: "image", id: ID, contentType: "image/png" }), 400, "upload_missing");
+  });
+
+  it.each([
+    ["is larger than 10 MB", { size: 10_485_761, contentType: "image/png" }],
+    ["is empty", { size: 0, contentType: "image/png" }],
+    ["was stored as another type", { size: 70, contentType: "image/webp" }],
+    ["was stored as HTML", { size: 70, contentType: "text/html" }],
+  ])("refuses to confirm a file that %s", async (_name, file) => {
+    backend.files.set(path, file);
+    await expectRefused(await capture({ kind: "image", id: ID, contentType: "image/png" }), 400, "upload_invalid");
+  });
+});
+
+describe("logs and replies carry no content", () => {
+  const secretLink = `https://example.com/${SENTINEL}?token=${SENTINEL}`;
+
+  async function everyReply(): Promise<string[]> {
+    const replies = [
+      await capture({ kind: "link", url: secretLink, note: SENTINEL, id: ID }),
+      await capture({ kind: "link", url: secretLink, note: SENTINEL, id: ID }),
+      await capture({ kind: "note", note: SENTINEL }),
+      await capture({ kind: "note", note: SENTINEL, user_id: SENTINEL }),
+      await capture({ kind: "link", url: `ftp://${SENTINEL}.example/` }),
+      await capture({ kind: "link", url: `https://${SENTINEL}:${SENTINEL}@example.com/` }),
+      await capture({ kind: "note", note: SENTINEL.repeat(2000) }),
+      await capture({ kind: SENTINEL }),
+      await capture({ kind: "note", note: "x", id: SENTINEL }),
+      await capture(null, { raw: `{"kind":"note","note":"${SENTINEL}"` }),
+      await capture({ kind: "note", note: SENTINEL }, { headers: { origin: `https://${SENTINEL}.example` } }),
+      await capture({ kind: "note", note: SENTINEL }, { headers: { "content-type": `text/${SENTINEL}` } }),
+      await upload({ contentType: SENTINEL, size: 1 }),
+    ];
+    return Promise.all(replies.map((response) => response.text()));
+  }
+
+  it("keeps the link and the note out of every log line and every reply", async () => {
+    const replies = await everyReply();
+    expect(replies).toHaveLength(13);
+    expect(lines).toHaveLength(13);
+    for (const text of [...replies, ...lines]) expect(text).not.toContain(SENTINEL);
+    // The user's id is not logged either.
+    for (const line of lines) expect(line).not.toContain(USER);
+  });
+
+  it("logs the event, the item id, the kind and the outcome", async () => {
+    await capture({ kind: "link", url: secretLink, id: ID });
+    await capture({ kind: "note", note: " " });
+    await upload({ contentType: "image/png", size: 5, id: ID });
+    expect(lines.map((line) => JSON.parse(line))).toEqual([
+      { source: "capture", event: "capture", itemId: ID, kind: "link", auth: "session", outcome: "created", ms: 5 },
+      { source: "capture", event: "capture", auth: "session", outcome: "empty_note", ms: 5 },
+      { source: "capture", event: "upload_reserve", itemId: ID, kind: "image", auth: "session", outcome: "reserved", ms: 5 },
+    ]);
+  });
+
+  it("answers a backend failure with a fixed 500 and logs no detail", async () => {
+    backend.fail();
+    const saved = await capture({ kind: "note", note: SENTINEL });
+    const reserved = await upload({ contentType: "image/png", size: 5 });
+    for (const response of [saved, reserved]) {
+      expect(response.status).toBe(500);
+      const text = await response.text();
+      expect(JSON.parse(text).error).toBe("server_error");
+      expect(text).not.toContain(SENTINEL);
+    }
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["server_error", "server_error"]);
+    for (const line of lines) expect(line).not.toContain(SENTINEL);
+  });
+
+  it("answers 500, not a crash, when the session cannot be checked", async () => {
+    deps.authenticate = async () => {
+      throw new Error(SENTINEL);
+    };
+    const response = await capture({ kind: "note", note: "x" });
+    expect(response.status).toBe(500);
+    expect(lines.join("")).not.toContain(SENTINEL);
+  });
+});

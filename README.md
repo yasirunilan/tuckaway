@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. The app itself, meaning capture, enrichment and search, is not built yet.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. The server side of saving exists: a capture endpoint for a signed-in session, and a background worker that describes text notes. No screen uses them yet, and enrichment of links and images and search are not built.
 
 ## Principles
 

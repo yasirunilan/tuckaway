@@ -1,0 +1,69 @@
+import type { CaptureContext, NewItem } from "./context";
+import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type UploadInput } from "./schema";
+
+export type CaptureResult =
+  | { outcome: "created" | "duplicate"; id: string }
+  | { outcome: "conflict" | "upload_missing" | "upload_invalid" };
+
+export type ReserveResult =
+  | { outcome: "reserved"; id: string; upload: { url: string; method: "PUT"; contentType: ImageType } }
+  | { outcome: "upload_exists" };
+
+/**
+ * Where an image lives. Every part comes from the server: the folder is the
+ * caller's own id, the name is a validated uuid and the extension follows from
+ * the accepted type. A client never sends a path, so it cannot name another
+ * user's folder. The storage policies and the database check
+ * `items_file_in_own_folder` refuse such a path as well.
+ */
+export function imagePath(userId: string, id: string, contentType: ImageType): string {
+  return `${userId}/${id}.${IMAGE_TYPES[contentType]}`;
+}
+
+/**
+ * Save one item. This is a single insert: the database chooses the status,
+ * queues the job and counts the capture in the same transaction. Nothing here
+ * fetches the link or calls a model.
+ */
+export async function captureItem(
+  ctx: CaptureContext,
+  input: CaptureInput,
+  newId: () => string = () => crypto.randomUUID(),
+): Promise<CaptureResult> {
+  const id = input.id ?? newId();
+  const row: NewItem = { id, kind: input.kind, skip_ai: input.skipAi ?? false };
+  if (input.note !== undefined) row.user_note = input.note;
+
+  if (input.kind === "link") {
+    row.source_url = input.url;
+  } else if (input.kind === "image") {
+    // The file must already be in storage, at the one path this caller and
+    // this id can have, and be what the request says it is.
+    const path = imagePath(ctx.userId, id, input.contentType);
+    const file = await ctx.fileInfo(path);
+    if (!file) return { outcome: "upload_missing" };
+    if (file.size <= 0 || file.size > MAX_FILE_BYTES || file.contentType !== input.contentType) {
+      return { outcome: "upload_invalid" };
+    }
+    row.file_path = path;
+  }
+
+  const outcome = await ctx.insertItem(row);
+  return outcome === "conflict" ? { outcome } : { outcome, id };
+}
+
+/**
+ * First step of saving an image: hand out a link for one upload. Nothing is
+ * saved. The declared size is only a courtesy check; storage enforces the real
+ * limit when the bytes arrive, and `captureItem` checks what was stored.
+ */
+export async function reserveUpload(
+  ctx: CaptureContext,
+  input: UploadInput,
+  newId: () => string = () => crypto.randomUUID(),
+): Promise<ReserveResult> {
+  const id = input.id ?? newId();
+  const signed = await ctx.createUploadUrl(imagePath(ctx.userId, id, input.contentType));
+  if (signed === "exists") return { outcome: "upload_exists" };
+  return { outcome: "reserved", id, upload: { url: signed.url, method: "PUT", contentType: input.contentType } };
+}
