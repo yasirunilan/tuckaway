@@ -3,7 +3,7 @@ import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
 import { captureItem, reserveUpload } from "./capture";
-import type { CaptureContext } from "./context";
+import { CaptureRefused, type CaptureContext } from "./context";
 import type { CaptureLogger } from "./log";
 import { parseCapture, parseUpload, VALIDATION_MESSAGES, type Parsed } from "./schema";
 
@@ -23,7 +23,7 @@ import { parseCapture, parseUpload, VALIDATION_MESSAGES, type Parsed } from "./s
 export const MAX_BODY_BYTES = 150_000;
 
 export type CaptureDeps = {
-  /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
+  /** Who is asking, or null. This is the only gate: the proxy lets every request to these endpoints through. */
   authenticate(request: Request): Promise<CaptureContext | null>;
   log: CaptureLogger;
   now(): number;
@@ -40,6 +40,7 @@ const HTTP_MESSAGES = {
   upload_missing: "No uploaded file was found for this id. Upload the image first.",
   upload_invalid: "The uploaded file is not the image that was announced. Start again with a new id.",
   upload_exists: "A file is already uploaded for this id. Save it, or start again with a new id.",
+  over_limit: "This account has reached today's limit for saving with a token. Try again tomorrow.",
   server_error: "The item could not be saved. Try again.",
 } as const;
 
@@ -142,6 +143,7 @@ async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unkno
 export async function handleCapture(request: Request, deps: CaptureDeps): Promise<Response> {
   const started = deps.now();
   const ms = () => Math.max(0, deps.now() - started);
+  let auth: CaptureContext["auth"] | undefined;
   try {
     const checked = await check(request, deps, parseCapture);
     if (!checked.ok) {
@@ -149,6 +151,7 @@ export async function handleCapture(request: Request, deps: CaptureDeps): Promis
       return checked.response;
     }
     const { ctx, input } = checked;
+    auth = ctx.auth;
     const result = await captureItem(ctx, input);
     const itemId = "id" in result ? result.id : undefined;
     deps.log({ event: "capture", itemId, kind: input.kind, auth: ctx.auth, outcome: result.outcome, ms: ms() });
@@ -164,7 +167,13 @@ export async function handleCapture(request: Request, deps: CaptureDeps): Promis
       default:
         return refuse(400, result.outcome);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof CaptureRefused) {
+      deps.log({ event: "capture", auth, outcome: error.reason, ms: ms() });
+      // A token revoked while its request was on the way gets the reply every
+      // other refused token gets.
+      return error.reason === "over_limit" ? refuse(429, "over_limit") : refuse(401, "unauthorized");
+    }
     // The error is not logged: a database error can quote the row it refused.
     deps.log({ event: "capture", outcome: "server_error", ms: ms() });
     return refuse(500, "server_error");

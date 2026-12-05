@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { CaptureBackendError, type CaptureContext, type NewItem, type StoredFile } from "./context";
+import { generateToken, hashToken } from "@/lib/tokens/format";
+
+import { authenticate } from "./authenticate";
+import { CaptureBackendError, CaptureRefused, type CaptureContext, type NewItem, type StoredFile } from "./context";
 import { handleCapture, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
 import { createCaptureLogger } from "./log";
 
@@ -367,6 +370,184 @@ describe("images", () => {
   });
 });
 
+describe("a request with a capture token", () => {
+  const TOKEN = generateToken();
+  let refuseAtInsert: "unauthorized" | "over_limit" | null;
+
+  beforeEach(() => {
+    refuseAtInsert = null;
+    // The real `authenticate`, over the in-memory backend: OTHER owns the token.
+    deps.authenticate = (request) =>
+      authenticate(request, {
+        session: async () => (signedInAs ? backend.context(signedInAs) : null),
+        token: async (tokenHash) => {
+          if (tokenHash !== hashToken(TOKEN)) return null;
+          const ctx = backend.context(OTHER);
+          return {
+            ...ctx,
+            auth: "token",
+            async insertItem(row) {
+              if (refuseAtInsert) throw new CaptureRefused(refuseAtInsert);
+              return ctx.insertItem(row);
+            },
+          };
+        },
+      });
+  });
+
+  // A device sends no Origin and no cookie.
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}`, origin: null });
+
+  it("saves for the token's owner, with no Origin header", async () => {
+    const response = await capture({ kind: "note", note: "from the phone", id: ID }, { headers: bearer(TOKEN) });
+    expect(response.status).toBe(201);
+    expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: "from the phone" });
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "created" });
+  });
+
+  it("acts as the token's owner even when the browser is signed in as someone else", async () => {
+    signedInAs = USER;
+    await capture({ kind: "note", note: "x", id: ID }, { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(backend.items.get(ID)?.owner).toBe(OTHER);
+  });
+
+  it("reserves an upload in the token owner's folder", async () => {
+    const response = await upload({ contentType: "image/png", size: 5, id: ID }, { headers: bearer(TOKEN) });
+    expect(response.status).toBe(200);
+    expect(backend.signed).toEqual([`${OTHER}/${ID}.png`]);
+  });
+
+  it("gives a wrong, a malformed and a missing token the same reply, and saves nothing", async () => {
+    signedInAs = null;
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: bearer(generateToken()) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer("tka_short") }),
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: "Bearer", origin: null } }),
+      await capture({ kind: "note", note: "x" }, { headers: { origin: null } }),
+      await upload({ contentType: "image/png", size: 5 }, { headers: bearer(generateToken()) }),
+    ];
+    const texts = await Promise.all(replies.map(async (response) => `${response.status} ${await response.text()}`));
+    expect(new Set(texts)).toEqual(new Set(['401 {"error":"unauthorized","message":"Sign in first."}']));
+    expect(backend.items.size).toBe(0);
+    expect(backend.signed).toEqual([]);
+  });
+
+  it("does not let a bad token fall back to the signed-in session", async () => {
+    signedInAs = USER;
+    const values = [
+      `Bearer ${generateToken()}`,
+      "Bearer tka_short",
+      "Bearer",
+      "bearer",
+      `Bearer,${TOKEN}`,
+      `Bearer  ${TOKEN}`,
+      `Bearer ${TOKEN} ${TOKEN}`,
+      `Bearer ${TOKEN}, Bearer ${TOKEN}`,
+      `Bearer ${TOKEN}, Basic abc`,
+      "Bearer eyJhbGciOiJIUzI1NiJ9.e30.x",
+    ];
+    for (const value of values) {
+      // Same origin and a good cookie: everything a session request needs.
+      const response = await capture({ kind: "note", note: "x" }, { headers: { authorization: value } });
+      await expectRefused(response, 401, "unauthorized");
+      await expectRefused(await upload({ contentType: "image/png", size: 5 }, { headers: { authorization: value } }), 401, "unauthorized");
+    }
+    expect(backend.items.size).toBe(0);
+    expect(backend.signed).toEqual([]);
+  });
+
+  // A reverse proxy in front of the app may add HTTP Basic credentials to
+  // every request. That header is not ours: the request is a session request.
+  it.each(["Basic dXNlcjpwYXNz", `Basic ${TOKEN}`, 'Digest username="u"', `Bearerx ${TOKEN}`, ""])("saves for a signed-in browser that also sends the header %j", async (value) => {
+    signedInAs = USER;
+    const response = await capture({ kind: "note", note: "by hand", id: ID }, { headers: { authorization: value } });
+    expect(response.status).toBe(201);
+    expect(backend.items.get(ID)).toMatchObject({ owner: USER, user_note: "by hand" });
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "session", outcome: "created" });
+  });
+
+  it("gives Basic with no session the same 401 as no header at all", async () => {
+    signedInAs = null;
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: "Basic dXNlcjpwYXNz" } }),
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: `Basic ${TOKEN}`, origin: null } }),
+      await capture({ kind: "note", note: "x" }, { headers: { authorization: TOKEN, origin: null } }),
+      await capture({ kind: "note", note: "x" }),
+      await upload({ contentType: "image/png", size: 5 }, { headers: { authorization: "Basic dXNlcjpwYXNz" } }),
+    ];
+    const texts = await Promise.all(replies.map(async (response) => `${response.status} ${await response.text()}`));
+    expect(new Set(texts)).toEqual(new Set(['401 {"error":"unauthorized","message":"Sign in first."}']));
+    expect(backend.items.size).toBe(0);
+  });
+
+  it("holds a session request that carries a Basic header to the Origin check", async () => {
+    signedInAs = USER;
+    const from: Record<string, string | null>[] = [{ origin: null }, { origin: "https://evil.example" }, { "sec-fetch-site": "cross-site" }];
+    for (const headers of from) {
+      const response = await capture({ kind: "note", note: "x" }, { headers: { authorization: "Basic dXNlcjpwYXNz", ...headers } });
+      await expectRefused(response, 403, "forbidden_origin");
+    }
+  });
+
+  it("gives a token revoked while its request was on the way the same 401", async () => {
+    refuseAtInsert = "unauthorized";
+    const response = await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) });
+    expect(`${response.status} ${await response.text()}`).toBe('401 {"error":"unauthorized","message":"Sign in first."}');
+    expect(backend.items.size).toBe(0);
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "unauthorized" });
+  });
+
+  it("answers 429 when the account is over the day's ceiling", async () => {
+    refuseAtInsert = "over_limit";
+    const response = await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) });
+    await expectRefused(response, 429, "over_limit");
+    expect(backend.items.size).toBe(0);
+    expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "over_limit" });
+  });
+
+  it("still checks the content type and the body", async () => {
+    await expectRefused(await capture({ kind: "note", note: "x" }, { headers: { ...bearer(TOKEN), "content-type": "text/plain" } }), 415, "unsupported_media_type");
+    await expectRefused(await capture({ kind: "note", note: "x", user_id: USER }, { headers: bearer(TOKEN) }), 400, "unknown_field");
+  });
+
+  it("adds no cross-origin headers to any reply", async () => {
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer(generateToken()) }),
+    ];
+    for (const response of replies) {
+      expect([...response.headers.keys()].filter((name) => name.startsWith("access-control-"))).toEqual([]);
+    }
+  });
+
+  it("keeps the token and its hash out of every log line and every reply", async () => {
+    const stray = generateToken();
+    const replies = [
+      await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }),
+      await capture({ kind: "note", note: "" }, { headers: bearer(TOKEN) }),
+      await capture(null, { raw: "{not json", headers: bearer(TOKEN) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer(stray) }),
+      await capture({ kind: "note", note: "x" }, { headers: bearer(`${TOKEN}x`) }),
+      await upload({ contentType: "image/png", size: 5 }, { headers: bearer(TOKEN) }),
+      await upload({ contentType: "text/html", size: 5 }, { headers: bearer(TOKEN) }),
+    ];
+    refuseAtInsert = "over_limit";
+    replies.push(await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }));
+    refuseAtInsert = "unauthorized";
+    replies.push(await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }));
+    backend.fail();
+    replies.push(await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) }));
+
+    const texts = await Promise.all(replies.map(async (response) => `${[...response.headers].join(" ")} ${await response.text()}`));
+    expect(lines).toHaveLength(10);
+    for (const text of [...texts, ...lines]) {
+      for (const secret of [TOKEN, TOKEN.slice(4), stray, hashToken(TOKEN), hashToken(stray), "tka_", "Bearer"]) {
+        expect(text).not.toContain(secret);
+      }
+    }
+  });
+});
+
 describe("logs and replies carry no content", () => {
   const secretLink = `https://example.com/${SENTINEL}?token=${SENTINEL}`;
 
@@ -497,10 +678,58 @@ describe("the account a page was drawn for", () => {
     expect((await capture(note, { headers: { [ACCOUNT]: OTHER, origin: "https://evil.example" } })).status).toBe(403);
   });
 
-  it("does not apply to a token caller, which names its own account", async () => {
-    deps.authenticate = async () => ({ ...backend.context(USER), auth: "token" });
-    expect((await capture(note, { headers: { [ACCOUNT]: OTHER, origin: null } })).status).toBe(201);
-    expect(backend.items.get(ID)?.owner).toBe(USER);
+  describe("on a request with a capture token", () => {
+    const TOKEN = generateToken();
+
+    beforeEach(() => {
+      // The real `authenticate`: OTHER owns the token, and the browser, if
+      // its cookie comes along, is signed in as USER.
+      deps.authenticate = (request) =>
+        authenticate(request, {
+          session: async () => (signedInAs ? backend.context(signedInAs) : null),
+          token: async (tokenHash) => (tokenHash === hashToken(TOKEN) ? { ...backend.context(OTHER), auth: "token" } : null),
+        });
+    });
+
+    const bearer = (token: string, account?: string) => ({ authorization: `Bearer ${token}`, origin: null, ...(account === undefined ? {} : { [ACCOUNT]: account }) });
+
+    // A token names its own account, so the header has nothing to say.
+    it.each([
+      ["no header", undefined],
+      ["the token owner's id", OTHER],
+      ["another account's id", USER],
+      ["an empty value", ""],
+      ["something that is not an id", "not-an-id-zz"],
+    ])("saves for the token's owner with %s, the same every time", async (_what, named) => {
+      const saved = await capture(note, { headers: bearer(TOKEN, named) });
+      expect(`${saved.status} ${await saved.text()}`).toBe(`201 ${JSON.stringify({ id: ID, status: "saved" })}`);
+      expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: "from a stale tab" });
+      const link = await upload({ ...reserve, id: OTHER_ID }, { headers: bearer(TOKEN, named) });
+      expect(link.status).toBe(200);
+      expect(backend.signed).toEqual([`${OTHER}/${OTHER_ID}.png`]);
+      expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ auth: "token", outcome: "created" }, { auth: "token" }]);
+      if (named) expect(lines.join()).not.toContain(named === OTHER ? "never-present" : named);
+    });
+
+    it("never saves into the account the header names", async () => {
+      await capture(note, { headers: bearer(TOKEN, USER) });
+      expect([...backend.items.values()].map((item) => item.owner)).toEqual([OTHER]);
+    });
+
+    it("does not turn a bad token into a session, or into account_changed, whatever the header says", async () => {
+      for (const named of [undefined, USER, OTHER]) {
+        const response = await capture(note, { headers: bearer(generateToken(), named) });
+        expect(`${response.status} ${await response.text()}`).toBe('401 {"error":"unauthorized","message":"Sign in first."}');
+      }
+      expect(backend.items.size).toBe(0);
+    });
+
+    it("still applies to a session request that carries a Basic header", async () => {
+      const response = await capture(note, { headers: { authorization: "Basic dXNlcjpwYXNz", [ACCOUNT]: OTHER } });
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toBe("account_changed");
+      expect(backend.items.size).toBe(0);
+    });
   });
 });
 

@@ -52,6 +52,7 @@ export async function createUserWithData(name: string): Promise<TestUser> {
     "seed embedding",
   );
   const token = must(
+    // The column takes only a SHA-256 in hex. This one is the hash of no token.
     await admin.from("capture_tokens").insert({ user_id: id, token_hash: createHash("sha256").update(randomUUID()).digest("hex"), label: `${name} phone` }).select("id").single(),
     "seed token",
   );
@@ -65,6 +66,18 @@ export async function createUserWithData(name: string): Promise<TestUser> {
   );
 
   return { id, client, itemId: item.id, imageItemId, tokenId: token.id, filePath };
+}
+
+/**
+ * Make the users' queued jobs not due for a year. For tests that never run a
+ * worker: on a database shared with other test runs, a due job can be claimed
+ * by someone else's worker test, which changes these users' rows under a test
+ * that compares them and uses up the other run's share of the queue.
+ */
+export async function parkQueuedJobs(...users: TestUser[]) {
+  const later = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+  const { error } = await admin.from("jobs").update({ run_after: later }).in("user_id", users.map((user) => user.id)).eq("status", "queued");
+  if (error) throw new Error(`park jobs: ${error.message}`);
 }
 
 export async function deleteUser(user: TestUser | undefined) {

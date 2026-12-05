@@ -29,6 +29,36 @@ const loadedByName = (source, message) => [
   { selector: `CallExpression[callee.name='require'] TemplateElement[value.cooked=${source}]`, message },
 ];
 
+const MODULE_PATHS = ["module", "node:module"].map((name) => ({
+  name,
+  // createRequire builds a require() that the rule above cannot see.
+  importNames: ["createRequire", "default"],
+  message: MODULE_MESSAGE,
+}));
+
+const NETWORK_PATTERN = {
+  group: [
+    ...NETWORK_MODULES.flatMap((name) => [name, `${name}/*`, `node:${name}`, `node:${name}/*`]),
+    "undici",
+    "undici/*",
+  ],
+  message: NETWORK_MESSAGE,
+};
+
+// The code that may accept a capture token, and the two modules that do.
+//
+// This rule is a first notice to someone writing the import, not the
+// enforcement. It matches a static import of either module by its usual name.
+// It does not see `import()` or `require()`, a path with a `./` in the middle,
+// or a file outside the capture code that imports `deps.ts` and reaches the
+// modules through it. `src/lib/capture/token-reach.test.ts` follows the
+// imports and covers those; a name computed at run time is seen by neither.
+const CAPTURE_CODE = ["src/lib/capture/**", "src/app/api/capture/**"];
+const TOKEN_PATTERN = {
+  group: ["**/capture/token-context", "**/capture/token-context.*", "**/capture/authenticate", "**/capture/authenticate.*"],
+  message: "Only the capture endpoints accept a capture token. Do not import this module outside src/lib/capture/ and src/app/api/capture/.",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -61,28 +91,24 @@ const eslintConfig = defineConfig([
           message: NETWORK_MESSAGE,
         },
       ],
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: ["module", "node:module"].map((name) => ({
-            name,
-            // createRequire builds a require() that the rule above cannot see.
-            importNames: ["createRequire", "default"],
-            message: MODULE_MESSAGE,
-          })),
-          patterns: [
-            {
-              group: [
-                ...NETWORK_MODULES.flatMap((name) => [name, `${name}/*`, `node:${name}`, `node:${name}/*`]),
-                "undici",
-                "undici/*",
-              ],
-              message: NETWORK_MESSAGE,
-            },
-          ],
-        },
-      ],
+      "no-restricted-imports": ["error", { paths: MODULE_PATHS, patterns: [NETWORK_PATTERN] }],
     },
+  },
+  {
+    // A capture token is read by the two capture endpoints and by nothing else
+    // (threat 14). Outside the capture code, the modules that accept a token
+    // cannot be imported. A later block replaces an earlier one for the same
+    // rule, so this one repeats the network restriction for the files it
+    // covers, and the fetcher gets the token restriction on its own.
+    files: ["src/**"],
+    ignores: [...CAPTURE_CODE, "src/lib/fetcher/**"],
+    rules: {
+      "no-restricted-imports": ["error", { paths: MODULE_PATHS, patterns: [NETWORK_PATTERN, TOKEN_PATTERN] }],
+    },
+  },
+  {
+    files: ["src/lib/fetcher/**"],
+    rules: { "no-restricted-imports": ["error", { patterns: [TOKEN_PATTERN] }] },
   },
   {
     // Saved content is untrusted and is only ever drawn as text (threat 17).
@@ -101,7 +127,8 @@ const eslintConfig = defineConfig([
   ]),
   {
     // The service key bypasses the per-user access rules (CLAUDE.md, rule 2).
-    // Only worker code may load the module that reads it. The rule resolves
+    // Only worker code and the two capture-token modules named in the rule
+    // may load the module that reads it. The rule resolves
     // each specifier to a file, so it holds for every way of writing the
     // import; see eslint-rules/service-client-import.mjs for what it covers.
     files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],

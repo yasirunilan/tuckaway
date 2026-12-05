@@ -1,0 +1,293 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { A as PATH_OWNER, FILE as PATH_FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
+import { CaptureBackendError, CaptureRefused, type NewItem } from "./context";
+import { DEFAULT_DAILY_CAP, openTokenContext, readDailyCap } from "./token-context";
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const ID = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
+const HASH = "a".repeat(64);
+const SENTINEL = "SENTINEL-5d1e77";
+
+type Call = { name: string; args: Record<string, unknown> };
+type Reply = { data: unknown; error: unknown };
+
+let calls: Call[];
+let storageCalls: string[];
+let replies: Record<string, Reply>;
+let client: SupabaseClient;
+
+beforeEach(() => {
+  calls = [];
+  storageCalls = [];
+  replies = {
+    verify_capture_token: { data: OWNER, error: null },
+    capture_with_token: { data: "created", error: null },
+  };
+  // Only what the token context may touch exists on this stand-in. A call to
+  // anything else (`from`, `auth`, a storage read) fails as "not a function".
+  client = {
+    rpc(name: string, args: Record<string, unknown>) {
+      calls.push({ name, args });
+      return { abortSignal: async () => replies[name] };
+    },
+    storage: {
+      from: (bucket: string) => ({
+        async createSignedUploadUrl(path: string) {
+          storageCalls.push(`sign ${bucket} ${path}`);
+          return { data: { signedUrl: `https://storage.invalid/${path}?token=t` }, error: null };
+        },
+        async info(path: string) {
+          storageCalls.push(`info ${bucket} ${path}`);
+          return { data: { size: 68, contentType: "image/png" }, error: null };
+        },
+      }),
+    },
+  } as unknown as SupabaseClient;
+});
+
+const open = (hash = HASH) => openTokenContext(hash, { client, dailyCap: 500 });
+const note: NewItem = { id: ID, kind: "note", user_note: "x", skip_ai: false };
+
+describe("openTokenContext", () => {
+  it("asks the database whose token the hash is, and becomes that user", async () => {
+    const ctx = await open();
+    expect(ctx).toMatchObject({ auth: "token", userId: OWNER });
+    expect(calls).toEqual([{ name: "verify_capture_token", args: { p_token_hash: HASH } }]);
+  });
+
+  it("is null for a hash the database does not know or has revoked", async () => {
+    replies.verify_capture_token = { data: null, error: null };
+    expect(await open()).toBeNull();
+  });
+
+  it.each([
+    ["a plain token", `tka_${"A".repeat(43)}`],
+    ["a hash in capitals", "A".repeat(64)],
+    ["a short hash", "a".repeat(63)],
+    ["an empty string", ""],
+  ])("never sends %s to the database", async (_name, value) => {
+    expect(await open(value)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("is null when the database returns something that is not a user id", async () => {
+    replies.verify_capture_token = { data: "not-a-uuid", error: null };
+    expect(await open()).toBeNull();
+  });
+
+  it("fails with a fixed error, and nothing from the database, when the lookup fails", async () => {
+    replies.verify_capture_token = { data: null, error: { message: SENTINEL, details: SENTINEL } };
+    const failure = await open().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CaptureBackendError);
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+
+  it("offers insert, upload link and file lookup, and nothing else", async () => {
+    const ctx = await open();
+    expect(Object.keys(ctx!).sort()).toEqual(["auth", "createUploadUrl", "fileInfo", "insertItem", "userId"]);
+  });
+});
+
+describe("saving with a token", () => {
+  it("hands the database the hash and the item, and no user id", async () => {
+    const ctx = await open();
+    expect(await ctx!.insertItem({ id: ID, kind: "link", source_url: "https://example.com/", skip_ai: true })).toBe("created");
+    const call = calls.at(-1)!;
+    expect(call.name).toBe("capture_with_token");
+    expect(call.args).toEqual({
+      p_token_hash: HASH,
+      p_id: ID,
+      p_kind: "link",
+      p_source_url: "https://example.com/",
+      p_file_path: null,
+      p_user_note: null,
+      p_skip_ai: true,
+      p_daily_cap: 500,
+    });
+    // The owner is the database's to find. Nothing here may name one.
+    expect(JSON.stringify(call.args)).not.toContain(OWNER);
+    expect(Object.keys(call.args).some((name) => /user/.test(name) && name !== "p_user_note")).toBe(false);
+  });
+
+  it.each(["created", "duplicate", "conflict"] as const)("passes on %s", async (outcome) => {
+    replies.capture_with_token = { data: outcome, error: null };
+    expect(await (await open())!.insertItem(note)).toBe(outcome);
+  });
+
+  it.each(["unauthorized", "over_limit"] as const)("refuses when the database says %s", async (reason) => {
+    replies.capture_with_token = { data: reason, error: null };
+    const failure = await (await open())!.insertItem(note).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CaptureRefused);
+    expect((failure as CaptureRefused).reason).toBe(reason);
+  });
+
+  it.each([
+    ["an answer it does not know", { data: "saved", error: null }],
+    ["no answer", { data: null, error: null }],
+    ["an error", { data: null, error: { message: SENTINEL } }],
+  ])("fails with a fixed error on %s", async (_name, reply) => {
+    replies.capture_with_token = reply;
+    const failure = await (await open())!.insertItem(note).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CaptureBackendError);
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+});
+
+describe("storage with a token", () => {
+  it("signs and looks up a path in the owner's folder", async () => {
+    const ctx = await open();
+    const path = `${OWNER}/${ID}.png`;
+    expect(await ctx!.createUploadUrl(path)).toEqual({ url: expect.stringContaining(path) });
+    expect(await ctx!.fileInfo(path)).toEqual({ size: 68, contentType: "image/png" });
+    expect(storageCalls).toEqual([`sign items ${path}`, `info items ${path}`]);
+  });
+
+  // The service key is not held to the folder rules, so this check is the rule.
+  it.each([
+    ["another user's folder", `${OTHER}/${ID}.png`],
+    ["a path that climbs out of the owner's folder", `${OWNER}/../${OTHER}/${ID}.png`],
+    ["the owner's id as a prefix of another folder", `${OWNER}x/${ID}.png`],
+    ["the bucket root", `${ID}.png`],
+    ["an absolute path", `/${OWNER}/${ID}.png`],
+    ["an empty path", ""],
+  ])("refuses %s without calling storage", async (_name, path) => {
+    const ctx = await open();
+    await expect(ctx!.createUploadUrl(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    expect(storageCalls).toEqual([]);
+  });
+
+  // The worker's list: every spelling it refuses before a read is refused
+  // here before a link is signed or a file looked up. One rule, two callers.
+  it.each(REFUSED_PATHS)("refuses %s, as the worker does, before any storage request", async (_name, path) => {
+    replies.verify_capture_token = { data: PATH_OWNER, error: null };
+    const ctx = await open();
+    expect(ctx?.userId).toBe(PATH_OWNER);
+    await expect(ctx!.createUploadUrl(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    expect(storageCalls).toEqual([]);
+    // Only the token lookup reached the database.
+    expect(calls.map((call) => call.name)).toEqual(["verify_capture_token"]);
+  });
+
+  it("still reaches storage for a good path of that owner, so the refusals above are the rule's", async () => {
+    replies.verify_capture_token = { data: PATH_OWNER, error: null };
+    const ctx = await open();
+    const path = `${PATH_OWNER}/${PATH_FILE}`;
+    await ctx!.createUploadUrl(path);
+    await ctx!.fileInfo(path);
+    expect(storageCalls).toEqual([`sign items ${path}`, `info items ${path}`]);
+  });
+});
+
+describe("readDailyCap", () => {
+  it("is 500 unless set", () => {
+    expect(DEFAULT_DAILY_CAP).toBe(500);
+    expect(readDailyCap({})).toBe(500);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "" })).toBe(500);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "  " })).toBe(500);
+  });
+
+  it("takes a whole number, including zero, which stops token captures", () => {
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "50" })).toBe(50);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "0" })).toBe(0);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "1" })).toBe(1);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "9999999" })).toBe(9999999);
+  });
+
+  it.each([
+    [" 70 ", 70],
+    ["\t70\n", 70],
+    [" 0 ", 0],
+  ])("ignores blanks around the number in %j", (value, cap) => {
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toBe(cap);
+  });
+
+  it.each(["", " ", "\t", "\n"])("treats %j as not set, which is the default and not zero", (value) => {
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toBe(500);
+  });
+
+  it.each([
+    "007",
+    "00",
+    "0500",
+    "+5",
+    "-1",
+    "-0",
+    "1.5",
+    "5.0",
+    "1e9",
+    "0x10",
+    "1_000",
+    "1,000",
+    "7 0",
+    "many",
+    "unlimited",
+    "500 a day",
+    "10000000",
+    "99999999",
+    "Infinity",
+    "NaN",
+    "null",
+    "५००",
+  ])("throws on %j instead of dropping the ceiling or guessing", (value) => {
+    expect(() => readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toThrow(/CAPTURE_TOKEN_DAILY_CAP/);
+  });
+});
+
+describe("a bad CAPTURE_TOKEN_DAILY_CAP, when a token request arrives", () => {
+  const FIXED = "CAPTURE_TOKEN_DAILY_CAP is not a whole number from 0 to 9999999. Saving with a capture token is refused until it is corrected.";
+  let errors: string[];
+  let spy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    errors = [];
+    spy = vi.spyOn(console, "error").mockImplementation((...parts: unknown[]) => void errors.push(parts.map(String).join(" ")));
+    // The "already said so" mark lives in the module: start from a fresh one.
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    spy.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("fails closed before the database is asked, and names the setting in one fixed line", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", `${SENTINEL} 007`);
+    const fresh = await import("./token-context");
+    await expect(fresh.openTokenContext(HASH, { client })).rejects.toThrow(/CAPTURE_TOKEN_DAILY_CAP/);
+    expect(calls).toEqual([]);
+    expect(errors).toEqual([FIXED]);
+  });
+
+  it("writes the line once, however many requests follow: anyone can send a token-shaped header", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", "many");
+    const fresh = await import("./token-context");
+    for (let request = 0; request < 5; request += 1) {
+      await expect(fresh.openTokenContext(HASH, { client })).rejects.toThrow();
+    }
+    expect(errors).toEqual([FIXED]);
+  });
+
+  it("puts neither the value nor the hash in the line or in the error", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", SENTINEL);
+    const fresh = await import("./token-context");
+    const failure = await fresh.openTokenContext(HASH, { client }).catch((error: unknown) => String(error));
+    for (const text of [...errors, String(failure)]) {
+      expect(text).not.toContain(SENTINEL);
+      expect(text).not.toContain(HASH);
+    }
+  });
+
+  it("says nothing when the setting is good or absent", async () => {
+    vi.stubEnv("CAPTURE_TOKEN_DAILY_CAP", " 70 ");
+    const fresh = await import("./token-context");
+    const ctx = await fresh.openTokenContext(HASH, { client });
+    await ctx!.insertItem(note);
+    expect(calls.at(-1)?.args.p_daily_cap).toBe(70);
+    expect(errors).toEqual([]);
+  });
+});

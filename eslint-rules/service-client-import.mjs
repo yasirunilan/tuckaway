@@ -2,7 +2,7 @@ import path from "node:path";
 
 // The service key bypasses the per-user access rules (CLAUDE.md, rule 2), and
 // `src/lib/supabase/service.ts` is the one module that reads it. This rule
-// lets only worker code load that module.
+// lets only worker code and the two capture-token modules load that module.
 //
 // It resolves every module specifier to a file path before comparing, so the
 // spelling does not matter: "@/lib/supabase/service", "./service",
@@ -12,9 +12,9 @@ import path from "node:path";
 // `import x = require()` and `import("...")` types. A specifier that is
 // computed at run time cannot be resolved here, so `import()` and `require()`
 // with anything but a plain string are rejected everywhere under src/ outside
-// the worker.
+// the allowed files.
 //
-// It cannot see: a worker module that imports the client and hands it on
+// It cannot see: an allowed module that imports the client and hands it on
 // through its own exports, or code that builds a client from the key without
 // this module. Those are for review.
 
@@ -22,7 +22,12 @@ const SERVICE_MODULE = "src/lib/supabase/service";
 const SOURCE_DIRECTORY = "src/";
 const ALLOWED_DIRECTORY = "src/lib/worker/";
 // The module itself and its own tests.
-const ALLOWED_FILES = /^src\/lib\/supabase\/service(\.[\w-]+)?\.(ts|tsx|mts|js|mjs)$/;
+const OWN_FILES = /^src\/lib\/supabase\/service(\.[\w-]+)?\.(ts|tsx|mts|js|mjs)$/;
+// The capture-token code (USE-17), named file by file and not by directory:
+// creating a token for the signed-in owner, and saving with a token. Each ties
+// every call it makes to one user. Adding a file here is a security decision
+// that needs an architect's plan; it is not a way to quiet a lint error.
+const ALLOWED_FILES = new Set(["src/lib/tokens/manage.ts", "src/lib/capture/token-context.ts"]);
 
 const toPosix = (value) => value.split(path.sep).join("/");
 
@@ -48,11 +53,12 @@ const staticString = (node) => {
 const rule = {
   meta: {
     type: "problem",
-    docs: { description: "Allow the service-key client to be loaded only from src/lib/worker/." },
+    docs: { description: "Allow the service-key client to be loaded only from src/lib/worker/ and the two capture-token modules." },
     schema: [],
     messages: {
-      restricted: "The service-key client (src/lib/supabase/service) may be loaded only from src/lib/worker/.",
-      reexport: "The service-key client must not be re-exported. Worker code imports it directly.",
+      restricted:
+        "The service-key client (src/lib/supabase/service) may be loaded only from src/lib/worker/, src/lib/tokens/manage.ts and src/lib/capture/token-context.ts.",
+      reexport: "The service-key client must not be re-exported. Code that may use it imports it directly.",
       computed:
         "A computed module specifier is not allowed here: it could load the service-key client without this rule seeing it.",
     },
@@ -61,7 +67,7 @@ const rule = {
     const root = context.cwd;
     const file = toPosix(path.relative(root, context.filename));
     const fileDirectory = path.dirname(context.filename);
-    const allowed = file.startsWith(ALLOWED_DIRECTORY) || ALLOWED_FILES.test(file);
+    const allowed = file.startsWith(ALLOWED_DIRECTORY) || OWN_FILES.test(file) || ALLOWED_FILES.has(file);
 
     const isService = (specifier) => resolveSpecifier(specifier, fileDirectory, root) === SERVICE_MODULE;
 
@@ -72,7 +78,7 @@ const rule = {
         return;
       }
       if (!isService(specifier)) return;
-      // Even the worker may not pass the module on under another name.
+      // Even an allowed file may not pass the module on under another name.
       if (reexport) context.report({ node, messageId: "reexport" });
       else if (!allowed) context.report({ node, messageId: "restricted" });
     }
