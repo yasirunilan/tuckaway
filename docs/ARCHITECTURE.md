@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: 5 December 2026. The data model, the access rules, the AI adapter and sign-in are built and tested. Everything else is design.
+Status: 5 December 2026. The data model, the access rules, the AI adapter, sign-in and the safe page fetcher are built and tested. Nothing calls the fetcher yet. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -230,7 +230,7 @@ flowchart TB
 | A file link leaks | Storage is private. Images are served through links that expire in minutes. |
 | A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device. |
 | Account takeover or strangers signing up | Sign-in by one-time email code, with Google as an optional addition and an optional second factor later. No passwords stored. Sign-ups off by default. |
-| A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only web addresses, blocks internal ranges, re-checks every redirect, and caps size and time. |
+| A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only `http` and `https` on default ports, refuses internal addresses in every IPv4 and IPv6 form, connects only to the address it checked (so a second DNS answer cannot redirect it), re-checks every redirect, and caps size, time and parsing work. It is the only code that may call an address chosen by a user or a page. The database and AI clients still open their own connections, to addresses fixed in the deployment's settings. |
 | Saved page content runs code in the browser (XSS) | Saved content is shown as plain text only. Strict content security policy. Only web links are clickable. |
 | Hidden text manipulates the AI (prompt injection) | The describe job has no tools and sees one item at a time. Its output is validated and treated as untrusted text. Ask mode and the Claude connector are read-only. |
 | The AI provider keeps or trains on content | The deployer chooses the provider. Per-item "don't analyze" switch. Local models supported. |
@@ -247,9 +247,23 @@ flowchart TB
 - **A request proxy refreshes the session and turns signed-out visitors away.** It denies by default: every path needs a session unless it is on a short public list, which today holds only the sign-in page. Endpoints under `/api/` get a 401 instead of a redirect.
 - **The proxy is only the first gate.** Every server action, route handler and data read checks the session again itself. The database rules remain the final barrier.
 - **Asking for a code uses no cookies.** The reply to the browser is the same in every case, so the screen cannot be used to learn which addresses have accounts.
-- **The sign-in service's other doors are shut where its settings allow.** It has password-reset, change-of-address and set-password calls that the app never uses but anyone can reach. Their emails are replaced by notices with no code and no link, a change of address needs confirmation, and an older session must prove itself before a password change. One gap remains and is recorded as threat 12: a session less than a day old can set a password.
+- **The sign-in service's other doors are shut where its settings allow.** It has password-reset, change-of-address and set-password calls that the app never uses but anyone can reach. Their emails are replaced by notices with no code and no link, a change of address needs confirmation, and an older session must prove itself before a password change. The emails for confirming an address and for an invitation, which the app never asks for, are notices too, and a phone number cannot be attached to an account. Two gaps remain as open risks awaiting the owner's decision. A session less than a day old can set a password (threat 12; the planned fix is USE-29). And someone who knows the owner's address can keep the owner from starting a new sign-in for as long as they keep asking the service for codes (threat 34); a CAPTCHA on the service or a rate limit in front of it is planned, not built.
 - **Sign-out ends one browser's session.** Its cookies are cleared and its refresh token stops working. Signing out everywhere is Phase 2.
 - **Limits on sign-in emails and code attempts are set in the sign-in service.** Anyone holding the public key can call that service directly, so a limit in the app alone would be bypassed.
+
+### Safe page fetcher
+
+`src/lib/fetcher/` exports `fetchPage(url, { signal? })`. It is the only path from the server to an address that a user or a page chose.
+
+- **What it returns.** On success: the final address, the kind (`html` or `text`), a title, a description, the readable text, whether the body was cut, and the number of redirects. On failure: a reason from a fixed list and whether a retry could help. A failure holds no address, header or page content, so the reason is safe to log. The fetcher itself logs nothing and never throws for a bad address or response.
+- **Per hop.** Check the address (scheme, no credentials, default port, no internal host names), resolve the name once, refuse if any answer is not a public address, connect to the checked address without a second lookup, then either follow the redirect from the top or read the body.
+- **Limits.** Addresses up to 2048 characters. Five redirects. Ten seconds for DNS, connecting, redirects and the body read together. 2 MiB of body, counted after decompression, then cut. Output capped at 200 000 characters of text, 500 of title and 1000 of description, which fit the `item_content` columns.
+- **Parsing limits.** Parsing is synchronous, so the deadline cannot interrupt it, and hostile markup can cost far more than its size suggests. The parser is fed in small pieces and stopped after 100 000 nodes or 2 seconds; the page is then returned as far as it got, marked as cut. It pauses about every 25 ms so the deadline and the caller's abort are still noticed. The worst case for one call is therefore about 12 seconds. Measured on 2 MiB of the worst markup found: 2.0 s of parsing and about 130 MiB of heap, against about 510 MiB with no node limit. The function that runs the worker should have at least 512 MB of memory.
+- **Content.** Only `text/html`, `application/xhtml+xml` and `text/plain`, decided from the header before the body is read. The page is parsed, never run. Scripts, styles, hidden elements and page furniture are dropped. Control characters and bidirectional override characters are removed. The output is plain text and is still untrusted input.
+- **Redirects from `https` to `http` are followed.** Many sites do this, and refusing would lose them. The target gets every check again. The cost is that the final hop can be read or changed on the network, which matters little here: the fetcher sends no secrets, and the page is untrusted input either way.
+- **Stopping.** The caller's signal is honoured at every stage and reports `aborted`. The fetcher's own deadline reports `timeout`. Nothing partial is returned in either case.
+- **The only path to an arbitrary address.** ESLint refuses Node's network modules (`http`, `https`, `http2`, `net`, `tls`, `dns`, `dgram`) and `undici` anywhere under `src/` outside the fetcher. It catches a static import, a dynamic `import()` or `require()` of a module named in the source, `createRequire`, and `process.getBuiltinModule`. It does not catch a module name built at run time, or the global `fetch`, which the database and AI clients also use. So two things stay review rules, and QA searches for them on each pull request: a `fetch(` outside the fetcher must have a fixed first-party target, and no code may build a module name to import.
+- **Runtime.** The fetcher needs the Node runtime, so the route that runs the worker must not use the edge runtime. Do not enable `NODE_USE_ENV_PROXY` for the worker: a proxy would make the address check meaningless.
 
 ### What the project promises
 
@@ -298,5 +312,8 @@ Design choices that keep growth to configuration changes:
 | Session storage | Cookies set by the app server, unreadable by page scripts (built, Phase 1) | Server rendering needs the session, and script in a page cannot steal it. The browser holds no database client. |
 | Route protection | Deny by default in the request proxy, plus a check next to every data access (built, Phase 1) | A new page is protected without anyone remembering to protect it. The proxy alone is not trusted. |
 | First account | Operator script using the account-administration API (built, Phase 1) | Sign-ups stay off from the first minute, and no password is ever set. |
+| Page fetching | Node built-in HTTP with the connection pinned to the checked address, not `fetch` | `fetch` resolves the name again when it connects, which allows DNS rebinding. Pinning with `fetch` would need another dependency. |
+| Redirects from `https` to `http` | Followed | Common on real sites. Every hop is checked again, no secrets are sent, and the page is untrusted either way. |
+| HTML parsing | `parse5`, text only, no reader-mode library | Reads broken markup the way a browser does, in pure JavaScript with one small dependency. A browser-like DOM with a readability library is too heavy for a serverless function. |
 | Chat features | None | Out of scope by decision. |
 | Relationship to similar tools | Independent design | Built only from this project's requirements. |
