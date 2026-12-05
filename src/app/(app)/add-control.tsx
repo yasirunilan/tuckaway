@@ -1,0 +1,314 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { CloseIcon, ErrorIcon, PlusIcon } from "@/components/icons";
+import { Switch } from "@/components/switch";
+import { TextArea } from "@/components/text-field";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { toListItem } from "@/lib/items/summary";
+import { saveImage, saveText } from "@/lib/save/client";
+import { classifyText, helperFor } from "@/lib/save/draft";
+import { shrinkImage } from "@/lib/save/shrink";
+import { EMPTY_DRAFT, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
+
+import { useSave } from "./save-provider";
+
+// Why a save did not happen, in words. Only "no usable answer" blames the
+// connection, and only a refusal that another try can get past says to try
+// again. The wording is in docs/DESIGN.md.
+const SAVE_ERRORS: Record<SaveError, string> = {
+  failed: "Couldn't save. Check your connection and try again.",
+  server: "Couldn't save. Something went wrong on our side. Try again.",
+  refused: "Couldn't save. Try again.",
+  rejected: "Couldn't save this.",
+  signed_out: "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first.",
+  account_changed: "This tab is signed in to a different account now. Copy your text, then reload.",
+};
+const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different one.";
+// The database's limit on a note. The field stops there, so the endpoint
+// never has to refuse a note for its length.
+const MAX_NOTE_LENGTH = 10_000;
+// Public by design: it is the address the browser uploads to. An upload link
+// from the server is used only if it points here.
+const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+
+const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
+
+/** The Save button of the top bar. Desktop only: on a phone it floats at the bottom. */
+export function TopBarSave() {
+  const { dispatch } = useSave();
+  return (
+    <button type="button" onClick={() => dispatch({ type: "open" })} className={`hidden min-h-11 px-4 text-body-sm md:inline-flex ${SAVE_BUTTON}`}>
+      <PlusIcon size={20} />
+      Save
+    </button>
+  );
+}
+
+type SubmittedDraft = Draft & { id: string };
+
+/**
+ * The floating Save button and the sheet it opens. Saving runs here and not
+ * in the form, because an image keeps uploading after the sheet has closed
+ * and a failure has to bring the sheet back with everything still in it.
+ */
+export function AddControl() {
+  const { state: sheet, dispatch } = useSave();
+  // What is in the form right now. The form tells us as it changes, so that
+  // closing the sheet, by any route, can keep the draft instead of losing it.
+  const current = useRef<Draft>(EMPTY_DRAFT);
+  const close = () => dispatch({ type: "close", draft: current.current });
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  // The native dialog gives the focus trap, Escape, and focus going back to
+  // the button that opened it.
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (sheet.open && !element.open) {
+      element.showModal();
+      // The dialog would pick its first control, the close button.
+      element.querySelector("textarea")?.focus();
+    } else if (!sheet.open && element.open) element.close();
+  }, [sheet.open, sheet.key]);
+
+  /** `key` names the draft as the sheet opened it, so a late result finds its way back to the right one. */
+  async function submit(draft: SubmittedDraft, key: number) {
+    const { id, skipAi, image } = draft;
+    const settled = skipAi ? "ready" : "pending";
+    const row = { id, skipAi, createdAt: new Date().toISOString(), title: null, sourceUrl: null, note: null };
+    dispatch({ type: "clear_error", key });
+
+    if (image) {
+      // The row is there before the upload starts, and the sheet is gone.
+      dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
+      dispatch({ type: "close_if", key });
+      const outcome = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE, sheet.owner);
+      if (outcome === "saved") {
+        dispatch({ type: "update", key, id, change: { status: settled, notAnalyzed: skipAi }, announce: "Saved." });
+      } else {
+        dispatch({ type: "remove", id });
+        dispatch({ type: "fail", key, draft, error: outcome });
+      }
+      return;
+    }
+
+    const text = classifyText(draft.text);
+    if (text.kind === "empty") return;
+    setBusy(true);
+    const outcome = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi }, sheet.owner);
+    setBusy(false);
+    if (outcome !== "saved") {
+      dispatch({ type: "fail", key, draft, error: outcome });
+      return;
+    }
+    const item = toListItem({ ...row, kind: text.kind, status: settled, sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
+    dispatch({ type: "add", key, item, announce: "Saved." });
+    dispatch({ type: "close_if", key });
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => dispatch({ type: "open" })}
+        className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
+      >
+        <PlusIcon size={20} />
+        Save
+      </button>
+
+      <dialog
+        ref={dialog}
+        aria-labelledby="save-heading"
+        onClose={close}
+        // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
+        onClick={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+      >
+        <AddForm key={sheet.key} initial={sheet.draft} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)}
+          onDraft={(draft) => {
+            current.current = draft;
+          }}
+          onClose={close}
+        />
+      </dialog>
+
+      <p role="status" className="sr-only">
+        {sheet.announcement}
+      </p>
+    </>
+  );
+}
+
+type AddFormProps = {
+  initial: Draft;
+  error: SaveError | null;
+  busy: boolean;
+  onSubmit(draft: SubmittedDraft): void;
+  /** Told what the form holds, at the start and after every change. */
+  onDraft(draft: Draft): void;
+  onClose(): void;
+};
+
+function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormProps) {
+  const [text, setText] = useState(initial.text);
+  const [image, setImage] = useState<ChosenImage | null>(initial.image);
+  const [skipAi, setSkipAi] = useState(initial.skipAi);
+  // Kept while the draft is unchanged, so trying again repeats the same save
+  // instead of making a second item. Any edit makes it a new one.
+  const [attemptId, setAttemptId] = useState(initial.id);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+
+  const typed = classifyText(text);
+  const shownError = imageError ?? (error ? SAVE_ERRORS[error] : null);
+  // The way out that goes with the message, when there is one.
+  const way = imageError ? null : error;
+
+  useEffect(() => {
+    onDraft({ id: attemptId, text, image, skipAi });
+    // `onDraft` is a new function on every render of the parent and does the same each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attemptId, text, image, skipAi]);
+
+  async function choose(file: File | undefined) {
+    if (!file) return;
+    setImageError(null);
+    setReading(true);
+    const shrunk = await shrinkImage(file);
+    setReading(false);
+    if (!shrunk) {
+      setImageError(UNUSABLE_IMAGE);
+      return;
+    }
+    setImage({ ...shrunk, previewUrl: URL.createObjectURL(shrunk.blob) });
+    setAttemptId(null);
+  }
+
+  function removeImage() {
+    if (image) URL.revokeObjectURL(image.previewUrl);
+    setImage(null);
+    setAttemptId(null);
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || reading || (typed.kind === "empty" && !image)) return;
+    const id = attemptId ?? crypto.randomUUID();
+    setAttemptId(id);
+    onSubmit({ id, text, image, skipAi });
+  }
+
+  return (
+    <form onSubmit={submit} noValidate className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+      <div className="flex items-center justify-between">
+        <h2 id="save-heading" className="font-serif text-heading font-medium">
+          Save something
+        </h2>
+        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+          <CloseIcon size={20} />
+        </button>
+      </div>
+
+      <div className="mt-4">
+        <TextArea
+          id="save-text"
+          label={image ? "Note (optional)" : "Link or note"}
+          helper={image ? undefined : helperFor(typed)}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            setAttemptId(null);
+          }}
+          maxLength={MAX_NOTE_LENGTH}
+          // While the save is on its way, what is in the field is what is being saved.
+          readOnly={busy}
+          autoCapitalize="none"
+        />
+      </div>
+
+      <div className="mt-4">
+        {image ? (
+          <div className="flex items-center gap-3">
+            {/* A local preview of the file about to be uploaded; nothing is fetched. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={image.previewUrl} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
+            <div className="min-w-0 flex-1">
+              <p className="text-body-sm">1 image chosen</p>
+              <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
+            </div>
+            <Button variant="text" onClick={removeImage} disabled={busy}>
+              Remove
+            </Button>
+          </div>
+        ) : (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              tabIndex={-1}
+              aria-hidden="true"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                // Cleared so that choosing the same file again is noticed.
+                event.target.value = "";
+                void choose(file);
+              }}
+            />
+            <Button variant="outlined" onClick={() => picker.current?.click()} disabled={busy || reading}>
+              Choose an image
+            </Button>
+          </>
+        )}
+      </div>
+
+      <div className="mt-2">
+        <Switch
+          id="save-skip-ai"
+          label="Don't analyze"
+          helper="Never sent to AI. Search will only match what you typed."
+          checked={skipAi}
+          onChange={(checked) => {
+            setSkipAi(checked);
+            setAttemptId(null);
+          }}
+          disabled={busy}
+        />
+      </div>
+
+      {/* Always present, so a screen reader announces an error when it appears. */}
+      <div role="alert" className="mt-2 empty:hidden">
+        {shownError ? (
+          <p className="flex items-start gap-2 text-label text-danger">
+            <ErrorIcon className="mt-0.5" />
+            <span>{shownError}</span>
+          </p>
+        ) : null}
+        {way === "signed_out" ? (
+          // A plain link, so the sign-in page loads as a new document.
+          <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+            Sign in again
+          </a>
+        ) : null}
+        {way === "account_changed" ? (
+          <Button variant="text" onClick={() => window.location.reload()}>
+            Reload
+          </Button>
+        ) : null}
+      </div>
+
+      <Button type="submit" variant="primary" disabled={busy || reading || (typed.kind === "empty" && !image)} className="mt-4">
+        {busy ? "Saving…" : "Save"}
+      </Button>
+    </form>
+  );
+}

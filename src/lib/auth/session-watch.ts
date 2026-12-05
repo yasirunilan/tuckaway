@@ -1,0 +1,45 @@
+import { PAGE_ACCOUNT_HEADER, SESSION_CHECK_PATH } from "./page-account";
+
+// How a tab learns that the session changed in another tab. The signal says
+// only that something changed: it carries no account, no address and no item.
+// A tab that hears it asks the server whether it is still signed in as the
+// account it was drawn for, and loads itself again if it is not.
+
+export const SESSION_CHANNEL = "tuckaway-session";
+export const SESSION_CHANGED = "session-changed";
+
+export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
+
+const TIMEOUT_MS = 10_000;
+
+/**
+ * Is the browser still signed in as `owner`?
+ * - `same`: yes.
+ * - `changed`: signed out, or signed in as someone else. The page must go.
+ * - `unknown`: no usable answer (offline, a server fault). Nothing is done on
+ *   this alone: the server still refuses anything the page sends for the
+ *   wrong account.
+ * Never throws.
+ */
+export async function checkSession(fetcher: Fetcher, owner: string): Promise<"same" | "changed" | "unknown"> {
+  try {
+    const response = await fetcher(SESSION_CHECK_PATH, {
+      headers: { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner },
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 204) return "same";
+    if (response.status === 401 || response.status === 409) return "changed";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Tell the other tabs of this browser that the session may have changed. Says nothing else. */
+export function announceSessionChange(): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(SESSION_CHANNEL);
+  channel.postMessage(SESSION_CHANGED);
+  channel.close();
+}

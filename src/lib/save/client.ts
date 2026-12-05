@@ -1,0 +1,125 @@
+import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { safeStorageUrl } from "@/lib/items/url";
+
+// How the add box saves, from the browser. It goes through the same two
+// endpoints as every other way of saving, so the checks live in one place and
+// an image goes straight from the device to storage. Every request carries an
+// item id chosen here, which makes a retry harmless: the endpoint answers a
+// repeat with the first save.
+
+export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
+
+export type TextSave = { id: string; skipAi: boolean } & ({ kind: "link"; url: string } | { kind: "note"; note: string });
+
+export type ImageSave = {
+  id: string;
+  blob: Blob;
+  contentType: "image/webp" | "image/jpeg";
+  /** Blank means no note. */
+  note: string;
+  skipAi: boolean;
+};
+
+const CAPTURE_PATH = "/api/capture";
+const UPLOAD_PATH = "/api/capture/upload";
+const REQUEST_TIMEOUT_MS = 15_000;
+// A phone on a slow connection sending a few hundred kilobytes.
+const UPLOAD_TIMEOUT_MS = 90_000;
+
+/**
+ * `owner` is the account the page was drawn for. It goes with every request
+ * to the app, so the server can refuse a save made from a page whose session
+ * has since become another account's. Null while the page does not know yet.
+ */
+function post(fetcher: Fetcher, path: string, body: unknown, owner: string | null): Promise<Response> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (owner) headers[PAGE_ACCOUNT_HEADER] = owner;
+  return fetcher(path, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+}
+
+/**
+ * How a save ended. Each gets its own words on screen.
+ * - `signed_out`: the session is gone.
+ * - `account_changed`: the session now belongs to another account than the
+ *   page was drawn for. Nothing was stored.
+ * - `rejected`: the server or storage said no to this request, and the same
+ *   request would get the same answer.
+ * - `refused`: said no for now (a conflict, too many requests); trying again
+ *   can work.
+ * - `server`: the server or storage failed.
+ * - `failed`: no usable answer arrived, so the connection is the likely cause.
+ */
+export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected" | "refused" | "server" | "failed";
+
+function refusalOf(status: number, code: unknown): Exclude<SaveOutcome, "saved"> {
+  if (status === 401) return "signed_out";
+  if (status === 409) return code === "account_changed" ? "account_changed" : "refused";
+  if (status === 429) return "refused";
+  if (status >= 400 && status < 500) return "rejected";
+  return status >= 500 && status < 600 ? "server" : "failed";
+}
+
+async function errorCode(response: Response): Promise<unknown> {
+  try {
+    return ((await response.json()) as { error?: unknown } | null)?.error;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What the app's reply means. 201 is a new item and 200 a repeat of one already saved. */
+async function outcomeOf(response: Response): Promise<SaveOutcome> {
+  if (response.status === 201 || response.status === 200) return "saved";
+  return refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined);
+}
+
+/** Save a link or a note. Never throws. */
+export async function saveText(fetcher: Fetcher, input: TextSave, owner: string | null = null): Promise<SaveOutcome> {
+  try {
+    const body =
+      input.kind === "link"
+        ? { kind: "link", id: input.id, url: input.url, skipAi: input.skipAi }
+        : { kind: "note", id: input.id, note: input.note, skipAi: input.skipAi };
+    return await outcomeOf(await post(fetcher, CAPTURE_PATH, body, owner));
+  } catch {
+    return "failed";
+  }
+}
+
+/**
+ * Save an image: reserve, upload straight to storage, confirm. `storageBase`
+ * is the storage service this app is configured with; the upload link the
+ * server hands back is used only if it points there, so the image bytes can
+ * go nowhere else. Never throws.
+ */
+export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase: string, owner: string | null = null): Promise<SaveOutcome> {
+  try {
+    const reserved = await post(fetcher, UPLOAD_PATH, { id: input.id, contentType: input.contentType, size: input.blob.size }, owner);
+    if (reserved.status === 200) {
+      const reply = (await reserved.json()) as { upload?: { url?: unknown; method?: unknown } } | null;
+      const target = safeStorageUrl(reply?.upload?.url, storageBase);
+      if (!target || reply?.upload?.method !== "PUT") return "failed";
+      // To storage, which is another host: the account header is not sent there.
+      const uploaded = await fetcher(target, {
+        method: "PUT",
+        headers: { "content-type": input.contentType },
+        body: input.blob,
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+      });
+      // Storage's own 401 says nothing about the app's session.
+      // A link that storage no longer honours is replaced by the next try.
+      if (!uploaded.ok) return uploaded.status === 401 || uploaded.status === 403 ? "refused" : refusalOf(uploaded.status, undefined);
+    } else {
+      // 409 with `upload_exists`: an earlier try already uploaded the file and
+      // only the last step was lost. Anything else is the end of this attempt.
+      const code = reserved.status === 409 ? await errorCode(reserved) : undefined;
+      if (code !== "upload_exists") return refusalOf(reserved.status, code);
+    }
+
+    const confirm: Record<string, unknown> = { kind: "image", id: input.id, contentType: input.contentType, skipAi: input.skipAi };
+    if (input.note.trim() !== "") confirm.note = input.note;
+    return await outcomeOf(await post(fetcher, CAPTURE_PATH, confirm, owner));
+  } catch {
+    return "failed";
+  }
+}

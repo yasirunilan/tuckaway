@@ -1,0 +1,76 @@
+import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+
+import type { ItemsPage, ListItem } from "./summary";
+import { safeStorageUrl } from "./url";
+
+// "Show more", from the browser. The reply is checked field by field before
+// it reaches the list, so the list only ever holds the shapes it draws.
+
+export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
+
+const KINDS = ["link", "image", "note"];
+const STATUSES = ["pending", "ready", "failed"];
+const TIMEOUT_MS = 15_000;
+
+function toItem(value: unknown, storageBase: string): ListItem | null {
+  if (value === null || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  if (typeof item.id !== "string" || typeof item.title !== "string" || typeof item.createdAt !== "string") return null;
+  if (typeof item.kind !== "string" || !KINDS.includes(item.kind)) return null;
+  if (typeof item.status !== "string" || !STATUSES.includes(item.status)) return null;
+  return {
+    id: item.id,
+    kind: item.kind as ListItem["kind"],
+    status: item.status as ListItem["status"],
+    title: item.title,
+    site: typeof item.site === "string" ? item.site : null,
+    notAnalyzed: item.notAnalyzed === true,
+    createdAt: item.createdAt,
+    // An image is loaded only from this app's own storage.
+    thumbUrl: safeStorageUrl(item.thumbUrl, storageBase),
+  };
+}
+
+export type MoreResult =
+  | ItemsPage
+  /** The session is gone: trying again cannot help. */
+  | "signed_out"
+  /** The session now belongs to another account than the page was drawn for. Nothing may be drawn. */
+  | "account_changed"
+  /** It could not be loaded. */
+  | null;
+
+/**
+ * The page after `cursor`, for `owner`: the account this page was drawn for.
+ * The request names that account so the server can refuse it when the session
+ * has become someone else's, and the reply is checked for the same account
+ * before a single row is handed on. Never throws.
+ */
+export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: string, owner: string): Promise<MoreResult> {
+  try {
+    const response = await fetcher(`/api/items?cursor=${encodeURIComponent(cursor)}`, {
+      headers: { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 401) return "signed_out";
+    if (response.status === 409) {
+      const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      return refusal?.error === "account_changed" ? "account_changed" : null;
+    }
+    if (response.status !== 200) return null;
+    const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown } | null;
+    if (!body) return null;
+    // Rows for anyone but this page's account are not looked at, let alone drawn.
+    if (body.owner !== owner) return "account_changed";
+    if (!Array.isArray(body.items)) return null;
+    const items: ListItem[] = [];
+    for (const value of body.items) {
+      const item = toItem(value, storageBase);
+      if (!item) return null;
+      items.push(item);
+    }
+    return { items, nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null };
+  } catch {
+    return null;
+  }
+}
