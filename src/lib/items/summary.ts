@@ -1,0 +1,106 @@
+import { siteName } from "./url";
+
+// What one row of the home list needs, and no more. The full note, the page
+// text, the summary and the file path stay on the server.
+
+export type ItemKind = "link" | "image" | "note";
+/** `uploading` exists only in the browser, for an image that is on its way. */
+export type ItemStatus = "uploading" | "pending" | "ready" | "failed";
+
+export type ListItem = {
+  id: string;
+  kind: ItemKind;
+  status: ItemStatus;
+  /** Plain text. Never markup, never a class name, never an address to follow. */
+  title: string;
+  /** The host of a saved link, when the address is a plain web address. */
+  site: string | null;
+  notAnalyzed: boolean;
+  createdAt: string;
+  thumbUrl: string | null;
+};
+
+/** One page of the list. `nextCursor` is null on the last page. */
+export type ItemsPage = { items: ListItem[]; nextCursor: string | null };
+
+export type ItemSource = {
+  id: string;
+  kind: ItemKind;
+  status: ItemStatus;
+  sourceUrl: string | null;
+  note: string | null;
+  skipAi: boolean;
+  createdAt: string;
+  /** From enrichment: written by a model or taken from a page. */
+  title: string | null;
+};
+
+// A title is cut to two lines on screen. This bounds what is sent to the
+// browser for a 10,000 character note or a 2,048 character link.
+export const MAX_TITLE_LENGTH = 300;
+
+function oneLine(text: string): string {
+  // Only the start matters, so a long note is not scanned to its end.
+  const cleaned = text.slice(0, MAX_TITLE_LENGTH * 4).replace(/\s+/g, " ").trim();
+  const characters = Array.from(cleaned);
+  if (characters.length <= MAX_TITLE_LENGTH) return cleaned;
+  return `${characters.slice(0, MAX_TITLE_LENGTH).join("").trimEnd()}…`;
+}
+
+function displayTitle(source: ItemSource): string {
+  const title = oneLine(source.title ?? "");
+  if (title) return title;
+  if (source.kind === "link") {
+    const link = oneLine((source.sourceUrl ?? "").replace(/^https:\/\//i, ""));
+    if (link) return link;
+  }
+  if (source.kind === "note") {
+    const note = oneLine(source.note ?? "");
+    if (note) return note;
+  }
+  return KIND_LABEL[source.kind];
+}
+
+export function toListItem(source: ItemSource, thumbUrl: string | null = null): ListItem {
+  return {
+    id: source.id,
+    kind: source.kind,
+    status: source.status,
+    title: displayTitle(source),
+    site: source.kind === "link" ? siteName(source.sourceUrl) : null,
+    notAnalyzed: source.skipAi && source.status === "ready",
+    createdAt: source.createdAt,
+    thumbUrl: source.kind === "note" ? null : thumbUrl,
+  };
+}
+
+const KIND_LABEL = { link: "Link", image: "Image", note: "Note" } as const;
+const READING = { link: "Reading this page…", image: "Reading this image…", note: "Reading this note…" } as const;
+const FAILED = { link: "Couldn't read this page", image: "Couldn't read this image", note: "Couldn't read this note" } as const;
+
+export type RowView = {
+  /** Read out before the title; the icon shows it to everyone else. */
+  kindLabel: string;
+  /** The status in words. Null for a ready item: its line is the normal metadata. */
+  status: { tone: "pending" | "danger"; text: string } | null;
+  /** The first metadata part of a ready item: the site, or the kind. */
+  source: string;
+  /** A waiting item's title is quieter, since it may still change. */
+  titleMuted: boolean;
+};
+
+/** The words of one row, from docs/DESIGN.md "Item status". Fixed strings only. */
+export function rowView(item: Pick<ListItem, "kind" | "status" | "site">): RowView {
+  const kindLabel = KIND_LABEL[item.kind];
+  const source = item.kind === "link" ? (item.site ?? kindLabel) : kindLabel;
+  switch (item.status) {
+    case "uploading":
+      return { kindLabel, source, titleMuted: true, status: { tone: "pending", text: "Uploading…" } };
+    case "pending":
+      return { kindLabel, source, titleMuted: true, status: { tone: "pending", text: READING[item.kind] } };
+    case "failed":
+      return { kindLabel, source, titleMuted: false, status: { tone: "danger", text: FAILED[item.kind] } };
+    default:
+      return { kindLabel, source, titleMuted: false, status: null };
+  }
+}

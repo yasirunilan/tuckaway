@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+
+import { classifyText, helperFor, LINK_HELPER, NOTE_HELPER } from "./draft";
+
+describe("classifyText", () => {
+  it("is empty for nothing or only white space", () => {
+    expect(classifyText("")).toEqual({ kind: "empty" });
+    expect(classifyText("  \n\t ")).toEqual({ kind: "empty" });
+  });
+
+  it("is a link for one web address and nothing else, in the form the endpoint stores", () => {
+    expect(classifyText("https://example.com/a?b=c")).toEqual({ kind: "link", url: "https://example.com/a?b=c" });
+    expect(classifyText("  HTTP://Example.com  \n")).toEqual({ kind: "link", url: "http://example.com/" });
+  });
+
+  it.each([
+    ["an address with words after it", "https://example.com read this later"],
+    ["two addresses", "https://example.com https://example.org"],
+    ["two addresses on two lines", "https://example.com\nhttps://example.org"],
+    ["an address with no scheme", "example.com/page"],
+    ["a script address", "javascript:alert(1)"],
+    ["a data address", "data:text/html,hello"],
+    ["an address with a password", "https://user:secret@example.com/"],
+    ["an address longer than a link may be", `https://example.com/${"a".repeat(2048)}`],
+    ["plain words", "buy oat milk"],
+  ])("is a note for %s, kept exactly as typed", (_what, text) => {
+    expect(classifyText(text)).toEqual({ kind: "note", note: text });
+  });
+
+  it("keeps a note's own spacing", () => {
+    expect(classifyText("  line one\n\n  line two  ")).toEqual({ kind: "note", note: "  line one\n\n  line two  " });
+  });
+});
+
+describe("helperFor", () => {
+  it("says what the text will be saved as, and nothing while the field is empty", () => {
+    expect(helperFor(classifyText("https://example.com"))).toBe(LINK_HELPER);
+    expect(helperFor(classifyText("hello"))).toBe(NOTE_HELPER);
+    expect(helperFor(classifyText(""))).toBeUndefined();
+  });
+});

@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12). Home is not built.
+Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12), and home with its add control (USE-18). Where the built home differs from this file is listed under [Built in USE-18](#built-in-use-18).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -217,7 +217,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 **Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left. Actions on the right, each at least 44px tall.
 
-**Button, primary.** 52px tall, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
+**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
 
 **Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
 
@@ -419,8 +419,27 @@ The Save button opens a sheet. Focus goes to the text field.
 
 ### Open points for this issue
 
-- **Ready has no badge.** The issue asks that each row shows whether it is pending, ready or failed. This design shows ready as the absence of a status line. The product owner should confirm that is acceptable.
-- **"Try again" on a failed row** needs a retry action. If USE-18 does not include one, show the failed status without the button and add the button with the worker issue.
+- **Ready has no badge.** The issue asks that each row shows whether it is pending, ready or failed. This design shows ready as the absence of a status line. The product owner should confirm that is acceptable. Built as designed: a ready row has no status line.
+- **"Try again" on a failed row** needs a retry action. USE-18 has none, so a failed row shows its status without the button and keeps its thumbnail placeholder. The button is still to be built, together with a retry action.
+
+### Built in USE-18
+
+Home is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
+
+- **A failed row has no "Try again" button.** See the open point above.
+- **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
+- **Rows are not links and nothing in a row can be clicked.** A saved link cannot be opened from home until the item detail screen exists.
+- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
+- **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so before saving.
+- **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes.
+- **Time steps.** Under a minute "Just now"; under an hour minutes; under a day hours; under two days "Yesterday"; under seven days "3 days ago"; then the date. The steps go by time passed, not by the calendar, so "Yesterday" means 24 to 48 hours ago.
+- **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note.
+- **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size.
+- **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
+- **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide; it appears at once.
+- **Top bar on desktop.** The Save button sits 8px to the left of "Sign out".
+- **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
+- **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
 
 ## Accessibility checks
 
@@ -457,4 +476,4 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 - Search results, item detail, settings, capture tokens, Android share and install, import.
 - The offline state and live updates when an item becomes ready.
-- Dark theme renders and desktop renders. Both are specified in words above.
+- Dark theme renders and desktop renders. Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.

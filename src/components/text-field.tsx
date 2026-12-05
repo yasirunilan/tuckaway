@@ -48,3 +48,31 @@ export function TextField({ id, label, helper, error, inputClassName, ...props }
     </div>
   );
 }
+
+type TextAreaProps = Omit<ComponentProps<"textarea">, "id"> & {
+  id: string;
+  label: string;
+  /** Read out when it changes, because it says what the text will be saved as. */
+  helper?: string;
+};
+
+/** The multi-line field of docs/DESIGN.md. It starts at 6rem and grows with its text where the browser can. */
+export function TextArea({ id, label, helper, className, ...props }: TextAreaProps) {
+  const noteId = `${id}-note`;
+  return (
+    <div className="flex flex-col">
+      <label htmlFor={id} className="text-label font-medium">
+        {label}
+      </label>
+      <textarea
+        id={id}
+        aria-describedby={noteId}
+        className={`mt-2 field-sizing-content max-h-[40dvh] min-h-24 w-full resize-none rounded-control border border-border-strong bg-surface px-4 py-3 text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:px-[15px] focus:py-[11px] ${className ?? ""}`}
+        {...props}
+      />
+      <p id={noteId} aria-live="polite" className="mt-2 text-meta text-muted empty:hidden">
+        {helper}
+      </p>
+    </div>
+  );
+}
