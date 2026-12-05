@@ -10,9 +10,10 @@ export type SearchSettings = {
   embedTimeoutMs: number;
 };
 
-// The floor and the timeout are placeholders until a live model has been
-// measured (USE-27): the right floor differs from model to model.
-export const DEFAULT_SEARCH_SETTINGS: SearchSettings = { minSimilarity: 0.35, dailyEmbedCap: 1000, embedTimeoutMs: 1500 };
+// The floor and the timeout were measured with openai/text-embedding-3-small
+// (USE-27, see docs/ARCHITECTURE.md section 4). The right floor differs from
+// model to model and must be measured again when the model changes.
+export const DEFAULT_SEARCH_SETTINGS: SearchSettings = { minSimilarity: 0.3, dailyEmbedCap: 1000, embedTimeoutMs: 2500 };
 
 export const SEARCH_LIMITS = {
   embedTimeoutMs: { min: 100, max: 5000 },

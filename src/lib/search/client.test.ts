@@ -28,6 +28,7 @@ function browser(session: string | null, script: Script = { search: [{ data: [ro
     storageBase: () => STORAGE,
     log: createSearchLogger(() => {}),
     now: Date.now,
+    defer: () => {},
   };
   const fetcher: Fetcher = (url, init) => {
     seen.push({ url, init });

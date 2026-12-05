@@ -1,5 +1,7 @@
 import "server-only";
 
+import { after } from "next/server";
+
 import { getUser } from "@/lib/auth/session";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
@@ -19,4 +21,7 @@ export const searchDeps: SearchDeps = {
   storageBase: () => supabaseEnv().url,
   log: createSearchLogger(),
   now: Date.now,
+  // `after` keeps a serverless function open until the task settles, within
+  // the route's maxDuration.
+  defer: (task) => after(task),
 };
