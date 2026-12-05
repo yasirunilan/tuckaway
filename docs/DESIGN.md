@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Nothing here is built yet.
+Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12). Home is not built.
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 

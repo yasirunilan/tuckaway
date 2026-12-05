@@ -1,0 +1,479 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+
+import { createServerClient } from "@supabase/ssr";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { getRedirectUrl } from "next/experimental/testing/server";
+import { NextRequest } from "next/server";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+
+import { cookieOptions } from "@/lib/supabase/cookie-options";
+
+import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { mailAfter, waitForMail } from "./mail";
+
+const local = inject("supabase");
+const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+const run = promisify(execFile);
+
+// The proxy reads the same two settings the app does.
+process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
+const { proxy } = await import("@/proxy");
+
+// Any address will do: the proxy only looks at the path and the cookies.
+const SITE = "https://tuckaway.example";
+const created: string[] = [];
+
+/** A visitor who has not signed in and keeps nothing between calls. */
+function visitor(): SupabaseClient {
+  return createClient(local.url, local.anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+function address(name: string): string {
+  return `${name}-${randomUUID()}@example.test`;
+}
+
+/** An account made the way the operator script makes it: confirmed, with no password. */
+async function createOwner(name: string): Promise<{ id: string; email: string }> {
+  const email = address(name);
+  const invited = await admin.auth.admin.generateLink({ type: "invite", email });
+  if (invited.error || !invited.data.user) throw new Error(`create owner: ${invited.error?.message}`);
+  const id = invited.data.user.id;
+  created.push(id);
+  const confirmed = await admin.auth.admin.updateUserById(id, { email_confirm: true });
+  if (confirmed.error) throw new Error(`confirm owner: ${confirmed.error.message}`);
+  return { id, email };
+}
+
+/** A sign-in code for an existing account, without sending mail. */
+async function codeFor(email: string): Promise<string> {
+  const { data, error } = await admin.auth.admin.generateLink({ type: "magiclink", email });
+  if (error || !data.properties?.email_otp) throw new Error(`generate code: ${error?.message}`);
+  return data.properties.email_otp;
+}
+
+async function accountsWith(email: string): Promise<number> {
+  const rows = await sql`select count(*)::int as n from auth.users where email = ${email}`;
+  return rows[0].n;
+}
+
+type Jar = Map<string, string>;
+
+/** The app's server client, with a Map standing in for the browser's cookies. */
+function clientWithJar(jar: Jar) {
+  return createServerClient(local.url, local.anonKey, {
+    cookieOptions,
+    cookies: {
+      getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+      setAll(cookiesToSet) {
+        for (const { name, value } of cookiesToSet) {
+          if (value) jar.set(name, value);
+          else jar.delete(name);
+        }
+      },
+    },
+  });
+}
+
+/** Sign in through the code flow, the way the verifyCode action does, and return the cookies. */
+async function signedInJar(email: string): Promise<Jar> {
+  const jar: Jar = new Map();
+  const { data, error } = await clientWithJar(jar).auth.verifyOtp({ email, token: await codeFor(email), type: "email" });
+  if (error || !data.session) throw new Error(`sign in with code: ${error?.message}`);
+  if (jar.size === 0) throw new Error("sign in with code: no session cookie was written");
+  return jar;
+}
+
+function request(path: string, jar: Jar = new Map()): NextRequest {
+  const headers = new Headers();
+  if (jar.size > 0) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
+  return new NextRequest(`${SITE}${path}`, { headers });
+}
+
+function passedThrough(response: Response): boolean {
+  return response.headers.get("x-middleware-next") === "1";
+}
+
+type StoredSession = { access_token: string; refresh_token: string; expires_at: number };
+
+/** Read the session out of the cookies, change it, and write it back as one cookie. */
+function rewriteSession(jar: Jar, change: (session: StoredSession) => void): Jar {
+  const names = [...jar.keys()].filter((name) => /-auth-token(\.\d+)?$/.test(name)).sort();
+  if (names.length === 0) throw new Error("no session cookie to rewrite");
+  const encoded = names.map((name) => jar.get(name)).join("");
+  if (!encoded.startsWith("base64-")) throw new Error("unexpected session cookie encoding");
+  const session = JSON.parse(Buffer.from(encoded.slice("base64-".length), "base64url").toString("utf8")) as StoredSession;
+  change(session);
+  const rewritten: Jar = new Map();
+  rewritten.set(names[0].replace(/\.\d+$/, ""), `base64-${Buffer.from(JSON.stringify(session)).toString("base64url")}`);
+  return rewritten;
+}
+
+afterAll(async () => {
+  await Promise.all(created.map((id) => admin.auth.admin.deleteUser(id)));
+  await sql.end();
+});
+
+describe("an address with no account", () => {
+  it("gets no account and no email when it asks for a code", async () => {
+    const email = address("stranger");
+    const { error } = await visitor().auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    expect(error).not.toBeNull();
+    expect(await accountsWith(email)).toBe(0);
+    expect(await mailAfter(email, 1000)).toEqual([]);
+  });
+
+  it("cannot make an account by calling the sign-in service directly", async () => {
+    const email = address("attacker");
+
+    const byCode = await visitor().auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    expect(byCode.error).not.toBeNull();
+
+    const byPassword = await visitor().auth.signUp({ email, password: randomUUID() });
+    expect(byPassword.error).not.toBeNull();
+    expect(byPassword.data.user).toBeNull();
+    expect(byPassword.data.session).toBeNull();
+
+    expect(await accountsWith(email)).toBe(0);
+  });
+
+  it("cannot sign in anonymously", async () => {
+    const before = await sql`select count(*)::int as n from auth.users where is_anonymous`;
+    const { data, error } = await visitor().auth.signInAnonymously();
+    expect(error).not.toBeNull();
+    expect(data.session).toBeNull();
+    const after = await sql`select count(*)::int as n from auth.users where is_anonymous`;
+    expect(after[0].n).toBe(before[0].n);
+  });
+});
+
+describe("the owner, whose account has no password", () => {
+  it("receives one email with an 8-digit code and no link, and signs in with it", async () => {
+    const owner = await createOwner("owner");
+
+    const asked = await visitor().auth.signInWithOtp({ email: owner.email, options: { shouldCreateUser: false } });
+    expect(asked.error).toBeNull();
+
+    const mail = await waitForMail(owner.email);
+    expect(mail).toHaveLength(1);
+    expect(mail[0].subject).toBe("Your Tuckaway sign-in code");
+    const codes = mail[0].text.match(/\b\d{8}\b/g);
+    expect(codes).toHaveLength(1);
+    for (const body of [mail[0].text, mail[0].html]) {
+      expect(body).not.toMatch(/https?:|href|token_hash|\/verify/i);
+    }
+
+    // Verified by a different client than the one that asked, as two separate requests would be.
+    const jar: Jar = new Map();
+    const signedIn = await clientWithJar(jar).auth.verifyOtp({ email: owner.email, token: codes![0], type: "email" });
+    expect(signedIn.error).toBeNull();
+    expect(signedIn.data.session?.user.id).toBe(owner.id);
+    expect(jar.size).toBeGreaterThan(0);
+
+    const stored = await sql`select coalesce(encrypted_password, '') as password from auth.users where id = ${owner.id}`;
+    expect(stored).toHaveLength(1);
+    expect(stored[0].password).toBe("");
+  });
+
+  it("cannot sign in with a password, because there is none", async () => {
+    const owner = await createOwner("owner");
+    for (const password of ["", "password", owner.email]) {
+      const { data, error } = await visitor().auth.signInWithPassword({ email: owner.email, password });
+      expect(error).not.toBeNull();
+      expect(data.session).toBeNull();
+    }
+  });
+
+  it("can use a code only once", async () => {
+    const owner = await createOwner("owner");
+    const token = await codeFor(owner.email);
+
+    const first = await visitor().auth.verifyOtp({ email: owner.email, token, type: "email" });
+    expect(first.error).toBeNull();
+    expect(first.data.session).not.toBeNull();
+
+    const second = await visitor().auth.verifyOtp({ email: owner.email, token, type: "email" });
+    expect(second.error).not.toBeNull();
+    expect(second.data.session).toBeNull();
+  });
+
+  it("is refused with a wrong code, and the right one still works afterwards", async () => {
+    const owner = await createOwner("owner");
+    const token = await codeFor(owner.email);
+    const wrong = token === "00000000" ? "00000001" : "00000000";
+
+    const refused = await visitor().auth.verifyOtp({ email: owner.email, token: wrong, type: "email" });
+    expect(refused.error).not.toBeNull();
+    expect(refused.data.session).toBeNull();
+
+    const accepted = await visitor().auth.verifyOtp({ email: owner.email, token, type: "email" });
+    expect(accepted.data.session?.user.id).toBe(owner.id);
+  });
+
+  it("cannot be signed in to with a code issued to someone else", async () => {
+    const [a, b] = await Promise.all([createOwner("alice"), createOwner("bob")]);
+    const tokenForA = await codeFor(a.email);
+
+    const stolen = await visitor().auth.verifyOtp({ email: b.email, token: tokenForA, type: "email" });
+    expect(stolen.error).not.toBeNull();
+    expect(stolen.data.session).toBeNull();
+
+    // Positive case: the code is good, for the account it was issued to.
+    const own = await visitor().auth.verifyOtp({ email: a.email, token: tokenForA, type: "email" });
+    expect(own.data.session?.user.id).toBe(a.id);
+  });
+
+  it("has the old refresh token rejected after signing out", async () => {
+    const owner = await createOwner("owner");
+    const client = visitor();
+    const signedIn = await client.auth.verifyOtp({ email: owner.email, token: await codeFor(owner.email), type: "email" });
+    const session = signedIn.data.session!;
+    await client.auth.setSession(session);
+
+    // Positive case: before signing out the refresh token works.
+    const before = await visitor().auth.refreshSession({ refresh_token: session.refresh_token });
+    expect(before.error).toBeNull();
+    const current = before.data.session!;
+
+    await client.auth.setSession(current);
+    const out = await client.auth.signOut({ scope: "local" });
+    expect(out.error).toBeNull();
+
+    const after = await visitor().auth.refreshSession({ refresh_token: current.refresh_token });
+    expect(after.error).not.toBeNull();
+    expect(after.data.session).toBeNull();
+  });
+});
+
+describe("a session obtained with a code", () => {
+  let a: TestUser;
+  let b: TestUser;
+  let asA: SupabaseClient;
+
+  beforeAll(async () => {
+    [a, b] = await Promise.all([createUserWithData("alice"), createUserWithData("bob")]);
+    const { data } = await admin.auth.admin.getUserById(a.id);
+    const email = data.user!.email!;
+    asA = visitor();
+    const signedIn = await asA.auth.verifyOtp({ email, token: await codeFor(email), type: "email" });
+    if (signedIn.error || !signedIn.data.session) throw new Error(`sign in with code: ${signedIn.error?.message}`);
+    await asA.auth.setSession(signedIn.data.session);
+  });
+
+  afterAll(async () => {
+    await Promise.all([deleteUser(a), deleteUser(b)]);
+  });
+
+  // Without these, every "cannot" below would pass for a client that is not signed in at all.
+  it("reads its own items, token and file", async () => {
+    const items = await asA.from("items").select("id, user_id");
+    expect(items.error).toBeNull();
+    expect(items.data).toHaveLength(2);
+    expect(items.data!.every((row) => row.user_id === a.id)).toBe(true);
+
+    const tokens = await asA.from("capture_tokens").select("id").eq("id", a.tokenId);
+    expect(tokens.data).toHaveLength(1);
+
+    const file = await asA.storage.from("items").download(a.filePath);
+    expect(file.error).toBeNull();
+    expect(file.data!.size).toBeGreaterThan(0);
+  });
+
+  it("gets nothing for another user's item", async () => {
+    const items = await asA.from("items").select("id").eq("id", b.itemId);
+    expect(items.error).toBeNull();
+    expect(items.data).toEqual([]);
+    const content = await asA.from("item_content").select("item_id").eq("item_id", b.itemId);
+    expect(content.data).toEqual([]);
+    const all = await asA.from("items").select("id").eq("user_id", b.id);
+    expect(all.data).toEqual([]);
+  });
+
+  it("gets nothing for another user's capture token", async () => {
+    const tokens = await asA.from("capture_tokens").select("id").eq("id", b.tokenId);
+    expect(tokens.error).toBeNull();
+    expect(tokens.data).toEqual([]);
+  });
+
+  it("cannot download another user's file", async () => {
+    const file = await asA.storage.from("items").download(b.filePath);
+    expect(file.error).not.toBeNull();
+    expect(file.data).toBeNull();
+  });
+});
+
+describe("the request proxy", () => {
+  let owner: { id: string; email: string };
+  let jar: Jar;
+
+  beforeAll(async () => {
+    owner = await createOwner("owner");
+    jar = await signedInJar(owner.email);
+  });
+
+  it.each(["/", "/items/1", "/no-such-page", "/logo.png"])("sends a visitor with no cookies from %s to sign-in", async (path) => {
+    const response = await proxy(request(path));
+    const target = new URL(getRedirectUrl(response)!);
+    expect(target.origin).toBe(SITE);
+    expect(target.pathname).toBe("/sign-in");
+    expect(passedThrough(response)).toBe(false);
+  });
+
+  it("remembers the page the visitor asked for", async () => {
+    const response = await proxy(request("/items/1?x=1"));
+    expect(new URL(getRedirectUrl(response)!).searchParams.get("next")).toBe("/items/1?x=1");
+  });
+
+  it("answers a signed-out endpoint call with 401", async () => {
+    const response = await proxy(request("/api/items"));
+    expect(response.status).toBe(401);
+    expect(getRedirectUrl(response)).toBeNull();
+    expect(passedThrough(response)).toBe(false);
+  });
+
+  it("lets a visitor with no cookies open the sign-in page", async () => {
+    const response = await proxy(request("/sign-in"));
+    expect(passedThrough(response)).toBe(true);
+  });
+
+  it("lets the owner through with the cookies from the code flow", async () => {
+    const response = await proxy(request("/", jar));
+    expect(passedThrough(response)).toBe(true);
+    expect(getRedirectUrl(response)).toBeNull();
+  });
+
+  it("sends the signed-in owner away from the sign-in page", async () => {
+    const response = await proxy(request("/sign-in", jar));
+    expect(new URL(getRedirectUrl(response)!).pathname).toBe("/");
+  });
+
+  it("turns away a garbage session cookie", async () => {
+    const name = [...jar.keys()][0];
+    for (const value of ["garbage", "base64-garbage", `base64-${Buffer.from("{}").toString("base64url")}`]) {
+      const response = await proxy(request("/", new Map([[name, value]])));
+      expect(new URL(getRedirectUrl(response)!).pathname).toBe("/sign-in");
+    }
+  });
+
+  it("turns away a session whose token was edited to name another user", async () => {
+    const victim = await createOwner("victim");
+    const forged = rewriteSession(jar, (session) => {
+      const [header, payload, signature] = session.access_token.split(".");
+      const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+      claims.sub = victim.id;
+      session.access_token = [header, Buffer.from(JSON.stringify(claims)).toString("base64url"), signature].join(".");
+    });
+    const response = await proxy(request("/", forged));
+    expect(new URL(getRedirectUrl(response)!).pathname).toBe("/sign-in");
+    expect(passedThrough(response)).toBe(false);
+  });
+
+  it("refreshes an expired session and hands back new cookies that page scripts cannot read", async () => {
+    // Its own session: refreshing uses up the refresh token, which the other tests still need.
+    const fresh = await signedInJar(owner.email);
+    let oldAccessToken = "";
+    const expired = rewriteSession(fresh, (session) => {
+      oldAccessToken = session.access_token;
+      session.expires_at = Math.floor(Date.now() / 1000) - 60;
+    });
+
+    const response = await proxy(request("/", expired));
+    expect(passedThrough(response)).toBe(true);
+
+    const setCookies = response.headers.getSetCookie().filter((cookie) => /-auth-token(\.\d+)?=/.test(cookie));
+    expect(setCookies.length).toBeGreaterThan(0);
+    for (const cookie of setCookies) {
+      expect(cookie).toMatch(/;\s*HttpOnly/i);
+      expect(cookie).toMatch(/;\s*SameSite=lax/i);
+      expect(cookie).toMatch(/;\s*Path=\//i);
+      // Long-lived, so the owner stays signed in after closing the browser.
+      expect(Number(cookie.match(/Max-Age=(\d+)/i)?.[1])).toBeGreaterThan(60 * 60 * 24 * 30);
+    }
+    expect(response.headers.get("cache-control")).toContain("no-store");
+
+    // The new cookies are a working session, and not the old one.
+    const renewed: Jar = new Map(response.cookies.getAll().map((cookie) => [cookie.name, cookie.value]));
+    const again = await proxy(request("/", renewed));
+    expect(passedThrough(again)).toBe(true);
+    let newAccessToken = "";
+    rewriteSession(renewed, (session) => {
+      newAccessToken = session.access_token;
+    });
+    expect(newAccessToken).not.toBe("");
+    expect(newAccessToken).not.toBe(oldAccessToken);
+  });
+
+  it("turns away an expired session whose refresh token is no good", async () => {
+    const dead = rewriteSession(jar, (session) => {
+      session.expires_at = Math.floor(Date.now() / 1000) - 60;
+      session.refresh_token = "not-a-refresh-token";
+    });
+    const response = await proxy(request("/", dead));
+    expect(new URL(getRedirectUrl(response)!).pathname).toBe("/sign-in");
+  });
+
+  it("turns the owner away after sign-out", async () => {
+    const session = await signedInJar(owner.email);
+    expect(passedThrough(await proxy(request("/", session)))).toBe(true);
+
+    const before = new Map(session);
+    const out = await clientWithJar(session).auth.signOut({ scope: "local" });
+    expect(out.error).toBeNull();
+    expect([...session.keys()].filter((name) => name.endsWith("-auth-token"))).toEqual([]);
+
+    // The browser no longer holds the cookies.
+    expect(new URL(getRedirectUrl(await proxy(request("/", session)))!).pathname).toBe("/sign-in");
+    // A copy of the old cookies taken before sign-out cannot be renewed once its access token runs out.
+    const copy = rewriteSession(before, (stored) => {
+      stored.expires_at = Math.floor(Date.now() / 1000) - 60;
+    });
+    expect(new URL(getRedirectUrl(await proxy(request("/", copy)))!).pathname).toBe("/sign-in");
+  });
+});
+
+describe("the owner-creation script", () => {
+  const script = "scripts/create-owner.mjs";
+  // A bare environment, so nothing from the developer's shell or .env.local leaks in.
+  const bare = { PATH: process.env.PATH, NODE_ENV: "test", NEXT_PUBLIC_SUPABASE_URL: local.url } as const;
+  const env = { ...bare, SUPABASE_SECRET_KEY: local.serviceRoleKey };
+
+  it("creates one account with no password and does not print the key", async () => {
+    const email = address("scripted");
+    const first = await run("node", [script, email], { env });
+    const output = first.stdout + first.stderr;
+    expect(output).not.toContain(local.serviceRoleKey);
+    expect(output).not.toContain(email);
+
+    const rows = await sql`select id, coalesce(encrypted_password, '') as password, email_confirmed_at from auth.users where email = ${email}`;
+    expect(rows).toHaveLength(1);
+    created.push(rows[0].id);
+    expect(rows[0].password).toBe("");
+    expect(rows[0].email_confirmed_at).not.toBeNull();
+    expect(first.stdout).toContain(rows[0].id);
+
+    // Running it again changes nothing and is not an error.
+    const second = await run("node", [script, email], { env });
+    expect(second.stdout).toContain("already exists");
+    expect(await accountsWith(email)).toBe(1);
+  });
+
+  it("refuses to run without exactly one valid address", async () => {
+    const one = address("one");
+    const two = address("two");
+    await expect(run("node", [script], { env })).rejects.toMatchObject({ code: 1 });
+    await expect(run("node", [script, one, two], { env })).rejects.toMatchObject({ code: 1 });
+    await expect(run("node", [script, "not-an-address"], { env })).rejects.toMatchObject({ code: 1 });
+    expect(await accountsWith(one)).toBe(0);
+    expect(await accountsWith(two)).toBe(0);
+  });
+
+  it("refuses to run without the key in the environment", async () => {
+    const email = address("nokey");
+    const failed = run("node", [script, email], { env: bare });
+    await expect(failed).rejects.toMatchObject({ code: 1 });
+    expect(await accountsWith(email)).toBe(0);
+  });
+});

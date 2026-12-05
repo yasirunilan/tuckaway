@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: 4 December 2026. The data model, the access rules and the AI adapter are built and tested. Everything else is design.
+Status: 5 December 2026. The data model, the access rules, the AI adapter and sign-in are built and tested. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -229,7 +229,7 @@ flowchart TB
 | Another user reads your items | Per-user access rules enforced inside the database for every table and file. Automated cross-account tests on every change. |
 | A file link leaks | Storage is private. Images are served through links that expire in minutes. |
 | A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device. |
-| Account takeover or strangers signing up | Passwordless or Google sign-in with an optional second factor. No passwords stored. Sign-ups off by default. |
+| Account takeover or strangers signing up | Sign-in by one-time email code, with Google as an optional addition and an optional second factor later. No passwords stored. Sign-ups off by default. |
 | A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only web addresses, blocks internal ranges, re-checks every redirect, and caps size and time. |
 | Saved page content runs code in the browser (XSS) | Saved content is shown as plain text only. Strict content security policy. Only web links are clickable. |
 | Hidden text manipulates the AI (prompt injection) | The describe job has no tools and sees one item at a time. Its output is validated and treated as untrusted text. Ask mode and the Claude connector are read-only. |
@@ -238,6 +238,17 @@ flowchart TB
 | Tracking and metadata leaks | No analytics. No item content in logs. Photo location data stripped on upload. Thumbnails stored locally. Outgoing links send no referrer. |
 | Abuse or runaway cost | Per-user rate limits and a daily AI budget. |
 | Data loss | Scheduled encrypted backups and full export. |
+
+### Sign-in and sessions (built, Phase 1)
+
+- **Sign-in is a one-time code sent by email.** The owner types an email address, receives an 8-digit code that expires in 10 minutes, and types it into the same screen. There is no password and no link to click, so sign-in works inside the installed app on a phone and cannot be used up by a mail scanner that opens links.
+- **Accounts are created by the deployer, never by the sign-in screen.** Sign-ups are off. The owner's account is created once with an operator script (`pnpm owner:create`) run from the deployer's terminal. This is the one use of the privileged key outside the worker. It calls only the account-administration API and touches no item tables. It makes the account through an invitation that it confirms at once and never sends, because that is the one path on which the sign-in service stores no password at all.
+- **The session lives in cookies that page scripts cannot read.** The app server reads them, and talks to the database as the signed-in user with the public key, so the per-user access rules still apply to everything the app does.
+- **A request proxy refreshes the session and turns signed-out visitors away.** It denies by default: every path needs a session unless it is on a short public list, which today holds only the sign-in page. Endpoints under `/api/` get a 401 instead of a redirect.
+- **The proxy is only the first gate.** Every server action, route handler and data read checks the session again itself. The database rules remain the final barrier.
+- **Asking for a code uses no cookies.** The reply to the browser is the same in every case, so the screen cannot be used to learn which addresses have accounts.
+- **Sign-out ends one browser's session.** Its cookies are cleared and its refresh token stops working. Signing out everywhere is Phase 2.
+- **Limits on sign-in emails and code attempts are set in the sign-in service.** Anyone holding the public key can call that service directly, so a limit in the app alone would be bypassed.
 
 ### What the project promises
 
@@ -282,5 +293,9 @@ Design choices that keep growth to configuration changes:
 | Job creation | A database trigger on item insert | The item and its job are saved together or not at all, whichever path created the item. |
 | Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
 | AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
+| Sign-in method | One-time email code (built, Phase 1) | Works inside the installed app, needs no redirect address, and survives mail scanners that open links. A magic link opens in the browser instead of the installed app. |
+| Session storage | Cookies set by the app server, unreadable by page scripts (built, Phase 1) | Server rendering needs the session, and script in a page cannot steal it. The browser holds no database client. |
+| Route protection | Deny by default in the request proxy, plus a check next to every data access (built, Phase 1) | A new page is protected without anyone remembering to protect it. The proxy alone is not trusted. |
+| First account | Operator script using the account-administration API (built, Phase 1) | Sign-ups stay off from the first minute, and no password is ever set. |
 | Chat features | None | Out of scope by decision. |
 | Relationship to similar tools | Independent design | Built only from this project's requirements. |

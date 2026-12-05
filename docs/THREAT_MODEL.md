@@ -1,6 +1,6 @@
 # Tuckaway threat model
 
-Status: 4 December 2026, end of Phase 0. Reviewed by the author only. An independent review is planned before any paid launch.
+Status: 5 December 2026, Phase 1 under way: sign-in is built. Reviewed by the author only. An independent review is planned before any paid launch.
 
 This document lists what Tuckaway protects, who it protects it from, and the state of each defence. "Built" means the measure exists and has an automated test. "Planned" means it is designed but not yet written.
 
@@ -31,9 +31,10 @@ Out of scope: an attacker who controls the deployer's own hosting accounts, and 
 
 1. **Browser to database API.** The browser talks to the database with the user's session. Nothing the browser sends is trusted. The database enforces ownership itself.
 2. **Capture token to capture endpoint.** A token proves only "may add items for this user".
-3. **Worker to database.** The worker holds the service key and is the only component that does. It must scope every query by the job's user.
+3. **Worker to database.** The worker holds the service key and is the only part of the running app that does. It must scope every query by the job's user. One tool outside the app also uses the key: the owner-creation script, which the deployer runs by hand. It calls only the account-administration API, for the one account it creates, and reads no tables.
 4. **Worker to the public web.** Fetched pages are untrusted input.
 5. **Worker to AI provider.** Item content leaves the deployment here. Replies are untrusted input.
+6. **Anyone to the sign-in service.** The sign-in API is public and can be called directly with the public API key, without going through the app. Limits on sign-in emails and code attempts must therefore be settings of the sign-in service, not only application code.
 
 ## Threats
 
@@ -56,11 +57,18 @@ Out of scope: an attacker who controls the deployer's own hosting accounts, and 
 
 | # | Threat | Measure | State |
 |---|---|---|---|
-| 11 | Strangers create accounts on a personal deployment | Sign-ups off by default | Built for local configuration; to be applied to each hosted project |
-| 12 | Password theft | Passwordless or Google sign-in; no passwords stored | Planned, Phase 1 |
-| 13 | Session theft leads to lasting access | Optional second factor; session list and sign-out everywhere | Planned, Phase 2 |
+| 11 | Strangers create accounts on a personal deployment | Sign-ups off by default; the sign-in screen also asks the sign-in service never to create an account | Built and tested for local configuration, including direct calls to the sign-in service; to be applied to each hosted project (USE-11) |
+| 12 | Password theft | Sign-in by one-time email code, Google optional; no password field and no passwords stored. The owner-creation script makes the account through an invitation, because the plain "create user" call stores the hash of a random password | Built. Google is not built |
+| 13 | Session theft leads to lasting access | Optional second factor; session list and sign-out everywhere | Planned, Phase 2. Today, sign-out ends that browser's session: its cookies are cleared and its refresh token stops working, but a copy of the short-lived access token stays valid for up to an hour |
 | 14 | A stolen capture token reads data | Tokens are checked by the capture endpoint only, which can only insert | Planned, Phase 1 |
 | 15 | A database leak exposes capture tokens | Only a hash is stored, and the hash column is unreadable through the API | Built (storage); token issuing is Phase 1 |
+| 28 | Someone guesses a sign-in code | Codes have 8 digits, work once and expire in 10 minutes; the sign-in service limits verification attempts | Built for local configuration; to be applied to each hosted project (USE-11) |
+| 29 | Someone requests sign-in emails for the owner's address, to flood the inbox or use up the hourly email allowance so the owner cannot sign in | The sign-in service limits emails per address and per hour; sessions are long-lived, so the owner rarely needs a code | The limits are the sign-in service's own; the app adds none. Accepted risk (owner decision, 5 December 2026): on the hosted built-in mail service, which sends about two emails an hour, someone who knows the owner's address can use up the allowance and stop the owner signing in for up to an hour. A CAPTCHA or the deployer's own mail server would close it |
+| 30 | The sign-in screen reveals whether an address has an account | The screen gives the same reply for every address and for every failure | Built. Accepted for a personal deployment: the sign-in service's own API still answers differently when sign-ups are off, and the screen can answer slightly faster for an address with no account because no email is sent |
+| 31 | A crafted link sends the owner to another site after sign-in (open redirect) | The return address must be a path on the same site; the sign-in service's redirect list holds exact addresses, no wildcards | Built. The local redirect list is empty; the hosted list is USE-11 |
+| 32 | A signed-out visitor reaches an app page, a server action or an endpoint | The request proxy denies by default; every server action, route handler and data read checks the session itself; the database rules (threats 1 to 10) remain the final barrier | Built for the pages and actions that exist. Each new action, endpoint and data read must make the check itself |
+| 33 | Script running in a page steals the session | Session cookies cannot be read by page scripts, are sent only over HTTPS in production, and are not sent on cross-site form posts | Built |
+| 34 | Another site makes the owner's browser sign out or perform an action (request forgery) | Sign-in, sign-out and later changes are form posts checked against the site's own origin; nothing changes state on a plain link | Built |
 
 ### Untrusted content
 

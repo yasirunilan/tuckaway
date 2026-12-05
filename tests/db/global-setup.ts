@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 import type { TestProject } from "vitest/node";
 
-export type LocalSupabase = { url: string; anonKey: string; serviceRoleKey: string; dbUrl: string };
+export type LocalSupabase = { url: string; anonKey: string; serviceRoleKey: string; dbUrl: string; mailUrl: string };
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -25,7 +25,7 @@ export default function setup(project: TestProject) {
       .filter((match): match is RegExpMatchArray => match !== null)
       .map((match) => [match[1], match[2]]),
   );
-  for (const key of ["API_URL", "ANON_KEY", "SERVICE_ROLE_KEY", "DB_URL"]) {
+  for (const key of ["API_URL", "ANON_KEY", "SERVICE_ROLE_KEY", "DB_URL", "MAILPIT_URL"]) {
     if (!env[key]) throw new Error(`supabase status did not report ${key}.`);
   }
   // These tests create and delete users and rows, so refuse anything but localhost.
@@ -37,5 +37,6 @@ export default function setup(project: TestProject) {
     anonKey: env.ANON_KEY,
     serviceRoleKey: env.SERVICE_ROLE_KEY,
     dbUrl: env.DB_URL,
+    mailUrl: env.MAILPIT_URL,
   });
 }
