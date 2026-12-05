@@ -15,7 +15,7 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias },
-        test: { name: "unit", include: ["src/**/*.test.ts"], environment: "node" },
+        test: { name: "unit", include: ["src/**/*.test.ts"], environment: "node", setupFiles: ["tests/next-globals.ts"] },
       },
       {
         resolve: { alias },
@@ -25,6 +25,7 @@ export default defineConfig({
           include: ["tests/db/**/*.test.ts"],
           environment: "node",
           globalSetup: ["tests/db/global-setup.ts"],
+          setupFiles: ["tests/next-globals.ts"],
           fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 60_000,

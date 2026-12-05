@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Nothing here is built yet.
+Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12). Home is not built.
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -209,7 +209,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 - **Radius:** 6px on fields, buttons, thumbnails. 12px on the top corners of the sheet and all corners of the desktop dialog. Rows and dividers are square.
 - **Borders:** 1px. A field in error has a 2px `danger` border.
 - **Shadows:** none.
-- **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`.
+- **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
 - **Motion:** the sheet slides up in 200ms; the pending spinner turns once a second. With "reduce motion" on, the sheet appears without sliding and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
 
@@ -221,11 +221,11 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 **Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
 
-**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Sign out".
+**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Sign out". A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined.
 
 **Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
 
-**Text field.** Label above in `label`. Field 52px tall (a text area grows from 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text.
+**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text.
 
 **Search box.** A text field with a magnifier icon on the left. Placeholder "Search everything you've saved". Designed here for position only; it is built in the search issue.
 
@@ -293,7 +293,7 @@ Stitch: Sign in - Code, and Sign in - Code error.
 |---|---|
 | Heading | Check your email |
 | Paragraph | If this address has an account, a code is on its way. Codes can be requested once a minute. |
-| Address line | the address typed, in `muted`, then a link: Change |
+| Address line | the address typed, in `muted`, then an underlined link: Change |
 | Field label | 8-digit code |
 | Button | Sign in |
 | Button while checking | Signing in… |
@@ -307,6 +307,7 @@ Stitch: Sign in - Code, and Sign in - Code error.
 - "Change" returns to step 1 with the address still filled in.
 - The second button is disabled and counts down for 60 seconds after each request, then becomes "Send a new code". After it is used, the paragraph stays as it is and the countdown restarts.
 - On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
+- Whenever a new code is requested, by "Send a new code" or by "Change" followed by "Send code", the code field is emptied and any error under it is removed. An old code and its error never show beside a newly sent code.
 
 ### Sign-in email
 
@@ -426,9 +427,10 @@ The Save button opens a sheet. Focus goes to the text field.
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
 - Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button.
-- At 200% text size: rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons grow in height and never clip their label.
+- At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.
+- A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
 
 ## Stitch drift
 

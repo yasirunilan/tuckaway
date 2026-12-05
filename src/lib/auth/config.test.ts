@@ -1,0 +1,174 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+// Guards the local sign-in settings, which the hosted project is set up to mirror.
+const root = process.cwd();
+const config = readFileSync(join(root, "supabase/config.toml"), "utf8");
+
+/** The uncommented `key = value` lines of one `[section]`, without nested sections. */
+function section(name: string): Record<string, string> {
+  const lines = config.split("\n");
+  const start = lines.indexOf(`[${name}]`);
+  if (start === -1) throw new Error(`No [${name}] section in supabase/config.toml`);
+  const values: Record<string, string> = {};
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("[")) break;
+    const match = line.match(/^([a-z_]+)\s*=\s*(.+)$/);
+    if (match) values[match[1]] = match[2].trim();
+  }
+  return values;
+}
+
+function sourceFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return /\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
+// Every email the sign-in service can send apart from the sign-in code itself.
+const NOTICES = ["confirmation", "invite", "recovery", "email_change", "reauthentication"];
+
+describe("sign-in settings in supabase/config.toml", () => {
+  const auth = section("auth");
+  const email = section("auth.email");
+
+  it("keeps sign-ups and anonymous sign-ins off", () => {
+    expect(auth.enable_signup).toBe("false");
+    expect(auth.enable_anonymous_sign_ins).toBe("false");
+  });
+
+  it("keeps the email provider on, or nobody could sign in", () => {
+    expect(email.enable_signup).toBe("true");
+  });
+
+  it("allows no wildcard redirect address", () => {
+    expect(auth.additional_redirect_urls).toBeDefined();
+    expect(auth.additional_redirect_urls).not.toContain("*");
+  });
+
+  it("rotates refresh tokens", () => {
+    expect(auth.enable_refresh_token_rotation).toBe("true");
+  });
+
+  it("does not apply a change of address without confirmation, and asks an old session to prove itself before a password change", () => {
+    expect(email.enable_confirmations).toBe("true");
+    expect(email.double_confirm_changes).toBe("true");
+    expect(email.secure_password_change).toBe("true");
+  });
+
+  // Anyone can make the sign-in service send these. With a code or a link in
+  // them they would be a second way in, or a way to set a password.
+  it.each(NOTICES)("sends a %s email that carries no code and no link", (name) => {
+    const template = section(`auth.email.template.${name}`);
+    const html = readFileSync(join(root, JSON.parse(template.content_path) as string), "utf8");
+    expect(html.length).toBeGreaterThan(40);
+    expect(html).not.toContain("{{");
+    expect(html).not.toMatch(/href|https?:/i);
+  });
+
+  // A type left out of the configuration is sent with the sign-in service's
+  // default text, which holds a link and, for most types, a code.
+  it("replaces every email the sign-in service can send", () => {
+    const configured = [...config.matchAll(/^\[auth\.email\.template\.([a-z_]+)\]$/gm)].map((match) => match[1]);
+    expect(configured.sort()).toEqual(["magic_link", ...NOTICES].sort());
+  });
+
+  it("puts a code in the sign-in email only, and a link in none", () => {
+    const directory = join(root, "supabase/templates");
+    const files = readdirSync(directory).filter((name) => name.endsWith(".html"));
+    // Six templates and two notifications.
+    expect(files).toHaveLength(8);
+    for (const name of files) {
+      const html = readFileSync(join(directory, name), "utf8");
+      expect(html, name).not.toMatch(/href|https?:|ConfirmationURL|SiteURL|RedirectTo|TokenHash/i);
+      if (name === "magic_link.html") expect(html).toContain("{{ .Token }}");
+      else expect(html, name).not.toContain("{{");
+    }
+  });
+
+  it("does not attach a phone number to an account without confirmation, and has no way to send one", () => {
+    const sms = section("auth.sms");
+    expect(sms.enable_signup).toBe("false");
+    expect(sms.enable_confirmations).toBe("true");
+    const providers = [...config.matchAll(/^\[(auth\.sms\.[a-z_]+)\]$/gm)].map((match) => match[1]);
+    expect(providers.length).toBeGreaterThan(0);
+    for (const provider of providers) expect(section(provider).enabled, provider).toBe("false");
+  });
+
+  it.each(["password_changed", "email_changed"])("tells the owner by email when the account's %s", (name) => {
+    const notice = section(`auth.email.notification.${name}`);
+    expect(notice.enabled).toBe("true");
+    // Unlike the templates, these paths are relative to the supabase directory.
+    const html = readFileSync(join(root, "supabase", JSON.parse(notice.content_path) as string), "utf8");
+    expect(html.length).toBeGreaterThan(40);
+    expect(html).not.toContain("{{");
+    expect(html).not.toMatch(/href|https?:/i);
+  });
+
+  it("uses 8-digit codes that expire in 10 minutes", () => {
+    expect(email.otp_length).toBe("8");
+    expect(email.otp_expiry).toBe("600");
+  });
+
+  it("sends an email with the code and no link", () => {
+    const template = section("auth.email.template.magic_link");
+    const path = JSON.parse(template.content_path) as string;
+    const html = readFileSync(join(root, path), "utf8");
+    expect(html).toContain("{{ .Token }}");
+    expect(html).not.toContain("ConfirmationURL");
+    expect(html).not.toContain("SiteURL");
+    expect(html).not.toMatch(/href|https?:/i);
+    // As plain as the template system allows: paragraphs only.
+    expect(html).not.toMatch(/style=|<img|<a\b|<table|<div|<span|<strong|<h\d/i);
+  });
+});
+
+// Sign-out redirects to the sign-in page, and Next.js gives the reply to an
+// action the cache lifetime of the page it redirects to. A fully static page
+// would put a year's lifetime on the reply that clears the session cookie.
+describe("the sign-in page", () => {
+  const page = readFileSync(join(root, "src/app/sign-in/page.tsx"), "utf8");
+
+  it("reads the request on the server, so it is never fully static", () => {
+    expect(page).toMatch(/await searchParams\b/);
+    expect(page).toMatch(/async function Form\(/);
+    expect(page).toMatch(/<Suspense[^>]*>\s*<Form searchParams=\{searchParams\} \/>/);
+  });
+
+  it("is not cached or forced static", () => {
+    expect(page).not.toMatch(/["']use cache["']|["']use client["']|force-static|generateStaticParams|export const (dynamic|revalidate)\b/);
+  });
+});
+
+describe("the app's source", () => {
+  const files = sourceFiles(join(root, "src"));
+
+  it("has no browser Supabase client, so the session stays out of reach of page scripts", () => {
+    expect(files.length).toBeGreaterThan(5);
+    const offenders = files.filter((file) => readFileSync(file, "utf8").includes("createBrowserClient"));
+    expect(offenders).toEqual([]);
+  });
+
+  it("has no password field and never signs in with a password", () => {
+    const offenders = files.filter((file) => /type=["']password["']|signInWithPassword|signUp\(/.test(readFileSync(file, "utf8")));
+    expect(offenders).toEqual([]);
+  });
+
+  it("does not use the secret key in sign-in code", () => {
+    // The worker's client is the one file here that may read the key. A lint
+    // rule lets only the worker import it; this test keeps sign-in away too.
+    const workerClient = /src\/lib\/supabase\/service\.ts$/;
+    const signIn = files.filter(
+      (file) => /src\/(lib\/(auth|supabase)|app)\/|src\/proxy\.ts$/.test(file) && !workerClient.test(file),
+    );
+    expect(signIn.length).toBeGreaterThan(5);
+    const offenders = signIn.filter((file) =>
+      /SUPABASE_SECRET_KEY|service_role|supabase\/service|\.\/service["']/.test(readFileSync(file, "utf8")),
+    );
+    expect(offenders).toEqual([]);
+  });
+});
