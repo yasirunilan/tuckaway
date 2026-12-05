@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { decideRoute } from "@/lib/auth/routes";
+import { decideRoute, UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
 
@@ -47,7 +47,7 @@ export async function proxy(request: NextRequest) {
   if (decision.action === "redirect") {
     response = NextResponse.redirect(new URL(decision.to, request.url));
   } else if (decision.action === "unauthorized") {
-    response = NextResponse.json({ error: "Sign in first." }, { status: 401 });
+    response = NextResponse.json(UNAUTHORIZED_BODY, { status: 401 });
   } else {
     response = NextResponse.next({ request });
   }

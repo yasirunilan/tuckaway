@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: 5 December 2026. The data model, the access rules, the AI adapter, sign-in, the safe page fetcher, the job queue and the enrichment worker (for text notes and saved links) are built and tested. The worker's link step is the only caller of the fetcher. Everything else is design.
+Status: 5 December 2026. The data model, the access rules, the AI adapter, sign-in, the safe page fetcher, the job queue, the enrichment worker (for text notes and saved links) and the capture endpoint (for a signed-in session) are built and tested. The worker's link step is the only caller of the fetcher, and no screen calls capture yet. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -52,7 +52,7 @@ flowchart LR
 | Part | Responsibility |
 |---|---|
 | Installable web app | Capture, search and browse. Compresses images on the device before upload. |
-| Capture endpoint | Authenticates the request, writes one item row, queues one job, returns immediately. |
+| Capture endpoint | Authenticates the request, checks the input, writes one item row and returns immediately. The database queues the job in the same transaction. For an image it first hands out an upload link. |
 | Job queue | Lives in Postgres. Holds work until a worker takes it. Retries failed jobs. |
 | Enrichment worker | Turns a raw item into a searchable one: fetches the page or reads the screenshot, then stores the title, summary, tags, text and vector. |
 | Safe page fetcher | The only component allowed to call arbitrary URLs. Blocks internal addresses. |
@@ -72,10 +72,18 @@ sequenceDiagram
     participant W as Worker
     participant A as AI adapter
 
-    U->>C: Save link, text, or request an upload link
-    C->>D: Insert item (status: pending) and queue job
+    alt Link or note
+        U->>C: Save (POST /api/capture)
+    else Image
+        U->>C: Reserve (POST /api/capture/upload)
+        C->>S: Sign an upload link as the user
+        C-->>U: Item id and upload link
+        U->>S: Upload the image directly with the link
+        U->>C: Confirm (POST /api/capture, kind image)
+        C->>S: Check the stored size and type
+    end
+    C->>D: Insert item (status: pending); a trigger queues the job
     C-->>U: Saved (under a second)
-    U->>S: Upload compressed image directly (signed link)
     Note over D,W: Background from here on
     D->>W: Job delivered
     alt Link
@@ -92,7 +100,14 @@ sequenceDiagram
 
 Rules for this flow:
 
-- **Capture never waits on AI or on the web.** If enrichment fails, the item still exists and can be found by date and by its raw link or note.
+- **Capture never waits on AI or on the web.** If enrichment fails, the item still exists and can be found by date and by its raw link or note. The capture code makes no network call except to the database and storage, and a test keeps the fetcher, the AI adapter and the worker out of it.
+- **Capture is one insert, made as the signed-in user.** The endpoint uses the user's own session, never the privileged key. The database sets the owner from the session and chooses the status, and a trigger queues the job and counts the capture in the same transaction. An item marked "don't analyze" is saved as ready with no job.
+- **An image is saved in three steps: reserve, upload, confirm.** `POST /api/capture/upload` checks the announced type and size and returns an item id and an upload link; it saves nothing. The device uploads the bytes straight to storage with that link. `POST /api/capture` with kind `image` then looks the file up, checks the size and type that storage recorded, and inserts the item. No item exists until its file does, so a refused or abandoned upload leaves no item. It can leave a file with no item; removing those is planned (USE-28) and not built.
+- **The server builds the file path.** It is `<user id>/<item id>.<extension>`: the user id comes from the session, the item id is a checked UUID and the extension follows from the accepted type. A request cannot name a path, a folder or a file. Storage signs the link with the user's own rights and so applies the folder rule, and the database check on `file_path` is the last line.
+- **An upload link is for one file at one path.** It cannot overwrite a file, so it stops working once that file exists, and it cannot read. The storage service fixes its lifetime at 2 hours. Whoever holds the link before the owner has uploaded can place a file of their own at that path, and the owner's confirm would then save that file if its type matches. This is threat 45, recorded by the team and awaiting the owner's decision.
+- **A repeated request is harmless.** A request may carry `id`, a UUID chosen by the client, which becomes the item's id. A repeat with the same `id` gets 200 and the same id, and nothing new is saved. The first save stands even if the repeat says something else: the different content is dropped without an error. The client can tell the two apart only by the status, 201 for a new item and 200 for a repeat. An `id` that belongs to another user's item gets 409 and nothing of that item.
+- **Bad input is refused before anything is saved.** The body must be JSON of at most 150,000 bytes with only the listed fields. That is the largest valid request, about 132,500 bytes when every character is written as a JSON escape, with headroom; the size is counted while the body is read. A link must be `http` or `https`, at most 2048 characters, with no username or password; it is stored in the form the URL parser prints. A note must not be blank and is at most 10,000 characters, counted as the database counts them. "Blank" means only white space as JavaScript's `trim` defines it, so a note holding only a zero-width space is accepted and saved. An image must be JPEG, PNG or WebP of at most 10 MB. Every refusal has a fixed code and message that quote nothing from the request.
+- **Capture does not look inside an image.** Storage enforces the 10 MB limit on the real bytes, but it believes the announced type. Bytes that are not an image are stored if they are labelled as one. The image enricher (USE-19) must check the bytes before sending anything to a model.
 - **Jobs are safe to run twice.** Three database functions own every change to a job: `claim_jobs`, `complete_enrich_job` and `fail_job`. Each claim hands out a new lock token, and finishing or failing a job requires that token. A worker that lost its lock, or a second call for a finished job, writes nothing.
 - **A result is stored all at once.** The description, the vector, the item's status, the usage counters and the job's state change in one transaction, so a crash cannot leave half a result or count usage twice.
 - **A job is claimed by one worker only.** Claims lock rows with `FOR UPDATE SKIP LOCKED` and run one at a time. A lock older than 5 minutes belongs to a worker that died, and the job is handed out again.
@@ -259,6 +274,15 @@ flowchart TB
 - **Sign-out ends one browser's session.** Its cookies are cleared and its refresh token stops working. Signing out everywhere is Phase 2.
 - **Limits on sign-in emails and code attempts are set in the sign-in service.** Anyone holding the public key can call that service directly, so a limit in the app alone would be bypassed.
 
+### Capture endpoint (built, Phase 1, signed-in session only)
+
+- **Two endpoints, one gate.** `POST /api/capture` and `POST /api/capture/upload` each check, in order: the session (401), that the request came from the app's own pages (403), that the body is JSON (415), its size (413) and its content (400). The proxy also turns signed-out requests away, but the handlers do not rely on it. Both send the same 401 body, `{ "error": "unauthorized", "message": ... }`, the shape of every other refusal.
+- **Requests from other sites are refused.** A session cookie is sent by the browser whoever wrote the page, so a session request must carry an `Origin` header that names the app's own host, taken from `X-Forwarded-Host` or `Host` as Next.js does for server actions. A request with no `Origin`, or one the browser marks as not same-origin, is refused. Only the host is compared, not the scheme. The JSON-only rule is the second half: a plain HTML form cannot send that content type. The check lives in `src/lib/auth/origin.ts` for later route handlers to reuse.
+- **Replies and logs hold no content.** A reply is the item id and "saved", or a fixed error code and message. A log line holds the event, the item id, the kind, the kind of authentication, the outcome and the time taken; the logger drops everything else. Database and storage errors are reduced to a fixed outcome before they can be logged, because Postgres quotes the failing row in its error.
+- **Every call to the database and to storage is given up after 5 seconds.** The request then gets the fixed 500 reply `server_error` and one log line, instead of waiting for as long as the service is silent. The storage client takes no cancel signal, so an abandoned storage call is left to end on its own.
+- **Capture tokens are not built.** The capture core takes a context that says who is saving and how to reach the database and storage; the session is the only context today. Tokens (USE-17) add a second one.
+- **Nothing starts the worker after a capture yet.** The job waits for the next worker run. Starting a run from the capture route is part of the first deployment issue (USE-26).
+
 ### Safe page fetcher
 
 `src/lib/fetcher/` exports `fetchPage(url, { signal? })`. It is the only path from the server to an address that a user or a page chose.
@@ -319,6 +343,9 @@ Design choices that keep growth to configuration changes:
 | Worker trigger | A route protected by a server secret; the scheduler is chosen in the first deployment issue (USE-26) | No always-on server. Any scheduler that can send one header can start a run. |
 | Local AI | A built-in fake provider | The app and its tests run with no AI key and no network. |
 | Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
+| Image capture | Reserve, upload, confirm; the item is inserted only after the file is in storage (built, Phase 1) | An item never exists without its file, the worker needs no "file not there yet" path, and a refused upload saves nothing. One flow serves the web app and, later, devices with a capture token. |
+| Capture idempotency | A client-chosen item id (built, Phase 1) | A retry, a double tap or a later offline queue cannot save an item twice. Needs no new column or table. |
+| Capture and the privileged key | Capture writes as the signed-in user (built, Phase 1) | The database rules, not the endpoint's own care, decide what a capture may write. |
 | AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
 | Sign-in method | One-time email code (built, Phase 1) | Works inside the installed app, needs no redirect address, and survives mail scanners that open links. A magic link opens in the browser instead of the installed app. |
 | Session storage | Cookies set by the app server, unreadable by page scripts (built, Phase 1) | Server rendering needs the session, and script in a page cannot steal it. The browser holds no database client. |

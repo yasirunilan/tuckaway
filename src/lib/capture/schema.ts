@@ -1,0 +1,185 @@
+import { z } from "zod";
+
+// The limits match the database checks on `items` and the settings of the
+// `items` storage bucket (supabase/migrations/20261204170000_initial_schema.sql).
+// The database and storage enforce them again; these copies exist so a bad
+// request gets a clear reason instead of a database error.
+export const MAX_URL_LENGTH = 2048;
+export const MAX_NOTE_LENGTH = 10_000;
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+/** The file extension for each accepted image type. The client never names a file. */
+export const IMAGE_TYPES = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+} as const;
+
+export type ImageType = keyof typeof IMAGE_TYPES;
+
+/** Why a request was refused. Each code has one fixed message; neither ever holds request content. */
+export const VALIDATION_MESSAGES = {
+  invalid_json: "The request body must be a JSON object.",
+  empty_request: "The request is empty. Send a link, a note or an image.",
+  unknown_field: "The request has a field that is not accepted.",
+  invalid_kind: 'Set "kind" to "link", "note" or "image".',
+  invalid_id: 'The "id" must be a UUID.',
+  invalid_url: "The link is missing or is not a valid web address.",
+  unsupported_url_scheme: "Only http and https links can be saved.",
+  url_too_long: `The link is longer than ${MAX_URL_LENGTH} characters.`,
+  url_has_credentials: "The link contains a username or password. Remove it and try again.",
+  empty_note: "The note is empty.",
+  note_too_long: `The note is longer than ${MAX_NOTE_LENGTH} characters.`,
+  invalid_note: "The note must be text without invalid characters.",
+  invalid_skip_ai: '"skipAi" must be true or false.',
+  unsupported_file_type: "Only JPEG, PNG and WebP images can be saved.",
+  invalid_size: 'The "size" must be the file size in bytes, as a whole number above zero.',
+  file_too_large: "The image is larger than 10 MB.",
+} as const;
+
+export type ValidationCode = keyof typeof VALIDATION_MESSAGES;
+
+// Each rule reports its code as the issue message, and parse() reads it back.
+const issue = (code: ValidationCode) => ({ error: code });
+
+function fail(context: { issues: unknown[]; value: unknown }, code: ValidationCode): void {
+  context.issues.push({ code: "custom", message: code, input: context.value });
+}
+
+/** Count characters the way Postgres `char_length` does: by code point. */
+function codePoints(text: string): number {
+  return Array.from(text).length;
+}
+
+/** The first rule a note breaks, or null. Blank notes are the caller's business. */
+function noteProblem(text: string): ValidationCode | null {
+  // Every code point is one or two UTF-16 units, so this bounds the work below.
+  if (text.length > MAX_NOTE_LENGTH * 2) return "note_too_long";
+  // Postgres cannot store NUL, and a lone surrogate is not valid text. Either
+  // would come back from the database as a server error.
+  if (text.includes("\u0000") || !text.isWellFormed()) return "invalid_note";
+  if (codePoints(text) > MAX_NOTE_LENGTH) return "note_too_long";
+  return null;
+}
+
+// Lower case, because the id becomes part of the file path and Postgres prints
+// uuids in lower case. The same id must give the same path at every step.
+const id = z
+  .uuid(issue("invalid_id"))
+  .transform((value) => value.toLowerCase())
+  .optional();
+
+const skipAi = z.boolean(issue("invalid_skip_ai")).optional();
+
+/** A note saved on its own: it must say something. */
+const requiredNote = z
+  .string({ error: (found) => (found.input === undefined ? "empty_note" : "invalid_note") satisfies ValidationCode })
+  .check((context) => {
+    const problem = noteProblem(context.value);
+    if (problem) fail(context, problem);
+    else if (context.value.trim().length === 0) fail(context, "empty_note");
+  });
+
+/** A note attached to a link or an image. A blank one is treated as absent. */
+const optionalNote = z
+  .string(issue("invalid_note"))
+  .check((context) => {
+    const problem = noteProblem(context.value);
+    if (problem) fail(context, problem);
+  })
+  .transform((value) => (value.trim().length === 0 ? undefined : value))
+  .optional();
+
+/**
+ * A link is stored in the form the URL parser prints it, so what is saved is
+ * what was checked. The parser also drops tabs and line breaks.
+ */
+const link = z
+  .string(issue("invalid_url"))
+  .transform((value, context) => {
+    const refuse = (code: ValidationCode) => {
+      context.issues.push({ code: "custom", message: code, input: value });
+      return z.NEVER;
+    };
+    if (value.length > MAX_URL_LENGTH) return refuse("url_too_long");
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      return refuse("invalid_url");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return refuse("unsupported_url_scheme");
+    // Credentials in a link would be stored, shown and later sent by the fetcher.
+    if (parsed.username !== "" || parsed.password !== "") return refuse("url_has_credentials");
+    if (parsed.hostname === "") return refuse("invalid_url");
+    // Encoding can make the printed form longer than what was typed.
+    if (parsed.href.length > MAX_URL_LENGTH) return refuse("url_too_long");
+    return parsed.href;
+  });
+
+const contentType = z.enum(Object.keys(IMAGE_TYPES) as [ImageType, ...ImageType[]], issue("unsupported_file_type"));
+
+// Strict objects: a field that is not listed, such as `user_id`, `status` or
+// `file_path`, refuses the whole request. The owner comes from the session,
+// the status from the database, and the file path is built by the server.
+const captureSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z.strictObject({ kind: z.literal("link"), id, url: link, note: optionalNote, skipAi }),
+    z.strictObject({ kind: z.literal("note"), id, note: requiredNote, skipAi }),
+    // The second step of saving an image: the id names the upload to confirm.
+    z.strictObject({
+      kind: z.literal("image"),
+      id: z.uuid(issue("invalid_id")).transform((value) => value.toLowerCase()),
+      contentType,
+      note: optionalNote,
+      skipAi,
+    }),
+  ],
+  issue("invalid_kind"),
+);
+
+const uploadSchema = z.strictObject({
+  id,
+  contentType,
+  size: z
+    .number(issue("invalid_size"))
+    .check((context) => {
+      if (!Number.isSafeInteger(context.value) || context.value <= 0) fail(context, "invalid_size");
+      else if (context.value > MAX_FILE_BYTES) fail(context, "file_too_large");
+    }),
+});
+
+export type CaptureInput = z.infer<typeof captureSchema>;
+export type UploadInput = z.infer<typeof uploadSchema>;
+
+export type Parsed<T> = { ok: true; value: T } | { ok: false; code: ValidationCode };
+
+function isCode(value: string): value is ValidationCode {
+  return Object.hasOwn(VALIDATION_MESSAGES, value);
+}
+
+function parse<T>(schema: z.ZodType<T>, body: unknown): Parsed<T> {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return { ok: false, code: "invalid_json" };
+  if (Object.keys(body).length === 0) return { ok: false, code: "empty_request" };
+
+  const result = schema.safeParse(body);
+  if (result.success) return { ok: true, value: result.data };
+
+  // A problem with a listed field is reported before an unlisted one, so a
+  // request with a bad link and a stray field is told about the link.
+  const issues = result.error.issues;
+  const first = issues.find((found) => found.code !== "unrecognized_keys") ?? issues[0];
+  if (first.code === "unrecognized_keys") return { ok: false, code: "unknown_field" };
+  // Never pass a message through unless it is one of the fixed codes: zod's
+  // own messages can quote the input.
+  return { ok: false, code: isCode(first.message) ? first.message : "invalid_json" };
+}
+
+export function parseCapture(body: unknown): Parsed<CaptureInput> {
+  return parse(captureSchema, body);
+}
+
+export function parseUpload(body: unknown): Parsed<UploadInput> {
+  return parse(uploadSchema, body);
+}

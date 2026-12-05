@@ -1,0 +1,124 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+/** The columns a capture may set. The owner and the status are not among them. */
+export type NewItem = {
+  id: string;
+  kind: "link" | "note" | "image";
+  source_url?: string;
+  file_path?: string;
+  user_note?: string;
+  skip_ai: boolean;
+};
+
+export type StoredFile = { size: number; contentType: string };
+
+/**
+ * Everything the capture core needs from whoever is saving. The core never
+ * learns how the caller was authenticated; a capture token will be a second
+ * context beside the session one.
+ */
+export type CaptureContext = {
+  auth: "session" | "token";
+  userId: string;
+  /** `duplicate`: the caller already has an item with this id. `conflict`: the id is taken and not the caller's. */
+  insertItem(row: NewItem): Promise<"created" | "duplicate" | "conflict">;
+  /** A link that can create one file at exactly this path. `exists`: a file is already there. */
+  createUploadUrl(path: string): Promise<{ url: string } | "exists">;
+  /** What storage holds at this path, or null when there is no file the caller can see. */
+  fileInfo(path: string): Promise<StoredFile | null>;
+};
+
+/** Thrown when the database or storage answers in a way capture cannot use. Carries nothing from the answer. */
+export class CaptureBackendError extends Error {
+  constructor(readonly step: "insert" | "lookup" | "sign" | "file_info") {
+    super(`capture backend failed: ${step}`);
+    this.name = "CaptureBackendError";
+  }
+}
+
+const BUCKET = "items";
+const UNIQUE_VIOLATION = "23505";
+// Capture is one small write. A database or a storage service that has not
+// answered by now is not going to in time for "saved in under a second", so
+// give up and say so.
+export const BACKEND_TIMEOUT_MS = 5000;
+
+/**
+ * Give up on a storage call after `ms`. The storage client takes no abort
+ * signal, so the call itself is left to finish or fail on its own; what
+ * matters is that the request waiting on it gets an answer.
+ */
+async function within<T>(call: PromiseLike<T>, ms: number, step: CaptureBackendError["step"]): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new CaptureBackendError(step)), ms);
+  });
+  try {
+    return await Promise.race([call, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Storage reports its own status as a string inside the error body.
+function storageStatus(error: unknown): string {
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
+  return typeof status === "string" || typeof status === "number" ? String(status) : "";
+}
+
+/**
+ * Capture for a signed-in session. `supabase` must be the caller's own client:
+ * every call below runs as that user, so row-level security, the column grants
+ * and the storage policies decide what is allowed. No service key is involved.
+ *
+ * Errors from the database and storage are never passed on or logged: Postgres
+ * puts the failing row, note text included, into its error details.
+ */
+export function sessionContext(userId: string, supabase: SupabaseClient, timeoutMs: number = BACKEND_TIMEOUT_MS): CaptureContext {
+  return {
+    auth: "session",
+    userId,
+
+    async insertItem(row) {
+      // No `select` on the insert: capture needs no row back, and the reply
+      // must not carry content.
+      const { error } = await supabase.from("items").insert(row).abortSignal(AbortSignal.timeout(timeoutMs));
+      if (!error) return "created";
+      if (error.code !== UNIQUE_VIOLATION) throw new CaptureBackendError("insert");
+
+      // The id is taken. Row-level security shows the row only to its owner,
+      // so finding it means this is a repeat of the caller's own request.
+      const existing = await supabase
+        .from("items")
+        .select("id")
+        .eq("id", row.id)
+        .abortSignal(AbortSignal.timeout(timeoutMs))
+        .maybeSingle();
+      if (existing.error) throw new CaptureBackendError("lookup");
+      return existing.data ? "duplicate" : "conflict";
+    },
+
+    async createUploadUrl(path) {
+      // Signed with the user's own rights: storage applies the folder policy
+      // when it signs. `upsert` is never set, so the link cannot overwrite.
+      const { data, error } = await within(supabase.storage.from(BUCKET).createSignedUploadUrl(path), timeoutMs, "sign");
+      if (error) {
+        if (storageStatus(error) === "409") return "exists";
+        throw new CaptureBackendError("sign");
+      }
+      return { url: data.signedUrl };
+    },
+
+    async fileInfo(path) {
+      const { data, error } = await within(supabase.storage.from(BUCKET).info(path), timeoutMs, "file_info");
+      if (error) {
+        // Storage answers "not found" both for a missing file and for one the
+        // caller may not read.
+        if (storageStatus(error) === "404") return null;
+        throw new CaptureBackendError("file_info");
+      }
+      if (typeof data.size !== "number" || typeof data.contentType !== "string") return null;
+      return { size: data.size, contentType: data.contentType };
+    },
+  };
+}
