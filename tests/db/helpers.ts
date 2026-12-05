@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { inject } from "vitest";
@@ -52,7 +52,7 @@ export async function createUserWithData(name: string): Promise<TestUser> {
     "seed embedding",
   );
   const token = must(
-    await admin.from("capture_tokens").insert({ user_id: id, token_hash: `hash-${randomUUID()}`, label: `${name} phone` }).select("id").single(),
+    await admin.from("capture_tokens").insert({ user_id: id, token_hash: createHash("sha256").update(randomUUID()).digest("hex"), label: `${name} phone` }).select("id").single(),
     "seed token",
   );
 

@@ -3,10 +3,13 @@ import { z } from "zod";
 
 import { createServiceClient } from "@/lib/supabase/service";
 
+import { isInOwnFolder } from "./file-path";
+
 // The only worker module that touches the service-key client. The client
 // bypasses row-level security, so every call here carries the job's user_id:
-// the database functions match on it and loadItem filters by it. Nothing
-// else in the worker can reach the client.
+// the database functions match on it, loadItem filters by it, and readFile
+// reads only inside that user's folder. Nothing else in the worker can reach
+// the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
@@ -78,13 +81,23 @@ export type JobFailure = TokenUsage & { code: string; retryable: boolean };
 
 export type FailOutcome = "retry" | "failed" | "stale";
 
+export type FileRead =
+  | { status: "ok"; data: Uint8Array }
+  /** The path is not in the job owner's folder. Nothing was asked of storage. */
+  | { status: "refused" }
+  | { status: "missing" }
+  /** The file is longer than the caller allows. Reading stopped at the limit. */
+  | { status: "too_large" };
+
+export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
+
 /**
  * A database call failed. The message names the operation and nothing more:
  * Postgres puts the failing row, including note text, into an error's
  * details, so the original error is never kept, rethrown or logged.
  */
 export class QueueError extends Error {
-  constructor(operation: "claim" | "load" | "complete" | "fail") {
+  constructor(operation: "claim" | "load" | "complete" | "fail" | "read_file") {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
   }
@@ -101,7 +114,26 @@ export type Queue = {
    */
   completeJob(job: ClaimedJob, result: JobResult): Promise<boolean>;
   failJob(job: ClaimedJob, failure: JobFailure): Promise<FailOutcome>;
+  /**
+   * Read one stored file for a job, and only from the folder of the job's
+   * user. At most `maxBytes` are ever held in memory. Throws `QueueError`
+   * when storage fails or takes too long.
+   */
+  readFile(job: ClaimedJob, path: string, options: ReadFileOptions): Promise<FileRead>;
 };
+
+/** The one bucket that holds saved images. */
+const BUCKET = "items";
+
+/** Longest a file read may take: the request and the whole download together. */
+export const DEFAULT_FILE_TIMEOUT_MS = 15_000;
+
+// Storage answers "not found" with the status inside the error body, and
+// depending on its version with or without the matching HTTP status.
+function isNotFound(error: unknown): boolean {
+  const { status, statusCode } = (error ?? {}) as { status?: unknown; statusCode?: unknown };
+  return status === 404 || String(statusCode) === "404";
+}
 
 /** Longest any one database call may take before the worker gives up on it. */
 export const DEFAULT_DB_TIMEOUT_MS = 5_000;
@@ -136,7 +168,10 @@ async function bounded<T>(operation: Operation, timeoutMs: number, call: (signal
 
 export function createQueue(
   client: SupabaseClient = createServiceClient(),
-  { timeoutMs = DEFAULT_DB_TIMEOUT_MS }: { timeoutMs?: number } = {},
+  {
+    timeoutMs = DEFAULT_DB_TIMEOUT_MS,
+    fileTimeoutMs = DEFAULT_FILE_TIMEOUT_MS,
+  }: { timeoutMs?: number; fileTimeoutMs?: number } = {},
 ): Queue {
   return {
     async claimJobs(options) {
@@ -221,6 +256,46 @@ export function createQueue(
       const outcome = z.enum(["retry", "failed", "stale"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("fail");
       return outcome.data;
+    },
+
+    async readFile(job, path, { maxBytes, signal }) {
+      // The service key can read every user's files. This check is what
+      // confines a job to its own user's folder, so it comes before anything
+      // is asked of storage, whatever the caller has already checked.
+      if (!isInOwnFolder(job.userId, path)) return { status: "refused" };
+
+      return bounded("read_file", fileTimeoutMs, async (timeout): Promise<FileRead> => {
+        const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
+        // As a stream, so that a file larger than the limit is never loaded:
+        // storage's own record of the size is not relied on.
+        const { data, error } = await client.storage.from(BUCKET).download(path, {}, { signal: stop, cache: "no-store" }).asStream();
+        if (error) {
+          if (isNotFound(error)) return { status: "missing" };
+          throw new QueueError("read_file");
+        }
+        const reader = data.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > maxBytes) return { status: "too_large" };
+            chunks.push(value);
+          }
+        } finally {
+          // Ends the download when reading stopped early; harmless otherwise.
+          reader.cancel().catch(() => {});
+        }
+        const bytes = new Uint8Array(size);
+        let at = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, at);
+          at += chunk.byteLength;
+        }
+        return { status: "ok", data: bytes };
+      });
     },
   };
 }

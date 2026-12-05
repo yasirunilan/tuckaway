@@ -144,9 +144,9 @@ const RECIPE = `<!doctype html><html><head><title>Sourdough for beginners</title
 const RECIPE_TEXT = "Sourdough\n\nMix flour and water.\n\nWait a day.";
 
 describe("the app's own enrichers", () => {
-  it("handle notes and links, and not images yet", () => {
-    expect(supportedItemKinds()).toEqual(["note", "link"]);
-    expect(realEnrichers.image).toBeUndefined();
+  it("handle notes, links and images", () => {
+    expect(supportedItemKinds()).toEqual(["note", "link", "image"]);
+    expect(realEnrichers.image).toBeDefined();
   });
 });
 

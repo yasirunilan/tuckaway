@@ -41,6 +41,9 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
       failures.push({ job, failure });
       return failure.retryable ? "retry" : "failed";
     },
+    async readFile() {
+      return { status: "missing" };
+    },
     ...overrides,
   };
   return { queue, completed, failures, pending, claims: () => claims };

@@ -19,10 +19,14 @@ import type { Queue } from "./queue";
 export const WORKER_LIMITS = {
   /** A run stops starting work after this long. */
   runBudgetMs: 100_000,
-  /** One job is cut off after this long and retried later. */
-  jobTimeoutMs: 40_000,
+  /**
+   * One job is cut off after this long and retried later. It has to cover the
+   * slowest kind: reading an image and a describe call that writes out all
+   * the text in it, possibly twice when the first reply is invalid.
+   */
+  jobTimeoutMs: 60_000,
   /** No new jobs are claimed with less than this left in the budget. */
-  minRemainingMs: 45_000,
+  minRemainingMs: 65_000,
   /** A lock older than this is treated as abandoned. */
   visibilitySeconds: 300,
 } as const;

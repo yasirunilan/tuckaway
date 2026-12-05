@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { cutText } from "@/lib/text";
+
 /** The kinds of thing an item can turn out to be. Used as a search filter. */
 export const ITEM_TYPES = [
   "article",
@@ -43,12 +45,17 @@ export type Description = z.infer<typeof describeSchema>;
 // These limits mirror the column checks in the database migration.
 const LIMITS = { title: 500, summary: 4000, tag: 40, tags: 20, extractedText: 200_000 };
 
+// A reply is untrusted text on its way into the database. Postgres rejects
+// U+0000 and half of a surrogate pair, and one such character in the text a
+// model read out of an image would otherwise fail the whole job on every try.
+const storable = (text: string) => text.toWellFormed().replaceAll("\u0000", "");
+
 /** Trim a validated reply to what the database accepts. */
 export function normalizeDescription(raw: Description): Description {
   const seen = new Set<string>();
   const tags: string[] = [];
   for (const tag of raw.tags) {
-    const clean = tag.trim().toLowerCase().replace(/\s+/g, " ").slice(0, LIMITS.tag);
+    const clean = cutText(storable(tag).trim().toLowerCase().replace(/\s+/g, " "), LIMITS.tag).trim();
     if (clean && !seen.has(clean)) {
       seen.add(clean);
       tags.push(clean);
@@ -56,10 +63,10 @@ export function normalizeDescription(raw: Description): Description {
     if (tags.length === LIMITS.tags) break;
   }
   return {
-    title: raw.title.trim().slice(0, LIMITS.title),
-    summary: raw.summary.trim().slice(0, LIMITS.summary),
+    title: cutText(storable(raw.title).trim(), LIMITS.title),
+    summary: cutText(storable(raw.summary).trim(), LIMITS.summary),
     itemType: raw.itemType,
     tags,
-    extractedText: raw.extractedText.slice(0, LIMITS.extractedText),
+    extractedText: cutText(storable(raw.extractedText), LIMITS.extractedText),
   };
 }

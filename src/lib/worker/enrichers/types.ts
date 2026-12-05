@@ -1,6 +1,6 @@
 import type { DescribeInput } from "@/lib/ai/adapter";
 
-import type { ItemKind, WorkerItem } from "../queue";
+import type { FileRead, ItemKind, WorkerItem } from "../queue";
 
 /** What an enricher hands to the describe and embed steps. */
 export type Enriched = {
@@ -18,12 +18,29 @@ export type Enriched = {
   fallback: { title: string; itemType: string };
 };
 
+/** What every enricher is given. */
+export type EnrichContext = { signal: AbortSignal };
+
+/** What an enricher that reads a stored file is given as well. */
+export type FileEnrichContext = EnrichContext & {
+  /**
+   * Read a stored file of this job's user, holding at most `maxBytes` in
+   * memory. It is tied to the job: a path outside its user's folder comes
+   * back as `refused` and is not read. Rejects when storage fails.
+   */
+  readFile: (path: string, maxBytes: number) => Promise<FileRead>;
+};
+
 /**
  * Turns one kind of item into describe input. An enricher either returns or
  * throws an `EnrichError` with a fixed code; it must pass `signal` to anything
  * slow, and must not put item content or URLs into an error.
  */
-export type Enricher = (item: WorkerItem, context: { signal: AbortSignal }) => Promise<Enriched>;
+export type Enricher<Context extends EnrichContext = EnrichContext> = (item: WorkerItem, context: Context) => Promise<Enriched>;
 
-/** One enricher per kind of item. A kind with no entry is never claimed. */
-export type EnricherRegistry = Partial<Record<ItemKind, Enricher>>;
+/**
+ * One enricher per kind of item. A kind with no entry is never claimed. The
+ * worker offers every enricher the file reader; only one that asks for it in
+ * its type can use it.
+ */
+export type EnricherRegistry = Partial<Record<ItemKind, Enricher<FileEnrichContext>>>;

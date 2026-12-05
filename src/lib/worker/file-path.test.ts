@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+
+import { isInOwnFolder } from "./file-path";
+
+const A = "11111111-1111-4111-8111-111111111111";
+const B = "22222222-2222-4222-8222-222222222222";
+const FILE = "33333333-3333-4333-8333-333333333333.png";
+
+describe("isInOwnFolder", () => {
+  it("accepts a file in the user's own folder", () => {
+    expect(isInOwnFolder(A, `${A}/${FILE}`)).toBe(true);
+    expect(isInOwnFolder(A, `${A}/sub/${FILE}`)).toBe(true);
+  });
+
+  it.each([
+    ["another user's folder", `${B}/${FILE}`],
+    ["a folder that only starts with the user's id", `${A}x/${FILE}`],
+    ["the user's id as a later part", `${B}/${A}/${FILE}`],
+    ["a climb out of the folder", `${A}/../${B}/${FILE}`],
+    ["a climb written with a dot", `${A}/./../${B}/${FILE}`],
+    ["a climb written with a percent escape", `${A}/%2e%2e/${B}/${FILE}`],
+    ["a climb written with a backslash", `${A}\\..\\${B}\\${FILE}`],
+    ["an empty part", `${A}//${B}/${FILE}`],
+    ["a leading slash", `/${A}/${FILE}`],
+    ["the folder itself", A],
+    ["the folder with nothing in it", `${A}/`],
+    ["a query", `${A}/${FILE}?download=1`],
+    ["a fragment", `${A}/${FILE}#x`],
+    ["a line break", `${A}/${FILE}\n${B}/${FILE}`],
+    ["a NUL", `${A}/${FILE}\0`],
+    ["upper case, which is not the id the database holds", `${A.toUpperCase().replace(/1/g, "A")}/${FILE}`],
+    ["a path longer than the database allows", `${A}/${"a".repeat(600)}.png`],
+    ["an empty path", ""],
+  ])("refuses %s", (_name, path) => {
+    expect(isInOwnFolder(A, path)).toBe(false);
+  });
+
+  it("refuses everything for an empty user id", () => {
+    expect(isInOwnFolder("", `/${FILE}`)).toBe(false);
+    expect(isInOwnFolder("", FILE)).toBe(false);
+  });
+});

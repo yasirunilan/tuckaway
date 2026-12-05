@@ -23,18 +23,37 @@ function hash(word: string): number {
   return value >>> 0;
 }
 
+/** What the fake model knows of an image: its type, its length and a hash of its bytes. */
+export type FakeImage = { mediaType: string; bytes: number; fingerprint: string };
+
+/** The same hash as for words, over bytes, as eight hex digits. */
+export function fakeFingerprint(bytes: Uint8Array): string {
+  let value = 0x811c9dc5;
+  for (let index = 0; index < bytes.length; index++) {
+    value ^= bytes[index];
+    value = Math.imul(value, 0x01000193);
+  }
+  return (value >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * The text the fake model "reads out of" an image. It cannot read: the text
+ * only names the type, the length and the fingerprint, so the same image
+ * always gets the same text and two different images get different ones.
+ */
+export const fakeImageText = (image: FakeImage) =>
+  `Placeholder for the text in this image. The built-in fake model does not read images. ` +
+  `Type ${image.mediaType}, ${image.bytes} bytes, fingerprint ${image.fingerprint}.`;
+
 /** The description the fake model gives for a piece of text or an image. */
-export function fakeDescription(input: { text: string; isImage: boolean }): Description {
+export function fakeDescription(input: { text: string; image?: FakeImage }): Description {
+  if (input.image) {
+    return { title: "Saved image", summary: SUMMARY, itemType: "image", tags: TAGS, extractedText: fakeImageText(input.image) };
+  }
   // The adapter wraps page text in markers; describe only what is inside.
   const inside = input.text.match(/<item>\n([\s\S]*)\n<\/item>/)?.[1] ?? input.text;
   const title = inside.trim().split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 120);
-  return {
-    title: title || (input.isImage ? "Saved image" : "Untitled"),
-    summary: SUMMARY,
-    itemType: input.isImage ? "image" : "note",
-    tags: TAGS,
-    extractedText: "",
-  };
+  return { title: title || "Untitled", summary: SUMMARY, itemType: "note", tags: TAGS, extractedText: "" };
 }
 
 /**
@@ -67,20 +86,27 @@ export function createFakeLanguageModel(): LanguageModel {
       model.doGenerateCalls.length = 0;
 
       let text = "";
-      let isImage = false;
+      let image: FakeImage | undefined;
       for (const message of prompt) {
         if (message.role !== "user") continue;
         for (const part of message.content) {
           if (part.type === "text") text += part.text;
-          if (part.type === "file") isImage = true;
+          if (part.type === "file") {
+            // The SDK hands bytes over as they are or as base64 text.
+            const data = part.data.type === "data" ? part.data.data : "";
+            const bytes = typeof data === "string" ? new Uint8Array(Buffer.from(data, "base64")) : data;
+            image = { mediaType: part.mediaType, bytes: bytes.length, fingerprint: fakeFingerprint(bytes) };
+          }
         }
       }
-      const reply = JSON.stringify(fakeDescription({ text: isImage ? "" : text, isImage }));
+      const reply = JSON.stringify(fakeDescription({ text, image }));
+      // An image costs tokens by its size, so usage tests have something to count.
+      const input = tokens(text) + (image ? Math.ceil(image.bytes / 1024) : 0);
       return {
         content: [{ type: "text" as const, text: reply }],
         finishReason: { unified: "stop" as const, raw: undefined },
         usage: {
-          inputTokens: { total: tokens(text), noCache: tokens(text), cacheRead: undefined, cacheWrite: undefined },
+          inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
           outputTokens: { total: tokens(reply), text: tokens(reply), reasoning: undefined },
         },
         warnings: [],

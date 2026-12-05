@@ -1,0 +1,60 @@
+import { cutText } from "@/lib/text";
+
+import { EnrichError } from "../errors";
+import { isInOwnFolder } from "../file-path";
+import type { FileRead } from "../queue";
+import { checkImage } from "./image-bytes";
+import { FALLBACK_TITLE_CHARS } from "./note";
+import type { Enricher, FileEnrichContext } from "./types";
+
+/** The largest file the worker loads. The same as the bucket's own limit. */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/** The title of an image when the model gave none and the owner wrote no note. */
+export const FALLBACK_IMAGE_TITLE = "Saved image";
+
+/**
+ * Reads a saved image and hands it to the describe step.
+ *
+ * The file is untrusted: storage keeps whatever was uploaded under the type
+ * it was labelled with. Nothing reaches a model unless the bytes are a whole
+ * JPEG, PNG or WebP, and what is sent is a copy without metadata. Every
+ * refusal is a fixed code; the path, the bytes and anything read from them
+ * never go into an error or a log.
+ */
+export const enrichImage: Enricher<FileEnrichContext> = async (item, { readFile }) => {
+  const path = item.filePath;
+  // The database requires an image to have a file, so this is a row that was
+  // changed behind the app's back. Trying again would not help.
+  if (!path) throw new EnrichError("missing_file", false);
+  // The first of two checks before a read with the service key; the reader
+  // makes the second against the job's user. A path that fails it was not
+  // written by capture, and no retry will move it.
+  if (!isInOwnFolder(item.userId, path)) throw new EnrichError("file_outside_folder", false);
+
+  let file: FileRead;
+  try {
+    file = await readFile(path, MAX_IMAGE_BYTES);
+  } catch {
+    // Storage did not answer or failed. That can pass, so it is tried again.
+    throw new EnrichError("file_unreadable", true);
+  }
+  if (file.status === "refused") throw new EnrichError("file_outside_folder", false);
+  // Capture saves an item only after its file exists, and files cannot be
+  // replaced, so a file that is gone or too large will stay that way.
+  if (file.status === "missing") throw new EnrichError("file_missing", false);
+  if (file.status === "too_large") throw new EnrichError("file_too_large", false);
+
+  const image = checkImage(file.data);
+  if (!image) throw new EnrichError("not_an_image", false);
+
+  const note = item.userNote?.trim() ?? "";
+  const firstLine = cutText(note.split("\n", 1)[0].trim(), FALLBACK_TITLE_CHARS);
+  return {
+    // The type found in the bytes, not the one the file was labelled with.
+    input: { kind: "image", data: image.data, mediaType: image.mediaType },
+    // No extractedText: the words in an image are known only from the reply.
+    embedText: note,
+    fallback: { title: firstLine || FALLBACK_IMAGE_TITLE, itemType: "image" },
+  };
+};

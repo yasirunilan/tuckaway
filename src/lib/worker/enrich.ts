@@ -1,5 +1,6 @@
 import type { AiAdapter } from "@/lib/ai/adapter";
 
+import { enrichImage } from "./enrichers/image";
 import { enrichLink } from "./enrichers/link";
 import { enrichNote } from "./enrichers/note";
 import type { EnricherRegistry } from "./enrichers/types";
@@ -9,12 +10,12 @@ import { QueueError, type ClaimedJob, type ItemKind, type JobResult, type Queue,
 
 /**
  * One enricher per kind of item. The worker claims only jobs whose item kind
- * is listed here, so image jobs wait in the queue until their enricher is
- * added.
+ * is listed here.
  */
 export const enrichers: EnricherRegistry = {
   note: enrichNote,
   link: enrichLink,
+  image: enrichImage,
 };
 
 export const supportedItemKinds = (registry: EnricherRegistry = enrichers) => Object.keys(registry) as ItemKind[];
@@ -47,7 +48,7 @@ async function buildResult(
   // "Don't analyze" may be switched on, or the item deleted, at any time
   // after the job was queued. The item is read again immediately before each
   // call that sends content to a provider: an enricher can take many seconds
-  // (a page fetch), and nothing may be sent for an item whose owner has
+  // (a page fetch, a file read), and nothing may be sent for an item whose owner has
   // since said no. The database checks the switch once more when the result
   // is stored, which is the check that cannot be raced.
   const withoutAi = (): JobResult => ({ content: null, embedding: null, ...spent });
@@ -56,7 +57,11 @@ async function buildResult(
 
   const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
-  const enriched = await enricher(item, { signal });
+  const enriched = await enricher(item, {
+    signal,
+    // Tied to this job, so an enricher cannot read for any other user.
+    readFile: (path, maxBytes) => deps.queue.readFile(job, path, { maxBytes, signal }),
+  });
 
   if ((await loadCurrent()).skipAi) return withoutAi();
 
@@ -101,7 +106,10 @@ async function buildResult(
 
   if ((await loadCurrent()).skipAi) return withoutAi();
 
-  const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText]
+  // For an image the words in it are known only from the model's reply, so
+  // that text is embedded too. A link's page text is already in embedText.
+  const readByModel = ownText === undefined ? content.extractedText : null;
+  const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText, readByModel]
     .filter(Boolean)
     .join("\n");
   const embedded = await callAi(() => deps.ai.embed(embedText, { signal }));
