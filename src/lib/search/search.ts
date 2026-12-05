@@ -25,6 +25,14 @@ const COUNTER_TIMEOUT_MS = 2000;
 const MAX_VECTOR_LENGTH = 4096;
 const MAX_VECTOR_VALUE = 1e30;
 const MAX_COUNTED_TOKENS = 10_000;
+/**
+ * How long, from its start, a query embedding that missed the search's
+ * deadline is still waited for in the background, so that the tokens the
+ * provider bills are counted. Past it the call is stopped and counted as 0
+ * tokens. Well inside the route's `maxDuration`, which also bounds work done
+ * after the reply.
+ */
+export const LATE_EMBED_LIMIT_MS = 10_000;
 
 /** Thrown when the database answers in a way search cannot use. Carries nothing from the answer or the query. */
 export class SearchBackendError extends Error {
@@ -52,8 +60,12 @@ export type Meaning =
 export type SearchRun = {
   page: SearchPage;
   embed: EmbedOutcome;
-  /** Whether the usage counter took the provider call. Null when no provider was called. */
-  counted: "ok" | "failed" | null;
+  /**
+   * Whether the usage counter took the provider call. `deferred` when the
+   * call missed the deadline and is counted later (see `SearchOptions.defer`).
+   * Null when no provider was called.
+   */
+  counted: "ok" | "failed" | "deferred" | null;
 };
 
 const rowSchema = z.object({
@@ -109,30 +121,56 @@ async function underCap(supabase: SupabaseClient, userId: string, cap: number, t
   }
 }
 
-type Embedded = { outcome: "ok"; vector: EmbedResult } | { outcome: "failed" | "timeout"; vector: null };
+type Embedded =
+  | { outcome: "ok"; vector: EmbedResult }
+  | { outcome: "failed"; vector: null }
+  // `tokens` settles when the late call ends: what the provider reported, or
+  // 0 if it failed or was stopped. It never rejects.
+  | { outcome: "timeout"; vector: null; tokens: Promise<number> };
+
+/** What a call that missed the deadline cost, once it ends or LATE_EMBED_LIMIT_MS passes, whichever is first. */
+function lateTokens(call: Promise<EmbedResult | null>, controller: AbortController, timeoutMs: number): Promise<number> {
+  const limit = deadline(Math.max(0, LATE_EMBED_LIMIT_MS - timeoutMs));
+  return Promise.race([call, limit.passed])
+    .then(
+      (answer) => (answer === "timeout" || !answer ? 0 : answer.tokens),
+      () => 0,
+    )
+    .finally(() => {
+      limit.clear();
+      controller.abort();
+    });
+}
 
 /**
  * The query's vector, or the reason there is none. One try, no retries, and
  * given up at the deadline whether or not the provider honours the signal.
- * The error is dropped unread: a provider error holds the request it failed
- * on, which is the query.
+ * A call given up at the deadline is not stopped there: the provider bills
+ * it whatever happens, so it is left to finish, up to LATE_EMBED_LIMIT_MS,
+ * for its token count. The error is dropped unread: a provider error holds
+ * the request it failed on, which is the query.
  */
 async function embedQuery(embedder: Embedder, query: string, timeoutMs: number): Promise<Embedded> {
   const controller = new AbortController();
   const limit = deadline(timeoutMs);
+  let lateCall = false;
   try {
     const call = embedder.embed(query, { signal: controller.signal, maxRetries: 0 });
     // If the deadline wins, the call's own failure arrives later with nobody waiting for it.
     call.catch(() => {});
     const result = await Promise.race([call, limit.passed]);
-    if (result === "timeout") return { outcome: "timeout", vector: null };
+    if (result === "timeout") {
+      lateCall = true;
+      return { outcome: "timeout", vector: null, tokens: lateTokens(call, controller, timeoutMs) };
+    }
     return usableVector(result) ? { outcome: "ok", vector: result } : { outcome: "failed", vector: null };
   } catch {
     return { outcome: "failed", vector: null };
   } finally {
     limit.clear();
     // Stops a call that is still on its way once nobody is waiting for it.
-    controller.abort();
+    // A late call is stopped by lateTokens instead.
+    if (!lateCall) controller.abort();
   }
 }
 
@@ -200,6 +238,14 @@ export type SearchOptions = {
   storageBase: string;
   /** The database's current day, as `YYYY-MM-DD`. The usage counter is kept per day. */
   today: string;
+  /**
+   * Takes over the count of a query embedding that missed the deadline, so
+   * the reply does not wait for it. It must keep the work alive after the
+   * reply is sent (in the app, Next.js `after`, which holds a serverless
+   * function open until it settles, within `maxDuration`). Called at most
+   * once per search; the promise never rejects.
+   */
+  defer(counting: Promise<"ok" | "failed">): void;
 };
 
 /**
@@ -214,6 +260,7 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
   let embed: EmbedOutcome = meaning.state === "on" ? "off" : meaning.state;
   let vector: EmbedResult | null = null;
   let counting: Promise<"ok" | "failed"> | null = null;
+  let deferred = false;
   let minSimilarity = 1;
 
   // With the cap at 0 no counter is read and no provider is called.
@@ -226,10 +273,17 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
       const embedded = await embedQuery(meaning.embedder, query, meaning.settings.embedTimeoutMs);
       embed = embedded.outcome;
       vector = embedded.vector;
-      // The provider was called, so it is counted whatever came back. It runs
-      // beside the search and is waited for below, so it is not cut off when
-      // the reply is sent.
-      counting = recordEmbedding(supabase, vector?.tokens ?? 0);
+      // The provider was called, so it is counted whatever came back, and
+      // exactly once. An answer in time is counted beside the search and
+      // waited for below, so it is not cut off when the reply is sent. A call
+      // that missed the deadline is counted when it ends, with the tokens the
+      // provider reports, by work that outlives the reply.
+      if (embedded.outcome === "timeout") {
+        options.defer(embedded.tokens.then((tokens) => recordEmbedding(supabase, tokens)));
+        deferred = true;
+      } else {
+        counting = recordEmbedding(supabase, embedded.vector?.tokens ?? 0);
+      }
     }
   }
 
@@ -239,7 +293,7 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
     embed = "failed";
     rows = await callSearch(supabase, query, null, minSimilarity);
   }
-  const counted = counting ? await counting : null;
+  const counted = counting ? await counting : deferred ? "deferred" : null;
   if (!rows) throw new SearchBackendError();
 
   const shown = rows.slice(0, RESULT_LIMIT);

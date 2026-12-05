@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
@@ -7,7 +7,7 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { DEFAULT_SEARCH_SETTINGS, type SearchSettings } from "./config";
 import { handleSearch, MAX_BODY_BYTES, type SearchDeps } from "./handlers";
 import { createSearchLogger } from "./log";
-import type { Meaning } from "./search";
+import { LATE_EMBED_LIMIT_MS, type Meaning } from "./search";
 import { row, stubClient, type Calls, type Script } from "./testing";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -23,6 +23,8 @@ let signedInAs: string | null;
 let calls: Calls;
 let meaning: () => Meaning;
 let deps: SearchDeps;
+// Work handed to `after` in the app: what runs once the reply is sent.
+let deferred: Promise<unknown>[];
 
 function use(script: Script) {
   const stub = stubClient(script);
@@ -36,6 +38,9 @@ function use(script: Script) {
       let clock = Date.parse("2026-12-05T10:00:00Z");
       return () => (clock += 5);
     })(),
+    defer: (task) => {
+      deferred.push(task);
+    },
   };
 }
 
@@ -64,6 +69,7 @@ function on(model: Embedder, settings: Partial<SearchSettings> = {}): () => Mean
 
 beforeEach(() => {
   lines = [];
+  deferred = [];
   signedInAs = USER;
   meaning = () => ({ state: "off" });
   use({ search: [{ data: [row()], error: null }] });
@@ -396,31 +402,100 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expectNoLeak();
   });
 
-  it("when the provider is slower than the deadline: keyword results without waiting for it", async () => {
-    let aborted = false;
+  /**
+   * A provider that answers `answer` after `ms` (never, if `ms` is null), and
+   * stops when told to. `state.aborted` says whether it was told.
+   */
+  function slow(ms: number | null, answer: () => EmbedResult) {
+    const state = { aborted: false };
     const model = embedder(
       () =>
-        new Promise<EmbedResult>((_resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`late failure ${QUERY}`)), 2000);
+        new Promise<EmbedResult>((resolve, reject) => {
+          const timer = ms === null ? undefined : setTimeout(() => resolve(answer()), ms);
           model.asked.at(-1)?.options?.signal?.addEventListener("abort", () => {
-            aborted = true;
+            state.aborted = true;
             clearTimeout(timer);
             reject(new Error(`aborted ${QUERY}`));
           });
         }),
     );
+    return { model, state };
+  }
+
+  it("when the provider is slower than the deadline: keyword results without waiting for it, and its tokens counted once it answers", async () => {
+    const { model, state } = slow(400, () => vector(VECTOR, 7));
     meaning = on(model.embedder, { embedTimeoutMs: 100 });
     const started = Date.now();
     const response = await searchFor({ q: QUERY });
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(Date.now() - started).toBeLessThan(400);
     expect(response.status).toBe(200);
     expect((await response.json()).items).toHaveLength(1);
     expect(calls.search[0].args.p_embedding).toBeNull();
-    expect(calls.record).toEqual([{ args: { p_tokens: 0 } }]);
     expect(embedOf()).toBe("timeout");
-    // The call was told to stop once nobody was waiting for it.
-    expect(aborted).toBe(true);
+    expect(JSON.parse(lines.at(-1)!).counted).toBe("deferred");
+    // The reply did not wait for the count, and the call was not stopped at the deadline.
+    expect(calls.record).toEqual([]);
+    expect(state.aborted).toBe(false);
+    expect(deferred).toHaveLength(1);
+
+    await Promise.all(deferred);
+    // Counted once, with the tokens the provider reported, though its vector came too late to use.
+    expect(calls.record).toEqual([{ args: { p_tokens: 7 } }]);
+    expect(calls.search).toHaveLength(1);
+    expect(JSON.parse(lines.at(-1)!)).toEqual({ source: "search", event: "search", outcome: "late_count", counted: "ok" });
     expectNoLeak();
+  });
+
+  it("when a late call fails: counted once with 0 tokens", async () => {
+    const model = embedder(() => new Promise<EmbedResult>((_resolve, reject) => setTimeout(() => reject(new Error(`late failure ${QUERY}`)), 200)));
+    meaning = on(model.embedder, { embedTimeoutMs: 50 });
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(calls.record).toEqual([]);
+    await Promise.all(deferred);
+    expect(calls.record).toEqual([{ args: { p_tokens: 0 } }]);
+    expectNoLeak();
+  });
+
+  it(`when a late call never answers: stopped ${LATE_EMBED_LIMIT_MS} ms after it started and counted once with 0 tokens`, async () => {
+    vi.useFakeTimers();
+    try {
+      const { model, state } = slow(null, () => vector());
+      meaning = on(model.embedder, { embedTimeoutMs: 100 });
+      const replying = searchFor({ q: QUERY });
+      await vi.advanceTimersByTimeAsync(100);
+      expect((await replying).status).toBe(200);
+      expect(deferred).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(LATE_EMBED_LIMIT_MS - 101);
+      expect(state.aborted).toBe(false);
+      expect(calls.record).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await Promise.all(deferred);
+      expect(state.aborted).toBe(true);
+      expect(calls.record).toEqual([{ args: { p_tokens: 0 } }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("when the database fails after a late call: 500, and the late call is still counted once", async () => {
+    const { model } = slow(200, () => vector(VECTOR, 5));
+    meaning = on(model.embedder, { embedTimeoutMs: 50 });
+    use({ search: [{ data: null, error: { code: "XX000", message: QUERY } }] });
+    expect((await searchFor({ q: QUERY })).status).toBe(500);
+    expect(deferred).toHaveLength(1);
+    await Promise.all(deferred);
+    expect(calls.record).toEqual([{ args: { p_tokens: 5 } }]);
+    expectNoLeak();
+  });
+
+  it("when the provider answers in time: counted before the reply, nothing left for later", async () => {
+    const model = embedder(async () => vector(VECTOR, 4));
+    meaning = on(model.embedder);
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(calls.record).toEqual([{ args: { p_tokens: 4 } }]);
+    expect(deferred).toEqual([]);
   });
 
   it.each([
