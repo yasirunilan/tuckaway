@@ -273,6 +273,9 @@ describe("a link job through the worker", () => {
         failures.push(failed);
         return failed.retryable ? "retry" : "failed";
       },
+      releaseJob: async () => {
+        throw new Error("a link job is not released in these tests");
+      },
       readFile: async () => {
         throw new Error("a link job must not read a file");
       },

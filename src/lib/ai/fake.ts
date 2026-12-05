@@ -158,11 +158,99 @@ export type FakeEmbedCall = {
 
 /**
  * The provider's own books: every call a fake model answered. A test hands
- * one in and compares it with what the app counted.
+ * one in and compares it with what the app counted. `failed` lists the calls
+ * that were answered with an error from `FakeFailure`, which bill nothing.
  */
-export type FakeMeter = { describe: FakeDescribeCall[]; embed: FakeEmbedCall[] };
+export type FakeMeter = { describe: FakeDescribeCall[]; embed: FakeEmbedCall[]; failed: { job: "describe" | "embed"; failure: FakeFailure }[] };
 
-export const createFakeMeter = (): FakeMeter => ({ describe: [], embed: [] });
+export const createFakeMeter = (): FakeMeter => ({ describe: [], embed: [], failed: [] });
+
+/**
+ * The errors a provider answers with, as the AI SDK hands them on. Each is
+ * built the way the SDK's own provider packages build theirs: a status, and
+ * where real providers send one, a body with an error code. Message text is
+ * fixed and says nothing about the request.
+ *
+ * - `key`, `model`, `permission`, `account`: 401, 404, 403, 402.
+ * - `google_key`: a wrong key the way Google answers it, 400 with the reason
+ *   `API_KEY_INVALID` in the body.
+ * - `gateway_key`: Vercel AI Gateway's authentication error, carried on a
+ *   400 to show that the gateway's type wins over the status.
+ * - `rate_limit`: 429, with `retry-after` when the test gives one.
+ * - `overloaded`: 529, as Anthropic says it is overloaded.
+ * - `refused`: 400 with `invalid_request_error`, as for an input too long.
+ * - `server`: 500. `network`: no answer at all.
+ */
+export type FakeFailure =
+  | "key"
+  | "model"
+  | "permission"
+  | "account"
+  | "google_key"
+  | "gateway_key"
+  | "rate_limit"
+  | "overloaded"
+  | "refused"
+  | "server"
+  | "network";
+
+/** What makes a fake model fail. `failures` is read one entry per request, in turn; `null` lets that request through. */
+export type FakeFailureOptions = {
+  failures?: (FakeFailure | null)[];
+  /** Sent as `retry-after` with `rate_limit` and `overloaded`, in seconds. */
+  retryAfterSeconds?: number;
+};
+
+const FAKE_STATUS: Record<Exclude<FakeFailure, "network" | "gateway_key">, number> = {
+  key: 401,
+  model: 404,
+  permission: 403,
+  account: 402,
+  google_key: 400,
+  rate_limit: 429,
+  overloaded: 529,
+  refused: 400,
+  server: 500,
+};
+
+const FAKE_BODY: Partial<Record<FakeFailure, string>> = {
+  google_key: JSON.stringify({ error: { code: 400, status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } }),
+  refused: JSON.stringify({ error: { type: "invalid_request_error" } }),
+};
+
+/** The error a provider would throw for `failure`. */
+export function fakeProviderError(failure: FakeFailure, options: { retryAfterSeconds?: number } = {}): Error {
+  const url = "fake://provider";
+  if (failure === "network") {
+    return new APICallError({ message: "fake: no answer", url, requestBodyValues: {}, isRetryable: true });
+  }
+  if (failure === "gateway_key") {
+    // Built by shape, as the gateway package is not a dependency of the
+    // app. The marker is the gateway's own, so the SDK reads it as a
+    // gateway error that may not be retried.
+    const cause = new APICallError({ message: "fake: refused", url, requestBodyValues: {}, statusCode: 400, isRetryable: false });
+    return Object.assign(new Error("fake: authentication failed"), {
+      name: "GatewayAuthenticationError",
+      type: "authentication_error",
+      statusCode: 400,
+      isRetryable: false,
+      cause,
+      [Symbol.for("vercel.ai.gateway.error")]: true,
+    });
+  }
+  const statusCode = FAKE_STATUS[failure];
+  const busy = failure === "rate_limit" || failure === "overloaded";
+  const headers = busy && options.retryAfterSeconds !== undefined ? { "retry-after": String(options.retryAfterSeconds) } : undefined;
+  return new APICallError({
+    message: `fake: answered ${statusCode}`,
+    url,
+    requestBodyValues: {},
+    statusCode,
+    responseHeaders: headers,
+    responseBody: FAKE_BODY[failure],
+    isRetryable: busy || statusCode >= 500,
+  });
+}
 
 /** What a meter says the provider billed in total. A refused call costs nothing. */
 export function fakeBilled(meter: FakeMeter) {
@@ -192,11 +280,13 @@ export type FakeLanguageOptions = {
   /** This many calls, from the first, are answered with text that is not JSON. Their tokens are billed as usual. */
   invalidReplies?: number;
   meter?: FakeMeter;
-};
+} & FakeFailureOptions;
 
 export function createFakeLanguageModel(options: FakeLanguageOptions = {}): LanguageModel {
   let invalidLeft = options.invalidReplies ?? 0;
   let call = 0;
+  // Every request, failed ones included, in the order they came.
+  let requests = 0;
   const minReasoning = () => {
     const min = options.minReasoningTokens ?? 0;
     return typeof min === "number" ? min : (min[Math.min(call, min.length - 1)] ?? 0);
@@ -208,6 +298,13 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
       // The mock keeps every call it receives. Drop them, so item content
       // does not pile up in memory.
       model.doGenerateCalls.length = 0;
+
+      // A refused or failed request bills nothing and reports no usage.
+      const failure = options.failures?.[requests++] ?? null;
+      if (failure) {
+        options.meter?.failed.push({ job: "describe", failure });
+        throw fakeProviderError(failure, options);
+      }
 
       let text = "";
       let image: FakeImage | undefined;
@@ -268,15 +365,21 @@ export type FakeEmbeddingOptions = {
   /** A longer input is refused with status 400, as a provider refuses one. Default `FAKE_EMBED_MAX_TOKENS`. */
   maxInputTokens?: number;
   meter?: FakeMeter;
-};
+} & FakeFailureOptions;
 
 export function createFakeEmbeddingModel(options: FakeEmbeddingOptions = {}): EmbeddingModel {
   const maxInputTokens = options.maxInputTokens ?? FAKE_EMBED_MAX_TOKENS;
+  let requests = 0;
   const model = new MockEmbeddingModelV4({
     provider: "fake",
     modelId: "embed-v2",
     doEmbed: async ({ values }) => {
       model.doEmbedCalls.length = 0;
+      const failure = options.failures?.[requests++] ?? null;
+      if (failure) {
+        options.meter?.failed.push({ job: "embed", failure });
+        throw fakeProviderError(failure, options);
+      }
       const counts = values.map(fakeTokenCount);
       const refused = counts.some((count) => count > maxInputTokens);
       values.forEach((value, index) => options.meter?.embed.push({ bytes: utf8Length(value), tokens: counts[index], refused }));

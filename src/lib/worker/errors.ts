@@ -7,6 +7,9 @@ const CODE = /^[a-z_]{1,40}$/;
  */
 export type WorkerErrorCode =
   | "ai_error"
+  | "ai_config"
+  | "ai_busy"
+  | "ai_refused"
   | "timeout"
   | "internal"
   | "item_missing"
@@ -23,6 +26,14 @@ export type WorkerErrorCode =
   | "database_error";
 
 /**
+ * A job that goes back to the queue through `release_job` instead of
+ * `fail_job`. `giveBackAttempt`: the attempt its claim counted is returned,
+ * because the failure says nothing about the item (a wrong AI setting).
+ * `notBeforeSeconds`: the job is not claimed again sooner than this.
+ */
+export type ReleaseRequest = { giveBackAttempt: boolean; notBeforeSeconds: number };
+
+/**
  * The only error an enricher may throw on purpose. It carries a fixed code and
  * nothing else: no message from a provider, no URL, no item content. The code
  * is what gets logged and stored.
@@ -30,8 +41,9 @@ export type WorkerErrorCode =
 export class EnrichError extends Error {
   readonly code: string;
   readonly retryable: boolean;
+  readonly release?: ReleaseRequest;
 
-  constructor(code: WorkerErrorCode | (string & {}), retryable: boolean) {
+  constructor(code: WorkerErrorCode | (string & {}), retryable: boolean, release?: ReleaseRequest) {
     // Anything that is not a plain code is replaced, so free text can never
     // travel through this class into a log line or the database.
     const safe = CODE.test(code) ? code : "internal";
@@ -39,5 +51,6 @@ export class EnrichError extends Error {
     this.name = "EnrichError";
     this.code = safe;
     this.retryable = retryable;
+    if (release) this.release = release;
   }
 }

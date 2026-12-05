@@ -318,7 +318,7 @@ describe("every billed describe token", () => {
     });
     const billed: BilledTokens[] = [];
     const adapter = createAiAdapter({ describe: { model, id: "test/describe" }, embed: null });
-    await expect(adapter.describe({ kind: "text", text: "x" }, { onUsage: (tokens) => billed.push(tokens) })).rejects.toThrow("provider is down");
+    await expect(adapter.describe({ kind: "text", text: "x" }, { onUsage: (tokens) => billed.push(tokens) })).rejects.toMatchObject({ failure: { kind: "transient" } });
     expect(billed).toEqual([{ inputTokens: 70, outputTokens: 9, embeddingTokens: 0 }]);
   });
 
