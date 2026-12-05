@@ -181,7 +181,7 @@ body {
 }
 ```
 
-Fonts: add Newsreader through `next/font/google` in `src/app/layout.tsx`, weight 500, variable `--font-newsreader`, next to Geist and Geist Mono. `next/font` downloads the files at build time and serves them from the app, so nothing is loaded from another site at run time. Fallback stack for the serif: `Georgia, "Times New Roman", serif`.
+Fonts: add Newsreader through `next/font/google` in `src/app/document.tsx`, weight 500, variable `--font-newsreader`, next to Geist and Geist Mono. `next/font` downloads the files at build time and serves them from the app, so nothing is loaded from another site at run time. Fallback stack for the serif: `Georgia, "Times New Roman", serif`.
 
 ### Type
 
@@ -229,9 +229,9 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 **Search box.** A text field with a magnifier icon on the left. Placeholder "Search everything you've saved". Designed here for position only; it is built in the search issue.
 
-**Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`.
+**Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
-**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one.
+**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one.
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -349,6 +349,7 @@ The top bar's only action is a text button, "Sign out", in `muted`. It moves int
 | No more | No button and no message |
 | Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again" |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
+| Could not load more, the session has ended | Rows stay. Below them, error icon and "You've been signed out. Sign in again to continue." in `danger`. No button: trying again cannot help |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
@@ -383,6 +384,7 @@ The Save button opens a sheet. Focus goes to the text field.
 | Field label once an image is chosen | Note (optional) |
 | Helper, field holds one web address and nothing else | This will be saved as a link. |
 | Helper, field holds anything else | This will be saved as a note. |
+| Helper, field holds one address without `http://` or `https://`, such as `example.com` | This will be saved as a note. To save it as a link, start it with https:// |
 | Image button | Choose an image |
 | Image row, line 1 | 1 image chosen |
 | Image row, line 2 | Made smaller and location removed before upload. |
@@ -391,13 +393,16 @@ The Save button opens a sheet. Focus goes to the text field.
 | Switch helper | Never sent to AI. Search will only match what you typed. |
 | Primary button | Save |
 | Primary button while saving | Saving… |
-| Error, could not save | Couldn't save. Check your connection and try again. |
+| Error, could not save: no answer came back, or the server failed | Couldn't save. Check your connection and try again. |
+| Error, could not save: the server answered and refused the save | Couldn't save. Try again. |
+| Error, the session has ended (on a save or on "Show more") | You've been signed out. Sign in again to continue. |
 | Error, file is not a usable image | That file can't be saved as an image. Choose a different one. |
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
 - **Switch.** Off every time the sheet opens. It is never remembered.
 - **Save** is disabled until the field has text or an image is chosen.
+- While the button reads "Saving…", the field is read-only and the switch, the image button and "Remove" are disabled.
 - **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
 - **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
 - Pasting is the system's own paste. The app does not read the clipboard, so no permission prompt appears and nothing is saved before the person has had the chance to set the switch.
@@ -431,10 +436,13 @@ Home is built to this section. These are the places where the build differs from
 - **Rows are not links and nothing in a row can be clicked.** A saved link cannot be opened from home until the item detail screen exists.
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so before saving.
+- **Errors that are not about the connection.** A save or a "Show more" that the server answers with "not signed in" shows "You've been signed out. Sign in again to continue." in the place of the usual error. "Sign in again" is an underlined link in `accent` to the sign-in screen; it loads that screen as a new page, so an unsaved draft is lost. A save the server refuses for another reason (a 4xx answer) shows "Couldn't save. Try again." with no mention of the connection. No answer at all, and a server failure (5xx), keep "Check your connection and try again.". The link's look and the loss of the draft need the designer's review.
+- **A save while "Couldn't load your items" shows.** The saved rows are listed below the error block under the section label "Saved just now", so the sheet closing is not the only sign that it worked. The label is the developer's wording and needs the designer's review.
+- **Text direction.** A title and a site name are each wrapped so that their own reading direction cannot change the order of the text around them. A title that holds direction-changing characters can still read in a different order within itself.
 - **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes.
 - **Time steps.** Under a minute "Just now"; under an hour minutes; under a day hours; under two days "Yesterday"; under seven days "3 days ago"; then the date. The steps go by time passed, not by the calendar, so "Yesterday" means 24 to 48 hours ago.
-- **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note.
-- **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size.
+- **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note. Every save announces, also when two in a row say the same "Saved.": the second differs by a trailing no-break space, which is not shown or spoken. Checked in the page's markup only, not with a screen reader.
+- **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
 - **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
 - **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide; it appears at once.
 - **Top bar on desktop.** The Save button sits 8px to the left of "Sign out".

@@ -42,7 +42,7 @@ const { proxy } = await import("@/proxy");
 const { GET: itemsRoute } = await import("@/app/api/items/route");
 const { loadFirstPage } = await import("@/lib/items/deps");
 const { listItems, PAGE_SIZE } = await import("@/lib/items/list");
-const { encodeCursor } = await import("@/lib/items/cursor");
+const { decodeCursor, encodeCursor, toCursorTime } = await import("@/lib/items/cursor");
 const { ItemList } = await import("@/app/(app)/item-list");
 const { SaveProvider } = await import("@/app/(app)/save-provider");
 
@@ -165,7 +165,10 @@ afterAll(async () => {
 
 describe("the first page of home", () => {
   it("holds the signed-in user's newest items, newest first, and nothing of anyone else's", async () => {
-    const { page: first, loadedAt } = await jars.current.run(a.jar, () => loadFirstPage());
+    const { page: first, loadedAt, owner } = await jars.current.run(a.jar, () => loadFirstPage());
+    if (!first) throw new Error("the first page could not be read");
+    // The key the browser holds its rows under is the session's own user.
+    expect(owner).toBe(a.id);
     expect(first.items.map((item) => item.id)).toEqual(a.ids.slice(0, PAGE_SIZE));
     expect(first.items).toHaveLength(PAGE_SIZE);
     expect(first.nextCursor).toEqual(expect.any(String));
@@ -174,7 +177,9 @@ describe("the first page of home", () => {
   });
 
   it("shows each user their own, so the test above cannot pass on an empty list", async () => {
-    const first = (await jars.current.run(b.jar, () => loadFirstPage())).page;
+    const { page: first, owner } = await jars.current.run(b.jar, () => loadFirstPage());
+    if (!first) throw new Error("the first page could not be read");
+    expect(owner).toBe(b.id);
     expect(first.items.map((item) => item.id)).toEqual(b.ids.slice(0, PAGE_SIZE));
     expect(JSON.stringify(first)).toContain("bob note 0");
     expect(JSON.stringify(first)).not.toContain("alice");
@@ -204,7 +209,8 @@ describe("GET /api/items", () => {
   it("gives another user's cursor no power: it only picks a starting time", async () => {
     const victims = await admin.from("items").select("id, created_at").eq("id", b.ids[5]).single();
     if (victims.error) throw new Error(victims.error.message);
-    const stolen = encodeCursor({ createdAt: victims.data.created_at, id: victims.data.id });
+    const stolen = encodeCursor({ createdAt: toCursorTime(victims.data.created_at) ?? "", id: victims.data.id });
+    expect(decodeCursor(stolen)).not.toBeNull();
     const result = await page(a, stolen);
     expect(result.items.length).toBeGreaterThan(0);
     for (const item of result.items) expect(a.ids).toContain(item.id);
@@ -222,9 +228,9 @@ describe("GET /api/items", () => {
     ["names another user in the database API's syntax", () => `?user_id=eq.${b.id}`],
     ["names another user's item", () => `?id=${b.itemId}`],
     ["asks for other columns", () => "?select=*"],
-    ["carries a filter in the cursor", () => `?cursor=${encodeURIComponent(`2026-12-05T09:00:00Z~${b.itemId}),user_id.eq.${b.id}`)}`],
-    ["carries a short filter in the cursor", () => `?cursor=${encodeURIComponent("2099-01-01T00:00:00Z~0),id.not.is.null")}`],
-    ["widens the cursor's filter", () => `?cursor=${encodeURIComponent(`2099-01-01T00:00:00Z",user_id.neq."${a.id}~${b.itemId}`)}`],
+    ["carries a filter in the cursor", () => `?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${b.itemId}),user_id.eq.${b.id}`)}`],
+    ["carries a short filter in the cursor", () => `?cursor=${encodeURIComponent("2099-01-01T00:00:00.000000Z~0),id.not.is.null")}`],
+    ["widens the cursor's filter", () => `?cursor=${encodeURIComponent(`2099-01-01T00:00:00.000000Z",user_id.neq."${a.id}~${b.itemId}`)}`],
   ])("refuses a request that %s, with nothing of that user in the reply", async (_what, query) => {
     const response = await get(a, query());
     expect(response.status).toBe(400);
@@ -255,6 +261,46 @@ describe("GET /api/items", () => {
   it("is never cached", async () => {
     expect((await get(a)).headers.get("cache-control")).toBe("private, no-store");
   });
+
+  it("hands out cursors in one form only, and reads them back", async () => {
+    const first = await page(a);
+    expect(first.nextCursor).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z~[0-9a-f-]{36}$/);
+    expect(decodeCursor(first.nextCursor)).not.toBeNull();
+    expect((await get(a, `?cursor=${encodeURIComponent(first.nextCursor ?? "")}`)).status).toBe(200);
+  });
+
+  // Against the real database, which is what answered these with an error
+  // before: each fits a loose timestamp pattern and none is a time it accepts.
+  it.each([
+    "0000-01-01T00:00:00Z",
+    "2026-02-30T00:00:00Z",
+    "2026-04-31T13:00:00Z",
+    "2027-02-29T13:00:00Z",
+    "2026-12-05T13:00:00+23:59",
+    "2026-12-05T13:00:00-16:00",
+    "0000-01-01T00:00:00.000000Z",
+    "2026-02-30T00:00:00.000000Z",
+    "2026-04-31T13:00:00.000000Z",
+    "2027-02-29T13:00:00.000000Z",
+    "2026-12-05T24:00:00.000000Z",
+    "2026-12-05T13:00:60.000000Z",
+  ])("answers 400, not 500, for a cursor with the impossible time %s", async (time) => {
+    const response = await get(a, `?cursor=${encodeURIComponent(`${time}~00000000-0000-4000-8000-000000000000`)}`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_cursor" });
+  });
+
+  it.each(["1970-01-01T00:00:00.000000Z", "2028-02-29T23:59:59.999999Z", "2999-12-31T23:59:59.999999Z"])(
+    "reads a page for the edge of what a cursor may hold: %s",
+    async (time) => {
+      const response = await get(a, `?cursor=${encodeURIComponent(`${time}~00000000-0000-4000-8000-000000000000`)}`);
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as Page;
+      for (const item of body.items) expect(a.ids).toContain(item.id);
+      // A time after every item starts at the top; one before them all has nothing left.
+      expect(body.items.length > 0).toBe(!time.startsWith("1970"));
+    },
+  );
 });
 
 describe("the list query itself", () => {
@@ -266,6 +312,15 @@ describe("the list query itself", () => {
     const own = await listItems(a.client, a.id, null, local.url);
     expect(own.items).toHaveLength(PAGE_SIZE);
   });
+
+  // The second line behind `decodeCursor`: values the database itself will
+  // not read are told apart from a database that is failing.
+  it.each(["2026-02-30T00:00:00.000000Z", "0000-01-01T00:00:00.000000Z", "2026-12-05T13:00:00+23:59"])(
+    "reports a cursor time the database refuses as the cursor's fault: %s",
+    async (createdAt) => {
+      await expect(listItems(a.client, a.id, { createdAt, id: a.itemId }, local.url)).rejects.toThrow("items cursor refused");
+    },
+  );
 
   it("returns nothing to a client with no session", async () => {
     await expect(listItems(anon, a.id, null, local.url)).rejects.toThrow("items backend failed");
@@ -305,9 +360,12 @@ describe("hostile content from enrichment", () => {
     const item = pages.flat().find((found) => found.id === a.itemId);
     expect(item?.title).toBe(HOSTILE_TITLE);
 
-    const first = (await jars.current.run(a.jar, () => loadFirstPage())).page;
+    const { page: first, owner } = await jars.current.run(a.jar, () => loadFirstPage());
+    if (!first) throw new Error("the first page could not be read");
     const all = { items: [...first.items, ...pages[1]] as typeof first.items, nextCursor: null };
-    const html = renderToStaticMarkup(createElement(SaveProvider, null, createElement(ItemList, { initial: all, serverNow: Date.now() })));
+    const html = renderToStaticMarkup(
+      createElement(SaveProvider, null, createElement(ItemList, { owner, initial: all, serverNow: Date.now() })),
+    );
     expect(html).toContain("&lt;script&gt;alert(&quot;home&quot;)&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;");
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<img src=x");

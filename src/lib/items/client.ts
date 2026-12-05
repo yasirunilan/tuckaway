@@ -29,13 +29,17 @@ function toItem(value: unknown, storageBase: string): ListItem | null {
   };
 }
 
-/** The page after `cursor`, or null when it could not be loaded. Never throws. */
-export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: string): Promise<ItemsPage | null> {
+/**
+ * The page after `cursor`. `signed_out` when the session is gone, so trying
+ * again cannot help; null when it could not be loaded. Never throws.
+ */
+export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: string): Promise<ItemsPage | "signed_out" | null> {
   try {
     const response = await fetcher(`/api/items?cursor=${encodeURIComponent(cursor)}`, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    if (response.status === 401) return "signed_out";
     if (response.status !== 200) return null;
     const body = (await response.json()) as { items?: unknown; nextCursor?: unknown } | null;
     if (!body || !Array.isArray(body.items)) return null;

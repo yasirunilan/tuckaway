@@ -23,9 +23,16 @@ export function classifyText(text: string): TextDraft {
 
 export const LINK_HELPER = "This will be saved as a link.";
 export const NOTE_HELPER = "This will be saved as a note.";
+export const BARE_ADDRESS_HELPER = "This will be saved as a note. To save it as a link, start it with https://";
+
+/** One run of text with a dot in it and no `http://` or `https://`: most likely an address typed short, such as `example.com`. */
+function looksLikeBareAddress(text: string): boolean {
+  const trimmed = text.trim();
+  return /^\S+$/.test(trimmed) && trimmed.includes(".") && !/^https?:\/\//i.test(trimmed);
+}
 
 export function helperFor(draft: TextDraft): string | undefined {
   if (draft.kind === "link") return LINK_HELPER;
-  if (draft.kind === "note") return NOTE_HELPER;
+  if (draft.kind === "note") return looksLikeBareAddress(draft.note) ? BARE_ADDRESS_HELPER : NOTE_HELPER;
   return undefined;
 }

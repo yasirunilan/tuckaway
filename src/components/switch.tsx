@@ -12,7 +12,8 @@ type SwitchProps = {
 /**
  * The switch of docs/DESIGN.md. The whole row is the touch target. It is a
  * real checkbox underneath, so the keyboard and screen readers get it for
- * free; position and a check mark show the state, not colour alone.
+ * free; position and a check mark show the state, not colour alone. The
+ * track and thumb are sized in px so they keep their shape at any text size.
  */
 export function Switch({ id, label, helper, checked, onChange, disabled }: SwitchProps) {
   return (
@@ -35,10 +36,10 @@ export function Switch({ id, label, helper, checked, onChange, disabled }: Switc
       />
       <span
         aria-hidden="true"
-        className={`flex h-8 w-[52px] shrink-0 items-center rounded-full px-1 outline-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 ${checked ? "justify-end bg-accent" : "justify-start bg-border-strong"}`}
+        className={`flex h-[32px] w-[52px] shrink-0 items-center rounded-full px-1 outline-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 ${checked ? "justify-end bg-accent" : "justify-start bg-border-strong"}`}
       >
         {/* The thumb is white in both themes, so the mark on it has one fixed dark colour. */}
-        <span className="flex size-6 items-center justify-center rounded-full bg-white text-[#1f1b16]">
+        <span className="flex size-[24px] items-center justify-center rounded-full bg-white text-[#1f1b16]">
           {checked ? <CheckIcon /> : null}
         </span>
       </span>

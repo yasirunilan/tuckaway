@@ -11,9 +11,15 @@ import { saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
 import { shrinkImage } from "@/lib/save/shrink";
 
-import { useSave, type ChosenImage, type Draft } from "./save-provider";
+import type { ChosenImage, Draft, SaveError } from "@/lib/save/state";
 
+import { SignedOutNotice } from "./item-list";
+import { useSave } from "./save-provider";
+
+// `failed`: no answer arrived, so the connection is the likely cause.
+// `refused`: an answer arrived and it was no, so the connection is not.
 const SAVE_FAILED = "Couldn't save. Check your connection and try again.";
+const SAVE_REFUSED = "Couldn't save. Try again.";
 const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different one.";
 // The database's limit on a note. The field stops there, so the endpoint
 // never has to refuse a note for its length.
@@ -26,9 +32,9 @@ const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium te
 
 /** The Save button of the top bar. Desktop only: on a phone it floats at the bottom. */
 export function TopBarSave() {
-  const { openFresh } = useSave();
+  const { dispatch } = useSave();
   return (
-    <button type="button" onClick={openFresh} className={`hidden min-h-11 px-4 text-body-sm md:inline-flex ${SAVE_BUTTON}`}>
+    <button type="button" onClick={() => dispatch({ type: "open" })} className={`hidden min-h-11 px-4 text-body-sm md:inline-flex ${SAVE_BUTTON}`}>
       <PlusIcon size={20} />
       Save
     </button>
@@ -43,8 +49,8 @@ type SubmittedDraft = Draft & { id: string };
  * and a failure has to bring the sheet back with everything still in it.
  */
 export function AddControl() {
-  const save = useSave();
-  const { sheet } = save;
+  const { state: sheet, dispatch } = useSave();
+  const close = () => dispatch({ type: "close" });
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -65,20 +71,18 @@ export function AddControl() {
     const { id, skipAi, image } = draft;
     const settled = skipAi ? "ready" : "pending";
     const row = { id, skipAi, createdAt: new Date().toISOString(), title: null, sourceUrl: null, note: null };
-    save.clearError(key);
+    dispatch({ type: "clear_error", key });
 
     if (image) {
       // The row is there before the upload starts, and the sheet is gone.
-      save.addItem(toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl));
-      save.closeIf(key);
-      save.announce("Uploading…");
-      const ok = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE);
-      if (ok) {
-        save.updateItem(id, { status: settled, notAnalyzed: skipAi });
-        save.announce("Saved.");
+      dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
+      dispatch({ type: "close_if", key });
+      const outcome = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE);
+      if (outcome === "saved") {
+        dispatch({ type: "update", key, id, change: { status: settled, notAnalyzed: skipAi }, announce: "Saved." });
       } else {
-        save.removeItem(id);
-        save.fail(draft, key, SAVE_FAILED);
+        dispatch({ type: "remove", id });
+        dispatch({ type: "fail", key, draft, error: outcome });
       }
       return;
     }
@@ -86,24 +90,22 @@ export function AddControl() {
     const text = classifyText(draft.text);
     if (text.kind === "empty") return;
     setBusy(true);
-    const ok = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi });
+    const outcome = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi });
     setBusy(false);
-    if (!ok) {
-      save.fail(draft, key, SAVE_FAILED);
+    if (outcome !== "saved") {
+      dispatch({ type: "fail", key, draft, error: outcome });
       return;
     }
-    save.addItem(
-      toListItem({ ...row, kind: text.kind, status: settled, sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null }),
-    );
-    save.closeIf(key);
-    save.announce("Saved.");
+    const item = toListItem({ ...row, kind: text.kind, status: settled, sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
+    dispatch({ type: "add", key, item, announce: "Saved." });
+    dispatch({ type: "close_if", key });
   }
 
   return (
     <>
       <button
         type="button"
-        onClick={save.openFresh}
+        onClick={() => dispatch({ type: "open" })}
         className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
       >
         <PlusIcon size={20} />
@@ -113,18 +115,18 @@ export function AddControl() {
       <dialog
         ref={dialog}
         aria-labelledby="save-heading"
-        onClose={save.close}
+        onClose={close}
         // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
         onClick={(event) => {
-          if (event.target === event.currentTarget) save.close();
+          if (event.target === event.currentTarget) close();
         }}
         className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        <AddForm key={sheet.key} initial={sheet.draft} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)} onClose={save.close} />
+        <AddForm key={sheet.key} initial={sheet.draft} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)} onClose={close} />
       </dialog>
 
       <p role="status" className="sr-only">
-        {save.announcement}
+        {sheet.announcement}
       </p>
     </>
   );
@@ -132,7 +134,7 @@ export function AddControl() {
 
 type AddFormProps = {
   initial: Draft;
-  error: string | null;
+  error: SaveError | null;
   busy: boolean;
   onSubmit(draft: SubmittedDraft): void;
   onClose(): void;
@@ -150,7 +152,7 @@ function AddForm({ initial, error, busy, onSubmit, onClose }: AddFormProps) {
   const picker = useRef<HTMLInputElement>(null);
 
   const typed = classifyText(text);
-  const shownError = imageError ?? error;
+  const shownError = imageError ?? (error === "signed_out" ? <SignedOutNotice /> : error === "refused" ? SAVE_REFUSED : error === "failed" ? SAVE_FAILED : null);
 
   async function choose(file: File | undefined) {
     if (!file) return;
@@ -202,6 +204,8 @@ function AddForm({ initial, error, busy, onSubmit, onClose }: AddFormProps) {
             setAttemptId(null);
           }}
           maxLength={MAX_NOTE_LENGTH}
+          // While the save is on its way, what is in the field is what is being saved.
+          readOnly={busy}
           autoCapitalize="none"
         />
       </div>
@@ -211,7 +215,7 @@ function AddForm({ initial, error, busy, onSubmit, onClose }: AddFormProps) {
           <div className="flex items-center gap-3">
             {/* A local preview of the file about to be uploaded; nothing is fetched. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image.previewUrl} alt="" className="size-14 shrink-0 rounded-control bg-sunken object-cover" />
+            <img src={image.previewUrl} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
             <div className="min-w-0 flex-1">
               <p className="text-body-sm">1 image chosen</p>
               <p className="text-meta text-muted">Made smaller and location removed before upload.</p>

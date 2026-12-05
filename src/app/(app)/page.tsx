@@ -1,8 +1,6 @@
 import { Suspense } from "react";
 
 import { loadFirstPage } from "@/lib/items/deps";
-import { ItemsBackendError } from "@/lib/items/list";
-import type { ItemsPage } from "@/lib/items/summary";
 
 import { AddControl } from "./add-control";
 import { ItemList, LoadError, SectionLabel } from "./item-list";
@@ -24,17 +22,12 @@ export default function Home() {
 // Read for each request and never cached: the list is one person's private
 // data and must show an item the moment after it is saved.
 async function SavedItems() {
-  let first: { page: ItemsPage; loadedAt: number };
-  try {
-    // Checks the session itself before it reads anything.
-    first = await loadFirstPage();
-  } catch (error) {
-    // Only a failed read becomes the error screen. A redirect to sign-in and
-    // the framework's own signals must pass through.
-    if (!(error instanceof ItemsBackendError)) throw error;
-    return <LoadError />;
-  }
-  return <ItemList initial={first.page} serverNow={first.loadedAt} />;
+  // Checks the session itself before it reads anything.
+  const first = await loadFirstPage();
+  if (!first.page) return <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />;
+  // Keyed by the account: another account's list is a new list, never this
+  // one updated, so nothing it holds can carry over.
+  return <ItemList key={first.owner} owner={first.owner} initial={first.page} serverNow={first.loadedAt} />;
 }
 
 function ListSkeleton() {
@@ -51,7 +44,7 @@ function ListSkeleton() {
               <span className="h-3.5 w-3/5 bg-sunken" />
               <span className="h-2.5 w-[35%] bg-sunken" />
             </div>
-            <span className="size-14 shrink-0 rounded-control bg-sunken" />
+            <span className="size-[56px] shrink-0 rounded-control bg-sunken" />
           </li>
         ))}
       </ul>

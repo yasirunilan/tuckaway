@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { classifyText, helperFor, LINK_HELPER, NOTE_HELPER } from "./draft";
+import { BARE_ADDRESS_HELPER, classifyText, helperFor, LINK_HELPER, NOTE_HELPER } from "./draft";
 
 describe("classifyText", () => {
   it("is empty for nothing or only white space", () => {
@@ -37,5 +37,17 @@ describe("helperFor", () => {
     expect(helperFor(classifyText("https://example.com"))).toBe(LINK_HELPER);
     expect(helperFor(classifyText("hello"))).toBe(NOTE_HELPER);
     expect(helperFor(classifyText(""))).toBeUndefined();
+  });
+
+  it.each(["example.com", "  example.com/a?b=c  ", "www.example.org", "sub.example.co.uk/path", "ftp://example.com/file.txt"])(
+    "offers the way to a link for one address without http: %s",
+    (text) => {
+      expect(classifyText(text).kind).toBe("note");
+      expect(helperFor(classifyText(text))).toBe(BARE_ADDRESS_HELPER);
+    },
+  );
+
+  it.each(["hello", "no dots here", "see example.com tomorrow", "example.com\nexample.org", "Done. Next"])("keeps the plain note helper for %s", (text) => {
+    expect(helperFor(classifyText(text))).toBe(NOTE_HELPER);
   });
 });

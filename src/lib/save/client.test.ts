@@ -30,36 +30,47 @@ const reserved = () => json(200, { id: ID, upload: { url: UPLOAD_URL, method: "P
 describe("saveText", () => {
   it("posts a link as JSON with the id chosen here", async () => {
     const { fetcher, calls } = fakeFetch([json(201, { id: ID, status: "saved" })]);
-    expect(await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/", skipAi: false })).toBe(true);
+    expect(await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/", skipAi: false })).toBe("saved");
     expect(calls).toEqual([{ url: "/api/capture", method: "POST", type: "application/json", body: { kind: "link", id: ID, url: "https://example.com/", skipAi: false } }]);
   });
 
   it("posts a note with the switch", async () => {
     const { fetcher, calls } = fakeFetch([json(201, {})]);
-    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: true })).toBe(true);
+    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: true })).toBe("saved");
     expect(calls[0].body).toEqual({ kind: "note", id: ID, note: "n", skipAi: true });
   });
 
   it("counts a repeat of a saved request as saved", async () => {
     const { fetcher } = fakeFetch([json(200, { id: ID, status: "saved" })]);
-    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: false })).toBe(true);
+    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: false })).toBe("saved");
   });
 
-  it.each([400, 401, 403, 409, 413, 500])("reports a %i as not saved", async (status) => {
+  // Each outcome gets its own words on screen: only `failed` blames the connection.
+  it.each([
+    [401, "signed_out"],
+    [400, "refused"],
+    [403, "refused"],
+    [409, "refused"],
+    [413, "refused"],
+    [429, "refused"],
+    [500, "failed"],
+    [502, "failed"],
+    [302, "failed"],
+  ] as const)("reports a %i as %s", async (status, outcome) => {
     const { fetcher } = fakeFetch([json(status, { error: "x" })]);
-    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: false })).toBe(false);
+    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: false })).toBe(outcome);
   });
 
-  it("reports a request that never arrived as not saved", async () => {
+  it("reports a request that never arrived as failed", async () => {
     const { fetcher } = fakeFetch([new TypeError("Failed to fetch")]);
-    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: false })).toBe(false);
+    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: false })).toBe("failed");
   });
 });
 
 describe("saveImage", () => {
   it("reserves, uploads straight to storage, then confirms", async () => {
     const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, { id: ID, status: "saved" })]);
-    expect(await saveImage(fetcher, { ...image, note: "caption", skipAi: true }, STORAGE)).toBe(true);
+    expect(await saveImage(fetcher, { ...image, note: "caption", skipAi: true }, STORAGE)).toBe("saved");
     expect(calls).toEqual([
       { url: "/api/capture/upload", method: "POST", type: "application/json", body: { id: ID, contentType: "image/webp", size: 6 } },
       { url: UPLOAD_URL, method: "PUT", type: "image/webp", body: image.blob },
@@ -75,7 +86,7 @@ describe("saveImage", () => {
 
   it("goes straight to confirming when an earlier try already uploaded the file", async () => {
     const { fetcher, calls } = fakeFetch([json(409, { error: "upload_exists" }), json(201, {})]);
-    expect(await saveImage(fetcher, image, STORAGE)).toBe(true);
+    expect(await saveImage(fetcher, image, STORAGE)).toBe("saved");
     expect(calls.map((call) => call.url)).toEqual(["/api/capture/upload", "/api/capture"]);
   });
 
@@ -86,28 +97,41 @@ describe("saveImage", () => {
     ["no address", undefined],
   ])("never sends the image to %s", async (_what, url) => {
     const { fetcher, calls } = fakeFetch([json(200, { id: ID, upload: { url, method: "PUT" } })]);
-    expect(await saveImage(fetcher, image, STORAGE)).toBe(false);
+    expect(await saveImage(fetcher, image, STORAGE)).toBe("failed");
     expect(calls).toHaveLength(1);
   });
 
   it("does not confirm when the upload was refused", async () => {
     const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 413 })]);
-    expect(await saveImage(fetcher, image, STORAGE)).toBe(false);
+    expect(await saveImage(fetcher, image, STORAGE)).toBe("refused");
     expect(calls).toHaveLength(2);
   });
 
+  it("does not take storage's own 401 for the end of the app's session", async () => {
+    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 401 })]);
+    expect(await saveImage(fetcher, image, STORAGE)).toBe("refused");
+    expect(calls).toHaveLength(2);
+    expect(await saveImage(fakeFetch([reserved(), new Response(null, { status: 503 })]).fetcher, image, STORAGE)).toBe("failed");
+  });
+
   it("stops at a refused reservation", async () => {
-    for (const reply of [json(400, { error: "unsupported_file_type" }), json(409, { error: "id_conflict" }), json(401, { error: "unauthorized" })]) {
+    for (const [reply, outcome] of [
+      [json(400, { error: "unsupported_file_type" }), "refused"],
+      [json(409, { error: "id_conflict" }), "refused"],
+      [json(401, { error: "unauthorized" }), "signed_out"],
+      [json(500, { error: "server_error" }), "failed"],
+    ] as const) {
       const { fetcher, calls } = fakeFetch([reply]);
-      expect(await saveImage(fetcher, image, STORAGE)).toBe(false);
+      expect(await saveImage(fetcher, image, STORAGE)).toBe(outcome);
       expect(calls).toHaveLength(1);
     }
   });
 
-  it("reports a failed confirm, a dropped connection and a reply that is not JSON as not saved", async () => {
-    expect(await saveImage(fakeFetch([reserved(), new Response(null, { status: 200 }), json(400, { error: "upload_invalid" })]).fetcher, image, STORAGE)).toBe(false);
-    expect(await saveImage(fakeFetch([reserved(), new TypeError("Failed to fetch")]).fetcher, image, STORAGE)).toBe(false);
-    expect(await saveImage(fakeFetch([new Response("<html>", { status: 200 })]).fetcher, image, STORAGE)).toBe(false);
+  it("reports a refused confirm, a session that ended mid-save, a dropped connection and a reply that is not JSON", async () => {
+    expect(await saveImage(fakeFetch([reserved(), new Response(null, { status: 200 }), json(400, { error: "upload_invalid" })]).fetcher, image, STORAGE)).toBe("refused");
+    expect(await saveImage(fakeFetch([reserved(), new Response(null, { status: 200 }), json(401, { error: "unauthorized" })]).fetcher, image, STORAGE)).toBe("signed_out");
+    expect(await saveImage(fakeFetch([reserved(), new TypeError("Failed to fetch")]).fetcher, image, STORAGE)).toBe("failed");
+    expect(await saveImage(fakeFetch([new Response("<html>", { status: 200 })]).fetcher, image, STORAGE)).toBe("failed");
   });
 });
 

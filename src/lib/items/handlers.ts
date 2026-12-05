@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
 import { decodeCursor } from "./cursor";
-import { listItems } from "./list";
+import { ItemsCursorError, listItems } from "./list";
 
 export type ItemsDeps = {
   /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
@@ -51,7 +51,10 @@ export async function handleList(request: Request, deps: ItemsDeps): Promise<Res
 
     const page = await listItems(who.supabase, who.userId, cursor, deps.storageBase());
     return Response.json(page, { status: 200, headers: NO_STORE });
-  } catch {
+  } catch (error) {
+    // The database would not read the cursor as a date and an id. That is
+    // the request's fault, like any other cursor that is not valid.
+    if (error instanceof ItemsCursorError) return refuse(400, "invalid_cursor");
     // The error is not logged: a database error can quote a row.
     deps.log(JSON.stringify({ source: "items", event: "list", outcome: "server_error" }));
     return refuse(500, "server_error");

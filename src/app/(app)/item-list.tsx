@@ -1,13 +1,16 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { Button } from "@/components/button";
+import { Button, FOCUS } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, PadlockIcon, SpinnerIcon } from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { fetchMore } from "@/lib/items/client";
+import { appendPage, listFor, rowsOf, setMore, startList } from "@/lib/items/list-state";
 import { rowView, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { relativeTime } from "@/lib/items/time";
+import { addedFor } from "@/lib/save/state";
 
 import { useSave } from "./save-provider";
 
@@ -38,11 +41,39 @@ function useClock(serverNow: number): { now: number; timeZone: string | undefine
   return { now, timeZone: inBrowser ? undefined : "UTC" };
 }
 
+/**
+ * The rows saved in this visit that belong to `owner`. Telling the shared
+ * state whose list is on screen empties it of anyone else's; until that has
+ * happened, `addedFor` already hands back nothing of theirs.
+ */
+function useAdded(owner: string): ListItem[] {
+  const { state, dispatch } = useSave();
+  useEffect(() => dispatch({ type: "claim", owner }), [dispatch, owner]);
+  return addedFor(state, owner);
+}
+
+/**
+ * What to show when the session has ended. A plain link, so the browser loads
+ * the sign-in page as a new document and nothing of this one is kept.
+ */
+export function SignedOutNotice() {
+  return (
+    <>
+      You&apos;ve been signed out.{" "}
+      <a href={SIGN_IN_PATH} className={`font-medium text-accent underline ${FOCUS}`}>
+        Sign in again
+      </a>{" "}
+      to continue.
+    </>
+  );
+}
+
 function Thumbnail({ item }: { item: ListItem }) {
   const [broken, setBroken] = useState(false);
   const Icon = KIND_ICON[item.kind];
   return (
-    <span className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">
+    // Sized in px: a thumbnail does not grow with the text size.
+    <span className="relative flex size-[56px] shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">
       <Icon size={20} />
       {item.thumbUrl && !broken ? (
         // Not next/image: that would pull a private, signed image through the
@@ -63,55 +94,70 @@ function Thumbnail({ item }: { item: ListItem }) {
   );
 }
 
+/**
+ * One part of the metadata line. Each part carries the " · " that comes
+ * before it inside its own left padding, and the line is pulled left by the
+ * same amount and clipped. So the dot of whichever part starts a line falls
+ * outside the line, and no line can start or end with a separator.
+ */
+function MetaPart({ className = "", children }: { className?: string; children: ReactNode }) {
+  return (
+    <span className={`relative flex max-w-full min-w-0 items-center gap-1.5 pl-4 ${className}`}>
+      <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
+        ·
+      </span>
+      {children}
+    </span>
+  );
+}
+
 function ItemRow({ item, now, timeZone }: { item: ListItem; now: number; timeZone: string | undefined }) {
   const view = rowView(item);
   const Icon = KIND_ICON[item.kind];
   const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
-  const separator = <span aria-hidden="true">·</span>;
 
   // Everything saved is drawn as text. Nothing from an item becomes markup,
-  // a class name, a style or a link.
+  // a class name, a style or a link. Saved text sits in <bdi>, so the
+  // direction of its letters cannot reorder the text around it.
   return (
     <li className="flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-0">
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-2 font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
           <span className="sr-only">{view.kindLabel}: </span>
-          {item.title}
+          <bdi>{item.title}</bdi>
         </p>
-        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-meta text-muted">
-          {view.status ? (
-            <span className={`flex items-center gap-1.5 ${view.status.tone === "danger" ? "text-danger" : "text-pending"}`}>
-              {view.status.tone === "danger" ? (
-                <ErrorIcon />
-              ) : (
-                <>
-                  <SpinnerIcon className="animate-spin motion-reduce:hidden" />
-                  <ClockIcon className="hidden motion-reduce:block" />
-                </>
-              )}
-              {view.status.text}
-            </span>
-          ) : (
-            <span className="flex min-w-0 items-center gap-1.5">
-              <Icon />
-              <span className="truncate">{view.source}</span>
-            </span>
-          )}
-          {time ? (
-            <>
-              {separator}
-              <time dateTime={item.createdAt}>{time}</time>
-            </>
-          ) : null}
-          {item.notAnalyzed ? (
-            <>
-              {separator}
-              <span className="flex items-center gap-1.5">
+        <p className="mt-1 overflow-hidden text-meta text-muted">
+          <span className="-ml-4 flex flex-wrap items-center">
+            {view.status ? (
+              <MetaPart className={view.status.tone === "danger" ? "text-danger" : "text-pending"}>
+                {view.status.tone === "danger" ? (
+                  <ErrorIcon />
+                ) : (
+                  <>
+                    <SpinnerIcon className="animate-spin motion-reduce:hidden" />
+                    <ClockIcon className="hidden motion-reduce:block" />
+                  </>
+                )}
+                {view.status.text}
+              </MetaPart>
+            ) : (
+              <MetaPart>
+                <Icon />
+                <bdi className="truncate">{view.source}</bdi>
+              </MetaPart>
+            )}
+            {time ? (
+              <MetaPart>
+                <time dateTime={item.createdAt}>{time}</time>
+              </MetaPart>
+            ) : null}
+            {item.notAnalyzed ? (
+              <MetaPart>
                 <EyeOffIcon />
                 Not analyzed
-              </span>
-            </>
-          ) : null}
+              </MetaPart>
+            ) : null}
+          </span>
         </p>
       </div>
       {item.kind === "note" ? null : <Thumbnail item={item} />}
@@ -135,36 +181,34 @@ function EmptyState() {
   );
 }
 
-export function SectionLabel() {
-  return <h2 className="mt-4 border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0">Recent</h2>;
+export function SectionLabel({ children = "Recent" }: { children?: string }) {
+  return <h2 className="mt-4 border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0">{children}</h2>;
 }
 
-/** The home list: what was saved in this visit, then what the server sent, newest first. */
-export function ItemList({ initial, serverNow }: { initial: ItemsPage; serverNow: number }) {
-  const { added } = useSave();
-  const { now, timeZone } = useClock(serverNow);
-  const [loaded, setLoaded] = useState(initial.items);
-  const [nextCursor, setNextCursor] = useState(initial.nextCursor);
-  const [more, setMore] = useState<"idle" | "loading" | "failed">("idle");
+type ItemListProps = {
+  /** Whose list this is, from the server. Everything held here is held for them only. */
+  owner: string;
+  initial: ItemsPage;
+  serverNow: number;
+};
 
-  // An item saved here can also arrive from the server; it is shown once.
-  const loadedIds = new Set(loaded.map((item) => item.id));
-  const items = [...added.filter((item) => !loadedIds.has(item.id)), ...loaded];
+/** The home list: what was saved in this visit, then what the server sent, newest first. */
+export function ItemList({ owner, initial, serverNow }: ItemListProps) {
+  const added = useAdded(owner);
+  const { now, timeZone } = useClock(serverNow);
+  const [held, setHeld] = useState(() => startList(owner, initial));
+  // Not `held` as it is: if it was filled for another account, it is not drawn.
+  const list = listFor(held, owner, initial);
+  const items = rowsOf(list, added);
 
   async function showMore() {
-    if (!nextCursor || more === "loading") return;
-    setMore("loading");
-    const page = await fetchMore((input, init) => fetch(input, init), nextCursor, STORAGE_BASE);
-    if (!page) {
-      setMore("failed");
-      return;
-    }
-    setLoaded((current) => {
-      const seen = new Set(current.map((item) => item.id));
-      return [...current, ...page.items.filter((item) => !seen.has(item.id))];
+    if (!list.nextCursor || list.more === "loading") return;
+    setHeld((current) => setMore(listFor(current, owner, initial), owner, "loading"));
+    const page = await fetchMore((input, init) => fetch(input, init), list.nextCursor, STORAGE_BASE);
+    setHeld((current) => {
+      if (page === "signed_out") return setMore(current, owner, "signed_out");
+      return page ? appendPage(current, owner, page) : setMore(current, owner, "failed");
     });
-    setNextCursor(page.nextCursor);
-    setMore("idle");
   }
 
   if (items.length === 0) return <EmptyState />;
@@ -178,37 +222,57 @@ export function ItemList({ initial, serverNow }: { initial: ItemsPage; serverNow
           <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
         ))}
       </ul>
-      {nextCursor ? (
+      {list.nextCursor ? (
         <div className="px-4 pt-4 md:px-0">
           {/* Always present, so a screen reader announces the failure when it appears. */}
           <div role="alert" className="mb-3 empty:hidden">
-            {more === "failed" ? (
-              <p className="flex items-center gap-2 text-label text-danger">
-                <ErrorIcon />
-                <span>Couldn&apos;t load more.</span>
+            {list.more === "failed" || list.more === "signed_out" ? (
+              <p className="flex items-start gap-2 text-label text-danger">
+                <ErrorIcon className="mt-0.5" />
+                <span>{list.more === "signed_out" ? <SignedOutNotice /> : "Couldn't load more."}</span>
               </p>
             ) : null}
           </div>
           {/* A button, never loading on scroll: the page does not move on its own. */}
-          <Button variant="outlined" onClick={showMore} disabled={more === "loading"}>
-            {more === "loading" ? "Loading…" : more === "failed" ? "Try again" : "Show more"}
-          </Button>
+          {list.more === "signed_out" ? null : (
+            <Button variant="outlined" onClick={showMore} disabled={list.more === "loading"}>
+              {list.more === "loading" ? "Loading…" : list.more === "failed" ? "Try again" : "Show more"}
+            </Button>
+          )}
         </div>
       ) : null}
     </section>
   );
 }
 
-/** Shown in place of the list when the first page could not be read. */
-export function LoadError() {
+/**
+ * Shown in place of the list when the first page could not be read. Saving
+ * still works from here, so what is saved meanwhile is listed below: without
+ * that, the sheet would close and nothing on screen would say it worked.
+ */
+export function LoadError({ owner, serverNow }: { owner: string; serverNow: number }) {
   const router = useRouter();
+  const added = useAdded(owner);
+  const { now, timeZone } = useClock(serverNow);
   return (
-    <section className="px-6 pt-[120px] md:px-0" role="alert">
-      <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
-      <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
-      <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
-        Try again
-      </Button>
-    </section>
+    <>
+      <section className="px-6 pt-[120px] md:px-0" role="alert">
+        <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
+        <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+        <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
+          Try again
+        </Button>
+      </section>
+      {added.length > 0 ? (
+        <section className="pt-6 pb-24 md:pb-10">
+          <SectionLabel>Saved just now</SectionLabel>
+          <ul>
+            {added.map((item) => (
+              <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </>
   );
 }

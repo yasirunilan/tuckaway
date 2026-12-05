@@ -11,7 +11,7 @@ const STORAGE = "http://127.0.0.1:54321";
 type Recorded = { filters: string[]; limit?: number; asked: number };
 
 /** A stand-in for the user's database client that records the query and answers with `rows`. */
-function fakeDeps(rows: unknown[] | Error, signedIn = true): { deps: ItemsDeps; seen: Recorded; lines: string[] } {
+function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string): { deps: ItemsDeps; seen: Recorded; lines: string[] } {
   const seen: Recorded = { filters: [], asked: 0 };
   const lines: string[] = [];
   const query = {
@@ -22,7 +22,7 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true): { deps: ItemsDeps; 
     or: (filter: string) => (seen.filters.push(filter), query),
     abortSignal: async () => {
       seen.asked += 1;
-      return rows instanceof Error ? { data: null, error: { message: "relation secret_note_text failed" } } : { data: rows, error: null };
+      return rows instanceof Error ? { data: null, error: { message: "relation secret_note_text failed", code: errorCode } } : { data: rows, error: null };
     },
   };
   const supabase = { from: () => query } as unknown as SupabaseClient;
@@ -73,12 +73,14 @@ describe("GET /api/items", () => {
     const body = await (await handleList(get(), deps)).json();
     expect(seen.limit).toBe(31);
     expect(body.items).toHaveLength(30);
-    expect(body.nextCursor).toBe(`${row(29).created_at}~${row(29).id}`);
+    // In the cursor's one form, not as the database printed the time.
+    expect(body.nextCursor).toBe(`2026-12-05T09:00:30.000000Z~${row(29).id}`);
+    expect((await handleList(get(`?cursor=${encodeURIComponent(body.nextCursor)}`), deps)).status).toBe(200);
   });
 
   it("starts after the cursor and still reads only the session's user", async () => {
     const { deps, seen } = fakeDeps([]);
-    const at = "2026-12-05T09:00:00.000000+00:00";
+    const at = "2026-12-05T09:00:00.000000Z";
     const response = await handleList(get(`?cursor=${encodeURIComponent(`${at}~${ID}`)}`), deps);
     expect(response.status).toBe(200);
     expect(seen.filters).toEqual([`user_id=${USER}`, `created_at.lt."${at}",and(created_at.eq."${at}",id.lt.${ID})`]);
@@ -89,7 +91,7 @@ describe("GET /api/items", () => {
     ["a parameter naming an item", `?id=${ID}`],
     ["a filter in the database API's own syntax", "?user_id=neq.x"],
     ["a page size", "?limit=100000"],
-    ["a cursor beside a stray parameter", `?cursor=${encodeURIComponent(`2026-12-05T09:00:00Z~${ID}`)}&select=*`],
+    ["a cursor beside a stray parameter", `?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${ID}`)}&select=*`],
   ])("refuses %s before reading anything", async (_what, query) => {
     const { deps, seen } = fakeDeps([row(1)]);
     const response = await handleList(get(query), deps);
@@ -99,8 +101,16 @@ describe("GET /api/items", () => {
   });
 
   it.each([
-    ["a cursor that carries a filter", `?cursor=${encodeURIComponent(`2026-12-05T09:00:00Z~${ID}),user_id.neq.${USER}`)}`],
-    ["a short cursor that carries a filter", `?cursor=${encodeURIComponent("2099-01-01T00:00:00Z~0),id.not.is.null")}`],
+    ["a cursor that carries a filter", `?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${ID}),user_id.neq.${USER}`)}`],
+    ["a short cursor that carries a filter", `?cursor=${encodeURIComponent("2099-01-01T00:00:00.000000Z~0),id.not.is.null")}`],
+    ["a cursor in another way of writing a time", `?cursor=${encodeURIComponent(`2026-12-05T09:00:00+00:00~${ID}`)}`],
+    // The database refuses each of these dates; they used to get as far as it and come back as a 500.
+    ...["0000-01-01T00:00:00Z", "2026-02-30T00:00:00Z", "2026-04-31T13:00:00Z", "2027-02-29T13:00:00Z", "2026-12-05T13:00:00+23:59", "2026-12-05T13:00:00-16:00"].map(
+      (time) => [`a cursor with the impossible time ${time}`, `?cursor=${encodeURIComponent(`${time}~00000000-0000-4000-8000-000000000000`)}`] as [string, string],
+    ),
+    ...["0000-01-01T00:00:00.000000Z", "2026-02-30T00:00:00.000000Z", "2026-04-31T13:00:00.000000Z", "2027-02-29T13:00:00.000000Z"].map(
+      (time) => [`a cursor with the impossible time ${time}`, `?cursor=${encodeURIComponent(`${time}~00000000-0000-4000-8000-000000000000`)}`] as [string, string],
+    ),
     ["a cursor that is not one", "?cursor=next"],
     ["an empty cursor", "?cursor="],
     ["two cursors", `?cursor=a&cursor=b`],
@@ -127,6 +137,23 @@ describe("GET /api/items", () => {
     expect(JSON.parse(text).error).toBe("server_error");
     expect(text + lines.join()).not.toContain("secret_note_text");
     expect(lines).toEqual(['{"source":"items","event":"list","outcome":"server_error"}']);
+  });
+
+  it.each(["22007", "22008", "22009", "22P02"])("answers 400, not 500, when the database itself refuses the cursor's values (%s)", async (code) => {
+    const { deps, lines } = fakeDeps(new Error("refused"), true, code);
+    const response = await handleList(get(`?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${ID}`)}`), deps);
+    expect(response.status).toBe(400);
+    const text = await response.text();
+    expect(JSON.parse(text).error).toBe("invalid_cursor");
+    expect(text).not.toContain("secret_note_text");
+    expect(lines).toEqual([]);
+  });
+
+  it("still answers 500 for the same database codes when no cursor was sent, and for other codes with one", async () => {
+    expect((await handleList(get(), fakeDeps(new Error("refused"), true, "22007").deps)).status).toBe(500);
+    const withCursor = get(`?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${ID}`)}`);
+    expect((await handleList(withCursor, fakeDeps(new Error("refused"), true, "42501").deps)).status).toBe(500);
+    expect((await handleList(withCursor, fakeDeps(new Error("refused")).deps)).status).toBe(500);
   });
 
   it("answers rows of an unexpected shape with the same fixed reply", async () => {
@@ -157,12 +184,17 @@ describe("fetchMore", () => {
     const own = `${STORAGE}/storage/v1/object/sign/items/u/i.webp?token=t`;
     for (const [thumbUrl, kept] of [[own, own], ["https://evil.example/pixel.gif", null], ["javascript:alert(1)", null]] as const) {
       const page = await fetchMore(reply({ items: [{ ...item, thumbUrl }], nextCursor: null }), "c", STORAGE);
-      expect(page?.items[0].thumbUrl).toBe(kept);
+      expect(page === "signed_out" ? undefined : page?.items[0].thumbUrl).toBe(kept);
     }
   });
 
+  it("says so when the session has ended, apart from every other failure", async () => {
+    expect(await fetchMore(reply({ error: "unauthorized", message: "Sign in first." }, 401), "c", STORAGE)).toBe("signed_out");
+  });
+
   it("is null for a refusal, a broken reply, an unknown kind or a dropped connection", async () => {
-    expect(await fetchMore(reply({ error: "unauthorized" }, 401), "c", STORAGE)).toBeNull();
+    expect(await fetchMore(reply({ error: "invalid_cursor" }, 400), "c", STORAGE)).toBeNull();
+    expect(await fetchMore(reply({ error: "server_error" }, 500), "c", STORAGE)).toBeNull();
     expect(await fetchMore(reply({ items: "none" }), "c", STORAGE)).toBeNull();
     expect(await fetchMore(reply({ items: [{ ...item, kind: "script" }] }), "c", STORAGE)).toBeNull();
     expect(await fetchMore(reply({ items: [{ ...item, status: "uploading" }] }), "c", STORAGE)).toBeNull();

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import { encodeCursor, isTimestamp, isUuid, type Cursor } from "./cursor";
+import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
 import { toListItem, type ItemsPage } from "./summary";
 import { safeStorageUrl } from "./url";
 
@@ -23,6 +23,23 @@ export class ItemsBackendError extends Error {
   }
 }
 
+/**
+ * Thrown when the database refuses the cursor's values as a date or an id.
+ * `decodeCursor` should have refused them first; this is the second line.
+ */
+export class ItemsCursorError extends Error {
+  constructor() {
+    super("items cursor refused");
+    this.name = "ItemsCursorError";
+  }
+}
+
+// The database's own codes for "this text is not a date" (22007, 22008), "not
+// a time zone offset" (22009) and "not a value of that type" (22P02). They
+// describe the request, not the stored data, and only the code is read: the
+// message can quote a row.
+const BAD_VALUE_CODES = new Set(["22007", "22008", "22009", "22P02"]);
+
 // The joined title arrives as one object or as a list of at most one,
 // depending on how the database API reads the relationship.
 const content = z.object({ title: z.string().nullable() });
@@ -34,7 +51,7 @@ const rowSchema = z.object({
   source_url: z.string().nullable(),
   user_note: z.string().nullable(),
   skip_ai: z.boolean(),
-  created_at: z.string().refine(isTimestamp),
+  created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
   item_content: z.union([content, z.array(content)]).nullable(),
 });
@@ -103,13 +120,14 @@ export async function listItems(
 
   const { data, error } = await query.abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS));
   // The error is dropped, not passed on: it can quote a row.
-  if (error) throw new ItemsBackendError();
+  if (error) throw cursor && BAD_VALUE_CODES.has(String((error as { code?: unknown }).code)) ? new ItemsCursorError() : new ItemsBackendError();
   const parsed = z.array(rowSchema).safeParse(data);
   if (!parsed.success) throw new ItemsBackendError();
 
   const rows = parsed.data.slice(0, pageSize);
   const last = rows.at(-1);
-  const nextCursor = parsed.data.length > pageSize && last ? encodeCursor({ createdAt: last.created_at, id: last.id }) : null;
+  const lastTime = last ? toCursorTime(last.created_at) : null;
+  const nextCursor = parsed.data.length > pageSize && last && lastTime ? encodeCursor({ createdAt: lastTime, id: last.id }) : null;
 
   const thumbnails = await signThumbnails(supabase, userId, rows, storageBase);
   const items = rows.map((row) =>

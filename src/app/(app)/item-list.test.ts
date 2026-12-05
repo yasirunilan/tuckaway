@@ -1,11 +1,16 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { toListItem, type ItemSource, type ListItem } from "@/lib/items/summary";
+import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
-import { ItemList } from "./item-list";
+import { ItemList, LoadError } from "./item-list";
 import { SaveProvider } from "./save-provider";
+
+// There is no router outside the app. The error screen only asks it to load
+// the page again, on a press these tests never make.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }));
 
 // What the browser is sent for hostile items (threat 17). The list is
 // rendered to a string the way the server renders it, and the string is
@@ -28,8 +33,17 @@ function source(change: Partial<ItemSource>): ItemSource {
   };
 }
 
-function render(items: ListItem[], nextCursor: string | null = null): string {
-  return renderToStaticMarkup(createElement(SaveProvider, null, createElement(ItemList, { initial: { items, nextCursor }, serverNow: NOW })));
+const ALICE = "11111111-1111-4111-8111-111111111111";
+const BOB = "22222222-2222-4222-8222-222222222222";
+
+function render(items: ListItem[], nextCursor: string | null = null, owner = ALICE, shared: SaveState = INITIAL_SAVE_STATE): string {
+  return renderToStaticMarkup(
+    createElement(SaveProvider, { initial: shared }, createElement(ItemList, { owner, initial: { items, nextCursor }, serverNow: NOW })),
+  );
+}
+
+function renderLoadError(owner: string, shared: SaveState): string {
+  return renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(LoadError, { owner, serverNow: NOW })));
 }
 
 const HOSTILE = [
@@ -48,7 +62,7 @@ const HOSTILE = [
 // in text and in attribute values, so each real tag in the output is one the
 // list wrote. Saved text that became markup would show up as a tag or an
 // attribute that is not on these lists.
-const TAGS = new Set(["section", "h2", "ul", "li", "div", "p", "span", "time", "img", "button", "svg", "path", "rect", "circle"]);
+const TAGS = new Set(["section", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "svg", "path", "rect", "circle"]);
 const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "aria-hidden", "focusable", "dateTime"],
   ...["src", "alt", "loading", "decoding", "referrerPolicy"],
@@ -76,7 +90,7 @@ describe("the home list, rendered", () => {
       toListItem(source({ status: "pending" })),
       toListItem(source({ kind: "image", status: "failed", sourceUrl: null })),
     ]);
-    expect(html).toContain('<span class="sr-only">Link: </span>A page');
+    expect(html).toContain('<span class="sr-only">Link: </span><bdi>A page</bdi>');
     expect(html).toContain("example.org");
     expect(html).toContain("1 hour ago");
     expect(html).toContain("Not analyzed");
@@ -111,7 +125,7 @@ describe("the home list, rendered", () => {
 
   it("names no site for an address that is not a web address", () => {
     const html = render([toListItem(source({ sourceUrl: "javascript:alert(1)//example.com" }))]);
-    expect(html).toContain('<span class="truncate">Link</span>');
+    expect(html).toContain('<bdi class="truncate">Link</bdi>');
   });
 
   it("renders no link at all, for any item", () => {
@@ -148,7 +162,88 @@ describe("the home list, rendered", () => {
 
   it("offers more only when there is more", () => {
     const item = toListItem(source({ title: "t" }));
-    expect(render([item], "2026-12-05T11:00:00+00:00~x")).toContain("Show more");
+    expect(render([item], "2026-12-05T11:00:00.000000Z~x")).toContain("Show more");
     expect(render([item], null)).not.toContain("Show more");
+  });
+
+  // A title can hold characters that turn the reading direction around. In
+  // <bdi> they can reorder the title's own letters and nothing outside it.
+  it("keeps the direction of saved text from reaching the text around it", () => {
+    const reversed = "photo\u202Egnp.exe";
+    const html = render([toListItem(source({ title: reversed })), toListItem(source({ kind: "note", sourceUrl: null, note: "\u202Eeton" }))]);
+    expect(html).toContain(`<bdi>${reversed}</bdi>`);
+    expect(html).toContain("<bdi>\u202Eeton</bdi>");
+    // Every piece of saved text is inside one: nothing sits bare in the row.
+    expect(html.match(/<bdi/g)).toHaveLength(4);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("never lets a metadata line start or end with a separator", () => {
+    const html = render([toListItem(source({ title: "t", skipAi: true }))]);
+    // Each part carries its own dot in front, hidden from screen readers, and
+    // the line is clipped where the first part's dot falls.
+    expect(html.match(/<span aria-hidden="true" class="absolute left-0 w-4 text-center text-muted">·<\/span>/g)).toHaveLength(3);
+    expect(html).toContain('<p class="mt-1 overflow-hidden text-meta text-muted"><span class="-ml-4 flex flex-wrap items-center">');
+    // No dot stands between parts as a part of its own, where it could end a line.
+    expect(html).not.toMatch(/<\/span><span aria-hidden="true">·<\/span>/);
+  });
+});
+
+// Threat 51: one account's rows shown to the next person to sign in on the
+// same device. These render what the browser would draw when the state above
+// the list still holds the last account's rows.
+describe("the home list after the account changes", () => {
+  const alices = [toListItem(source({ kind: "note", sourceUrl: null, note: "alice-private-note" })), toListItem(source({ title: "alice-private-link", sourceUrl: "https://alice-site.example/" }))];
+  const held: SaveState = { ...INITIAL_SAVE_STATE, owner: ALICE, added: alices, key: 3 };
+
+  it("shows the account its own rows saved in this visit", () => {
+    const html = render([toListItem(source({ title: "alice-older" }))], null, ALICE, held);
+    expect(html).toContain("alice-private-note");
+    expect(html).toContain("alice-private-link");
+    expect(html).toContain("alice-older");
+  });
+
+  it("shows another account only its own first page, and none of the rows held for the last one", () => {
+    const html = render([toListItem(source({ title: "bob-item" }))], null, BOB, held);
+    expect(html).toContain("bob-item");
+    expect(html).not.toContain("alice");
+  });
+
+  it("shows another account with nothing saved the empty state, not the last account's rows", () => {
+    const html = render([], null, BOB, held);
+    expect(html).toContain("Nothing saved yet");
+    expect(html).not.toContain("alice");
+    expect(html).not.toContain("<ul");
+  });
+
+  it("keeps rows saved before the first list arrived", () => {
+    const early: SaveState = { ...INITIAL_SAVE_STATE, added: [toListItem(source({ title: "saved-while-loading" }))] };
+    expect(render([], null, ALICE, early)).toContain("saved-while-loading");
+  });
+});
+
+describe("the could-not-load screen", () => {
+  it("offers to try again", () => {
+    const html = renderLoadError(ALICE, INITIAL_SAVE_STATE);
+    expect(html).toContain("Couldn&#x27;t load your items");
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("<ul");
+    expect(html).not.toContain("Saved just now");
+  });
+
+  it("lists what is saved while it shows, so a save is not silent", () => {
+    const saved = toListItem(source({ kind: "note", sourceUrl: null, note: "saved-during-outage", skipAi: true }));
+    const html = renderLoadError(ALICE, { ...INITIAL_SAVE_STATE, owner: ALICE, added: [saved] });
+    expect(html).toContain("Couldn&#x27;t load your items");
+    expect(html).toContain("Saved just now");
+    expect(html).toContain("<bdi>saved-during-outage</bdi>");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("lists nothing held for another account", () => {
+    const saved = toListItem(source({ kind: "note", sourceUrl: null, note: "alice-private-note" }));
+    const html = renderLoadError(BOB, { ...INITIAL_SAVE_STATE, owner: ALICE, added: [saved] });
+    expect(html).not.toContain("alice");
+    expect(html).not.toContain("Saved just now");
   });
 });
