@@ -3,7 +3,7 @@
 // which token to revoke, so it must not be able to hide, reorder or imitate
 // what is on that line.
 //
-// The same two lists are a check on the table (`capture_tokens_label_is_plain`
+// The same lists and the same joiner rule are a check on the table (`capture_tokens_label_is_plain`
 // in the migrations), because the owner can also set a label through the
 // database API. `tests/db/tokens.test.ts` runs one set of labels through both
 // and fails if they ever disagree. Change them together.
@@ -17,7 +17,8 @@ const REFUSED: readonly Range[] = [
   [0x00ad, 0x00ad], // soft hyphen
   [0x061c, 0x061c], // Arabic letter mark
   [0x180e, 0x180e], // Mongolian vowel separator
-  [0x200b, 0x200f], // zero-width space, non-joiner and joiner; left-to-right and right-to-left marks
+  [0x200b, 0x200b], // zero-width space
+  [0x200e, 0x200f], // left-to-right and right-to-left marks
   [0x2028, 0x202e], // line and paragraph separators; direction embeddings and overrides
   [0x2060, 0x206f], // word joiner, invisible operators, direction isolates
   [0xfeff, 0xfeff], // byte order mark
@@ -47,14 +48,28 @@ const BLANK: readonly Range[] = [
   [0xe0100, 0xe01ef], // variation selectors supplement
 ];
 
+/**
+ * The zero-width non-joiner and joiner. Real text needs them: Sinhala
+ * conjuncts, Persian words, and emoji made of two pictures. They are allowed
+ * only directly between two visible characters, where all they can do is
+ * change how those two join.
+ */
+const JOINERS: readonly Range[] = [[0x200c, 0x200d]];
+
 export const LABEL_MAX_LENGTH = 100;
 
 const within = (ranges: readonly Range[], point: number) => ranges.some(([first, last]) => point >= first && point <= last);
 
+/** In none of the three lists. `undefined` is the place before the start or after the end. */
+const visible = (point: number | undefined) => point !== undefined && !within(REFUSED, point) && !within(BLANK, point) && !within(JOINERS, point);
+
 /**
  * True for a label that may be stored as it is: 1 to 100 characters, counted
  * by code point as the database counts them, none of them a control or an
- * invisible format character, and at least one that can be seen.
+ * invisible format character, at least one that can be seen, and a joiner or
+ * non-joiner only directly between two visible characters: not at either
+ * end, not beside another one, and not beside a space, a filler or a
+ * variation selector.
  *
  * The lists are the characters known to be used for this, not a proof that
  * every other character is visible in every font.
@@ -64,5 +79,6 @@ export function isPlainLabel(label: string): boolean {
   const points = Array.from(label, (character) => character.codePointAt(0) ?? 0);
   if (points.length < 1 || points.length > LABEL_MAX_LENGTH) return false;
   if (points.some((point) => within(REFUSED, point))) return false;
-  return points.some((point) => !within(BLANK, point));
+  if (points.some((point, at) => within(JOINERS, point) && !(visible(points[at - 1]) && visible(points[at + 1])))) return false;
+  return points.some(visible);
 }

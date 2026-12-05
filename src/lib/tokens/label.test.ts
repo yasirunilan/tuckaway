@@ -55,4 +55,29 @@ describe("isPlainLabel", () => {
       expect(isPlainLabel(`a${String.fromCodePoint(point)}b`), `U+${point.toString(16)}`).toBe(true);
     }
   });
+
+  it("allows a joiner or non-joiner only between two visible characters, at every place in a label", () => {
+    const words = ["ab", "a b", `a${String.fromCodePoint(0xfe0f)}b`, `a${String.fromCodePoint(0x200d)}b`];
+    for (const joiner of [0x200c, 0x200d]) {
+      for (const word of words) {
+        const points = Array.from(word, (character) => character.codePointAt(0) ?? 0);
+        for (let at = 0; at <= points.length; at += 1) {
+          const label = String.fromCodePoint(...points.slice(0, at), joiner, ...points.slice(at));
+          const letter = (point: number | undefined) => point === 0x61 || point === 0x62;
+          const expected = letter(points[at - 1]) && letter(points[at]);
+          expect(isPlainLabel(label), `U+${joiner.toString(16)} at ${at} of ${JSON.stringify(word)}`).toBe(expected);
+        }
+      }
+    }
+  });
+
+  // Not a wish: a record of what the list does not cover (THREAT_MODEL.md,
+  // threat 53). If one of these starts to be refused, update that row.
+  it("still accepts invisible characters that are not on the list", () => {
+    for (const point of [0x1bca0, 0x13430, 0xe0fff, 0xe01f0, 0xfff0, 0xe000]) {
+      expect(isPlainLabel(`phone${String.fromCodePoint(point)}`), `U+${point.toString(16)}`).toBe(true);
+    }
+    // A combining mark with nothing to sit on.
+    expect(isPlainLabel(String.fromCodePoint(0x301))).toBe(true);
+  });
 });
