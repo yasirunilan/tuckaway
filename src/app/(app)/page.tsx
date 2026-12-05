@@ -3,19 +3,22 @@ import { Suspense } from "react";
 import { loadFirstPage } from "@/lib/items/deps";
 
 import { AddControl } from "./add-control";
-import { ItemList, LoadError, SectionLabel } from "./item-list";
+import { ItemList, LoadError } from "./item-list";
+import { SectionLabel } from "./item-row";
 import { SessionWatch } from "./session-watch";
 
 export default function Home() {
   return (
     <main className="mx-auto w-full md:w-[640px]">
       <h1 className="sr-only">Saved items</h1>
-      {/* Outside the boundary, so Save works while the list is still loading. */}
-      <AddControl />
       {/* Reading the session needs the request, so the list sits inside a boundary. */}
       <Suspense fallback={<ListSkeleton />}>
         <SavedItems />
       </Suspense>
+      {/* Outside the boundary, so Save works while the list is still loading.
+          After it, so the floating Save button follows the search box and the
+          list in the tab order. */}
+      <AddControl />
     </main>
   );
 }
@@ -46,6 +49,10 @@ function ListSkeleton() {
       <p role="status" className="sr-only">
         Loading your items…
       </p>
+      {/* Stands in for the search box, so the list does not move when the box arrives. Sized in rem, as the box is. */}
+      <div aria-hidden="true" className="px-4 pt-3 md:px-0">
+        <div className="h-[3.25rem] rounded-control bg-sunken" />
+      </div>
       <SectionLabel />
       <ul aria-hidden="true">
         {Array.from({ length: 6 }, (_unused, row) => (

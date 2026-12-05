@@ -1,0 +1,183 @@
+import { cleanQuery } from "./query";
+import type { SearchItem, SearchPage } from "./types";
+
+// What the search box and its results hold in the browser, as one value
+// changed by one pure function. Like the list, it is held for one account:
+// `searchFor` is asked on every render and answers with an empty search the
+// moment the account changes. It lives in memory only. The query is never
+// written to the address, to storage or into an announcement.
+
+/** A search starts this long after the last keystroke. */
+export const SEARCH_PAUSE_MS = 400;
+/** A request that takes longer than this says "Searching…". A faster one changes nothing until its answer. */
+export const SEARCHING_LABEL_MS = 300;
+/** Typing searches from this many characters. Enter searches from one. */
+export const MIN_TYPED_LENGTH = 2;
+
+export const SEARCHING_LABEL = "Searching…";
+const CLEARED = "Search cleared. Showing recent items.";
+
+export type SearchView =
+  /** No search is showing: the home list is. */
+  | { kind: "recent" }
+  | { kind: "results"; query: string; items: SearchItem[]; more: boolean }
+  | { kind: "none"; query: string }
+  | { kind: "error"; query: string }
+  | { kind: "signed_out"; query: string };
+
+export type SearchState = {
+  /** Whose search this is. */
+  owner: string;
+  /** What the box holds, exactly as typed. */
+  text: string;
+  /** What is on screen below the box. It stays while a newer search is on its way. */
+  view: SearchView;
+  /** The search in flight, and whether it has taken long enough to say so. */
+  pending: { query: string; slow: boolean } | null;
+  /**
+   * Whether the label reads "Searching…". It starts when a request has been
+   * slow and lasts until a reply for the newest query settles, across the
+   * pauses between one request and the next while typing goes on.
+   */
+  searching: boolean;
+  /** Read out by screen readers when it changes. Never holds the query. */
+  announcement: string;
+};
+
+/** What a finished request hands over: rows, or why there are none to show. */
+export type SearchOutcome = SearchPage | "signed_out" | null;
+
+export type SearchAction =
+  | { type: "type"; text: string }
+  | { type: "start"; query: string }
+  | { type: "slow"; query: string }
+  | { type: "settle"; query: string; outcome: SearchOutcome }
+  | { type: "clear" };
+
+export function startSearch(owner: string): SearchState {
+  return { owner, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "" };
+}
+
+/** The state to use for `owner`: what is held if it is theirs, otherwise an empty search. */
+export function searchFor(held: SearchState, owner: string): SearchState {
+  return held.owner === owner ? held : startSearch(owner);
+}
+
+/**
+ * The same words twice in a row would not be read out the second time,
+ * because nothing changed. A trailing no-break space makes the second one a
+ * change that cannot be seen or heard.
+ */
+function announce(now: string, text: string): string {
+  return now === text ? `${text} ` : text;
+}
+
+const length = (query: string) => Array.from(query).length;
+
+/** The query the view on screen answers, or null for the home list. */
+function viewQuery(view: SearchView): string | null {
+  return view.kind === "recent" ? null : view.query;
+}
+
+function settled(query: string, outcome: SearchOutcome): { view: SearchView; say: string } {
+  if (outcome === "signed_out") return { view: { kind: "signed_out", query }, say: "You've been signed out" };
+  if (outcome === null) return { view: { kind: "error", query }, say: "Search didn't work" };
+  if (outcome.items.length === 0) return { view: { kind: "none", query }, say: "No matches" };
+  const view: SearchView = { kind: "results", query, items: outcome.items, more: outcome.more };
+  if (outcome.more) return { view, say: "Best 50 matches shown. More items matched." };
+  return { view, say: outcome.items.length === 1 ? "1 match" : `${outcome.items.length} matches` };
+}
+
+export function searchReducer(now: SearchState, action: SearchAction): SearchState {
+  switch (action.type) {
+    case "type": {
+      const query = cleanQuery(action.text);
+      if (query === "") {
+        // Deleting the text is one of the ways of clearing a search.
+        const cleared = now.view.kind !== "recent";
+        return { ...now, text: action.text, view: { kind: "recent" }, pending: null, searching: false, announcement: cleared ? announce(now.announcement, CLEARED) : now.announcement };
+      }
+      // What is on screen stays until its replacement arrives, unless no
+      // replacement is coming: one character is not searched until Enter.
+      const keep = viewQuery(now.view) === query || length(query) >= MIN_TYPED_LENGTH;
+      const next = {
+        ...now,
+        text: action.text,
+        view: keep ? now.view : { kind: "recent" as const },
+        // An answer to a query that is no longer in the box is thrown away.
+        pending: now.pending?.query === query ? now.pending : null,
+      };
+      // Once "Searching…" is showing it stays while a reply is still to come:
+      // for the query in flight, or for the one typing is about to send. It
+      // does not drop back to the old label in the pause between the two.
+      return { ...next, searching: now.searching && (next.pending !== null || queryToSearch(next) !== null) };
+    }
+    case "start":
+      if (action.query === "" || action.query !== cleanQuery(now.text)) return now;
+      // A search that follows one already said to be slow is slow from the start.
+      return { ...now, pending: { query: action.query, slow: now.searching } };
+    case "slow":
+      return now.pending?.query === action.query && !now.pending.slow ? { ...now, pending: { ...now.pending, slow: true }, searching: true } : now;
+    case "settle": {
+      if (now.pending?.query !== action.query) return now;
+      const { view, say } = settled(action.query, action.outcome);
+      return { ...now, view, pending: null, searching: false, announcement: announce(now.announcement, say) };
+    }
+    case "clear": {
+      if (now.text === "" && now.view.kind === "recent" && now.pending === null) return now;
+      return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED) };
+    }
+  }
+}
+
+/**
+ * The query to search for once the typing pause has passed, or null. Two
+ * characters or more, not the query already answered (or already failed:
+ * that one is tried again by a press, not by itself), and not the one in
+ * flight.
+ */
+export function queryToSearch(state: SearchState): string | null {
+  const query = cleanQuery(state.text);
+  if (length(query) < MIN_TYPED_LENGTH) return null;
+  if (viewQuery(state.view) === query || state.pending?.query === query) return null;
+  return query;
+}
+
+/**
+ * The query Enter searches for at once, or null. One character is enough.
+ * A query whose rows or "no matches" are on screen is not sent again; one
+ * that failed is.
+ */
+export function queryToSubmit(state: SearchState): string | null {
+  const query = cleanQuery(state.text);
+  if (query === "" || state.pending?.query === query) return null;
+  const answered = state.view.kind === "results" || state.view.kind === "none";
+  return answered && viewQuery(state.view) === query ? null : query;
+}
+
+/** The query "Try again" sends: the one that failed, unless it is already on its way. */
+export function queryToRetry(state: SearchState): string | null {
+  return state.view.kind === "error" && state.pending === null ? state.view.query : null;
+}
+
+/**
+ * What a press of "Try again" does, in this order. The button is disabled
+ * while the query is in flight and removed when it settles, so the focus is
+ * moved to the search box first and is never left on a button that is going.
+ */
+export function retryFromButton(box: { focus(): void } | null, retry: () => void): void {
+  box?.focus();
+  retry();
+}
+
+/** The section label for a search view, or null when the view has none. The home list names its own. */
+export function resultsLabel(view: SearchView): string | null {
+  if (view.kind !== "results") return null;
+  if (view.more) return "Best 50 matches";
+  return view.items.length === 1 ? "1 match" : `${view.items.length} matches`;
+}
+
+/** Whether a search is in the box or on screen, so that "home" means "back to the list". */
+export function isSearching(state: SearchState): boolean {
+  return state.text !== "" || state.view.kind !== "recent" || state.pending !== null;
+}

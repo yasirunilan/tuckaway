@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: 5 December 2026. The data model, the access rules, the AI adapter, sign-in, the safe page fetcher, the job queue, the enrichment worker (for text notes, saved links and saved images), the capture endpoint (for a signed-in session) and the home screen (the list of saved items and the add control) are built and tested. The worker's link step is the only caller of the fetcher, and the home screen's add control is the only caller of capture. Everything else is design.
+Status: 5 December 2026. The data model, the access rules, the AI adapter, sign-in, the safe page fetcher, the job queue, the enrichment worker (for text notes, saved links and saved images), the capture endpoint (for a signed-in session or a capture token), capture tokens (the settings screen for creating and revoking them is not built), the home screen (the list of saved items and the add control) and search (one box on home, by keyword and, when an embedding model is set, by meaning) are built and tested. The worker's link step is the only caller of the fetcher, and the home screen's add control is the only caller of capture inside the app. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -51,13 +51,13 @@ flowchart LR
 
 | Part | Responsibility |
 |---|---|
-| Installable web app | Capture, search and browse. Compresses images on the device before upload. Built so far: sign-in and the home screen, which lists saved items and adds to them. Search, item detail and installing are not built. |
+| Installable web app | Capture, search and browse. Compresses images on the device before upload. Built so far: sign-in and the home screen, which lists saved items, adds to them and searches them. Item detail and installing are not built. |
 | Capture endpoint | Authenticates the request, checks the input, writes one item row and returns immediately. The database queues the job in the same transaction. For an image it first hands out an upload link. |
 | Job queue | Lives in Postgres. Holds work until a worker takes it. Retries failed jobs. |
 | Enrichment worker | Turns a raw item into a searchable one: fetches the page or reads the screenshot, then stores the title, summary, tags, text and vector. |
 | Safe page fetcher | The only component allowed to call arbitrary URLs. Blocks internal addresses. |
 | AI adapter | The only component that talks to an AI provider. |
-| Search endpoint | Combines keyword and meaning search, scoped to the signed-in user. |
+| Search endpoint | Combines keyword and meaning search, scoped to the signed-in user. Built: `POST /api/search`. |
 | Postgres | Items, full-text index, vector index, job queue, usage counters. |
 | File storage | Original images and thumbnails, private, under a per-user path. |
 
@@ -205,6 +205,7 @@ erDiagram
         bigint ai_input_tokens
         bigint ai_output_tokens
         bigint embedding_tokens
+        int search_embeddings "search queries sent to the embedding model"
     }
 ```
 
@@ -213,22 +214,35 @@ Isolation rules:
 - **Every table carries `user_id`.** This includes child tables, so a rule never has to join to find the owner.
 - **Child rows reference `(item_id, user_id)` together.** A child row cannot name a different owner than its item, even when written with the privileged key.
 - **An item's file must sit in its owner's folder.** A database check enforces this, so an item cannot point at another user's file.
-- **Signed-in users get column-level privileges.** They can set an item's link, note and "don't analyze" switch, but never its owner or status. Enrichment results, vectors and usage are read-only to them, and the job queue is unreachable.
+- **Signed-in users get column-level privileges.** They can set an item's link, note and "don't analyze" switch, but never its owner or status. Enrichment results, vectors and usage are read-only to them, and the job queue is unreachable. The one exception is made through a function, not a grant: `record_search_embedding` adds one search and its tokens to the caller's own usage row for the current UTC day, and can do nothing else. The function works the day out from the clock in UTC, so the time zone a caller asks the database API for does not choose the row.
 - **Row-level security is on for every table, deny by default.** A policy allows a row only when its `user_id` matches the signed-in user.
 - **An item can only name a token of its own owner.** `items` references `(capture_token_id, user_id)` together, so the rule holds even when written with the privileged key. Signed-in users can read the column on their own items and cannot set or change it. Deleting a token keeps its items and clears the column on them; the owner is never touched.
 - **A token's hash has a fixed shape and its revocation is write-once.** A check allows only a lowercase hex SHA-256 in `token_hash`, so a plain token cannot be stored by mistake. A trigger keeps `revoked_at` once it is set and uses the database's own time, so neither a session nor the privileged key can bring a revoked token back.
 - **The privileged database key is used only by the worker and by the capture-token code.** Worker queries always filter by the job's `user_id`, and the worker's file reads stay inside that user's folder. The token code is two modules: `src/lib/tokens/manage.ts` creates a token for the signed-in user and passes that session's user id; `src/lib/capture/token-context.ts` saves through a database function that derives the owner from the token's hash, and touches storage only at paths inside the folder of the user that the database returned for that hash. A lint rule names these two files; no other file outside the worker may load the key's client.
+- **A signed-in user can call exactly two database functions, and neither takes a user or an item as a parameter.** `search_items` runs with the caller's rights, so row-level security applies to every table it reads, and it also filters every table by `auth.uid()` itself. `record_search_embedding` runs with its owner's rights and writes only the row of `auth.uid()`. Signed-out visitors, PUBLIC and the service role cannot run either; the capture-token functions are for the service role only. `tests/db/catalog.test.ts` holds the exact list and fails when a function is added to it without review.
 - **No database views without caller-level security.** Views run as their creator by default and would bypass the rules.
 - **Files live under a per-user path.** Storage policies apply the same ownership rule as the tables.
 - **Automated tests sign in as user A and try to read, change and delete user B's rows and files.** These run on every change and must all fail to access anything.
 
 ## 4. Search
 
-- **Two signals over the same items:** a full-text index for exact words and stored vectors for meaning.
-- **Vectors are compared exactly, not approximately, for now.** The embedding model is a setting and models differ in vector size, so the column has no fixed size and no approximate index. Search is scoped to one user, so an exact scan over that user's vectors is fast. An approximate index per model size can be added when one library gets large.
-- **Embeddings are optional.** With no embedding model configured, search is keyword-only.
-- **One query runs both and merges the rankings.** Items that score well on either list rise to the top.
-- **Every query is filtered by `user_id` first.** Search cost depends on one person's items, not on the total number of users.
+Built in USE-20. One database function, `search_items`, does the whole search for the signed-in user.
+
+- **Two signals over the same items:** the full-text columns for words and the stored vectors for meaning.
+- **What a word can match.** The title (weight A), the summary and tags (B) and the page or image text (C) of `item_content`; the note (A) and the words of the link (D) of `items`. A link is cut into its runs of letters and digits before indexing, with `https://` and a leading `www.` removed, so "pricing" finds `https://example.com/blog/pricing-guide`. The weights are how the function tells which field matched.
+- **How a query becomes terms.** The query is cut to 200 characters and parsed with the English configuration, twice: as typed, and with ASCII punctuation turned into spaces, so that "example.com" also yields "example" and "com". The terms are the lexemes in the order typed, at most 12. Each is matched as a quoted prefix, so "pric" finds "pricing" and "prices". Search operators in the query are plain text. There is no typo tolerance, no stemming for languages other than English, and no match inside a word. Text in other scripts, such as Sinhala, is matched by whole word or word start.
+- **Keyword ranking.** Items holding more of the terms come first, then `ts_rank` with length normalisation, then newest. The best 100 go on.
+- **Meaning ranking.** When the app passes a query vector, the caller's vectors of the same model and the same size are compared exactly by cosine distance, and the nearest 50 that are at least as similar as the floor (`SEARCH_MIN_SIMILARITY`, default 0.35) go on. A vector that cannot be used (wrong shape, not finite, too large, no model named) is ignored and the keyword half still answers.
+- **Meaning search has never run against a real embedding model.** The similarity floor (0.35) and the wait for the embedding model (1,500 ms) were chosen with the fake model only. Neither has been measured against a real model, and both must be measured before meaning results are relied on (USE-27).
+- **One ranked list.** The two lists are merged by reciprocal rank fusion (k = 60): a place on either list counts and a place on both counts more. The app asks for 51 rows and shows 50, so it knows whether more matched. The function never returns more than 51.
+- **Each row says why it matched:** any of title, description (summary or tags), text, note, link, and meaning. The app turns these into one line of words; no excerpt and no highlighting is produced anywhere.
+- **Vectors are compared exactly, not approximately, for now.** The embedding model is a setting and models differ in vector size, so the column has no fixed size and no approximate index. An approximate index per model size can be added when one library gets large.
+- **Embeddings are optional.** With no embedding model configured, search is keyword-only and the screen is the same.
+- **Every table reference is filtered by `user_id`.** Ranking uses `ts_rank` and cosine distance only, which read no statistics over other rows, so another user's data cannot change the caller's results or their order. On a small table the planner may still read other users' rows from disk and discard them by the filter; they are never returned or ranked.
+- **What is not found.** An image saved without a note that is pending, failed or marked "don't analyze" has no text at all, and cannot be found by search. The no-matches screen says so.
+- **Measured.** With 1,000 items for the caller (200 of them with 20,000 characters of page text, all with 64-number vectors) and 1,000 for another account, the slowest of 20 searches through the endpoint with the fake model took under 100 ms on a developer laptop against the local stack. `tests/db/search-route.test.ts` repeats the measurement and fails at one second. A hosted database and a live embedding model have not been timed.
+- **Changing the search text rewrites the table.** The migration replaces the stored `items.search_text` expression, which rewrites `items` under a lock. That is fine while there is no production data; a later change of this kind on a large table needs a different method.
+- **Other accounts and response time.** QA timed direct calls with 5,000 rows in another account: over medians of 150 calls there was no per-word difference (2.7 ms against 2.5 to 2.7 ms). That is a measurement at that size, not a guarantee.
 - **Query understanding comes later.** A small model call can turn "pricing article from around March" into a text query plus a date filter.
 
 ## 5. AI adapter
@@ -242,8 +256,8 @@ The adapter is one internal interface with three jobs:
 | Answer (later) | Question and retrieved items | Answer with references to items |
 
 - **Provider, model, key and endpoint are settings, chosen per job.** Anthropic, OpenAI, Google, Vercel AI Gateway and any OpenAI-compatible endpoint are supported. The last covers other gateways and local models.
-- **A built-in `fake` provider needs no key.** It makes no network call and returns a placeholder description and a small vector that depend only on the input. It exists for local development and tests. It does not read images: for an image it returns a placeholder text that names the image's type, length and a fingerprint of its bytes. Every stored result records the model that produced it, so fake results are easy to spot.
-- **No provider-specific code outside the adapter.** The rest of the app sees only the three jobs.
+- **A built-in `fake` provider needs no key.** It makes no network call and returns a placeholder description and a small vector that depend only on the input. The vector counts the text's words into 64 slots, after replacing five fixed words with a synonym (automobile with car, physician with doctor, film with movie, sofa with couch, purchase with buy), so that tests can show a match on meaning that shares no word. Its embedding model is `embed-v2`; `embed-v1` vectors, made before the synonyms, are not compared with it. It exists for local development and tests. It does not read images: for an image it returns a placeholder text that names the image's type, length and a fingerprint of its bytes. Every stored result records the model that produced it, so fake results are easy to spot.
+- **No provider-specific code outside the adapter.** The rest of the app sees only the three jobs. Search uses the embed job alone, through an embedder built from the `AI_EMBED_*` settings only, so it works whether or not the describe job is set up.
 - **Every reply is validated against a fixed schema.** An invalid reply is retried once, then the item falls back to minimal metadata and still becomes ready. For a note that is its first line. For a link it is the page's own title (or the first line of its text, or the host of the saved address) and the page's text, with no summary and no tags. For an image it is the first line of the owner's note, or "Saved image" when there is no note, with the type `image` and no summary, tags or text: nothing is known about the picture without the model. The item is ready and is found by date.
 - **Each vector records the model that produced it.** Vectors from different models cannot be mixed, so changing the embedding model means re-indexing from the stored text with one command.
 - **A comparison script runs a fixed set of sample items through any model.** It reports quality and cost, so a switch is a measured decision.
@@ -352,6 +366,20 @@ A device that cannot hold a session, such as the iPhone Shortcut, saves with a c
 - **An unknown address gets a page with a way home.** There is no layout above the two root layouts, so a not-found page cannot come from one. A catch-all route in the signed-in area answers every address no other route does with that area's not-found page, top bar included; the proxy has already sent a signed-out visitor to sign-in. `src/app/global-not-found.tsx`, built on the shared shell so it has the language, fonts and styles, is what Next.js uses when no root layout applies; it needs the `experimental.globalNotFound` setting in `next.config.ts`, which Next.js documents for apps with several root layouts. With the catch-all in place no request was seen to reach it in a production build: it is the fallback should the catch-all be removed. Neither page reads or shows anything saved. One wart: the proxy does not gate `/_next/static/`, so an unknown address under it is answered by the catch-all for a signed-out visitor too, who then sees the signed-in area's top bar around the not-found page. It holds no data, and its Save is refused with 401. The catch-all also answers unknown `/api/...` addresses, with the HTML page for a signed-in request.
 - **A cursor the database refuses is logged.** That path means the cursor check let through a value it should not have. It writes one fixed line with no content, `{"source":"items","event":"list","outcome":"cursor_refused_by_database"}`, and answers 400.
 
+### Search endpoint (built, Phase 1)
+
+- **One endpoint, `POST /api/search`, with the body `{ "q": "..." }`.** The query is in the body so that it is never in an address, a referrer or an access log. The route offers no other method. It checks, in order: the session (401, the same body as every other refusal), that the request came from the app's own pages (403), the page's account header (409 `account_changed`), that the body is JSON (415), its size (413, at most 4,096 bytes) and its content (400). Unknown fields are refused, so no field can name a user, an item, a model or a limit.
+- **The query is cleaned, not interpreted.** It must be text of 1 to 200 characters after control characters become spaces and the ends are trimmed, with no U+0000 and no half surrogate pair. Nothing in it is an operator.
+- **A capture token cannot search.** `/api/search` is not on the proxy's public list, and the handler accepts a session only: a request with a `Bearer` token is refused with 401 by the proxy and by the route. A test sends a live token both ways.
+- **Search runs as the signed-in user.** The handler calls `search_items` and `record_search_embedding` through the user's own client. Nothing on this path can load the privileged key; a test deletes the key from the environment and a boundary test refuses the import.
+- **The meaning half is optional and never fails a search.** With no embedding model set, no provider is called and no counter is read. With one set, the handler reads `usage.search_embeddings` for the user and the current UTC day, the same day the counting function writes; below the daily cap (`SEARCH_DAILY_EMBED_CAP`, default 1,000; 0 turns it off) it embeds the query once, with retries off and a deadline (`SEARCH_EMBED_TIMEOUT_MS`, default 1,500), and passes the vector to the search. A provider error, a timeout, a vector that cannot be used, a counter that cannot be read, the cap being reached, or wrong `AI_EMBED_*` or `SEARCH_*` settings all end the same way: keyword results, the same reply shape, and nothing on screen. Only the log line's `embed` code differs. If the search with a vector fails, it is run once more without one.
+- **Each query sent to the provider is counted, by the user's own call.** After the provider was called, also when it failed or timed out, the handler calls `record_search_embedding` with the token count (0 to 10,000). A user can call that function directly and raise their own count, which only brings their own cap closer; they cannot lower it and cannot touch another user's.
+- **The reply is rows for a list and nothing else:** the home list's row shape, where the title came from, which fields matched and whether meaning did, `more`, and `owner`. No score, no excerpt, no file path, no more of a note than a title shows. Every reply the handler writes, of any status, is marked `private, no-store`. The route has a `POST` handler only, so the 405 that answers any other method is written by the framework and has no body. For `GET` and `HEAD` it has no `Cache-Control` header; for other methods the proxy adds `private, no-store`, as it does to every reply to a request that is not `GET` or `HEAD`. The browser uses no row from a reply whose owner is not the page's.
+- **The log holds codes and numbers.** One line per request: the outcome, the `embed` code, whether the count was written, the number of rows and the time taken. The logger drops every other field. The query, its length, its terms, the user and provider errors are never logged; a provider error is dropped without being read, because it can quote the request.
+- **Every call is given up.** The counter read after 2 seconds, each database call after 5, the embedding after its deadline. A failed keyword search is the only path to a 500, with the fixed body `server_error`.
+- **In the browser the search is state in memory, per account.** The box searches 400 ms after typing stops, from two characters, and on Enter from one; a newer search aborts the earlier request, and an answer to a query no longer in the box is dropped. The query is not put in the address, in history or in storage. The state is keyed to the account the page was drawn for and is not used for another; `account_changed` takes the box and the results down with the list. The rules are pure functions in `src/lib/search/state.ts`.
+- **When a model is set, each pause in typing sends the text typed so far to the embedding provider.** This, the silent fallback at the cap, the lack of typo tolerance and a user raising their own counter are open questions for the owner; see the threat model.
+
 ### Safe page fetcher
 
 `src/lib/fetcher/` exports `fetchPage(url, { signal? })`. It is the only path from the server to an address that a user or a page chose.
@@ -407,6 +435,11 @@ Design choices that keep growth to configuration changes:
 | Queue location | Inside Postgres | One fewer service, and portable to any Postgres. |
 | Vector search | pgvector in the same database | Keyword and meaning search in one query, with the same access rules. |
 | Vector index | None yet; exact search per user | Keeps the embedding model swappable. Revisit when a single library is large. |
+| Where search runs | One database function with the caller's rights, called through the user's own session (built, Phase 1) | Both signals and the merge happen in one round trip, and row-level security decides what it can read. The service key is not involved. |
+| Merging keyword and meaning results | Reciprocal rank fusion, k = 60 (built, Phase 1) | Text rank and cosine similarity are not on one scale. Places are. |
+| Search request | `POST` with the query in a JSON body (built, Phase 1) | A query in an address reaches logs, history and referrers. |
+| Counting search embeddings | A narrow function that adds to the caller's own usage row (built, Phase 1) | Users have no write access to usage, and search does not hold the service key. The function takes no user and can only add. |
+| Meaning search failing | Keyword results, silently (built, Phase 1; the silence is an open question for the owner) | A search that half works is better than an error, and the screen never hints at a model. |
 | Job creation | A database trigger on item insert | The item and its job are saved together or not at all, whichever path created the item. |
 | Job claiming | Database functions with `FOR UPDATE SKIP LOCKED` and a lock token | Two workers never take the same job, a stale worker cannot write, and the final write is one transaction. Plain Postgres, so still portable. |
 | Worker trigger | A route protected by a server secret; the scheduler is chosen in the first deployment issue (USE-26) | No always-on server. Any scheduler that can send one header can start a run. |

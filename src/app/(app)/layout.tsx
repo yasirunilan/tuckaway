@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button } from "@/components/button";
 import { signOut } from "@/lib/auth/actions";
 
 import { Document, documentMetadata } from "../document";
 import { TopBarSave } from "./add-control";
 import { SaveProvider } from "./save-provider";
+import { Wordmark } from "./wordmark";
 
 export const metadata: Metadata = documentMetadata;
 
@@ -37,9 +37,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         <header className="border-b border-border">
           {/* From 768px the bar's content lines up with the 640px content column. */}
           <div className="mx-auto flex min-h-14 w-full items-center justify-between px-4 md:w-[640px] md:px-0">
-            <Link href="/" aria-label="Tuckaway, home" className={`flex min-h-11 items-center font-serif text-wordmark font-medium ${FOCUS}`}>
-              Tuckaway
-            </Link>
+            <Wordmark />
             <div className="flex items-center gap-2">
               <TopBarSave />
               <TopBarAction />

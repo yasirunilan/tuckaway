@@ -111,7 +111,7 @@ describe("one worker run with the fake AI setting and no AI key", () => {
     expect(await itemStatus(note.itemId)).toBe("ready");
     const vectors = await admin.from("item_embeddings").select("user_id, model, dimensions, embedding").eq("item_id", note.itemId);
     expect(vectors.data).toHaveLength(1);
-    expect(vectors.data![0]).toMatchObject({ user_id: a.id, model: "fake/embed-v1", dimensions: FAKE_EMBEDDING_DIMENSIONS });
+    expect(vectors.data![0]).toMatchObject({ user_id: a.id, model: "fake/embed-v2", dimensions: FAKE_EMBEDDING_DIMENSIONS });
     expect(JSON.parse(vectors.data![0].embedding)).toHaveLength(FAKE_EMBEDDING_DIMENSIONS);
   });
 

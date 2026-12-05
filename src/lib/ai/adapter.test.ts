@@ -1,7 +1,7 @@
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
-import { createAiAdapter, MAX_EMBED_CHARS, MAX_INPUT_CHARS } from "./adapter";
+import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_CHARS, MAX_INPUT_CHARS } from "./adapter";
 
 const usage = {
   inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
@@ -165,5 +165,42 @@ describe("embed", () => {
     const [value] = embedModel.doEmbedCalls[0].values;
     expect(value.isWellFormed()).toBe(true);
     expect(value.length).toBe(MAX_EMBED_CHARS - 1);
+  });
+});
+
+// Search embeds a query without the describe job being set up at all (USE-20).
+describe("an embedder on its own", () => {
+  it("embeds with the model's id, and returns null for blank text without a call", async () => {
+    const model = new MockEmbeddingModelV4({ doEmbed: async () => ({ embeddings: [[0.6, 0.8]], usage: { tokens: 3 }, warnings: [] }) });
+    const embedder = createEmbedder({ model, id: "fake/embed" });
+    expect(embedder.model).toBe("fake/embed");
+    expect(await embedder.embed(" car ")).toEqual({ embedding: [0.6, 0.8], dimensions: 2, model: "fake/embed", tokens: 3 });
+    expect(await embedder.embed(" \n ")).toBeNull();
+    expect(model.doEmbedCalls).toHaveLength(1);
+    expect(model.doEmbedCalls[0].values).toEqual(["car"]);
+  });
+
+  it("calls a failing provider once when retries are turned off", async () => {
+    const once = new MockEmbeddingModelV4({
+      doEmbed: async () => {
+        throw Object.assign(new Error("overloaded"), { isRetryable: true });
+      },
+    });
+    await expect(createEmbedder({ model: once, id: "fake/embed" }).embed("car", { maxRetries: 0 })).rejects.toThrow();
+    expect(once.doEmbedCalls).toHaveLength(1);
+  });
+
+  it("hands the caller's stop signal to the provider", async () => {
+    const model = new MockEmbeddingModelV4({ doEmbed: async () => ({ embeddings: [[1]], usage: { tokens: 1 }, warnings: [] }) });
+    const stop = new AbortController();
+    await createEmbedder({ model, id: "fake/embed" }).embed("car", { signal: stop.signal, maxRetries: 0 });
+    expect(model.doEmbedCalls[0].abortSignal).toBe(stop.signal);
+  });
+
+  it("is built from the embed settings alone, and is absent when there are none", async () => {
+    expect(createEmbedderFromConfig(null)).toBeNull();
+    const embedder = createEmbedderFromConfig({ provider: "fake", model: "embed-v2" });
+    expect(embedder?.model).toBe("fake/embed-v2");
+    expect((await embedder!.embed("car"))?.dimensions).toBe(64);
   });
 });

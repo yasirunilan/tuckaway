@@ -211,7 +211,7 @@ describe("a saved image, with the fake AI setting", () => {
     });
     expect(content!.summary).toMatch(/fake model/);
     expect(content!.tags.length).toBeGreaterThan(0);
-    expect(await vectorsOf(image.itemId)).toEqual([{ user_id: a.id, model: "fake/embed-v1" }]);
+    expect(await vectorsOf(image.itemId)).toEqual([{ user_id: a.id, model: "fake/embed-v2" }]);
     expect(await getJob(image.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null, lock_token: null });
 
     // The tokens used are on the owner's counters.
@@ -758,7 +758,7 @@ describe("one user's image job and another user's file", () => {
     // Positive side first: Alice's image was really processed.
     expect(await itemStatus(mine.itemId)).toBe("ready");
     expect(await contentOf(mine.itemId)).toMatchObject({ user_id: a.id });
-    expect(await vectorsOf(mine.itemId)).toEqual([{ user_id: a.id, model: "fake/embed-v1" }]);
+    expect(await vectorsOf(mine.itemId)).toEqual([{ user_id: a.id, model: "fake/embed-v2" }]);
     expect(reads).toContain(mine.path);
     expect(reads.filter((path) => path.startsWith(`${b.id}/`))).toEqual([]);
 

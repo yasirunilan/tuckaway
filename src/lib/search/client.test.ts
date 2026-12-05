@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+
+import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+
+import { fetchSearch, type Fetcher } from "./client";
+import { handleSearch, type SearchDeps } from "./handlers";
+import { createSearchLogger } from "./log";
+import { row, stubClient, type Script } from "./testing";
+
+// The browser's side of a search, against the real handler: what the page
+// sends, and what it will and will not take from a reply.
+
+const ALICE = "11111111-1111-4111-8111-111111111111";
+const BOB = "22222222-2222-4222-8222-222222222222";
+const HOST = "tuckaway.example";
+const STORAGE = "http://storage.test";
+const QUERY = "SENTINEL pricing";
+
+type Seen = { url: string; init: RequestInit };
+
+/** A fetch that reaches the handler as the browser would, signed in as `session`. */
+function browser(session: string | null, script: Script = { search: [{ data: [row()], error: null }] }): { fetcher: Fetcher; seen: Seen[] } {
+  const seen: Seen[] = [];
+  const { client } = stubClient(script);
+  const deps: SearchDeps = {
+    authenticate: async () => (session ? { userId: session, supabase: client } : null),
+    meaning: () => ({ state: "off" }),
+    storageBase: () => STORAGE,
+    log: createSearchLogger(() => {}),
+    now: Date.now,
+  };
+  const fetcher: Fetcher = (url, init) => {
+    seen.push({ url, init });
+    const headers = new Headers(init.headers);
+    headers.set("host", HOST);
+    headers.set("origin", `https://${HOST}`);
+    headers.set("sec-fetch-site", "same-origin");
+    return handleSearch(new Request(`https://${HOST}${url}`, { ...init, headers }), deps);
+  };
+  return { fetcher, seen };
+}
+
+const replying = (status: number, body: unknown): Fetcher => async () => (typeof body === "string" ? new Response(body, { status }) : Response.json(body, { status }));
+const never = new AbortController().signal;
+const good = (change: Record<string, unknown> = {}) => ({
+  id: crypto.randomUUID(),
+  kind: "note",
+  status: "ready",
+  title: "A title",
+  site: null,
+  notAnalyzed: false,
+  createdAt: "2026-12-05T11:00:00+00:00",
+  thumbUrl: null,
+  titleFrom: "title",
+  match: { in: ["note"], meaning: false },
+  ...change,
+});
+
+describe("fetchSearch", () => {
+  it("posts the query in the body, never in the address, and names the page's account", async () => {
+    const { fetcher, seen } = browser(ALICE);
+    const result = await fetchSearch(fetcher, QUERY, STORAGE, ALICE, never);
+    expect(result).toMatchObject({ more: false });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBe("/api/search");
+    expect(seen[0].url).not.toContain("SENTINEL");
+    expect(seen[0].init.method).toBe("POST");
+    expect(JSON.parse(String(seen[0].init.body))).toEqual({ q: QUERY });
+    const headers = new Headers(seen[0].init.headers);
+    expect(headers.get(PAGE_ACCOUNT_HEADER)).toBe(ALICE);
+    expect(headers.get("content-type")).toBe("application/json");
+  });
+
+  it("hands on the rows with why they matched", async () => {
+    const link = row({ kind: "link", source_url: "https://example.com/pricing", user_note: null, matched: ["link", "meaning"] });
+    const { fetcher } = browser(ALICE, { search: [{ data: [link], error: null }] });
+    const result = await fetchSearch(fetcher, QUERY, STORAGE, ALICE, never);
+    expect(result).toEqual({
+      more: false,
+      items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, titleFrom: "link", match: { in: ["link"], meaning: true } }],
+    });
+  });
+
+  it("reports the end of the session, and the session having become another account's", async () => {
+    expect(await fetchSearch(browser(null).fetcher, QUERY, STORAGE, ALICE, never)).toBe("signed_out");
+    // The page was drawn for Alice; the cookie is now Bob's.
+    expect(await fetchSearch(browser(BOB).fetcher, QUERY, STORAGE, ALICE, never)).toBe("account_changed");
+  });
+
+  it("uses no row from a reply that is for another account, even one that looks complete", async () => {
+    const reply = { items: [good()], more: false, owner: BOB };
+    expect(await fetchSearch(replying(200, reply), QUERY, STORAGE, ALICE, never)).toBe("account_changed");
+    expect(await fetchSearch(replying(200, { items: [good()], more: false }), QUERY, STORAGE, ALICE, never)).toBe("account_changed");
+  });
+
+  it.each([
+    ["a server error", replying(500, { error: "server_error" })],
+    ["a refusal", replying(400, { error: "invalid_query" })],
+    ["another 409", replying(409, { error: "conflict" })],
+    ["a reply that is not JSON", replying(200, "<html>")],
+    ["JSON null", replying(200, "null")],
+    ["no list", replying(200, { owner: ALICE, more: false })],
+    ["a row of another shape", replying(200, { owner: ALICE, items: [{ id: 1 }] })],
+    ["a row with no reason", replying(200, { owner: ALICE, items: [{ ...good(), match: null }] })],
+    ["a row with an unknown title source", replying(200, { owner: ALICE, items: [good({ titleFrom: "<b>" })] })],
+    ["more rows than a search returns", replying(200, { owner: ALICE, items: Array.from({ length: 51 }, () => good()) })],
+    [
+      "a request that never arrived",
+      async () => {
+        throw new TypeError("fetch failed");
+      },
+    ],
+  ])("reports %s as not having worked", async (_name, fetcher) => {
+    expect(await fetchSearch(fetcher as Fetcher, QUERY, STORAGE, ALICE, never)).toBeNull();
+  });
+
+  it("keeps only reasons it knows, an image link only from this app's storage, and no markup anywhere", async () => {
+    const reply = {
+      owner: ALICE,
+      more: "yes",
+      items: [good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }), good({ kind: "image", thumbUrl: `${STORAGE}/sign/a.webp?token=t` })],
+    };
+    const result = await fetchSearch(replying(200, reply), QUERY, STORAGE, ALICE, never);
+    if (!result || typeof result === "string") throw new Error("expected rows");
+    expect(result.more).toBe(false);
+    expect(result.items[0].thumbUrl).toBeNull();
+    expect(result.items[0].match).toEqual({ in: ["note", "link"], meaning: false });
+    expect(result.items[1].thumbUrl).toBe(`${STORAGE}/sign/a.webp?token=t`);
+  });
+
+  it("reports a search that was given up as such, not as a failure", async () => {
+    const stop = new AbortController();
+    const hanging: Fetcher = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    const pending = fetchSearch(hanging, QUERY, STORAGE, ALICE, stop.signal);
+    stop.abort();
+    expect(await pending).toBe("aborted");
+  });
+});

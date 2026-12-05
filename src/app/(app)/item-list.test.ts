@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { toListItem, type ItemSource, type ListItem } from "@/lib/items/summary";
 import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
+import { searchReducer, startSearch, type SearchAction, type SearchState } from "@/lib/search/state";
+import type { SearchItem } from "@/lib/search/types";
 
 import { ItemList, LoadError } from "./item-list";
 import { SaveProvider } from "./save-provider";
@@ -36,9 +38,9 @@ function source(change: Partial<ItemSource>): ItemSource {
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
 
-function render(items: ListItem[], nextCursor: string | null = null, owner = ALICE, shared: SaveState = INITIAL_SAVE_STATE): string {
+function render(items: ListItem[], nextCursor: string | null = null, owner = ALICE, shared: SaveState = INITIAL_SAVE_STATE, search?: SearchState): string {
   return renderToStaticMarkup(
-    createElement(SaveProvider, { initial: shared }, createElement(ItemList, { owner, initial: { items, nextCursor }, serverNow: NOW })),
+    createElement(SaveProvider, { initial: shared }, createElement(ItemList, { owner, initial: { items, nextCursor }, serverNow: NOW, search })),
   );
 }
 
@@ -62,10 +64,12 @@ const HOSTILE = [
 // in text and in attribute values, so each real tag in the output is one the
 // list wrote. Saved text that became markup would show up as a tag or an
 // attribute that is not on these lists.
-const TAGS = new Set(["section", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "svg", "path", "rect", "circle"]);
+// The search box adds a label, an input and, for a signed-out search, one link.
+const TAGS = new Set(["section", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "svg", "path", "rect", "circle", "label", "input", "a"]);
 const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "aria-hidden", "focusable", "dateTime"],
   ...["src", "alt", "loading", "decoding", "referrerPolicy"],
+  ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 
@@ -281,5 +285,160 @@ describe("the out-of-date notice", () => {
 
   it("is not shown while the page is current", () => {
     expect(render(rows)).not.toContain("This tab is out of date");
+  });
+});
+
+// Search (USE-20): the box above the list, and the results in the list's place.
+describe("search on home", () => {
+  const home = [toListItem(source({ title: "home-row" }))];
+  const QUERY = "SENTINEL-query";
+
+  function found(change: Partial<SearchItem> = {}): SearchItem {
+    return { ...toListItem(source({ title: "A found page" })), titleFrom: "title", match: { in: ["note"], meaning: false }, ...change };
+  }
+
+  function searched(owner: string, ...actions: SearchAction[]): SearchState {
+    const first: SearchAction[] = [
+      { type: "type", text: QUERY },
+      { type: "start", query: QUERY },
+    ];
+    return [...first, ...actions].reduce(searchReducer, startSearch(owner));
+  }
+
+  const settled = (outcome: Extract<SearchAction, { type: "settle" }>["outcome"], owner = ALICE) => searched(owner, { type: "settle", query: QUERY, outcome });
+  const show = (state: SearchState, owner = ALICE, shared: SaveState = INITIAL_SAVE_STATE) => render(home, null, owner, shared, state);
+
+  it("puts one labelled box above the list, and nothing that hints at a missing model", () => {
+    const html = render(home);
+    expect(html).toContain('<div role="search"');
+    expect(html).toContain('<label for="search-box" class="sr-only">Search everything you&#x27;ve saved</label>');
+    expect(html).toContain('placeholder="Search everything you&#x27;ve saved"');
+    expect(html).toContain('maxLength="200"');
+    expect(html).toContain('autoComplete="off"');
+    // The room kept for the icons is in px, like the icons, so it does not grow with text size.
+    expect(html).toMatch(/<input[^>]*class="[^"]*\bpl-\[48px\][^"]*\bpr-\[16px\]/);
+    expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("home-row"));
+    // An empty box has no clear button, and the status region is empty.
+    expect(html).not.toContain("Clear search");
+    expect(html).toContain('<p role="status" class="sr-only"></p>');
+    expect(html).not.toMatch(/keyword|semantic|embedding|model|\bAI\b/i);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("shows no box when nothing is saved", () => {
+    expect(render([])).not.toContain('role="search"');
+  });
+
+  it("shows the results in the list's place, in the order given, each with why it matched", () => {
+    const items = [
+      found({ title: "first-result", match: { in: ["note", "description"], meaning: true } }),
+      found({ title: "second-result", kind: "image", match: { in: ["text"], meaning: false } }),
+      found({ title: "third-result", match: { in: [], meaning: true } }),
+      found({ title: "fourth-result", match: { in: ["title"], meaning: false } }),
+    ];
+    const html = show(settled({ items, more: false }));
+    expect(html).not.toContain("home-row");
+    expect(html).not.toContain("Recent");
+    expect(html).toContain("4 matches");
+    const order = ["first-result", "second-result", "third-result", "fourth-result"].map((title) => html.indexOf(title));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html).toContain('<p class="mt-0.5 text-meta text-muted">Found in your note and the description</p>');
+    expect(html).toContain("Found in the text in the image");
+    expect(html).toContain("Similar in meaning");
+    expect(html.match(/Found in|Similar in meaning/g)).toHaveLength(3);
+    expect(html).toContain('aria-label="Clear search"');
+    expect(html).toContain('<p role="status" class="sr-only">4 matches</p>');
+    expect(html).not.toContain("These are the 50 best matches");
+    expect(html).not.toMatch(/keyword|semantic|embedding|model|\bAI\b/i);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("says so when only the best 50 are shown", () => {
+    const html = show(settled({ items: Array.from({ length: 50 }, () => found()), more: true }));
+    expect(html).toContain("Best 50 matches");
+    expect(html).toContain("These are the 50 best matches. More items matched, so add a word to narrow it down.");
+    expect(html.match(/<li/g)).toHaveLength(50);
+  });
+
+  it.each(HOSTILE)("shows a hostile title in a result as text, and never marks up the match: %s", (text) => {
+    const html = show(settled({ items: [found({ title: text })], more: false }));
+    expectOnlyOwnMarkup(html);
+    expect(html).toContain(`<bdi>${escaped(text)}</bdi>`);
+    expect(html).not.toContain("<mark");
+    expect(html).not.toContain("<a");
+  });
+
+  it("puts the query nowhere but the box", () => {
+    for (const state of [settled({ items: [found()], more: false }), settled({ items: [], more: false }), settled(null), settled("signed_out")]) {
+      const html = show(state);
+      expect(html.split(QUERY)).toHaveLength(2);
+      expect(html).toContain(`value="${QUERY}"`);
+    }
+  });
+
+  it("says plainly that nothing matched, and what search cannot find", () => {
+    const html = show(settled({ items: [], more: false }));
+    expect(html).toContain("No matches");
+    expect(html).toContain("Try fewer words or a different spelling. Search doesn&#x27;t fix typing mistakes.");
+    expect(html).toContain("Pictures saved without a note can only be found once they&#x27;ve been described.");
+    expect(html).toContain("Clear search");
+    expect(html).not.toContain("home-row");
+    expect(html).not.toContain("<ul");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("shows the error with a way to try again", () => {
+    const html = show(settled(null));
+    expect(html).toContain("Search didn&#x27;t work");
+    expect(html).toMatch(/<button type="button" class="[^"]*">Try again<\/button>/);
+    // While the same query is on its way again the button cannot be pressed twice.
+    expect(show(searched(ALICE, { type: "settle", query: QUERY, outcome: null }, { type: "start", query: QUERY }))).toMatch(/<button type="button" disabled="" class="[^"]*">Try again<\/button>/);
+    expect(html).not.toContain("home-row");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("shows signed out with one link, to the sign-in page, and no rows", () => {
+    const html = show(settled("signed_out"));
+    expect(html).toContain("You&#x27;ve been signed out. Sign in again to search.");
+    expect(html.match(/<a /g)).toHaveLength(1);
+    expect(html).toContain('<a href="/sign-in"');
+    expect(html).not.toContain("<ul");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("keeps the list on screen while a search is on its way, and says Searching once it is slow", () => {
+    const waiting = show(searched(ALICE));
+    expect(waiting).toContain("home-row");
+    expect(waiting).toContain("Recent");
+    expect(waiting).toContain('aria-busy="true"');
+    const slow = show(searched(ALICE, { type: "slow", query: QUERY }));
+    expect(slow).toContain("home-row");
+    expect(slow).toContain("Searching…");
+    expect(slow).not.toContain("Recent");
+  });
+
+  // Threat 53, for search: results held for one account are never drawn for another.
+  it("shows another account none of the results or the query held for the last one", () => {
+    const alices = settled({ items: [found({ title: "alice-private-result" })], more: false }, ALICE);
+    const html = render([toListItem(source({ title: "bob-item" }))], null, BOB, INITIAL_SAVE_STATE, alices);
+    expect(html).toContain("bob-item");
+    expect(html).not.toContain("alice");
+    expect(html).not.toContain(QUERY);
+    expect(html).toContain('value=""');
+  });
+
+  it("is replaced, box and results, by the out-of-date notice", () => {
+    const stale: SaveState = { ...INITIAL_SAVE_STATE, owner: ALICE, stale: true };
+    const html = show(settled({ items: [found({ title: "alice-private-result" })], more: false }), ALICE, stale);
+    expect(html).toContain("This tab is out of date");
+    expect(html).not.toContain("alice");
+    expect(html).not.toContain(QUERY);
+    expect(html).not.toContain('role="search"');
+  });
+
+  it("stays above the could-not-load screen", () => {
+    const html = renderLoadError(ALICE, INITIAL_SAVE_STATE);
+    expect(html).toContain('role="search"');
+    expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("Couldn&#x27;t load your items"));
   });
 });

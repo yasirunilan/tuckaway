@@ -47,18 +47,22 @@ function oneLine(text: string): string {
   return `${characters.slice(0, MAX_TITLE_LENGTH).join("").trimEnd()}…`;
 }
 
-function displayTitle(source: ItemSource): string {
+/** Where a row's title text came from: the enrichment title, the saved address, the note's opening words, or the kind's name. */
+export type TitleSource = "title" | "link" | "note" | "kind";
+
+/** The title a row shows and where it came from. Search uses the second to avoid saying what the title already shows. */
+export function displayTitle(source: ItemSource): { text: string; from: TitleSource } {
   const title = oneLine(source.title ?? "");
-  if (title) return title;
+  if (title) return { text: title, from: "title" };
   if (source.kind === "link") {
     const link = oneLine((source.sourceUrl ?? "").replace(/^https:\/\//i, ""));
-    if (link) return link;
+    if (link) return { text: link, from: "link" };
   }
   if (source.kind === "note") {
     const note = oneLine(source.note ?? "");
-    if (note) return note;
+    if (note) return { text: note, from: "note" };
   }
-  return KIND_LABEL[source.kind];
+  return { text: KIND_LABEL[source.kind], from: "kind" };
 }
 
 export function toListItem(source: ItemSource, thumbUrl: string | null = null): ListItem {
@@ -66,7 +70,7 @@ export function toListItem(source: ItemSource, thumbUrl: string | null = null): 
     id: source.id,
     kind: source.kind,
     status: source.status,
-    title: displayTitle(source),
+    title: displayTitle(source).text,
     site: source.kind === "link" ? siteName(source.sourceUrl) : null,
     notAnalyzed: source.skipAi && source.status === "ready",
     createdAt: source.createdAt,
