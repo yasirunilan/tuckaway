@@ -1,0 +1,298 @@
+import { describe, expect, it } from "vitest";
+
+import { maxDuration } from "@/app/api/worker/run/route";
+import type { AiAdapter } from "@/lib/ai/adapter";
+
+import { QueueError, type ClaimedJob, type JobFailure, type JobResult, type Queue, type WorkerItem } from "./queue";
+import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const USER = uuid(999);
+
+/** An in-memory queue: just enough to drive the loop without a database. */
+function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
+  const pending: ClaimedJob[] = notes.map((_, index) => ({
+    jobId: uuid(index),
+    userId: USER,
+    itemId: uuid(100 + index),
+    kind: "enrich",
+    attempts: 1,
+    maxAttempts: 5,
+    lockToken: uuid(200 + index),
+  }));
+  const completed: { job: ClaimedJob; result: JobResult }[] = [];
+  const failures: { job: ClaimedJob; failure: JobFailure }[] = [];
+  let claims = 0;
+  const queue: Queue = {
+    async claimJobs({ limit }) {
+      claims++;
+      return pending.splice(0, limit);
+    },
+    async loadItem(job): Promise<WorkerItem | null> {
+      const note = notes[Number(job.jobId.slice(-12))];
+      if (note === null) return null;
+      return { id: job.itemId, userId: job.userId, kind: "note", sourceUrl: null, filePath: null, userNote: note, skipAi: false };
+    },
+    async completeJob(job, result) {
+      completed.push({ job, result });
+      return true;
+    },
+    async failJob(job, failure) {
+      failures.push({ job, failure });
+      return failure.retryable ? "retry" : "failed";
+    },
+    ...overrides,
+  };
+  return { queue, completed, failures, pending, claims: () => claims };
+}
+
+const okAi = (overrides: Partial<AiAdapter> = {}): AiAdapter => ({
+  async describe() {
+    return {
+      status: "ok",
+      model: "test/describe",
+      inputTokens: 10,
+      outputTokens: 5,
+      description: { title: "T", summary: "S", itemType: "note", tags: ["a"], extractedText: "" },
+    };
+  },
+  async embed() {
+    return null;
+  },
+  ...overrides,
+});
+
+function deps(queue: Queue, ai: AiAdapter | (() => AiAdapter)) {
+  const lines: Record<string, unknown>[] = [];
+  return {
+    lines,
+    deps: { queue, createAi: typeof ai === "function" ? ai : () => ai, now: Date.now, log: (fields: Record<string, unknown>) => lines.push(fields) },
+  };
+}
+
+describe("the fixed time limits", () => {
+  it("keeps the visibility timeout above the route's maxDuration", () => {
+    // A lock must not expire while the run that took it can still be alive,
+    // or a second worker would start the same job.
+    expect(WORKER_LIMITS.visibilitySeconds).toBeGreaterThan(maxDuration);
+  });
+
+  it("keeps the run budget inside maxDuration", () => {
+    expect(WORKER_LIMITS.runBudgetMs / 1000).toBeLessThan(maxDuration);
+  });
+
+  it("starts a round only when a full job timeout still fits in the budget", () => {
+    expect(WORKER_LIMITS.minRemainingMs).toBeGreaterThan(WORKER_LIMITS.jobTimeoutMs);
+    expect(WORKER_LIMITS.minRemainingMs).toBeLessThan(WORKER_LIMITS.runBudgetMs);
+  });
+
+  it("ends even the slowest possible last round before maxDuration", () => {
+    // The last round may start with only the margin left. It then takes at
+    // most: one claim, one job cut off at its timeout, one attempt to store
+    // the result and one attempt to record a failure.
+    const lastStart = WORKER_LIMITS.runBudgetMs - WORKER_LIMITS.minRemainingMs;
+    const slowestRound = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
+    expect(lastStart + slowestRound).toBeLessThan(maxDuration * 1000);
+  });
+});
+
+describe("readWorkerOptions", () => {
+  it("uses the defaults when nothing is set or values are blank", () => {
+    expect(readWorkerOptions({})).toEqual(DEFAULT_WORKER_OPTIONS);
+    expect(readWorkerOptions({ WORKER_RUN_CONCURRENCY: " ", WORKER_GLOBAL_CONCURRENCY: "" })).toEqual(DEFAULT_WORKER_OPTIONS);
+    expect(DEFAULT_WORKER_OPTIONS).toMatchObject({ runConcurrency: 2, globalConcurrency: 4, perUserConcurrency: 2 });
+  });
+
+  it("reads the three limits", () => {
+    expect(
+      readWorkerOptions({ WORKER_RUN_CONCURRENCY: "3", WORKER_GLOBAL_CONCURRENCY: "8", WORKER_PER_USER_CONCURRENCY: "8" }),
+    ).toMatchObject({ runConcurrency: 3, globalConcurrency: 8, perUserConcurrency: 8 });
+  });
+
+  it.each(["0", "-1", "1.5", "many", "51"])("rejects %s", (value) => {
+    expect(() => readWorkerOptions({ WORKER_RUN_CONCURRENCY: value })).toThrow(WorkerConfigError);
+  });
+});
+
+describe("runWorker", () => {
+  it("processes every due job and reports counts", async () => {
+    const memory = memoryQueue(["one", "two", "three"]);
+    const { deps: workerDeps } = deps(memory.queue, okAi());
+    const result = await runWorker(workerDeps);
+    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, errors: 0 });
+    expect(memory.completed).toHaveLength(3);
+    expect(memory.completed[0].result).toMatchObject({ content: { title: "T", model: "test/describe" }, embedding: null, aiInputTokens: 10, aiOutputTokens: 5 });
+  });
+
+  it("claims nothing when the AI settings are wrong", async () => {
+    const memory = memoryQueue(["one"]);
+    const { deps: workerDeps, lines } = deps(memory.queue, () => {
+      throw new Error("AI_DESCRIBE_API_KEY is not set.");
+    });
+    const result = await runWorker(workerDeps);
+    expect(result).toMatchObject({ status: "ai_config", claimed: 0 });
+    expect(memory.claims()).toBe(0);
+    expect(memory.pending).toHaveLength(1);
+    expect(lines).toEqual([expect.objectContaining({ event: "run_finished", outcome: "ai_config" })]);
+  });
+
+  it("reports a claim failure without throwing", async () => {
+    const memory = memoryQueue([], {
+      async claimJobs() {
+        throw new QueueError("claim");
+      },
+    });
+    const result = await runWorker(deps(memory.queue, okAi()).deps);
+    expect(result).toMatchObject({ status: "queue_error", claimed: 0 });
+  });
+
+  it("fails a job whose item is gone, without retrying", async () => {
+    const memory = memoryQueue([null]);
+    const result = await runWorker(deps(memory.queue, okAi()).deps);
+    expect(result).toMatchObject({ claimed: 1, failed: 1 });
+    expect(memory.failures[0].failure).toMatchObject({ code: "item_missing", retryable: false });
+  });
+
+  it("fails a note of nothing but spaces with its own code, without retrying or calling the model", async () => {
+    const memory = memoryQueue(["  \n\t "]);
+    let calls = 0;
+    const ai = okAi({
+      async describe() {
+        calls++;
+        throw new Error("must not be called");
+      },
+    });
+    expect(await runWorker(deps(memory.queue, ai).deps)).toMatchObject({ claimed: 1, failed: 1, retried: 0 });
+    expect(calls).toBe(0);
+    expect(memory.failures[0].failure).toMatchObject({ code: "empty_note", retryable: false });
+  });
+
+  it("reads \"don't analyze\" again before the embed call and sends nothing more once it is on", async () => {
+    let loads = 0;
+    const base = memoryQueue(["a note"]);
+    const memory = memoryQueue(["a note"], {
+      async loadItem(job) {
+        const item = await base.queue.loadItem(job);
+        loads++;
+        // Off when the job starts, on by the time describe has returned.
+        return item && { ...item, skipAi: loads > 1 };
+      },
+    });
+    let embedCalls = 0;
+    const ai = okAi({
+      async embed() {
+        embedCalls++;
+        return { embedding: [1], dimensions: 1, model: "test/embed", tokens: 3 };
+      },
+    });
+
+    expect(await runWorker(deps(memory.queue, ai).deps)).toMatchObject({ claimed: 1, done: 1 });
+    expect(loads).toBe(2);
+    expect(embedCalls).toBe(0);
+    // No description is handed over, but the describe call's tokens are still reported.
+    expect(memory.completed[0].result).toEqual({ content: null, embedding: null, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
+  });
+
+  it("retries with ai_error when a provider call throws, and still reports tokens already spent", async () => {
+    const memory = memoryQueue(["one"]);
+    const ai = okAi({
+      async embed() {
+        throw new Error("provider exploded");
+      },
+    });
+    const result = await runWorker(deps(memory.queue, ai).deps);
+    expect(result).toMatchObject({ claimed: 1, retried: 1 });
+    expect(memory.failures[0].failure).toEqual({ code: "ai_error", retryable: true, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
+  });
+
+  it("cuts a job off at its timeout, aborts the call and writes no result for it", async () => {
+    const memory = memoryQueue(["slow"]);
+    let aborted = false;
+    const ai = okAi({
+      describe: (_input, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            reject(new Error("aborted"));
+          });
+        }),
+    });
+    const started = Date.now();
+    const result = await runWorker(deps(memory.queue, ai).deps, { jobTimeoutMs: 50 });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(aborted).toBe(true);
+    expect(result).toMatchObject({ claimed: 1, retried: 1, done: 0 });
+    expect(memory.failures[0].failure).toMatchObject({ code: "timeout", retryable: true });
+    expect(memory.completed).toEqual([]);
+  });
+
+  it("times out even when the model ignores the abort signal, and a late reply is not stored", async () => {
+    const memory = memoryQueue(["slow"]);
+    const base = okAi();
+    const ai = okAi({
+      describe: async (input) => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return base.describe(input);
+      },
+    });
+    const result = await runWorker(deps(memory.queue, ai).deps, { jobTimeoutMs: 30 });
+    expect(result).toMatchObject({ retried: 1, done: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(memory.completed).toEqual([]);
+  });
+
+  it("turns a failed write into a retry, and counts an unwritable outcome as an error", async () => {
+    const failing = memoryQueue(["one"], {
+      async completeJob() {
+        throw new QueueError("complete");
+      },
+    });
+    expect(await runWorker(deps(failing.queue, okAi()).deps)).toMatchObject({ retried: 1 });
+    expect(failing.failures[0].failure).toMatchObject({ code: "database_error", retryable: true });
+
+    const broken = memoryQueue(["one"], {
+      async completeJob() {
+        throw new QueueError("complete");
+      },
+      async failJob() {
+        throw new QueueError("fail");
+      },
+    });
+    expect(await runWorker(deps(broken.queue, okAi()).deps)).toMatchObject({ claimed: 1, errors: 1 });
+  });
+
+  it("counts a lost lock as stale", async () => {
+    const memory = memoryQueue(["one"], {
+      async completeJob() {
+        return false;
+      },
+    });
+    expect(await runWorker(deps(memory.queue, okAi()).deps)).toMatchObject({ claimed: 1, stale: 1, done: 0 });
+  });
+
+  it("stops claiming when too little of the budget is left", async () => {
+    const memory = memoryQueue(["a", "b", "c", "d", "e", "f"]);
+    let clock = 0;
+    const { deps: workerDeps } = deps(memory.queue, okAi());
+    // Each look at the clock moves it on by 10 ms, so the budget runs out
+    // after a few rounds without any real waiting.
+    const result = await runWorker({ ...workerDeps, now: () => (clock += 10) }, { runConcurrency: 1, runBudgetMs: 100, minRemainingMs: 50, jobTimeoutMs: 40 });
+    expect(result.status).toBe("ok");
+    expect(result.claimed).toBeGreaterThan(0);
+    expect(result.claimed).toBeLessThan(6);
+    expect(memory.pending.length).toBe(6 - result.claimed);
+  });
+
+  it("never passes an error's text to the log", async () => {
+    const memory = memoryQueue(["one"]);
+    const ai = okAi({
+      async describe() {
+        throw new Error("SENTINEL provider message");
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, ai);
+    await runWorker(workerDeps);
+    expect(JSON.stringify(lines)).not.toContain("SENTINEL");
+    expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ outcome: "retry", errorCode: "ai_error" });
+  });
+});

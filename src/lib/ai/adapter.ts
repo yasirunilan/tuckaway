@@ -26,11 +26,14 @@ export type DescribeResult =
 
 export type EmbedResult = { embedding: number[]; dimensions: number; model: string; tokens: number };
 
+/** `signal` lets the caller cut a call off at its deadline. An aborted call throws. */
+export type CallOptions = { signal?: AbortSignal };
+
 export type AiAdapter = {
   /** Turn one item into a title, summary, type, tags and extracted text. */
-  describe(input: DescribeInput): Promise<DescribeResult>;
+  describe(input: DescribeInput, options?: CallOptions): Promise<DescribeResult>;
   /** Turn text into a vector. Returns null when embeddings are switched off. */
-  embed(text: string): Promise<EmbedResult | null>;
+  embed(text: string, options?: CallOptions): Promise<EmbedResult | null>;
 };
 
 export type AdapterModels = {
@@ -84,7 +87,7 @@ function userContent(input: DescribeInput) {
 /** Build an adapter from ready-made models. Tests pass fakes here. */
 export function createAiAdapter(models: AdapterModels): AiAdapter {
   return {
-    async describe(input) {
+    async describe(input, options) {
       const model = models.describe.id;
       // One retry for a malformed reply. Network and provider errors are thrown
       // so the job queue can back off and try again later.
@@ -96,6 +99,7 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
             messages: [{ role: "user", content: userContent(input) }],
             output: Output.object({ schema: describeSchema }),
             maxOutputTokens: input.kind === "image" ? 4000 : 1000,
+            abortSignal: options?.signal,
           });
           return {
             status: "ok",
@@ -111,11 +115,11 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
       return { status: "invalid", model };
     },
 
-    async embed(text) {
+    async embed(text, options) {
       if (!models.embed) return null;
       const value = text.trim().slice(0, MAX_EMBED_CHARS);
       if (!value) return null;
-      const result = await sdkEmbed({ model: models.embed.model, value });
+      const result = await sdkEmbed({ model: models.embed.model, value, abortSignal: options?.signal });
       return {
         embedding: result.embedding,
         dimensions: result.embedding.length,

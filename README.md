@@ -36,6 +36,14 @@ pnpm dev                 # http://localhost:3000
 
 Fill in `.env.local` using the values that `pnpm db:start` prints. The AI settings are described in `.env.example`.
 
+No AI key is needed to try it: set `AI_DESCRIBE_PROVIDER=fake` (and `AI_EMBED_PROVIDER=fake` for vectors) to use the built-in stand-in models.
+
+Saved items are described by a background worker. Locally nothing starts it for you. Set `CRON_SECRET` in `.env.local` and, while `pnpm dev` is running, start one run with:
+
+```sh
+pnpm worker:run          # prints the counts of jobs claimed, done, retried and failed
+```
+
 ## Checks
 
 ```sh

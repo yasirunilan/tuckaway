@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createAiAdapterFromConfig } from "./adapter";
+import { readAiConfig } from "./config";
+import { createFakeLanguageModel, FAKE_EMBEDDING_DIMENSIONS, fakeEmbedding } from "./fake";
+import { describeSchema } from "./schema";
+
+const settings = { AI_DESCRIBE_PROVIDER: "fake", AI_EMBED_PROVIDER: "fake" };
+const adapter = () => createAiAdapterFromConfig(readAiConfig(settings));
+
+const cosine = (a: number[], b: number[]) => a.reduce((sum, value, index) => sum + value * b[index], 0);
+
+describe("the fake provider", () => {
+  // Any network call fails the test: the fake models must never make one.
+  const fetchSpy = vi.fn(() => {
+    throw new Error("the fake provider must not use the network");
+  });
+  beforeEach(() => {
+    fetchSpy.mockClear();
+    vi.stubGlobal("fetch", fetchSpy);
+  });
+  afterEach(() => {
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("describes a note with a valid description and records the fake model", async () => {
+    const result = await adapter().describe({ kind: "text", text: "Buy oat milk and return the library books by Friday" });
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.model).toBe("fake/describe-v1");
+    expect(describeSchema.safeParse(result.description).success).toBe(true);
+    expect(result.description.title).toBe("Buy oat milk and return the library books");
+    expect(result.description.itemType).toBe("note");
+    expect(result.description.summary).not.toBe("");
+    expect(result.description.tags.length).toBeGreaterThan(0);
+    expect(result.inputTokens).toBeGreaterThan(0);
+    expect(result.outputTokens).toBeGreaterThan(0);
+  });
+
+  it("gives the same description for the same input and a different one for different input", async () => {
+    const first = await adapter().describe({ kind: "text", text: "alpha beta gamma" });
+    const again = await adapter().describe({ kind: "text", text: "alpha beta gamma" });
+    const other = await adapter().describe({ kind: "text", text: "delta epsilon" });
+    expect(again).toEqual(first);
+    expect(other).not.toEqual(first);
+  });
+
+  it("describes an image without reading it", async () => {
+    const result = await adapter().describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" });
+    expect(result).toMatchObject({ status: "ok", description: { title: "Saved image", itemType: "image" } });
+  });
+
+  it("embeds text as a deterministic unit vector", async () => {
+    const first = await adapter().embed("a recipe for lemon cake");
+    const again = await adapter().embed("a recipe for lemon cake");
+    expect(first).not.toBeNull();
+    expect(first).toEqual(again);
+    expect(first!.model).toBe("fake/embed-v1");
+    expect(first!.dimensions).toBe(FAKE_EMBEDDING_DIMENSIONS);
+    expect(first!.embedding).toHaveLength(FAKE_EMBEDDING_DIMENSIONS);
+    expect(Math.hypot(...first!.embedding)).toBeCloseTo(1, 10);
+    expect(first!.tokens).toBeGreaterThan(0);
+  });
+
+  it("puts texts that share words closer together than texts that do not", () => {
+    const cake = fakeEmbedding("lemon cake recipe with butter");
+    const similar = fakeEmbedding("recipe for a lemon cake");
+    const unrelated = fakeEmbedding("quarterly tax filing deadline");
+    expect(cosine(cake, similar)).toBeGreaterThan(cosine(cake, unrelated) + 0.2);
+  });
+
+  it("returns a valid vector for text with no words", () => {
+    const vector = fakeEmbedding("!!! ...");
+    expect(vector.every(Number.isFinite)).toBe(true);
+    expect(Math.hypot(...vector)).toBe(1);
+  });
+
+  it("does not keep item content in memory after a call", async () => {
+    // The mock underneath records its calls; the fake must clear them.
+    const model = createFakeLanguageModel() as unknown as { doGenerateCalls: unknown[]; doGenerate: (o: unknown) => Promise<unknown> };
+    for (let round = 0; round < 3; round++) {
+      await model.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: `note ${round}` }] }] });
+    }
+    expect(model.doGenerateCalls.length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("readAiConfig with the fake provider", () => {
+  it("needs no key, no model and no base URL", () => {
+    expect(readAiConfig(settings)).toEqual({
+      describe: { provider: "fake", model: "describe-v1" },
+      embed: { provider: "fake", model: "embed-v1" },
+    });
+  });
+
+  it("leaves embeddings off when only describe is fake", () => {
+    expect(readAiConfig({ AI_DESCRIBE_PROVIDER: "fake" }).embed).toBeNull();
+  });
+
+  it("rejects a model name the fake provider does not have", () => {
+    expect(() => readAiConfig({ AI_DESCRIBE_PROVIDER: "fake", AI_DESCRIBE_MODEL: "gpt-x" })).toThrow(/must be blank or "describe-v1"/);
+  });
+});
