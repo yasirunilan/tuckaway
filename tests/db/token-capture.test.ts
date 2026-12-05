@@ -17,6 +17,9 @@ import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUs
 // device sends it. Issuing and revoking are in `tokens.test.ts`.
 
 vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
+// The read routes wait for a request scope with `connection()`. A handler
+// called from a test has none; `home.test.ts` stands in for it the same way.
+vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
 
 const local = inject("supabase");
 process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
@@ -437,6 +440,51 @@ describe("an Authorization header of another scheme", () => {
     const saved = await capture({ kind: "note", note: "bob's own" }, { session: b, headers: { authorization: `Basic ${tokenA.token}` } });
     expect(saved.status).toBe(201);
     expect((await added(b)).map((item) => item.user_note)).toEqual(["bob's own"]);
+    expect(await added(a)).toEqual([]);
+  });
+});
+
+// The home page names the account it was drawn for in `X-Tuckaway-Account`,
+// and a session request that names another account is refused (threat 53).
+// A token names its own account: the header must change nothing for it.
+describe("the page-account header on a token request", () => {
+  const ACCOUNT = "x-tuckaway-account";
+
+  it("saves for the token's owner whatever the header names, exactly as without it", async () => {
+    const replies: string[] = [];
+    for (const named of [undefined, a.id, b.id, "", "not-an-id-zz"]) {
+      const headers: Record<string, string | null> = named === undefined ? {} : { [ACCOUNT]: named };
+      const saved = await capture({ kind: "note", note: `named ${named ?? "nothing"}` }, { token: tokenA.token, headers });
+      const body = await saved.json();
+      replies.push(`${saved.status} ${Object.keys(body).sort().join()} ${body.status}`);
+      expect(await itemById(body.id)).toMatchObject({ user_id: a.id, capture_token_id: tokenA.id });
+      const link = await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token, headers });
+      expect(link.status, `reserve, ${named}`).toBe(200);
+      expect((await link.json()).upload.url).toContain(`/${a.id}/`);
+    }
+    expect(new Set(replies)).toEqual(new Set(["201 id,status saved"]));
+    expect(await added(a)).toHaveLength(5);
+    // Naming user B saved nothing for user B.
+    expect(await added(b)).toEqual([]);
+    expect(logged.every((line) => JSON.parse(line).auth === "token")).toBe(true);
+    expect(logged.some((line) => line.includes("account_changed"))).toBe(false);
+  });
+
+  it("still refuses a session request that names another account, so the check is there to be skipped", async () => {
+    const stale = await capture({ kind: "note", note: "stale tab" }, { session: a, headers: { [ACCOUNT]: b.id } });
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).error).toBe("account_changed");
+    expect(await added(a)).toEqual([]);
+  });
+
+  it("does not let the header rescue a bad or revoked token, or change its reply", async () => {
+    const revoked = await issue(a, "lost phone");
+    await revoke(a, revoked.id);
+    for (const token of [generateToken(), revoked.token, "tka_short"]) {
+      for (const named of [a.id, b.id]) {
+        expect(await show(await capture({ kind: "note", note: "x" }, { token, headers: { [ACCOUNT]: named } }))).toBe(UNAUTHORIZED);
+      }
+    }
     expect(await added(a)).toEqual([]);
   });
 });
@@ -998,7 +1046,29 @@ describe("a valid token is refused everywhere else", () => {
 
   it("finds the app's route handlers", () => {
     const found = routeFiles.map((file) => path.relative(apiRoot, path.dirname(file)).split(path.sep).join("/"));
-    expect(found).toEqual(expect.arrayContaining(["capture", "capture/upload", "worker/run"]));
+    expect(found).toEqual(expect.arrayContaining(["capture", "capture/upload", "worker/run", "items", "session"]));
+  });
+
+  // The two routes that read for a session. Named here as well as found by
+  // the walk below, so that removing a file cannot make this pass.
+  it.each(["/api/items", "/api/session"])("cannot read through GET %s: refused by the proxy, and by the route itself, with or without the account header", async (routePath) => {
+    const file = routeFiles.find((found) => routePathOf(found) === routePath);
+    expect(file, routePath).toBeDefined();
+    const { GET } = (await import(/* @vite-ignore */ file!)) as { GET: (request: Request) => Promise<Response> };
+    const replies: string[] = [];
+    for (const account of [undefined, a.id, b.id]) {
+      const headers = { host: HOST, ...bearer(), ...(account ? { "x-tuckaway-account": account } : {}) };
+      const gate = await proxy(new NextRequest(`${SITE}${routePath}`, { method: "GET", headers }));
+      expect(gate.headers.get("x-middleware-next"), `proxy, ${routePath}`).not.toBe("1");
+      replies.push(await show(gate));
+      // Past the proxy, as if it were not there: the route wants a session too.
+      const direct = await withJar(undefined, () => GET(new NextRequest(`${SITE}${routePath}`, { method: "GET", headers })));
+      replies.push(await show(direct));
+    }
+    expect(new Set(replies)).toEqual(new Set([UNAUTHORIZED]));
+    // And the same routes do answer the owner's session, so the refusals above mean something.
+    const own = await withJar(a.jar, () => GET(new NextRequest(`${SITE}${routePath}`, { method: "GET", headers: { host: HOST, cookie: cookieHeader(a.jar), "x-tuckaway-account": a.id } })));
+    expect([200, 204]).toContain(own.status);
   });
 
   it("is refused by every app route handler except the two capture routes, the worker route included", async () => {

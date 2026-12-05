@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12). Home is not built.
+Status: 5 December 2026. The design system is set and the sign-in and home screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar with "Sign out" (USE-12), and home with its add control (USE-18). Where the built home differs from this file is listed under [Built in USE-18](#built-in-use-18).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -181,7 +181,7 @@ body {
 }
 ```
 
-Fonts: add Newsreader through `next/font/google` in `src/app/layout.tsx`, weight 500, variable `--font-newsreader`, next to Geist and Geist Mono. `next/font` downloads the files at build time and serves them from the app, so nothing is loaded from another site at run time. Fallback stack for the serif: `Georgia, "Times New Roman", serif`.
+Fonts: add Newsreader through `next/font/google` in `src/app/document.tsx`, weight 500, variable `--font-newsreader`, next to Geist and Geist Mono. `next/font` downloads the files at build time and serves them from the app, so nothing is loaded from another site at run time. Fallback stack for the serif: `Georgia, "Times New Roman", serif`.
 
 ### Type
 
@@ -217,7 +217,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 **Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left. Actions on the right, each at least 44px tall.
 
-**Button, primary.** 52px tall, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
+**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`. Disabled: `disabled` fill, `muted` label. Busy: label changes to the "-ing" wording given per screen and the button is disabled.
 
 **Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label.
 
@@ -229,9 +229,9 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 **Search box.** A text field with a magnifier icon on the left. Placeholder "Search everything you've saved". Designed here for position only; it is built in the search issue.
 
-**Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`.
+**Switch.** Track 52 by 32px, fully rounded. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
-**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one.
+**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one.
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -347,8 +347,10 @@ The top bar's only action is a text button, "Sign out", in `muted`. It moves int
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
 | Loading more | The button reads "Loading…" and is disabled |
 | No more | No button and no message |
-| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again" |
+| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
+| Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
+| The tab is out of date | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. The notice replaces everything below the top bar (a search box, when there is one, goes too): heading "This tab is out of date", paragraph "You're signed in to a different account now. Reload to see that account's items.", outlined button "Reload". All item data held in the page is dropped and no rows of either account are shown. Copy reviewed by the designer |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
@@ -363,6 +365,7 @@ The top bar's only action is a text button, "Sign out", in `muted`. It moves int
 | Empty quiet line, padlock icon | Only you can see what you save. |
 | Save button | Save |
 | Top bar action | Sign out |
+| Section label, items saved while the list could not load | Saved in this visit |
 | Time | Just now, 5 minutes ago, 2 hours ago, Yesterday, 3 days ago, then a date such as 12 Nov, or 12 Nov 2025 for an earlier year |
 
 On desktop the empty paragraph reads "Use Save to keep a link, a note or an image. It will be here when you need it."
@@ -383,6 +386,7 @@ The Save button opens a sheet. Focus goes to the text field.
 | Field label once an image is chosen | Note (optional) |
 | Helper, field holds one web address and nothing else | This will be saved as a link. |
 | Helper, field holds anything else | This will be saved as a note. |
+| Helper, field holds one address without `http://` or `https://`, such as `example.com` | This will be saved as a note. To save it as a link, start it with https:// |
 | Image button | Choose an image |
 | Image row, line 1 | 1 image chosen |
 | Image row, line 2 | Made smaller and location removed before upload. |
@@ -391,15 +395,26 @@ The Save button opens a sheet. Focus goes to the text field.
 | Switch helper | Never sent to AI. Search will only match what you typed. |
 | Primary button | Save |
 | Primary button while saving | Saving… |
-| Error, could not save | Couldn't save. Check your connection and try again. |
+| Error, could not save: no usable answer came back | Couldn't save. Check your connection and try again. |
+| Error, could not save: the server or storage failed (a 5xx answer) | Couldn't save. Something went wrong on our side. Try again. |
+| Error, could not save: refused for now, another try can work (409, 429) | Couldn't save. Try again. |
+| Error, could not save: refused, and the same request would be refused again (400, 413 and other 4xx) | Couldn't save this. |
+| Error, signed out | You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first. |
+| Error, signed out, action | Sign in again |
+| Error, the tab is out of date (written by the team, awaiting the designer's review) | This tab is signed in to a different account now. Copy your text, then reload. |
+| Error, the tab is out of date, action (written by the team, awaiting the designer's review) | Reload |
 | Error, file is not a usable image | That file can't be saved as an image. Choose a different one. |
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
-- **Switch.** Off every time the sheet opens. It is never remembered.
+- **Switch.** Off for every new draft. It is never carried from one save to the next.
+- **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
+- While the button reads "Saving…", the field is read-only and the switch, the image button and "Remove" are disabled.
 - **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
 - **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
+- **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so.
+- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice.
 - Pasting is the system's own paste. The app does not read the clipboard, so no permission prompt appears and nothing is saved before the person has had the chance to set the switch.
 
 ### Desktop
@@ -419,8 +434,34 @@ The Save button opens a sheet. Focus goes to the text field.
 
 ### Open points for this issue
 
-- **Ready has no badge.** The issue asks that each row shows whether it is pending, ready or failed. This design shows ready as the absence of a status line. The product owner should confirm that is acceptable.
-- **"Try again" on a failed row** needs a retry action. If USE-18 does not include one, show the failed status without the button and add the button with the worker issue.
+- **Ready has no badge.** The issue asks that each row shows whether it is pending, ready or failed. This design shows ready as the absence of a status line. The product owner should confirm that is acceptable. Built as designed: a ready row has no status line.
+- **"Try again" on a failed row** needs a retry action. USE-18 has none, so a failed row shows its status without the button and keeps its thumbnail placeholder. The button is still to be built, together with a retry action.
+
+### Built in USE-18
+
+Home is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
+
+- **A failed row has no "Try again" button.** See the open point above.
+- **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
+- **Rows are not links and nothing in a row can be clicked.** A saved link cannot be opened from home until the item detail screen exists.
+- **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
+- **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
+- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.". Any other 4xx shows "Couldn't save this.", with no invitation to retry. A refused upload link (401 or 403 from storage) counts as "try again", since the next try gets a new link.
+- **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
+- **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
+- **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
+- **Page not found** (written by the team, awaiting the designer's review). Inside the signed-in area, with the top bar: heading "Page not found", paragraph "There is nothing at this address.", text link "Go to your items". For an address outside both areas: the wordmark, the same heading and paragraph, and the text link "Go to Tuckaway".
+- **A save while "Couldn't load your items" shows.** Built as designed: the saved rows come first under "Saved in this visit", and the error block follows 40px below the last row.
+- **Text direction.** A title and a site name are each wrapped so that their own reading direction cannot change the order of the text around them. A title that holds direction-changing characters can still read in a different order within itself.
+- **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes.
+- **Time steps.** Under a minute "Just now"; under an hour minutes; under a day hours; under two days "Yesterday"; under seven days "3 days ago"; then the date. The steps go by time passed, not by the calendar, so "Yesterday" means 24 to 48 hours ago.
+- **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note. Every save announces, also when two in a row say the same "Saved.": the second differs by a trailing no-break space, which is not shown or spoken. Checked in the page's markup only, not with a screen reader.
+- **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
+- **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
+- **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide; it appears at once.
+- **Top bar on desktop.** The Save button sits 8px to the left of "Sign out".
+- **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
+- **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
 
 ## Accessibility checks
 
@@ -457,4 +498,4 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 - Search results, item detail, settings, capture tokens, Android share and install, import.
 - The offline state and live updates when an item becomes ready.
-- Dark theme renders and desktop renders. Both are specified in words above.
+- Dark theme renders and desktop renders. Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.

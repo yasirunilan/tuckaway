@@ -81,6 +81,14 @@
 
   --radius-control: 6px;
   --radius-sheet: 12px;
+
+  --animate-sheet-up: sheet-up 200ms ease-out;
+
+  @keyframes sheet-up {
+    from {
+      transform: translateY(100%);
+    }
+  }
 }
 
 body {

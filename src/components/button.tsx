@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 // The three buttons of docs/DESIGN.md. Heights are minimums in rem, so a
 // button grows with the person's text size, and a label that wraps makes it
 // taller instead of being cut off.
-const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 const VARIANTS = {
   primary:
@@ -13,6 +13,9 @@ const VARIANTS = {
   text: "min-h-11 text-label font-medium text-accent",
   "text-muted": "min-h-11 text-label font-medium text-muted",
 } as const;
+
+/** For a link that must look like the text button, such as "Sign in again". */
+export const TEXT_LINK = `inline-flex items-center ${VARIANTS.text} ${FOCUS}`;
 
 type ButtonProps = ComponentProps<"button"> & { variant: keyof typeof VARIANTS };
 

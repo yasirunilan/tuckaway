@@ -1,4 +1,5 @@
 import { isSameOrigin } from "@/lib/auth/origin";
+import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
 import { captureItem, reserveUpload } from "./capture";
@@ -117,6 +118,11 @@ async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unkno
   if (auth === "session" && !isSameOrigin(request)) {
     return { ok: false, response: refuse(403, "forbidden_origin"), outcome: "forbidden_origin", auth };
   }
+  // A page of the app says which account it was drawn for. If the session is
+  // now another account's, nothing is read or written (see page-account.ts).
+  // Session requests only: a token names its own account.
+  const changed = auth === "session" ? accountChanged(request, ctx.userId) : null;
+  if (changed) return { ok: false, response: changed, outcome: "account_changed", auth };
   // JSON only: a plain HTML form cannot send this content type, which is the
   // second half of the cross-site defence.
   if (!isJson(request)) {

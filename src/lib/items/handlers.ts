@@ -1,0 +1,76 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { accountChanged } from "@/lib/auth/page-account";
+import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+
+import { decodeCursor } from "./cursor";
+import { ItemsCursorError, listItems } from "./list";
+
+export type ItemsDeps = {
+  /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
+  authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
+  storageBase(): string;
+  log(line: string): void;
+};
+
+const NO_STORE = { "cache-control": "private, no-store" };
+
+const MESSAGES = {
+  forbidden_origin: "This request did not come from the app.",
+  unknown_parameter: "The request has a parameter that is not accepted.",
+  invalid_cursor: "The cursor is not valid. Load the list again.",
+  server_error: "The items could not be loaded. Try again.",
+} as const;
+
+function refuse(status: number, code: keyof typeof MESSAGES): Response {
+  return Response.json({ error: code, message: MESSAGES[code] }, { status, headers: NO_STORE });
+}
+
+/**
+ * `GET /api/items`: the next page of the signed-in user's items, for "Show
+ * more". The only parameter is `cursor`. There is deliberately none that
+ * names a user or an item, and an unknown one refuses the request instead of
+ * being ignored, so a later mistake cannot turn one into a filter.
+ */
+export async function handleList(request: Request, deps: ItemsDeps): Promise<Response> {
+  try {
+    const who = await deps.authenticate();
+    if (!who) return Response.json(UNAUTHORIZED_BODY, { status: 401, headers: NO_STORE });
+
+    // Another site cannot read this reply, but it has no reason to ask either.
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== null && site !== "same-origin") return refuse(403, "forbidden_origin");
+
+    // The page says which account it was drawn for. If the session is now
+    // another account's, it gets no rows at all: they would be drawn under
+    // the first account's (see page-account.ts).
+    const changed = accountChanged(request, who.userId);
+    if (changed) return changed;
+
+    const params = new URL(request.url).searchParams;
+    for (const name of params.keys()) {
+      if (name !== "cursor") return refuse(400, "unknown_parameter");
+    }
+    const given = params.getAll("cursor");
+    if (given.length > 1) return refuse(400, "invalid_cursor");
+    const cursor = given.length === 1 ? decodeCursor(given[0]) : null;
+    if (given.length === 1 && !cursor) return refuse(400, "invalid_cursor");
+
+    const page = await listItems(who.supabase, who.userId, cursor, deps.storageBase());
+    // `owner` lets the page check, once more, that these rows are for the
+    // account it is showing. It is the caller's own id and nothing else.
+    return Response.json({ ...page, owner: who.userId }, { status: 200, headers: NO_STORE });
+  } catch (error) {
+    // The database would not read the cursor as a date and an id. That is
+    // the request's fault, like any other cursor that is not valid.
+    if (error instanceof ItemsCursorError) {
+      // This should not happen: it means `decodeCursor` let through a value
+      // the database will not read. The line holds nothing from the request.
+      deps.log(JSON.stringify({ source: "items", event: "list", outcome: "cursor_refused_by_database" }));
+      return refuse(400, "invalid_cursor");
+    }
+    // The error is not logged: a database error can quote a row.
+    deps.log(JSON.stringify({ source: "items", event: "list", outcome: "server_error" }));
+    return refuse(500, "server_error");
+  }
+}

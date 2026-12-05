@@ -1,0 +1,38 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+// Signing out and signing in load a new document because the sign-in page and
+// the signed-in area have separate root layouts, and Next.js does a full page
+// load when a navigation crosses root layouts (threat 53). A layout placed
+// above the two would make them one tree again, and one account's rows would
+// stay in the page for the next. Nothing else would fail, so this does.
+
+const APP = path.join(process.cwd(), "src", "app");
+
+describe("the app's root layouts", () => {
+  it("has no layout or template above the sign-in page and the signed-in area", () => {
+    const above = readdirSync(APP).filter((name) => /^(layout|template)\.[cm]?[jt]sx?$/.test(name));
+    expect(above).toEqual([]);
+  });
+
+  it.each([
+    ["the signed-in area", path.join(APP, "(app)", "layout.tsx")],
+    ["the sign-in page", path.join(APP, "sign-in", "layout.tsx")],
+  ])("gives %s a root layout of its own, built on the shared shell", (_what, file) => {
+    expect(existsSync(file)).toBe(true);
+    const source = readFileSync(file, "utf8");
+    expect(source).toContain('from "../document"');
+    expect(source).toMatch(/<Document>/);
+  });
+
+  it("puts every page under one of the two", () => {
+    // A page straight under src/app would belong to neither root layout.
+    expect(readdirSync(APP).filter((name) => /^page\.[cm]?[jt]sx?$/.test(name))).toEqual([]);
+    const elsewhere = readdirSync(APP, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !["(app)", "sign-in", "api"].includes(entry.name))
+      .map((entry) => entry.name);
+    expect(elsewhere).toEqual([]);
+  });
+});
