@@ -194,6 +194,44 @@ describe("a describe reply that is cut at the output limit", () => {
   });
 });
 
+describe("a cut reply built to make the check on it throw or run slowly", () => {
+  const before = '{"title":"Minutes of the allotment committee","summary":"Notes from a meeting.","itemType":"document","tags":["minutes"],';
+  const short = JSON.stringify({ title: whole.title, summary: whole.summary, itemType: whole.itemType, tags: whole.tags });
+  const shapes: [string, (levels: number) => string][] = [
+    ["arrays in the tags", (n) => `${before.slice(0, before.indexOf('"tags":') + 7)}${"[".repeat(n)}`],
+    ["objects before the text", (n) => `${before}"extra":${'{"a":'.repeat(n)}`],
+    ["arrays and objects mixed before the text", (n) => `${before}"extra":${'[{"a":'.repeat(n / 2)}`],
+    ["arrays where the text should be", (n) => `${before}"extractedText":${"[".repeat(n)}`],
+    ["objects where the text should be", (n) => `${before}"extractedText":${'{"a":'.repeat(n)}`],
+    ["closed arrays followed by the text", (n) => `${before}"extra":${"[".repeat(n)}${"]".repeat(n)},"extractedText":"Item one. `],
+  ];
+  const cases = [20_000, 100_000].flatMap((levels) => shapes.map(([shape, build]) => [`${levels.toLocaleString("en")} levels of ${shape}`, build(levels)] as const));
+
+  it.each(cases)("is not used, does not throw and is quick for %s", async (_name, text) => {
+    const { adapter, model } = scripted([{ text, finish: "length", output: 4000 }, { text: short, output: 60 }]);
+    const started = performance.now();
+    const result = await adapter.describe(IMAGE);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result).toEqual({ status: "ok", cut: true, model: "test/describe", inputTokens: 240, outputTokens: 4060, description: { ...whole, extractedText: "" } });
+    expect(model.doGenerateCalls).toHaveLength(2);
+  });
+
+  it("is quick for a long, flat list of numbers before the text", async () => {
+    const text = `${before}"extra":[${"1,".repeat(200_000)}1],"extractedText":"Item one. `;
+    const { adapter, model } = scripted([{ text, finish: "length", output: 4000 }]);
+    const started = performance.now();
+    expect(await adapter.describe(IMAGE)).toMatchObject({ status: "ok", cut: true, description: { extractedText: "Item one. " } });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it("still uses a reply with a little nesting before the text", async () => {
+    const { adapter, model } = scripted([{ text: `${before}"extra":[[{"a":[1,{"b":null}]}]],"extractedText":"Item one. `, finish: "length" }]);
+    expect(await adapter.describe(IMAGE)).toMatchObject({ status: "ok", cut: true, description: { tags: ["minutes"], extractedText: "Item one. " } });
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+});
+
 describe("hidden reasoning", () => {
   it("is switched off for the describe call, in the AI SDK's provider-neutral way", async () => {
     const { adapter, model } = scripted([{ text: json }]);

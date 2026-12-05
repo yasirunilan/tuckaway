@@ -137,6 +137,9 @@ function isInvalidReply(error: unknown): boolean {
 
 const count = (value: number | undefined) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
+/** Nesting deeper than this in a cut reply is refused; the schema needs two levels. */
+const MAX_SALVAGE_DEPTH = 64;
+
 /**
  * Whether a cut reply, read as raw text, is one JSON object whose last key is
  * `extractedText` and that stops inside that key's string, right after it, or
@@ -148,9 +151,14 @@ const count = (value: number | undefined) => (typeof value === "number" && Numbe
  * would look like it stopped in the text, with the half title stored as
  * whole. Anything at all after the text other than the closing brace, even a
  * comma or a space, means the model went on writing, and is refused.
+ *
+ * The reply is untrusted, so the scan is bounded: it reads each character
+ * about once, and a value nested deeper than `MAX_SALVAGE_DEPTH` is refused
+ * before it can exhaust the stack. The schema nests one level, the tags.
  */
 function stopsInsideLastText(text: string): boolean {
   const CUT = Symbol("cut");
+  const SCALAR = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?=[\s,\]}])|(?:true|false|null)(?=[\s,\]}])/y;
   let at = 0;
   const space = () => {
     while (at < text.length && /\s/.test(text[at])) at++;
@@ -184,28 +192,30 @@ function stopsInsideLastText(text: string): boolean {
     return read;
   };
   // A whole value of any kind: false when the text ends first, the value is
-  // malformed, or an object in it repeats a key.
-  const value = (): boolean => {
+  // malformed, nested too deep, or an object in it repeats a key.
+  const value = (depth: number): boolean => {
     space();
     if (text[at] === '"') return typeof string() === "string";
     if (text[at] === "{" || text[at] === "[") {
+      if (depth >= MAX_SALVAGE_DEPTH) return false;
       const close = text[at++] === "{" ? "}" : "]";
       const keys = new Set<string>();
       space();
       if (text[at] === close) return (at++, true);
       for (;;) {
         if (close === "}" && key(keys) === null) return false;
-        if (!value()) return false;
+        if (!value(depth + 1)) return false;
         space();
         const next = text[at++];
         if (next === close) return true;
         if (next !== ",") return false;
       }
     }
-    // A number or a literal is whole only when something follows it.
-    const match = /^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)(?=[\s,\]}])/.exec(text.slice(at));
-    if (!match) return false;
-    at += match[0].length;
+    // A number or a literal is whole only when something follows it. The
+    // sticky pattern matches in place, without copying the rest of the text.
+    SCALAR.lastIndex = at;
+    if (!SCALAR.test(text)) return false;
+    at = SCALAR.lastIndex;
     return true;
   };
 
@@ -222,7 +232,7 @@ function stopsInsideLastText(text: string): boolean {
       if (read === CUT) return true;
       return read !== null && /^(?:\s*}\s*)?$/.test(text.slice(at));
     }
-    if (!value()) return false;
+    if (!value(1)) return false;
     space();
     if (text[at++] !== ",") return false;
   }
@@ -238,8 +248,20 @@ function stopsInsideLastText(text: string): boolean {
  * closed by the model itself, and the text is what was read so far. A reply
  * that stops anywhere else is not used: a title or a list of tags cut
  * halfway would pass for a whole one.
+ *
+ * Any error while reading the reply refuses it: the reply has been paid for,
+ * and an error escaping here would make the job queue pay for the whole item
+ * again, where the short request costs a few hundred tokens.
  */
 async function salvageCutReply(text: string): Promise<Description | null> {
+  try {
+    return await readCutReply(text);
+  } catch {
+    return null;
+  }
+}
+
+async function readCutReply(text: string): Promise<Description | null> {
   if (!stopsInsideLastText(text)) return null;
   const { value } = await parsePartialJson(text);
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
