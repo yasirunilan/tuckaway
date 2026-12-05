@@ -23,10 +23,21 @@ export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH, C
  */
 export const UNAUTHORIZED_BODY = { error: "unauthorized", message: "Sign in first." } as const;
 
+/**
+ * The body of the 404 the proxy sends for an endpoint address it will not
+ * pass on. The words of the not-found page, and the same body the item
+ * endpoints send for an item that is not there.
+ */
+export const NOT_FOUND_BODY = { error: "not_found", message: "There is nothing at this address." } as const;
+
+/** Where the proxy sends a page address it will not pass on: no route has it, so the signed-in area's not-found page answers. */
+export const NOT_FOUND_PATH = "/not-found";
+
 export type RouteDecision =
   | { action: "continue" }
   | { action: "redirect"; to: string }
-  | { action: "unauthorized" };
+  | { action: "unauthorized" }
+  | { action: "not_found"; api: boolean };
 
 const ORIGIN = "http://tuckaway.invalid";
 const MAX_PATH_LENGTH = 2048;
@@ -44,6 +55,21 @@ function isApiPath(pathname: string): boolean {
 // exactly, so nothing that only looks like a listed endpoint gets past.
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.includes(isApiPath(pathname) ? pathname : withoutTrailingSlash(pathname));
+}
+
+/**
+ * False for a path with a percent escape that cannot be decoded, such as
+ * `%zz`, a bare `%` or bytes that are not UTF-8. Next.js answers such an
+ * address with a bare 500 when it tries to match it to a route, so the proxy
+ * answers it first.
+ */
+export function isDecodablePath(pathname: string): boolean {
+  try {
+    decodeURIComponent(pathname);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -84,7 +110,10 @@ export function decideRoute(pathname: string, signedIn: boolean, search = ""): R
     const isSignIn = withoutTrailingSlash(pathname) === SIGN_IN_PATH;
     return signedIn && isSignIn ? { action: "redirect", to: "/" } : { action: "continue" };
   }
-  if (signedIn) return { action: "continue" };
+  // No route can have an address that cannot be decoded. A signed-in caller
+  // gets the answer any unknown address gets; a signed-out one gets, below,
+  // what every other address gets, so the two cannot be told apart.
+  if (signedIn) return isDecodablePath(pathname) ? { action: "continue" } : { action: "not_found", api: isApiPath(pathname) };
   // A program calling an endpoint needs a status code, not a sign-in page.
   if (isApiPath(pathname)) return { action: "unauthorized" };
 

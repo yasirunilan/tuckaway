@@ -112,14 +112,17 @@ export function AddControl() {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => dispatch({ type: "open" })}
-        className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
-      >
-        <PlusIcon size={20} />
-        Save
-      </button>
+      {/* Not offered on a page that is out of date: nothing can be saved from it. */}
+      {sheet.stale ? null : (
+        <button
+          type="button"
+          onClick={() => dispatch({ type: "open" })}
+          className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-10 inline-flex min-h-14 px-5 text-body md:hidden ${SAVE_BUTTON}`}
+        >
+          <PlusIcon size={20} />
+          Save
+        </button>
+      )}
 
       <dialog
         ref={dialog}

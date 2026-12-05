@@ -7,6 +7,7 @@ import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 import { searchReducer, startSearch, type SearchAction, type SearchState } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
 
+import { AddControl } from "./add-control";
 import { ItemList, LoadError } from "./item-list";
 import { SaveProvider } from "./save-provider";
 
@@ -84,6 +85,15 @@ function expectOnlyOwnMarkup(html: string) {
   }
 }
 
+/** Every link in the output: where it goes. */
+const hrefs = (html: string) => [...html.matchAll(/<a\s[^>]*?href="([^"]*)"/g)].map(([, href]) => href);
+
+/** A row leads to its own item's page, built from the item's id and nothing else saved. */
+function expectOnlyItemLinks(html: string, ids: string[]) {
+  expect(html.match(/<a[\s>]/g) ?? []).toHaveLength(ids.length);
+  expect(hrefs(html)).toEqual(ids.map((id) => `/items/${id}`));
+}
+
 const escaped = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 
 describe("the home list, rendered", () => {
@@ -105,25 +115,30 @@ describe("the home list, rendered", () => {
   });
 
   it.each(HOSTILE)("shows a hostile title as text: %s", (text) => {
-    const html = render([toListItem(source({ title: text }))]);
+    const item = toListItem(source({ title: text }));
+    const html = render([item]);
     expectOnlyOwnMarkup(html);
+    expectOnlyItemLinks(html, [item.id]);
     // The same characters, escaped: it is there to read and does nothing.
     expect(html).toContain(escaped(text));
   });
 
   it.each(HOSTILE)("shows a hostile note as text: %s", (text) => {
-    const html = render([toListItem(source({ kind: "note", sourceUrl: null, note: text }))]);
+    const item = toListItem(source({ kind: "note", sourceUrl: null, note: text }));
+    const html = render([item]);
     expectOnlyOwnMarkup(html);
+    expectOnlyItemLinks(html, [item.id]);
     expect(html).toContain(escaped(text));
   });
 
   it.each(["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", 'https://example.com/"><script>alert(1)</script>', "vbscript:msgbox(1)"])(
     "never turns a stored address into a link: %s",
     (address) => {
-      const html = render([toListItem(source({ sourceUrl: address }))]);
+      const item = toListItem(source({ sourceUrl: address }));
+      const html = render([item]);
       expectOnlyOwnMarkup(html);
-      expect(html).not.toContain("<a");
-      expect(html).not.toContain("href=");
+      // The row's one link is to the item's page in this app.
+      expectOnlyItemLinks(html, [item.id]);
     },
   );
 
@@ -132,11 +147,24 @@ describe("the home list, rendered", () => {
     expect(html).toContain('<bdi class="truncate">Link</bdi>');
   });
 
-  it("renders no link at all, for any item", () => {
-    const html = render([toListItem(source({ title: "t", sourceUrl: "https://example.com/safe" })), toListItem(source({ kind: "note", note: "https://example.com", sourceUrl: null }))]);
-    expect(html).not.toContain("<a");
-    expect(html).not.toContain("href=");
+  it("links each row to its own item's page and to nothing else, with the title as the link", () => {
+    const items = [toListItem(source({ title: "t", sourceUrl: "https://example.com/safe" })), toListItem(source({ kind: "note", note: "https://example.com", sourceUrl: null }))];
+    const html = render(items);
+    expectOnlyItemLinks(html, items.map((item) => item.id));
+    // The name of the link is the kind and the title, as text.
+    expect(html).toMatch(new RegExp(`<a [^>]*href="/items/${items[0].id}"[^>]*><span class="sr-only">Link: </span><bdi>t</bdi></a>`));
+    // No saved address is a link, and none opens another site or a new tab.
+    expect(html).not.toContain('href="http');
+    expect(html).not.toContain("target=");
     expectOnlyOwnMarkup(html);
+  });
+
+  it("makes no link of a row whose id is not a UUID, or of an image still uploading", () => {
+    const odd = { ...toListItem(source({ title: "odd" })), id: "../../sign-out" };
+    const uploading = { ...toListItem(source({ kind: "image", sourceUrl: null })), status: "uploading" } as ListItem;
+    const html = render([odd, uploading]);
+    expectOnlyItemLinks(html, []);
+    expect(html).toContain("<bdi>odd</bdi>");
   });
 
   it("puts nothing from an item into a class, a style, an id or an image address", () => {
@@ -353,6 +381,43 @@ describe("search on home", () => {
     expectOnlyOwnMarkup(html);
   });
 
+  it("makes each result a link to its item's page, as a home row is, with the reason line after the link", () => {
+    const items = [found({ title: "first-result", match: { in: ["note"], meaning: false } }), found({ title: "second-result", kind: "image", match: { in: [], meaning: true } })];
+    const html = show(settled({ items, more: false }));
+    expectOnlyItemLinks(html, items.map((item) => item.id));
+    // The same link as a home row: the title, with its hit area stretched over the row.
+    const homeLink = render([items[0]]).match(/<a [^>]*>/)?.[0];
+    expect(homeLink).toContain(`href="/items/${items[0].id}"`);
+    expect(html).toContain(homeLink);
+    expect(html).toMatch(/<a [^>]*class="[^"]*after:absolute after:inset-0[^"]*"[^>]*><span class="sr-only">Link: <\/span><bdi>first-result<\/bdi><\/a>/);
+    expect(html).toMatch(/<\/a><\/p>.*?<p class="mt-0.5 text-meta text-muted">Found in your note<\/p>/);
+    // Nothing of the query is in a link, or anywhere else in the page.
+    expect(html.replace(/value="[^"]*"/, "")).not.toContain(QUERY);
+  });
+
+  it("hides the floating Save button, the box and the results once the tab is out of date", () => {
+    const state = settled({ items: [found({ title: "alice-private-result" })], more: false });
+    const home = (shared: SaveState) =>
+      renderToStaticMarkup(
+        createElement(SaveProvider, { initial: shared }, createElement(ItemList, { owner: ALICE, initial: { items: [], nextCursor: null }, serverNow: NOW, search: state }), createElement(AddControl)),
+      );
+    const FLOATING = /<button type="button" class="fixed [^"]*">/;
+    const current = render([toListItem(source({ title: "home-row" }))], null, ALICE, INITIAL_SAVE_STATE, state) + renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(AddControl)));
+    expect(current).toMatch(FLOATING);
+    expect(current).toContain("alice-private-result");
+    const stale = home({ ...INITIAL_SAVE_STATE, owner: ALICE, stale: true });
+    expect(stale).toContain("This tab is out of date");
+    expect(stale).not.toMatch(FLOATING);
+    expect(stale).not.toContain('role="search"');
+    expect(stale).not.toContain("alice-private-result");
+    expect(stale).not.toContain("<a");
+  });
+
+  it("gives a result that is still uploading no link", () => {
+    const html = show(settled({ items: [found({ status: "uploading" })], more: false }));
+    expectOnlyItemLinks(html, []);
+  });
+
   it("says so when only the best 50 are shown", () => {
     const html = show(settled({ items: Array.from({ length: 50 }, () => found()), more: true }));
     expect(html).toContain("Best 50 matches");
@@ -361,11 +426,13 @@ describe("search on home", () => {
   });
 
   it.each(HOSTILE)("shows a hostile title in a result as text, and never marks up the match: %s", (text) => {
-    const html = show(settled({ items: [found({ title: text })], more: false }));
+    const item = found({ title: text });
+    const html = show(settled({ items: [item], more: false }));
     expectOnlyOwnMarkup(html);
     expect(html).toContain(`<bdi>${escaped(text)}</bdi>`);
     expect(html).not.toContain("<mark");
-    expect(html).not.toContain("<a");
+    // The one link is the row's own, to its item's page: built from the id, never from the title.
+    expectOnlyItemLinks(html, [item.id]);
   });
 
   it("puts the query nowhere but the box", () => {
