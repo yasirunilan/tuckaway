@@ -23,7 +23,7 @@ export type FakeOptions = {
   /** The rows the read returns, or an error whose message quotes private text. */
   rows?: unknown[] | Error;
   /** What storage answers: a link, an error that names a path, or a thrown error. */
-  storage?: "ok" | "error" | "throws" | { signedUrl: string };
+  storage?: "ok" | "error" | "missing" | "throws" | { signedUrl: string };
 };
 
 export function storedRow(change: Record<string, unknown> = {}): Record<string, unknown> {
@@ -59,7 +59,10 @@ export function fakeSupabase(options: FakeOptions = {}): { supabase: SupabaseCli
         calls.signed.push({ path, seconds });
         const answer = options.storage ?? "ok";
         if (answer === "throws") throw new Error(`storage failed for ${path}`);
-        if (answer === "error") return { data: null, error: { message: `Object not found: ${path}` } };
+        // A failure that is not "no such file", though its message says so: only the status is read.
+        if (answer === "error") return { data: null, error: { message: `Object not found: ${path}`, status: 500, statusCode: "500" } };
+        // As the storage service answers for a file it does not have.
+        if (answer === "missing") return { data: null, error: { message: `Object not found: ${path}`, status: 400, statusCode: "404" } };
         if (answer === "ok") return { data: { signedUrl: `${STORAGE}/storage/v1/object/sign/items/${path}?token=signed-token-value` }, error: null };
         return { data: answer, error: null };
       },

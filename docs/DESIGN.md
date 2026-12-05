@@ -560,9 +560,9 @@ For link items, in every status. It is where the owner sees where the link reall
 | Part | Spec |
 |---|---|
 | Host | Alone on a line, `body` (16px), weight 500, `foreground`. It is the host of the saved address as the browser's address parser reads it, never a guess from the text. The whole host is shown, every label of it, with `www.` and a port if the address has one. It is never shortened; it wraps and breaks anywhere. A host with letters outside ASCII is shown in its `xn--` form, so look-alike letters cannot pass for a known name |
-| Address | 4px below, `meta`, `muted`, plain text, wraps and breaks anywhere. It is not a link and not underlined. Shown exactly as saved. Over 200 characters: the first 200, then "…", then the underlined text button "Show full address", which becomes "Show less" |
+| Address | 4px below, `meta`, `muted`, plain text, wraps and breaks anywhere. It is not a link and not underlined. An address that can be opened is shown as the browser reads it, which is the address "Open link" leads to; one that cannot be opened is shown exactly as saved. Over 200 characters: the first 200, then "…", then the underlined text button "Show full address", which becomes "Show less" |
 | Open link | 16px below. A primary button, full width on a phone: "Open link" and a 16px external-link icon after the label. It is a link element: new tab, no opener, no referrer |
-| Copy link | 4px below. A text button in `accent`. Copies the address exactly as saved. The label reads "Copied" for 2 seconds, then returns |
+| Copy link | 4px below. A text button in `accent`. Copies the address the address line shows, in full: for an address that can be opened, the one "Open link" leads to; otherwise the address exactly as saved. The label reads "Copied" for 2 seconds, then returns |
 
 An address that is not `http` or `https`, or that the parser cannot read: no host line and no "Open link" button. The address shows as text, and under it one line in `meta`, `muted` says it cannot be opened. "Copy link" stays. Not rendered.
 
@@ -579,7 +579,7 @@ For image items, in every status.
 - **If it does not load.** The page asks once, by itself, for a new link and tries again. If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks for a new link.
 - **When the link runs out while the page is open.** Nothing is seen: a picture already on screen stays. A new link is asked for only when one is needed again.
 - **"View full size."** A text button in `accent`, 4px below the picture, shown once the picture has loaded. It opens the picture over the whole screen in a dialog; it never opens a new tab and the picture's link is never shown as text. Not rendered.
-- **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". If a new link is needed it is asked for first, with the placeholder showing meanwhile.
+- **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. If a new link is needed it is asked for first, with the placeholder showing meanwhile.
 
 ### Text sections
 
@@ -732,7 +732,7 @@ Deleting an item; editing the note, title, summary or tags; changing "don't anal
 The item page is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
 
 - **Token line.** Built as designed: "Added with " and the label, also when the token has since been revoked. An item whose token has been deleted shows no line, because deleting a token clears the record of what it added.
-- **The address line shows the address as the browser reads it**, taken from the same parse as the host line and the button: the host in lower case and in its `xn--` form, and characters such as spaces or quotes in their percent-encoded form. An address that cannot be opened is shown exactly as saved. "Copy link" copies the address exactly as saved in both cases.
+- **The address line shows the address as the browser reads it**, taken from the same parse as the host line and the button: the host in lower case and in its `xn--` form, and characters such as quotes in their percent-encoded form. An address that cannot be opened (one with a space in it, for example) is shown exactly as saved. "Copy link" copies what the line shows, so the address shown, the one opened and the one copied are always the same.
 - **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) is not built. A failed item's block ends after its paragraph.
 - **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
 - **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".

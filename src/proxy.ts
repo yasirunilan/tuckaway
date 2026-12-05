@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { decideRoute, UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
 
@@ -48,6 +48,13 @@ export async function proxy(request: NextRequest) {
     response = NextResponse.redirect(new URL(decision.to, request.url));
   } else if (decision.action === "unauthorized") {
     response = NextResponse.json(UNAUTHORIZED_BODY, { status: 401 });
+  } else if (decision.action === "not_found") {
+    // An address that cannot be decoded: answered here, because the router
+    // would answer it with a bare 500. A page address is sent on to the
+    // not-found page. It is a redirect and not a rewrite because a rewritten
+    // page is still rendered from the address that was asked for, and fails
+    // on it the same way.
+    response = decision.api ? NextResponse.json(NOT_FOUND_BODY, { status: 404 }) : NextResponse.redirect(new URL(NOT_FOUND_PATH, request.url));
   } else {
     response = NextResponse.next({ request });
   }
@@ -56,11 +63,13 @@ export async function proxy(request: NextRequest) {
   // refresh token works once, so dropping the new one would end the session.
   for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
   for (const [name, value] of Object.entries(cacheHeaders)) response.headers.set(name, value);
-  // A reply to a form post is never for a shared cache. This covers the
-  // replies made here (redirects, 401s). Next.js sets its own header on the
-  // reply to a server action, from the page the action lands on, and that wins
-  // over this one; see the note in src/app/sign-in/page.tsx.
-  if (request.method !== "GET" && request.method !== "HEAD") {
+  // A reply made here (a redirect, a 401, a 404) is one visitor's answer and
+  // is never for a cache, whatever the method. Neither is the reply to a form
+  // post. Next.js sets its own header on the reply to a server action, from
+  // the page the action lands on, and that wins over this one; see the note
+  // in src/app/sign-in/page.tsx.
+  const madeHere = decision.action !== "continue";
+  if (madeHere || (request.method !== "GET" && request.method !== "HEAD")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
   return response;

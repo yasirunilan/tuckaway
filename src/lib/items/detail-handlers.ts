@@ -3,7 +3,7 @@ import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { isInOwnFolder } from "@/lib/storage-path";
 
-import { IMAGE_LINK_SECONDS, loadItem, readTextOf, signImageLink, toItemDetail, type StoredItem } from "./detail";
+import { IMAGE_LINK_SECONDS, loadItem, readTextOf, signImage, signImageLink, toItemDetail, type StoredItem } from "./detail";
 import type { ItemsDeps } from "./handlers";
 import { itemLogLine, type ItemLogFields } from "./log";
 
@@ -177,13 +177,18 @@ export function handleItemText(request: Request, id: unknown, deps: ItemDetailDe
  * credential, so only the app's own script may ask and nothing can prefetch
  * it. An item with no picture this route may sign (not an image, or a
  * recorded path outside the caller's folder) is not found here, like any
- * other id with no picture behind it, and storage is not asked.
+ * other id with no picture behind it, and storage is not asked. So is an
+ * item whose file storage does not have.
  */
 export function handleImageLink(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
   return handle(request, id, deps, "POST", "image_link", async ({ who, item }) => {
     if (item.kind !== "image") return { status: 404, code: "not_found", outcome: "not_an_image" };
     if (!item.file_path || !isInOwnFolder(who.userId, item.file_path)) return { status: 404, code: "not_found", outcome: "path_refused" };
-    const url = await signImageLink(who.supabase, who.userId, item, deps.storageBase(), IMAGE_LINK_SECONDS);
-    return url ? { body: { url } } : { status: 500, code: "server_error", outcome: "sign_failed" };
+    const signed = await signImage(who.supabase, who.userId, item, deps.storageBase(), IMAGE_LINK_SECONDS);
+    if (typeof signed !== "string") return { body: { url: signed.url } };
+    // A file that is not in storage stays that way: there is no picture
+    // behind this id, which is what 404 says. Only a failure to ask is a 500.
+    if (signed === "missing") return { status: 404, code: "not_found", outcome: "file_missing" };
+    return { status: 500, code: "server_error", outcome: "sign_failed" };
   });
 }

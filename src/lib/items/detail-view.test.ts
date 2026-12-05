@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { collapsed, detailTitle, linkTarget, savedAt, shortAddress } from "./detail-view";
+import { collapsed, detailTitle, linkTarget, savedAt, shortAddress, writtenAddress } from "./detail-view";
 
 describe("linkTarget", () => {
   it("gives the host and the address from one parse", () => {
@@ -46,6 +46,38 @@ describe("linkTarget", () => {
   ])("makes no link of %s", (address) => {
     expect(linkTarget(address)).toBeNull();
   });
+});
+
+describe("writtenAddress", () => {
+  it.each([
+    "https://evil.example\\@example.com/",
+    "https://example.com.evil.example/",
+    "https://B\u00dcCHER.example:8443/a%20b?q=\"x\"",
+    "https://\u0430pple.example/",
+    'https://example.com/"><script>alert(1)</script>',
+    "HTTPS://EXAMPLE.COM",
+    "https://example.com/%7Euser/../x",
+    "http://example.com:80/",
+    "https://example.com/\u202Egnp.exe",
+  ])("is the very address the button opens, for one that can be opened: %s", (address) => {
+    const target = linkTarget(address);
+    expect(target).not.toBeNull();
+    expect(writtenAddress(address)).toBe(target?.href);
+    // And its host is the host line's.
+    expect(new URL(writtenAddress(address)).host).toBe(target?.host);
+  });
+
+  it("reads the backslash trick as the browser does", () => {
+    expect(writtenAddress("https://evil.example\\@example.com/")).toBe("https://evil.example/@example.com/");
+  });
+
+  it.each(["javascript:alert(1)", "https://user:secret@example.com/inside", "not an address", "data:text/html,x", " https://example.com/"])(
+    "is the address exactly as saved, for one that cannot be opened: %s",
+    (address) => {
+      expect(linkTarget(address)).toBeNull();
+      expect(writtenAddress(address)).toBe(address);
+    },
+  );
 });
 
 describe("detailTitle", () => {

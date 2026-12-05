@@ -382,6 +382,48 @@ describe("buttons that show a busy label", () => {
   });
 });
 
+describe("one address everywhere", () => {
+  const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+  const unescaped = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+
+  it.each([
+    "https://evil.example\\@example.com/",
+    "https://B\u00dcCHER.example:8443/a%20b?q=\"x\"",
+    "https://\u0430pple.example/x?y=1&z=2",
+    'https://example.com/"><script>alert(1)</script>',
+    "HTTPS://EXAMPLE.COM",
+    "https://example.com/\u202Egnp.exe",
+  ])("shows on the address line exactly what the button opens: %s", (address) => {
+    const html = render(detail({ url: address }));
+    const href = unescaped(anchors(html)[0].attributes.get("href") ?? "");
+    const shown = html.match(/<p dir="ltr"[^>]*><bdi>([^<]*)<\/bdi>/)?.[1];
+    expect(unescaped(shown ?? "")).toBe(href);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("copies what the address line shows, and nothing else is ever written to the clipboard", () => {
+    expect(source.match(/clipboard\.writeText\(([^)]*)\)/g)).toEqual(["clipboard.writeText(written)"]);
+    expect(source).toContain("<bdi>{full || short === null ? written : short}</bdi>");
+    expect(source).toContain("const written = writtenAddress(address);");
+  });
+
+  it("shows an address that cannot be opened exactly as saved", () => {
+    const address = "https://user:secret@example.com/inside";
+    expect(render(detail({ url: address }))).toContain(`<p dir="ltr" class="text-meta text-muted wrap-anywhere "><bdi>${address}</bdi>`);
+  });
+});
+
+describe("the full-size view", () => {
+  const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+
+  it("locks the page behind it with a class, never a style, and puts the page back on close", () => {
+    expect(source).toContain("page.classList.add(PAGE_LOCK);");
+    expect(source).toContain("page.classList.remove(PAGE_LOCK);");
+    expect(source).toContain("window.scrollTo(0, at);");
+    expect(source).not.toMatch(/\.style\b|style=/);
+  });
+});
+
 describe("the floating Save button", () => {
   const save = (shared: SaveState) => renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(AddControl)));
 

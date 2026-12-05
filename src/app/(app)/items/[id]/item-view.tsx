@@ -14,6 +14,7 @@ import {
   FAILED_PARAGRAPH,
   KIND_WORD,
   linkTarget,
+  writtenAddress,
   NOT_ANALYZED_PARAGRAPH,
   PENDING_PARAGRAPH,
   READ_TEXT_LABEL,
@@ -51,6 +52,8 @@ const CHECKING_MIN_MS = 600;
 // A button that is busy keeps keyboard focus: it is marked, not disabled,
 // and its handler ignores presses meanwhile.
 const BUSY = "aria-disabled:text-muted";
+// On the root element while the full-size picture is open.
+const PAGE_LOCK = "overflow-hidden";
 const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
 const browserFetch: Fetcher = (input, init) => fetch(input, init);
 
@@ -444,9 +447,9 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
  */
 function LinkBlock({ address }: { address: string }) {
   const target = linkTarget(address);
-  // The address as the browser will read it, so its host is spelled as on the
-  // host line (`xn--` included). One that cannot be opened is shown as saved.
-  const written = target ? target.href : address;
+  // One address everywhere: what is shown, what the button opens and what
+  // "Copy link" copies.
+  const written = writtenAddress(address);
   const short = shortAddress(written);
   const [full, setFull] = useState(false);
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
@@ -460,8 +463,8 @@ function LinkBlock({ address }: { address: string }) {
 
   async function copyLink() {
     try {
-      // The address exactly as saved, as plain text.
-      await navigator.clipboard.writeText(address);
+      // What the address line shows, as plain text.
+      await navigator.clipboard.writeText(written);
       setCopy("copied");
       setAnnouncement((before) => said(before, "Link copied"));
     } catch {
@@ -598,8 +601,20 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
-    if (full && !element.open) element.showModal();
-    else if (!full && element.open) element.close();
+    if (!full) {
+      if (element.open) element.close();
+      return;
+    }
+    // While the picture is open the page behind must not scroll, and closing
+    // leaves it where it was. A class on the root element, not a style.
+    const page = document.documentElement;
+    const at = window.scrollY;
+    if (!element.open) element.showModal();
+    page.classList.add(PAGE_LOCK);
+    return () => {
+      page.classList.remove(PAGE_LOCK);
+      window.scrollTo(0, at);
+    };
   }, [full]);
 
   // Leaving the page (it is kept, hidden, by the router) closes the full-size view.

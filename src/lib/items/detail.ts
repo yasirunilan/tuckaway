@@ -167,7 +167,34 @@ export async function signImageLink(
   storageBase: string,
   seconds: number = IMAGE_LINK_SECONDS,
 ): Promise<string | null> {
-  if (row.kind !== "image" || !row.file_path || !isInOwnFolder(userId, row.file_path)) return null;
+  const signed = await signImage(supabase, userId, row, storageBase, seconds);
+  return typeof signed === "string" ? null : signed.url;
+}
+
+/**
+ * Why no link was made.
+ * - `refused`: the item is not an image, or its path is not in the caller's folder. Storage was not asked.
+ * - `missing`: storage has no such file for this caller. That lasts: asking again gives the same.
+ * - `failed`: storage did not answer, or answered with something unusable. Another try can work.
+ */
+export type NoImageLink = "refused" | "missing" | "failed";
+
+/** Storage's own way of saying there is no such object: read from its status, never from its message. */
+function isMissingObject(error: unknown): boolean {
+  if (error === null || typeof error !== "object") return false;
+  const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
+  return status === 404 || statusCode === 404 || statusCode === "404";
+}
+
+/** `signImageLink`, saying why when there is no link. Never throws and logs nothing. */
+export async function signImage(
+  supabase: SupabaseClient,
+  userId: string,
+  row: Pick<StoredItem, "kind" | "file_path">,
+  storageBase: string,
+  seconds: number = IMAGE_LINK_SECONDS,
+): Promise<{ url: string } | NoImageLink> {
+  if (row.kind !== "image" || !row.file_path || !isInOwnFolder(userId, row.file_path)) return "refused";
   try {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The storage client takes no cancel signal, so the wait is bounded here.
@@ -176,9 +203,11 @@ export async function signImageLink(
     });
     const signed = await Promise.race([supabase.storage.from(BUCKET).createSignedUrl(row.file_path, seconds), timeout]);
     clearTimeout(timer);
-    if (!signed || signed.error) return null;
-    return safeStorageUrl(signed.data?.signedUrl, storageBase);
+    if (!signed) return "failed";
+    if (signed.error) return isMissingObject(signed.error) ? "missing" : "failed";
+    const url = safeStorageUrl(signed.data?.signedUrl, storageBase);
+    return url ? { url } : "failed";
   } catch {
-    return null;
+    return "failed";
   }
 }

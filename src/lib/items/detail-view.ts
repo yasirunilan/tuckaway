@@ -43,6 +43,17 @@ export function linkTarget(address: unknown): { host: string; href: string } | n
   return url ? { host: url.host, href: url.href } : null;
 }
 
+/**
+ * The address as the page writes it, on the address line and into the
+ * clipboard. For an address that can be opened it is the parsed address, the
+ * very text "Open link" leads to, so the host is spelled as on the host line
+ * (`xn--` included) and what is shown, opened and copied never differ. One
+ * that cannot be opened is written exactly as saved.
+ */
+export function writtenAddress(address: string): string {
+  return linkTarget(address)?.href ?? address;
+}
+
 /** The page's heading: the enrichment title, or the host of a link, or the kind's own word. Never the note or the address. */
 export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url">): string {
   const title = item.title?.trim();

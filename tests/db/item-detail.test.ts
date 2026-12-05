@@ -313,6 +313,8 @@ describe.each(ROUTES)("another account's item, at the %s endpoint", (route) => {
         const text = await response.text();
         expect(JSON.parse(text)).toEqual({ error: "unauthorized", message: "Sign in first." });
         expect(text).not.toContain("alice");
+        // Whichever of the two sent it, and for GET as for POST.
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
       }
     }
   });
@@ -464,5 +466,70 @@ describe("the item read itself", () => {
     expect(moved.error?.message).toContain("items_file_in_own_folder");
     const own = await a.client.from("items").update({ file_path: b.filePath }).eq("id", a.imageItemId).select("id");
     expect(own.data ?? []).toEqual([]);
+  });
+});
+
+describe("an image whose file is not in storage", () => {
+  let c: User;
+
+  beforeAll(async () => {
+    c = await seed("carol");
+    const removed = await admin.storage.from("items").remove([c.filePath]);
+    if (removed.error || removed.data.length !== 1) throw new Error("seed: the file was not removed");
+  });
+
+  afterAll(async () => {
+    await deleteUser(c);
+  });
+
+  it("is answered as an item that is not there, on every ask, while a picture that exists still gets its link", async () => {
+    const reference = await whole(await ask("image-link", c, UNKNOWN));
+    expect(reference.status).toBe(404);
+    for (let asked = 0; asked < 2; asked += 1) expect(await whole(await ask("image-link", c, c.imageItemId))).toEqual(reference);
+    // The positive case: the same endpoint, the same moment, a file that is there.
+    expect((await ask("image-link", a, a.imageItemId)).status).toBe(200);
+  });
+
+  it("still has its page, with no link", async () => {
+    const response = await ask("detail", c, c.imageItemId);
+    expect(response.status).toBe(200);
+    expect((await response.json()).item.image).toEqual({ url: null });
+  });
+});
+
+describe("an id with a percent escape that cannot be decoded", () => {
+  const BROKEN = ["%zz", "%", "%ff%fe", "%c0%ae%c0%ae"];
+  const cases = ROUTES.flatMap((route) => BROKEN.map((id) => [route, id] as const));
+
+  /** As `ask`, with the id written into the address as it is: the proxy's reply, or null if it passed the request on. */
+  async function gate(route: RouteName, user: User | null, id: string): Promise<Response | null> {
+    const jar = user?.jar ?? new Map<string, string>();
+    const post = route === "image-link";
+    const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin", ...(post ? { origin: SITE, "content-type": "application/json" } : {}) });
+    if (jar.size > 0) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
+    const request = new NextRequest(`${SITE}/api/items/${id}${route === "detail" ? "" : `/${route}`}`, { method: post ? "POST" : "GET", headers, body: post ? "{}" : undefined });
+    const reply = await proxy(request);
+    return reply.headers.get("x-middleware-next") === "1" ? null : reply;
+  }
+
+  it.each(cases)("%s %s: signed in, the proxy answers it as an item that is not there", async (route, id) => {
+    const reference = await ask(route, a, UNKNOWN);
+    const reply = await gate(route, a, id);
+    expect(reply?.status).toBe(404);
+    expect(reply?.headers.get("cache-control")).toBe("private, no-store");
+    expect(await reply?.text()).toBe(await reference.text());
+  });
+
+  it.each(cases)("%s %s: signed out, it is answered as any other address", async (route, id) => {
+    const reference = await whole(await ask(route, null, UNKNOWN));
+    const reply = await gate(route, null, id);
+    expect(reply).not.toBeNull();
+    expect(await whole(reply as Response)).toEqual(reference);
+    expect(reference.status).toBe(401);
+  });
+
+  it("passes an id that can be decoded on to the handler", async () => {
+    expect(await gate("detail", a, a.itemId)).toBeNull();
+    expect(await gate("detail", a, "%41")).toBeNull();
   });
 });

@@ -308,6 +308,22 @@ describe("POST /api/items/[id]/image-link", () => {
     expect(calls.signed).toEqual([]);
   });
 
+  it("answers a picture whose file is not in storage the not-found reply, every time, and logs why", async () => {
+    const reference = await whole(await ask("image-link", fake({ rows: [] }).deps));
+    const { deps, calls, lines } = fake({ rows: [imageRow()], storage: "missing" });
+    for (let asked = 0; asked < 2; asked += 1) expect(await whole(await ask("image-link", deps))).toEqual(reference);
+    expect(calls.signed).toHaveLength(2);
+    expect(JSON.parse(lines[0])).toMatchObject({ event: "image_link", itemId: ID, kind: "image", outcome: "file_missing" });
+    expect(lines.join()).not.toContain(FILE);
+  });
+
+  it("still sends the page of an item whose file is missing, with no link", async () => {
+    const { deps } = fake({ rows: [imageRow()], storage: "missing" });
+    const response = await ask("detail", deps);
+    expect(response.status).toBe(200);
+    expect((await response.json()).item.image).toEqual({ url: null });
+  });
+
   it.each([
     ["storage refuses", { storage: "error" as const }],
     ["storage throws", { storage: "throws" as const }],
