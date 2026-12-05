@@ -435,7 +435,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - From 768px wide, the list is a single column 640px wide, centred, with 24px side margins.
 - The Save button moves into the top bar, to the left of "Sign out", 44px tall. The top bar's content lines up with the column.
 - The add control is a dialog, 480px wide, centred, 12px radius on all corners, 24px padding, over the same scrim. Same contents and order.
-- Rows are links and gain a `sunken` background on hover.
+- Rows are links and gain a `sunken` background on hover. From 768px a row has 12px side padding inside the column, so the fill and the focus outline never touch the text. The section label has the same 12px padding so it lines up with the titles.
 
 ### Do not approximate
 
@@ -743,9 +743,8 @@ The item page is built to this section. These are the places where the build dif
 - **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
 - **One new picture link is asked for without a press** when the first does not load. After that only "Try again" asks.
 - **Returning to a search.** Results are home rows and open their item. Going back shows the same query in the box, the same results, the scroll position and focus on the row that was opened, and a result whose item became ready while it was open shows that. Nothing new holds the query: home is the page Next.js keeps while an item is open, and the search is state inside it. It is never in the address or in storage, and nothing is sent on return. A search still in flight when a row is pressed is given up; on return the box holds the text and the rows that were on screen, and Enter searches again.
-- **The wordmark from an item** goes to home's list. Next.js shows the home it kept, which may still hold a search, so the press is noted in memory and home clears its search and goes to the top when it shows (written by the team, awaiting the designer's review; the alternative is to leave the search showing, as "Back" does). The search box is not on the item page and "/" does nothing there.
+- **Wordmark on an item page.** It opens home as a new history step, with the search cleared and at the top of the list, as the wordmark on home does. "Back" and the browser's back button keep the search. Home is the page Next.js keeps while an item is open, so the press is noted in memory and home clears its search when it shows. Going back past the item afterwards shows "Recent", not the old search, because the search was cleared. The search box is not on the item page and "/" does nothing there.
 - **Home on return.** The rows, the loaded pages, the scroll position and focus come back as designed, and a row whose item became ready while it was open shows that. Thumbnails on home are not asked for again on return, so one whose link has run out shows the placeholder until home is loaded again.
-- **Wordmark.** On the item page the wordmark goes to home as a new step, at the top of the list; "Back" and the browser's back button return to where the list was.
 - **Not found.** The screen is the one in [Built in USE-18](#built-in-use-18), with the wordmark alone in the top bar. The tab title stays "Saved item · Tuckaway".
 - "Checking…" shows for at least 600ms, so a press is always seen to do something.
 - Out of date: the notice replaces the page. The top bar shows the wordmark alone, and the floating Save button is not shown.
@@ -760,7 +759,7 @@ One search box at the top of home. While it holds a query, the results take the 
 - **Searching happens while typing.** A search starts 400 ms after the last keystroke once the box holds at least two characters, and the earlier request is cancelled. Enter, or the search key on a phone keyboard, searches at once with one character or more. A query equal to the one already answered is not sent again.
 - **Results replace the list in place.** The section label and the rows change; nothing else on the screen moves. Clearing the box brings the "Recent" list back exactly as it was, with every page already loaded, without fetching it again.
 - **Why a row matched is said in words, on its own quiet line, only when the row does not already show it.** No highlighted words, no excerpt, no icon, no colour.
-- **The query is never stored and never in the address.** It lives in memory for the current stay on home. Reload, back, sign-out, an account change or leaving home drops it.
+- **The query is never stored and never in the address.** It lives in memory for the current stay on home, and across one step to an item and back (see [When rows become links](#when-rows-become-links-use-21)). Reload, sign-out, an account change, the wordmark, or leaving home any other way drops it.
 
 ### Layout
 
@@ -876,10 +875,10 @@ The words are "match" and "matches" throughout, never "results" or "hits".
 - **Enter** searches at once. On a device whose main pointer is coarse (a touch screen) the box is then blurred so the on-screen keyboard closes and the results show. Otherwise focus stays in the box. Enter never submits a form or changes the address.
 - **Escape** in the box clears it when it holds text and keeps focus there. With the box empty, Escape does nothing.
 - **Clear button** and **"Clear search"** empty the box, bring back the list, scroll to the top and put focus in the box.
-- **The wordmark** on home, while a query is showing, does the same as "Clear search".
+- **The wordmark** on home, while a query is showing, does the same as "Clear search". On an item page it opens home with the search cleared, at the top; "Back" keeps the search.
 - **"Try again"** sends the same query and puts focus in the box, so focus is never left on a button that is about to go.
 - **"/"** on desktop puts focus in the box when focus is not in a field and no dialog is open. It is not advertised on screen.
-- Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Rows are not focusable until they are links.
+- Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Each row is one stop: its link.
 - Saving while a query is showing does not change the results and does not clear the box. The new item is at the top of "Recent" when the search is cleared.
 
 ### Screen readers
@@ -913,7 +912,7 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 
 ### When rows become links (USE-21)
 
-- A result row opens its item like any home row. The reason line is inside the row's hit area, after the metadata. As built, the link is the title, stretched over the whole row, exactly as on home; the reason line is therefore read after the link and is not part of its name.
+- A result row opens its item like any home row. The whole row is the hit area, including the thumbnail and the reason line. The link's name is the kind and the title. The reason line is row text read after the metadata and is not part of the name, the same as the status on home.
 - Leaving for an item and coming back must return to the same results at the same scroll position, so the query and its results are then kept in memory across that one step. Still never in the address and never in storage.
 - Rows left on screen during "Searching…" stay usable; each is a real item.
 
@@ -931,7 +930,7 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 
 - Whether searching while typing is acceptable to the owner when a model is set, since each pause sends the text typed so far to the embedding provider. Searching only on Enter is the alternative; the screen is otherwise the same.
 - Whether "Similar in meaning" should be shown at all.
-- Back does not return from results to the list, because the query is not in the address. A history step without the query could be added later.
+- The browser's back button does not go from results to the list, because the query is not in the address. Back from an item does return to the results. A history step without the query could be added later.
 
 ### Built in USE-20
 

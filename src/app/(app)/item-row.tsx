@@ -119,7 +119,7 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   // a class name, a style or an address. Saved text sits in <bdi>, so the
   // direction of its letters cannot reorder the text around it.
   return (
-    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-0 ${href ? ROW_LINK : ""}`}>
+    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
       <div className="min-w-0 flex-1">
         <p className={`line-clamp-2 font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
           {href ? (
@@ -176,5 +176,5 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
 }
 
 export function SectionLabel({ children = "Recent" }: { children?: string }) {
-  return <h2 className="mt-4 border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0">{children}</h2>;
+  return <h2 className="mt-4 border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-3">{children}</h2>;
 }

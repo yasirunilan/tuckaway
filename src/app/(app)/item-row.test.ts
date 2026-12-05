@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toListItem, type ItemSource } from "@/lib/items/summary";
 
-import { ItemRow } from "./item-row";
+import { ItemRow, SectionLabel } from "./item-row";
 
 // A row is a link to its item's page, in the home list and in search results
 // alike. It must not be prefetched: a prefetch would read the item and sign
@@ -55,5 +55,31 @@ describe("a row's link to its item", () => {
       { href: `/items/${item.id}`, prefetch: false },
       { href: `/items/${item.id}`, prefetch: false },
     ]);
+  });
+});
+
+// From 768px the row and the label above it keep 12px inside the column, so
+// the hover fill and the focus outline never touch the title, and the label
+// lines up with the titles (docs/DESIGN.md, Home > Desktop).
+describe("desktop side padding", () => {
+  function classesOf(html: string, tag: string): string[] {
+    const match = new RegExp(`<${tag} class="([^"]*)"`).exec(html);
+    return match ? match[1].split(" ") : [];
+  }
+
+  it.each([
+    ["a list row", undefined],
+    ["a search result", "Found in your note"],
+  ])("is 12px on %s", (_name, reason) => {
+    const html = renderToStaticMarkup(createElement(ItemRow, { item: toListItem(source({})), now: NOW, timeZone: "UTC", reason }));
+    const classes = classesOf(html, "li");
+    expect(classes).toContain("md:px-3");
+    expect(classes).not.toContain("md:px-0");
+  });
+
+  it("is 12px on the section label", () => {
+    const classes = classesOf(renderToStaticMarkup(createElement(SectionLabel)), "h2");
+    expect(classes).toContain("md:px-3");
+    expect(classes).not.toContain("md:px-0");
   });
 });
