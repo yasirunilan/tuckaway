@@ -44,18 +44,26 @@ export type TokenScreenState = {
   /** Read out politely from a region on the page. Never a label or a token. */
   announcement: string;
   focus: Focus | null;
+  /**
+   * The create request the open sheet is waiting for, by the number the page
+   * gave it, or null. A reply for any other request (one sent from a sheet
+   * that has since been given up) never changes the sheet that is open now.
+   */
+  pending: number | null;
 };
 
 export function initialTokenScreen(tokens: TokenSummary[] | null): TokenScreenState {
-  return { tokens, load: { error: tokens ? null : "failed", busy: false }, sheet: { step: "closed" }, announcement: "", focus: null };
+  return { tokens, load: { error: tokens ? null : "failed", busy: false }, sheet: { step: "closed" }, announcement: "", focus: null, pending: null };
 }
 
 export type TokenScreenAction =
   | { type: "open_create" }
   | { type: "label"; label: string }
-  | { type: "create_start" }
-  | { type: "create_failed"; error: CreateError }
-  | { type: "created"; id: string; token: string; label: string; createdAt: string }
+  /** `request` is a number the page gives each create request, never reused in one visit. */
+  | { type: "create_start"; request: number }
+  /** `request` is left out for a label the page refused itself, before sending anything. */
+  | { type: "create_failed"; error: CreateError; request?: number }
+  | { type: "created"; request: number; id: string; token: string; label: string; createdAt: string }
   | { type: "copied"; ok: boolean }
   /** "Done" or the close button on the token step. */
   | { type: "done" }
@@ -129,26 +137,30 @@ export function tokenScreenReducer(now: TokenScreenState, action: TokenScreenAct
   switch (action.type) {
     case "open_create":
       if (sheet.step !== "closed" || atLimit(now.tokens)) return now;
-      return { ...now, sheet: { step: "create", label: "", error: null, busy: false }, focus: focus(now, "label") };
+      return { ...now, sheet: { step: "create", label: "", error: null, busy: false }, focus: focus(now, "label"), pending: null };
     case "label":
       // While it is being sent, what is in the field is what is being sent.
       if (sheet.step !== "create" || sheet.busy) return now;
       return { ...now, sheet: { ...sheet, label: action.label } };
     case "create_start":
       if (sheet.step !== "create" || sheet.busy) return now;
-      return { ...now, sheet: { ...sheet, busy: true, error: null } };
+      return { ...now, sheet: { ...sheet, busy: true, error: null }, pending: action.request };
     case "create_failed":
       if (sheet.step !== "create") return now;
+      // The reply to an earlier sheet's request: this sheet is not waiting for it.
+      if (action.request !== undefined && action.request !== now.pending) return now;
       // A label error puts focus back in the field; the others leave it on the button.
-      return { ...now, sheet: { ...sheet, busy: false, error: action.error }, focus: isLabelProblem(action.error) ? focus(now, "label") : now.focus };
+      return { ...now, sheet: { ...sheet, busy: false, error: action.error }, focus: isLabelProblem(action.error) ? focus(now, "label") : now.focus, pending: null };
     case "created": {
       const row: TokenSummary = { id: action.id, label: action.label, createdAt: action.createdAt, lastUsedAt: null, revokedAt: null };
       // A list that could not be read stays unread: one row would pass for the whole list.
       const tokens = now.tokens ? [row, ...now.tokens.filter((token) => token.id !== action.id)] : null;
-      // The sheet was given up while the token was being made (the page was
-      // left): the token exists, so its row is listed, but it is not shown.
-      if (sheet.step !== "create") return { ...now, tokens };
-      return { ...now, tokens, sheet: { step: "reveal", id: action.id, token: action.token, copy: "none", copied: false, presses: 0 }, focus: focus(now, "heading") };
+      // Shown only by the sheet that sent this very request and is still
+      // waiting for it. Otherwise that sheet was given up (the page was left),
+      // perhaps for a new one: the token exists, so its row is listed, but it
+      // is never shown, and the sheet open now is left as it is.
+      if (sheet.step !== "create" || !sheet.busy || now.pending !== action.request) return { ...now, tokens };
+      return { ...now, tokens, sheet: { step: "reveal", id: action.id, token: action.token, copy: "none", copied: false, presses: 0 }, focus: focus(now, "heading"), pending: null };
     }
     case "copied":
       if (sheet.step !== "reveal") return now;
@@ -193,7 +205,7 @@ export function tokenScreenReducer(now: TokenScreenState, action: TokenScreenAct
     }
     case "hidden":
       // Focus is not moved: nothing on a hidden page can take it.
-      return sheet.step === "closed" ? now : { ...now, sheet: { step: "closed" } };
+      return sheet.step === "closed" && now.pending === null ? now : { ...now, sheet: { step: "closed" }, pending: null };
     case "reload_start":
       return now.load.busy ? now : { ...now, load: { ...now.load, busy: true } };
     case "reloaded":

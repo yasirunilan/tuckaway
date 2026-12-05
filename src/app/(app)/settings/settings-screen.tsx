@@ -159,6 +159,7 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
   // While the token step is open the dialog is modal, so no link on the page
   // can be pressed; Back, Forward and the address bar are the only ways out.
   const hidden = useRef(false);
+  const requests = useRef(0);
   useLayoutEffect(() => {
     hidden.current = false;
     const element = dialog.current;
@@ -212,15 +213,18 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
   async function create(label: string) {
     const problem = labelProblem(label);
     if (problem) return act({ type: "create_failed", error: problem });
-    act({ type: "create_start" });
+    // Each request gets its own number, so its reply reaches only the sheet that sent it.
+    requests.current += 1;
+    const request = requests.current;
+    act({ type: "create_start", request });
     const result = await callServer(() => createToken(owner, label), fetcher, owner);
     if (result.ok) {
-      act({ type: "created", id: result.id, token: result.token, label: label.trim(), createdAt: new Date().toISOString() });
+      act({ type: "created", request, id: result.id, token: result.token, label: label.trim(), createdAt: new Date().toISOString() });
       return;
     }
     if (changed(result.error)) return;
     const errors: Record<string, CreateError> = { invalid_label: labelProblem(label) ?? "invalid", too_many_tokens: "too_many", signed_out: "signed_out" };
-    act({ type: "create_failed", error: errors[result.error] ?? "failed" });
+    act({ type: "create_failed", request, error: errors[result.error] ?? "failed" });
   }
 
   async function revoke(id: string) {

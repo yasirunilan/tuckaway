@@ -13,8 +13,8 @@ function run(state: TokenScreenState, ...actions: TokenScreenAction[]): TokenScr
   return actions.reduce(tokenScreenReducer, state);
 }
 
-const created: TokenScreenAction = { type: "created", id: token(9).id, token: TOKEN, label: "New phone", createdAt: "2026-12-05T12:00:00Z" };
-const revealed = () => run(initialTokenScreen([token(1)]), { type: "open_create" }, { type: "label", label: "New phone" }, { type: "create_start" }, created);
+const created: TokenScreenAction = { type: "created", request: 1, id: token(9).id, token: TOKEN, label: "New phone", createdAt: "2026-12-05T12:00:00Z" };
+const revealed = () => run(initialTokenScreen([token(1)]), { type: "open_create" }, { type: "label", label: "New phone" }, { type: "create_start", request: 1 }, created);
 
 describe("labelProblem", () => {
   it("accepts a plain label of 1 to 100 characters after trimming", () => {
@@ -78,12 +78,12 @@ describe("creating a token", () => {
     expect(refused.sheet).toMatchObject({ label: "bad\tlabel", error: "invalid", busy: false });
     expect(refused.focus?.target).toBe("label");
     expect(refused.focus?.seq).toBeGreaterThan(typed.focus?.seq ?? 0);
-    const failed = run(typed, { type: "create_start" }, { type: "create_failed", error: "failed" });
+    const failed = run(typed, { type: "create_start", request: 1 }, { type: "create_failed", error: "failed" });
     expect(failed.focus).toEqual(typed.focus);
   });
 
   it("holds the label still and cannot be closed while it is being created", () => {
-    const busy = run(initialTokenScreen([]), { type: "open_create" }, { type: "label", label: "x" }, { type: "create_start" });
+    const busy = run(initialTokenScreen([]), { type: "open_create" }, { type: "label", label: "x" }, { type: "create_start", request: 1 });
     expect(run(busy, { type: "label", label: "changed" }).sheet).toMatchObject({ label: "x" });
     expect(run(busy, { type: "close" })).toBe(busy);
   });
@@ -98,7 +98,7 @@ describe("creating a token", () => {
   });
 
   it("does not pretend a list it could not read is complete", () => {
-    const state = run(initialTokenScreen(null), { type: "open_create" }, { type: "create_start" }, created);
+    const state = run(initialTokenScreen(null), { type: "open_create" }, { type: "create_start", request: 1 }, created);
     expect(state.tokens).toBeNull();
     expect(state.sheet.step).toBe("reveal");
   });
@@ -217,10 +217,46 @@ describe("the page being hidden (left by a navigation, kept by Next.js)", () => 
   });
 
   it("does not show a token that arrives after the page was hidden, but lists it", () => {
-    const leftWhileCreating = run(initialTokenScreen([]), { type: "open_create" }, { type: "label", label: "New phone" }, { type: "create_start" }, { type: "hidden" }, created);
+    const leftWhileCreating = run(initialTokenScreen([]), { type: "open_create" }, { type: "label", label: "New phone" }, { type: "create_start", request: 1 }, { type: "hidden" }, created);
     expect(leftWhileCreating.sheet).toEqual({ step: "closed" });
     expect(JSON.stringify(leftWhileCreating)).not.toContain(TOKEN);
     expect(leftWhileCreating.tokens?.map((found) => found.label)).toEqual(["New phone"]);
+  });
+
+  // Reported by QA: a slow reply, Back, Forward, then a new create sheet.
+  const second = { type: "created", request: 2, id: token(8).id, token: `tka_${"Mp4_-".repeat(8)}w7Q`, label: "Second", createdAt: "2026-12-05T12:01:00Z" } as const;
+
+  it("lists, and never shows, the earlier request's token when it lands in a new sheet the person is typing in", () => {
+    const typing = run(initialTokenScreen([]), { type: "open_create" }, { type: "label", label: "New phone" }, { type: "create_start", request: 1 }, { type: "hidden" }, { type: "open_create" }, { type: "label", label: "Typed meanwhile" });
+    const landed = run(typing, created);
+    expect(landed.sheet).toEqual({ step: "create", label: "Typed meanwhile", error: null, busy: false });
+    expect(JSON.stringify(landed)).not.toContain(TOKEN);
+    expect(landed.tokens?.map((found) => found.label)).toEqual(["New phone"]);
+    expect(landed.focus).toEqual(typing.focus);
+  });
+
+  it("does not let the earlier request's reply take over a new sheet that is waiting for its own", () => {
+    const waiting = run(initialTokenScreen([]), { type: "open_create" }, { type: "create_start", request: 1 }, { type: "hidden" }, { type: "open_create" }, { type: "label", label: "Second" }, { type: "create_start", request: 2 });
+    // The old reply first: listed, not shown; the new sheet still waits for its own.
+    const oldFirst = run(waiting, created);
+    expect(oldFirst.sheet).toMatchObject({ step: "create", busy: true });
+    expect(JSON.stringify(oldFirst)).not.toContain(TOKEN);
+    // Then its own reply: that one is shown.
+    const thenOwn = run(oldFirst, second);
+    expect(thenOwn.sheet).toMatchObject({ step: "reveal", token: second.token });
+    expect(JSON.stringify(thenOwn)).not.toContain(TOKEN);
+    expect(thenOwn.tokens?.map((found) => found.label)).toEqual(["Second", "New phone"]);
+    // The other order: its own reply first, then the old one, which changes nothing on screen.
+    const ownFirst = run(waiting, second, created);
+    expect(ownFirst.sheet).toMatchObject({ step: "reveal", token: second.token });
+    expect(JSON.stringify(ownFirst)).not.toContain(TOKEN);
+    expect(ownFirst.tokens?.map((found) => found.label).sort()).toEqual(["New phone", "Second"]);
+  });
+
+  it("does not let the earlier request's failure touch a new sheet", () => {
+    const waiting = run(initialTokenScreen([]), { type: "open_create" }, { type: "create_start", request: 1 }, { type: "hidden" }, { type: "open_create" }, { type: "create_start", request: 2 });
+    expect(run(waiting, { type: "create_failed", request: 1, error: "failed" })).toBe(waiting);
+    expect(run(waiting, { type: "create_failed", request: 2, error: "failed" }).sheet).toMatchObject({ busy: false, error: "failed" });
   });
 
   it("still marks a token revoked when the answer arrives after the page was hidden", () => {
