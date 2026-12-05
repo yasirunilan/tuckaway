@@ -479,6 +479,40 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     }
   });
 
+  it(`when a late call ignores the signal and answers after ${LATE_EMBED_LIMIT_MS} ms: given up at the limit, counted once with 0 tokens, its answer ignored`, async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      // A provider that never listens to the signal and answers at 12 s with tokens.
+      const model = embedder(
+        () =>
+          new Promise<EmbedResult>((resolve) => {
+            signal = model.asked.at(-1)?.options?.signal;
+            setTimeout(() => resolve(vector(VECTOR, 11)), LATE_EMBED_LIMIT_MS + 2000);
+          }),
+      );
+      meaning = on(model.embedder, { embedTimeoutMs: 100 });
+      const replying = searchFor({ q: QUERY });
+      await vi.advanceTimersByTimeAsync(100);
+      expect((await replying).status).toBe(200);
+      expect(deferred).toHaveLength(1);
+
+      // Not waited for with Promise.all: without the limit it would never settle.
+      await vi.advanceTimersByTimeAsync(LATE_EMBED_LIMIT_MS - 100);
+      expect(signal?.aborted).toBe(true);
+      expect(calls.record).toEqual([{ args: { p_tokens: 0 } }]);
+
+      // The answer that comes after the limit changes nothing.
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(calls.record).toEqual([{ args: { p_tokens: 0 } }]);
+      expect(deferred).toHaveLength(1);
+      expect(lines.filter((line) => JSON.parse(line).outcome === "late_count")).toHaveLength(1);
+      expectNoLeak();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("when the database fails after a late call: 500, and the late call is still counted once", async () => {
     const { model } = slow(200, () => vector(VECTOR, 5));
     meaning = on(model.embedder, { embedTimeoutMs: 50 });
