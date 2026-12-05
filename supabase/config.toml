@@ -217,9 +217,13 @@ enable_signup = true
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
-enable_confirmations = false
+# On, so that a change of address made with a session is not applied on the spot. It then needs
+# the codes from the email_change emails below, which carry none.
+enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-secure_password_change = false
+# On: a session more than a day old cannot set a password. The sign-in service has no switch that
+# stops a newer session from setting one; see threat 12 in docs/THREAT_MODEL.md.
+secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
 # Number of characters used in the email OTP.
@@ -232,6 +236,34 @@ otp_expiry = 600
 [auth.email.template.magic_link]
 subject = "Your Tuckaway sign-in code"
 content_path = "./supabase/templates/magic_link.html"
+
+# Anyone can ask the sign-in service for the emails below without going through the app. Their
+# default wording carries a code or a link that would sign the reader in, so each is replaced by
+# a notice that carries neither. Nothing they would unlock can then be completed.
+[auth.email.template.recovery]
+subject = "Tuckaway has no passwords to reset"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.email_change]
+subject = "Your Tuckaway email address was not changed"
+content_path = "./supabase/templates/email_change.html"
+
+[auth.email.template.reauthentication]
+subject = "Your Tuckaway account was not changed"
+content_path = "./supabase/templates/reauthentication.html"
+
+# Tuckaway never sets a password or changes an address, so either of these emails means
+# someone with a session did it through the sign-in service directly. Unlike the templates above,
+# these two paths are read relative to the supabase directory (a quirk of CLI 2.90).
+[auth.email.notification.password_changed]
+enabled = true
+subject = "A password was set on your Tuckaway account"
+content_path = "./templates/password_changed.html"
+
+[auth.email.notification.email_changed]
+enabled = true
+subject = "The email address of your Tuckaway account was changed"
+content_path = "./templates/email_changed.html"
 
 # Use a production-ready SMTP server
 # [auth.email.smtp]

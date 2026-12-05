@@ -247,6 +247,7 @@ flowchart TB
 - **A request proxy refreshes the session and turns signed-out visitors away.** It denies by default: every path needs a session unless it is on a short public list, which today holds only the sign-in page. Endpoints under `/api/` get a 401 instead of a redirect.
 - **The proxy is only the first gate.** Every server action, route handler and data read checks the session again itself. The database rules remain the final barrier.
 - **Asking for a code uses no cookies.** The reply to the browser is the same in every case, so the screen cannot be used to learn which addresses have accounts.
+- **The sign-in service's other doors are shut where its settings allow.** It has password-reset, change-of-address and set-password calls that the app never uses but anyone can reach. Their emails are replaced by notices with no code and no link, a change of address needs confirmation, and an older session must prove itself before a password change. One gap remains and is recorded as threat 12: a session less than a day old can set a password.
 - **Sign-out ends one browser's session.** Its cookies are cleared and its refresh token stops working. Signing out everywhere is Phase 2.
 - **Limits on sign-in emails and code attempts are set in the sign-in service.** Anyone holding the public key can call that service directly, so a limit in the app alone would be bypassed.
 

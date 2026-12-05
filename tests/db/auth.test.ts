@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { mailAfter, waitForMail } from "./mail";
+import { mailAfter, waitForMail, type Mail } from "./mail";
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
@@ -46,6 +46,29 @@ async function createOwner(name: string): Promise<{ id: string; email: string }>
   const confirmed = await admin.auth.admin.updateUserById(id, { email_confirm: true });
   if (confirmed.error) throw new Error(`confirm owner: ${confirmed.error.message}`);
   return { id, email };
+}
+
+/** The owner, signed in through the code flow, on a client that keeps the session for later calls. */
+async function signedInClient(email: string): Promise<SupabaseClient> {
+  const client = visitor();
+  const { data, error } = await client.auth.verifyOtp({ email, token: await codeFor(email), type: "email" });
+  if (error || !data.session) throw new Error(`sign in with code: ${error?.message}`);
+  await client.auth.setSession(data.session);
+  return client;
+}
+
+async function storedAccount(id: string) {
+  const rows = await sql`
+    select email, coalesce(encrypted_password, '') as password from auth.users where id = ${id}`;
+  return rows[0] as { email: string; password: string };
+}
+
+/** Nothing in the message can be typed in or clicked to get anywhere. */
+function expectNoCodeAndNoLink(mail: Mail) {
+  for (const body of [mail.text, mail.html]) {
+    expect(body).not.toMatch(/\d{6,}/);
+    expect(body).not.toMatch(/https?:|href|token/i);
+  }
 }
 
 /** A sign-in code for an existing account, without sending mail. */
@@ -226,6 +249,15 @@ describe("the owner, whose account has no password", () => {
     expect(own.data.session?.user.id).toBe(a.id);
   });
 
+  it("gets a sign-in email that is paragraphs of text and nothing else", async () => {
+    const owner = await createOwner("owner");
+    await visitor().auth.signInWithOtp({ email: owner.email, options: { shouldCreateUser: false } });
+    const [mail] = await waitForMail(owner.email);
+    expect(mail.html.replace(/\s+/g, " ").trim()).toMatch(
+      /^<p>Your Tuckaway sign-in code is<\/p> <p>\d{8}<\/p> <p>It works once and expires in 10 minutes\. If you didn't ask for it, you can ignore this email\.<\/p>$/,
+    );
+  });
+
   it("has the old refresh token rejected after signing out", async () => {
     const owner = await createOwner("owner");
     const client = visitor();
@@ -334,6 +366,25 @@ describe("the request proxy", () => {
     expect(passedThrough(response)).toBe(false);
   });
 
+  it("marks the reply to every form post as private and not to be stored", async () => {
+    const post = (path: string, cookies: Jar = new Map()) => {
+      const headers = new Headers({ "next-action": "x" });
+      if (cookies.size > 0) headers.set("cookie", [...cookies].map(([name, value]) => `${name}=${value}`).join("; "));
+      return new NextRequest(`${SITE}${path}`, { method: "POST", headers });
+    };
+    // Sign-out is a post to an app page by a signed-in owner; sign-in is a post to /sign-in by a visitor.
+    const signOutReply = await proxy(post("/", jar));
+    expect(passedThrough(signOutReply)).toBe(true);
+    expect(signOutReply.headers.get("cache-control")).toBe("private, no-store");
+    const signInReply = await proxy(post("/sign-in"));
+    expect(passedThrough(signInReply)).toBe(true);
+    expect(signInReply.headers.get("cache-control")).toBe("private, no-store");
+    // A signed-out post to an app page is turned away, and that reply is not stored either.
+    const refused = await proxy(post("/"));
+    expect(new URL(getRedirectUrl(refused)!).pathname).toBe("/sign-in");
+    expect(refused.headers.get("cache-control")).toBe("private, no-store");
+  });
+
   it("lets a visitor with no cookies open the sign-in page", async () => {
     const response = await proxy(request("/sign-in"));
     expect(passedThrough(response)).toBe(true);
@@ -431,6 +482,97 @@ describe("the request proxy", () => {
       stored.expires_at = Math.floor(Date.now() / 1000) - 60;
     });
     expect(new URL(getRedirectUrl(await proxy(request("/", copy)))!).pathname).toBe("/sign-in");
+  });
+});
+
+// The sign-in service has password, recovery and change-of-address calls that
+// the app never uses but that anyone can reach with the public key. These
+// tests pin down what each of them can still do.
+describe("the sign-in service, called directly", () => {
+  it("answers a stranger's password-reset request with an email that has no code and no link", async () => {
+    const owner = await createOwner("owner");
+
+    const asked = await visitor().auth.resetPasswordForEmail(owner.email);
+    expect(asked.error).toBeNull();
+
+    // Positive case: the email does arrive, so the checks below are looking at something.
+    const mail = await waitForMail(owner.email);
+    expect(mail).toHaveLength(1);
+    expect(mail[0].subject).toBe("Tuckaway has no passwords to reset");
+    expectNoCodeAndNoLink(mail[0]);
+
+    // So there is nothing to type into the sign-in screen, and guesses do not work.
+    for (const token of ["00000000", "12345678"]) {
+      const guess = await visitor().auth.verifyOtp({ email: owner.email, token, type: "email" });
+      expect(guess.data.session).toBeNull();
+    }
+    for (const type of ["recovery", "email"] as const) {
+      const guess = await visitor().auth.verifyOtp({ email: owner.email, token: "00000000", type });
+      expect(guess.error).not.toBeNull();
+    }
+    expect((await storedAccount(owner.id)).password).toBe("");
+  });
+
+  it("does not move the account to a new address when a session asks for it", async () => {
+    const owner = await createOwner("owner");
+    const newAddress = address("thief");
+    const client = await signedInClient(owner.email);
+
+    await client.auth.updateUser({ email: newAddress });
+
+    expect((await storedAccount(owner.id)).email).toBe(owner.email);
+    expect(await accountsWith(newAddress)).toBe(0);
+    // Both addresses are told, and neither email holds what would complete the change.
+    const [toOld, toNew] = await Promise.all([waitForMail(owner.email), waitForMail(newAddress)]);
+    expect(toOld[0].subject).toBe("Your Tuckaway email address was not changed");
+    for (const mail of [...toOld, ...toNew]) expectNoCodeAndNoLink(mail);
+
+    // The new address cannot ask for a code, and the old one still can.
+    const asNew = await visitor().auth.signInWithOtp({ email: newAddress, options: { shouldCreateUser: false } });
+    expect(asNew.error).not.toBeNull();
+    const again = await visitor().auth.verifyOtp({ email: owner.email, token: await codeFor(owner.email), type: "email" });
+    expect(again.data.session?.user.id).toBe(owner.id);
+  });
+
+  it("refuses to set a password for a session more than a day old, and emails no code to get around that", async () => {
+    const owner = await createOwner("owner");
+    const client = await signedInClient(owner.email);
+    await sql`update auth.sessions set created_at = now() - interval '25 hours' where user_id = ${owner.id}`;
+    await sql`update auth.users set last_sign_in_at = now() - interval '25 hours' where id = ${owner.id}`;
+
+    const refused = await client.auth.updateUser({ password: randomUUID() });
+    expect(refused.error?.code).toBe("reauthentication_needed");
+    expect((await storedAccount(owner.id)).password).toBe("");
+
+    // The way round the refusal is a code sent by email. The email carries none.
+    const asked = await client.auth.reauthenticate();
+    expect(asked.error).toBeNull();
+    const mail = await waitForMail(owner.email);
+    expect(mail[0].subject).toBe("Your Tuckaway account was not changed");
+    expectNoCodeAndNoLink(mail[0]);
+    expect((await storedAccount(owner.id)).password).toBe("");
+  });
+
+  // ACCEPTED RISK, threat 12 in docs/THREAT_MODEL.md. The sign-in service has no
+  // setting that stops a session less than a day old from setting a password.
+  // This test records that, so the documents stay true: if it starts failing
+  // because the call is refused, the risk is closed and the threat model and
+  // this test should say so.
+  it("ACCEPTED RISK: lets a session less than a day old set a password, and tells the owner by email", async () => {
+    const owner = await createOwner("owner");
+    const client = await signedInClient(owner.email);
+    const password = randomUUID();
+
+    const set = await client.auth.updateUser({ password });
+    expect(set.error).toBeNull();
+    expect((await storedAccount(owner.id)).password).not.toBe("");
+    const byPassword = await visitor().auth.signInWithPassword({ email: owner.email, password });
+    expect(byPassword.data.session?.user.id).toBe(owner.id);
+
+    // What is in place: the owner hears about it.
+    const mail = await waitForMail(owner.email);
+    expect(mail.map((message) => message.subject)).toContain("A password was set on your Tuckaway account");
+    for (const message of mail) expectNoCodeAndNoLink(message);
   });
 });
 

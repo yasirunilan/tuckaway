@@ -56,11 +56,20 @@ export async function proxy(request: NextRequest) {
   // refresh token works once, so dropping the new one would end the session.
   for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
   for (const [name, value] of Object.entries(cacheHeaders)) response.headers.set(name, value);
+  // A reply to a form post is never for a shared cache. This covers the
+  // replies made here (redirects, 401s). Next.js sets its own header on the
+  // reply to a server action, from the page the action lands on, and that wins
+  // over this one; see the note in src/app/sign-in/page.tsx.
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
   return response;
 }
 
 export const config = {
-  // Only framework assets are skipped. Do not skip by file extension: a later
-  // route such as /items/x.png would then bypass the gate.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  // Only framework assets are skipped, and each pattern is closed off so that
+  // a look-alike such as /_next/staticfoo or /favicon.icoX is still gated. Do
+  // not skip by file extension: a later route such as /items/x.png would then
+  // bypass the gate.
+  matcher: ["/((?!_next/static/|_next/image$|favicon\\.ico$).*)"],
 };

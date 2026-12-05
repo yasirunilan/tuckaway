@@ -93,6 +93,18 @@ describe("decideRoute", () => {
     },
   );
 
+  // Look-alikes of the framework paths the proxy skips. If one reaches the gate it is just another page.
+  it.each(["/_next/staticfoo", "/_next/imagefoo", "/favicon.icoX", "/favicon.ico/extra"])(
+    "sends a signed-out visitor on %s to sign-in",
+    (path) => {
+      expect(decideRoute(path, false).action).toBe("redirect");
+    },
+  );
+
+  it("keeps the worker endpoint behind the gate until it is listed on purpose", () => {
+    expect(decideRoute("/api/worker/run", false)).toEqual({ action: "unauthorized" });
+  });
+
   it.each(["/", "/items/1", "/api/x"])("lets a signed-in user through to %s", (path) => {
     expect(decideRoute(path, true)).toEqual({ action: "continue" });
   });

@@ -56,7 +56,7 @@ The script needs `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY`. It prints
 3. No real email is sent. Read the code in the local inbox at http://127.0.0.1:54324.
 4. `pnpm db:reset` deletes the account. Create it again afterwards.
 
-The local sign-in settings are in `supabase/config.toml` and the email is `supabase/templates/magic_link.html`. After changing either, run `pnpm db:stop` and `pnpm db:start`.
+The local sign-in settings are in `supabase/config.toml` and the emails are in `supabase/templates/`. After changing either, run `pnpm db:stop` and `pnpm db:start`.
 
 ### On a hosted Supabase project
 
@@ -69,7 +69,14 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Email provider | On |
 | Email code length | 8 |
 | Email code expiry | 600 seconds |
+| Confirm email | On. Otherwise a change of address made with a session is applied at once |
+| Secure email change | On |
+| Secure password change | On |
 | "Magic Link" email template | Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/magic_link.html`. It must contain `{{ .Token }}` and no link. The default template contains only a link, and sign-in does not work with it |
+| "Reset Password" email template | Subject and body from `supabase/templates/recovery.html`. No code and no link. The default template holds a code that the sign-in screen would accept |
+| "Change Email Address" email template | Subject and body from `supabase/templates/email_change.html`. No code and no link |
+| "Reauthentication" email template | Subject and body from `supabase/templates/reauthentication.html`. No code |
+| "Password changed" and "Email address changed" notification emails | On, with the subjects from `supabase/config.toml` and the bodies from `password_changed.html` and `email_changed.html` |
 | Site URL | The address of your deployed app |
 | Redirect URLs | Empty, or the exact address of your deployed app. Never a wildcard |
 | Rate limits | Leave the defaults |
@@ -81,6 +88,10 @@ NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secr
 ```
 
 Values set in the shell take precedence over `.env.local`. Check the project address the script prints before trusting the result. Do not create the account with the dashboard's "create user" form, which requires a password.
+
+The subjects of all these emails are in `supabase/config.toml`. Supabase sends them as HTML; there is no plain-text setting, so the templates are bare paragraphs.
+
+Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway never sets a password, and the settings above close every way to set one except this: someone already signed in, within a day of signing in, can call Supabase directly and set one. You would get the "password was set" email. If you do, remove the password and end the account's sessions in the dashboard. See threats 12 and 13 in the [threat model](docs/THREAT_MODEL.md).
 
 Supabase's built-in mail service delivers only to members of your Supabase organisation and sends about two emails an hour. That is enough for one owner. It also means that someone who knows your address can use up the allowance and keep you from signing in for up to an hour; see threat 29 in the [threat model](docs/THREAT_MODEL.md).
 

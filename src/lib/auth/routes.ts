@@ -1,6 +1,13 @@
 export const SIGN_IN_PATH = "/sign-in";
 
-/** Paths a signed-out visitor may open. Everything else needs a session. */
+/**
+ * Paths a signed-out visitor may open. Everything else needs a session.
+ *
+ * An endpoint called by a program instead of a signed-in browser (a worker
+ * trigger, a capture token) is turned away by the proxy with a 401 unless it
+ * is listed here. Listing it removes the proxy's check and nothing else, so
+ * such an endpoint must check its caller itself.
+ */
 export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH];
 
 export type RouteDecision =

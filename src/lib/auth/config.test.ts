@@ -51,6 +51,32 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(auth.enable_refresh_token_rotation).toBe("true");
   });
 
+  it("does not apply a change of address without confirmation, and asks an old session to prove itself before a password change", () => {
+    expect(email.enable_confirmations).toBe("true");
+    expect(email.double_confirm_changes).toBe("true");
+    expect(email.secure_password_change).toBe("true");
+  });
+
+  // Anyone can make the sign-in service send these. With a code or a link in
+  // them they would be a second way in, or a way to set a password.
+  it.each(["recovery", "email_change", "reauthentication"])("sends a %s email that carries no code and no link", (name) => {
+    const template = section(`auth.email.template.${name}`);
+    const html = readFileSync(join(root, JSON.parse(template.content_path) as string), "utf8");
+    expect(html.length).toBeGreaterThan(40);
+    expect(html).not.toContain("{{");
+    expect(html).not.toMatch(/href|https?:/i);
+  });
+
+  it.each(["password_changed", "email_changed"])("tells the owner by email when the account's %s", (name) => {
+    const notice = section(`auth.email.notification.${name}`);
+    expect(notice.enabled).toBe("true");
+    // Unlike the templates, these paths are relative to the supabase directory.
+    const html = readFileSync(join(root, "supabase", JSON.parse(notice.content_path) as string), "utf8");
+    expect(html.length).toBeGreaterThan(40);
+    expect(html).not.toContain("{{");
+    expect(html).not.toMatch(/href|https?:/i);
+  });
+
   it("uses 8-digit codes that expire in 10 minutes", () => {
     expect(email.otp_length).toBe("8");
     expect(email.otp_expiry).toBe("600");
@@ -64,6 +90,8 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(html).not.toContain("ConfirmationURL");
     expect(html).not.toContain("SiteURL");
     expect(html).not.toMatch(/href|https?:/i);
+    // As plain as the template system allows: paragraphs only.
+    expect(html).not.toMatch(/style=|<img|<a\b|<table|<div|<span|<strong|<h\d/i);
   });
 });
 

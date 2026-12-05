@@ -1,6 +1,5 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
 import { useActionState, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
@@ -33,9 +32,7 @@ function countdown(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function SignInForm() {
-  // Passed through as typed; the server checks it before redirecting.
-  const next = useSearchParams().get("next") ?? "";
+export function SignInForm({ next }: { next: string }) {
   const [request, requestAction, requesting] = useActionState(requestCodeFromBrowser, INITIAL_STATE);
   const [verify, verifyAction, verifying] = useActionState(verifyCode, INITIAL_VERIFY_STATE);
 
