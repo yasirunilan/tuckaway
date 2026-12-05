@@ -262,6 +262,15 @@ describe("JPEG: what the copy holds", () => {
     }
   });
 
+  it("reads an orientation stored as a LONG as well", () => {
+    for (const littleEndian of [true, false]) {
+      const copy = copyOf(jpegWith(exifSegment({ orientation: 6, text: SENTINEL, littleEndian, asLong: true })));
+      expect(same(copy, copyOf(jpegWith(exifSegment({ orientation: 6, text: SENTINEL }))))).toBe(true);
+      expect(copy.length).toBe(JPEG_SAMPLE.length + 36);
+    }
+    expect(same(copyOf(jpegWith(exifSegment({ orientation: 0x10006, text: SENTINEL, asLong: true }))), JPEG_SAMPLE)).toBe(true);
+  });
+
   it("the orientation block comes first when the file has no JFIF header", () => {
     const copy = copyOf(jpegWithHeader(exifSegment({ orientation: 6, text: SENTINEL })));
     expect(Buffer.from(copy.subarray(2, 12)).toString("hex")).toBe("ffe10022457869660000");
@@ -403,27 +412,38 @@ describe("an image that declares more pixels than is sent to a model", () => {
   };
   const webp = (width: number, height: number) => makeExtendedWebp({ width, height });
 
-  it("has limits that let ordinary screenshots and camera photos through", () => {
+  it("has a side limit of 16 384 pixels and a limit of 120 million pixels", () => {
     expect(IMAGE_LIMITS.maxSide).toBe(16_384);
-    expect(IMAGE_LIMITS.maxPixels).toBe(64_000_000);
-    // A 48-megapixel phone photo, and a long scrolling screenshot.
-    expect(8000 * 6000).toBeLessThanOrEqual(IMAGE_LIMITS.maxPixels);
-    expect(1290 * 16_000).toBeLessThanOrEqual(IMAGE_LIMITS.maxPixels);
+    expect(IMAGE_LIMITS.maxPixels).toBe(120_000_000);
+  });
+
+  it.each([
+    ["a 48-megapixel photo", 8000, 6000, "ok"],
+    ["a 64-megapixel photo", 9248, 6936, "ok"],
+    ["a 108-megapixel photo", 12_000, 9000, "ok"],
+    ["a scrolling screenshot 16 000 pixels long", 1290, 16_000, "ok"],
+    ["a scrolling screenshot 20 000 pixels long", 1290, 20_000, "too_many_pixels"],
+    ["a 200-megapixel photo", 16_320, 12_240, "too_many_pixels"],
+  ])("%s: %i by %i is %s", (_name, width, height, expected) => {
+    expect(statusOf(png(width, height))).toBe(expected);
+    expect(statusOf(jpeg(width, height))).toBe(expected);
+    expect(statusOf(webp(width, height))).toBe(expected);
   });
 
   it.each([
     ["PNG", png],
     ["WebP", webp],
   ])("%s: refused beyond the longest side or the pixel count, accepted at the limit", (_name, make) => {
-    expect(statusOf(make(16_384, 1))).toBe("ok");
-    expect(statusOf(make(1, 16_384))).toBe("ok");
+    expect(statusOf(make(16_384, 8))).toBe("ok");
+    expect(statusOf(make(16, 16_384))).toBe("ok");
     expect(statusOf(make(8000, 8000))).toBe("ok");
-    expect(statusOf(make(16_384, 3906))).toBe("ok");
-    expect(statusOf(make(16_385, 1))).toBe("too_many_pixels");
-    expect(statusOf(make(1, 16_385))).toBe("too_many_pixels");
-    expect(statusOf(make(8001, 8000))).toBe("too_many_pixels");
+    expect(statusOf(make(16_384, 7324))).toBe("ok");
+    expect(statusOf(make(10_954, 10_954))).toBe("ok");
+    expect(statusOf(make(16_385, 8))).toBe("too_many_pixels");
+    expect(statusOf(make(16, 16_385))).toBe("too_many_pixels");
+    expect(statusOf(make(10_955, 10_955))).toBe("too_many_pixels");
     expect(statusOf(make(16_384, 16_384))).toBe("too_many_pixels");
-    expect(statusOf(make(16_384, 3907))).toBe("too_many_pixels");
+    expect(statusOf(make(16_384, 7325))).toBe("too_many_pixels");
   });
 
   it("PNG and WebP: the largest size the format can declare is refused", () => {
@@ -433,12 +453,13 @@ describe("an image that declares more pixels than is sent to a model", () => {
   });
 
   it("JPEG: refused beyond the limits, accepted at them", () => {
-    expect(statusOf(jpeg(16_384, 3906))).toBe("ok");
+    expect(statusOf(jpeg(16_384, 7324))).toBe("ok");
     expect(statusOf(jpeg(8000, 8000))).toBe("ok");
     expect(statusOf(jpeg(16_385, 8))).toBe("too_many_pixels");
     expect(statusOf(jpeg(8, 16_385))).toBe("too_many_pixels");
     expect(statusOf(jpeg(65_535, 65_535))).toBe("too_many_pixels");
-    expect(statusOf(jpeg(8001, 8000))).toBe("too_many_pixels");
+    expect(statusOf(jpeg(10_955, 10_955))).toBe("too_many_pixels");
+    expect(statusOf(jpeg(16_384, 7325))).toBe("too_many_pixels");
   });
 
   it("a lossless WebP in the simple layout is measured from its own first bytes", () => {
@@ -446,6 +467,43 @@ describe("an image that declares more pixels than is sent to a model", () => {
     const huge = Uint8Array.from(WEBP_LOSSLESS_SAMPLE);
     huge.set([0xff, 0xff, 0xff, 0x0f], 21);
     expect(statusOf(huge)).toBe("too_many_pixels");
+  });
+
+  describe("inside an extended WebP", () => {
+    /** A lossless picture chunk that declares the given size. */
+    const picture = (width: number, height: number) => {
+      const chunk = Uint8Array.from(WEBP_LOSSLESS_SAMPLE.subarray(12));
+      const view = Buffer.from(chunk.buffer);
+      const rest = view.readUInt32LE(9) >>> 28;
+      view.writeUInt32LE((((width - 1) | ((height - 1) << 14) | (rest << 28)) >>> 0), 9);
+      return chunk;
+    };
+    const still = (canvas: [number, number], inner: [number, number]) => webpFile(webpExtendedHeader(0, ...canvas), picture(...inner));
+
+    it("a picture chunk may be as large as the canvas, and no larger", () => {
+      expect(statusOf(still([100, 100], [100, 100]))).toBe("ok");
+      expect(statusOf(still([100, 100], [16, 8]))).toBe("ok");
+      expect(statusOf(still([100, 100], [16_383, 16_383]))).toBe("not_an_image");
+      expect(statusOf(still([100, 100], [101, 100]))).toBe("not_an_image");
+      expect(statusOf(still([100, 100], [100, 101]))).toBe("not_an_image");
+      // A lossy picture chunk is held to the same rule.
+      expect(statusOf(makeExtendedWebp({ width: 15, height: 8 }))).toBe("not_an_image");
+      expect(statusOf(makeExtendedWebp({ width: 16, height: 7 }))).toBe("not_an_image");
+    });
+
+    it("an animation frame lies inside the canvas, and its picture inside the frame", () => {
+      expect(statusOf(makeAnimatedWebp({ frameSize: [16, 8] }))).toBe("ok");
+      expect(statusOf(makeAnimatedWebp({ frameSize: [16, 8], picture: picture(8, 8) }))).toBe("ok");
+      // A frame that declares a huge size, or one that sticks out of the canvas.
+      expect(statusOf(makeAnimatedWebp({ frameSize: [16_000, 16_000], picture: picture(16_000, 16_000) }))).toBe("not_an_image");
+      expect(statusOf(makeAnimatedWebp({ frameSize: [17, 8] }))).toBe("not_an_image");
+      expect(statusOf(makeAnimatedWebp({ frameSize: [16, 9] }))).toBe("not_an_image");
+      expect(statusOf(makeAnimatedWebp({ frameSize: [16, 8], frameAt: [2, 0] }))).toBe("not_an_image");
+      expect(statusOf(makeAnimatedWebp({ frameSize: [16, 8], frameAt: [0, 2] }))).toBe("not_an_image");
+      // A frame of an honest size around a picture that declares a huge one.
+      expect(statusOf(makeAnimatedWebp({ frameSize: [16, 8], picture: picture(16_383, 16_383) }))).toBe("not_an_image");
+      expect(statusOf(makeAnimatedWebp({ frameSize: [8, 8], picture: picture(16, 8) }))).toBe("not_an_image");
+    });
   });
 
   it("the copy is not built for a refused size: nothing but the status comes back", () => {

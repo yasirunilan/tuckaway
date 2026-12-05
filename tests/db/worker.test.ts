@@ -194,6 +194,40 @@ describe("a job that fails", () => {
   });
 });
 
+describe("a note whose reply claims to have read text", () => {
+  it("stores and embeds none of it: the text column stays empty and search does not find it", async () => {
+    const word = `madeup${randomUUID().replaceAll("-", "")}`;
+    const note = await addNote(a, "buy oat milk");
+    const embedded: string[] = [];
+    const ai: AiAdapter = {
+      describe: async () => ({
+        status: "ok",
+        model: "test/describe",
+        inputTokens: 5,
+        outputTokens: 2,
+        description: { title: "Shopping", summary: "A list.", itemType: "note", tags: ["list"], extractedText: `text the model returned ${word}` },
+      }),
+      embed: async (text) => {
+        embedded.push(text);
+        return null;
+      },
+    };
+    expect(await run(() => ai).result).toMatchObject({ claimed: 1, done: 1 });
+
+    expect(await itemStatus(note.itemId)).toBe("ready");
+    const content = await admin.from("item_content").select("title, extracted_text").eq("item_id", note.itemId).single();
+    expect(content.data).toEqual({ title: "Shopping", extracted_text: null });
+    expect(embedded.join("\n")).toContain("buy oat milk");
+    expect(embedded.join("\n")).not.toContain(word);
+    // The owner's full-text search does not find the note by that word, and does by its title.
+    const byModelWord = await a.client.from("item_content").select("item_id").textSearch("search_text", word);
+    expect(byModelWord.error).toBeNull();
+    expect(byModelWord.data).toEqual([]);
+    const byTitle = await a.client.from("item_content").select("item_id").textSearch("search_text", "shopping").eq("item_id", note.itemId);
+    expect(byTitle.data).toEqual([{ item_id: note.itemId }]);
+  });
+});
+
 describe("a note whose reply has a title that is empty once it is cleaned", () => {
   it.each([
     ["only spaces", "   "],

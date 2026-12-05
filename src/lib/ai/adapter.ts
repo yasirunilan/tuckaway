@@ -10,7 +10,7 @@ import {
   type LanguageModel,
 } from "ai";
 
-import { cutText } from "@/lib/text";
+import { cutText, hasVisibleCharacter } from "@/lib/text";
 
 import { readAiConfig, type AiConfig } from "./config";
 import { embeddingModelFor, languageModelFor } from "./models";
@@ -106,10 +106,11 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
             abortSignal: options?.signal,
           });
           const description = normalizeDescription(result.output);
-          // A title of nothing but spaces or characters that cannot be
-          // stored is no title. Treated like any other invalid reply: asked
-          // once more, then the caller falls back to what it knows itself.
-          if (!description.title) continue;
+          // A title of nothing but spaces, invisible characters or ones that
+          // cannot be stored is no title. Treated like any other invalid
+          // reply: asked once more, then the caller falls back to what it
+          // knows itself.
+          if (!hasVisibleCharacter(description.title)) continue;
           return {
             status: "ok",
             description,

@@ -88,7 +88,7 @@ async function buildResult(
       summary: described.description.summary || null,
       itemType: described.description.itemType,
       tags: described.description.tags,
-      extractedText: ownText !== undefined ? ownText : described.description.extractedText || null,
+      extractedText: ownText !== undefined ? ownText : readFromReply(item, described.description.extractedText),
       model: described.model,
     };
   } else {
@@ -106,10 +106,8 @@ async function buildResult(
 
   if ((await loadCurrent()).skipAi) return withoutAi();
 
-  // For an image the words in it are known only from the model's reply, so
-  // that text is embedded too. A link's page text and a note's own text are
-  // already in embedText, and nothing a model returns as "text" for them is
-  // embedded.
+  // The words in an image are embedded too. A link's page text and a note's
+  // own text are already in embedText.
   const readByModel = item.kind === "image" ? content.extractedText : null;
   const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText, readByModel]
     .filter(Boolean)
@@ -122,6 +120,16 @@ async function buildResult(
     embedding: embedded ? { vector: embedded.embedding, model: embedded.model } : null,
     ...spent,
   };
+}
+
+/**
+ * The text a reply claims to have read, for the one kind where a reply is
+ * the only source of it: an image. A note is its own text and a link's text
+ * comes from the fetcher, so whatever a model returns as "text" for those is
+ * neither stored nor embedded (threat 19).
+ */
+function readFromReply(item: { kind: string }, text: string): string | null {
+  return item.kind === "image" ? text || null : null;
 }
 
 function toFailure(error: unknown): { code: string; retryable: boolean } {

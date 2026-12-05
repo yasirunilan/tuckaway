@@ -131,11 +131,16 @@ export const DEFAULT_FILE_TIMEOUT_MS = 15_000;
 // Storage answers "not found" with the status inside the error body, and
 // depending on its version with or without the matching HTTP status. It says
 // the same 404 when the bucket itself is missing, which is a broken
-// deployment and not a missing file: only its answer about the object counts.
-// Any other answer is a storage error and the job is tried again.
+// deployment and not a missing file. So the answer is read by its error
+// code where storage sends one (`NoSuchKey`), and otherwise by a 404 whose
+// message names the object. An answer that is not recognised fails safe: it
+// is a storage error, and the job is tried again and fails after the fifth
+// attempt instead of at once.
 function isNotFound(error: unknown): boolean {
-  const { status, statusCode, message } = (error ?? {}) as { status?: unknown; statusCode?: unknown; message?: unknown };
-  return (status === 404 || String(statusCode) === "404") && message === "Object not found";
+  const { status, statusCode, message, code } = (error ?? {}) as { status?: unknown; statusCode?: unknown; message?: unknown; code?: unknown };
+  if (typeof code === "string" && code) return code === "NoSuchKey";
+  const text = typeof message === "string" ? message.toLowerCase() : "";
+  return (status === 404 || String(statusCode) === "404") && text.includes("object") && !text.includes("bucket");
 }
 
 /** Longest any one database call may take before the worker gives up on it. */

@@ -111,7 +111,7 @@ export function jpegSegment(marker: number, payload: Uint8Array | string): Uint8
  * An EXIF block as a camera writes it: the orientation, plus a text field
  * standing in for everything private a real one holds (place, time, device).
  */
-export function exifSegment({ orientation, text, littleEndian = true }: { orientation?: number; text: string; littleEndian?: boolean }): Uint8Array {
+export function exifSegment({ orientation, text, littleEndian = true, asLong = false }: { orientation?: number; text: string; littleEndian?: boolean; asLong?: boolean }): Uint8Array {
   const u16 = (value: number) => (littleEndian ? [value & 0xff, value >> 8] : [value >> 8, value & 0xff]);
   const u32 = (value: number) => (littleEndian ? [...u16(value & 0xffff), ...u16(value >>> 16)] : [...u16(value >>> 16), ...u16(value & 0xffff)]);
   const entries: number[][] = [];
@@ -119,7 +119,7 @@ export function exifSegment({ orientation, text, littleEndian = true }: { orient
   const textOffset = 8 + 2 + count * 12 + 4;
   // Image description (0x010E, ASCII), stored after the directory.
   entries.push([...u16(0x010e), ...u16(2), ...u32(text.length), ...u32(textOffset)]);
-  if (orientation !== undefined) entries.push([...u16(0x0112), ...u16(3), ...u32(1), ...u16(orientation), 0, 0]);
+  if (orientation !== undefined) entries.push([...u16(0x0112), ...u16(asLong ? 4 : 3), ...u32(1), ...(asLong ? u32(orientation) : [...u16(orientation), 0, 0])]);
   const tiff = bytes(littleEndian ? "II" : "MM", u16(42), u32(8), u16(count), ...entries, u32(0), text);
   return jpegSegment(0xe1, bytes("Exif\0\0", tiff));
 }
@@ -183,9 +183,17 @@ export function webpExtendedHeader(flags: number, width: number, height: number)
  * An animated WebP of `frames` frames, each showing the sample picture.
  * `inFrame` chunks are put inside every frame, after its picture.
  */
-export function makeAnimatedWebp({ frames = 2, inFrame = [], extra = [] }: { frames?: number; inFrame?: Uint8Array[]; extra?: Uint8Array[] } = {}): Uint8Array {
-  // Position, width and height minus one, duration, flags; then the frame's own chunks.
-  const frame = webpChunk("ANMF", bytes([0, 0, 0, 0, 0, 0, ...u24(15), ...u24(7), 100, 0, 0, 0], WEBP_SAMPLE.subarray(12), ...inFrame));
+export function makeAnimatedWebp({
+  frames = 2,
+  inFrame = [],
+  extra = [],
+  frameSize = [16, 8],
+  frameAt = [0, 0],
+  picture = WEBP_SAMPLE.subarray(12),
+}: { frames?: number; inFrame?: Uint8Array[]; extra?: Uint8Array[]; frameSize?: [number, number]; frameAt?: [number, number]; picture?: Uint8Array } = {}): Uint8Array {
+  // Position (halved), width and height minus one, duration, flags; then the frame's own chunks.
+  const head = [...u24(frameAt[0] / 2), ...u24(frameAt[1] / 2), ...u24(frameSize[0] - 1), ...u24(frameSize[1] - 1), 100, 0, 0, 0];
+  const frame = webpChunk("ANMF", bytes(head, picture, ...inFrame));
   const animation = webpChunk("ANIM", new Uint8Array([255, 255, 255, 255, 0, 0]));
   return webpFile(webpExtendedHeader(0x02, 16, 8), animation, ...Array.from({ length: frames }, () => frame), ...extra);
 }

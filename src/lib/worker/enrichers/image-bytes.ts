@@ -47,15 +47,18 @@ export type ImageCheck =
 /**
  * The largest picture that is sent to a model, as the file declares it. A
  * file of a few kilobytes can declare a picture of any size, and whoever
- * decodes it pays for that. These numbers are the team's default, chosen to
- * let every ordinary screenshot and camera photo through; they are not taken
- * from any provider's documentation and no live provider was tested.
+ * decodes it pays for that. These numbers are the team's default; they are
+ * not taken from any provider's documentation and no live provider was
+ * tested. What passes: a photo from a sensor of up to 108 megapixels (12 000
+ * by 9 000), and a screenshot up to 16 384 pixels long. What is refused: a
+ * longer scrolling screenshot, and a 200-megapixel photo. A picture that
+ * passes here can still be larger than a provider accepts.
  */
 export const IMAGE_LIMITS = {
   /** Longest side, in pixels. */
   maxSide: 16_384,
   /** Width times height. */
-  maxPixels: 64_000_000,
+  maxPixels: 120_000_000,
   /**
    * Segments or chunks in one file, kept or not. A real image has from a
    * handful to a few thousand; the limit bounds the work on a crafted one.
@@ -192,9 +195,10 @@ function exifOrientation(bytes: Uint8Array, start: number, end: number): number 
   for (let index = 0; index < entries; index++) {
     const entry = directory + 2 + index * 12;
     if (start + entry + 12 > end) return null;
-    // Tag 0x0112, one SHORT.
-    if (u16(entry) === 0x0112 && u16(entry + 2) === 3 && u32(entry + 4) === 1) {
-      const value = u16(entry + 8);
+    // Tag 0x0112, one SHORT, or one LONG as some writers store it.
+    const type = u16(entry + 2);
+    if (u16(entry) === 0x0112 && (type === 3 || type === 4) && u32(entry + 4) === 1) {
+      const value = type === 3 ? u16(entry + 8) : u32(entry + 8);
       return value >= 2 && value <= 8 ? value : null;
     }
   }
@@ -551,6 +555,10 @@ function cleanWebp(bytes: Uint8Array): Extract<ImageCheck, { status: "ok" }> | R
       if (!extended) {
         ({ width, height } = size);
         if (tooBig(width, height)) return TOO_MANY_PIXELS;
+      } else if (size.width > width || size.height > height) {
+        // The canvas is what was held against the limits, so a picture may
+        // not be larger than it.
+        return NOT_AN_IMAGE;
       }
       sawPicture = true;
       keepChunk(at, part);
@@ -569,6 +577,12 @@ function cleanWebp(bytes: Uint8Array): Extract<ImageCheck, { status: "ok" }> | R
       // chunks of its own. Only the frame's picture data is carried over:
       // a chunk of any other name inside a frame is left out.
       if (dataEnd - start < 16) return NOT_AN_IMAGE;
+      // Offsets are stored halved, sizes minus one. A frame lies inside the
+      // canvas, and its picture inside the frame, so both are within the
+      // limits the canvas was held against.
+      const frameWidth = u24le(bytes, start + 6) + 1;
+      const frameHeight = u24le(bytes, start + 9) + 1;
+      if (2 * u24le(bytes, start) + frameWidth > width || 2 * u24le(bytes, start + 3) + frameHeight > height) return NOT_AN_IMAGE;
       const header = copy.position();
       copy.keep(at, start + 16);
       let inner = start + 16;
@@ -578,7 +592,8 @@ function cleanWebp(bytes: Uint8Array): Extract<ImageCheck, { status: "ok" }> | R
         const sub = chunk(inner, dataEnd, true);
         if (!sub) return NOT_AN_IMAGE;
         if ((sub.type === VP8 || sub.type === VP8L) && !framePicture) {
-          if (!webpPictureSize(bytes, sub.type, sub.start, sub.dataEnd)) return NOT_AN_IMAGE;
+          const size = webpPictureSize(bytes, sub.type, sub.start, sub.dataEnd);
+          if (!size || size.width === 0 || size.height === 0 || size.width > frameWidth || size.height > frameHeight) return NOT_AN_IMAGE;
           framePicture = true;
           copy.keep(inner, sub.next);
         } else if (sub.type === ALPH && !frameAlpha && !framePicture) {

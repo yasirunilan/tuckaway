@@ -448,6 +448,18 @@ describe("a saved link when the AI reply is invalid twice", () => {
     expect(await contentOf(link.itemId)).toMatchObject({ title: "Sourdough for beginners", summary: null, tags: [] });
   });
 
+  it("stores and finds no text the model returned for a page that has none", async () => {
+    const word = `madeup${randomUUID().replaceAll("-", "")}`;
+    const link = await addLink(a, "https://app.test/");
+    const reply = JSON.stringify({ title: "An app", summary: "S", itemType: "article", tags: [], extractedText: `text the model returned ${word}` });
+    const { ai } = adapterReplying(reply);
+    expect(await run({ "https://app.test/": { body: "<html><body></body></html>" } }, () => ai).result).toMatchObject({ claimed: 1, done: 1 });
+    expect(await contentOf(link.itemId)).toMatchObject({ title: "An app", extracted_text: null });
+    const found = await a.client.from("item_content").select("item_id").textSearch("search_text", word);
+    expect(found.error).toBeNull();
+    expect(found.data).toEqual([]);
+  });
+
   it("becomes ready when the 80-character cut of the fallback title lands inside an emoji", async () => {
     const link = await addLink(a, "https://emoji.test/note.txt");
     const body = `${"a".repeat(79)}\u{1F600}\u{1F600} more words\nsecond line`;

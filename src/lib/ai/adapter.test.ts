@@ -64,6 +64,8 @@ describe("describe", () => {
     ["only spaces", "  \n\t "],
     ["only characters that cannot be stored", "\u0000\u0000"],
     ["spaces around a character that cannot be stored", " \u0000 "],
+    ["a zero-width space", "\u200b"],
+    ["invisible characters of several kinds", "\u200b\u200d\ufeff\u00a0\u2060\u3164"],
   ])("treats a title that is %s as an invalid reply: asked once more, then reported", async (_name, title) => {
     const empty = JSON.stringify({ ...good, title });
     const retried = adapterWith([empty, JSON.stringify(good)]);

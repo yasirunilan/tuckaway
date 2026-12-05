@@ -359,6 +359,9 @@ describe("a link job through the worker", () => {
 
     expect(embedded.join("\n")).toContain("my own words");
     expect(embedded.join("\n")).not.toContain("MADE UP");
+    // Nor is it stored: a note has no extracted text, and this page had none.
+    expect(note.completed[0].content).toMatchObject({ title: "T", extractedText: null });
+    expect(page.completed[0].content).toMatchObject({ title: "T", extractedText: null });
   });
 
   it("stores no text for an empty page even when the model returns some", async () => {

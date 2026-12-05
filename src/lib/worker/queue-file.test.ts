@@ -104,6 +104,25 @@ describe("readFile", () => {
     await expect(queue.readFile(job, PATH, { maxBytes: 100 })).rejects.toBeInstanceOf(QueueError);
   });
 
+  it.each([
+    ["the error code alone, with a message worded differently", { statusCode: "404", code: "NoSuchKey", message: "The resource does not exist" }, 404],
+    ["the error code and an unexpected status", { statusCode: "400", code: "NoSuchKey", message: "gone" }, 400],
+    ["the message in other letters", { statusCode: "404", message: "object not found" }, 400],
+    ["a longer message about the object", { statusCode: "404", message: "The requested object was not found" }, 404],
+  ])("reports a missing file from %s", async (_name, body, status) => {
+    const { queue } = storage(() => Response.json(body, { status }));
+    expect(await queue.readFile(job, PATH, { maxBytes: 100 })).toEqual({ status: "missing" });
+  });
+
+  it.each([
+    ["a missing bucket by its error code", { statusCode: "404", code: "NoSuchBucket", message: "Object not found" }],
+    ["another error code beside a not-found message", { statusCode: "404", code: "AccessDenied", message: "Object not found" }],
+    ["a message that names the bucket and the object", { statusCode: "404", message: "Bucket for this object not found" }],
+  ])("treats %s as a storage error", async (_name, body) => {
+    const { queue } = storage(() => Response.json(body, { status: 404 }));
+    await expect(queue.readFile(job, PATH, { maxBytes: 100 })).rejects.toBeInstanceOf(QueueError);
+  });
+
   it("does not take a 404 it does not recognise for a missing file", async () => {
     for (const body of [{ statusCode: "404", message: "Not Found" }, { statusCode: "404" }, { message: "Object not found" }]) {
       const { queue } = storage(() => Response.json(body, { status: body.statusCode ? 404 : 500 }));
