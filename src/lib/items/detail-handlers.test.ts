@@ -185,6 +185,21 @@ describe.each(ROUTES)("the %s endpoint", (route) => {
     expect(all).not.toContain(USER);
     expect(all).not.toContain(FILE);
   });
+
+  it("does not log a well-formed id that found nothing: it may be another account's item", async () => {
+    // The allow-list lets a UUID through as `itemId`, so its shape alone does
+    // not keep a requested id out of the log. Only the handler does, by never
+    // passing one for an item it did not find.
+    const asked = "9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+    const { deps, calls, lines } = fake({ rows: [] });
+    const response = await ask(route, deps, { id: asked });
+    expect(response.status).toBe(404);
+    expect(calls.reads).toBe(1);
+    expect(lines).toHaveLength(1);
+    const event = route === "detail" ? "detail" : route === "text" ? "text" : "image_link";
+    expect(JSON.parse(lines[0])).toEqual({ source: "items", event, outcome: "not_found", ms: expect.any(Number) });
+    expect(lines[0]).not.toContain(asked);
+  });
 });
 
 describe("GET /api/items/[id]", () => {
