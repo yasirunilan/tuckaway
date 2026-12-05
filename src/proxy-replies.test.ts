@@ -112,11 +112,13 @@ describe("a reply the proxy makes itself is never for a cache", () => {
     expect(response.headers.get("cache-control")).toBe(NO_STORE);
   });
 
-  it("leaves a signed-in page view to the page, which sets its own header", async () => {
+  it("marks a signed-in page view passed on as not for a cache too: it carries this request's nonce", async () => {
     session.signedIn = true;
-    const response = await ask("/items/0b0e7c0a-41c5-4f4e-8d57-0d9f6f0e7a11");
-    expect(passedOn(response)).toBe(true);
-    expect(response.headers.get("cache-control")).toBeNull();
+    for (const method of METHODS) {
+      const response = await ask("/items/0b0e7c0a-41c5-4f4e-8d57-0d9f6f0e7a11", method);
+      expect(passedOn(response)).toBe(true);
+      expect(response.headers.get("cache-control")).toBe(NO_STORE);
+    }
   });
 });
 
@@ -152,7 +154,9 @@ describe("an address whose percent escape cannot be decoded", () => {
     expect(NOT_FOUND_BODY).toEqual({ error: "not_found", message: "There is nothing at this address." });
   });
 
-  it.each(["/api/items/a%20b", "/items/%E2%9C%93", "/api/items/%2e%2e", "/a%25zz"])("signed in, the well-formed escape in %s is passed on", async (path) => {
+  // "/api/items/%2e%2e" was here: the URL parser reads it as "/api/items/",
+  // which now gets the proxy's trailing-slash redirect, as it got Next.js's.
+  it.each(["/api/items/a%20b", "/items/%E2%9C%93", "/api/items/%2e%2ex", "/a%25zz"])("signed in, the well-formed escape in %s is passed on", async (path) => {
     session.signedIn = true;
     expect(passedOn(await ask(path))).toBe(true);
   });
@@ -190,6 +194,23 @@ describe("the content security policy on every reply the proxy handles", () => {
     expect(passedOn(response)).toBe(true);
     expect(response.headers.get("x-middleware-override-headers")?.split(",")).toContain("content-security-policy");
     expect(response.headers.get("x-middleware-request-content-security-policy")).toBe(response.headers.get("content-security-policy"));
+  });
+
+  it.each([
+    [false, "/sign-in/", "/sign-in"],
+    [true, "/items/x/?a=1", "/items/x?a=1"],
+    [true, "/api/items/", "/api/items"],
+    [false, "//evil.example/", "//evil.example"],
+  ])("signed in %s, the trailing-slash redirect for %s is sent here, with the policy, to this site", async (signedIn, path, to) => {
+    session.signedIn = signedIn;
+    // Joined as text: new URL("//host/", base) would read the path as another host.
+    const response = await proxy(new NextRequest(`${ORIGIN}${path}`));
+    expect(response.status).toBe(308);
+    const location = new URL(response.headers.get("location") ?? "");
+    expect(location.origin).toBe(ORIGIN);
+    expect(location.pathname + location.search).toBe(to);
+    expect(nonceOf(response)).toBeDefined();
+    expect(response.headers.get("cache-control")).toBe(NO_STORE);
   });
 
   it("makes a new nonce for every request", async () => {

@@ -12,6 +12,10 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  // Next.js's own redirect that drops a trailing slash is sent before this
+  // file's headers() and before the proxy, so it carried no security header.
+  // The proxy sends that redirect instead; see src/proxy.ts.
+  skipTrailingSlashRedirect: true,
   experimental: {
     // The app has two root layouts and none above them (see src/app/document.tsx),
     // so the page for an address that matches no route cannot come from a layout.

@@ -80,6 +80,16 @@ describe("the one place each part is made", () => {
     expect(files.filter(([, text]) => /fixedSecurityHeaders\(/.test(text)).map(([file]) => file).sort()).toEqual(["next.config.ts", "src/lib/security/headers.ts"]);
   });
 
+  it("draws no style attribute or <style> element anywhere, which style-src 'self' would refuse", () => {
+    const styled = files.filter(([file, text]) => file.endsWith(".tsx") && /\sstyle=\{|<style[\s>]/.test(text)).map(([file]) => file);
+    expect(styled).toEqual([]);
+  });
+
+  it("has an error page of its own, since Next.js's styles itself inline", () => {
+    const page = files.find(([file]) => file === "src/app/global-error.tsx");
+    expect(page?.[1]).toContain('from "./document"');
+  });
+
   it("sets the companion headers nowhere else", () => {
     const setting = files.filter(([, text]) => /X-Frame-Options|Referrer-Policy|Permissions-Policy|X-Content-Type-Options/i.test(text)).map(([file]) => file);
     expect(setting).toEqual(["src/lib/security/headers.ts"]);

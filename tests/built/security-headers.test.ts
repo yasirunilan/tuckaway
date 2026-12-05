@@ -4,8 +4,6 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { COMPANION_HEADERS, contentSecurityPolicy, storageOrigin } from "@/lib/security/headers";
-
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
 
@@ -13,15 +11,30 @@ import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
 // companion headers, each exactly once, with exactly the expected value:
 // pages and endpoints from the route list of the build, signed out and as two
 // accounts, the proxy's own redirects and refusals, error replies and static
-// files. A page's scripts all carry that reply's nonce, and it is new on every
-// request. Needs `pnpm build` and the local Supabase stack.
+// files. A page's scripts all carry that reply's nonce, it is new on every
+// request, and no reply that carries one may be stored by a shared cache.
+// Needs `pnpm build` and the local Supabase stack.
+//
+// The expected values are written out here, not taken from
+// src/lib/security/headers.ts, so a source added there fails this file too.
+// Only the nonce and the storage origin vary.
 
 const BASE = inject("builtApp");
 const ROOT = process.cwd();
-const STORAGE = storageOrigin(inject("supabase").url);
+const STORAGE = new URL(inject("supabase").url).origin;
 const NONCE = /'nonce-([A-Za-z0-9+/]{24})'/;
-const FIXED = contentSecurityPolicy({ nonce: null, storageOrigin: STORAGE, development: false });
-const withNonce = (nonce: string) => contentSecurityPolicy({ nonce, storageOrigin: STORAGE, development: false });
+const policyWith = (script: string) =>
+  `default-src 'self'; script-src ${script}; style-src 'self'; img-src 'self' blob: ${STORAGE}; connect-src 'self' ${STORAGE}; ` +
+  "font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const FIXED = policyWith("'none'");
+const SIGN_IN = "/sign-in";
+const withNonce = (nonce: string) => policyWith(`'self' 'nonce-${nonce}' 'strict-dynamic'`);
+const COMPANION_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "same-origin" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
+];
 
 type Reply = { status: number; headers: Map<string, string[]>; body: string };
 
@@ -30,7 +43,9 @@ function send(pathname: string, options: { method?: string; cookie?: string; hea
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = { ...options.headers };
     if (options.cookie) headers.cookie = options.cookie;
-    const req = request(new URL(pathname, BASE), { method: options.method ?? "GET", headers }, (res) => {
+    // The path is sent exactly as written: new URL("//x", BASE) would read it as another host.
+    const base = new URL(BASE);
+    const req = request({ host: base.hostname, port: base.port, path: pathname, method: options.method ?? "GET", headers }, (res) => {
       const lines = new Map<string, string[]>();
       for (let i = 0; i < res.rawHeaders.length; i += 2) {
         const name = res.rawHeaders[i].toLowerCase();
@@ -57,6 +72,11 @@ function expectSecurityHeaders(reply: Reply, proxied: boolean): string | null {
     nonce = policy.match(NONCE)?.[1] ?? null;
     expect(nonce).not.toBeNull();
     expect(policy).toBe(withNonce(nonce!));
+    // A nonce in a stored reply could be served again: it must never be cacheable.
+    const cache = reply.headers.get("cache-control") ?? [];
+    expect(cache).toHaveLength(1);
+    expect(cache[0]).toMatch(/\bno-store\b/);
+    expect(cache[0]).not.toMatch(/\b(public|s-maxage)\b/);
   } else {
     expect(policy).toBe(FIXED);
   }
@@ -166,6 +186,16 @@ describe("replies the proxy and the framework make", () => {
     expectSecurityHeaders(reply, true);
   });
 
+  it.each([
+    ["an RSC request without its key", { rsc: "1" }],
+    ["an RSC prefetch without its key", { rsc: "1", "next-router-prefetch": "1" }],
+  ])("%s, which Next.js answers itself, carries the policy and is not cacheable", async (_what, headers) => {
+    for (const address of ["/", `/items/${owner.itemId}`]) {
+      const reply = await send(address, { cookie: signedIn(), headers });
+      expectSecurityHeaders(reply, true);
+    }
+  });
+
   const media = readdirSync(path.join(ROOT, ".next", "static", "media")).filter((name) => name.endsWith(".woff2"));
   const chunks = readdirSync(path.join(ROOT, ".next", "static", "chunks"));
 
@@ -193,5 +223,89 @@ describe("replies the proxy and the framework make", () => {
     expect(reply.status).toBe(200);
     expect(reply.headers.get("content-security-policy")).toEqual(["script-src 'none'; frame-src 'none'; sandbox;"]);
     for (const { key, value } of COMPANION_HEADERS) expect(reply.headers.get(key.toLowerCase())).toEqual([value]);
+  });
+});
+
+describe("addresses the framework would answer before any header is added", () => {
+  // Next.js answers an undecodable /_next/static/ address with a bare 500,
+  // before next.config.ts adds anything. The proxy sees those addresses (the
+  // only /_next/static/ ones with a percent sign) and answers them itself.
+  const visitors = [
+    ["signed out", () => undefined, 307, SIGN_IN],
+    ["signed in", () => cookieHeader(owner.jar), 307, "/not-found"],
+  ] as const;
+  const addresses = ["/_next/static/%zz", "/_next/static/%", "/_next/static/chunks/%E0%A4%A", "/_next/static/%ff%fe"];
+
+  it.each(addresses.flatMap((address) => visitors.flatMap(([who, cookie, status, to]) => ["GET", "POST", "HEAD"].map((method) => [address, who, method, cookie, status, to] as const))))(
+    "%s, %s, %s",
+    async (address, _who, method, cookie, status, to) => {
+      const reply = await send(address, { method, cookie: cookie() });
+      expect(reply.status).toBe(status);
+      expect(new URL(reply.headers.get("location")?.[0] ?? "", BASE).pathname).toBe(to);
+      expectSecurityHeaders(reply, true);
+    },
+  );
+
+  // Next.js sends its own trailing-slash redirect before any header is added;
+  // with skipTrailingSlashRedirect the proxy sends it instead.
+  it.each(
+    ["/sign-in/", "/items/x/", "/api/items/", "/_not-found/", "/_next/image/", "/favicon.ico/"].flatMap((address) =>
+      [false, true].map((signedIn) => [address, signedIn] as const),
+    ),
+  )("the trailing-slash redirect for %s (signed in: %s) carries the policy", async (address, signedIn) => {
+    const reply = await send(address, { cookie: signedIn ? cookieHeader(owner.jar) : undefined });
+    expect(reply.status).toBe(308);
+    const location = new URL(reply.headers.get("location")?.[0] ?? "", BASE);
+    expect(location.origin).toBe(BASE);
+    expect(location.pathname).toBe(address.replace(/\/+$/, ""));
+    expectSecurityHeaders(reply, true);
+  });
+
+  // OPEN RISK, threat 77 in docs/THREAT_MODEL.md; raised with the owner, not
+  // decided. Next.js answers an address holding "//" or a backslash with its
+  // own 308 to the cleaned address, first thing in base-server.js, before
+  // headers() and the proxy, and no setting turns it off. That reply carries
+  // no policy and no companion header. The browser follows it to an address
+  // that gets both. This records what happens today: when it starts failing,
+  // the gap is closed and the documents and this test should say so.
+  it.each(["/a//", "//x", "/a//b", "/a\\b", "/_next/static//x"])("OPEN RISK (USE-34): the repeated-slash redirect for %s carries no header of ours", async (address) => {
+    const reply = await send(address);
+    expect(reply.status).toBe(308);
+    expect(reply.headers.get("content-security-policy")).toBeUndefined();
+    expect(reply.headers.get("x-frame-options")).toBeUndefined();
+  });
+
+  it("a trailing slash under /_next/static/, which the proxy does not see, gets the fixed policy", async () => {
+    expectSecurityHeaders(await send("/_next/static/chunks/"), false);
+  });
+
+  it("a decodable /_next/static/ address with a percent sign gets the not-found screen with the nonce", async () => {
+    const reply = await send("/_next/static/%41", { cookie: cookieHeader(owner.jar) });
+    expect(reply.status).toBe(200);
+    expectNoncedPage(reply, expectSecurityHeaders(reply, true)!);
+  });
+});
+
+describe("Next.js's prebuilt not-found and error pages", () => {
+  // Built ahead of any request and marked for a shared cache, so they can
+  // carry no nonce. Asked for directly they get the unknown-address answer.
+  it.each(["/_not-found", "/_global-error", "/%5Fglobal-error"])("%s, signed in, is sent to the not-found screen", async (address) => {
+    const reply = await send(address, { cookie: cookieHeader(owner.jar) });
+    expect(reply.status).toBe(307);
+    expect(new URL(reply.headers.get("location")?.[0] ?? "", BASE).pathname).toBe("/not-found");
+    expectSecurityHeaders(reply, true);
+  });
+
+  it.each(["/_not-found", "/_global-error"])("%s, signed out, is sent to sign-in", async (address) => {
+    const reply = await send(address);
+    expect(reply.status).toBe(307);
+    expect(new URL(reply.headers.get("location")?.[0] ?? "", BASE).pathname).toBe(SIGN_IN);
+    expectSecurityHeaders(reply, true);
+  });
+
+  it("the prebuilt not-found page needs no inline style the policy would refuse", () => {
+    const html = readFileSync(path.join(ROOT, ".next", "server", "app", "_not-found.html"), "utf8");
+    expect(html).not.toMatch(/<style\b/i);
+    expect(html).not.toMatch(/<[a-z][^>]*\sstyle=/i);
   });
 });

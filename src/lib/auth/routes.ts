@@ -73,6 +73,28 @@ export function isDecodablePath(pathname: string): boolean {
 }
 
 /**
+ * The path without its trailing slashes, or null when it has none. The proxy
+ * redirects to it, as Next.js would; "//" and the like become "/".
+ */
+export function trailingSlashTarget(pathname: string): string | null {
+  if (pathname === "/" || !pathname.endsWith("/")) return null;
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
+/**
+ * The addresses of Next.js's own prebuilt not-found and error pages. Asked
+ * for directly they are sent from the build, marked for a shared cache for a
+ * year, with scripts that carry no nonce: the page would be blank and the
+ * reply would hold this request's nonce in a cache. No link leads there, so
+ * they get what an unknown address gets. Takes an address that can be decoded.
+ */
+export const FRAMEWORK_PAGE_PATHS: readonly string[] = ["/_not-found", "/_global-error"];
+
+export function isFrameworkPage(pathname: string): boolean {
+  return FRAMEWORK_PAGE_PATHS.includes(withoutTrailingSlash(decodeURIComponent(pathname)));
+}
+
+/**
  * Where to send someone after sign-in. Only a path on this site is accepted;
  * anything else becomes the home page, so a crafted link cannot send the owner
  * to another site.
@@ -113,7 +135,9 @@ export function decideRoute(pathname: string, signedIn: boolean, search = ""): R
   // No route can have an address that cannot be decoded. A signed-in caller
   // gets the answer any unknown address gets; a signed-out one gets, below,
   // what every other address gets, so the two cannot be told apart.
-  if (signedIn) return isDecodablePath(pathname) ? { action: "continue" } : { action: "not_found", api: isApiPath(pathname) };
+  if (signedIn) {
+    return isDecodablePath(pathname) && !isFrameworkPage(pathname) ? { action: "continue" } : { action: "not_found", api: isApiPath(pathname) };
+  }
   // A program calling an endpoint needs a status code, not a sign-in page.
   if (isApiPath(pathname)) return { action: "unauthorized" };
 
