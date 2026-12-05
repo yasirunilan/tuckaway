@@ -122,3 +122,80 @@ describe("QA: a cut reply never stores half a field as whole", () => {
     expect(await adapter.describe(IMAGE)).toMatchObject({ status: "ok", description: { extractedText: "" } });
   });
 });
+
+describe("QA re-check: the raw-text check before the salvage", () => {
+  const refused = async (text: string) => {
+    const { result, calls } = await run(text);
+    expect(calls).toBe(2);
+    expect(result).toMatchObject({ status: "ok", description: { title: "Short title", extractedText: "" } });
+  };
+
+  it.each([
+    ["a duplicate title after the text", `${head}","title":"Half of a ti`],
+    ["a duplicate summary after the text", `${head}","summary":"Half a summ`],
+    ["duplicate tags after the text", `${head}","tags":["gam`],
+    ["a duplicate hidden by an escape", `${head}","\\u0074itle":"Half`],
+    ["a duplicate hidden by an escape before the text", head.replace('"summary"', '"\\u0074itle":"x","summary"')],
+    ["a __proto__ key twice", `{"__proto__":{},"__proto__":{},${head.slice(1)}`],
+    ["a duplicate inside an object in an array", head.replace('["alpha","beta"]', '[{"a":1,"a":2}]')],
+    ["a key after the text, after spaces and newlines", `${head}" \n\t ,"title":"x`],
+    ["a key after the text, after a BOM", `${head}"﻿,"title":"x`],
+    ["a key after the text, after a no-break space", `${head}" ,"title":"x`],
+    ["a second top-level value", `${head}"} {"title":"Half`],
+    ["a second top-level value with no space", `${head}"}{"title":"Half`],
+    ["a cut right after the key's colon", head.slice(0, head.indexOf('"read so far'))],
+  ])("refuses %s", async (_name, text) => {
+    await refused(text);
+  });
+
+  it("does not take a mixed-case duplicate for the real field", async () => {
+    const { result } = await run(`${head}","Title":"Half`);
+    // A different key: refused anyway, because something follows the text.
+    expect(result).toMatchObject({ description: { title: "Short title" } });
+  });
+
+  it("accepts text that holds the words of a key as content", async () => {
+    const tricky = '{"title":"T \\"extractedText\\": x","summary":"S","itemType":"document","tags":["a"],"extractedText":"says \\"title\\":\\"no\\" and more';
+    const { result, calls } = await run(tricky);
+    expect(calls).toBe(1);
+    expect(result).toMatchObject({ status: "ok", description: { title: 'T "extractedText": x', extractedText: 'says "title":"no" and more' } });
+  });
+
+  it("accepts the shape the live model gave: fields in order, cut inside the text", async () => {
+    const live = JSON.stringify({ title: "Allotment club minutes", summary: "Minutes of a meeting.", itemType: "document", tags: ["minutes", "club"], extractedText: "Item 1. The committee agreed. Item 2. The treasurer" });
+    const { result, calls } = await run(live.slice(0, -10));
+    expect(calls).toBe(1);
+    expect(result).toMatchObject({ status: "ok", cut: true, description: { title: "Allotment club minutes" } });
+  });
+
+  it.each([1_000, 3_000])("survives %i open levels of nesting before the text, quickly", async (depth) => {
+    const text = `{"title":"T","summary":"S","itemType":"document","tags":${"[".repeat(depth)}`;
+    const started = Date.now();
+    const { result } = await run(text);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(result).toMatchObject({ status: "ok", description: { title: "Short title" } });
+  });
+
+  it.each([1_000, 3_000])("survives %i closed levels of nesting before the text, quickly", async (depth) => {
+    const text = `{"title":"T","summary":"S","itemType":"document","tags":${"[".repeat(depth)}${"]".repeat(depth)},"extractedText":"abc`;
+    const started = Date.now();
+    const { result } = await run(text);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(result.status).toBe("ok");
+  });
+
+  it("scans a very long reply quickly: 200,000 numbers before the text", async () => {
+    const text = `{"title":"T","summary":"S","itemType":"document","tags":[${"1,".repeat(200_000)}1],"extractedText":"abc`;
+    const started = Date.now();
+    await run(text);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("scans a very long reply quickly: 2 MB of text with many escapes", async () => {
+    const text = `${head}${"\\n\\u00e9 ".repeat(200_000)}`;
+    const started = Date.now();
+    const { result } = await run(text);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(result.status).toBe("ok");
+  });
+});
