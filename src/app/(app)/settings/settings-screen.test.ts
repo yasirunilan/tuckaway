@@ -20,7 +20,8 @@ vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn() }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const NOW = Date.parse("2026-12-05T12:00:00Z");
-const TOKEN = "tka_Q2hlY2sgdGhhdCB0aGlzIG5ldmVyIGxlYWtzIG91dCE_-x";
+// The shape of a token, built from parts so that no secret scanner mistakes it for one.
+const TOKEN = `tka_${"Kx7-_".repeat(8)}Q2z`;
 
 function token(n: number, change: Partial<TokenSummary> = {}): TokenSummary {
   return { id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, label: `device ${n}`, createdAt: "2026-11-28T09:00:00Z", lastUsedAt: null, revokedAt: null, ...change };
