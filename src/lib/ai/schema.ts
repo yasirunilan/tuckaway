@@ -42,6 +42,12 @@ export const describeSchema = z.object({
 
 export type Description = z.infer<typeof describeSchema>;
 
+/**
+ * The same reply without the text read out of the item. Asked for after a
+ * reply was cut at the output limit: with no long field, the reply fits.
+ */
+export const shortDescribeSchema = describeSchema.omit({ extractedText: true });
+
 // These limits mirror the column checks in the database migration.
 const LIMITS = { title: 500, summary: 4000, tag: 40, tags: 20, extractedText: 200_000 };
 

@@ -74,10 +74,11 @@ describe("the worker and \"don't analyze\" switched on mid-job", () => {
     let describeCalls = 0;
     let embedCalls = 0;
     const ai: AiAdapter = {
-      async describe() {
+      async describe(_input, options) {
         describeCalls++;
         // The owner flips the switch while the provider is still working.
         await switchOn(note.itemId);
+        options?.onUsage?.({ inputTokens: 9, outputTokens: 2, embeddingTokens: 0 });
         return { status: "ok", model: "test/describe", inputTokens: 9, outputTokens: 2, description };
       },
       async embed() {
@@ -127,7 +128,7 @@ describe("a note of nothing but spaces", () => {
     const ai: AiAdapter = {
       async describe() {
         calls++;
-        return { status: "invalid", model: "test/describe" };
+        return { status: "invalid", model: "test/describe", inputTokens: 0, outputTokens: 0 };
       },
       async embed() {
         calls++;

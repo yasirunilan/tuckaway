@@ -18,6 +18,8 @@ const ALLOWED = {
   kind: isCode,
   outcome: isCode,
   errorCode: isCode,
+  description: isCode,
+  vector: isCode,
   attempt: isCount,
   ms: isCount,
 } as const;
@@ -29,6 +31,10 @@ export type LogFields = {
   kind?: string;
   outcome?: string;
   errorCode?: string;
+  /** How the describe step ended, for a finished job: `ok`, `cut` or `fallback`. */
+  description?: string;
+  /** How the embed step ended, for a finished job: `stored`, `none` or `failed`. */
+  vector?: string;
   attempt?: number;
   ms?: number;
 };
