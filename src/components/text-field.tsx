@@ -1,0 +1,50 @@
+import type { ComponentProps } from "react";
+
+import { ErrorIcon } from "./icons";
+
+type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
+  id: string;
+  label: string;
+  helper?: string;
+  /** Replaces the helper text and turns the border red. */
+  error?: string;
+  inputClassName?: string;
+};
+
+/** The text field of docs/DESIGN.md: label above, helper or error below. */
+export function TextField({ id, label, helper, error, inputClassName, ...props }: TextFieldProps) {
+  const noteId = `${id}-note`;
+  // One pixel less padding with the 2px border, so the text does not move. A
+  // field in error keeps its red border when focused, so focus shows as an
+  // outline around it instead.
+  const border = error
+    ? "border-2 border-danger px-[15px] outline-accent focus:outline-2 focus:outline-offset-2"
+    : "border border-border-strong px-4 outline-none focus:border-2 focus:border-accent focus:px-[15px]";
+
+  return (
+    <div className="flex flex-col">
+      <label htmlFor={id} className="text-label font-medium">
+        {label}
+      </label>
+      <input
+        id={id}
+        aria-describedby={error || helper ? noteId : undefined}
+        aria-invalid={error ? true : undefined}
+        // The height is in rem so the field grows with the person's text size.
+        className={`mt-2 min-h-[3.25rem] w-full rounded-control bg-surface text-body text-foreground placeholder:text-muted ${border} ${inputClassName ?? ""}`}
+        {...props}
+      />
+      {/* Always present, so a screen reader announces an error when it appears. */}
+      <div id={noteId} role={error ? "alert" : undefined} className="mt-2 empty:hidden">
+        {error ? (
+          <p className="flex items-start gap-2 text-label text-danger">
+            <ErrorIcon className="mt-0.5" />
+            <span>{error}</span>
+          </p>
+        ) : helper ? (
+          <p className="text-meta text-muted">{helper}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}

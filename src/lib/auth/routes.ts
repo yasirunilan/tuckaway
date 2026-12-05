@@ -1,0 +1,85 @@
+export const SIGN_IN_PATH = "/sign-in";
+export const WORKER_RUN_PATH = "/api/worker/run";
+
+/**
+ * Paths a signed-out visitor may open. Everything else needs a session.
+ *
+ * An endpoint called by a program instead of a signed-in browser (a worker
+ * trigger, a capture token) is turned away by the proxy with a 401 unless it
+ * is listed here. Listing it removes the proxy's check and nothing else, so
+ * such an endpoint must check its caller itself. The worker trigger does: it
+ * runs only for a request that carries the server's secret.
+ */
+export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH];
+
+export type RouteDecision =
+  | { action: "continue" }
+  | { action: "redirect"; to: string }
+  | { action: "unauthorized" };
+
+const ORIGIN = "http://tuckaway.invalid";
+const MAX_PATH_LENGTH = 2048;
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+function withoutTrailingSlash(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+}
+
+function isApiPath(pathname: string): boolean {
+  return pathname === "/api" || pathname.startsWith("/api/");
+}
+
+// A page is matched with or without a trailing slash. An endpoint is matched
+// exactly, so nothing that only looks like a listed endpoint gets past.
+function isPublicPath(pathname: string): boolean {
+  return PUBLIC_PATHS.includes(isApiPath(pathname) ? pathname : withoutTrailingSlash(pathname));
+}
+
+/**
+ * Where to send someone after sign-in. Only a path on this site is accepted;
+ * anything else becomes the home page, so a crafted link cannot send the owner
+ * to another site.
+ */
+export function safeNextPath(input: unknown): string {
+  if (typeof input !== "string" || input.length === 0 || input.length > MAX_PATH_LENGTH) return "/";
+  if (!input.startsWith("/") || input.startsWith("//")) return "/";
+  if (input.includes("\\") || CONTROL_CHARACTERS.test(input)) return "/";
+
+  let url: URL;
+  let decodedPath: string;
+  try {
+    url = new URL(input, ORIGIN);
+    decodedPath = decodeURIComponent(url.pathname);
+  } catch {
+    return "/";
+  }
+  if (url.origin !== ORIGIN) return "/";
+  // An encoded "//host" or backslash is harmless to this app but may not be to
+  // whatever decodes the address next, so it is refused as well.
+  if (decodedPath.includes("//") || decodedPath.includes("\\") || CONTROL_CHARACTERS.test(decodedPath)) return "/";
+  if (isPublicPath(url.pathname)) return "/";
+
+  return url.pathname + url.search;
+}
+
+/**
+ * The gate, as a pure function. Deny by default: a path needs a session
+ * unless it is listed in PUBLIC_PATHS.
+ */
+export function decideRoute(pathname: string, signedIn: boolean, search = ""): RouteDecision {
+  if (isPublicPath(pathname)) {
+    // Only the sign-in page is pointless with a session. A public endpoint
+    // answers the same whoever calls it.
+    const isSignIn = withoutTrailingSlash(pathname) === SIGN_IN_PATH;
+    return signedIn && isSignIn ? { action: "redirect", to: "/" } : { action: "continue" };
+  }
+  if (signedIn) return { action: "continue" };
+  // A program calling an endpoint needs a status code, not a sign-in page.
+  if (isApiPath(pathname)) return { action: "unauthorized" };
+
+  const next = safeNextPath(pathname + search);
+  return {
+    action: "redirect",
+    to: next === "/" ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`,
+  };
+}

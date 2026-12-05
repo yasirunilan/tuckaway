@@ -1,26 +1,90 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* The Quiet Paper tokens. docs/DESIGN.md is the source; change it there first. */
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+:root {
+  --background: #faf7f2;
+  --surface: #ffffff;
+  --sunken: #f1ece3;
+  --foreground: #1f1b16;
+  --muted: #6b6257;
+  --border: #e4ddd1;
+  --border-strong: #8c8275;
+  --accent: #2f5d50;
+  --accent-hover: #264d42;
+  --on-accent: #ffffff;
+  --pending: #7a4f00;
+  --danger: #a3271f;
+  --disabled: #e4ddd1;
+  --scrim: rgb(31 27 22 / 0.4);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #1a1714;
+    --surface: #24201c;
+    --sunken: #2e2924;
+    --foreground: #efe9e0;
+    --muted: #a99f92;
+    --border: #3a342d;
+    --border-strong: #8c8275;
+    --accent: #8fc7b4;
+    --accent-hover: #a6d6c5;
+    --on-accent: #12241e;
+    --pending: #e0b565;
+    --danger: #f2a69e;
+    --disabled: #3a342d;
+    --scrim: rgb(0 0 0 / 0.6);
   }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-pending: var(--pending);
+  --color-danger: var(--danger);
+  --color-disabled: var(--disabled);
+  --color-scrim: var(--scrim);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-serif: var(--font-newsreader), Georgia, "Times New Roman", serif;
+
+  --text-caps: 0.75rem;
+  --text-caps--line-height: 1.2;
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.4;
+  --text-label: 0.875rem;
+  --text-label--line-height: 1.4;
+  --text-body-sm: 0.9375rem;
+  --text-body-sm--line-height: 1.5;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5;
+  --text-title: 1.0625rem;
+  --text-title--line-height: 1.3;
+  --text-wordmark: 1.125rem;
+  --text-wordmark--line-height: 1.2;
+  --text-code: 1.25rem;
+  --text-code--line-height: 1.2;
+  --text-heading: 1.375rem;
+  --text-heading--line-height: 1.3;
+  --text-display: 1.75rem;
+  --text-display--line-height: 1.2;
+
+  --radius-control: 6px;
+  --radius-sheet: 12px;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
 }

@@ -153,7 +153,8 @@ enabled = true
 # in emails.
 site_url = "http://127.0.0.1:3000"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["https://127.0.0.1:3000"]
+# Empty on purpose: sign-in is a code typed into the app, so nothing redirects. Never add a wildcard.
+additional_redirect_urls = []
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to the local API URL (http://127.0.0.1:<port>/auth/v1).
@@ -166,6 +167,7 @@ enable_refresh_token_rotation = true
 # Requires enable_refresh_token_rotation = true.
 refresh_token_reuse_interval = 10
 # Allow/disallow new user signups to your project.
+# Off on purpose: accounts are created by the deployer with `pnpm owner:create`, never by a visitor.
 enable_signup = false
 # Allow/disallow anonymous sign-ins to your project.
 enable_anonymous_sign_ins = false
@@ -208,20 +210,69 @@ web3 = 30
 
 [auth.email]
 # Allow/disallow new user signups via email to your project.
+# This switch is the email provider itself; turning it off would block sign-in too. The global
+# [auth] enable_signup = false above is what keeps strangers out.
 enable_signup = true
 # If enabled, a user will be required to confirm any email change on both the old, and new email
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
-enable_confirmations = false
+# On, so that a change of address made with a session is not applied on the spot. It then needs
+# the codes from the email_change emails below, which carry none.
+enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-secure_password_change = false
+# On: a session more than a day old cannot set a password. The sign-in service has no switch that
+# stops a newer session from setting one. That is an open risk; see threat 12 in
+# docs/THREAT_MODEL.md and Linear issue USE-29.
+secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
 # Number of characters used in the email OTP.
-otp_length = 6
+otp_length = 8
 # Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 3600
+otp_expiry = 600
+
+# The sign-in email carries a code and no link. A link would open outside the installed app and
+# can be used up by a mail scanner that opens links.
+[auth.email.template.magic_link]
+subject = "Your Tuckaway sign-in code"
+content_path = "./supabase/templates/magic_link.html"
+
+# Anyone can ask the sign-in service for the emails below without going through the app. Their
+# default wording carries a code or a link that would sign the reader in, so each is replaced by
+# a notice that carries neither. Nothing they would unlock can then be completed.
+[auth.email.template.confirmation]
+subject = "Nothing to confirm for Tuckaway"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.invite]
+subject = "About your Tuckaway account"
+content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.recovery]
+subject = "Tuckaway has no passwords to reset"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.email_change]
+subject = "Your Tuckaway email address was not changed"
+content_path = "./supabase/templates/email_change.html"
+
+[auth.email.template.reauthentication]
+subject = "Your Tuckaway account was not changed"
+content_path = "./supabase/templates/reauthentication.html"
+
+# Tuckaway never sets a password or changes an address, so either of these emails means
+# someone with a session did it through the sign-in service directly. Unlike the templates above,
+# these two paths are read relative to the supabase directory (a quirk of CLI 2.90).
+[auth.email.notification.password_changed]
+enabled = true
+subject = "A password was set on your Tuckaway account"
+content_path = "./templates/password_changed.html"
+
+[auth.email.notification.email_changed]
+enabled = true
+subject = "The email address of your Tuckaway account was changed"
+content_path = "./templates/email_changed.html"
 
 # Use a production-ready SMTP server
 # [auth.email.smtp]
@@ -248,7 +299,9 @@ otp_expiry = 3600
 # Allow/disallow new user signups via SMS to your project.
 enable_signup = false
 # If enabled, users need to confirm their phone number before signing in.
-enable_confirmations = false
+# On, so that a phone number sent with a session is not attached to the account on the spot. No
+# SMS provider is set up, so the confirmation can never be sent or completed.
+enable_confirmations = true
 # Template for sending OTP to users
 template = "Your code is {{ .Code }}"
 # Controls the minimum amount of time that must pass before sending another sms otp.
