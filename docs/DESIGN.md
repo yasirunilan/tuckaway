@@ -659,6 +659,8 @@ Built as specified above. Notes from the build, for the designer's review:
 - The add control now comes after the list in the document, so the phone Save button is last in the tab order, as the order above gives it. On desktop Save is in the top bar as before.
 - With one character in the box and no Enter, the list stays as "Recent" and nothing is announced.
 - The box's side padding and its focus-border pixel are counted in px, because the icons beside the text do not grow with text size. At 320px wide with 200% text about nine characters fit. Nothing scrolls sideways.
+- Once "Searching…" is showing, it stays until a reply for the newest query settles (results, no matches or the error). It does not go back to the old count while typing goes on. Rows stay as they are and nothing extra is announced.
+- That "Try again" puts focus in the box is tested on the function the button calls. The wiring of that function to the real button is checked by hand only; automated page tests are USE-35.
 - With the fake embedding model, a word can come back as "Similar in meaning" for an unrelated item by chance. That is the stand-in model, not the screen.
 - Looked at in Chrome against a production build, dark theme: box empty, results with each reason line, best 50, no matches, error and "Try again", clearing by the button, Escape, the wordmark and "/", desktop width, 390px and 320px wide in a frame, 200% text. Not seen in a browser, covered by render tests only: "Searching…", signed out, the out-of-date notice over a search, the light theme, a real phone keyboard, a screen reader.
 

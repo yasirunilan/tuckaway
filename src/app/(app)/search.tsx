@@ -180,7 +180,7 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
     }
   }
 
-  const slow = state.pending?.slow === true;
+  const slow = state.searching;
   const hasText = state.text !== "";
 
   // "Try again" is disabled and then removed once it is pressed, so the

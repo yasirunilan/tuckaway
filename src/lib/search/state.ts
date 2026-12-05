@@ -34,6 +34,12 @@ export type SearchState = {
   view: SearchView;
   /** The search in flight, and whether it has taken long enough to say so. */
   pending: { query: string; slow: boolean } | null;
+  /**
+   * Whether the label reads "Searching…". It starts when a request has been
+   * slow and lasts until a reply for the newest query settles, across the
+   * pauses between one request and the next while typing goes on.
+   */
+  searching: boolean;
   /** Read out by screen readers when it changes. Never holds the query. */
   announcement: string;
 };
@@ -49,7 +55,7 @@ export type SearchAction =
   | { type: "clear" };
 
 export function startSearch(owner: string): SearchState {
-  return { owner, text: "", view: { kind: "recent" }, pending: null, announcement: "" };
+  return { owner, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "" };
 }
 
 /** The state to use for `owner`: what is held if it is theirs, otherwise an empty search. */
@@ -89,32 +95,37 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
       if (query === "") {
         // Deleting the text is one of the ways of clearing a search.
         const cleared = now.view.kind !== "recent";
-        return { ...now, text: action.text, view: { kind: "recent" }, pending: null, announcement: cleared ? announce(now.announcement, CLEARED) : now.announcement };
+        return { ...now, text: action.text, view: { kind: "recent" }, pending: null, searching: false, announcement: cleared ? announce(now.announcement, CLEARED) : now.announcement };
       }
       // What is on screen stays until its replacement arrives, unless no
       // replacement is coming: one character is not searched until Enter.
       const keep = viewQuery(now.view) === query || length(query) >= MIN_TYPED_LENGTH;
-      return {
+      const next = {
         ...now,
         text: action.text,
-        view: keep ? now.view : { kind: "recent" },
+        view: keep ? now.view : { kind: "recent" as const },
         // An answer to a query that is no longer in the box is thrown away.
         pending: now.pending?.query === query ? now.pending : null,
       };
+      // Once "Searching…" is showing it stays while a reply is still to come:
+      // for the query in flight, or for the one typing is about to send. It
+      // does not drop back to the old label in the pause between the two.
+      return { ...next, searching: now.searching && (next.pending !== null || queryToSearch(next) !== null) };
     }
     case "start":
       if (action.query === "" || action.query !== cleanQuery(now.text)) return now;
-      return { ...now, pending: { query: action.query, slow: false } };
+      // A search that follows one already said to be slow is slow from the start.
+      return { ...now, pending: { query: action.query, slow: now.searching } };
     case "slow":
-      return now.pending?.query === action.query && !now.pending.slow ? { ...now, pending: { ...now.pending, slow: true } } : now;
+      return now.pending?.query === action.query && !now.pending.slow ? { ...now, pending: { ...now.pending, slow: true }, searching: true } : now;
     case "settle": {
       if (now.pending?.query !== action.query) return now;
       const { view, say } = settled(action.query, action.outcome);
-      return { ...now, view, pending: null, announcement: announce(now.announcement, say) };
+      return { ...now, view, pending: null, searching: false, announcement: announce(now.announcement, say) };
     }
     case "clear": {
       if (now.text === "" && now.view.kind === "recent" && now.pending === null) return now;
-      return { ...now, text: "", view: { kind: "recent" }, pending: null, announcement: announce(now.announcement, CLEARED) };
+      return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED) };
     }
   }
 }

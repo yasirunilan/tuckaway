@@ -34,7 +34,7 @@ function settle(query: string, outcome: Extract<SearchAction, { type: "settle" }
 
 describe("when a search starts", () => {
   it("starts with the home list and nothing to search", () => {
-    expect(start()).toEqual({ owner: ALICE, text: "", view: { kind: "recent" }, pending: null, announcement: "" });
+    expect(start()).toEqual({ owner: ALICE, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "" });
     expect(queryToSearch(start())).toBeNull();
     expect(queryToSubmit(start())).toBeNull();
     expect(isSearching(start())).toBe(false);
@@ -93,6 +93,48 @@ describe("while a search is on its way", () => {
     expect(slow.view).toBe(shown.view);
     // Nothing is announced while typing or waiting.
     expect(slow.announcement).toBe(shown.announcement);
+  });
+
+  it("keeps saying Searching while typing goes on, until a reply for the newest query settles", () => {
+    const shown = answered("pricing", page(1));
+    const slow = run(shown, { type: "type", text: "pricing g" }, { type: "start", query: "pricing g" }, { type: "slow", query: "pricing g" });
+    expect(slow.searching).toBe(true);
+    // More typing gives the slow request up. The label does not go back to "1 match" in the pause.
+    const typing = run(slow, { type: "type", text: "pricing gu" });
+    expect(typing.pending).toBeNull();
+    expect(typing.searching).toBe(true);
+    expect(typing.view).toBe(shown.view);
+    // The next request is slow from the start: no 300 ms of the old label.
+    const next = run(typing, { type: "start", query: "pricing gu" });
+    expect(next.pending).toEqual({ query: "pricing gu", slow: true });
+    expect(next.searching).toBe(true);
+    // A late answer to the earlier query changes nothing.
+    expect(run(next, settle("pricing g", page(3)))).toBe(next);
+    // Nothing was announced on the way.
+    expect(next.announcement).toBe(shown.announcement);
+    // It ends with the reply for the newest query, whatever that is.
+    for (const outcome of [page(2), page(0), null, "signed_out"] as const) {
+      const done = run(next, settle("pricing gu", outcome));
+      expect(done.searching).toBe(false);
+      expect(done.pending).toBeNull();
+    }
+  });
+
+  it("stops saying Searching when no reply is coming any more", () => {
+    const slow = run(answered("pricing", page(1)), { type: "type", text: "pricing g" }, { type: "start", query: "pricing g" }, { type: "slow", query: "pricing g" });
+    // Back to the query whose answer is on screen: nothing will be sent.
+    expect(run(slow, { type: "type", text: "pricing" }).searching).toBe(false);
+    // Cut to one character, emptied, or cleared.
+    expect(run(slow, { type: "type", text: "p" }).searching).toBe(false);
+    expect(run(slow, { type: "type", text: "" }).searching).toBe(false);
+    expect(run(slow, { type: "clear" }).searching).toBe(false);
+  });
+
+  it("does not say Searching for a fast search that follows a finished slow one", () => {
+    const done = run(start(), { type: "type", text: "ab" }, { type: "start", query: "ab" }, { type: "slow", query: "ab" }, settle("ab", page(1)));
+    const next = run(done, { type: "type", text: "abc" }, { type: "start", query: "abc" });
+    expect(next.searching).toBe(false);
+    expect(next.pending).toEqual({ query: "abc", slow: false });
   });
 
   it("ignores the slow clock of a search that is no longer the one in flight", () => {

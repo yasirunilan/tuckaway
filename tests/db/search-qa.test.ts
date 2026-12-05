@@ -104,10 +104,11 @@ describe("record_search_embedding under pressure", () => {
     expect(await searchUsage(b)).toEqual(theirs);
   });
 
-  // The function uses the session's current date. A caller can ask the API
-  // for another time zone, which moves that date by up to a day. This pins
-  // what that can reach: the caller's own rows, for a day next to today, and
-  // never a lower count. It cannot be used to reset today's count.
+  // When QA wrote this the function used the session's current date, and a
+  // caller could ask the API for another time zone and move that date by up
+  // to a day. The function now uses the UTC day (see the last test in this
+  // file); these bounds are kept as they were: the caller's own rows, for a
+  // day next to today, and never a lower count.
   it.each(["Pacific/Kiritimati", "Etc/GMT+12"])("with the time zone preference %s it still writes only the caller's rows, and lowers nothing", async (zone) => {
     const before = await usageRows(a);
     const theirs = await usageRows(b);
@@ -127,6 +128,36 @@ describe("record_search_embedding under pressure", () => {
     for (const row of after) {
       const distance = Math.abs(new Date(`${row.day}T12:00:00Z`).getTime() - today) / 86_400_000;
       expect(distance, `a row for ${row.day}`).toBeLessThan(2);
+    }
+  });
+});
+
+// Added with the fix for the finding above (round 2): the function now works
+// out the day in UTC from the clock, so the header no longer chooses the row.
+describe("record_search_embedding and the caller's time zone", () => {
+  it("writes the UTC day's row whatever time zone the request asks for", async () => {
+    const user = await createSearchUser("search-qa-zone");
+    try {
+      // Between them these two zones are never on the same date, so at least one differs from UTC's.
+      const zones = ["Pacific/Kiritimati", "Etc/GMT+12", "UTC"];
+      const started = new Date().toISOString().slice(0, 10);
+      for (const zone of zones) {
+        const reply = await rawRpc(user, "record_search_embedding", { p_tokens: 2 }, { prefer: `timezone=${zone}` });
+        expect(reply.status).toBe(204);
+      }
+      const plain = await rawRpc(user, "record_search_embedding", { p_tokens: 2 });
+      expect(plain.status).toBe(204);
+      const ended = new Date().toISOString().slice(0, 10);
+      const rows = await usageRows(user);
+      if (started === ended) {
+        // One row, for the UTC day, holding all four calls.
+        expect(rows).toEqual([{ day: started, search_embeddings: 4, embedding_tokens: 8 }]);
+      } else {
+        // The run crossed midnight UTC: still only those two days.
+        for (const row of rows) expect([started, ended]).toContain(row.day);
+      }
+    } finally {
+      await deleteSearchUser(user);
     }
   });
 });

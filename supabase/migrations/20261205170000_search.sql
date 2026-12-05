@@ -261,6 +261,11 @@ $$;
 -- let a user reset their own counters. So this runs with its owner's rights
 -- (security definer) and is kept narrow: it takes no user, touches only the
 -- caller's row for today, only adds, and bounds what one call adds.
+--
+-- "Today" is the UTC date, worked out from the clock. current_date would
+-- follow the session's time zone, which a caller of the database API can set
+-- with a request header and so reach the row of the day before or after.
+-- The app reads the counter for the same UTC date.
 -- ---------------------------------------------------------------------------
 create function public.record_search_embedding(p_tokens integer)
 returns void
@@ -276,7 +281,7 @@ begin
   end if;
 
   insert into public.usage (user_id, day, search_embeddings, embedding_tokens)
-  values (v_uid, current_date, 1, least(greatest(coalesce(p_tokens, 0), 0), 10000))
+  values (v_uid, (pg_catalog.now() at time zone 'utc')::date, 1, least(greatest(coalesce(p_tokens, 0), 0), 10000))
   on conflict (user_id, day) do update
     set search_embeddings = least(public.usage.search_embeddings::bigint + 1, 2147483647)::integer,
         embedding_tokens = public.usage.embedding_tokens + excluded.embedding_tokens;
