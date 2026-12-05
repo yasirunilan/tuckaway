@@ -2,7 +2,8 @@ import { z } from "zod";
 
 import type { AiAdapter } from "@/lib/ai/adapter";
 
-import { processJob, supportedItemKinds, type JobOutcome } from "./enrich";
+import { enrichers as defaultEnrichers, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
+import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
 import type { Queue } from "./queue";
 
@@ -91,6 +92,11 @@ export type WorkerDeps = {
   createAi: () => AiAdapter;
   now: () => number;
   log: WorkerLogger;
+  /**
+   * Which kinds of item this run handles, and how. Defaults to the real
+   * enrichers. Tests pass their own so that no run reaches the network.
+   */
+  enrichers?: EnricherRegistry;
 };
 
 export type WorkerCounts = { claimed: number; done: number; retried: number; failed: number; stale: number; errors: number };
@@ -134,7 +140,8 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     return finish("ai_config");
   }
 
-  const itemKinds = supportedItemKinds();
+  const enrichers = deps.enrichers ?? defaultEnrichers;
+  const itemKinds = supportedItemKinds(enrichers);
   while (settings.runBudgetMs - (deps.now() - started) >= settings.minRemainingMs) {
     let jobs;
     try {
@@ -152,7 +159,7 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     counts.claimed += jobs.length;
 
     const outcomes = await Promise.all(
-      jobs.map((job) => processJob(job, { queue: deps.queue, ai, log: deps.log, now: deps.now }, settings.jobTimeoutMs)),
+      jobs.map((job) => processJob(job, { queue: deps.queue, ai, log: deps.log, now: deps.now, enrichers }, settings.jobTimeoutMs)),
     );
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
   }

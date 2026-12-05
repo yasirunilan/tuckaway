@@ -1,3 +1,5 @@
+import { cutText } from "@/lib/text";
+
 import { EnrichError } from "../errors";
 import type { Enricher } from "./types";
 
@@ -9,7 +11,7 @@ export const enrichNote: Enricher = async (item) => {
   // would not help. Capture should refuse such a note in the first place.
   if (!note) throw new EnrichError("empty_note", false);
 
-  const firstLine = note.split("\n", 1)[0].trim().slice(0, FALLBACK_TITLE_CHARS);
+  const firstLine = cutText(note.split("\n", 1)[0].trim(), FALLBACK_TITLE_CHARS);
   return {
     input: { kind: "text", text: note },
     embedText: note,

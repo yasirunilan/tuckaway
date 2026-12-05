@@ -1,5 +1,7 @@
 import { defaultTreeAdapter, Parser, type DefaultTreeAdapterMap, type TreeAdapter } from "parse5";
 
+import { cutText } from "@/lib/text";
+
 export type ExtractLimits = {
   maxTextChars: number;
   maxTitleChars: number;
@@ -133,11 +135,7 @@ const CONTROL_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u20
 
 function cut(text: string, max: number): string {
   if (text.length <= max) return text;
-  let end = max;
-  // Do not leave half of a surrogate pair at the end.
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return text.slice(0, end).trimEnd();
+  return cutText(text, max).trimEnd();
 }
 
 function clean(raw: string, max: number): string {

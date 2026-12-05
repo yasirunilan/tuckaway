@@ -5,7 +5,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { addNote, claim, completeArgs, deleteNotes, getJob, itemStatus, usageTotal } from "./queue-helpers";
+import { addNote, claim, completeArgs, deleteNotes, getJob, itemStatus, NOTES_ONLY, usageTotal } from "./queue-helpers";
 
 // "Don't analyze" can be switched on at any moment while a job is in
 // progress. Whenever that happens, no description or vector may be stored,
@@ -34,7 +34,7 @@ const stored = async (itemId: string) => ({
 const description = { title: "A title", summary: "A summary", itemType: "note" as const, tags: ["t"], extractedText: "" };
 
 function run(ai: AiAdapter) {
-  return runWorker({ queue: createQueue(admin), createAi: () => ai, now: Date.now, log: () => {} });
+  return runWorker({ queue: createQueue(admin), createAi: () => ai, now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
 }
 
 describe("complete_enrich_job and \"don't analyze\"", () => {

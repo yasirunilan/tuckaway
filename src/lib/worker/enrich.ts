@@ -1,46 +1,64 @@
 import type { AiAdapter } from "@/lib/ai/adapter";
 
+import { enrichLink } from "./enrichers/link";
 import { enrichNote } from "./enrichers/note";
-import type { Enricher } from "./enrichers/types";
+import type { EnricherRegistry } from "./enrichers/types";
 import { EnrichError } from "./errors";
 import type { WorkerLogger } from "./log";
 import { QueueError, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
 
 /**
  * One enricher per kind of item. The worker claims only jobs whose item kind
- * is listed here, so link and image jobs wait in the queue until their
- * enrichers are added.
+ * is listed here, so image jobs wait in the queue until their enricher is
+ * added.
  */
-export const enrichers: Partial<Record<ItemKind, Enricher>> = {
+export const enrichers: EnricherRegistry = {
   note: enrichNote,
+  link: enrichLink,
 };
 
-export const supportedItemKinds = () => Object.keys(enrichers) as ItemKind[];
+export const supportedItemKinds = (registry: EnricherRegistry = enrichers) => Object.keys(registry) as ItemKind[];
 
 /** `error`: the outcome could not be written; the job stays locked until its lock expires. */
 export type JobOutcome = "done" | "retry" | "failed" | "stale" | "error";
 
-export type EnrichDeps = { queue: Queue; ai: AiAdapter; log: WorkerLogger; now: () => number };
+export type EnrichDeps = {
+  queue: Queue;
+  ai: AiAdapter;
+  log: WorkerLogger;
+  now: () => number;
+  /** Defaults to the real enrichers. Tests pass ones that use no network. */
+  enrichers?: EnricherRegistry;
+};
 
 async function buildResult(
   job: ClaimedJob,
-  deps: Pick<EnrichDeps, "queue" | "ai">,
+  deps: Pick<EnrichDeps, "queue" | "ai" | "enrichers">,
   spent: TokenUsage,
   signal: AbortSignal,
 ): Promise<JobResult> {
-  const item = await deps.queue.loadItem(job);
-  if (!item) throw new EnrichError("item_missing", false);
+  // The item as it is now, read with the job's user. Gone: the job stops.
+  const loadCurrent = async () => {
+    const current = await deps.queue.loadItem(job);
+    if (!current) throw new EnrichError("item_missing", false);
+    return current;
+  };
 
-  // "Don't analyze" may be switched on at any time after the job was queued.
-  // The switch is read again before each call that sends content to a
-  // provider. The database checks it once more when the result is stored,
-  // which is the check that cannot be raced.
+  // "Don't analyze" may be switched on, or the item deleted, at any time
+  // after the job was queued. The item is read again immediately before each
+  // call that sends content to a provider: an enricher can take many seconds
+  // (a page fetch), and nothing may be sent for an item whose owner has
+  // since said no. The database checks the switch once more when the result
+  // is stored, which is the check that cannot be raced.
   const withoutAi = (): JobResult => ({ content: null, embedding: null, ...spent });
+  const item = await loadCurrent();
   if (item.skipAi) return withoutAi();
 
-  const enricher = enrichers[item.kind];
+  const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
   const enriched = await enricher(item, { signal });
+
+  if ((await loadCurrent()).skipAi) return withoutAi();
 
   // A provider's error can quote the request, so it is reduced to a code here
   // and the original is dropped.
@@ -53,6 +71,9 @@ async function buildResult(
   };
 
   const described = await callAi(() => deps.ai.describe(enriched.input, { signal }));
+  // What the enricher read wins, even when it read nothing: text a model
+  // returns for a page is not the page's text.
+  const ownText = enriched.extractedText;
   let content: NonNullable<JobResult["content"]>;
   if (described.status === "ok") {
     spent.aiInputTokens += described.inputTokens;
@@ -62,7 +83,7 @@ async function buildResult(
       summary: described.description.summary || null,
       itemType: described.description.itemType,
       tags: described.description.tags,
-      extractedText: enriched.extractedText ?? (described.description.extractedText || null),
+      extractedText: ownText !== undefined ? ownText : described.description.extractedText || null,
       model: described.model,
     };
   } else {
@@ -73,14 +94,12 @@ async function buildResult(
       summary: null,
       itemType: enriched.fallback.itemType,
       tags: [],
-      extractedText: enriched.extractedText ?? null,
+      extractedText: ownText ?? null,
       model: described.model,
     };
   }
 
-  const current = await deps.queue.loadItem(job);
-  if (!current) throw new EnrichError("item_missing", false);
-  if (current.skipAi) return withoutAi();
+  if ((await loadCurrent()).skipAi) return withoutAi();
 
   const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText]
     .filter(Boolean)

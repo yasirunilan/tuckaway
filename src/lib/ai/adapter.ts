@@ -10,6 +10,8 @@ import {
   type LanguageModel,
 } from "ai";
 
+import { cutText } from "@/lib/text";
+
 import { readAiConfig, type AiConfig } from "./config";
 import { embeddingModelFor, languageModelFor } from "./models";
 import { describeSchema, normalizeDescription, type Description } from "./schema";
@@ -75,7 +77,9 @@ function userContent(input: DescribeInput) {
     ];
   }
   const source = input.url ? `Saved from: ${input.url}\n\n` : "";
-  const text = input.text.slice(0, MAX_INPUT_CHARS);
+  // Cut between characters: half of an emoji is ill-formed text, which a
+  // provider may reject.
+  const text = cutText(input.text, MAX_INPUT_CHARS);
   return [
     {
       type: "text" as const,
@@ -117,7 +121,7 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
 
     async embed(text, options) {
       if (!models.embed) return null;
-      const value = text.trim().slice(0, MAX_EMBED_CHARS);
+      const value = cutText(text.trim(), MAX_EMBED_CHARS);
       if (!value) return null;
       const result = await sdkEmbed({ model: models.embed.model, value, abortSignal: options?.signal });
       return {
