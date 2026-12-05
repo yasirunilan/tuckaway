@@ -202,12 +202,3 @@ export function classifyAiError(error: unknown, now: number = Date.now()): AiFai
   if (gatewayType === "invalid_request_error") return { kind: "refused" };
   return { kind: "transient" };
 }
-
-/** Run one provider call; a failure leaves as an `AiCallError`, with the provider's error dropped. */
-export async function classified<T>(call: () => Promise<T>): Promise<T> {
-  try {
-    return await call();
-  } catch (error) {
-    throw new AiCallError(classifyAiError(error));
-  }
-}

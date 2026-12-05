@@ -99,6 +99,31 @@ describe("the rest of the schema", () => {
     expect(functions.map((row) => ({ ...row }))).toEqual(API_FUNCTIONS.map(({ name }) => ({ name, takes_uuid: false, service_role: false })));
   });
 
+  // Every function only the service role can call, exactly. The service key
+  // bypasses row-level security, so these are the functions whose own
+  // `user_id` filters are the barrier: add a line here only together with
+  // cross-account tests for the function. One entry per line, in
+  // alphabetical order.
+  const SERVICE_FUNCTIONS = [
+    "capture_with_token",
+    "claim_jobs",
+    "complete_enrich_job",
+    "create_capture_token",
+    "fail_job",
+    "release_job",
+    "verify_capture_token",
+  ];
+
+  it("lets the service role call exactly the reviewed functions that signed-in users cannot", async () => {
+    const functions = await sql`
+      select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public'
+        and has_function_privilege('service_role', p.oid, 'execute')
+        and not has_function_privilege('authenticated', p.oid, 'execute')
+      order by p.proname`;
+    expect(functions.map((row) => row.proname)).toEqual(SERVICE_FUNCTIONS);
+  });
+
   it("pins the search path of every privileged function", async () => {
     const unpinned = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
