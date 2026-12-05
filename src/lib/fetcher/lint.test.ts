@@ -44,6 +44,7 @@ describe("the network module rules", () => {
     ["createRequire from module", 'import { createRequire } from "module";\nexport default createRequire;\n'],
     ["the module default export, which carries createRequire", 'import module from "node:module";\nexport default module;\n'],
     ["process.getBuiltinModule", 'export const lib = process.getBuiltinModule("node:http");\n'],
+    ["process.getBuiltinModule in brackets", 'export const lib = process["getBuiltinModule"]("node:http");\n'],
     ["a re-export", 'export { request } from "node:https";\n'],
     ["a type-only import", 'import type { Socket } from "node:net";\nexport type S = Socket;\n'],
     // A cast hides the name from a rule that looks only at the argument itself.
@@ -88,10 +89,15 @@ describe("the network module rules", () => {
 
   // Stated so nobody reads the rules as more than they are: these get through
   // and are caught by review, as docs/ARCHITECTURE.md says.
-  it("does not catch a module name built at run time, or the global fetch", async () => {
+  it("does not catch a module name built at run time, require under another name, or the global fetch", async () => {
     const source = [
       'const name = ["node", "http"].join(":");',
       "export const load = () => import(name);",
+      "const r = require;",
+      'export const aliased = r("node:http");',
+      'export const viaModule = module.require("node:http");',
+      'const method = "getBuiltinModule" as const;',
+      'export const computed = process[method]("node:http");',
       'export const call = () => fetch("https://example.com/");',
       "",
     ].join("\n");

@@ -8,6 +8,8 @@ import { EnrichError } from "../errors";
 import type { ClaimedJob, JobFailure, JobResult, Queue, WorkerItem } from "../queue";
 import { runWorker } from "../run";
 import { createLinkEnricher } from "./link";
+import { enrichNote } from "./note";
+import type { Enricher } from "./types";
 
 // The link enricher over the real fetcher and a pretend web. Nothing here
 // opens a connection.
@@ -94,6 +96,31 @@ describe("the link enricher, a reachable page", () => {
     const enriched = await createLinkEnricher(web.fetchPage)(link("https://notes.test/todo.txt"), live());
     expect(enriched.fallback.title).toBe("y".repeat(80));
     expect(enriched.extractedText).toBe(`${"y".repeat(100)}\nsecond line`);
+  });
+});
+
+describe("fallback titles cut next to an emoji", () => {
+  // 79 letters, then a character that takes two units: a plain cut at 80
+  // would keep half of it, and the database refuses such text.
+  const line = `${"a".repeat(79)}\u{1F600}\u{1F600} more words`;
+
+  it("never ends a link's fallback title in half a character", async () => {
+    const web = createFakeWeb({ "https://emoji.test/note.txt": { contentType: "text/plain; charset=utf-8", body: `${line}\nsecond line` } });
+    const enriched = await createLinkEnricher(web.fetchPage)(link("https://emoji.test/note.txt"), live());
+    expect(enriched.fallback.title).toBe("a".repeat(79));
+    expect(enriched.fallback.title.isWellFormed()).toBe(true);
+  });
+
+  it("never ends a note's fallback title in half a character", async () => {
+    const note: WorkerItem = { ...link(null), kind: "note", userNote: `${line}\nsecond line` };
+    const enriched = await enrichNote(note, live());
+    expect(enriched.fallback.title).toBe("a".repeat(79));
+    expect(enriched.fallback.title.isWellFormed()).toBe(true);
+  });
+
+  it("keeps a whole emoji that fits", async () => {
+    const note: WorkerItem = { ...link(null), kind: "note", userNote: `${"a".repeat(78)}\u{1F600}b` };
+    expect((await enrichNote(note, live())).fallback.title).toBe(`${"a".repeat(78)}\u{1F600}`);
   });
 });
 
@@ -263,6 +290,49 @@ describe("a link job through the worker", () => {
 
   const run = (queue: Queue, ai: AiAdapter, fetchPage: FetchPage, options = {}) =>
     runWorker({ queue, createAi: () => ai, now: Date.now, log: () => {}, enrichers: { link: createLinkEnricher(fetchPage) } }, options);
+
+  // These hold for every enricher, so they use a stand-in that is not the
+  // link enricher: the check lives in the worker's shared path.
+  describe("while the enricher is at work", () => {
+    function setup(change: (state: { skipAi: boolean; gone: boolean }) => void) {
+      const state = { skipAi: false, gone: false };
+      const { queue, completed, failures } = oneLinkJob("https://bread.test/");
+      queue.loadItem = async () => (state.gone ? null : { ...link("https://bread.test/"), skipAi: state.skipAi });
+      const calls = { describe: 0, embed: 0 };
+      const ai: AiAdapter = {
+        describe: async () => (calls.describe++, { status: "ok", model: "m", inputTokens: 5, outputTokens: 1, description: { title: "T", summary: "S", itemType: "article", tags: [], extractedText: "" } }),
+        embed: async () => (calls.embed++, { embedding: [1, 0], dimensions: 2, model: "e", tokens: 3 }),
+      };
+      const slow: Enricher = async () => {
+        change(state);
+        return { input: { kind: "text", text: "PRIVATE" }, embedText: "PRIVATE", fallback: { title: "t", itemType: "other" } };
+      };
+      const result = runWorker({ queue, createAi: () => ai, now: Date.now, log: () => {}, enrichers: { link: slow } });
+      return { result, completed, failures, calls };
+    }
+
+    it("sends nothing to a model when \"don't analyze\" is switched on, and finishes the job with no description", async () => {
+      const { result, completed, failures, calls } = setup((state) => (state.skipAi = true));
+      expect(await result).toMatchObject({ claimed: 1, done: 1 });
+      expect(calls).toEqual({ describe: 0, embed: 0 });
+      expect(completed).toEqual([{ content: null, embedding: null, aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 }]);
+      expect(failures).toEqual([]);
+    });
+
+    it("sends nothing to a model when the item is deleted, and does not retry", async () => {
+      const { result, completed, failures, calls } = setup((state) => (state.gone = true));
+      expect(await result).toMatchObject({ claimed: 1, failed: 1, retried: 0 });
+      expect(calls).toEqual({ describe: 0, embed: 0 });
+      expect(completed).toEqual([]);
+      expect(failures).toMatchObject([{ code: "item_missing", retryable: false }]);
+    });
+
+    it("calls the models when nothing changed (so the two tests above mean something)", async () => {
+      const { result, calls } = setup(() => {});
+      expect(await result).toMatchObject({ claimed: 1, done: 1 });
+      expect(calls).toEqual({ describe: 1, embed: 1 });
+    });
+  });
 
   it("stores the page's text, not text the model returned", async () => {
     const web = createFakeWeb({ "https://bread.test/": { body: ARTICLE } });

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
-import type { FetchLimits } from "@/lib/fetcher";
+import type { FetchLimits, FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
 import { enrichers as realEnrichers, supportedItemKinds } from "@/lib/worker/enrich";
 import { createLinkEnricher } from "@/lib/worker/enrichers/link";
@@ -109,10 +109,20 @@ function adapterReplying(reply: string) {
 function run(
   pages: Record<string, FakePage>,
   createAi: () => AiAdapter,
-  options: Partial<WorkerOptions> & { limits?: Partial<FetchLimits>; dns?: Record<string, string[]> } = {},
+  options: Partial<WorkerOptions> & {
+    limits?: Partial<FetchLimits>;
+    dns?: Record<string, string[]>;
+    /** Runs when the page has been fetched and before the worker goes on, as if the fetch took that long. */
+    afterFetch?: () => Promise<void>;
+  } = {},
 ) {
-  const { limits, dns, ...workerOptions } = options;
+  const { limits, dns, afterFetch, ...workerOptions } = options;
   const web = createFakeWeb(pages, { limits, dns });
+  const fetchThenPause: FetchPage = async (url, fetchOptions) => {
+    const page = await web.fetchPage(url, fetchOptions);
+    await afterFetch?.();
+    return page;
+  };
   const lines: string[] = [];
   const result = runWorker(
     {
@@ -120,7 +130,7 @@ function run(
       createAi,
       now: Date.now,
       log: createWorkerLogger((line) => lines.push(line)),
-      enrichers: { note: enrichNote, link: createLinkEnricher(web.fetchPage) },
+      enrichers: { note: enrichNote, link: createLinkEnricher(fetchThenPause) },
     },
     workerOptions,
   );
@@ -238,6 +248,70 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     expect(web.requested).toEqual([]);
     expect(calls()).toBe(0);
     expect(await contentOf(link.itemId)).toBeNull();
+  });
+});
+
+describe("a link changed by its owner while the page is being fetched", () => {
+  const PAGE = { "https://private.test/page": { body: "<html><head><title>PRIVATE TITLE</title></head><body><p>PRIVATE PAGE</p></body></html>" } };
+
+  /** Both models, counted, with a vector so that an embed call would show. */
+  function countedAi() {
+    const calls = { describe: 0, embed: 0 };
+    const ai: AiAdapter = {
+      describe: async (input, options) => (calls.describe++, okDescribe(input, options)),
+      embed: async () => (calls.embed++, { embedding: [1, 0], dimensions: 2, model: "test/embed", tokens: 4 }),
+    };
+    return { ai, calls };
+  }
+
+  it("sends nothing to a model when \"don't analyze\" is switched on mid-fetch, and stores no description", async () => {
+    const link = await addLink(a, "https://private.test/page");
+    const usageBefore = await usageTotal(a);
+    const { ai, calls } = countedAi();
+    const { result, web } = run(PAGE, () => ai, {
+      afterFetch: async () => {
+        // The way the owner would: signed in, through the API.
+        const switched = await a.client.from("items").update({ skip_ai: true }).eq("id", link.itemId).select("id");
+        expect(switched.data).toHaveLength(1);
+      },
+    });
+    expect(await result).toMatchObject({ claimed: 1, done: 1, failed: 0, retried: 0 });
+    // The page really was fetched, so the switch came after the first check.
+    expect(web.requested).toEqual(["https://private.test/page"]);
+    expect(calls).toEqual({ describe: 0, embed: 0 });
+    expect(await contentOf(link.itemId)).toBeNull();
+    expect((await admin.from("item_embeddings").select("item_id").eq("item_id", link.itemId)).data).toEqual([]);
+    expect(await getJob(link.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null });
+    expect(await itemStatus(link.itemId)).toBe("ready");
+    const usage = await usageTotal(a);
+    expect({ input: usage.input, output: usage.output, embedding: usage.embedding }).toEqual({ input: usageBefore.input, output: usageBefore.output, embedding: usageBefore.embedding });
+  });
+
+  it("sends nothing to a model when the item is deleted mid-fetch", async () => {
+    const link = await addLink(a, "https://private.test/page");
+    const { ai, calls } = countedAi();
+    const { result, web, lines } = run(PAGE, () => ai, {
+      afterFetch: async () => {
+        const deleted = await a.client.from("items").delete().eq("id", link.itemId).select("id");
+        expect(deleted.data).toHaveLength(1);
+      },
+    });
+    // The job row went with the item, so there is nothing left to mark.
+    expect(await result).toMatchObject({ claimed: 1, done: 0 });
+    expect(web.requested).toHaveLength(1);
+    expect(calls).toEqual({ describe: 0, embed: 0 });
+    const finished = lines.map((line) => JSON.parse(line)).find((line) => line.event === "job_finished");
+    expect(finished).toMatchObject({ errorCode: "item_missing" });
+    expect((await admin.from("item_content").select("item_id").eq("item_id", link.itemId)).data).toEqual([]);
+    expect((await admin.from("jobs").select("id").eq("id", link.jobId)).data).toEqual([]);
+  });
+
+  it("describes the link when nothing changes mid-fetch (so the two tests above mean something)", async () => {
+    const link = await addLink(a, "https://private.test/page");
+    const { ai, calls } = countedAi();
+    expect(await run(PAGE, () => ai, { afterFetch: async () => {} }).result).toMatchObject({ claimed: 1, done: 1 });
+    expect(calls).toEqual({ describe: 1, embed: 1 });
+    expect(await contentOf(link.itemId)).toMatchObject({ title: "A title" });
   });
 });
 
@@ -363,6 +437,32 @@ describe("a saved link when the AI reply is invalid twice", () => {
       model: "test/describe",
     });
     expect(await getJob(link.jobId)).toMatchObject({ status: "done", attempts: 1 });
+  });
+
+  it("becomes ready when the 80-character cut of the fallback title lands inside an emoji", async () => {
+    const link = await addLink(a, "https://emoji.test/note.txt");
+    const body = `${"a".repeat(79)}\u{1F600}\u{1F600} more words\nsecond line`;
+    const { ai } = adapterReplying("not json");
+    const { result } = run({ "https://emoji.test/note.txt": { contentType: "text/plain; charset=utf-8", body } }, () => ai);
+    expect(await result).toMatchObject({ claimed: 1, done: 1, retried: 0, failed: 0 });
+    expect(await itemStatus(link.itemId)).toBe("ready");
+    const content = await contentOf(link.itemId);
+    expect(content!.title).toBe("a".repeat(79));
+    expect((content!.title as string).isWellFormed()).toBe(true);
+    expect(content!.extracted_text).toBe(body);
+  });
+
+  it("sends the model well-formed text when the 60 000-character cut lands inside an emoji", async () => {
+    const link = await addLink(a, "https://emoji.test/big.txt");
+    // No title or description, so the text sent starts at the page text; one
+    // letter first puts the cut between the two halves of a pair.
+    const body = `a${"\u{1F600}".repeat(40_000)}`;
+    const { ai, model } = adapterReplying(JSON.stringify({ title: "T", summary: "S", itemType: "article", tags: [], extractedText: "" }));
+    expect(await run({ "https://emoji.test/big.txt": { contentType: "text/plain; charset=utf-8", body } }, () => ai).result).toMatchObject({ claimed: 1, done: 1 });
+    const user = model.doGenerateCalls[0].prompt.find((message) => message.role === "user")!;
+    const sent = (user.content as { type: string; text?: string }[]).map((part) => part.text ?? "").join("");
+    expect(sent.isWellFormed()).toBe(true);
+    expect(await itemStatus(link.itemId)).toBe("ready");
   });
 
   it("falls back to the first line of the text, then to the host, when the page has no title", async () => {

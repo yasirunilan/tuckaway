@@ -19,6 +19,9 @@ const MODULE_MESSAGE = "createRequire can load Node's network modules unseen. Us
 // A module name written anywhere inside import(...) or require(...): on its
 // own, or wrapped in a cast, brackets or a condition, as in
 // import("node:http2" as string).
+// Known false positive: any whole string equal to a module name inside the
+// argument is refused, even one that is not the module being loaded, as in
+// import(pick("net", table)). Rename the string or move it out of the call.
 const loadedByName = (source, message) => [
   { selector: `ImportExpression Literal[value=${source}]`, message },
   { selector: `ImportExpression TemplateElement[value.cooked=${source}]`, message },
@@ -34,7 +37,9 @@ const eslintConfig = defineConfig([
     // a user or a page chose (threat 16 in docs/THREAT_MODEL.md). These rules
     // catch a module named in the source as one whole string. They cannot
     // catch a name built at run time (joined, concatenated or held in a
-    // variable), or a call to the global fetch: those are review rules.
+    // variable), require under another name (const r = require; r("node:http")
+    // or module.require("node:http")), getBuiltinModule reached by a computed
+    // name, or a call to the global fetch: those are review rules.
     files: ["src/**"],
     ignores: ["src/lib/fetcher/**"],
     rules: {
@@ -48,6 +53,11 @@ const eslintConfig = defineConfig([
         {
           // process.getBuiltinModule("node:http") loads a module with no import at all.
           selector: "CallExpression[callee.property.name='getBuiltinModule']",
+          message: NETWORK_MESSAGE,
+        },
+        {
+          // The same call written as process["getBuiltinModule"](...).
+          selector: "CallExpression[callee.property.value='getBuiltinModule']",
           message: NETWORK_MESSAGE,
         },
       ],

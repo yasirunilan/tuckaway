@@ -37,19 +37,28 @@ async function buildResult(
   spent: TokenUsage,
   signal: AbortSignal,
 ): Promise<JobResult> {
-  const item = await deps.queue.loadItem(job);
-  if (!item) throw new EnrichError("item_missing", false);
+  // The item as it is now, read with the job's user. Gone: the job stops.
+  const loadCurrent = async () => {
+    const current = await deps.queue.loadItem(job);
+    if (!current) throw new EnrichError("item_missing", false);
+    return current;
+  };
 
-  // "Don't analyze" may be switched on at any time after the job was queued.
-  // The switch is read again before each call that sends content to a
-  // provider. The database checks it once more when the result is stored,
-  // which is the check that cannot be raced.
+  // "Don't analyze" may be switched on, or the item deleted, at any time
+  // after the job was queued. The item is read again immediately before each
+  // call that sends content to a provider: an enricher can take many seconds
+  // (a page fetch), and nothing may be sent for an item whose owner has
+  // since said no. The database checks the switch once more when the result
+  // is stored, which is the check that cannot be raced.
   const withoutAi = (): JobResult => ({ content: null, embedding: null, ...spent });
+  const item = await loadCurrent();
   if (item.skipAi) return withoutAi();
 
   const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
   const enriched = await enricher(item, { signal });
+
+  if ((await loadCurrent()).skipAi) return withoutAi();
 
   // A provider's error can quote the request, so it is reduced to a code here
   // and the original is dropped.
@@ -90,9 +99,7 @@ async function buildResult(
     };
   }
 
-  const current = await deps.queue.loadItem(job);
-  if (!current) throw new EnrichError("item_missing", false);
-  if (current.skipAi) return withoutAi();
+  if ((await loadCurrent()).skipAi) return withoutAi();
 
   const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText]
     .filter(Boolean)

@@ -1,4 +1,5 @@
 import { fetchPage, type FetchPage } from "@/lib/fetcher";
+import { cutText } from "@/lib/text";
 
 import { EnrichError } from "../errors";
 import { FALLBACK_TITLE_CHARS } from "./note";
@@ -21,14 +22,14 @@ function hostOf(url: string): string | null {
  * passed on as text to describe and to store, and is never logged, put into
  * an error, or used to decide anything but this one item's description.
  */
-export function createLinkEnricher(fetch: FetchPage): Enricher {
+export function createLinkEnricher(fetchSafely: FetchPage): Enricher {
   return async (item, { signal }) => {
     const url = item.sourceUrl;
     // The database requires a link to have an address, so this is a row that
     // was changed behind the app's back. Trying again would not help.
     if (!url) throw new EnrichError("missing_url", false);
 
-    const page = await fetch(url, { signal });
+    const page = await fetchSafely(url, { signal });
     // A failure carries a fixed reason and nothing from the address or the
     // response, so it can be stored and logged as it is. The fetcher decides
     // what is worth another try: a refused address never is.
@@ -37,7 +38,7 @@ export function createLinkEnricher(fetch: FetchPage): Enricher {
     const note = item.userNote?.trim() || null;
     const text = page.text.trim();
     const about = [page.title, page.description, text].filter(Boolean).join("\n\n");
-    const firstLine = text.split("\n", 1)[0].trim().slice(0, FALLBACK_TITLE_CHARS);
+    const firstLine = cutText(text.split("\n", 1)[0].trim(), FALLBACK_TITLE_CHARS);
 
     return {
       // The address the user saved, not the one the page redirected to: the
