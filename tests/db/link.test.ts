@@ -81,13 +81,17 @@ function aiWith(describeStep: AiAdapter["describe"]) {
   return { ai, calls: () => calls };
 }
 
-const okDescribe: AiAdapter["describe"] = async () => ({
-  status: "ok",
-  model: "test/describe",
-  inputTokens: 11,
-  outputTokens: 3,
-  description: { title: "A title", summary: "A summary", itemType: "article", tags: ["t"], extractedText: "" },
-});
+const okDescribe: AiAdapter["describe"] = async (_input, options) => {
+  // As the adapter does: the worker counts what is reported when a reply is in.
+  options?.onUsage?.({ inputTokens: 11, outputTokens: 3, embeddingTokens: 0 });
+  return {
+    status: "ok",
+    model: "test/describe",
+    inputTokens: 11,
+    outputTokens: 3,
+    description: { title: "A title", summary: "A summary", itemType: "article", tags: ["t"], extractedText: "" },
+  };
+};
 
 /** The real adapter around a model that answers with fixed text, as a provider would. */
 function adapterReplying(reply: string) {
@@ -221,7 +225,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
   it("stores the largest page the fetcher returns without breaking a column limit", async () => {
     const link = await addLink(a, "https://long.test/big.txt");
     const body = `${"t".repeat(900)}\n${"word ".repeat(100_000)}`;
-    const { ai } = aiWith(async () => ({ status: "invalid", model: "test/describe" }));
+    const { ai } = aiWith(async () => ({ status: "invalid", model: "test/describe", inputTokens: 0, outputTokens: 0 }));
     const { result } = run({ "https://long.test/big.txt": { contentType: "text/plain", body } }, () => ai);
     expect(await result).toMatchObject({ claimed: 1, done: 1 });
     const content = await contentOf(link.itemId);

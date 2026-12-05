@@ -29,6 +29,15 @@ describe("the worker logger", () => {
     });
   });
 
+  it("keeps how the describe and embed steps ended, as codes only", () => {
+    const { lines, log } = capture();
+    log({ event: "job_finished", outcome: "done", description: "cut", vector: "failed" });
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "job_finished", outcome: "done", description: "cut", vector: "failed" });
+    log({ event: "job_finished", description: "A title, SENTINEL", vector: "maximum input length is 8192 tokens SENTINEL" });
+    expect(lines[1]).not.toContain("SENTINEL");
+    expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "job_finished" });
+  });
+
   it("drops every field that is not on the allow-list", () => {
     const { lines, log } = capture();
     const fields = {

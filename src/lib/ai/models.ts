@@ -32,6 +32,21 @@ export function languageModelFor(job: JobConfig): LanguageModel {
   }
 }
 
+/** How much a model is asked to reason before it answers, in the AI SDK's own provider-neutral words. */
+export type Reasoning = "none" | "provider-default";
+
+/**
+ * Describing one item needs no reasoning, and reasoning is billed and comes
+ * out of the reply's output limit. The AI SDK turns "none" into each
+ * provider's own setting, and into the lowest level for a model that cannot
+ * switch reasoning off. An openai-compatible endpoint is the exception: the
+ * SDK passes the value on as it is, and a server that does not know the
+ * setting may refuse the whole request, so nothing is asked of it.
+ */
+export function reasoningFor(job: JobConfig): Reasoning {
+  return job.provider === "openai-compatible" ? "provider-default" : "none";
+}
+
 export function embeddingModelFor(job: JobConfig): EmbeddingModel {
   const settings = { apiKey: job.apiKey, baseURL: job.baseUrl };
   switch (job.provider) {

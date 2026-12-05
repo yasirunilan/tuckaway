@@ -50,7 +50,9 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
 }
 
 const okAi = (overrides: Partial<AiAdapter> = {}): AiAdapter => ({
-  async describe() {
+  async describe(_input, options) {
+    // As the adapter does: tokens are reported when the reply is in.
+    options?.onUsage?.({ inputTokens: 10, outputTokens: 5, embeddingTokens: 0 });
     return {
       status: "ok",
       model: "test/describe",
@@ -209,16 +211,110 @@ describe("runWorker", () => {
     expect(memory.completed[0].result).toEqual({ content: null, embedding: null, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
   });
 
-  it("retries with ai_error when a provider call throws, and still reports tokens already spent", async () => {
+  it("retries with ai_error when the describe call throws, and still reports the tokens of a reply that came before", async () => {
     const memory = memoryQueue(["one"]);
     const ai = okAi({
-      async embed() {
+      // The first request's reply was cut and billed; the second one failed.
+      async describe(_input, options) {
+        options?.onUsage?.({ inputTokens: 10, outputTokens: 5, embeddingTokens: 0 });
         throw new Error("provider exploded");
       },
     });
     const result = await runWorker(deps(memory.queue, ai).deps);
     expect(result).toMatchObject({ claimed: 1, retried: 1 });
     expect(memory.failures[0].failure).toEqual({ code: "ai_error", retryable: true, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
+  });
+
+  // USE-36: a failed job is described again, and that is paid for again.
+  it("stores the description without a vector when the embed call throws, and does not fail the job", async () => {
+    const memory = memoryQueue(["one"]);
+    let describes = 0;
+    const base = okAi();
+    const ai = okAi({
+      describe: (input, options) => (describes++, base.describe(input, options)),
+      async embed() {
+        throw new Error("SENTINEL provider exploded");
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, ai);
+    expect(await runWorker(workerDeps)).toMatchObject({ claimed: 1, done: 1, retried: 0, failed: 0 });
+    expect(describes).toBe(1);
+    expect(memory.failures).toEqual([]);
+    expect(memory.completed[0].result).toEqual({
+      content: { title: "T", summary: "S", itemType: "note", tags: ["a"], extractedText: null, model: "test/describe" },
+      embedding: null,
+      aiInputTokens: 10,
+      aiOutputTokens: 5,
+      embeddingTokens: 0,
+    });
+    expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ outcome: "done", description: "ok", vector: "failed" });
+    expect(JSON.stringify(lines)).not.toContain("SENTINEL");
+  });
+
+  it("counts the tokens of an embed request that was billed before a later one failed", async () => {
+    const memory = memoryQueue(["one"]);
+    const ai = okAi({
+      async embed(_text, options) {
+        options?.onUsage?.({ inputTokens: 0, outputTokens: 0, embeddingTokens: 7 });
+        throw new Error("provider exploded");
+      },
+    });
+    expect(await runWorker(deps(memory.queue, ai).deps)).toMatchObject({ done: 1 });
+    expect(memory.completed[0].result).toMatchObject({ embedding: null, aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 7 });
+  });
+
+  it("gives the embed step a time budget of its own and stores the description when it runs out", async () => {
+    const memory = memoryQueue(["one"]);
+    let aborted = false;
+    const ai = okAi({
+      embed: (_text, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            reject(new Error("aborted"));
+          });
+        }),
+    });
+    const started = Date.now();
+    // The budget ends a tenth of the job's time before its deadline.
+    expect(await runWorker(deps(memory.queue, ai).deps, { jobTimeoutMs: 400 })).toMatchObject({ done: 1, retried: 0 });
+    expect(Date.now() - started).toBeLessThan(400);
+    expect(aborted).toBe(true);
+    expect(memory.completed[0].result).toMatchObject({ content: { title: "T" }, embedding: null });
+  });
+
+  it("does not start the embed step when its time is already gone", async () => {
+    const memory = memoryQueue(["one"]);
+    let embedCalls = 0;
+    let clock = 0;
+    const ai = okAi({
+      async embed() {
+        embedCalls++;
+        return null;
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, ai);
+    // Every look at the clock moves it on by a minute.
+    expect(await runWorker({ ...workerDeps, now: () => (clock += 60_000) }, { runBudgetMs: 3_600_000 })).toMatchObject({ done: 1 });
+    expect(embedCalls).toBe(0);
+    expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ vector: "failed" });
+  });
+
+  it("embeds the item's own words and never a fallback title when no reply could be used", async () => {
+    const texts: string[] = [];
+    const ai: AiAdapter = {
+      describe: async () => ({ status: "invalid", model: "test/describe", inputTokens: 0, outputTokens: 0 }),
+      async embed(text) {
+        texts.push(text);
+        return { embedding: [1], dimensions: 1, model: "test/embed", tokens: 2 };
+      },
+    };
+    const memory = memoryQueue(["first line of the note\nsecond line"]);
+    const { deps: workerDeps, lines } = deps(memory.queue, ai);
+    expect(await runWorker(workerDeps)).toMatchObject({ done: 1 });
+    expect(memory.completed[0].result.content).toMatchObject({ title: "first line of the note", summary: null, tags: [] });
+    expect(texts).toEqual(["first line of the note\nsecond line"]);
+    expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ description: "fallback", vector: "stored" });
   });
 
   it("cuts a job off at its timeout, aborts the call and writes no result for it", async () => {
