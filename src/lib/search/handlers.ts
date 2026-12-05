@@ -23,6 +23,8 @@ export type SearchDeps = {
   storageBase(): string;
   log: SearchLogger;
   now(): number;
+  /** Keeps `task` running after the reply is sent. In the app this is Next.js `after`. */
+  defer(task: Promise<unknown>): void;
 };
 
 const HTTP_MESSAGES = {
@@ -145,7 +147,20 @@ export async function handleSearch(request: Request, deps: SearchDeps): Promise<
       // Wrong settings switch the meaning half off; they never switch search off.
       meaning = { state: "config_error" };
     }
-    const run = await searchItems(who.supabase, who.userId, parsed.query, { meaning, storageBase: deps.storageBase(), today: utcDay(deps.now()) });
+    // A query embedding that missed the deadline is counted when it ends,
+    // after the reply if need be, and says so in a line of its own. If the
+    // host cannot keep work alive after a reply (`after` throws without
+    // `waitUntil`), the count is left to run unowned and may be lost; the
+    // search itself still answers.
+    const defer = (counting: Promise<"ok" | "failed">) => {
+      const task = counting.then((counted) => deps.log({ event: "search", outcome: "late_count", counted }));
+      try {
+        deps.defer(task);
+      } catch {
+        deps.log({ event: "search", outcome: "defer_failed" });
+      }
+    };
+    const run = await searchItems(who.supabase, who.userId, parsed.query, { meaning, storageBase: deps.storageBase(), today: utcDay(deps.now()), defer });
     deps.log({ event: "search", outcome: "ok", embed: run.embed, counted: run.counted ?? undefined, results: run.page.items.length, ms: ms() });
     // `owner` lets the page check, once more, that these rows are for the
     // account it is showing. It is the caller's own id and nothing else.

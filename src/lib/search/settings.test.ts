@@ -9,7 +9,7 @@ describe("search settings", () => {
   it("uses the defaults when nothing is set or the values are blank", () => {
     expect(readSearchSettings({})).toEqual(DEFAULT_SEARCH_SETTINGS);
     expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: " ", SEARCH_DAILY_EMBED_CAP: "", SEARCH_EMBED_TIMEOUT_MS: "  " })).toEqual(DEFAULT_SEARCH_SETTINGS);
-    expect(DEFAULT_SEARCH_SETTINGS).toEqual({ minSimilarity: 0.35, dailyEmbedCap: 1000, embedTimeoutMs: 1500 });
+    expect(DEFAULT_SEARCH_SETTINGS).toEqual({ minSimilarity: 0.3, dailyEmbedCap: 1000, embedTimeoutMs: 2500 });
   });
 
   it("reads values inside their ranges", () => {

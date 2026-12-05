@@ -1,11 +1,15 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { Button } from "@/components/button";
-import { signOut } from "@/lib/auth/actions";
+import { FOCUS } from "@/components/button";
+import { ArrowLeftIcon } from "@/components/icons";
 
 import { TopBarSave } from "./add-control";
 import { BackAction, WhenCurrent } from "./top-bar-actions";
 import { Wordmark } from "./wordmark";
+
+/** The muted text button of the top bar, as a link. */
+const TOP_BAR_LINK = `inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`;
 
 /**
  * The top bar: the wordmark, and on the right whatever the page puts there.
@@ -17,28 +21,34 @@ export function TopBar({ children }: { children?: ReactNode }) {
   return (
     <header className="border-b border-border">
       {/* From 768px the bar's content lines up with the 640px content column. */}
-      <div className="mx-auto flex min-h-14 w-full items-center justify-between px-4 md:w-[640px] md:px-0">
+      {/* At least 12px between the wordmark and the action. When the two do not
+          fit on one line (a narrow phone at a large text size), the action
+          moves to a line of its own, still on the right, instead of running
+          off the edge. */}
+      <div className="mx-auto flex min-h-14 w-full flex-wrap items-center justify-between gap-x-3 px-4 md:w-[640px] md:px-0">
         {/* A link to home. While a search is showing on home, it clears the search instead. */}
         <Wordmark />
         {/* Taken away with everything else when the tab is out of date. */}
-        {children ? <WhenCurrent>{children}</WhenCurrent> : null}
+        {children ? (
+          <div className="ml-auto flex items-center">
+            <WhenCurrent>{children}</WhenCurrent>
+          </div>
+        ) : null}
       </div>
     </header>
   );
 }
 
-/** Home: Save, on desktop, then "Sign out". */
+/** Home: Save, on desktop, then "Settings", where "Sign out" is. */
 export function HomeTopBar() {
   return (
     <TopBar>
       <div className="flex items-center gap-2">
         <TopBarSave />
-        {/* A form post, not a link: links are prefetched and can be opened from another site. */}
-        <form action={signOut}>
-          <Button type="submit" variant="text-muted">
-            Sign out
-          </Button>
-        </form>
+        {/* Not prefetched: the settings page reads the account's tokens, which nobody has asked to see yet. */}
+        <Link href="/settings" prefetch={false} className={TOP_BAR_LINK}>
+          Settings
+        </Link>
       </div>
     </TopBar>
   );
@@ -49,6 +59,22 @@ export function ItemTopBar() {
   return (
     <TopBar>
       <BackAction />
+    </TopBar>
+  );
+}
+
+/**
+ * Settings: "Back", a plain link to home. Not a step back in history: an
+ * installed web app has no back button of its own, and settings may be the
+ * first page of a visit.
+ */
+export function SettingsTopBar() {
+  return (
+    <TopBar>
+      <Link href="/" prefetch={false} className={TOP_BAR_LINK}>
+        <ArrowLeftIcon />
+        Back
+      </Link>
     </TopBar>
   );
 }
