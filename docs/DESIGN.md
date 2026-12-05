@@ -799,7 +799,7 @@ Only for pending and failed items. 20px below the header. No box and no fill.
 
 **Pending.** Not rendered. Spinner icon and the status words in `label` size, weight 500, colour `pending`. 8px below, a paragraph in `body-sm`, `muted`. 4px below, the text button "Check now" (`accent`). The page does not update by itself. "Check now" asks again; while it asks it reads "Checking…" and is disabled. The page also asks again when its tab comes back to the front. When the item has become ready the page shows it; when it has not, nothing changes.
 
-**Failed.** Error icon and the status words in `label` size, weight 500, colour `danger`. 8px below, a paragraph in `body-sm`, `muted`, which says what is kept and what is missing. In USE-21 there is no button: the block is these two lines. The reason for the failure is never shown.
+**Failed.** Error icon and the status words in `label` size, weight 500, colour `danger`. 8px below, a paragraph in `body-sm`, `muted`, which says what is kept and what is missing. Then "Try again", under [Trying again](#trying-again-separate-issue) (built in USE-33; in USE-21 the block was these two lines). The reason for the failure is never shown.
 
 ### Trying again (separate issue)
 
@@ -829,6 +829,17 @@ Not built in USE-21. Everything about retry is here, so the item page above stan
 | Button, accessible name | Try reading again |
 
 Tab order: "Try again" comes straight after "Back". A failed row on home never has a button; the item page is the only place to try again.
+
+#### Built in USE-33
+
+"Try again" is built to the section above, with the copy word for word. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
+
+- **"Starting…" is marked busy, not disabled.** The button carries `aria-disabled` and ignores presses while it starts, so keyboard focus stays on it, as on "Check now" and "Show all". It reads "Starting…" for at least 600ms, as "Checking…" does.
+- **Where focus goes when the button goes.** When the block becomes the pending block, focus moves to its "Check now". When `not_retryable` removes the button, focus moves to the sentence that takes its place, so it is read out and focus does not fall to the top of the page.
+- **A failed item marked "don't analyze" shows no button.** The page knows that trying again cannot help, so the "can't be read" line is shown in the button's place from the start. This differs from the table above, which has the line only as the answer to a press.
+- **Already ready.** The page asks for the item again and shows it, and "Ready" is announced. If that request gets no answer, the button returns with the "couldn't start" line, although the retry was not needed.
+- **The limit line says "Try again tomorrow."** The per-item limit counts 24 hours and the account limit a UTC day, so "tomorrow" is approximate for both. The owner decided the numbers on 5 December 2026 (3 retries of an item in 24 hours, 50 a day per account); the designer has not yet confirmed the sentence against them.
+- **The button's accessible name is "Try reading again"**, built from the visible words and a visually hidden "reading" inside the button, not from `aria-label`.
 
 ### Link block
 
@@ -1010,7 +1021,7 @@ The item page is built to this section. These are the places where the build dif
 
 - **Token line.** Built as designed: "Added with " and the label, also when the token has since been revoked. An item whose token has been deleted shows no line, because deleting a token clears the record of what it added.
 - **The address line shows the address as the browser reads it**, taken from the same parse as the host line and the button: the host in lower case and in its `xn--` form, and characters such as quotes in their percent-encoded form. An address that cannot be opened (one with a space in it, for example) is shown exactly as saved. "Copy link" copies what the line shows, so the address shown, the one opened and the one copied are always the same.
-- **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) is not built. A failed item's block ends after its paragraph.
+- **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) was not built in USE-21. It is built since USE-33; see "Built in USE-33" there.
 - **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
 - **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
 - **One new picture link is asked for without a press** when the first does not load. After that only "Try again" asks.

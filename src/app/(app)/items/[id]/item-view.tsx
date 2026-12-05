@@ -7,7 +7,7 @@ import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
-import { fetchImageLink, fetchItem, fetchText, isRefusal, type Fetcher, type Refusal } from "@/lib/items/detail-client";
+import { fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, type Fetcher, type Refusal } from "@/lib/items/detail-client";
 import {
   collapsed,
   detailTitle,
@@ -122,6 +122,8 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const [item, setItem] = useState(initial);
   const [gone, setGone] = useState(false);
+  // "Try again" started a retry: the pending block that replaces it takes the keyboard focus.
+  const [retried, setRetried] = useState(false);
   // Read out by screen readers when it changes. Fixed words only: nothing
   // saved is ever placed in a status message.
   const [announcement, setAnnouncement] = useState("");
@@ -157,8 +159,8 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
       <p role="status" className="sr-only">
         {announcement}
       </p>
-      {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} /> : null}
-      {item.status === "failed" ? <FailedBlock kind={item.kind} /> : null}
+      {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} takeFocus={retried} /> : null}
+      {item.status === "failed" ? <FailedBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} onStarted={() => setRetried(true)} /> : null}
       {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} /> : null}
       {item.note ? (
@@ -250,11 +252,17 @@ type PendingProps = { item: ItemDetail; owner: string; onItem(item: ItemDetail):
 /**
  * A pending item does not update by itself. "Check now" asks again, and so
  * does the tab coming back to the front; only the press says what it found.
+ * `takeFocus`: it has just replaced "Try again", which had the focus.
  */
-function PendingBlock({ item, owner, onItem, say, settle }: PendingProps) {
+function PendingBlock({ item, owner, onItem, say, settle, takeFocus = false }: PendingProps & { takeFocus?: boolean }) {
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<"signed_out" | "failed" | null>(null);
   const busy = useRef(false);
+  const checkNow = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (takeFocus) checkNow.current?.focus();
+  }, [takeFocus]);
 
   async function check(pressed: boolean) {
     if (busy.current) return;
@@ -292,7 +300,7 @@ function PendingBlock({ item, owner, onItem, say, settle }: PendingProps) {
     <section className="mt-5">
       <StatusWords tone="pending">{rowView({ kind: item.kind, status: "pending", site: null }).status?.text ?? ""}</StatusWords>
       <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
-      <Button variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
+      <Button ref={checkNow} variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
         {checking ? "Checking…" : "Check now"}
       </Button>
       {/* Always present, so a screen reader announces a problem when it appears. */}
@@ -304,12 +312,86 @@ function PendingBlock({ item, owner, onItem, say, settle }: PendingProps) {
   );
 }
 
-/** A failed item says so, and says what is kept and what is missing. Never why, and no button here. */
-function FailedBlock({ kind }: { kind: ItemDetail["kind"] }) {
+const CANNOT_RETRY = "This can't be read, and trying again won't help. What you saved is still here.";
+
+type FailedProps = PendingProps & { onStarted(): void };
+
+/**
+ * A failed item says so, and says what is kept and what is missing. Never
+ * why: the page is not told, and "Try again" promises nothing. Only the
+ * answer to a press says that trying again cannot help, and only in fixed
+ * words.
+ */
+function FailedBlock({ item, owner, onItem, say, settle, onStarted }: FailedProps) {
+  // An item marked "don't analyze" is never read, so the page knows without asking.
+  const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "failed" | "signed_out">(item.skipAi ? "not_retryable" : "idle");
+  const busy = useRef(false);
+  const cannot = useRef<HTMLDivElement>(null);
+
+  // The button is gone: focus goes to the sentence that took its place, not to the top of the page.
+  useEffect(() => {
+    if (phase === "not_retryable" && !item.skipAi) cannot.current?.focus();
+  }, [phase, item.skipAi]);
+
+  async function retry() {
+    if (busy.current) return;
+    busy.current = true;
+    setPhase("starting");
+    const shown = new Promise((resolve) => setTimeout(resolve, CHECKING_MIN_MS));
+    const result = await retryItem(browserFetch, item.id, owner);
+    await shown;
+    if (result === "waiting") {
+      busy.current = false;
+      say(rowView({ kind: item.kind, status: "pending", site: null }).status?.text ?? "");
+      onStarted();
+      onItem({ ...item, status: "pending" });
+      return;
+    }
+    if (result === "ready") {
+      // Ready already: the page shows what was read.
+      const fresh = await fetchItem(browserFetch, item.id, STORAGE_BASE, owner);
+      busy.current = false;
+      if (isRefusal(fresh)) {
+        setPhase(settle(fresh) ?? "idle");
+        return;
+      }
+      say("Ready");
+      onItem(fresh);
+      return;
+    }
+    busy.current = false;
+    if (result === "not_retryable" || result === "retry_limit") setPhase(result);
+    else setPhase(settle(result) ?? "idle");
+  }
+
   return (
     <section className="mt-5">
-      <StatusWords tone="danger">{rowView({ kind, status: "failed", site: null }).status?.text ?? ""}</StatusWords>
-      <p className="mt-2 text-body-sm text-muted">{FAILED_PARAGRAPH[kind]}</p>
+      <StatusWords tone="danger">{rowView({ kind: item.kind, status: "failed", site: null }).status?.text ?? ""}</StatusWords>
+      <p className="mt-2 text-body-sm text-muted">{FAILED_PARAGRAPH[item.kind]}</p>
+      {phase === "not_retryable" ? (
+        <div ref={cannot} tabIndex={item.skipAi ? undefined : -1} className="mt-4 outline-none">
+          <ErrorLine>{CANNOT_RETRY}</ErrorLine>
+        </div>
+      ) : (
+        <>
+          {/* Marked busy, not disabled, so keyboard focus stays on it while it starts. */}
+          <Button variant="outlined" onClick={() => void retry()} aria-disabled={phase === "starting" || undefined} className={`mt-4 w-auto! ${BUSY}`}>
+            {phase === "starting" ? (
+              "Starting…"
+            ) : (
+              <>
+                Try<span className="sr-only"> reading</span> again
+              </>
+            )}
+          </Button>
+          {/* Always present, so a screen reader announces a problem when it appears. */}
+          <div role="alert" className="mt-2 empty:hidden">
+            {phase === "retry_limit" ? <ErrorLine>This has been tried as often as allowed for now. Try again tomorrow.</ErrorLine> : null}
+            {phase === "failed" ? <ErrorLine>Couldn&apos;t start. Check your connection and try again.</ErrorLine> : null}
+            {phase === "signed_out" ? <SignedOut /> : null}
+          </div>
+        </>
+      )}
     </section>
   );
 }

@@ -72,10 +72,17 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
   };
 }
 
-type Reply = { body: Record<string, unknown> } | Refusal;
+/** Why a retry did not start, beyond the refusals every item request can get. */
+export type RetryRefusal = "not_retryable" | "retry_limit";
 
-/** One request to an item endpoint. Never throws. `id` goes into the address only as a checked UUID. */
-async function ask(fetcher: Fetcher, method: "GET" | "POST", id: string, suffix: "" | "/text" | "/image-link", owner: string): Promise<Reply> {
+type Reply<Own extends string> = { body: Record<string, unknown> } | Refusal | Own;
+
+/**
+ * One request to an item endpoint. Never throws. `id` goes into the address
+ * only as a checked UUID. `own` are the endpoint's own refusal codes the
+ * caller wants told apart; any other refusal is `failed`.
+ */
+async function ask<Own extends string = never>(fetcher: Fetcher, method: "GET" | "POST", id: string, suffix: "" | "/text" | "/image-link" | "/retry", owner: string, own: readonly Own[] = []): Promise<Reply<Own>> {
   if (!isUuid(id)) return "not_found";
   try {
     const headers: Record<string, string> = { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner };
@@ -89,9 +96,10 @@ async function ask(fetcher: Fetcher, method: "GET" | "POST", id: string, suffix:
     });
     if (response.status === 401) return "signed_out";
     if (response.status === 404) return "not_found";
-    if (response.status === 409) {
+    if (response.status === 409 || response.status === 429) {
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
-      return refusal?.error === "account_changed" ? "account_changed" : "failed";
+      if (response.status === 409 && refusal?.error === "account_changed") return "account_changed";
+      return own.find((code) => code === refusal?.error) ?? "failed";
     }
     if (response.status !== 200) return "failed";
     const body = (await response.json()) as Record<string, unknown> | null;
@@ -126,4 +134,18 @@ export async function fetchImageLink(fetcher: Fetcher, id: string, storageBase: 
   if (typeof reply === "string") return reply;
   const url = safeStorageUrl(reply.body.url, storageBase);
   return url ? { url } : "failed";
+}
+
+const RETRY_RESULTS = ["queued", "already_pending", "ready"] as const;
+
+/**
+ * Ask for a failed item to be read again. `waiting`: a retry started, or one
+ * was waiting already. `ready`: the item turned out to be ready.
+ */
+export async function retryItem(fetcher: Fetcher, id: string, owner: string): Promise<"waiting" | "ready" | Refusal | RetryRefusal> {
+  const reply = await ask<RetryRefusal>(fetcher, "POST", id, "/retry", owner, ["not_retryable", "retry_limit"]);
+  if (typeof reply === "string") return reply;
+  const result = RETRY_RESULTS.find((word) => word === reply.body.result);
+  if (!result) return "failed";
+  return result === "ready" ? "ready" : "waiting";
 }

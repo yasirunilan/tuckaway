@@ -16,9 +16,9 @@ export type ItemDetailDeps = ItemsDeps & { now(): number };
 /** `{}` is two bytes. Anything much longer is not the request this endpoint takes. */
 export const MAX_BODY_BYTES = 64;
 
-const NO_STORE = { "cache-control": "private, no-store" };
+export const NO_STORE = { "cache-control": "private, no-store" };
 
-const MESSAGES = {
+export const MESSAGES = {
   forbidden_origin: "This request did not come from the app.",
   unknown_parameter: "The request has a parameter that is not accepted.",
   unsupported_media_type: "Send the request as application/json.",
@@ -33,13 +33,13 @@ const MESSAGES = {
 
 type Code = keyof typeof MESSAGES;
 /** `outcome` is what the log says when it should say more than the reply does. */
-type Refused = { status: number; code: Code; outcome?: string };
+type Refused ={ status: number; code: Code; outcome?: string };
 
 function refuse(status: number, code: Code): Response {
   return Response.json({ error: code, message: MESSAGES[code] }, { status, headers: NO_STORE });
 }
 
-type Who = NonNullable<Awaited<ReturnType<ItemsDeps["authenticate"]>>>;
+export type Who = NonNullable<Awaited<ReturnType<ItemsDeps["authenticate"]>>>;
 
 function isJson(request: Request): boolean {
   const type = request.headers.get("content-type") ?? "";
@@ -79,7 +79,7 @@ async function checkEmptyBody(request: Request): Promise<Code | null> {
  * who is asking, where the request came from, whether the page that sent it
  * was drawn for this account, and that it carries nothing it should not.
  */
-async function check(request: Request, deps: ItemDetailDeps, method: "GET" | "POST"): Promise<{ who: Who } | Refused | { response: Response; outcome: string }> {
+export async function check(request: Request, deps: ItemDetailDeps, method: "GET" | "POST"): Promise<{ who: Who } | Refused | { response: Response; outcome: string }> {
   const who = await deps.authenticate();
   // The same body the proxy sends, so a signed-out caller sees one reply
   // whichever of the two turned it away.

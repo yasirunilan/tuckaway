@@ -298,14 +298,27 @@ describe("the item page, rendered", () => {
     ["link", "Couldn&#x27;t read this page", "The link is saved, but the page couldn&#x27;t be read."],
     ["image", "Couldn&#x27;t read this image", "The image is saved, but it couldn&#x27;t be read."],
     ["note", "Couldn&#x27;t read this note", "The note is saved, but it couldn&#x27;t be read."],
-  ] as const)("says a failed %s could not be read, with no reason and no button that does nothing", (kind, words, paragraph) => {
+  ] as const)("says a failed %s could not be read, with no reason, and offers to try reading it again", (kind, words, paragraph) => {
     const html = render(detail({ kind, status: "failed", url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
     expect(html).toContain(words);
     expect(html).toContain(paragraph);
     expect(html).toContain("kept");
-    // Trying again is a separate issue: nothing here offers it.
-    expect(html).not.toMatch(/Try again|Retry|Check now/);
+    // One "Try again", named "Try reading again" by text inside it, straight after the paragraph.
+    expect(html).toMatch(/be read\. There is no summary[^<]*<\/p><button type="button" class="min-h-12 /);
+    expect(html.match(/Try<span class="sr-only"> reading<\/span> again/g)).toHaveLength(1);
+    expect(html).not.toMatch(/Check now|Retry|won&#x27;t help|tried as often|Couldn&#x27;t start/);
     expectOnlyOwnMarkup(html);
+  });
+
+  it.each(["link", "image", "note"] as const)("says a failed %s marked don't analyze cannot be helped by trying again, with no button", (kind) => {
+    const html = render(detail({ kind, status: "failed", skipAi: true, url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
+    expect(html).toContain("This can&#x27;t be read, and trying again won&#x27;t help. What you saved is still here.");
+    expect(html).not.toMatch(/Try<span|Starting/);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("offers no Try again on a ready or pending item", () => {
+    for (const status of ["ready", "pending"] as const) expect(render(detail({ status }))).not.toContain("Try<span");
   });
 
   it.each([
@@ -360,7 +373,7 @@ describe("buttons that show a busy label", () => {
 
   it("are never given the disabled attribute, on any state of the page", () => {
     expect(source).not.toMatch(/\sdisabled[={\s>]/);
-    for (const item of [detail({ status: "pending" }), detail({ note: "n".repeat(5000), text: { start: "x".repeat(1200), more: true } }), detail({ kind: "image", url: null, image: { url: null } })]) {
+    for (const item of [detail({ status: "pending" }), detail({ status: "failed" }), detail({ note: "n".repeat(5000), text: { start: "x".repeat(1200), more: true } }), detail({ kind: "image", url: null, image: { url: null } })]) {
       const html = render(item);
       expect(tagsOf(html).filter((tag) => tag.name === "button").length).toBeGreaterThan(0);
       expect(tagsOf(html).filter((tag) => tag.attributes.has("disabled"))).toEqual([]);
@@ -370,13 +383,15 @@ describe("buttons that show a busy label", () => {
   it("are marked aria-disabled while busy, by the busy state itself, and styled from that mark", () => {
     expect(source).toContain("aria-disabled={checking || undefined}");
     expect(source).toContain('aria-disabled={phase === "loading" || undefined}');
-    expect(source.match(/\$\{BUSY\}/g)).toHaveLength(2);
+    expect(source).toContain('aria-disabled={phase === "starting" || undefined}');
+    expect(source.match(/\$\{BUSY\}/g)).toHaveLength(3);
     // Not busy when first drawn.
     expect(render(detail({ status: "pending" }))).not.toContain("aria-disabled=");
+    expect(render(detail({ status: "failed" }))).not.toContain("aria-disabled=");
   });
 
-  it("ignore a press while busy, and keep Checking… on screen long enough to be seen", () => {
-    expect(source).toContain("if (busy.current) return;");
+  it("ignore a press while busy, and keep Checking… and Starting… on screen long enough to be seen", () => {
+    expect(source.match(/if \(busy\.current\) return;/g)).toHaveLength(2);
     expect(source).toContain('if (!load || phase === "loading") return;');
     expect(source).toMatch(/CHECKING_MIN_MS = 600;/);
   });
