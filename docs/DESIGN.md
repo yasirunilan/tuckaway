@@ -347,9 +347,10 @@ The top bar's only action is a text button, "Sign out", in `muted`. It moves int
 | More to load | An outlined "Show more" button, full width, 16px below the last row |
 | Loading more | The button reads "Loading…" and is disabled |
 | No more | No button and no message |
-| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again" |
+| Could not load | In place of the list: heading "Couldn't load your items", paragraph "Check your connection and try again.", outlined button "Try again". If items were saved in this visit, they are listed first under the section label "Saved in this visit", and the error block follows 40px below the last row |
 | Could not load more | Rows stay. Below them, error icon and "Couldn't load more." in `danger`, then the "Show more" button reading "Try again" |
-| Could not load more, the session has ended | Rows stay. Below them, error icon and "You've been signed out. Sign in again to continue." in `danger`. No button: trying again cannot help |
+| Signed out while loading more | Rows stay. Below them, error icon and "You've been signed out. Sign in again to see more." in `danger`, then a text button "Sign in again" in place of "Show more" |
+| The tab is out of date (written by the team, awaiting the designer's review) | The browser has become signed in to another account in another tab, and this tab pressed "Show more" or saved. In place of the list and of everything saved in this visit: heading "This tab is out of date", paragraph "You're signed in to a different account now.", outlined button "Reload". No rows of either account are shown. The Save button stays |
 | Offline | Not part of USE-18. A later issue adds a line under the top bar |
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached.
@@ -364,6 +365,7 @@ The top bar's only action is a text button, "Sign out", in `muted`. It moves int
 | Empty quiet line, padlock icon | Only you can see what you save. |
 | Save button | Save |
 | Top bar action | Sign out |
+| Section label, items saved while the list could not load | Saved in this visit |
 | Time | Just now, 5 minutes ago, 2 hours ago, Yesterday, 3 days ago, then a date such as 12 Nov, or 12 Nov 2025 for an earlier year |
 
 On desktop the empty paragraph reads "Use Save to keep a link, a note or an image. It will be here when you need it."
@@ -393,18 +395,26 @@ The Save button opens a sheet. Focus goes to the text field.
 | Switch helper | Never sent to AI. Search will only match what you typed. |
 | Primary button | Save |
 | Primary button while saving | Saving… |
-| Error, could not save: no answer came back, or the server failed | Couldn't save. Check your connection and try again. |
-| Error, could not save: the server answered and refused the save | Couldn't save. Try again. |
-| Error, the session has ended (on a save or on "Show more") | You've been signed out. Sign in again to continue. |
+| Error, could not save: no usable answer came back | Couldn't save. Check your connection and try again. |
+| Error, could not save: the server or storage failed (a 5xx answer) | Couldn't save. Something went wrong on our side. Try again. |
+| Error, could not save: refused for now, another try can work (409, 429) | Couldn't save. Try again. |
+| Error, could not save: refused, and the same request would be refused again (400, 413 and other 4xx) | Couldn't save this. |
+| Error, signed out | You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first. |
+| Error, signed out, action | Sign in again |
+| Error, the tab is out of date (written by the team, awaiting the designer's review) | This tab is signed in to a different account now. Copy your text, then reload. |
+| Error, the tab is out of date, action (written by the team, awaiting the designer's review) | Reload |
 | Error, file is not a usable image | That file can't be saved as an image. Choose a different one. |
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
-- **Switch.** Off every time the sheet opens. It is never remembered.
+- **Switch.** Off for every new draft. It is never carried from one save to the next.
+- **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
 - While the button reads "Saving…", the field is read-only and the switch, the image button and "Remove" are disabled.
 - **After Save** the sheet closes and the item is at the top of the list at once: a link or note as pending, an image as "Uploading…" then pending. With the switch on, the item shows as ready with "Not analyzed".
 - **If saving fails** the sheet stays open with everything still filled in, and the error shows above the primary button with an error icon.
+- **If the reply says the person is signed out,** the sheet stays open with everything in it and shows the signed-out message with a "Sign in again" text button below it. The draft is not carried through sign-in, and the message says so.
+- **If the reply says the tab is out of date** (written by the team, awaiting the designer's review), nothing was saved. The sheet stays open with everything in it and shows the out-of-date message with a "Reload" text button directly below it, styled as "Sign in again" is. "Saved." is not shown or announced, and the list behind the sheet is replaced by the out-of-date notice.
 - Pasting is the system's own paste. The app does not read the clipboard, so no permission prompt appears and nothing is saved before the person has had the chance to set the switch.
 
 ### Desktop
@@ -435,9 +445,13 @@ Home is built to this section. These are the places where the build differs from
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time.
 - **Rows are not links and nothing in a row can be clicked.** A saved link cannot be opened from home until the item detail screen exists.
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing.
-- **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so before saving.
-- **Errors that are not about the connection.** A save or a "Show more" that the server answers with "not signed in" shows "You've been signed out. Sign in again to continue." in the place of the usual error. "Sign in again" is an underlined link in `accent` to the sign-in screen; it loads that screen as a new page, so an unsaved draft is lost. A save the server refuses for another reason (a 4xx answer) shows "Couldn't save. Try again." with no mention of the connection. No answer at all, and a server failure (5xx), keep "Check your connection and try again.". The link's look and the loss of the draft need the designer's review.
-- **A save while "Couldn't load your items" shows.** The saved rows are listed below the error block under the section label "Saved just now", so the sheet closing is not the only sign that it worked. The label is the developer's wording and needs the designer's review.
+- **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
+- **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.". Any other 4xx shows "Couldn't save this.", with no invitation to retry. A refused upload link (401 or 403 from storage) counts as "try again", since the next try gets a new link.
+- **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
+- **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
+- **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
+- **Page not found** (written by the team, awaiting the designer's review). Inside the signed-in area, with the top bar: heading "Page not found", paragraph "There is nothing at this address.", text link "Go to your items". For an address outside both areas: the wordmark, the same heading and paragraph, and the text link "Go to Tuckaway".
+- **A save while "Couldn't load your items" shows.** Built as designed: the saved rows come first under "Saved in this visit", and the error block follows 40px below the last row.
 - **Text direction.** A title and a site name are each wrapped so that their own reading direction cannot change the order of the text around them. A title that holds direction-changing characters can still read in a different order within itself.
 - **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes.
 - **Time steps.** Under a minute "Just now"; under an hour minutes; under a day hours; under two days "Yesterday"; under seven days "3 days ago"; then the date. The steps go by time passed, not by the calendar, so "Yesterday" means 24 to 48 hours ago.

@@ -2,24 +2,30 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { toListItem } from "@/lib/items/summary";
 import { saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
 import { shrinkImage } from "@/lib/save/shrink";
+import { EMPTY_DRAFT, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
 
-import type { ChosenImage, Draft, SaveError } from "@/lib/save/state";
-
-import { SignedOutNotice } from "./item-list";
 import { useSave } from "./save-provider";
 
-// `failed`: no answer arrived, so the connection is the likely cause.
-// `refused`: an answer arrived and it was no, so the connection is not.
-const SAVE_FAILED = "Couldn't save. Check your connection and try again.";
-const SAVE_REFUSED = "Couldn't save. Try again.";
+// Why a save did not happen, in words. Only "no usable answer" blames the
+// connection, and only a refusal that another try can get past says to try
+// again. The wording is in docs/DESIGN.md.
+const SAVE_ERRORS: Record<SaveError, string> = {
+  failed: "Couldn't save. Check your connection and try again.",
+  server: "Couldn't save. Something went wrong on our side. Try again.",
+  refused: "Couldn't save. Try again.",
+  rejected: "Couldn't save this.",
+  signed_out: "You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first.",
+  account_changed: "This tab is signed in to a different account now. Copy your text, then reload.",
+};
 const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different one.";
 // The database's limit on a note. The field stops there, so the endpoint
 // never has to refuse a note for its length.
@@ -50,7 +56,10 @@ type SubmittedDraft = Draft & { id: string };
  */
 export function AddControl() {
   const { state: sheet, dispatch } = useSave();
-  const close = () => dispatch({ type: "close" });
+  // What is in the form right now. The form tells us as it changes, so that
+  // closing the sheet, by any route, can keep the draft instead of losing it.
+  const current = useRef<Draft>(EMPTY_DRAFT);
+  const close = () => dispatch({ type: "close", draft: current.current });
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
 
@@ -77,7 +86,7 @@ export function AddControl() {
       // The row is there before the upload starts, and the sheet is gone.
       dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
       dispatch({ type: "close_if", key });
-      const outcome = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE);
+      const outcome = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE, sheet.owner);
       if (outcome === "saved") {
         dispatch({ type: "update", key, id, change: { status: settled, notAnalyzed: skipAi }, announce: "Saved." });
       } else {
@@ -90,7 +99,7 @@ export function AddControl() {
     const text = classifyText(draft.text);
     if (text.kind === "empty") return;
     setBusy(true);
-    const outcome = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi });
+    const outcome = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi }, sheet.owner);
     setBusy(false);
     if (outcome !== "saved") {
       dispatch({ type: "fail", key, draft, error: outcome });
@@ -122,7 +131,12 @@ export function AddControl() {
         }}
         className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        <AddForm key={sheet.key} initial={sheet.draft} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)} onClose={close} />
+        <AddForm key={sheet.key} initial={sheet.draft} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)}
+          onDraft={(draft) => {
+            current.current = draft;
+          }}
+          onClose={close}
+        />
       </dialog>
 
       <p role="status" className="sr-only">
@@ -137,10 +151,12 @@ type AddFormProps = {
   error: SaveError | null;
   busy: boolean;
   onSubmit(draft: SubmittedDraft): void;
+  /** Told what the form holds, at the start and after every change. */
+  onDraft(draft: Draft): void;
   onClose(): void;
 };
 
-function AddForm({ initial, error, busy, onSubmit, onClose }: AddFormProps) {
+function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormProps) {
   const [text, setText] = useState(initial.text);
   const [image, setImage] = useState<ChosenImage | null>(initial.image);
   const [skipAi, setSkipAi] = useState(initial.skipAi);
@@ -152,7 +168,15 @@ function AddForm({ initial, error, busy, onSubmit, onClose }: AddFormProps) {
   const picker = useRef<HTMLInputElement>(null);
 
   const typed = classifyText(text);
-  const shownError = imageError ?? (error === "signed_out" ? <SignedOutNotice /> : error === "refused" ? SAVE_REFUSED : error === "failed" ? SAVE_FAILED : null);
+  const shownError = imageError ?? (error ? SAVE_ERRORS[error] : null);
+  // The way out that goes with the message, when there is one.
+  const way = imageError ? null : error;
+
+  useEffect(() => {
+    onDraft({ id: attemptId, text, image, skipAi });
+    // `onDraft` is a new function on every render of the parent and does the same each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attemptId, text, image, skipAi]);
 
   async function choose(file: File | undefined) {
     if (!file) return;
@@ -268,6 +292,17 @@ function AddForm({ initial, error, busy, onSubmit, onClose }: AddFormProps) {
             <ErrorIcon className="mt-0.5" />
             <span>{shownError}</span>
           </p>
+        ) : null}
+        {way === "signed_out" ? (
+          // A plain link, so the sign-in page loads as a new document.
+          <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+            Sign in again
+          </a>
+        ) : null}
+        {way === "account_changed" ? (
+          <Button variant="text" onClick={() => window.location.reload()}>
+            Reload
+          </Button>
         ) : null}
       </div>
 

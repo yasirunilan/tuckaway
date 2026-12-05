@@ -4,6 +4,7 @@ import { loadFirstPage } from "@/lib/items/deps";
 
 import { AddControl } from "./add-control";
 import { ItemList, LoadError, SectionLabel } from "./item-list";
+import { SessionWatch } from "./session-watch";
 
 export default function Home() {
   return (
@@ -24,10 +25,19 @@ export default function Home() {
 async function SavedItems() {
   // Checks the session itself before it reads anything.
   const first = await loadFirstPage();
-  if (!first.page) return <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />;
-  // Keyed by the account: another account's list is a new list, never this
-  // one updated, so nothing it holds can carry over.
-  return <ItemList key={first.owner} owner={first.owner} initial={first.page} serverNow={first.loadedAt} />;
+  return (
+    <>
+      {/* Loads the page again if the session stops being this account's. */}
+      <SessionWatch owner={first.owner} />
+      {first.page ? (
+        // Keyed by the account: another account's list is a new list, never
+        // this one updated, so nothing it holds can carry over.
+        <ItemList key={first.owner} owner={first.owner} initial={first.page} serverNow={first.loadedAt} />
+      ) : (
+        <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
+      )}
+    </>
+  );
 }
 
 function ListSkeleton() {

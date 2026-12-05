@@ -40,6 +40,9 @@ delete process.env.SUPABASE_SECRET_KEY;
 
 const { proxy } = await import("@/proxy");
 const { GET: itemsRoute } = await import("@/app/api/items/route");
+const { GET: sessionRoute } = await import("@/app/api/session/route");
+const { POST: captureRoute } = await import("@/app/api/capture/route");
+const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
 const { loadFirstPage } = await import("@/lib/items/deps");
 const { listItems, PAGE_SIZE } = await import("@/lib/items/list");
 const { decodeCursor, encodeCursor, toCursorTime } = await import("@/lib/items/cursor");
@@ -370,5 +373,135 @@ describe("hostile content from enrichment", () => {
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<img src=x");
     expect(html).not.toContain("<a");
+  });
+});
+
+// A page is drawn for one account and names it in a header on everything it
+// sends. These are the two-tab cases: the page in one tab was drawn for one
+// user, and the browser's cookies now belong to the other.
+describe("a page drawn for one account, in a browser now signed in as another (threat 53)", () => {
+  const ACCOUNT = "x-tuckaway-account";
+  const REFUSAL = { error: "account_changed", message: "This page was loaded for a different account. Load it again." };
+
+  /** A request with `cookies`' session, from a page that was drawn for `drawnFor`. */
+  async function fromPage(cookies: User | null, drawnFor: string | null, path: string, body?: unknown): Promise<Response> {
+    const jar = cookies?.jar ?? new Map<string, string>();
+    const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin" });
+    if (drawnFor !== null) headers.set(ACCOUNT, drawnFor);
+    if (jar.size > 0) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
+    if (body !== undefined) {
+      headers.set("origin", SITE);
+      headers.set("content-type", "application/json");
+    }
+    const request = new NextRequest(`${SITE}${path}`, { method: body === undefined ? "GET" : "POST", headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const gate = await proxy(request);
+    if (gate.headers.get("x-middleware-next") !== "1") return gate;
+    const route = path.startsWith("/api/items") ? itemsRoute : path === "/api/session" ? sessionRoute : path === "/api/capture" ? captureRoute : uploadRoute;
+    return jars.current.run(jar, () => route(request));
+  }
+
+  async function countItems(user: User): Promise<number> {
+    const { count, error } = await admin.from("items").select("id", { count: "exact", head: true }).eq("user_id", user.id);
+    if (error) throw new Error(`count: ${error.message}`);
+    return count ?? 0;
+  }
+
+  async function countFiles(user: User): Promise<number> {
+    const { data, error } = await admin.storage.from("items").list(user.id, { limit: 1000 });
+    if (error) throw new Error(`files: ${error.message}`);
+    return data.length;
+  }
+
+  // The positive cases, so the refusals below are not what an endpoint that never answers would also give.
+  it("serves a page that names the account it is signed in as, and says whose rows they are", async () => {
+    const response = await fromPage(a, a.id, "/api/items");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.owner).toBe(a.id);
+    expect(body.items).toHaveLength(PAGE_SIZE);
+    for (const item of body.items) expect(a.ids).toContain(item.id);
+  });
+
+  it("saves for a page that names the account it is signed in as", async () => {
+    const before = await countItems(a);
+    const id = crypto.randomUUID();
+    const response = await fromPage(a, a.id, "/api/capture", { kind: "note", id, note: "alice from her own tab", skipAi: true });
+    expect(response.status).toBe(201);
+    expect(await countItems(a)).toBe(before + 1);
+    const removed = await admin.from("items").delete().eq("id", id).eq("user_id", a.id);
+    if (removed.error) throw new Error(removed.error.message);
+  });
+
+  it.each([
+    ["A's page, B's cookies", () => [b, a] as const],
+    ["B's page, A's cookies", () => [a, b] as const],
+  ])("gives no rows to %s", async (_what, who) => {
+    const [cookies, page] = who();
+    for (const query of ["", `?cursor=${encodeURIComponent("2999-12-31T23:59:59.999999Z~00000000-0000-4000-8000-000000000000")}`]) {
+      const response = await fromPage(cookies, page.id, `/api/items${query}`);
+      expect(response.status).toBe(409);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual(REFUSAL);
+      expect(text).not.toContain("note");
+      expectNothingOf(a, text);
+      expectNothingOf(b, text);
+    }
+  });
+
+  it.each([
+    ["A's page, B's cookies", () => [b, a] as const],
+    ["B's page, A's cookies", () => [a, b] as const],
+  ])("stores nothing for %s: not a note, not a link, not an upload link", async (_what, who) => {
+    const [cookies, page] = who();
+    const before = [await countItems(a), await countItems(b), await countFiles(a), await countFiles(b)];
+    const id = crypto.randomUUID();
+    const requests: [string, unknown][] = [
+      ["/api/capture", { kind: "note", id, note: "typed in the stale tab", skipAi: true }],
+      ["/api/capture", { kind: "link", url: "https://example.com/stale-tab", skipAi: true }],
+      ["/api/capture/upload", { id, contentType: "image/png", size: 100 }],
+      ["/api/capture", { kind: "image", id, contentType: "image/png", skipAi: true }],
+    ];
+    for (const [path, body] of requests) {
+      const response = await fromPage(cookies, page.id, path, body);
+      expect(response.status, path).toBe(409);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual(REFUSAL);
+      // No upload link, no id, nothing of either user.
+      expect(text).not.toContain("upload");
+      expect(text).not.toContain(id);
+      expectNothingOf(a, text);
+      expectNothingOf(b, text);
+    }
+    expect([await countItems(a), await countItems(b), await countFiles(a), await countFiles(b)]).toEqual(before);
+    const stray = await admin.from("items").select("id").eq("id", id);
+    expect(stray.data).toEqual([]);
+  });
+
+  it("is not a way in: naming another user returns a refusal, never that user's data", async () => {
+    for (const path of ["/api/items", "/api/session"]) {
+      const response = await fromPage(a, b.id, path);
+      expect(response.status).toBe(409);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual(REFUSAL);
+      expectNothingOf(b, text);
+      expect(text).not.toContain("bob");
+    }
+  });
+
+  it("still refuses a signed-out request first, whatever account is named", async () => {
+    expect((await fromPage(null, a.id, "/api/items")).status).toBe(401);
+    expect((await fromPage(null, a.id, "/api/session")).status).toBe(401);
+    expect((await fromPage(null, a.id, "/api/capture", { kind: "note", note: "x", skipAi: true })).status).toBe(401);
+  });
+
+  it("answers the session check with no data at all", async () => {
+    const same = await fromPage(a, a.id, "/api/session");
+    expect(same.status).toBe(204);
+    expect(await same.text()).toBe("");
+    expect(same.headers.get("cache-control")).toBe("private, no-store");
+    const unnamed = await fromPage(a, null, "/api/session");
+    expect(unnamed.status).toBe(400);
+    expect(await unnamed.text()).not.toContain(a.id);
   });
 });

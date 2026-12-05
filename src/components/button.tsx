@@ -14,6 +14,9 @@ const VARIANTS = {
   "text-muted": "min-h-11 text-label font-medium text-muted",
 } as const;
 
+/** For a link that must look like the text button, such as "Sign in again". */
+export const TEXT_LINK = `inline-flex items-center ${VARIANTS.text} ${FOCUS}`;
+
 type ButtonProps = ComponentProps<"button"> & { variant: keyof typeof VARIANTS };
 
 export function Button({ variant, type = "button", className, ...props }: ButtonProps) {

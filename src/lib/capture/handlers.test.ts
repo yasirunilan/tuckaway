@@ -10,6 +10,7 @@ const ID = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
 const HOST = "tuckaway.example";
 const ORIGIN = `https://${HOST}`;
 const SENTINEL = "SENTINEL-7f3a9c";
+const OTHER_ID = "4a3d2b65-0c2f-4d8b-9e3a-7b6c5d4e3f2a";
 
 /** An in-memory stand-in for the database and storage, as one user sees them. */
 function fakeBackend() {
@@ -431,3 +432,75 @@ describe("logs and replies carry no content", () => {
     expect(lines.join("")).not.toContain(SENTINEL);
   });
 });
+
+// A page names the account it was drawn for in a header. The header can only
+// turn a request into a refusal (see src/lib/auth/page-account.ts).
+describe("the account a page was drawn for", () => {
+  const ACCOUNT = "x-tuckaway-account";
+  const note = { kind: "note", id: ID, note: "from a stale tab" };
+  const reserve = { id: ID, contentType: "image/png", size: 100 };
+
+  it("saves as before when the header names the signed-in account", async () => {
+    expect((await capture(note, { headers: { [ACCOUNT]: USER } })).status).toBe(201);
+    expect(backend.items.get(ID)?.owner).toBe(USER);
+    expect((await upload({ ...reserve, id: OTHER_ID }, { headers: { [ACCOUNT]: USER } })).status).toBe(200);
+  });
+
+  it("saves as before when no header is sent", async () => {
+    expect((await capture(note)).status).toBe(201);
+    expect((await upload({ ...reserve, id: OTHER_ID })).status).toBe(200);
+  });
+
+  it.each([
+    ["another account's id", OTHER],
+    ["the signed-in id with something after it", `${USER}0`],
+    ["an empty value", ""],
+    ["something that is not an id", "not-an-id-zz"],
+  ])("refuses a save and a reservation that name %s, and writes nothing", async (_what, named) => {
+    for (const send of [() => capture(note, { headers: { [ACCOUNT]: named } }), () => upload(reserve, { headers: { [ACCOUNT]: named } })]) {
+      const response = await send();
+      expect(response.status).toBe(409);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await response.json()).toEqual({ error: "account_changed", message: "This page was loaded for a different account. Load it again." });
+    }
+    expect(backend.items.size).toBe(0);
+    expect(backend.signed).toEqual([]);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["account_changed", "account_changed"]);
+    // The header's value is in no log line.
+    if (named !== "") expect(lines.join()).not.toContain(named);
+  });
+
+  // The fault this closes: tab 2 was drawn for USER, the browser is now
+  // signed in as OTHER, and tab 2 saves. Without the check the item lands in
+  // OTHER's account.
+  it("stores nothing in the new account when a page drawn for the old one saves", async () => {
+    signedInAs = OTHER;
+    expect((await capture(note, { headers: { [ACCOUNT]: USER } })).status).toBe(409);
+    expect(backend.items.size).toBe(0);
+  });
+
+  it("gives nothing of the named account: the header is not a way in", async () => {
+    backend.items.set(ID, { id: ID, kind: "note", user_note: SENTINEL, skip_ai: false, owner: OTHER });
+    const response = await capture({ kind: "note", id: ID, note: "x" }, { headers: { [ACCOUNT]: OTHER } });
+    expect(response.status).toBe(409);
+    const text = await response.text();
+    expect(text).not.toContain(SENTINEL);
+    expect(text).not.toContain(OTHER);
+    expect(backend.items.get(ID)?.owner).toBe(OTHER);
+    expect(backend.items.size).toBe(1);
+  });
+
+  it("checks who is signed in and where the request came from first", async () => {
+    signedInAs = null;
+    expect((await capture(note, { headers: { [ACCOUNT]: USER } })).status).toBe(401);
+    signedInAs = USER;
+    expect((await capture(note, { headers: { [ACCOUNT]: OTHER, origin: "https://evil.example" } })).status).toBe(403);
+  });
+
+  it("does not apply to a token caller, which names its own account", async () => {
+    deps.authenticate = async () => ({ ...backend.context(USER), auth: "token" });
+    expect((await capture(note, { headers: { [ACCOUNT]: OTHER, origin: null } })).status).toBe(201);
+    expect(backend.items.get(ID)?.owner).toBe(USER);
+  });
+});
+

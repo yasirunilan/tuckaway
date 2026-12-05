@@ -146,7 +146,8 @@ describe("GET /api/items", () => {
     const text = await response.text();
     expect(JSON.parse(text).error).toBe("invalid_cursor");
     expect(text).not.toContain("secret_note_text");
-    expect(lines).toEqual([]);
+    // One fixed line, since reaching the database means the cursor check has a hole.
+    expect(lines).toEqual(['{"source":"items","event":"list","outcome":"cursor_refused_by_database"}']);
   });
 
   it("still answers 500 for the same database codes when no cursor was sent, and for other codes with one", async () => {
@@ -162,42 +163,111 @@ describe("GET /api/items", () => {
   });
 });
 
+describe("GET /api/items: the account a page was drawn for", () => {
+  const ACCOUNT = "x-tuckaway-account";
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+
+  it("says whose rows a page holds", async () => {
+    const { deps } = fakeDeps([row(1)]);
+    expect((await (await handleList(get(), deps)).json()).owner).toBe(USER);
+  });
+
+  it("answers as before when the header names the signed-in account, or is absent", async () => {
+    const { deps, seen } = fakeDeps([row(1)]);
+    expect((await handleList(get("", { [ACCOUNT]: USER }), deps)).status).toBe(200);
+    expect((await handleList(get(), deps)).status).toBe(200);
+    expect(seen.asked).toBe(2);
+  });
+
+  it.each([
+    ["another account's id", OTHER],
+    ["the signed-in id with something after it", `${USER}0`],
+    ["an empty value", ""],
+    ["something that is not an id", "*"],
+  ])("refuses a request that names %s before reading anything", async (_what, named) => {
+    const { deps, seen, lines } = fakeDeps([row(1)]);
+    const response = await handleList(get("", { [ACCOUNT]: named }), deps);
+    expect(response.status).toBe(409);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: "account_changed", message: "This page was loaded for a different account. Load it again." });
+    expect(text).not.toContain("note 1");
+    expect(seen.asked).toBe(0);
+    expect(lines).toEqual([]);
+  });
+
+  it("never reads for the named account: the header is not a way in", async () => {
+    const { deps, seen } = fakeDeps([row(1)]);
+    await handleList(get("", { [ACCOUNT]: OTHER }), deps);
+    await handleList(get("", { [ACCOUNT]: USER }), deps);
+    // Every read that did happen was for the session's own user.
+    expect(seen.filters).toEqual([`user_id=${USER}`]);
+  });
+
+  it("answers a signed-out request 401 whatever the header says", async () => {
+    const { deps } = fakeDeps([row(1)], false);
+    expect((await handleList(get("", { [ACCOUNT]: USER }), deps)).status).toBe(401);
+  });
+});
+
 describe("fetchMore", () => {
   const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null };
   const reply = (body: unknown, status = 200) => async () => Response.json(body, { status });
+  const OTHER = "22222222-2222-4222-8222-222222222222";
 
-  it("asks for the page after the cursor", async () => {
+  it("asks for the page after the cursor, naming the account the page was drawn for", async () => {
     let asked = "";
+    let named: string | null = null;
     const page = await fetchMore(
-      async (url) => {
+      async (url, init) => {
         asked = url;
-        return Response.json({ items: [item], nextCursor: "c2" });
+        named = new Headers(init.headers).get("x-tuckaway-account");
+        return Response.json({ items: [item], nextCursor: "c2", owner: USER });
       },
       "2026-12-05T09:00:00+00:00~x",
       STORAGE,
+      USER,
     );
     expect(asked).toBe("/api/items?cursor=2026-12-05T09%3A00%3A00%2B00%3A00~x");
+    expect(named).toBe(USER);
     expect(page).toEqual({ items: [item], nextCursor: "c2" });
   });
 
   it("keeps an image link only when it points at the app's own storage", async () => {
     const own = `${STORAGE}/storage/v1/object/sign/items/u/i.webp?token=t`;
     for (const [thumbUrl, kept] of [[own, own], ["https://evil.example/pixel.gif", null], ["javascript:alert(1)", null]] as const) {
-      const page = await fetchMore(reply({ items: [{ ...item, thumbUrl }], nextCursor: null }), "c", STORAGE);
-      expect(page === "signed_out" ? undefined : page?.items[0].thumbUrl).toBe(kept);
+      const page = await fetchMore(reply({ items: [{ ...item, thumbUrl }], nextCursor: null, owner: USER }), "c", STORAGE, USER);
+      expect(page && typeof page === "object" ? page.items[0].thumbUrl : "no page").toBe(kept);
     }
   });
 
   it("says so when the session has ended, apart from every other failure", async () => {
-    expect(await fetchMore(reply({ error: "unauthorized", message: "Sign in first." }, 401), "c", STORAGE)).toBe("signed_out");
+    expect(await fetchMore(reply({ error: "unauthorized", message: "Sign in first." }, 401), "c", STORAGE, USER)).toBe("signed_out");
+  });
+
+  it("says so when the server refuses the page for another account", async () => {
+    expect(await fetchMore(reply({ error: "account_changed" }, 409), "c", STORAGE, USER)).toBe("account_changed");
+    // Another 409 is only a failure.
+    expect(await fetchMore(reply({ error: "something_else" }, 409), "c", STORAGE, USER)).toBeNull();
+    expect(await fetchMore(async () => new Response("<html>", { status: 409 }), "c", STORAGE, USER)).toBeNull();
+  });
+
+  // The second check, should a reply for another account ever arrive as a 200.
+  it.each([
+    ["another account's", OTHER],
+    ["no one's", undefined],
+    ["a list of accounts", [USER]],
+  ])("hands on no rows from a reply that is %s", async (_what, owner) => {
+    const result = await fetchMore(reply({ items: [{ ...item, title: "someone else's item" }], nextCursor: "c2", owner }), "c", STORAGE, USER);
+    expect(result).toBe("account_changed");
   });
 
   it("is null for a refusal, a broken reply, an unknown kind or a dropped connection", async () => {
-    expect(await fetchMore(reply({ error: "invalid_cursor" }, 400), "c", STORAGE)).toBeNull();
-    expect(await fetchMore(reply({ error: "server_error" }, 500), "c", STORAGE)).toBeNull();
-    expect(await fetchMore(reply({ items: "none" }), "c", STORAGE)).toBeNull();
-    expect(await fetchMore(reply({ items: [{ ...item, kind: "script" }] }), "c", STORAGE)).toBeNull();
-    expect(await fetchMore(reply({ items: [{ ...item, status: "uploading" }] }), "c", STORAGE)).toBeNull();
+    expect(await fetchMore(reply({ error: "invalid_cursor" }, 400), "c", STORAGE, USER)).toBeNull();
+    expect(await fetchMore(reply({ error: "server_error" }, 500), "c", STORAGE, USER)).toBeNull();
+    expect(await fetchMore(reply({ items: "none", owner: USER }), "c", STORAGE, USER)).toBeNull();
+    expect(await fetchMore(reply({ items: [{ ...item, kind: "script" }], owner: USER }), "c", STORAGE, USER)).toBeNull();
+    expect(await fetchMore(reply({ items: [{ ...item, status: "uploading" }], owner: USER }), "c", STORAGE, USER)).toBeNull();
     expect(
       await fetchMore(
         async () => {
@@ -205,6 +275,7 @@ describe("fetchMore", () => {
         },
         "c",
         STORAGE,
+        USER,
       ),
     ).toBeNull();
   });

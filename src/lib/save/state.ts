@@ -1,12 +1,13 @@
 import type { ListItem } from "@/lib/items/summary";
 
+import type { SaveOutcome } from "./client";
 import type { ShrunkImage } from "./shrink";
 
 // Everything the add sheet and the list share, as one value changed by one
 // pure function. It lives above the page, so it outlasts a change of page;
 // what it must never outlast is a change of account. Every row and every
 // draft in it belongs to `owner`, and `claim` empties it when someone else's
-// list arrives.
+// list arrives. It is held in memory only and never written to storage.
 
 export type ChosenImage = ShrunkImage & { previewUrl: string };
 
@@ -19,10 +20,15 @@ export type Draft = {
 };
 
 /** Why a save did not happen. The sheet turns each into its own words. */
-export type SaveError = "failed" | "refused" | "signed_out";
+export type SaveError = Exclude<SaveOutcome, "saved">;
 
-// The switch is off in every new draft: it is never remembered.
+// The switch is off in every new draft: it is never carried from one save to the next.
 export const EMPTY_DRAFT: Draft = { id: null, text: "", image: null, skipAi: false };
+
+/** Nothing typed, nothing chosen, switch off: there is nothing to keep. */
+export function isEmptyDraft(draft: Draft): boolean {
+  return draft.text.trim() === "" && draft.image === null && !draft.skipAi;
+}
 
 export type SaveState = {
   /** Whose rows and drafts these are. Null until the first list arrives. */
@@ -32,6 +38,7 @@ export type SaveState = {
   key: number;
   /** Results for a draft opened under a key below this one are dropped: they belong to an account that has left. */
   floor: number;
+  /** What the sheet opens with. While it is closed, this is the draft it was closed with, if that had anything in it. */
   draft: Draft;
   error: SaveError | null;
   /** A draft that failed while the sheet was open with a newer one. It is shown when that one closes. */
@@ -40,6 +47,12 @@ export type SaveState = {
   added: ListItem[];
   /** Read out by screen readers when it changes. */
   announcement: string;
+  /**
+   * The server has said the session now belongs to another account than this
+   * page was drawn for. The page shows no items from then on and saves
+   * nothing more until it is loaded again.
+   */
+  stale: boolean;
 };
 
 export const INITIAL_SAVE_STATE: SaveState = {
@@ -52,18 +65,22 @@ export const INITIAL_SAVE_STATE: SaveState = {
   waiting: null,
   added: [],
   announcement: "",
+  stale: false,
 };
 
 export type SaveAction =
   | { type: "claim"; owner: string }
   | { type: "open" }
-  | { type: "close" }
+  /** `draft` is what is in the sheet as it closes. Left out, the sheet closes with what it opened with. */
+  | { type: "close"; draft?: Draft }
+  /** The draft opened under `key` was saved: the sheet closes and keeps nothing. */
   | { type: "close_if"; key: number }
   | { type: "clear_error"; key: number }
   | { type: "fail"; key: number; draft: Draft; error: SaveError }
   | { type: "add"; key: number; item: ListItem; announce: string }
   | { type: "update"; key: number; id: string; change: Partial<ListItem>; announce: string }
-  | { type: "remove"; id: string };
+  | { type: "remove"; id: string }
+  | { type: "account_changed" };
 
 /**
  * The same words twice in a row would not be read out the second time,
@@ -79,6 +96,11 @@ function reopenWaiting(now: SaveState): SaveState | null {
   return { ...now, open: true, key: now.key + 1, draft: now.waiting.draft, error: now.waiting.error, waiting: null };
 }
 
+/** Every row held is let go, and none is taken in again. The sheet and its draft are left as they are. */
+function goStale(now: SaveState): SaveState {
+  return now.stale && now.added.length === 0 ? now : { ...now, stale: true, added: [], announcement: "" };
+}
+
 export function saveReducer(now: SaveState, action: SaveAction): SaveState {
   switch (action.type) {
     case "claim": {
@@ -90,27 +112,39 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
       return { ...INITIAL_SAVE_STATE, owner: action.owner, key: now.key + 1, floor: now.key + 1 };
     }
     case "open":
-      return { ...now, open: true, key: now.key + 1, draft: EMPTY_DRAFT, error: null };
-    case "close":
-      return reopenWaiting(now) ?? (now.open ? { ...now, open: false } : now);
-    case "close_if":
+      // With the draft the sheet was last closed with, or an empty one.
+      return now.open ? now : { ...now, open: true, key: now.key + 1, error: null };
+    case "close": {
+      if (!now.open) return reopenWaiting(now) ?? now;
+      // Closing does not discard: a draft with anything in it is kept for the
+      // next time the sheet opens. It is kept here, so it goes when the
+      // account does.
+      const left = action.draft ?? now.draft;
+      const kept: SaveState = { ...now, open: false, error: null, draft: isEmptyDraft(left) ? EMPTY_DRAFT : left };
+      return reopenWaiting(kept) ?? kept;
+    }
+    case "close_if": {
       if (now.key !== action.key || !now.open) return now;
-      return reopenWaiting(now) ?? { ...now, open: false };
+      const closed: SaveState = { ...now, open: false, error: null, draft: EMPTY_DRAFT };
+      return reopenWaiting(closed) ?? closed;
+    }
     case "clear_error":
       return now.key === action.key && now.error ? { ...now, error: null } : now;
-    case "fail":
+    case "fail": {
       if (action.key < now.floor) return now;
+      const base = action.error === "account_changed" ? goStale(now) : now;
       // Still showing that draft: the error appears in it.
-      if (now.open && now.key === action.key) return { ...now, error: action.error };
+      if (base.open && base.key === action.key) return { ...base, error: action.error };
       // The sheet has closed: it opens again with everything still in it.
-      if (!now.open) return { ...now, open: true, key: now.key + 1, draft: action.draft, error: action.error, waiting: null };
+      if (!base.open) return { ...base, open: true, key: base.key + 1, draft: action.draft, error: action.error, waiting: null };
       // Busy with a newer draft: this one waits its turn.
-      return { ...now, waiting: { draft: action.draft, error: action.error } };
+      return { ...base, waiting: { draft: action.draft, error: action.error } };
+    }
     case "add":
-      if (action.key < now.floor) return now;
+      if (action.key < now.floor || now.stale) return now;
       return { ...now, added: [action.item, ...now.added.filter((item) => item.id !== action.item.id)], announcement: announce(now.announcement, action.announce) };
     case "update":
-      if (action.key < now.floor || !now.added.some((item) => item.id === action.id)) return now;
+      if (action.key < now.floor || now.stale || !now.added.some((item) => item.id === action.id)) return now;
       return {
         ...now,
         added: now.added.map((item) => (item.id === action.id ? { ...item, ...action.change } : item)),
@@ -118,6 +152,8 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
       };
     case "remove":
       return now.added.some((item) => item.id === action.id) ? { ...now, added: now.added.filter((item) => item.id !== action.id) } : now;
+    case "account_changed":
+      return goStale(now);
   }
 }
 
@@ -127,5 +163,6 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
  * emptied them.
  */
 export function addedFor(state: SaveState, owner: string): ListItem[] {
+  if (state.stale) return [];
   return state.owner === null || state.owner === owner ? state.added : [];
 }

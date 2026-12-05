@@ -36,12 +36,13 @@ describe("whose rows the shared state holds (threat 53)", () => {
       { type: "claim", owner: ALICE },
       { type: "open" },
       { type: "add", key: 1, item: alices, announce: "Saved." },
+      // Closed with text in it: the draft is kept for the next opening.
+      { type: "close", draft: draft("alice's kept draft") },
       { type: "open" },
-      { type: "fail", key: 2, draft: draft("alice's unsent draft"), error: "failed" },
-      { type: "open" },
-      { type: "fail", key: 2, draft: draft("alice's waiting draft"), error: "refused" },
+      { type: "fail", key: 1, draft: draft("alice's waiting draft"), error: "refused" },
     ]);
     expect(before.added).toEqual([alices]);
+    expect(before.draft.text).toBe("alice's kept draft");
     expect(before.waiting).not.toBeNull();
 
     const after = saveReducer(before, { type: "claim", owner: BOB });
@@ -80,11 +81,55 @@ describe("whose rows the shared state holds (threat 53)", () => {
 });
 
 describe("the add sheet", () => {
-  it("opens empty each time, with the switch off", () => {
-    const state = run([{ type: "open" }, { type: "fail", key: 1, draft: { ...draft("x"), skipAi: true }, error: "failed" }, { type: "close" }, { type: "open" }]);
-    expect(state.open).toBe(true);
+  it("opens empty, with the switch off, the first time and after every save", () => {
+    const first = run([{ type: "open" }]);
+    expect(first).toMatchObject({ open: true, key: 1, draft: EMPTY_DRAFT, error: null });
+    // The draft was saved: nothing of it is kept, the switch included.
+    const next = run([{ type: "close_if", key: 1 }, { type: "open" }], { ...first, draft: { ...draft("saved"), skipAi: true } });
+    expect(next).toMatchObject({ open: true, key: 2, draft: EMPTY_DRAFT, error: null });
+  });
+
+  it.each([
+    ["text", { ...EMPTY_DRAFT, text: "half a thought" }],
+    ["the switch on", { ...EMPTY_DRAFT, skipAi: true }],
+    ["an image", { ...EMPTY_DRAFT, image: { blob: new Blob(["x"]), contentType: "image/webp" as const, previewUrl: "blob:x" } as Draft["image"] }],
+    ["an attempt already made", { ...draft("tried once"), skipAi: true }],
+  ])("keeps a draft with %s when the sheet is closed, and opens with it next time", (_what, left) => {
+    const closed = run([{ type: "open" }, { type: "close", draft: left }]);
+    expect(closed).toMatchObject({ open: false, draft: left, error: null });
+    const again = saveReducer(closed, { type: "open" });
+    expect(again).toMatchObject({ open: true, key: 2, draft: left, error: null });
+  });
+
+  it.each([
+    ["nothing in it", EMPTY_DRAFT],
+    ["only spaces in it", { ...EMPTY_DRAFT, text: "  \n " }],
+  ])("keeps nothing when the sheet is closed with %s", (_what, left) => {
+    const again = run([{ type: "open" }, { type: "close", draft: left }, { type: "open" }]);
+    expect(again.draft).toEqual(EMPTY_DRAFT);
+  });
+
+  it("forgets a kept draft once the person has emptied it", () => {
+    const state = run([{ type: "open" }, { type: "close", draft: draft("kept") }, { type: "open" }, { type: "close", draft: EMPTY_DRAFT }, { type: "open" }]);
     expect(state.draft).toEqual(EMPTY_DRAFT);
-    expect(state.error).toBeNull();
+  });
+
+  it("drops the error with the closing, and keeps the draft it was about", () => {
+    const failed = draft("not sent");
+    const state = run([{ type: "open" }, { type: "fail", key: 1, draft: failed, error: "signed_out" }, { type: "close", draft: failed }, { type: "open" }]);
+    expect(state).toMatchObject({ open: true, draft: failed, error: null });
+  });
+
+  it("does not take a draft from a closing that comes after the sheet has already closed", () => {
+    // The dialog reports its own closing after a save has closed the sheet.
+    const saved = run([{ type: "open" }, { type: "close_if", key: 1 }]);
+    expect(saveReducer(saved, { type: "close", draft: draft("already saved") })).toBe(saved);
+  });
+
+  it("does not carry a kept draft to another account", () => {
+    const state = run([{ type: "claim", owner: ALICE }, { type: "open" }, { type: "close", draft: draft("alice's kept draft") }, { type: "claim", owner: BOB }, { type: "open" }]);
+    expect(state.draft).toEqual(EMPTY_DRAFT);
+    expect(JSON.stringify(state)).not.toContain("alice");
   });
 
   it("shows the error in the draft it belongs to while that draft is open", () => {
@@ -107,7 +152,8 @@ describe("the add sheet", () => {
   });
 
   it("does not close a newer draft for an older one's result", () => {
-    const state = run([{ type: "open" }, { type: "open" }]);
+    const state = run([{ type: "open" }, { type: "close_if", key: 1 }, { type: "open" }]);
+    expect(state.key).toBe(2);
     expect(saveReducer(state, { type: "close_if", key: 1 })).toBe(state);
     expect(saveReducer(state, { type: "close_if", key: 2 }).open).toBe(false);
   });
@@ -151,5 +197,61 @@ describe("what is read out", () => {
     const adding = run([{ type: "open" }, { type: "add", key: 1, item: row, announce: "Uploading…" }]);
     expect(adding.announcement).toBe("Uploading…");
     expect(saveReducer(adding, { type: "update", key: 1, id: row.id, change: { status: "ready" }, announce: "Saved." }).announcement).toBe("Saved.");
+  });
+});
+
+// Threat 53: the session has become another account's while this page was
+// open. The server refuses what the page sends; this is what the page does
+// with the refusal.
+describe("when the server says the account has changed", () => {
+  const withRows = () => run([{ type: "claim", owner: ALICE }, { type: "open" }, { type: "add", key: 1, item: note("alice one"), announce: "Saved." }]);
+
+  it("lets go of every row and draws none for anyone from then on", () => {
+    const stale = saveReducer(withRows(), { type: "account_changed" });
+    expect(stale.stale).toBe(true);
+    expect(stale.added).toEqual([]);
+    expect(addedFor(stale, ALICE)).toEqual([]);
+    expect(addedFor(stale, BOB)).toEqual([]);
+    expect(JSON.stringify(stale)).not.toContain("alice one");
+  });
+
+  it("takes in no row afterwards and never says saved", () => {
+    const stale = saveReducer(withRows(), { type: "account_changed" });
+    const later = run(
+      [
+        { type: "add", key: 1, item: note("late"), announce: "Saved." },
+        { type: "update", key: 1, id: "x", change: { status: "ready" }, announce: "Saved." },
+      ],
+      stale,
+    );
+    expect(later).toBe(stale);
+    expect(later.announcement).toBe("");
+  });
+
+  it("keeps the sheet open with its draft when a save is refused, and shows why", () => {
+    const refused = saveReducer(withRows(), { type: "fail", key: 1, draft: draft("typed in the stale tab"), error: "account_changed" });
+    expect(refused).toMatchObject({ open: true, key: 1, error: "account_changed", stale: true, added: [] });
+    expect(refused.announcement).toBe("");
+  });
+
+  it("brings an image's draft back when its upload is refused after the sheet closed", () => {
+    const uploading = { ...note("image"), status: "uploading" as const };
+    const failed = draft("caption");
+    const state = run(
+      [
+        { type: "add", key: 1, item: uploading, announce: "Uploading…" },
+        { type: "close_if", key: 1 },
+        { type: "remove", id: uploading.id },
+        { type: "fail", key: 1, draft: failed, error: "account_changed" },
+      ],
+      withRows(),
+    );
+    expect(state).toMatchObject({ open: true, draft: failed, error: "account_changed", stale: true, added: [] });
+  });
+
+  it("stays out of date until the page is loaded again", () => {
+    const stale = saveReducer(withRows(), { type: "account_changed" });
+    expect(saveReducer(stale, { type: "claim", owner: ALICE }).stale).toBe(true);
+    expect(saveReducer(stale, { type: "account_changed" })).toBe(stale);
   });
 });

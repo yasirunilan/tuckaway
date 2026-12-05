@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, PadlockIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { fetchMore } from "@/lib/items/client";
@@ -53,18 +53,20 @@ function useAdded(owner: string): ListItem[] {
 }
 
 /**
- * What to show when the session has ended. A plain link, so the browser loads
- * the sign-in page as a new document and nothing of this one is kept.
+ * Shown in place of every item once the server has said that the session
+ * belongs to another account than this page was drawn for. Nothing held for
+ * either account is drawn beside it. The button loads the page again, as a
+ * new document, for whoever is signed in now.
  */
-export function SignedOutNotice() {
+export function StaleNotice() {
   return (
-    <>
-      You&apos;ve been signed out.{" "}
-      <a href={SIGN_IN_PATH} className={`font-medium text-accent underline ${FOCUS}`}>
-        Sign in again
-      </a>{" "}
-      to continue.
-    </>
+    <section className="px-6 pt-[120px] md:px-0" role="alert">
+      <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
+      <p className="mt-3 text-body-sm text-muted">You&apos;re signed in to a different account now.</p>
+      <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
+        Reload
+      </Button>
+    </section>
   );
 }
 
@@ -192,8 +194,19 @@ type ItemListProps = {
   serverNow: number;
 };
 
-/** The home list: what was saved in this visit, then what the server sent, newest first. */
-export function ItemList({ owner, initial, serverNow }: ItemListProps) {
+/**
+ * The home list, or the out-of-date notice in its place. The list itself is a
+ * separate component so that it is taken down, with every row it holds, the
+ * moment the notice goes up.
+ */
+export function ItemList(props: ItemListProps) {
+  const { state } = useSave();
+  return state.stale ? <StaleNotice /> : <LoadedList {...props} />;
+}
+
+/** What was saved in this visit, then what the server sent, newest first. */
+function LoadedList({ owner, initial, serverNow }: ItemListProps) {
+  const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
   const [held, setHeld] = useState(() => startList(owner, initial));
@@ -204,7 +217,12 @@ export function ItemList({ owner, initial, serverNow }: ItemListProps) {
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;
     setHeld((current) => setMore(listFor(current, owner, initial), owner, "loading"));
-    const page = await fetchMore((input, init) => fetch(input, init), list.nextCursor, STORAGE_BASE);
+    const page = await fetchMore((input, init) => fetch(input, init), list.nextCursor, STORAGE_BASE, owner);
+    if (page === "account_changed") {
+      // Nothing from the reply is kept, and everything on screen goes.
+      dispatch({ type: "account_changed" });
+      return;
+    }
     setHeld((current) => {
       if (page === "signed_out") return setMore(current, owner, "signed_out");
       return page ? appendPage(current, owner, page) : setMore(current, owner, "failed");
@@ -225,16 +243,21 @@ export function ItemList({ owner, initial, serverNow }: ItemListProps) {
       {list.nextCursor ? (
         <div className="px-4 pt-4 md:px-0">
           {/* Always present, so a screen reader announces the failure when it appears. */}
-          <div role="alert" className="mb-3 empty:hidden">
+          <div role="alert" className={`empty:hidden ${list.more === "signed_out" ? "" : "mb-3"}`}>
             {list.more === "failed" || list.more === "signed_out" ? (
               <p className="flex items-start gap-2 text-label text-danger">
                 <ErrorIcon className="mt-0.5" />
-                <span>{list.more === "signed_out" ? <SignedOutNotice /> : "Couldn't load more."}</span>
+                <span>{list.more === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
               </p>
             ) : null}
           </div>
-          {/* A button, never loading on scroll: the page does not move on its own. */}
-          {list.more === "signed_out" ? null : (
+          {list.more === "signed_out" ? (
+            // A plain link, so the sign-in page loads as a new document.
+            <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+              Sign in again
+            </a>
+          ) : (
+            // A button, never loading on scroll: the page does not move on its own.
             <Button variant="outlined" onClick={showMore} disabled={list.more === "loading"}>
               {list.more === "loading" ? "Loading…" : list.more === "failed" ? "Try again" : "Show more"}
             </Button>
@@ -247,25 +270,23 @@ export function ItemList({ owner, initial, serverNow }: ItemListProps) {
 
 /**
  * Shown in place of the list when the first page could not be read. Saving
- * still works from here, so what is saved meanwhile is listed below: without
+ * still works from here, so what is saved meanwhile is listed first: without
  * that, the sheet would close and nothing on screen would say it worked.
  */
-export function LoadError({ owner, serverNow }: { owner: string; serverNow: number }) {
+export function LoadError(props: { owner: string; serverNow: number }) {
+  const { state } = useSave();
+  return state.stale ? <StaleNotice /> : <LoadErrorScreen {...props} />;
+}
+
+function LoadErrorScreen({ owner, serverNow }: { owner: string; serverNow: number }) {
   const router = useRouter();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
   return (
     <>
-      <section className="px-6 pt-[120px] md:px-0" role="alert">
-        <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
-        <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
-        <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
-          Try again
-        </Button>
-      </section>
       {added.length > 0 ? (
-        <section className="pt-6 pb-24 md:pb-10">
-          <SectionLabel>Saved just now</SectionLabel>
+        <section>
+          <SectionLabel>Saved in this visit</SectionLabel>
           <ul>
             {added.map((item) => (
               <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
@@ -273,6 +294,13 @@ export function LoadError({ owner, serverNow }: { owner: string; serverNow: numb
           </ul>
         </section>
       ) : null}
+      <section className={added.length > 0 ? "px-6 pt-10 pb-24 md:px-0 md:pb-10" : "px-6 pt-[120px] md:px-0"} role="alert">
+        <h2 className="font-serif text-heading font-medium">Couldn&apos;t load your items</h2>
+        <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+        <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
+          Try again
+        </Button>
+      </section>
     </>
   );
 }

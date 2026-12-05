@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
 import { decodeCursor } from "./cursor";
@@ -40,6 +41,12 @@ export async function handleList(request: Request, deps: ItemsDeps): Promise<Res
     const site = request.headers.get("sec-fetch-site");
     if (site !== null && site !== "same-origin") return refuse(403, "forbidden_origin");
 
+    // The page says which account it was drawn for. If the session is now
+    // another account's, it gets no rows at all: they would be drawn under
+    // the first account's (see page-account.ts).
+    const changed = accountChanged(request, who.userId);
+    if (changed) return changed;
+
     const params = new URL(request.url).searchParams;
     for (const name of params.keys()) {
       if (name !== "cursor") return refuse(400, "unknown_parameter");
@@ -50,11 +57,18 @@ export async function handleList(request: Request, deps: ItemsDeps): Promise<Res
     if (given.length === 1 && !cursor) return refuse(400, "invalid_cursor");
 
     const page = await listItems(who.supabase, who.userId, cursor, deps.storageBase());
-    return Response.json(page, { status: 200, headers: NO_STORE });
+    // `owner` lets the page check, once more, that these rows are for the
+    // account it is showing. It is the caller's own id and nothing else.
+    return Response.json({ ...page, owner: who.userId }, { status: 200, headers: NO_STORE });
   } catch (error) {
     // The database would not read the cursor as a date and an id. That is
     // the request's fault, like any other cursor that is not valid.
-    if (error instanceof ItemsCursorError) return refuse(400, "invalid_cursor");
+    if (error instanceof ItemsCursorError) {
+      // This should not happen: it means `decodeCursor` let through a value
+      // the database will not read. The line holds nothing from the request.
+      deps.log(JSON.stringify({ source: "items", event: "list", outcome: "cursor_refused_by_database" }));
+      return refuse(400, "invalid_cursor");
+    }
     // The error is not logged: a database error can quote a row.
     deps.log(JSON.stringify({ source: "items", event: "list", outcome: "server_error" }));
     return refuse(500, "server_error");

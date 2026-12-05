@@ -39,11 +39,19 @@ describe("helperFor", () => {
     expect(helperFor(classifyText(""))).toBeUndefined();
   });
 
-  it.each(["example.com", "  example.com/a?b=c  ", "www.example.org", "sub.example.co.uk/path", "ftp://example.com/file.txt"])(
+  it.each(["example.com", "  example.com/a?b=c  ", "www.example.org", "sub.example.co.uk/path", "EXAMPLE.COM", "example.com:8080/x", "example.com?q=1", "example.com#top", "my-site.example.io"])(
     "offers the way to a link for one address without http: %s",
     (text) => {
       expect(classifyText(text).kind).toBe("note");
       expect(helperFor(classifyText(text))).toBe(BARE_ADDRESS_HELPER);
+    },
+  );
+
+  // Text with a dot in it that is not an address. Each of these used to get the address helper.
+  it.each(["hello.", "e.g.", "e.g", "3.14", "a.b", ".", "..", ".com", "example.", "example..com", "-a.com", "a-.com", "example.c0m", "1.2.3.4", "ftp://example.com/file.txt", "mailto:me@example.com", "me@example.com", "example.com/a b"])(
+    "keeps the plain note helper for %s",
+    (text) => {
+      expect(helperFor(classifyText(text))).toBe(NOTE_HELPER);
     },
   );
 

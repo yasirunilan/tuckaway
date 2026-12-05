@@ -25,10 +25,15 @@ export const LINK_HELPER = "This will be saved as a link.";
 export const NOTE_HELPER = "This will be saved as a note.";
 export const BARE_ADDRESS_HELPER = "This will be saved as a note. To save it as a link, start it with https://";
 
-/** One run of text with a dot in it and no `http://` or `https://`: most likely an address typed short, such as `example.com`. */
+// One run of text that looks like a host with no `http://` or `https://`:
+// labels separated by dots, the last one two or more letters, then perhaps a
+// port and a path. `example.com` and `www.example.org/a?b` fit. `hello.`,
+// `e.g.`, `3.14`, `a.b` and `.` do not, and neither does anything with a
+// scheme of its own.
+const BARE_ADDRESS = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#]\S*)?$/i;
+
 function looksLikeBareAddress(text: string): boolean {
-  const trimmed = text.trim();
-  return /^\S+$/.test(trimmed) && trimmed.includes(".") && !/^https?:\/\//i.test(trimmed);
+  return BARE_ADDRESS.test(text.trim());
 }
 
 export function helperFor(draft: TextDraft): string | undefined {

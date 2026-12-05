@@ -189,7 +189,7 @@ describe("the home list, rendered", () => {
   });
 });
 
-// Threat 51: one account's rows shown to the next person to sign in on the
+// Threat 53: one account's rows shown to the next person to sign in on the
 // same device. These render what the browser would draw when the state above
 // the list still holds the last account's rows.
 describe("the home list after the account changes", () => {
@@ -228,15 +228,20 @@ describe("the could-not-load screen", () => {
     expect(html).toContain("Couldn&#x27;t load your items");
     expect(html).toContain("Try again");
     expect(html).not.toContain("<ul");
-    expect(html).not.toContain("Saved just now");
+    expect(html).not.toContain("Saved in this visit");
+    // On its own, the block sits where the empty state does.
+    expect(html).toContain('<section class="px-6 pt-[120px] md:px-0" role="alert">');
   });
 
   it("lists what is saved while it shows, so a save is not silent", () => {
     const saved = toListItem(source({ kind: "note", sourceUrl: null, note: "saved-during-outage", skipAi: true }));
     const html = renderLoadError(ALICE, { ...INITIAL_SAVE_STATE, owner: ALICE, added: [saved] });
     expect(html).toContain("Couldn&#x27;t load your items");
-    expect(html).toContain("Saved just now");
+    expect(html).toContain("Saved in this visit");
     expect(html).toContain("<bdi>saved-during-outage</bdi>");
+    // The saved rows come first, then the error block 40px below the last row.
+    expect(html.indexOf("saved-during-outage")).toBeLessThan(html.indexOf("Couldn&#x27;t load your items"));
+    expect(html).toContain('<section class="px-6 pt-10 pb-24 md:px-0 md:pb-10" role="alert">');
     expectOnlyOwnMarkup(html);
   });
 
@@ -244,6 +249,37 @@ describe("the could-not-load screen", () => {
     const saved = toListItem(source({ kind: "note", sourceUrl: null, note: "alice-private-note" }));
     const html = renderLoadError(BOB, { ...INITIAL_SAVE_STATE, owner: ALICE, added: [saved] });
     expect(html).not.toContain("alice");
-    expect(html).not.toContain("Saved just now");
+    expect(html).not.toContain("Saved in this visit");
+  });
+});
+
+// Threat 53: the server has said that the session belongs to another account
+// than the page was drawn for.
+describe("the out-of-date notice", () => {
+  const rows = [toListItem(source({ title: "alice-first-page-row" }))];
+  const stale: SaveState = { ...INITIAL_SAVE_STATE, owner: ALICE, stale: true, added: [toListItem(source({ title: "alice-added-row" }))] };
+
+  it("replaces the whole list, with nothing of either account beside it", () => {
+    const html = render(rows, "2026-12-05T11:00:00.000000Z~x", ALICE, stale);
+    expect(html).toContain("This tab is out of date");
+    expect(html).toContain("You&#x27;re signed in to a different account now.");
+    expect(html).toContain("Reload");
+    expect(html).not.toContain("alice");
+    expect(html).not.toContain("<ul");
+    expect(html).not.toContain("<li");
+    expect(html).not.toContain("Show more");
+    expect(html).not.toContain("Recent");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("replaces the could-not-load screen and its saved rows too", () => {
+    const html = renderLoadError(ALICE, stale);
+    expect(html).toContain("This tab is out of date");
+    expect(html).not.toContain("alice");
+    expect(html).not.toContain("Couldn&#x27;t load your items");
+  });
+
+  it("is not shown while the page is current", () => {
+    expect(render(rows)).not.toContain("This tab is out of date");
   });
 });
