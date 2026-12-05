@@ -134,5 +134,7 @@ describe("the service-key client", () => {
     expect(users.sort()).toEqual(["src/lib/capture/token-context.ts", "src/lib/tokens/manage.ts"]);
     // And the tree does include a legitimate use, so the check above looked at something.
     expect(results.some((result) => result.filePath.endsWith(path.join("src", "lib", "worker", "queue.ts")))).toBe(true);
-  });
+    // Lints the whole tree, which takes longer than the default 5 seconds on
+    // a slow machine. The same allowance as the fetcher's lint tests.
+  }, 60_000);
 });
