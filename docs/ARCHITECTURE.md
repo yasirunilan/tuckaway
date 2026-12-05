@@ -1,6 +1,6 @@
 # Tuckaway architecture
 
-Status: 5 December 2026. The data model, the access rules, the AI adapter, the job queue and the enrichment worker (for text notes) are built and tested. Everything else is design.
+Status: 5 December 2026. The data model, the access rules, the AI adapter, the safe page fetcher, the job queue and the enrichment worker (for text notes) are built and tested. Nothing calls the fetcher yet. Everything else is design.
 
 Tuckaway is a personal "save it now, find it later" app. You save a link, screenshot or text note in two taps. The app reads and indexes it in the background, and you find it later from vague memory through one search box.
 
@@ -97,10 +97,10 @@ Rules for this flow:
 - **A result is stored all at once.** The description, the vector, the item's status, the usage counters and the job's state change in one transaction, so a crash cannot leave half a result or count usage twice.
 - **A job is claimed by one worker only.** Claims lock rows with `FOR UPDATE SKIP LOCKED` and run one at a time. A lock older than 5 minutes belongs to a worker that died, and the job is handed out again.
 - **Failed jobs back off and retry.** The wait is about 30 seconds, 2 minutes, 8 minutes and 32 minutes. After five attempts the item is marked failed and shown to the user with a retry button. Attempts are counted when a job is claimed, so a job that crashes its worker still runs out.
-- **A worker run is short and bounded.** A run is started by a request to `/api/worker/run` that carries the server secret. It stops taking new jobs after about a minute and leaves the rest queued for the next run. One job is cut off after 40 seconds and retried later.
+- **A worker run is short and bounded.** A run is started by a request to `/api/worker/run` that carries the server secret. It stops taking new jobs after about a minute and leaves the rest queued for the next run. One job is cut off after 40 seconds and retried later. Every database call the worker makes is given up after 5 seconds, so a database that stops answering cannot hold a run open.
 - **Only kinds with an enricher are claimed.** Text notes are handled today. Link and image jobs wait in the queue until their enrichers exist.
 - **Images do not pass through the app server.** They go straight to storage, which avoids request size limits and server cost.
-- **Items marked "don't analyze" skip the AI steps.** They are stored and searchable only by what the user typed. The worker reads the switch again just before any AI call, in case it was turned on after the item was saved.
+- **Items marked "don't analyze" skip the AI steps.** They are stored and searchable only by what the user typed. The switch can be turned on while a job is in progress. The worker reads it again before the describe call and before the embed call, and sends nothing more once it is on. The database reads it a last time, under a row lock, when the result is stored, and discards the description and vector if it is on. A call that was already in flight when the switch was turned on cannot be recalled: that content has been sent, but nothing derived from it is kept.
 
 ## 3. Data model
 
@@ -235,7 +235,7 @@ flowchart TB
 | A file link leaks | Storage is private. Images are served through links that expire in minutes. |
 | A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device. |
 | Account takeover or strangers signing up | Passwordless or Google sign-in with an optional second factor. No passwords stored. Sign-ups off by default. |
-| A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only web addresses, blocks internal ranges, re-checks every redirect, and caps size and time. |
+| A saved link makes the server fetch internal addresses (SSRF) | The fetcher allows only `http` and `https` on default ports, refuses internal addresses in every IPv4 and IPv6 form, connects only to the address it checked (so a second DNS answer cannot redirect it), re-checks every redirect, and caps size, time and parsing work. It is the only code that may call an address chosen by a user or a page. The database and AI clients still open their own connections, to addresses fixed in the deployment's settings. |
 | Saved page content runs code in the browser (XSS) | Saved content is shown as plain text only. Strict content security policy. Only web links are clickable. |
 | Hidden text manipulates the AI (prompt injection) | The describe job has no tools and sees one item at a time. Its output is validated and treated as untrusted text. Ask mode and the Claude connector are read-only. |
 | The AI provider keeps or trains on content | The deployer chooses the provider. Per-item "don't analyze" switch. Local models supported. |
@@ -243,6 +243,20 @@ flowchart TB
 | Tracking and metadata leaks | No analytics. No item content in logs. Photo location data stripped on upload. Thumbnails stored locally. Outgoing links send no referrer. |
 | Abuse or runaway cost | Per-user rate limits and a daily AI budget. |
 | Data loss | Scheduled encrypted backups and full export. |
+
+### Safe page fetcher
+
+`src/lib/fetcher/` exports `fetchPage(url, { signal? })`. It is the only path from the server to an address that a user or a page chose.
+
+- **What it returns.** On success: the final address, the kind (`html` or `text`), a title, a description, the readable text, whether the body was cut, and the number of redirects. On failure: a reason from a fixed list and whether a retry could help. A failure holds no address, header or page content, so the reason is safe to log. The fetcher itself logs nothing and never throws for a bad address or response.
+- **Per hop.** Check the address (scheme, no credentials, default port, no internal host names), resolve the name once, refuse if any answer is not a public address, connect to the checked address without a second lookup, then either follow the redirect from the top or read the body.
+- **Limits.** Addresses up to 2048 characters. Five redirects. Ten seconds for DNS, connecting, redirects and the body read together. 2 MiB of body, counted after decompression, then cut. Output capped at 200 000 characters of text, 500 of title and 1000 of description, which fit the `item_content` columns.
+- **Parsing limits.** Parsing is synchronous, so the deadline cannot interrupt it, and hostile markup can cost far more than its size suggests. The parser is fed in small pieces and stopped after 100 000 nodes or 2 seconds; the page is then returned as far as it got, marked as cut. It pauses about every 25 ms so the deadline and the caller's abort are still noticed. The worst case for one call is therefore about 12 seconds. Measured on 2 MiB of the worst markup found: 2.0 s of parsing and about 130 MiB of heap, against about 510 MiB with no node limit. The function that runs the worker should have at least 512 MB of memory.
+- **Content.** Only `text/html`, `application/xhtml+xml` and `text/plain`, decided from the header before the body is read. The page is parsed, never run. Scripts, styles, hidden elements and page furniture are dropped. Control characters and bidirectional override characters are removed. The output is plain text and is still untrusted input.
+- **Redirects from `https` to `http` are followed.** Many sites do this, and refusing would lose them. The target gets every check again. The cost is that the final hop can be read or changed on the network, which matters little here: the fetcher sends no secrets, and the page is untrusted input either way.
+- **Stopping.** The caller's signal is honoured at every stage and reports `aborted`. The fetcher's own deadline reports `timeout`. Nothing partial is returned in either case.
+- **The only path to an arbitrary address.** ESLint refuses Node's network modules (`http`, `https`, `http2`, `net`, `tls`, `dns`, `dgram`) and `undici` anywhere under `src/` outside the fetcher. It catches a static import, a dynamic `import()` or `require()` of a module named in the source, `createRequire`, and `process.getBuiltinModule`. It does not catch a module name built at run time, or the global `fetch`, which the database and AI clients also use. So two things stay review rules, and QA searches for them on each pull request: a `fetch(` outside the fetcher must have a fixed first-party target, and no code may build a module name to import.
+- **Runtime.** The fetcher needs the Node runtime, so the route that runs the worker must not use the edge runtime. Do not enable `NODE_USE_ENV_PROXY` for the worker: a proxy would make the address check meaningless.
 
 ### What the project promises
 
@@ -265,7 +279,8 @@ Default deployment, free at personal scale:
 Design choices that keep growth to configuration changes:
 
 - **Stateless app server.** Any number of instances can run side by side.
-- **Queue with per-user and global concurrency caps.** A large import by one user cannot starve others or exceed provider rate limits. Built: `claim_jobs` enforces both caps and serves users in turn. The caps are settings (`WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY`).
+- **Queue with per-user and global concurrency caps.** A large import by one user cannot starve others or exceed provider rate limits. Built: `claim_jobs` enforces both caps, which are settings (`WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY`).
+- **Claiming takes turns between users.** Every job records when it was last claimed. When jobs are chosen, each user's oldest due job comes before anyone's second; among jobs at the same place in their owners' queues, the user who was served longest ago goes first, and a user who has never been served goes before all. A newcomer's first job is therefore in the next claim that has room, however large another user's backlog is. This orders who goes next; it does not reserve capacity, so when the global cap is full of running jobs everyone waits.
 - **Per-user query scope.** Tables can later be split by user without changing queries.
 - **Usage metering.** AI tokens and storage are counted per user, which gives quotas now and billing later.
 
@@ -290,5 +305,8 @@ Design choices that keep growth to configuration changes:
 | Local AI | A built-in fake provider | The app and its tests run with no AI key and no network. |
 | Image uploads | Direct to storage with signed links | Avoids server request limits and cost. |
 | AI integration | One adapter, provider as a setting | No lock-in to a vendor or model. |
+| Page fetching | Node built-in HTTP with the connection pinned to the checked address, not `fetch` | `fetch` resolves the name again when it connects, which allows DNS rebinding. Pinning with `fetch` would need another dependency. |
+| Redirects from `https` to `http` | Followed | Common on real sites. Every hop is checked again, no secrets are sent, and the page is untrusted either way. |
+| HTML parsing | `parse5`, text only, no reader-mode library | Reads broken markup the way a browser does, in pure JavaScript with one small dependency. A browser-like DOM with a readability library is too heavy for a serverless function. |
 | Chat features | None | Out of scope by decision. |
 | Relationship to similar tools | Independent design | Built only from this project's requirements. |

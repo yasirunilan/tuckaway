@@ -19,6 +19,7 @@ Early development. The foundations are built: the data model with per-user acces
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model](docs/THREAT_MODEL.md)
+- [Design](docs/DESIGN.md)
 - [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md)
 

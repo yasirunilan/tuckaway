@@ -32,7 +32,7 @@ Out of scope: an attacker who controls the deployer's own hosting accounts, and 
 1. **Browser to database API.** The browser talks to the database with the user's session. Nothing the browser sends is trusted. The database enforces ownership itself.
 2. **Capture token to capture endpoint.** A token proves only "may add items for this user".
 3. **Worker to database.** The worker holds the service key and is the only component that does. It must scope every query by the job's user.
-4. **Worker to the public web.** Fetched pages are untrusted input.
+4. **Worker to the public web.** The address is chosen by a user or by anyone holding a capture token, and the response by the page's author. Both are untrusted input. Only the safe page fetcher (`src/lib/fetcher/`) crosses this boundary.
 5. **Worker to AI provider.** Item content leaves the deployment here. Replies are untrusted input.
 
 ## Threats
@@ -66,11 +66,18 @@ Out of scope: an attacker who controls the deployer's own hosting accounts, and 
 
 | # | Threat | Measure | State |
 |---|---|---|---|
-| 16 | A saved link makes the server fetch internal addresses | A single fetcher that allows only public web addresses, re-checks every redirect, and caps size and time | Planned, Phase 1 |
+| 16 | A saved link makes the server fetch internal addresses | A single fetcher that allows only `http` and `https` on their default ports, refuses loopback, private, link-local, metadata and other non-public addresses in IPv4 and IPv6 forms, refuses a name if any of its addresses is internal, connects only to the address it checked, and checks every redirect the same way, up to five. Lint rules refuse static and literal dynamic imports of Node's network modules under `src/` outside the fetcher. A call to the global `fetch` with an address that is not fixed cannot be linted and is a review rule | Built; the `fetch` rule is by review |
 | 17 | Saved content runs script in the browser | Content shown as plain text; strict content security policy; only `http` and `https` links accepted | Link check built; rendering is Phase 1 |
 | 18 | An uploaded file is something other than an image | The bucket accepts only JPEG, PNG and WebP up to 10 MB; files cannot be overwritten | Built |
 | 19 | Hidden text in a page or image steers the AI | The model gets no tools and one item at a time; the reply must match a fixed schema; the instructions tell it to treat content as data | Built |
 | 20 | A manipulated AI reply damages the database | Replies are validated, trimmed to column limits, and restricted to a fixed list of types | Built |
+| 28 | DNS rebinding: a name passes the address check, then resolves to an internal address when the server connects | One lookup per hop; the connection is pinned to the checked address with no second lookup; the connected address is compared again after connecting | Built |
+| 29 | A tiny compressed response expands to exhaust memory, a server answers very slowly to hold a function open, or a small page is built to make the HTML parser use far more time or memory than its size suggests | Size is counted after decompression and the body is cut at 2 MiB. One 10-second deadline covers DNS, connecting, every redirect and the body read. Parsing is bounded separately, because it is synchronous work the deadline cannot interrupt: it stops after 100 000 nodes or 2 seconds, whichever comes first, and returns what it has, marked as cut. It pauses about every 25 ms so the deadline and the caller's abort are still noticed. Measured worst case on 2 MiB of hostile markup: 2.0 s of parsing and about 130 MiB of heap (about 510 MiB before the node limit) | Built |
+| 30 | The fetcher is used to probe ports or reach non-web services | Default ports only; `GET` only; no credentials in addresses; failures report a fixed reason and nothing from the response | Built |
+| 31 | The fetcher is used to send traffic at a third-party site | One request chain per saved link. Per-user rate limits (see threat 25) | Planned, Phase 2 |
+| 32 | A page author learns the server's outgoing IP address and the time of a save | Accepted. No cookies, referrer or identifying headers are sent | Accepted |
+
+Text returned by the fetcher is plain text with no markup, control characters or bidirectional override characters, but it is still untrusted: threats 17 and 19 apply to it. The fetcher logs nothing, and a failure carries only a fixed reason code, so it can be logged without leaking an address or page content (threat 24).
 
 Threat 19 cannot be fully prevented. A hostile item can still cause a wrong description of itself. The design limits the damage to that one item.
 
@@ -84,12 +91,12 @@ Threat 19 cannot be fully prevented. A hostile item can still cause a wrong desc
 | 24 | Item content leaks through logs or analytics | No analytics; no item content in logs. The worker's logger keeps only job and item identifiers, outcomes and fixed error codes, and drops everything else. Provider and database error messages are reduced to a code before they can be logged or stored; a database check allows only codes in `jobs.last_error` | Built for the worker; other components are Phase 1 |
 | 25 | One user exhausts the AI budget | Per-user daily usage counters, filled by the worker for every job, including failed attempts; enforcement of limits is planned. The counters can undercount when a worker dies mid-job, never overcount | Counters built; limits are Phase 2 |
 | 26 | Data loss | Scheduled encrypted backups and full export | Planned, Phase 2 |
-| 27 | The AI provider keeps or trains on content | The deployer chooses the provider, including local models; per-item "don't analyze" switch. The worker reads the switch again just before any AI call | Switch and worker check built; interface is Phase 1 |
-| 28 | An outsider starts worker runs to burn compute or the AI budget | The worker route requires a server secret of at least 32 characters, compared in constant time. With no secret set, every request is refused. A run only processes jobs that already exist, so even a caller with the secret cannot create work | Built |
-| 29 | A slow worker that lost its lock overwrites newer results, or a job is processed twice | Every claim hands out a new lock token. Storing a result or a failure requires the current token, and the whole result is written in one transaction | Built |
+| 27 | The AI provider keeps or trains on content | The deployer chooses the provider, including local models; per-item "don't analyze" switch. The switch can be turned on while a job runs: the worker reads it again before each AI call, and the database reads it under a row lock when the result is stored and discards the description and vector if it is on. A call already in flight cannot be recalled | Switch, worker checks and database check built; interface is Phase 1 |
+| 33 | An outsider starts worker runs to burn compute or the AI budget | The worker route requires a server secret of at least 32 characters, compared in constant time. With no secret set, every request is refused. A run only processes jobs that already exist, so even a caller with the secret cannot create work | Built |
+| 34 | A slow worker that lost its lock overwrites newer results, or a job is processed twice | Every claim hands out a new lock token. Storing a result or a failure requires the current token, and the whole result is written in one transaction | Built |
 
 ## What is not promised
 
 - **A hosted operator can read searchable items.** The service must process content to tag and search it. Only the planned device-encrypted vault removes that ability, and vault items are not searchable by content.
-- **The service key is a single point of failure.** Anyone holding it can read everything in that deployment. It must exist only in server-side deployment settings. In the code it is read in one module, and a lint rule allows only worker code to import that module.
+- **The service key is a single point of failure.** Anyone holding it can read everything in that deployment. It must exist only in server-side deployment settings. In the code it is read in one module, `src/lib/supabase/service.ts`. A lint rule lets only files under `src/lib/worker/` (and that module's own tests) load it. The rule resolves each module name to a file, so it covers the alias, relative paths from any directory including the module's own, `export ... from`, `import()` and `require()`; it forbids re-exporting the module anywhere, and it rejects `import()` and `require()` with a computed name under `src/` outside the worker. It cannot see a worker module that passes the client on through its own exports, or code that builds a client from the key without this module. Those are checked in review.
 - **The fake AI provider is not blocked in production.** A deployment configured with it stores placeholder descriptions. They are marked with the model id `fake/describe-v1`.
