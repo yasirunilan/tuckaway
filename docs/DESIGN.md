@@ -58,6 +58,8 @@ Screens, all at mobile width, light theme unless marked dark:
 | Import - Continue last import | `60b8e23308b64600968b6ca9a1e3bcf3` | USE-24 |
 | Home - Importing, folded | `750be76106c842d48e383caa3dedb1d3` | USE-24 (taken) |
 | Home - Importing, every row (not taken) | `8355dbf45a3445debcdc3901dfe43341` | USE-24 (variant, not taken) |
+| Home - Reading paused, daily limit | `8477625730cb4e4387a0f5b44a45455a` | USE-38 |
+| Import - Reading paused | `3273f6e66e154ab58ce4c345c89c421c` | USE-38 |
 | Item - Link, ready, Delete at the end | `b183f38824934935a44c492b4bd95ca7` | USE-45 |
 | Item - Delete confirm | `1208bff4c1374f45950efbb47730784c` | USE-45 |
 | Item - Delete failed | `37d9e0d3eded495483d81fc519333401` | USE-45 |
@@ -72,6 +74,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - One "Home - Empty" generation timed out before a retry succeeded. A second copy may appear in the project later.
 - The first generation of "Item - Link, ready" timed out on 5 December 2026; a copy may appear later and can be deleted. "Item - Image, ready" also left a stand-alone picture screen (`892994f3a4934915826adb84f6dc6a7d`) that is not a design.
 - Two earlier generations of "Settings - Create token sheet" timed out on 5 December 2026 before a third succeeded. One or two extra copies may appear in the project later and can be deleted.
+- The first generation of the import paused screen, titled "Import - Finished, reading paused", timed out on 6 December 2026. If it appears later it can be deleted; "Import - Reading paused" is the one to use.
 
 ## Design system
 
@@ -1856,6 +1859,150 @@ Screen readers must hear progress without being flooded. One polite status regio
 
 Every design question above is decided. Still awaiting the owner: whether the AI spending ceiling (USE-38) must come before a large import with a live model. It changes nothing on these screens.
 
+## AI spending ceiling (USE-38)
+
+Each day the AI spending of each account, and of the whole deployment, stops at a ceiling. At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
+
+Stitch: Home - Reading paused, daily limit, and Import - Reading paused. Both phone width, light theme. The other states are in the tables below, in words.
+
+### Decisions
+
+- **Home: one quiet notice under the search box, not a banner above it.** The search box does not move (home's rule since USE-24's variant C). The notice explains why rows wait, and it disappears when reading can start again.
+- **The word is "reading".** The app already says "Reading this page…" and "Reading 292 imported images". The notice says reading is paused, not "AI budget" or "quota".
+- **The person's own use is shown, as an amount of money against their own limit.** "$0.30 of your $0.30" is what the ceiling is. The deployment's total, prices and other accounts are never shown (threat 111).
+- **Search shows nothing.** This follows Search's existing rule, "Meaning search off, capped or failing: there is no state for this" ([States](#states-1) under Search). Results come back by keyword in the same shape, with no banner, badge or different wording.
+- **Nothing to press.** Waiting is the only action, and it needs nobody. The notice has no button, no link and no close button.
+- **Motion stops while paused.** Pending rows on home show the still clock icon in place of the spinner, as with "reduce motion". The wording is unchanged. A spinner would say that something is happening when nothing is.
+
+Variants considered for home:
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Notice under the search box | Two lines above "Recent" | **Taken** (designer's recommendation). Visible without scrolling, says why every pending row waits, leaves search where it is |
+| B. In each pending row | "Waiting until 01:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
+| C. Banner above the search box | A full-width line under the top bar | Not taken. Moves the search box, as variant C of USE-24 would have |
+
+### When the notice shows
+
+The server reads the account's verdict with the user's own session (`ai_budget_for_me`) and sends `{ spentUsd, ceilingUsd, paused, resumesAt }` with home and with `GET /api/items`, as the plan says. Home shows the notice when both hold:
+
+- `paused` is not null, and
+- the account has at least one pending item. Folded imported images count.
+
+| `paused` | Meaning | Notice |
+|---|---|---|
+| null | Reading can go on | None |
+| `"user"` | This account reached its own daily limit | User, below |
+| `"deployment"` | The whole deployment reached its daily limit | Everyone, below |
+| `"off"` | The limit that applies is set to 0, so reading never starts | Off, below |
+
+**One addition to the plan's contract:** the value `"off"`. The server sends it when the per-user ceiling is 0 (with verdict `user`) or the deployment ceiling is 0 (with verdict `deployment`). With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. The server knows both settings; sending `"off"` reveals no other account's spend.
+
+Not shown: while home is loading (skeleton), in the empty state (there is nothing pending), in "Couldn't load your items", and in "This tab is out of date". While the search box holds a query, the notice stays where it is, so nothing jumps under the person's thumb as they type.
+
+When `resumesAt` passes while the page is open, the notice goes and the spinners come back, without an announcement. Items still wait for the worker's next run; their rows say "Reading this page…" as usual.
+
+### Notice layout
+
+| Part | Spec |
+|---|---|
+| Position | 16px below the search box. The "Recent" section label follows 20px below the notice |
+| Side margins | Phone 16px. From 768px it lines up with the section label: 12px inside the 640px column |
+| Box | None. No fill, no border, no hairline, no shadow |
+| Icon | 20px outline pause-circle, `pending`, top-aligned with line 1. `aria-hidden` |
+| Gap | 8px between icon and text |
+| Line 1 | `label` (Geist 14px weight 500), `pending` |
+| Line 2 | 4px below line 1. `meta` (Geist 13px), `muted` |
+| Off | The icon is the crossed-eye icon in `muted`; line 1 is in `foreground` |
+
+Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.9. The notice has no controls, so there is no touch target. At 200% text and at 320px, both lines wrap under the text's own indent and the icon stays beside line 1.
+
+### Copy
+
+| Case | Line 1 | Line 2 |
+|---|---|---|
+| User | Reading is paused until 01:00 tomorrow | Today's AI use: $0.30 of your $0.30 daily limit. What you save is kept and read after that, with nothing for you to do. |
+| Everyone | Reading is paused for everyone until 01:00 tomorrow | This Tuckaway has reached its daily AI limit. What you save is kept and read after that, with nothing for you to do. |
+| Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note. |
+
+**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "01:00" in London in summer is "1:00 AM" with a US English browser, and "19:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only in UTC.
+
+**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow" (or "for everyone until …") when it takes over. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
+
+**The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. Round half up. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
+
+**The everyone case has no amount.** Not the deployment's total, not the person's own use. Showing their own small use beside "paused for everyone" would invite the question of who spent the rest.
+
+### Screen readers
+
+- The notice is not a live region. It is present when home loads and is read in page order, after the search box and before "Recent".
+- It is plain text in a `div`: two `p` elements. It is not a heading, so the page's heading outline does not change.
+- The icon is hidden; the words carry the state.
+- The amounts are text: "$0.30" is read as an amount by screen readers in English.
+
+### Import page
+
+The import page learns the verdict from its check reply (the plan's import check), which already runs every 30 seconds while Finished or Cancelled shows the Reading block. The page that first loads `/import` also gets the verdict with the server render, as home does. Uploads are never paused: saving is not an AI call.
+
+Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case).
+
+**Reading block** (Finished and Cancelled, analyzed batch). The counts stay. The line under the counts, "Leave this screen open to read them faster…", is replaced while paused by a notice with the home notice's layout (icon, line 1, line 2), 12px below the counts:
+
+| Case | Line 1 | Line 2 |
+|---|---|---|
+| User | Reading is paused until 01:00 tomorrow | Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves. You can close this screen. |
+| Everyone | Reading is paused for everyone until 01:00 tomorrow | This Tuckaway has reached its daily AI limit. The 292 waiting are read after that by themselves. You can close this screen. |
+| Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so the 292 waiting won't be described. They're in your list. |
+
+- "292" is the Waiting count and changes with it. With one waiting: "The 1 waiting is read after that by itself."
+- "You can close this screen" replaces the old line's advice to keep it open, which is wrong while paused: keeping it open reads nothing faster.
+- When a later check says reading can go on, the old line comes back.
+- The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
+
+**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow." (everyone: "… Reading is paused for everyone until 01:00 tomorrow."; off: "292 imported images are waiting. Reading is turned off.")
+
+**Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
+
+**Home's import row** while paused: the still clock icon in place of the spinner, as for every pending row. Wording unchanged: "96 of 388 read · Imported today".
+
+**Announcements** (the import page's status region, see [Announcements](#announcements)):
+
+| Moment | Region | Text |
+|---|---|---|
+| A check first reports a pause in this visit | status, once | Reading paused until 01:00 tomorrow. (or "Reading paused for everyone until 01:00 tomorrow." or "Reading is turned off.") |
+| A later check reports reading can go on | none | |
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** As above. The notice sits in the top third of a 390 by 844 screen, above the first row.
+- **Desktop.** The 640px column; the notice lines up with "Recent" and the row titles (12px inside the column). The Reading block's notice follows the import page's column.
+- **320px and 200% text.** Lines wrap; the icon stays 20px and top-aligned with line 1; nothing scrolls sideways. Line 2 can reach five lines at 200%; that is accepted, because it is the one place that says why rows wait.
+- **Dark theme.** Tokens only: `pending` `#E0B565` and `muted` `#A99F92` on `#1A1714`. Check on the real screen.
+
+### Do not approximate
+
+- The notice never shows the deployment's total, a price, a token count or another account. The everyone case shows no amount at all.
+- The time is in the browser's time zone, with "today" or "tomorrow" worked out from the browser's calendar. Never "midnight", never UTC, never a time rendered on the server.
+- Search looks the same at the ceiling as off it.
+- No button, link, close control, fill colour, warning triangle or `danger` colour on the notice. Waiting is not an error.
+- The search box does not move.
+- Saving is never blocked or slowed and never warns about the ceiling. "Saved" means what it always meant.
+- Spinners stop while paused; the still clock icon stands in.
+
+### Not designed in this issue
+
+- **The item page** of a pending item while paused. It says "Reading this page…" as now, because the item page does not get the verdict. If the developer can send it cheaply, the item's status block can take line 1 of the notice below its status; otherwise it waits for a later issue.
+- **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
+- **Showing today's use when not paused**, for example in settings. Not asked for.
+- **Warning before a large import** that it will take several days at the ceiling. See the owner's question below.
+- **Messages to the owner** when a ceiling is reached: out of scope in the issue.
+
+### Awaiting the owner's decision
+
+- **The "everyone" wording reveals that a deployment ceiling exists and was reached.** That is less than threat 111's residual (the total can be found through the function), so it adds no new exposure; recorded here so the owner can see it.
+- **A large import and the ceiling.** At $0.30 a day, 1,000 screenshots take several days to be read. The Chosen step could say so before the import starts ("At today's limit this may take a few days to be read."). Not designed until the owner answers the plan's open question 3 (stop imports at 80% of the ceiling).
+- **The wording "limit"** in the copy where the settings and documents say "ceiling". "Limit" is the plainer word for the owner; the developer keeps "ceiling" in code and documents.
+
 ## Delete an item (USE-45)
 
 The owner deletes one saved item from its item page, after one confirmation. The item, its stored file, the owner's note, and everything made from it (summary, tags, read text, search data, any waiting job) go. There is no undo and no trash; both are out of scope in USE-45. The architect's plan for the mechanics is in USE-45; this section covers what the screens show and say, and names the places where it depends on that plan.
@@ -2048,6 +2195,7 @@ Built as specified above, with these notes for review:
 - "Saved" is never shown or announced before the server has confirmed the save.
 - Long-running progress is announced at a few milestones through one status region, never on every change. Progress bars that change often are decorative, and the same numbers are on screen as text.
 - File names and other text from the device are untrusted like saved content: text nodes only, never in an attribute or an announcement.
+- A pause nobody can act on is said once, in words, with when it ends. It is not a live region on home, and spinners stop while nothing is happening.
 
 ## Stitch drift
 
@@ -2082,6 +2230,8 @@ Differences between the renders and this specification. Build to the specificati
 - "Import - Continue last import" shows Running's analyze note; the text is the interrupted one ("This import is analyzed: …").
 - "Home - Importing, folded" shows a link saved "Just now" above the import row. The import row is always the first row.
 - On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
+- "Home - Reading paused, daily limit" has an older line 2 ("You've used today's AI limit: …", four lines long). The copy table under [AI spending ceiling](#ai-spending-ceiling-use-38) is the text. The notice's line 1 renders red-brown; it is `pending`.
+- "Import - Reading paused" draws a bookmark icon before the wordmark; there is none. Its notice renders red-brown; it is `pending`.
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
 ## Directions considered
