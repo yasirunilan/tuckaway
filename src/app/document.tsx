@@ -1,7 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
 import type { ReactNode } from "react";
 import "./globals.css";
+
+import { ShareWorker } from "./share-worker";
 
 // The page shell shared by the app's two root layouts: the signed-in area in
 // `(app)/layout.tsx` and the sign-in page in `sign-in/layout.tsx`. There is
@@ -33,6 +35,17 @@ const newsreader = Newsreader({
 export const documentMetadata: Metadata = {
   title: "Tuckaway",
   description: "Save it now, find it later.",
+  // A static file outside the proxy: the browser fetches it without cookies.
+  // See public/manifest.webmanifest and src/proxy.ts.
+  manifest: "/manifest.webmanifest",
+};
+
+// The browser's own bars, in the page's background colour for each theme.
+export const documentViewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#FAF7F2" },
+    { media: "(prefers-color-scheme: dark)", color: "#1A1714" },
+  ],
 };
 
 export function Document({ children }: { children: ReactNode }) {
@@ -41,7 +54,10 @@ export function Document({ children }: { children: ReactNode }) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <ShareWorker />
+        {children}
+      </body>
     </html>
   );
 }

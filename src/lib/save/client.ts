@@ -9,7 +9,11 @@ import { safeStorageUrl } from "@/lib/items/url";
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
-export type TextSave = { id: string; skipAi: boolean } & ({ kind: "link"; url: string } | { kind: "note"; note: string });
+/**
+ * `skipAi` left out is left out of the request too, so the server decides it
+ * (the share page does this; the add sheet always says).
+ */
+export type TextSave = { id: string; skipAi?: boolean } & ({ kind: "link"; url: string } | { kind: "note"; note: string });
 
 export type ImageSave = {
   id: string;
@@ -17,7 +21,7 @@ export type ImageSave = {
   contentType: "image/webp" | "image/jpeg";
   /** Blank means no note. */
   note: string;
-  skipAi: boolean;
+  skipAi?: boolean;
 };
 
 const CAPTURE_PATH = "/api/capture";

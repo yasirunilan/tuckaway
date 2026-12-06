@@ -46,6 +46,17 @@ describe("saveText", () => {
     expect(calls[0].body).toEqual({ kind: "note", id: ID, note: "n", skipAi: true });
   });
 
+  // The share page leaves the choice to the server and the owner's setting.
+  it("leaves skipAi out of the request when it is not given", async () => {
+    const { fetcher, calls } = fakeFetch([json(201, {}), json(201, {})]);
+    expect(await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/" })).toBe("saved");
+    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n" })).toBe("saved");
+    expect(calls.map((call) => Object.keys(call.body as object))).toEqual([
+      ["kind", "id", "url"],
+      ["kind", "id", "note"],
+    ]);
+  });
+
   it("counts a repeat of a saved request as saved", async () => {
     const { fetcher } = fakeFetch([json(200, { id: ID, status: "saved" })]);
     expect(await saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: false })).toBe("saved");
@@ -100,6 +111,12 @@ describe("saveImage", () => {
       { url: UPLOAD_URL, method: "PUT", type: "image/webp", body: image.blob },
       { url: "/api/capture", method: "POST", type: "application/json", body: { kind: "image", id: ID, contentType: "image/webp", skipAi: true, note: "caption" } },
     ]);
+  });
+
+  it("leaves skipAi out of the confirm step when it is not given", async () => {
+    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, {})]);
+    expect(await saveImage(fetcher, { id: image.id, blob: image.blob, contentType: image.contentType, note: "" }, STORAGE)).toBe("saved");
+    expect(calls[2].body).toEqual({ kind: "image", id: ID, contentType: "image/webp" });
   });
 
   it("sends no note when the field was left blank", async () => {

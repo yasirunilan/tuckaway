@@ -122,6 +122,36 @@ export function CheckIcon(props: IconProps) {
   );
 }
 
+export function CheckCircleIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="m7 10.25 2 2 4-4.5" />
+    </Icon>
+  );
+}
+
+/** Android's share symbol: three dots joined by two lines. */
+export function ShareIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="14.5" cy="5" r="2" />
+      <circle cx="5.5" cy="10" r="2" />
+      <circle cx="14.5" cy="15" r="2" />
+      <path d="m7.25 9 5.5-3M7.25 11l5.5 3" />
+    </Icon>
+  );
+}
+
+export function PhoneIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="5.5" y="2.75" width="9" height="14.5" rx="1.75" />
+      <path d="M9 14.5h2" />
+    </Icon>
+  );
+}
+
 export function ArrowLeftIcon(props: IconProps) {
   return (
     <Icon {...props}>

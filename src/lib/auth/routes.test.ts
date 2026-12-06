@@ -133,8 +133,30 @@ describe("decideRoute", () => {
   // two capture endpoints are listed and check their caller themselves. A new
   // entry here removes the proxy's check from a path, so adding one must be a
   // deliberate change to this test.
-  it("lists exactly the sign-in page, the worker trigger and the two capture endpoints as public", () => {
-    expect(PUBLIC_PATHS).toEqual(["/sign-in", "/api/worker/run", "/api/capture", "/api/capture/upload"]);
+  // Changed with USE-22: the share target's fallback, which reads nothing and
+  // saves nothing, so a signed-out share is not replayed to the sign-in page.
+  it("lists exactly the sign-in page, the worker trigger, the two capture endpoints and the share target's fallback as public", () => {
+    expect(PUBLIC_PATHS).toEqual(["/sign-in", "/api/worker/run", "/api/capture", "/api/capture/upload", "/share-target"]);
+  });
+
+  it("lets a share target POST through signed out, so it is not replayed to sign-in", () => {
+    expect(decideRoute("/share-target", false)).toEqual({ action: "continue" });
+    expect(decideRoute("/share-target", true)).toEqual({ action: "continue" });
+  });
+
+  it.each(["/share-targets", "/share-target/x", "/x/share-target", "/Share-target"])("still sends a signed-out visitor on %s to sign-in", (path) => {
+    expect(decideRoute(path, false)).toEqual({ action: "redirect", to: expect.stringMatching(/^\/sign-in/) });
+  });
+
+  it("keeps the share page gated, and its share id through sign-in", () => {
+    const id = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
+    expect(decideRoute("/share", false, `?id=${id}`)).toEqual({ action: "redirect", to: `/sign-in?next=${encodeURIComponent(`/share?id=${id}`)}` });
+    expect(safeNextPath(`/share?id=${id}`)).toBe(`/share?id=${id}`);
+    expect(decideRoute("/share", true, `?id=${id}`)).toEqual({ action: "continue" });
+  });
+
+  it("never sends the owner to the share target's fallback after sign-in", () => {
+    expect(safeNextPath("/share-target")).toBe("/");
   });
 
   it.each(["/api/capture", "/api/capture/upload"])(

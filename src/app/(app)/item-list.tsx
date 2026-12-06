@@ -12,6 +12,7 @@ import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
+import { InstallHint } from "./install-guidance";
 import { ItemRow, SectionLabel, useReturnFocus, useSeen } from "./item-row";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
@@ -83,6 +84,7 @@ function EmptyState() {
         <PadlockIcon className="mt-px" />
         <span>Only you can see what you save.</span>
       </p>
+      <InstallHint />
     </section>
   );
 }

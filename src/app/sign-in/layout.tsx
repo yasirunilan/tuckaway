@@ -1,11 +1,12 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
 
-import { Document, documentMetadata } from "../document";
+import { Document, documentMetadata, documentViewport } from "../document";
 import { SessionSignal } from "../session-signal";
 
 export const metadata: Metadata = documentMetadata;
+export const viewport: Viewport = documentViewport;
 
 // A root layout of its own, apart from the signed-in area's. Crossing from
 // one to the other makes the browser load a new document; see ../document.tsx.
