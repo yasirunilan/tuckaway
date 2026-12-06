@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getUser, requireUser } from "@/lib/auth/session";
+import { readSkipAiByDefault } from "@/lib/settings/read";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -26,6 +27,8 @@ export type FirstPage = {
   owner: string;
   /** Null when the list could not be read. */
   page: ItemsPage | null;
+  /** The owner's "Don't analyze new items", which the add sheet's switch starts from. Null when it could not be read. */
+  skipAiByDefault: boolean | null;
   loadedAt: number;
 };
 
@@ -37,15 +40,19 @@ export type FirstPage = {
  */
 export async function loadFirstPage(): Promise<FirstPage> {
   const user = await requireUser();
-  let page: ItemsPage | null = null;
-  try {
-    page = await listItems(await createClient(), user.id, null, supabaseEnv().url);
-  } catch (error) {
-    // Only a failed read becomes the error screen. The framework's own
-    // signals must pass through.
-    if (!(error instanceof ItemsBackendError)) throw error;
-  }
-  return { owner: user.id, page, loadedAt: Date.now() };
+  const supabase = await createClient();
+  const list = async (): Promise<ItemsPage | null> => {
+    try {
+      return await listItems(supabase, user.id, null, supabaseEnv().url);
+    } catch (error) {
+      // Only a failed read becomes the error screen. The framework's own
+      // signals must pass through.
+      if (!(error instanceof ItemsBackendError)) throw error;
+      return null;
+    }
+  };
+  const [page, skipAiByDefault] = await Promise.all([list(), readSkipAiByDefault(supabase, user.id)]);
+  return { owner: user.id, page, skipAiByDefault, loadedAt: Date.now() };
 }
 
 /** What the three item endpoints run with in the app: the same wiring as the list, and a clock. */

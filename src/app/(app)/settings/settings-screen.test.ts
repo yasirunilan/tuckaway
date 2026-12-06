@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+import { initialSkipAiSection, skipAiReducer, type SkipAiAction, type SkipAiSection } from "@/lib/settings/screen";
 import { initialTokenScreen, tokenScreenReducer, type Sheet, type TokenScreenAction, type TokenScreenState } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
@@ -16,6 +17,7 @@ import { SettingsLoading, SettingsScreen } from "./settings-screen";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {} }) }));
 // Server functions: never called while drawing.
 vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
+vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));
 vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn() }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -31,9 +33,10 @@ const USED = token(1, { label: "iPhone Shortcut", createdAt: "2026-12-05T08:00:0
 const NEVER = token(2, { label: "iPad", createdAt: "2026-11-28T09:00:00Z" });
 const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z", lastUsedAt: "2026-11-30T09:00:00Z", revokedAt: "2026-12-01T09:00:00Z" });
 
-function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean } = {}): string {
+function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection } = {}): string {
   const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
-  const props = { owner: OWNER, email: options.email === undefined ? "owner@example.com" : options.email, initial: state.tokens, serverNow: NOW, state };
+  const skipAiState = options.skipAi ?? initialSkipAiSection(false);
+  const props = { owner: OWNER, email: options.email === undefined ? "owner@example.com" : options.email, initial: state.tokens, skipAiByDefault: skipAiState.held, serverNow: NOW, state, skipAiState };
   return withoutFormScript(renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(SettingsScreen, props))));
 }
 
@@ -378,5 +381,112 @@ describe("a hostile label", () => {
       // Never read out by a live region either.
       expect(spoken(html)).not.toContain(escaped(label));
     }
+  });
+});
+
+describe("the New items section", () => {
+  const skipAi = (held: boolean | null, ...actions: SkipAiAction[]) => actions.reduce(skipAiReducer, initialSkipAiSection(held));
+  const section = (html: string) => html.match(/<section aria-labelledby="new-items-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
+  const toggle = (html: string) => html.match(/<input id="setting-skip-ai"[^>]*>/)?.[0] ?? "";
+
+  it("comes first, under the page heading, then Capture tokens and Account", () => {
+    const html = render(initialTokenScreen([]));
+    const order = ["<h1", ">New items</h2>", ">Capture tokens</h2>", ">Account</h2>"].map((text) => html.indexOf(text));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
+    expect(section(html)).toMatch(/^<section aria-labelledby="new-items-heading" class="mt-6">/);
+    expect(html).toContain('<section aria-labelledby="tokens-heading" class="mt-10">');
+  });
+
+  it("is off by default: the label, both helper lines, and helper 1 as the description", () => {
+    const html = section(render(initialTokenScreen([])));
+    expect(html).toContain("Don&#x27;t analyze new items");
+    expect(html).toContain('<span id="setting-skip-ai-helper" class="text-meta text-muted">New items are never sent to an AI provider, and search finds them only by their link and your note.</span>');
+    expect(html).toContain("This changes only items you save from now on.");
+    expect(toggle(html)).toContain('aria-describedby="setting-skip-ai-helper"');
+    expect(toggle(html)).toContain('role="switch"');
+    expect(toggle(html)).not.toContain("checked");
+    expect(html).not.toContain("aria-busy");
+  });
+
+  it("never says or suggests that searches are private", () => {
+    const html = section(render(initialTokenScreen([]), { skipAi: initialSkipAiSection(true) }));
+    expect(html.replace(/<[^>]+>/g, " ")).not.toMatch(/search(es|ing)? (is|are) (private|never sent)/i);
+  });
+
+  it("is on when the server holds on", () => {
+    expect(toggle(section(render(initialTokenScreen([]), { skipAi: initialSkipAiSection(true) })))).toContain('checked=""');
+  });
+
+  it("while saving: the switch where it was moved, the row busy, line 2 Saving…, nothing announced yet", () => {
+    const html = section(render(initialTokenScreen([]), { skipAi: skipAi(false, { type: "change_start", value: true }) }));
+    expect(toggle(html)).toContain('checked=""');
+    expect(toggle(html)).toContain('aria-disabled="true"');
+    // Still focusable: not `disabled`.
+    expect(toggle(html)).not.toMatch(/ disabled=/);
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("Saving…");
+    expect(html).not.toContain("This changes only items you save from now on.");
+    expect(html).not.toContain("Setting saved.");
+  });
+
+  it("ignores another press while saving", () => {
+    const saving = skipAi(false, { type: "change_start", value: true });
+    expect(skipAiReducer(saving, { type: "change_start", value: false })).toBe(saving);
+  });
+
+  it("saved: line 2 returns, the switch shows the server's value, and Setting saved. is announced politely", () => {
+    const html = section(render(initialTokenScreen([]), { skipAi: skipAi(false, { type: "change_start", value: true }, { type: "changed", value: true }) }));
+    expect(toggle(html)).toContain('checked=""');
+    expect(html).toContain("This changes only items you save from now on.");
+    expect(html).toContain('<p role="status" class="sr-only">Setting saved.</p>');
+    expect(html).not.toContain("aria-busy");
+  });
+
+  it.each([
+    [false, true, "It is still off."],
+    [true, false, "It is still on."],
+  ])("could not save from %s to %s: the switch moves back, and the alert says which way it still is", (from, to, still) => {
+    const html = section(render(initialTokenScreen([]), { skipAi: skipAi(from, { type: "change_start", value: to }, { type: "change_failed", error: "failed" }) }));
+    expect(toggle(html).includes('checked=""')).toBe(from);
+    expect(html).toMatch(new RegExp(`<div role="alert" class="mt-2 empty:hidden">[\\s\\S]*Couldn&#x27;t change this setting. ${still} Check your connection and try again.`));
+    expect(html).toContain("This changes only items you save from now on.");
+  });
+
+  it("signed out while changing: the message and Sign in again, and the switch back where it was", () => {
+    const html = section(render(initialTokenScreen([]), { skipAi: skipAi(false, { type: "change_start", value: true }, { type: "change_failed", error: "signed_out" }) }));
+    expect(toggle(html)).not.toContain("checked");
+    expect(html).toContain("You&#x27;ve been signed out. Sign in again to continue.");
+    expect(html).toContain('href="/sign-in"');
+  });
+
+  it("could not load: no switch at all, never one drawn as off, and Try again with its own name", () => {
+    const html = section(render(initialTokenScreen([]), { skipAi: initialSkipAiSection(null) }));
+    expect(toggle(html)).toBe("");
+    expect(html).toMatch(/<div role="alert">[\s\S]*Couldn&#x27;t load this setting. Check your connection and try again./);
+    expect(html).toContain('Try again<span class="sr-only"> loading this setting</span></button>');
+  });
+
+  it("loading again: a sunken stand-in, still no switch", () => {
+    const html = section(render(initialTokenScreen([]), { skipAi: skipAi(null, { type: "load_start" }) }));
+    expect(toggle(html)).toBe("");
+    expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-4 h-14 rounded-control bg-sunken md:mx-0"></div>');
+    expect(html).not.toContain("Try again");
+  });
+
+  it("cannot be changed while it is not known", () => {
+    const unknown = initialSkipAiSection(null);
+    expect(skipAiReducer(unknown, { type: "change_start", value: true })).toBe(unknown);
+  });
+
+  it("loading the page: the section label and a sunken stand-in", () => {
+    const html = withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)));
+    expect(section(html)).toContain(">New items</h2>");
+    expect(section(html)).toContain("bg-sunken");
+    expect(html).not.toContain('id="setting-skip-ai"');
+  });
+
+  it("is gone with the rest when the tab is out of date", () => {
+    expect(render(initialTokenScreen([]), { stale: true, skipAi: initialSkipAiSection(true) })).not.toContain("New items");
   });
 });

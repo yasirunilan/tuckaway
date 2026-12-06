@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { requireUser } from "@/lib/auth/session";
+import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
 
 import { namesBearerScheme } from "./format";
@@ -18,6 +19,8 @@ export type SettingsPage = {
   email: string | null;
   /** Null when the tokens could not be read. Never a token or a hash. */
   tokens: TokenSummary[] | null;
+  /** "Don't analyze new items", or null when it could not be read. */
+  skipAiByDefault: boolean | null;
   /** When the list was read: "Last used" is worded from this moment and does not tick. */
   loadedAt: number;
 };
@@ -44,6 +47,6 @@ export async function loadSettings(): Promise<SettingsPage> {
   } catch {
     // The address is a courtesy; the page works without it.
   }
-  const tokens = await readTokens(supabase, user.id);
-  return { owner: user.id, email, tokens, loadedAt: Date.now() };
+  const [tokens, skipAiByDefault] = await Promise.all([readTokens(supabase, user.id), readSkipAiByDefault(supabase, user.id)]);
+  return { owner: user.id, email, tokens, skipAiByDefault, loadedAt: Date.now() };
 }

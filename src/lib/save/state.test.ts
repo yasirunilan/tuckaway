@@ -2,7 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
-import { addedFor, EMPTY_DRAFT, INITIAL_SAVE_STATE, saveReducer, type Draft, type SaveAction, type SaveState } from "./state";
+import {
+  addedFor,
+  EMPTY_DRAFT,
+  INITIAL_SAVE_STATE,
+  saveReducer,
+  sheetSkipAi,
+  sheetSkipAiNote,
+  skipAiSetting,
+  wireSkipAi,
+  type Draft,
+  type SaveAction,
+  type SaveState,
+} from "./state";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -81,19 +93,20 @@ describe("whose rows the shared state holds (threat 53)", () => {
 });
 
 describe("the add sheet", () => {
-  it("opens empty, with the switch off, the first time and after every save", () => {
+  it("opens empty, with the switch untouched, the first time and after every save", () => {
     const first = run([{ type: "open" }]);
     expect(first).toMatchObject({ open: true, key: 1, draft: EMPTY_DRAFT, error: null });
     // The draft was saved: nothing of it is kept, the switch included.
-    const next = run([{ type: "close_if", key: 1 }, { type: "open" }], { ...first, draft: { ...draft("saved"), skipAi: true } });
+    const next = run([{ type: "close_if", key: 1 }, { type: "open" }], { ...first, draft: { ...draft("saved"), skipAiChoice: true } });
     expect(next).toMatchObject({ open: true, key: 2, draft: EMPTY_DRAFT, error: null });
   });
 
   it.each([
     ["text", { ...EMPTY_DRAFT, text: "half a thought" }],
-    ["the switch on", { ...EMPTY_DRAFT, skipAi: true }],
+    ["the switch turned on", { ...EMPTY_DRAFT, skipAiChoice: true }],
     ["an image", { ...EMPTY_DRAFT, image: { blob: new Blob(["x"]), contentType: "image/webp" as const, previewUrl: "blob:x" } as Draft["image"] }],
-    ["an attempt already made", { ...draft("tried once"), skipAi: true }],
+    ["an attempt already made", { ...draft("tried once"), skipAiChoice: true }],
+    ["text and the switch turned off against the setting", { ...draft("analyze this one"), skipAiChoice: false }],
   ])("keeps a draft with %s when the sheet is closed, and opens with it next time", (_what, left) => {
     const closed = run([{ type: "open" }, { type: "close", draft: left }]);
     expect(closed).toMatchObject({ open: false, draft: left, error: null });
@@ -104,6 +117,9 @@ describe("the add sheet", () => {
   it.each([
     ["nothing in it", EMPTY_DRAFT],
     ["only spaces in it", { ...EMPTY_DRAFT, text: "  \n " }],
+    // On only because of the setting, or turned off for an item that has nothing in it.
+    ["only an untouched switch", { ...EMPTY_DRAFT, skipAiChoice: null }],
+    ["only the switch turned off", { ...EMPTY_DRAFT, skipAiChoice: false }],
   ])("keeps nothing when the sheet is closed with %s", (_what, left) => {
     const again = run([{ type: "open" }, { type: "close", draft: left }, { type: "open" }]);
     expect(again.draft).toEqual(EMPTY_DRAFT);
@@ -261,5 +277,70 @@ describe("when the server says the account has changed", () => {
     const stale = saveReducer(withRows(), { type: "account_changed" });
     expect(saveReducer(stale, { type: "claim", owner: ALICE }).stale).toBe(true);
     expect(saveReducer(stale, { type: "account_changed" })).toBe(stale);
+  });
+});
+
+describe("the sheet's switch and the owner's \"Don't analyze new items\"", () => {
+  // choice: null untouched, true turned on, false turned off. setting: null when not known.
+  it.each([
+    // setting off: as before the setting existed, but nothing is sent unless the owner chose on
+    [null, false, false, undefined, null],
+    [true, false, true, true, null],
+    [false, false, false, undefined, null],
+    // setting on: the switch starts on and says why; turning it off is the one way to send false
+    [null, true, true, true, "On because of your setting for new items."],
+    [false, true, false, false, "This item will be analyzed. Your setting stays on."],
+    [true, true, true, true, "On because of your setting for new items."],
+    // not known: drawn off, and nothing sent unless the owner chose
+    [null, null, false, undefined, null],
+    [true, null, true, true, null],
+    [false, null, false, undefined, null],
+  ] as const)("choice %s with setting %s: shows %s, sends %s, notes %j", (choice, setting, shows, sends, said) => {
+    expect(sheetSkipAi(choice, setting)).toBe(shows);
+    expect(wireSkipAi(choice, setting)).toBe(sends);
+    expect(sheetSkipAiNote(choice, setting)).toBe(said);
+  });
+
+  it("never sends false unless the owner turned the switch off while the setting was on (threat 102)", () => {
+    for (const choice of [null, true, false] as const) {
+      for (const setting of [null, true, false] as const) {
+        if (wireSkipAi(choice, setting) === false) expect([choice, setting]).toEqual([false, true]);
+      }
+    }
+  });
+
+  it("a stale tab, drawn before the setting was turned on elsewhere, sends nothing, so the server's setting decides", () => {
+    expect(wireSkipAi(null, false)).toBeUndefined();
+  });
+
+  it("is told the setting for the account whose rows it holds, and keeps it across that account's claim", () => {
+    const told = run([{ type: "setting", owner: ALICE, skipAiByDefault: true }, { type: "claim", owner: ALICE }]);
+    expect(skipAiSetting(told)).toBe(true);
+    expect(skipAiSetting(saveReducer(told, { type: "setting", owner: ALICE, skipAiByDefault: false }))).toBe(false);
+  });
+
+  it("never takes in another account's setting, and drops one when another account claims the state", () => {
+    const alice = run([{ type: "claim", owner: ALICE }, { type: "setting", owner: ALICE, skipAiByDefault: true }]);
+    expect(saveReducer(alice, { type: "setting", owner: BOB, skipAiByDefault: false })).toBe(alice);
+    expect(skipAiSetting(saveReducer(alice, { type: "claim", owner: BOB }))).toBeNull();
+    // Told before any list claimed the state, then Bob's list arrives.
+    expect(skipAiSetting(run([{ type: "setting", owner: ALICE, skipAiByDefault: true }, { type: "claim", owner: BOB }]))).toBeNull();
+  });
+
+  it("is not known until the page has said", () => {
+    expect(skipAiSetting(INITIAL_SAVE_STATE)).toBeNull();
+    expect(skipAiSetting(run([{ type: "setting", owner: ALICE, skipAiByDefault: null }]))).toBeNull();
+  });
+
+  it("a kept draft keeps only a touched switch: an untouched one follows the setting as it is when the sheet opens again", () => {
+    const kept = run([
+      { type: "setting", owner: ALICE, skipAiByDefault: false },
+      { type: "open" },
+      { type: "close", draft: { ...draft("half a thought"), skipAiChoice: null } },
+      { type: "setting", owner: ALICE, skipAiByDefault: true },
+      { type: "open" },
+    ]);
+    expect(kept.draft.skipAiChoice).toBeNull();
+    expect(sheetSkipAi(kept.draft.skipAiChoice, skipAiSetting(kept))).toBe(true);
   });
 });

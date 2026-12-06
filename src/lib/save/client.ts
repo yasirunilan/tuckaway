@@ -9,7 +9,12 @@ import { safeStorageUrl } from "@/lib/items/url";
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
-export type TextSave = { id: string; skipAi: boolean } & ({ kind: "link"; url: string } | { kind: "note"; note: string });
+/**
+ * `skipAi` left out: the server follows the owner's "Don't analyze new items"
+ * setting. `false` asks for analysis even with the setting on, so send it
+ * only when the owner chose that for this item (see `wireSkipAi` in state.ts).
+ */
+export type TextSave = { id: string; skipAi?: boolean } & ({ kind: "link"; url: string } | { kind: "note"; note: string });
 
 export type ImageSave = {
   id: string;
@@ -17,7 +22,7 @@ export type ImageSave = {
   contentType: "image/webp" | "image/jpeg";
   /** Blank means no note. */
   note: string;
-  skipAi: boolean;
+  skipAi?: boolean;
 };
 
 const CAPTURE_PATH = "/api/capture";
@@ -51,6 +56,13 @@ function post(fetcher: Fetcher, path: string, body: unknown, owner: string | nul
  */
 export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected" | "refused" | "server" | "failed";
 
+/**
+ * A save's outcome. Once saved, `skipAi` is whether the server stored the
+ * item as "don't analyze", which may come from the owner's setting; null
+ * when the reply did not say.
+ */
+export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcome: Exclude<SaveOutcome, "saved"> };
+
 function refusalOf(status: number, code: unknown): Exclude<SaveOutcome, "saved"> {
   if (status === 401) return "signed_out";
   if (status === 409) {
@@ -72,22 +84,33 @@ async function errorCode(response: Response): Promise<unknown> {
   }
 }
 
+async function storedSkipAi(response: Response): Promise<boolean | null> {
+  try {
+    const skipAi = ((await response.json()) as { skipAi?: unknown } | null)?.skipAi;
+    return typeof skipAi === "boolean" ? skipAi : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What the app's reply means. 201 is a new item and 200 a repeat of one already saved. */
-async function outcomeOf(response: Response): Promise<SaveOutcome> {
-  if (response.status === 201 || response.status === 200) return "saved";
-  return refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined);
+async function resultOf(response: Response): Promise<SaveResult> {
+  if (response.status === 201 || response.status === 200) return { outcome: "saved", skipAi: await storedSkipAi(response) };
+  return { outcome: refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined) };
+}
+
+/** `skipAi` goes in the body only when it was given. */
+function withSkipAi(body: Record<string, unknown>, skipAi: boolean | undefined): Record<string, unknown> {
+  return skipAi === undefined ? body : { ...body, skipAi };
 }
 
 /** Save a link or a note. Never throws. */
-export async function saveText(fetcher: Fetcher, input: TextSave, owner: string | null = null): Promise<SaveOutcome> {
+export async function saveText(fetcher: Fetcher, input: TextSave, owner: string | null = null): Promise<SaveResult> {
   try {
-    const body =
-      input.kind === "link"
-        ? { kind: "link", id: input.id, url: input.url, skipAi: input.skipAi }
-        : { kind: "note", id: input.id, note: input.note, skipAi: input.skipAi };
-    return await outcomeOf(await post(fetcher, CAPTURE_PATH, body, owner));
+    const body = input.kind === "link" ? { kind: "link", id: input.id, url: input.url } : { kind: "note", id: input.id, note: input.note };
+    return await resultOf(await post(fetcher, CAPTURE_PATH, withSkipAi(body, input.skipAi), owner));
   } catch {
-    return "failed";
+    return { outcome: "failed" };
   }
 }
 
@@ -97,13 +120,13 @@ export async function saveText(fetcher: Fetcher, input: TextSave, owner: string 
  * server hands back is used only if it points there, so the image bytes can
  * go nowhere else. Never throws.
  */
-export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase: string, owner: string | null = null): Promise<SaveOutcome> {
+export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase: string, owner: string | null = null): Promise<SaveResult> {
   try {
     const reserved = await post(fetcher, UPLOAD_PATH, { id: input.id, contentType: input.contentType, size: input.blob.size }, owner);
     if (reserved.status === 200) {
       const reply = (await reserved.json()) as { upload?: { url?: unknown; method?: unknown } } | null;
       const target = safeStorageUrl(reply?.upload?.url, storageBase);
-      if (!target || reply?.upload?.method !== "PUT") return "failed";
+      if (!target || reply?.upload?.method !== "PUT") return { outcome: "failed" };
       // To storage, which is another host: the account header is not sent there.
       const uploaded = await fetcher(target, {
         method: "PUT",
@@ -113,18 +136,18 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase:
       });
       // Storage's own 401 says nothing about the app's session.
       // A link that storage no longer honours is replaced by the next try.
-      if (!uploaded.ok) return uploaded.status === 401 || uploaded.status === 403 ? "refused" : refusalOf(uploaded.status, undefined);
+      if (!uploaded.ok) return { outcome: uploaded.status === 401 || uploaded.status === 403 ? "refused" : refusalOf(uploaded.status, undefined) };
     } else {
       // 409 with `upload_exists`: an earlier try already uploaded the file and
       // only the last step was lost. Anything else is the end of this attempt.
       const code = reserved.status === 409 ? await errorCode(reserved) : undefined;
-      if (code !== "upload_exists") return refusalOf(reserved.status, code);
+      if (code !== "upload_exists") return { outcome: refusalOf(reserved.status, code) };
     }
 
-    const confirm: Record<string, unknown> = { kind: "image", id: input.id, contentType: input.contentType, skipAi: input.skipAi };
+    const confirm = withSkipAi({ kind: "image", id: input.id, contentType: input.contentType }, input.skipAi);
     if (input.note.trim() !== "") confirm.note = input.note;
-    return await outcomeOf(await post(fetcher, CAPTURE_PATH, confirm, owner));
+    return await resultOf(await post(fetcher, CAPTURE_PATH, confirm, owner));
   } catch {
-    return "failed";
+    return { outcome: "failed" };
   }
 }

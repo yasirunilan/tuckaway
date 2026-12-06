@@ -94,7 +94,7 @@ describe("openTokenContext", () => {
 describe("saving with a token", () => {
   it("hands the database the hash and the item, and no user id", async () => {
     const ctx = await open();
-    expect(await ctx!.insertItem({ id: ID, kind: "link", source_url: "https://example.com/", skip_ai: true })).toBe("created");
+    expect(await ctx!.insertItem({ id: ID, kind: "link", source_url: "https://example.com/", skip_ai: true })).toEqual({ outcome: "created", skipAi: null });
     const call = calls.at(-1)!;
     expect(call.name).toBe("capture_with_token");
     expect(call.args).toEqual({
@@ -112,9 +112,25 @@ describe("saving with a token", () => {
     expect(Object.keys(call.args).some((name) => /user/.test(name) && name !== "p_user_note")).toBe(false);
   });
 
-  it.each(["created", "duplicate", "conflict"] as const)("passes on %s", async (outcome) => {
+  it.each([
+    [false, null],
+    [undefined, null],
+    [true, true],
+  ] as const)("sends skipAi %s as %s: a token can ask for \"don't analyze\", never for analysis", async (skipAi, sent) => {
+    const row: NewItem = { id: ID, kind: "note", user_note: "x" };
+    if (skipAi !== undefined) row.skip_ai = skipAi;
+    await (await open())!.insertItem(row);
+    expect(calls.at(-1)!.args.p_skip_ai).toBe(sent);
+  });
+
+  it.each(["created", "duplicate"] as const)("passes on %s, and never learns what was stored", async (outcome) => {
     replies.capture_with_token = { data: outcome, error: null };
-    expect(await (await open())!.insertItem(note)).toBe(outcome);
+    expect(await (await open())!.insertItem(note)).toEqual({ outcome, skipAi: null });
+  });
+
+  it("passes on conflict", async () => {
+    replies.capture_with_token = { data: "conflict", error: null };
+    expect(await (await open())!.insertItem(note)).toEqual({ outcome: "conflict" });
   });
 
   it.each(["unauthorized", "over_limit"] as const)("refuses when the database says %s", async (reason) => {

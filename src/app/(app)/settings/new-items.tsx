@@ -1,0 +1,131 @@
+"use client";
+
+import { useReducer } from "react";
+
+import { Button } from "@/components/button";
+import { Switch } from "@/components/switch";
+import { getSkipAiByDefault, setSkipAiByDefault } from "@/lib/settings/manage";
+import { changeFailedMessage, initialSkipAiSection, shownSkipAi, skipAiReducer, type SkipAiSection } from "@/lib/settings/screen";
+import { callServer } from "@/lib/tokens/call";
+
+import { useSave } from "../save-provider";
+import { ErrorLine, SignedOut } from "./messages";
+
+// The "New items" section: the owner's "Don't analyze new items" setting.
+// Wording and measurements in docs/DESIGN.md, "Don't analyze by default".
+// The rules are in src/lib/settings/screen.ts; this draws them and makes the
+// calls. The server applies the stored setting to every save, so nothing else
+// depends on this page.
+
+const SWITCH_ID = "setting-skip-ai";
+const LABEL = "Don't analyze new items";
+const HELPER = "New items are never sent to an AI provider, and search finds them only by their link and your note.";
+const NOTE = "This changes only items you save from now on.";
+
+const fetcher = (input: string, init: RequestInit) => fetch(input, init);
+
+/** The section label: the same as every other on the page. */
+export function NewItemsHeading({ className }: { className: string }) {
+  return (
+    <h2 id="new-items-heading" className={className}>
+      New items
+    </h2>
+  );
+}
+
+/** Stands in for the row while the setting is read: a `sunken` bar 56px tall. */
+export function SettingRowLoading() {
+  return <div aria-hidden="true" className="mx-4 mt-4 h-14 rounded-control bg-sunken md:mx-0" />;
+}
+
+type NewItemsProps = {
+  owner: string;
+  /** What the server held when the page was drawn, or null when it could not be read. */
+  initial: boolean | null;
+  headingClassName: string;
+  /** For tests: the state to start from. */
+  state?: SkipAiSection;
+};
+
+export function NewItems({ owner, initial, headingClassName, state }: NewItemsProps) {
+  const { dispatch: tell } = useSave();
+  const [section, act] = useReducer(skipAiReducer, state ?? initialSkipAiSection(initial));
+  const shown = shownSkipAi(section);
+  const saving = section.pending !== null;
+
+  /** A refusal that is not this section's to show: the whole screen goes. */
+  function changed(error: string): boolean {
+    if (error !== "account_changed") return false;
+    tell({ type: "account_changed" });
+    return true;
+  }
+
+  async function change(value: boolean) {
+    if (section.held === null || saving) return;
+    act({ type: "change_start", value });
+    const result = await callServer(() => setSkipAiByDefault(owner, value), fetcher, owner);
+    if (result.ok) {
+      act({ type: "changed", value: result.value });
+      // The add sheet, if it is drawn again in this visit, starts from the new value.
+      tell({ type: "setting", owner, skipAiByDefault: result.value });
+      return;
+    }
+    if (changed(result.error)) return;
+    act({ type: "change_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+  }
+
+  async function reload() {
+    if (section.load.busy) return;
+    act({ type: "load_start" });
+    const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
+    if (result.ok) {
+      act({ type: "loaded", value: result.value });
+      tell({ type: "setting", owner, skipAiByDefault: result.value });
+      return;
+    }
+    if (changed(result.error)) return;
+    act({ type: "load_failed", error: result.error === "signed_out" ? "signed_out" : "failed" });
+  }
+
+  return (
+    <section aria-labelledby="new-items-heading" className="mt-6">
+      <NewItemsHeading className={headingClassName} />
+      {shown === null ? (
+        section.load.busy ? (
+          <SettingRowLoading />
+        ) : (
+          <div className="mt-4 px-4 md:px-0">
+            <div role="alert">{section.load.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load this setting. Check your connection and try again.</ErrorLine>}</div>
+            {section.load.error === "signed_out" ? null : (
+              <Button variant="outlined" onClick={() => void reload()} className="mt-3 w-auto!">
+                Try again
+                {/* Another "Try again" on this page reloads the tokens. */}
+                <span className="sr-only"> loading this setting</span>
+              </Button>
+            )}
+          </div>
+        )
+      ) : (
+        <div className="mt-4 px-4 md:px-0">
+          <Switch
+            id={SWITCH_ID}
+            label={LABEL}
+            helper={HELPER}
+            note={saving ? "Saving…" : NOTE}
+            checked={shown}
+            busy={saving}
+            settingsRow
+            onChange={(checked) => void change(checked)}
+          />
+          {/* Always present, so a failure is announced when it appears. */}
+          <div role="alert" className="mt-2 empty:hidden">
+            {section.error === "signed_out" ? <SignedOut /> : section.error === "failed" && section.held !== null ? <ErrorLine>{changeFailedMessage(section.held)}</ErrorLine> : null}
+          </div>
+        </div>
+      )}
+      <p role="status" className="sr-only">
+        {section.announcement}
+      </p>
+    </section>
+  );
+}
