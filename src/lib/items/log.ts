@@ -20,7 +20,7 @@ const ALLOWED = {
 } as const;
 
 export type ItemLogFields = {
-  event: "detail" | "text" | "image_link" | "retry";
+  event: "detail" | "text" | "image_link" | "retry" | "delete";
   /** Only for an item that was found: an id from the request is never logged. */
   itemId?: string;
   kind?: string;

@@ -375,7 +375,8 @@ describe("an import's own rules", () => {
   it("14. keeps an import when its items are deleted, and deletes it with its account", async () => {
     const own = await newImport(a);
     const ids = await addImported(a, own, 2);
-    await a.client.from("items").delete().in("id", ids);
+    // Through delete_item, the only way a signed-in user deletes an item (USE-45).
+    for (const id of ids) expect((await a.client.rpc("delete_item", { p_item_id: id })).data).toBe("deleted");
     expect((await admin.from("items").select("id").in("id", ids)).data).toEqual([]);
     expect((await importRows(own)).map((row) => row.id)).toEqual([own]);
 

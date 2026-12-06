@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { noteDeleted, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemSource, type ListItem } from "@/lib/items/summary";
 import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 import { searchReducer, startSearch, type SearchAction, type SearchState } from "@/lib/search/state";
@@ -71,6 +72,8 @@ const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "aria-hidden", "focusable", "dateTime"],
   ...["src", "alt", "loading", "decoding", "referrerPolicy"],
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
+  // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
+  ...["data-return-focus", "tabindex"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 
@@ -534,5 +537,45 @@ describe("search on home", () => {
     const html = renderLoadError(ALICE, INITIAL_SAVE_STATE);
     expect(html).toContain('role="search"');
     expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("Couldn&#x27;t load your items"));
+  });
+});
+
+describe("after the item page deleted an item (USE-45)", () => {
+  const row = (id: string) => toListItem(source({ id, title: `Row ${id.slice(0, 4)}` }));
+  const KEPT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const GONE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+  afterEach(() => resetOpened());
+
+  it("leaves the deleted row out and says so under the search box", () => {
+    noteDeleted(ALICE, GONE, "announce");
+    const html = render([row(KEPT), row(GONE)]);
+    expect(html).toContain(`/items/${KEPT}`);
+    expect(html).not.toContain(`/items/${GONE}`);
+    expect(html).toContain("Item deleted.");
+    expect(html.indexOf("Item deleted.")).toBeGreaterThan(html.indexOf('role="search"'));
+  });
+
+  it("shows the line on the empty state when the last item was deleted", () => {
+    noteDeleted(ALICE, GONE, "announce");
+    const html = render([row(GONE)]);
+    expect(html).toContain("Nothing saved yet");
+    expect(html).toContain("Item deleted.");
+    expect(html.indexOf("Item deleted.")).toBeLessThan(html.indexOf("Nothing saved yet"));
+    expect(html).not.toContain(`/items/${GONE}`);
+  });
+
+  it("shows nothing of another account's delete", () => {
+    noteDeleted(BOB, GONE, "announce");
+    const html = render([row(KEPT), row(GONE)]);
+    expect(html).toContain(`/items/${GONE}`);
+    expect(html).not.toContain("Item deleted.");
+  });
+
+  it("puts no saved data in the line", () => {
+    noteDeleted(ALICE, GONE, "focus");
+    const html = render([row(GONE)]);
+    expect(html).not.toContain("Row bbbb");
+    expect(html).toMatch(/<p tabindex="-1"[^>]*><svg[^>]*>.*?<\/svg><span>Item deleted\.<\/span><\/p>/);
   });
 });

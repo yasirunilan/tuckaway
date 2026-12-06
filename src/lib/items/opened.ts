@@ -5,11 +5,12 @@ import type { ListItem } from "./summary";
 // and nowhere else: never in the address, never in storage. A reload, a
 // sign-in or a sign-out loads a new document and starts it empty.
 //
-// It holds two things. Which row was opened, so that "Back" can go one step
-// back in history and the list can put focus back on that row. And what the
-// item page last saw of an item, so that a row whose item became ready while
-// it was open says so on return. The second is kept per account and handed
-// only to the account it was noted for.
+// It holds three things. Which row was opened, so that "Back" can go one step
+// back in history and the list can put focus back on that row. What the item
+// page last saw of an item, so that a row whose item became ready while it
+// was open says so on return. And which items the item page deleted (USE-45).
+// The last two are kept per account and handed only to the account they were
+// noted for.
 
 export const itemPath = (id: string): string | null => (isUuid(id) ? `/items/${id}` : null);
 
@@ -62,7 +63,7 @@ export function noteSeen(owner: string, id: string, row: SeenRow): void {
   if (before && before.status === row.status && before.title === row.title && before.site === row.site && before.notAnalyzed === row.notAnalyzed) return;
   rows.set(id, row);
   seen = { owner, rows };
-  for (const watcher of watchers) watcher();
+  changed();
 }
 
 export function watchSeen(onChange: () => void): () => void {
@@ -86,8 +87,90 @@ export function withSeen<Row extends ListItem>(rows: Row[], seenRows: ReadonlyMa
   });
 }
 
+// Items deleted in this visit, per account, and the "Item deleted." line home
+// shows afterwards. Ids only: never a title, an address or anything saved.
+// The list and search results drop these rows and their picture links
+// without asking the server again, and an item page kept by the router for
+// one of them shows "Page not found" when it is shown again.
+
+/**
+ * How home shows the line: read out once when the owner came back through
+ * history (`announce`, then `announced`), or focused once when home was
+ * opened in the item's place (`focus`, then `focused`).
+ */
+export type DeletedNotice = { owner: string; mode: "announce" | "announced" | "focus" | "focused" };
+
+type Deleted = { owner: string; ids: ReadonlySet<string> };
+
+let deleted: Deleted | null = null;
+let notice: DeletedNotice | null = null;
+const NO_IDS: ReadonlySet<string> = new Set();
+
+function changed() {
+  for (const watcher of watchers) watcher();
+}
+
+/** The item page deleted `owner`'s item. Anything noted for another account is dropped first. */
+export function noteDeleted(owner: string, id: string, mode: "announce" | "focus"): void {
+  if (!isUuid(id)) return;
+  deleted = { owner, ids: new Set([...(deleted?.owner === owner ? deleted.ids : []), id]) };
+  notice = { owner, mode };
+  changed();
+}
+
+/** The ids of `owner`'s items deleted in this visit. Never another account's. */
+export function deletedFor(owner: string): ReadonlySet<string> {
+  return deleted?.owner === owner ? deleted.ids : NO_IDS;
+}
+
+/** The line to show on `owner`'s home, if any. */
+export function deletedNoticeFor(owner: string): DeletedNotice | null {
+  return notice?.owner === owner ? notice : null;
+}
+
+/** The line is read out, or has been focused, once; from then on it is only shown. */
+export function noticeShown(owner: string): void {
+  if (notice?.owner !== owner) return;
+  if (notice.mode === "announce") notice = { owner, mode: "announced" };
+  else if (notice.mode === "focus") notice = { owner, mode: "focused" };
+  else return;
+  changed();
+}
+
+/** The line goes: the owner typed a search, saved, asked for more, or left home. */
+export function clearDeletedNotice(): void {
+  if (!notice) return;
+  notice = null;
+  changed();
+}
+
+/** The rows without those deleted in this visit. */
+export function withoutDeleted<Row extends { id: string }>(rows: Row[], ids: ReadonlySet<string>): Row[] {
+  return ids.size === 0 ? rows : rows.filter((row) => !ids.has(row.id));
+}
+
+/**
+ * Where focus goes on home when the item at `path` was deleted and its row is
+ * gone: the row that took its place, else the row above, else null (the
+ * caller then focuses the empty state or the "No matches" heading). `rows`
+ * are the rows as they were, deleted ones included.
+ */
+export function replacementPath(rows: readonly { id: string }[], path: string, ids: ReadonlySet<string>): string | null {
+  const at = rows.findIndex((row) => itemPath(row.id) === path);
+  if (at === -1) return null;
+  const after = rows.slice(at + 1).find((row) => !ids.has(row.id));
+  const before = rows
+    .slice(0, at)
+    .reverse()
+    .find((row) => !ids.has(row.id));
+  const next = after ?? before;
+  return next ? itemPath(next.id) : null;
+}
+
 /** For tests: forget everything. */
 export function resetOpened(): void {
   opened = null;
   seen = null;
+  deleted = null;
+  notice = null;
 }

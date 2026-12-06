@@ -135,6 +135,13 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
       return storage.createUploadUrl(path);
     },
 
+    async idDeleted(id) {
+      // The owner comes from the token inside the database, never from here.
+      const { data, error } = await client.rpc("capture_id_deleted", { p_token_hash: tokenHash, p_id: id }).abortSignal(AbortSignal.timeout(timeoutMs));
+      if (error || typeof data !== "boolean") throw new CaptureBackendError("lookup");
+      return data;
+    },
+
     async fileInfo(path) {
       if (!ownFolder(path)) throw new CaptureBackendError("file_info");
       return storage.fileInfo(path);

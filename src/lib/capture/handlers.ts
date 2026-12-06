@@ -233,6 +233,11 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
       deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
       return refuse(409, "upload_exists");
     }
+    if (result.outcome === "conflict") {
+      // The same reply as the save gives for this id, so it says nothing new.
+      deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
+      return refuse(409, "id_conflict");
+    }
     deps.log({ event: "upload_reserve", itemId: result.id, kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
     return reply(200, { id: result.id, upload: result.upload });
   } catch {

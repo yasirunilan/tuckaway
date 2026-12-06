@@ -82,15 +82,15 @@ type Reply<Own extends string> = { body: Record<string, unknown> } | Refusal | O
  * only as a checked UUID. `own` are the endpoint's own refusal codes the
  * caller wants told apart; any other refusal is `failed`.
  */
-async function ask<Own extends string = never>(fetcher: Fetcher, method: "GET" | "POST", id: string, suffix: "" | "/text" | "/image-link" | "/retry", owner: string, own: readonly Own[] = []): Promise<Reply<Own>> {
+async function ask<Own extends string = never>(fetcher: Fetcher, method: "GET" | "POST" | "DELETE", id: string, suffix: "" | "/text" | "/image-link" | "/retry", owner: string, own: readonly Own[] = []): Promise<Reply<Own>> {
   if (!isUuid(id)) return "not_found";
   try {
     const headers: Record<string, string> = { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner };
-    if (method === "POST") headers["content-type"] = "application/json";
+    if (method !== "GET") headers["content-type"] = "application/json";
     const response = await fetcher(`/api/items/${id}${suffix}`, {
       method,
       headers,
-      body: method === "POST" ? "{}" : undefined,
+      body: method !== "GET" ? "{}" : undefined,
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -101,6 +101,8 @@ async function ask<Own extends string = never>(fetcher: Fetcher, method: "GET" |
       if (response.status === 409 && refusal?.error === "account_changed") return "account_changed";
       return own.find((code) => code === refusal?.error) ?? "failed";
     }
+    // Told apart from "no usable answer" only where the caller asks for it.
+    if (response.status >= 500 && response.status <= 599) return own.find((code) => code === "server_error") ?? "failed";
     if (response.status !== 200) return "failed";
     const body = (await response.json()) as Record<string, unknown> | null;
     if (body === null || typeof body !== "object") return "failed";
@@ -148,4 +150,19 @@ export async function retryItem(fetcher: Fetcher, id: string, owner: string): Pr
   const result = RETRY_RESULTS.find((word) => word === reply.body.result);
   if (!result) return "failed";
   return result === "ready" ? "ready" : "waiting";
+}
+
+/**
+ * Delete the item. `deleted` also covers `not_found`: an item already gone,
+ * from another tab or device, is what the owner asked for. That reading is
+ * safe only because the request names the page's account, so "not found"
+ * never stands for an item that another account's session cannot see.
+ * `server_error`: the server answered and the item is still saved.
+ * `failed`: no usable answer.
+ */
+export async function deleteItem(fetcher: Fetcher, id: string, owner: string): Promise<"deleted" | "server_error" | Exclude<Refusal, "not_found">> {
+  const reply = await ask<"server_error">(fetcher, "DELETE", id, "", owner, ["server_error"]);
+  if (reply === "not_found") return "deleted";
+  if (typeof reply === "string") return reply;
+  return reply.body.result === "deleted" ? "deleted" : "failed";
 }

@@ -77,6 +77,7 @@ describe("the rest of the schema", () => {
   // alphabetical order.
   const API_FUNCTIONS = [
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
+    { name: "delete_item", arguments: "p_item_id uuid", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
@@ -84,8 +85,8 @@ describe("the rest of the schema", () => {
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
-  // tests/db/imports.test.ts). Never a user.
-  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], check_import: ["p_import_id"] };
+  // tests/db/imports.test.ts, tests/db/delete.test.ts). Never a user.
+  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], check_import: ["p_import_id"], delete_item: ["p_item_id"] };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
     const functions = await sql`
@@ -130,6 +131,7 @@ describe("the rest of the schema", () => {
   // cross-account tests for the function. One entry per line, in
   // alphabetical order.
   const SERVICE_FUNCTIONS = [
+    "capture_id_deleted",
     "capture_with_token",
     "claim_jobs",
     "complete_enrich_job",

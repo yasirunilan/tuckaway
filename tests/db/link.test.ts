@@ -296,8 +296,8 @@ describe("a link changed by its owner while the page is being fetched", () => {
     const { ai, calls } = countedAi();
     const { result, web, lines } = run(PAGE, () => ai, {
       afterFetch: async () => {
-        const deleted = await a.client.from("items").delete().eq("id", link.itemId).select("id");
-        expect(deleted.data).toHaveLength(1);
+        const deleted = await a.client.rpc("delete_item", { p_item_id: link.itemId });
+        expect(deleted.data).toBe("deleted");
       },
     });
     // The job row went with the item, so there is nothing left to mark.
