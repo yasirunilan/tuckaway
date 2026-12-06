@@ -141,6 +141,7 @@ describe("the rest of the schema", () => {
     "complete_enrich_job",
     "create_capture_token",
     "fail_job",
+    "record_ai_credit",
     "release_job",
     "verify_capture_token",
   ];

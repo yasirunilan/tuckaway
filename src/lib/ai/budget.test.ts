@@ -22,14 +22,17 @@ function failure(env: Record<string, string | undefined>): BudgetConfigError {
 }
 
 describe("readBudgetSettings", () => {
-  it("takes the owner's ceilings and the default model's prices when nothing is set", () => {
+  it("takes the owner's ceiling and the default model's prices when nothing is set", () => {
     // No key is needed to price a model.
     expect(readBudgetSettings({})).toEqual({
       userCeilingUsd: DEFAULT_CEILINGS_USD.perUser,
-      deploymentCeilingUsd: DEFAULT_CEILINGS_USD.deployment,
       prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 },
     });
-    expect(DEFAULT_CEILINGS_USD).toEqual({ perUser: 0.3, deployment: 0.6 });
+    expect(DEFAULT_CEILINGS_USD).toEqual({ perUser: 0.3 });
+  });
+
+  it("has no ceiling for the whole deployment, and ignores the old setting (the owner's decision of 6 December 2026)", () => {
+    expect(Object.keys(readBudgetSettings({ AI_DAILY_CEILING_DEPLOYMENT_USD: "not a number" })).sort()).toEqual(["prices", "userCeilingUsd"]);
   });
 
   it("takes the default prices of the gateway models, embed included", () => {
@@ -47,27 +50,25 @@ describe("readBudgetSettings", () => {
     expect(cost).toBeCloseTo(0.0049, 4);
   });
 
-  it("reads the five settings", () => {
+  it("reads the four settings", () => {
     expect(
       readBudgetSettings({
         ...GATEWAY,
-        AI_DAILY_CEILING_PER_USER_USD: "1.5",
-        AI_DAILY_CEILING_DEPLOYMENT_USD: " 3 ",
+        AI_DAILY_CEILING_PER_USER_USD: " 1.5 ",
         AI_DESCRIBE_INPUT_PRICE_PER_MTOK: "0.25",
         AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK: "1000",
         AI_EMBED_PRICE_PER_MTOK: ".5",
       }),
-    ).toEqual({ userCeilingUsd: 1.5, deploymentCeilingUsd: 3, prices: { describeInput: 0.25, describeOutput: 1000, embed: 0.5 } });
+    ).toEqual({ userCeilingUsd: 1.5, prices: { describeInput: 0.25, describeOutput: 1000, embed: 0.5 } });
   });
 
   it("accepts 0 everywhere, which turns paid calls off", () => {
     const zero = readBudgetSettings({
-      AI_DAILY_CEILING_PER_USER_USD: "0",
-      AI_DAILY_CEILING_DEPLOYMENT_USD: "0.0",
+      AI_DAILY_CEILING_PER_USER_USD: "0.0",
       AI_DESCRIBE_INPUT_PRICE_PER_MTOK: "0",
       AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK: "0",
     });
-    expect(zero).toMatchObject({ userCeilingUsd: 0, deploymentCeilingUsd: 0, prices: { describeInput: 0, describeOutput: 0 } });
+    expect(zero).toMatchObject({ userCeilingUsd: 0, prices: { describeInput: 0, describeOutput: 0 } });
   });
 
   it("gives a default price only to its own model", () => {
@@ -90,7 +91,6 @@ describe("readBudgetSettings", () => {
 
   const SETTINGS = [
     "AI_DAILY_CEILING_PER_USER_USD",
-    "AI_DAILY_CEILING_DEPLOYMENT_USD",
     "AI_DESCRIBE_INPUT_PRICE_PER_MTOK",
     "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK",
     "AI_EMBED_PRICE_PER_MTOK",
@@ -127,13 +127,12 @@ describe("the models, read for pricing", () => {
 });
 
 describe("budgetArgs", () => {
-  it("sends the prices and the ceilings, and nothing else", () => {
+  it("sends the prices and the user's ceiling, and nothing else", () => {
     expect(budgetArgs(readBudgetSettings(GATEWAY))).toEqual({
       p_price_input: 0.1,
       p_price_output: 0.5,
       p_price_embed: 0.02,
       p_user_ceiling: 0.3,
-      p_deployment_ceiling: 0.6,
     });
   });
 });

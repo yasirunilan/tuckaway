@@ -11,7 +11,6 @@ export type WorkerErrorCode =
   | "ai_busy"
   | "ai_refused"
   | "ai_ceiling_user"
-  | "ai_ceiling_deployment"
   | "ai_ceiling_unknown"
   | "timeout"
   | "internal"

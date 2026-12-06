@@ -2,10 +2,13 @@ import type { BudgetStatus } from "./status";
 
 // The words and rules of the "reading is paused" notice (docs/DESIGN.md, "AI
 // spending ceiling (USE-38)"). Pure, so the screens and their tests share
-// them. Nothing here comes from an item, and the deployment's total never
-// reaches the browser to be shown.
+// them. Nothing here comes from an item, and no amount but the user's own
+// use and limit reaches the browser to be shown.
 
-const PAUSED = [null, "user", "deployment", "off"];
+const PAUSED = [null, "user", "off", "credit"];
+
+/** The words for an AI account out of credit, given by the owner on 6 December 2026. Line 1 and line 2 of the notice. */
+export const CREDIT_OUT = { line1: "Reading is paused: this Tuckaway's AI credit has run out.", line2: "What you save is kept and read once credit is added." } as const;
 const amount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1_000_000;
 
 /** A `budget` field of a reply, checked field by field, or null when it is not one. */
@@ -18,10 +21,14 @@ export function parseBudgetStatus(value: unknown): BudgetStatus | null {
   return { spentUsd: budget.spentUsd, ceilingUsd: budget.ceilingUsd, paused: budget.paused as BudgetStatus["paused"], resumesAt };
 }
 
-/** Whether reading is held back right now. A pause ends at `resumesAt`, even before the page hears of it. */
+/**
+ * Whether reading is held back right now. The user's own pause ends at
+ * `resumesAt`, even before the page hears of it; "off" and "credit" last
+ * until the server says otherwise.
+ */
 export function pausedNow(budget: BudgetStatus | null, now: number): BudgetStatus["paused"] {
   if (!budget?.paused) return null;
-  if (budget.paused === "off") return "off";
+  if (budget.paused === "off" || budget.paused === "credit") return budget.paused;
   const resumes = budget.resumesAt ? Date.parse(budget.resumesAt) : Number.NaN;
   return Number.isFinite(resumes) && resumes > now ? budget.paused : null;
 }
@@ -96,8 +103,9 @@ export function noticeText(
           : `This Tuckaway's daily AI limit is $0, so the ${n(where.waiting)} waiting won't be described. ${where.waiting === 1 ? "It's" : "They're"} in your list.`,
     };
   }
-  if (paused === "deployment") {
-    return { icon: "pause", line1: `Reading is paused for everyone${until}`, line2: `This Tuckaway has reached its daily AI limit. ${after}` };
+  if (paused === "credit") {
+    // No amount and no time: credit comes back when someone adds it.
+    return { icon: "pause", line1: CREDIT_OUT.line1, line2: CREDIT_OUT.line2 };
   }
   return {
     icon: "pause",
@@ -110,13 +118,15 @@ export function noticeText(
 export function backlogNote(waiting: number, budget: BudgetStatus, paused: NonNullable<BudgetStatus["paused"]>, now: number, inBrowser: boolean): string {
   const lead = `${n(waiting)} imported ${waiting === 1 ? "image is" : "images are"} waiting.`;
   if (paused === "off") return `${lead} Reading is turned off.`;
+  if (paused === "credit") return `${lead} ${CREDIT_OUT.line1}`;
   const until = inBrowser && budget.resumesAt ? untilText(budget.resumesAt, now) : "";
-  return `${lead} Reading is paused${paused === "deployment" ? " for everyone" : ""}${until}.`;
+  return `${lead} Reading is paused${until}.`;
 }
 
 /** Said once, from the import page's status region, when a check first reports a pause in this visit. */
 export function pauseAnnouncement(budget: BudgetStatus, paused: NonNullable<BudgetStatus["paused"]>, now: number): string {
   if (paused === "off") return "Reading is turned off.";
+  if (paused === "credit") return CREDIT_OUT.line1;
   const until = budget.resumesAt ? untilText(budget.resumesAt, now) : "";
-  return `Reading paused${paused === "deployment" ? " for everyone" : ""}${until}.`;
+  return `Reading paused${until}.`;
 }

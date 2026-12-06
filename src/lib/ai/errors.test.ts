@@ -115,6 +115,24 @@ describe("classifyAiError", () => {
       expect(classifyAiError(gateway(name, type, status), NOW)).toEqual(expected);
     });
 
+    it("reads an account out of credit as `account` (USE-38): the gateway's unknown-type error with 402, and the insufficient-funds codes", () => {
+      // An error type the installed gateway does not know becomes its internal-server error, keeping the status and the body.
+      const unknownType = Object.assign(new Error("gateway"), {
+        name: "GatewayInternalServerError",
+        type: "internal_server_error",
+        statusCode: 402,
+        cause: answered(402, { body: JSON.stringify({ error: { type: "insufficient_funds", message: "x" } }) }),
+        [Symbol.for("vercel.ai.gateway.error")]: true,
+      });
+      expect(classifyAiError(unknownType, NOW)).toEqual({ kind: "config", setting: "account" });
+      expect(classifyAiError(answered(402), NOW)).toEqual({ kind: "config", setting: "account" });
+      expect(classifyAiError(answered(400, { body: JSON.stringify({ error: { type: "insufficient_funds" } }) }), NOW)).toEqual({ kind: "config", setting: "account" });
+      // OpenAI's, sent with 429: out of credit, not busy.
+      expect(classifyAiError(answered(429, { body: JSON.stringify({ error: { code: "insufficient_quota", type: "insufficient_quota" } }) }), NOW)).toEqual({ kind: "config", setting: "account" });
+      // A real internal error stays transient.
+      expect(classifyAiError(Object.assign(unknownType, { statusCode: 500, cause: answered(500) }), NOW)).toEqual({ kind: "transient" });
+    });
+
     it("does not take a `type` field from an error that is not the gateway's", () => {
       const other = Object.assign(answered(500), { type: "authentication_error" });
       expect(classifyAiError(other, NOW)).toEqual({ kind: "transient" });

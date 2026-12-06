@@ -163,10 +163,13 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
   useClearDeletedOnLeave();
   // Kept up to date by "Show more", whose reply carries it while a row waits.
   const [budget, setBudget] = useState(firstBudget);
-  // Only while something waits: with nothing pending there is nothing paused
-  // to explain. A pause ends at its time even if no reply says so.
+  // The user's own pause and "off" only while something waits: with nothing
+  // pending there is nothing paused to explain. AI credit that has run out is
+  // shown to every signed-in user, waiting or not, since it also turns search
+  // to keywords. A pause ends at its time even if no reply says so.
   const waiting = importBacklog !== null || items.some((item) => item.status === "pending");
-  const paused = waiting ? pausedNow(budget, now) : null;
+  const current = pausedNow(budget, now);
+  const paused = current === "credit" || waiting ? current : null;
 
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;

@@ -133,12 +133,9 @@ export type WorkerResult = WorkerCounts & {
    * described were handed back with their attempt.
    * `ai_busy`: the provider was rate-limiting or overloaded; the run stopped
    * claiming after that round.
-   * `ai_ceiling`: the deployment's daily AI ceiling is reached; the run
-   * stopped claiming after that round, and its jobs wait for the next UTC
-   * day. A single user's ceiling does not stop a run.
    * `queue_error`: claiming failed; jobs already claimed were still finished.
    */
-  status: "ok" | "ai_config" | "ai_busy" | "ai_ceiling" | "queue_error";
+  status: "ok" | "ai_config" | "ai_busy" | "queue_error";
 };
 
 const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
@@ -188,6 +185,23 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   // by one job stops the run from claiming more: each claim counts an
   // attempt, and the next call would meet the same answer.
   const run = createRunState();
+  // Before the run ends: whether the AI credit has run out, as this run
+  // found it (USE-38). A call answered "the account cannot pay" records it;
+  // otherwise a describe call the provider answered removes the record. A
+  // write that fails is said in the log and changes nothing else: the next
+  // run tries again.
+  const settle = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
+    const state = run.creditOut ? ({ out: true, job: run.creditOut } as const) : run.answered ? ({ out: false } as const) : null;
+    if (state) {
+      try {
+        await deps.queue.recordCredit(state);
+        if (state.out) deps.log({ event: "ai_credit", outcome: "out" });
+      } catch {
+        deps.log({ event: "ai_credit", outcome: "write_failed" });
+      }
+    }
+    return finish(status);
+  };
   while (settings.runBudgetMs - (deps.now() - started) >= settings.minRemainingMs) {
     let jobs;
     try {
@@ -199,7 +213,7 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
         itemKinds,
       });
     } catch {
-      return finish("queue_error");
+      return settle("queue_error");
     }
     if (jobs.length === 0) break;
     counts.claimed += jobs.length;
@@ -208,10 +222,9 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
       jobs.map((job) => processJob(job, { queue: deps.queue, ai, budget, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
     );
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
-    if (run.describeSetting) return finish("ai_config");
-    if (run.busy) return finish("ai_busy");
-    if (run.ceiling) return finish("ai_ceiling");
+    if (run.describeSetting) return settle("ai_config");
+    if (run.busy) return settle("ai_busy");
   }
 
-  return finish("ok");
+  return settle("ok");
 }

@@ -48,12 +48,13 @@ export class SearchBackendError extends Error {
  * What became of the meaning half:
  * `off` no model is set, or the cap is 0; `ok` a vector was used;
  * `failed` the provider threw or returned something unusable; `timeout` it
- * was too slow; `capped` today's cap is reached; `ceiling` a daily AI
- * ceiling is reached; `skipped` the counter or the ceiling could not be read;
+ * was too slow; `capped` today's cap is reached; `ceiling` the user's daily
+ * AI ceiling is reached; `credit_out` the AI provider said the account is
+ * out of credit; `skipped` the counter or the ceiling could not be read;
  * `config_error` the settings are wrong. Only `ok` searched by meaning. The
  * reply to the browser is the same shape in every case.
  */
-export type EmbedOutcome = "off" | "ok" | "failed" | "timeout" | "capped" | "ceiling" | "skipped" | "config_error";
+export type EmbedOutcome = "off" | "ok" | "failed" | "timeout" | "capped" | "ceiling" | "credit_out" | "skipped" | "config_error";
 
 export type Meaning =
   | { state: "off" }
@@ -279,6 +280,9 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
       embed = allowed;
     } else if (!own) {
       embed = "skipped";
+    } else if (own.creditOut) {
+      // The worker recorded that the account cannot pay: a call would only be refused.
+      embed = "credit_out";
     } else if (own.verdict !== "open") {
       embed = "ceiling";
     } else {

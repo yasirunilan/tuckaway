@@ -14,9 +14,9 @@ const SENTINEL = "SENTINEL-c0ffee";
 
 type Stored = { owner: string; skipAi: boolean };
 
-/** $1 a million tokens of every kind, $0.30 a user and $0.60 the deployment. */
-const CEILINGS: BudgetSettings = { userCeilingUsd: 0.3, deploymentCeilingUsd: 0.6, prices: { describeInput: 1, describeOutput: 1, embed: 1 } };
-const usageRow = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, deployment_paused: false, ...change });
+/** $1 a million tokens of every kind, and $0.30 a user. */
+const CEILINGS: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 } };
+const usageRow = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false, ...change });
 type CheckRow = { pending: number; ready: number; failed: number; run: boolean };
 
 /**
@@ -251,8 +251,9 @@ describe("handleCheckImport", () => {
     expect(db.budgetCalls).toHaveLength(1);
   });
 
-  it.each(["user", "deployment"] as const)("starts no run while the %s ceiling is reached, and says until when", async (verdict) => {
-    db.budget(() => ({ data: [verdict === "user" ? usageRow({ input_tokens: 300_000 }) : usageRow({ input_tokens: 300_000 - 1, deployment_paused: true })], error: null }));
+  it("starts no run while the user's ceiling is reached, and says until when", async () => {
+    const verdict = "user";
+    db.budget(() => ({ data: [usageRow({ input_tokens: 300_000 })], error: null }));
     const { response, startsRun } = await check(IMPORT);
     expect(startsRun).toBe(false);
     const body = await response.json();
@@ -260,6 +261,13 @@ describe("handleCheckImport", () => {
     // Nothing is sent: no user, no price, no ceiling.
     expect(db.budgetCalls).toEqual([undefined]);
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
+  });
+
+  it("starts no run while the AI credit has run out, says so with no time and no amount, and the scheduled run is left to find it back", async () => {
+    db.budget(() => ({ data: [usageRow({ input_tokens: 12_300, credit_out: true })], error: null }));
+    const { response, startsRun } = await check(IMPORT);
+    expect(startsRun).toBe(false);
+    expect((await response.json()).budget).toEqual({ spentUsd: 0.0123, ceilingUsd: 0.3, paused: "credit", resumesAt: null });
   });
 
   it("starts no run when the ceiling's settings are wrong", async () => {

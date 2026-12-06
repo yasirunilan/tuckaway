@@ -162,7 +162,7 @@ describe("release_job to the next UTC day (USE-38, a daily AI ceiling)", () => {
   it("chooses the time itself: a caller's own wait is ignored, and a session time zone changes nothing", async () => {
     const job = await runningNote(a, 5, 5);
     // The last attempt: it still does not fail.
-    expect(await release(job, { p_error_code: "ai_ceiling_deployment", p_next_utc_day: true, p_not_before_seconds: 3600 })).toBe("released");
+    expect(await release(job, { p_error_code: "ai_ceiling_user", p_next_utc_day: true, p_not_before_seconds: 3600 })).toBe("released");
     expect(Date.parse((await getJob(job.jobId)).run_after)).toBe(nextUtcMidnight());
 
     const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });

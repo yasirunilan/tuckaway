@@ -56,6 +56,7 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
     async checkBudget() {
       return "open";
     },
+    async recordCredit() {},
     ...overrides,
   };
   return { queue, completed, failures, releases, pending, claims: () => claims };

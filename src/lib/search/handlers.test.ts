@@ -354,12 +354,15 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expect(embedOf()).toBe("ok");
   });
 
-  it.each(["user", "deployment"])("at the %s's daily AI ceiling: calls no provider, searches by keyword, and replies in the same shape", async (verdict) => {
+  it.each([
+    ["user", "ceiling", "at the user's daily AI ceiling"],
+    ["credit", "credit_out", "while the AI credit has run out"],
+  ])("%s: %s: calls no provider, searches by keyword, and replies in the same shape", async (verdict, outcome) => {
     const model = embedder(async () => vector());
     meaning = on(model.embedder);
-    // Far ceilings and prices of 0 in these tests: the user's case sets their own ceiling to 0, the deployment's sends its bit.
+    // Far ceilings and prices of 0 in these tests: the user's case sets their own ceiling to 0, the credit case sends its bit.
     if (verdict === "user") meaning = () => ({ state: "on", embedder: model.embedder, settings: DEFAULT_SEARCH_SETTINGS, budget: { ...FAR_CEILINGS, userCeilingUsd: 0 } });
-    use({ budget: { data: [{ input_tokens: 5, output_tokens: 5, embedding_tokens: 5, deployment_paused: verdict === "deployment" }], error: null }, search: [{ data: [row()], error: null }] });
+    use({ budget: { data: [{ input_tokens: 5, output_tokens: 5, embedding_tokens: 5, credit_out: verdict === "credit" }], error: null }, search: [{ data: [row()], error: null }] });
     const response = await searchFor({ q: QUERY });
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -371,7 +374,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     // Read with the caller's own session, which names no user.
     // Asked with no argument: nothing the app sends can change what it reveals.
     expect(calls.budget).toEqual([{ args: undefined }]);
-    expect(embedOf()).toBe("ceiling");
+    expect(embedOf()).toBe(outcome);
   });
 
   it("when the ceiling cannot be read: calls no provider", async () => {
@@ -387,7 +390,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
   it("when the ceiling's answer cannot be used: calls no provider", async () => {
     const model = embedder(async () => vector());
     meaning = on(model.embedder);
-    use({ budget: { data: [{ input_tokens: -1, output_tokens: 0, embedding_tokens: 0, deployment_paused: "maybe" }], error: null }, search: [{ data: [], error: null }] });
+    use({ budget: { data: [{ input_tokens: -1, output_tokens: 0, embedding_tokens: 0, credit_out: "maybe" }], error: null }, search: [{ data: [], error: null }] });
     await searchFor({ q: QUERY });
     expect(model.asked).toEqual([]);
     expect(embedOf()).toBe("skipped");

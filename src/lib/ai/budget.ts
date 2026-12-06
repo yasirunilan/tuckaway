@@ -1,9 +1,11 @@
 import { embedSettingsGiven, readDescribeModel, readEmbedModel } from "./config";
 import { defaultDescribePrice, defaultEmbedPrice, type DescribePrice } from "./prices";
 
-// The daily AI ceiling (USE-38): its settings, and the arguments the database
-// checks take. Spend is money, worked out in the database from today's token
-// counters and the prices here. The check itself is made by the worker
+// The daily AI ceiling (USE-38): one for each user, never one for the whole
+// deployment (the owner's decision of 6 December 2026: one user's spending
+// must never block another's). Its settings, and the arguments the database
+// checks take. Spend is money, worked out from the user's own token counters
+// for the UTC day and the prices here. The check is made by the worker
 // (`Queue.checkBudget`) and by search (`ai_budget_for_me`), before each paid
 // call. `spend >= ceiling` means stop, so a ceiling of 0 turns paid calls off.
 
@@ -19,23 +21,20 @@ export type BudgetPrices = {
 export type BudgetSettings = {
   /** US dollars one user may spend in a UTC day. */
   userCeilingUsd: number;
-  /** US dollars the whole deployment may spend in a UTC day. */
-  deploymentCeilingUsd: number;
   prices: BudgetPrices;
 };
 
-/** What a check found. `user`: the user's own ceiling is reached. `deployment`: the deployment's. */
-export type BudgetVerdict = "open" | "user" | "deployment";
+/** What a check found. `user`: the user's own ceiling is reached. */
+export type BudgetVerdict = "open" | "user";
 
-/** The owner's numbers of 5 December 2026. */
-export const DEFAULT_CEILINGS_USD = { perUser: 0.3, deployment: 0.6 } as const;
+/** The owner's number of 5 December 2026. */
+export const DEFAULT_CEILINGS_USD = { perUser: 0.3 } as const;
 
-/** The largest value any of the five settings takes. The database refuses anything larger. */
+/** The largest value any of the four settings takes. The database refuses anything larger. */
 export const BUDGET_SETTING_MAX = 1000;
 
 export const BUDGET_SETTINGS = [
   "AI_DAILY_CEILING_PER_USER_USD",
-  "AI_DAILY_CEILING_DEPLOYMENT_USD",
   "AI_DESCRIBE_INPUT_PRICE_PER_MTOK",
   "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK",
   "AI_EMBED_PRICE_PER_MTOK",
@@ -79,7 +78,7 @@ function readAmount(env: Record<string, string | undefined>, name: BudgetSetting
 }
 
 /**
- * The five budget settings. A price left blank takes the default for the
+ * The four budget settings. A price left blank takes the default for the
  * configured model; a model with no default needs its price stated. The
  * embed price is read only when embeddings are on. Throws `BudgetConfigError`.
  */
@@ -103,7 +102,6 @@ export function readBudgetSettings(env: Record<string, string | undefined> = pro
   }
   return {
     userCeilingUsd: readAmount(env, "AI_DAILY_CEILING_PER_USER_USD", DEFAULT_CEILINGS_USD.perUser),
-    deploymentCeilingUsd: readAmount(env, "AI_DAILY_CEILING_DEPLOYMENT_USD", DEFAULT_CEILINGS_USD.deployment),
     prices: {
       describeInput: readAmount(env, "AI_DESCRIBE_INPUT_PRICE_PER_MTOK", describe?.input ?? null),
       describeOutput: readAmount(env, "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK", describe?.output ?? null),

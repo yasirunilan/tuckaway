@@ -26,8 +26,11 @@ describe("the import start page's note about earlier imports", () => {
     expect(html).not.toContain("animate-spin");
   });
 
-  it("says so for everyone, and when reading is off", () => {
-    expect(draw({ ...user, paused: "deployment" })).toContain("292 imported images are waiting. Reading is paused for everyone.");
+  it("says so when the AI credit has run out, and when reading is off, with the crossed eye for off", () => {
+    expect(draw({ ...user, paused: "credit", resumesAt: null })).toContain("292 imported images are waiting. Reading is paused: this Tuckaway&#x27;s AI credit has run out.");
+    const offHtml = draw({ spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null });
+    // The crossed eye, in muted, as on home: its slash is the path "m4 16 12-12".
+    expect(offHtml).toMatch(/text-muted[^>]*>(?:(?!<\/svg>).)*m4 16 12-12/);
     expect(draw({ spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null })).toContain("292 imported images are waiting. Reading is turned off.");
   });
 

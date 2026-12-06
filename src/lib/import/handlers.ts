@@ -202,8 +202,8 @@ const checkRow = z.object({
  * after the reply. Whether it did is not in the reply.
  *
  * While items wait, the reply also carries `budget` (see `BudgetStatus`):
- * the caller's own spend today and whether a daily AI ceiling has paused
- * reading, and until when. While paused, or while the ceiling's settings are
+ * the caller's own spend today and whether their daily AI ceiling, or AI
+ * credit that has run out, has paused reading, and until when. While paused, or while the ceiling's settings are
  * wrong, no run is started: it would claim this user's jobs only to hand
  * them back. `budget` is null when nothing waits or it could not be read.
  */

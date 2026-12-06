@@ -69,11 +69,15 @@ describe("home's paused notice", () => {
     expect(notice).not.toMatch(/role="(status|alert)"|aria-live|<button|<a /);
   });
 
-  it("names no amount for everyone", () => {
-    const html = draw([pending()], { ...user, spentUsd: 0.02, paused: "deployment" });
-    expect(html).toContain("Reading is paused for everyone</p>");
-    expect(html).toContain("This Tuckaway has reached its daily AI limit.");
-    expect(html).not.toContain("$0.02");
+  it("says the AI credit has run out, with no amount, to a user with nothing waiting too, and stops the spinners", () => {
+    const credit: BudgetStatus = { spentUsd: 0.02, ceilingUsd: 0.3, paused: "credit", resumesAt: null };
+    for (const items of [[pending()], [ready()]]) {
+      const html = draw(items, credit);
+      expect(html).toContain("Reading is paused: this Tuckaway&#x27;s AI credit has run out.</p>");
+      expect(html).toContain("What you save is kept and read once credit is added.");
+      expect(html).not.toContain("$0.02");
+      expect(html).not.toContain("animate-spin");
+    }
   });
 
   it("says reading is off when the limit is $0", () => {

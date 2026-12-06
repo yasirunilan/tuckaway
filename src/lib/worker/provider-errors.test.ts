@@ -113,6 +113,7 @@ function memoryQueue(count: number) {
     async checkBudget() {
       return "open";
     },
+    async recordCredit() {},
   };
   return {
     queue,

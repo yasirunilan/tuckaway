@@ -44,15 +44,6 @@ beforeAll(async () => {
   [a, b] = await Promise.all([signIn(userA), signIn(userB)]);
   // The seeded items' jobs: nothing here should claim them.
   await parkQueuedJobs(a, b);
-  // The deployment's AI ceiling sums every account on this shared database,
-  // other test files included. These tests are not about it (see
-  // budget.test.ts), so it is set far away; the per-user ceiling keeps its
-  // default.
-  vi.stubEnv("AI_DAILY_CEILING_DEPLOYMENT_USD", "1000");
-});
-
-afterAll(() => {
-  vi.unstubAllEnvs();
 });
 
 afterEach(async () => {

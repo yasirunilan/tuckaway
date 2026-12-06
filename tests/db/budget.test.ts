@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
-import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter } from "@/lib/ai/fake";
+import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, type FakeFailure } from "@/lib/ai/fake";
 import { processJob, createRunState } from "@/lib/worker/enrich";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { DEFAULT_WORKER_OPTIONS, runWorker } from "@/lib/worker/run";
@@ -14,16 +14,12 @@ import { DEFAULT_WORKER_OPTIONS, runWorker } from "@/lib/worker/run";
 import { admin, anon, createAccount, createUserWithData, deleteUser, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
 import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./queue-helpers";
 
-// USE-38: the daily AI ceiling in the database. private.ai_budget sums
-// today's UTC usage rows; ai_budget_for_job is the worker's check (service
-// role only), which also records whether the deployment's ceiling is reached
-// today; ai_budget_for_me is the signed-in user's: no argument, their own
-// counts and that one bit, never another account's figure.
-//
-// The deployment's total is a sum over every account on this database, other
-// test runs included. So these tests give the deployment a ceiling far above
-// anything a test writes, or exactly what the total is (it can only grow),
-// and prices of 1 dollar per million tokens.
+// USE-38: the daily AI ceiling, one for each user, in the database.
+// ai_budget_for_job is the worker's check (service role only) and reads the
+// job's own user's row for the UTC day and no other; record_ai_credit is the
+// worker's record that the AI credit has run out; ai_budget_for_me is the
+// signed-in user's: no argument, their own counts and that one bit, never
+// another account's figure. Prices are 1 dollar per million tokens.
 
 let a: TestUser;
 let b: TestUser;
@@ -41,11 +37,9 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await deleteNotes(a, b);
-  // The deployment's pause is one row for the whole database: a check with
-  // prices of 0 and a positive ceiling can never find it reached, so it
-  // removes the row, and no other test or file sees a pause left here.
-  const { error } = await admin.rpc("ai_budget_for_job", { ...jobArgs(a, { user: 1000, deployment: 1000 }), p_price_input: 0, p_price_output: 0, p_price_embed: 0 });
-  if (error) throw new Error(`clear the pause: ${error.message}`);
+  // The credit record is one row for the whole database: no other test or
+  // file may see one left here.
+  await credit(false);
 });
 
 afterAll(async () => {
@@ -67,37 +61,35 @@ const DOLLAR = 1_000_000;
 
 const prices = { p_price_input: 1, p_price_output: 1, p_price_embed: 1 };
 
-const jobArgs = (user: TestUser, ceilings: { user: number; deployment?: number }, pending = { input: 0, output: 0, embed: 0 }) => ({
+const jobArgs = (user: TestUser, ceilings: { user: number }, pending = { input: 0, output: 0, embed: 0 }) => ({
   p_user_id: user.id,
   p_pending_input: pending.input,
   p_pending_output: pending.output,
   p_pending_embed: pending.embed,
   ...prices,
   p_user_ceiling: ceilings.user,
-  p_deployment_ceiling: ceilings.deployment ?? 1000,
 });
 
-async function forJob(user: TestUser, ceilings: { user: number; deployment?: number }, pending?: { input: number; output: number; embed: number }) {
+/** The worker's record that the AI credit has run out (`out`), with the user whose job met it, or that it has not. */
+async function credit(out: boolean, user?: TestUser) {
+  const { error } = await admin.rpc("record_ai_credit", { p_user_id: user?.id ?? null, p_out: out });
+  if (error) throw new Error(`record_ai_credit: ${error.message}`);
+}
+
+async function forJob(user: TestUser, ceilings: { user: number }, pending?: { input: number; output: number; embed: number }) {
   const { data, error } = await admin.rpc("ai_budget_for_job", jobArgs(user, ceilings, pending));
   if (error) throw new Error(`ai_budget_for_job: ${error.message}`);
   return data as string;
 }
 
-type OwnRow = { input_tokens: number; output_tokens: number; embedding_tokens: number; deployment_paused: boolean };
-const own = (input: number, paused = false, output = 0, embedding = 0): OwnRow[] => [{ input_tokens: input, output_tokens: output, embedding_tokens: embedding, deployment_paused: paused }];
+type OwnRow = { input_tokens: number; output_tokens: number; embedding_tokens: number; credit_out: boolean };
+const own = (input: number, creditOut = false, output = 0, embedding = 0): OwnRow[] => [{ input_tokens: input, output_tokens: output, embedding_tokens: embedding, credit_out: creditOut }];
 
 /** What a signed-in user is told: asked with no argument, as the app asks. */
 async function forMe(user: TestUser) {
   const { data, error } = await user.client.rpc("ai_budget_for_me");
   if (error) throw new Error(`ai_budget_for_me: ${error.message}`);
   return data as OwnRow[];
-}
-
-/** Today's total over every account, in dollars at $1 per million tokens. */
-async function deploymentTotal(): Promise<number> {
-  const { data, error } = await admin.from("usage").select("ai_input_tokens, ai_output_tokens, embedding_tokens").eq("day", utcDay());
-  if (error) throw new Error(`total: ${error.message}`);
-  return (data ?? []).reduce((sum, row) => sum + Number(row.ai_input_tokens) + Number(row.ai_output_tokens) + Number(row.embedding_tokens), 0) / DOLLAR;
 }
 
 describe("the sums", () => {
@@ -124,40 +116,22 @@ describe("the sums", () => {
   it("treat a ceiling of 0 as reached with nothing spent, even when every price is 0", async () => {
     const free = { ...jobArgs(a, { user: 0 }), p_price_input: 0, p_price_output: 0, p_price_embed: 0 };
     expect((await admin.rpc("ai_budget_for_job", free)).data).toBe("user");
-    const freeDeployment = { ...free, p_user_ceiling: 1, p_deployment_ceiling: 0 };
-    expect((await admin.rpc("ai_budget_for_job", freeDeployment)).data).toBe("deployment");
   });
 
   it("are open with prices of 0 and a positive ceiling, whatever was spent", async () => {
     await setSpend(a, 900 * DOLLAR);
-    const free = { ...jobArgs(a, { user: 0.01, deployment: 0.01 }), p_price_input: 0, p_price_output: 0, p_price_embed: 0 };
+    const free = { ...jobArgs(a, { user: 0.01 }), p_price_input: 0, p_price_output: 0, p_price_embed: 0 };
     expect((await admin.rpc("ai_budget_for_job", free)).data).toBe("open");
   });
 
-  it("say deployment when the total over every account reaches its ceiling", async () => {
-    await setSpend(b, 0.1 * DOLLAR);
-    const total = await deploymentTotal();
-    expect(total).toBeGreaterThanOrEqual(0.1);
-    // Alice has spent nothing; the deployment's ceiling is what everyone has spent.
-    expect(await forJob(a, { user: 1, deployment: total })).toBe("deployment");
-    expect(await forJob(a, { user: 1, deployment: 1000 })).toBe("open");
-  });
-
-  it("record the deployment's pause for every signed-in user to see as one bit, and remove it when the ceiling is no longer reached", async () => {
-    await setSpend(b, 0.1 * DOLLAR);
-    expect(await forMe(a)).toEqual(own(0));
-    // The worker's check, for Bob's job, finds the deployment at its ceiling.
-    expect(await forJob(b, { user: 1000, deployment: await deploymentTotal() })).toBe("deployment");
-    expect(await forMe(a)).toEqual(own(0, true));
-    expect(await forMe(b)).toEqual(own(0.1 * DOLLAR, true));
-    // A user's own ceiling being reached records nothing about the deployment.
-    await forJob(a, { user: 1000, deployment: 1000 });
-    expect(await forJob(b, { user: 0.05, deployment: 1000 })).toBe("user");
-    expect(await forMe(a)).toEqual(own(0));
-    // The deployer raised the ceiling: the next check removes the pause.
-    expect(await forJob(b, { user: 1000, deployment: await deploymentTotal() })).toBe("deployment");
-    expect(await forJob(a, { user: 1000, deployment: 1000 })).toBe("open");
-    expect(await forMe(a)).toEqual(own(0));
+  it("read the job's own user only: another account's spend, however large, changes nothing", async () => {
+    await setSpend(b, 999 * DOLLAR);
+    expect(await forJob(a, { user: 0.01 })).toBe("open");
+    await setSpend(a, 0.01 * DOLLAR);
+    expect(await forJob(a, { user: 0.01 })).toBe("user");
+    // There is no ceiling for the whole deployment to pass.
+    const { error } = await admin.rpc("ai_budget_for_job", { ...jobArgs(a, { user: 1 }), p_deployment_ceiling: 0 });
+    expect(error?.code).toBe("PGRST202");
   });
 
   it.each([
@@ -167,7 +141,7 @@ describe("the sums", () => {
     ["a negative price", { p_price_embed: -0.01 }],
     ["a price over 1000", { p_price_input: 1000.01 }],
     ["a negative ceiling", { p_user_ceiling: -1 }],
-    ["a ceiling over 1000", { p_deployment_ceiling: 1001 }],
+    ["a ceiling over 1000", { p_user_ceiling: 1001 }],
     ["a null ceiling", { p_user_ceiling: null }],
   ])("refuse %s", async (_name, change) => {
     const { error } = await admin.rpc("ai_budget_for_job", { ...jobArgs(a, { user: 1 }), ...change });
@@ -208,7 +182,7 @@ describe("one account and another", () => {
   it.each([
     ["a user", (other: TestUser) => ({ p_user_id: other.id })],
     ["prices and ceilings, as QA's attack sent them", () => ({ p_price_input: 1000, p_price_output: 0, p_price_embed: 0, p_user_ceiling: 1000, p_deployment_ceiling: 0.5 })],
-    ["one ceiling alone", () => ({ p_deployment_ceiling: 0.5 })],
+    ["one ceiling alone", () => ({ p_user_ceiling: 0.5 })],
   ])("refuses any argument to ai_budget_for_me: %s", async (_name, args) => {
     await setSpend(b, 0.4 * DOLLAR);
     const { data, error } = await a.client.rpc("ai_budget_for_me", args(b));
@@ -216,7 +190,7 @@ describe("one account and another", () => {
     expect(data).toBeNull();
   });
 
-  it("tells one account nothing that another account's spending changes, short of the worker's pause (QA's attack, again)", async () => {
+  it("tells one account nothing that another account's spending changes (QA's attack, again)", async () => {
     // QA recovered Bob's exact counts from Alice's session in 60 calls by
     // choosing prices and ceilings. Now Alice has nothing to choose, and her
     // answer is the same whatever Bob spends.
@@ -256,17 +230,17 @@ describe("one account and another", () => {
     }
   });
 
-  it("keeps the record of the pause out of every user's reach", async () => {
+  it("keeps the record of the run-out credit out of every user's reach", async () => {
     for (const client of [a.client, anon]) {
-      const { data, error } = await client.schema("private").from("deployment_pauses").select("*");
+      const { data, error } = await client.schema("private").from("ai_credit_out").select("*");
       expect(error).not.toBeNull();
       expect(data).toBeNull();
     }
     const [grants] = await sql`
-      select has_table_privilege('authenticated', 'private.deployment_pauses', 'select, insert, update, delete') as authenticated,
-             has_table_privilege('anon', 'private.deployment_pauses', 'select, insert, update, delete') as anon,
-             (select relrowsecurity from pg_class where oid = 'private.deployment_pauses'::regclass) as rls,
-             (select attnotnull from pg_attribute where attrelid = 'private.deployment_pauses'::regclass and attname = 'user_id') as user_id_not_null`;
+      select has_table_privilege('authenticated', 'private.ai_credit_out', 'select, insert, update, delete') as authenticated,
+             has_table_privilege('anon', 'private.ai_credit_out', 'select, insert, update, delete') as anon,
+             (select relrowsecurity from pg_class where oid = 'private.ai_credit_out'::regclass) as rls,
+             (select attnotnull from pg_attribute where attrelid = 'private.ai_credit_out'::regclass and attname = 'user_id') as user_id_not_null`;
     expect({ ...grants }).toEqual({ authenticated: false, anon: false, rls: true, user_id_not_null: true });
   });
 
@@ -279,6 +253,17 @@ describe("one account and another", () => {
     }
     // It works for the service role, so the refusal above means something.
     expect(await forJob(b, { user: 0.3 })).toBe("user");
+  });
+
+  it("a signed-in user and a visitor cannot write or clear the credit record", async () => {
+    await credit(true, b);
+    for (const client of [a.client, anon]) {
+      for (const out of [true, false]) {
+        const { error } = await client.rpc("record_ai_credit", { p_user_id: a.id, p_out: out });
+        expect(error?.code).toBe("42501");
+      }
+    }
+    expect(await forMe(a)).toEqual(own(0, true));
   });
 
   it("a visitor and the service role cannot run ai_budget_for_me, and get no row", async () => {
@@ -305,19 +290,19 @@ describe("one account and another", () => {
   });
 });
 
-/** The fake models, with an adapter that does not retry. */
-function fakeAi() {
+/** The fake models, with an adapter that does not retry. `failures`: the describe calls' answers, in order. */
+function fakeAi(failures: (FakeFailure | null)[] = []) {
   const meter = createFakeMeter();
   const adapter = createAiAdapter({
-    describe: { model: createFakeLanguageModel({ meter }), id: "fake/describe-v1" },
+    describe: { model: createFakeLanguageModel({ meter, failures }), id: "fake/describe-v1" },
     embed: { model: createFakeEmbeddingModel({ meter }), id: "fake/embed-v2" },
   });
   const ai: AiAdapter = { describe: (input, call) => adapter.describe(input, { ...call, maxRetries: 0 }), embed: adapter.embed };
   return { ai, meter };
 }
 
-/** $1 per million tokens of every kind, a user ceiling of `user` dollars and a far deployment ceiling. */
-const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, deploymentCeilingUsd: 1000, prices: { describeInput: 1, describeOutput: 1, embed: 1 } });
+/** $1 per million tokens of every kind, and a user ceiling of `user` dollars. */
+const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 1, describeOutput: 1, embed: 1 } });
 
 /** A note saved by its owner, as the app saves it, and its job. */
 async function saveNote(user: TestUser, text = "budget test note about a red bicycle") {
@@ -373,18 +358,6 @@ describe("the worker against the real functions", () => {
     expect(Date.parse(held.run_after)).toBe(Date.UTC(midnight.getUTCFullYear(), midnight.getUTCMonth(), midnight.getUTCDate() + 1));
   });
 
-  it("lets the deployment's ceiling stop the run", async () => {
-    const alices = await saveNote(a);
-    const jobs = await claimOnly([alices.job.id]);
-    const { ai, meter } = fakeAi();
-    const total = await deploymentTotal();
-    const budget: BudgetSettings = { ...ceilings(1), deploymentCeilingUsd: total };
-    const result = await runWorker({ queue: queueOf(jobs), createAi: () => ai, readBudget: () => budget, now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
-    expect(result).toMatchObject({ status: "ai_ceiling", released: 1 });
-    expect(meter.describe).toHaveLength(0);
-    expect(await getJob(alices.job.id)).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_ceiling_deployment" });
-  });
-
   it(`lets at most ${DEFAULT_WORKER_OPTIONS.perUserConcurrency} jobs that checked at the same moment pass the ceiling, by no more than they cost, and refuses the next`, async () => {
     // One job first, to learn what a job of this note costs with the fake models.
     const probe = await saveNote(a);
@@ -403,8 +376,8 @@ describe("the worker against the real functions", () => {
     const outcomes = await Promise.all(
       together.map((job) => processJob(job, { queue: createQueue(admin), ai, budget: ceilings(ceiling), log: () => {}, now: Date.now, enrichers: NOTES_ONLY, run }, 60_000)),
     );
-    // The describe checks of both ran before either wrote: both pass. Each
-    // embed check counts its own pending tokens only.
+    // The describe checks of both ran before either wrote: both pass, and
+    // each embed is made without a check (threat 110).
     expect(outcomes.filter((outcome) => outcome === "done")).toHaveLength(together.length);
 
     const { data } = await admin.from("usage").select("ai_input_tokens, ai_output_tokens, embedding_tokens").eq("user_id", a.id).eq("day", utcDay()).single();
@@ -417,6 +390,51 @@ describe("the worker against the real functions", () => {
     const [nextJob] = await claimOnly([next.job.id]);
     expect(await processJob(nextJob, { queue: createQueue(admin), ai, budget: ceilings(ceiling), log: () => {}, now: Date.now, enrichers: NOTES_ONLY }, 60_000)).toBe("released");
     expect(await getJob(next.job.id)).toMatchObject({ last_error: "ai_ceiling_user", attempts: 0 });
+  });
+});
+
+describe("AI credit that has run out (USE-38)", () => {
+  it("is one bit that every signed-in user sees, recorded and cleared only by the worker's path", async () => {
+    expect(await forMe(a)).toEqual(own(0));
+    await credit(true, b);
+    expect(await forMe(a)).toEqual(own(0, true));
+    expect(await forMe(b)).toEqual(own(0, true));
+    // Recorded again by another user's job: still one row, and still one bit.
+    await credit(true, a);
+    const [{ n }] = await sql`select count(*)::int as n from private.ai_credit_out`;
+    expect(n).toBe(1);
+    await credit(false);
+    expect(await forMe(a)).toEqual(own(0));
+    expect(await forMe(b)).toEqual(own(0));
+  });
+
+  it("refuses an unset choice, and a record with no user", async () => {
+    for (const args of [{ p_user_id: a.id, p_out: null }, { p_user_id: null, p_out: true }]) {
+      const { error } = await admin.rpc("record_ai_credit", args);
+      expect(error?.code).toBe("22023");
+    }
+  });
+
+  it("is recorded by a worker run whose describe call is answered 402, leaving the item waiting with its attempt and nobody's count raised", async () => {
+    const before = await forMe(a);
+    const note = await saveNote(a);
+    const { ai } = fakeAi(["account"]);
+    const result = await runWorker({ queue: queueOf(await claimOnly([note.job.id])), createAi: () => ai, readBudget: () => ceilings(1000), now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
+    expect(result).toMatchObject({ status: "ai_config", released: 1 });
+    expect(await itemStatus(note.itemId)).toBe("pending");
+    expect(await getJob(note.job.id)).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_config" });
+    expect(await forMe(a)).toEqual(own(0, true));
+    expect(await forMe(b)).toEqual(own(0, true));
+    // Nothing was billed, so no one's ceiling moved.
+    expect((await forMe(a))[0].input_tokens).toBe(before[0].input_tokens);
+
+    // Credit added: the next run's call is answered, the item is read, and the record goes.
+    await admin.from("jobs").update({ run_after: new Date().toISOString() }).eq("id", note.job.id);
+    const { ai: paid } = fakeAi();
+    const next = await runWorker({ queue: queueOf(await claimOnly([note.job.id])), createAi: () => paid, readBudget: () => ceilings(1000), now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
+    expect(next).toMatchObject({ status: "ok", done: 1 });
+    expect(await itemStatus(note.itemId)).toBe("ready");
+    expect((await forMe(b))[0].credit_out).toBe(false);
   });
 });
 

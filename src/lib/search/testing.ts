@@ -12,12 +12,12 @@ export type Script = {
   /** One answer per call to `search_items`, in order. The last one repeats. */
   search?: (Answer | (() => Answer))[];
   record?: Answer | (() => Answer);
-  /** The answer of `ai_budget_for_me`: the caller's own counts and the deployment's bit. Unset: nothing spent, not paused. */
+  /** The answer of `ai_budget_for_me`: the caller's own counts and the credit bit. Unset: nothing spent, credit not run out. */
   budget?: Answer | (() => Answer);
 };
 
 /** `ai_budget_for_me` with both ceilings far off. */
-export const OPEN_BUDGET: Answer = { data: [{ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, deployment_paused: false }], error: null };
+export const OPEN_BUDGET: Answer = { data: [{ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false }], error: null };
 
 export type Calls = {
   usage: { filters: [string, unknown][] }[];

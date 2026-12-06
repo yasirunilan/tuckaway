@@ -6,7 +6,7 @@ import type { BudgetStatus } from "./status";
 const NOW = Date.parse("2026-12-06T15:30:00Z");
 const MIDNIGHT = "2026-12-07T00:00:00.000Z";
 const user: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: MIDNIGHT };
-const everyone: BudgetStatus = { ...user, paused: "deployment" };
+const credit: BudgetStatus = { spentUsd: 0.02, ceilingUsd: 0.3, paused: "credit", resumesAt: null };
 const off: BudgetStatus = { spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null };
 const LONDON = { timeZone: "Europe/London", locale: "en-US" };
 
@@ -18,13 +18,14 @@ describe("pausedNow", () => {
 
   it("holds until resumesAt, and ends then even with no new reply", () => {
     expect(pausedNow(user, NOW)).toBe("user");
-    expect(pausedNow(everyone, Date.parse(MIDNIGHT) - 1)).toBe("deployment");
+    expect(pausedNow(user, Date.parse(MIDNIGHT) - 1)).toBe("user");
     expect(pausedNow(user, Date.parse(MIDNIGHT))).toBeNull();
     expect(pausedNow({ ...user, resumesAt: null }, NOW)).toBeNull();
   });
 
-  it("is off whatever the time", () => {
+  it("is off, or out of credit, whatever the time", () => {
     expect(pausedNow(off, NOW)).toBe("off");
+    expect(pausedNow(credit, Date.parse(MIDNIGHT) + 86_400_000)).toBe("credit");
   });
 });
 
@@ -72,14 +73,14 @@ describe("noticeText", () => {
 
   it("leaves the time out of the server's render", () => {
     expect(noticeText(user, "user", { place: "home" }, NOW, false).line1).toBe("Reading is paused");
-    expect(noticeText(everyone, "deployment", { place: "home" }, NOW, false).line1).toBe("Reading is paused for everyone");
   });
 
-  it("for everyone: no amount at all", () => {
-    const text = noticeText({ ...everyone, spentUsd: 0.02 }, "deployment", { place: "home" }, NOW, true, LONDON);
-    expect(text.line1).toBe("Reading is paused for everyone until 12:00 AM tomorrow");
-    expect(text.line2).toBe("This Tuckaway has reached its daily AI limit. What you save is kept and read after that, with nothing for you to do.");
-    expect(JSON.stringify(text)).not.toContain("$");
+  it("when the AI credit has run out: the owner's words, no amount and no time", () => {
+    for (const where of [{ place: "home" as const }, { place: "import" as const, waiting: 5 }]) {
+      const text = noticeText(credit, "credit", where, NOW, true, LONDON);
+      expect(text).toEqual({ icon: "pause", line1: "Reading is paused: this Tuckaway's AI credit has run out.", line2: "What you save is kept and read once credit is added." });
+      expect(JSON.stringify(text)).not.toMatch(/\$|AM|PM|tomorrow|today/);
+    }
   });
 
   it("when off: no time and no amount spent", () => {
@@ -98,8 +99,8 @@ describe("noticeText", () => {
     expect(noticeText(user, "user", { place: "import", waiting: 292 }, NOW, false).line2).toBe(
       "Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves. You can close this screen.",
     );
-    expect(noticeText(everyone, "deployment", { place: "import", waiting: 1 }, NOW, false).line2).toBe(
-      "This Tuckaway has reached its daily AI limit. The 1 waiting is read after that by itself. You can close this screen.",
+    expect(noticeText(user, "user", { place: "import", waiting: 1 }, NOW, false).line2).toBe(
+      "Today's AI use: $0.30 of your $0.30 daily limit. The 1 waiting is read after that by itself. You can close this screen.",
     );
     expect(noticeText(off, "off", { place: "import", waiting: 1200 }, NOW, false).line2).toBe("This Tuckaway's daily AI limit is $0, so the 1,200 waiting won't be described. They're in your list.");
     expect(noticeText(off, "off", { place: "import", waiting: 1 }, NOW, false).line2).toBe("This Tuckaway's daily AI limit is $0, so the 1 waiting won't be described. It's in your list.");
@@ -109,13 +110,14 @@ describe("noticeText", () => {
 describe("the import page's other words", () => {
   it("the start page's note", () => {
     expect(backlogNote(292, user, "user", NOW, false)).toBe("292 imported images are waiting. Reading is paused.");
-    expect(backlogNote(1, everyone, "deployment", NOW, false)).toBe("1 imported image is waiting. Reading is paused for everyone.");
+    expect(backlogNote(1, credit, "credit", NOW, true)).toBe("1 imported image is waiting. Reading is paused: this Tuckaway's AI credit has run out.");
     expect(backlogNote(292, off, "off", NOW, true)).toBe("292 imported images are waiting. Reading is turned off.");
   });
 
   it("the announcement", () => {
     expect(pauseAnnouncement(off, "off", NOW)).toBe("Reading is turned off.");
-    expect(pauseAnnouncement(everyone, "deployment", NOW)).toMatch(/^Reading paused for everyone until .+ (today|tomorrow)\.$/);
+    expect(pauseAnnouncement(user, "user", NOW)).toMatch(/^Reading paused until .+ (today|tomorrow)\.$/);
+    expect(pauseAnnouncement(credit, "credit", NOW)).toBe("Reading is paused: this Tuckaway's AI credit has run out.");
   });
 });
 

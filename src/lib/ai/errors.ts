@@ -67,6 +67,14 @@ const SETTING_CODES: Readonly<Record<string, AiSetting>> = {
   // offers the model has such an agreement. It comes as a 400, which would
   // otherwise fail every item as refused, though no item is at fault.
   no_zdr_providers_available: "terms",
+  // The account cannot pay (USE-38): the app's AI credit has run out. The
+  // installed gateway package (4.0.161) has no error class of its own for
+  // this: an error type it does not know arrives as its internal-server
+  // error with the answer's status (402) and the body as its cause, so the
+  // status and these codes are what is read. `insufficient_quota` is
+  // OpenAI's, sent with status 429, which would otherwise read as busy.
+  insufficient_funds: "account",
+  insufficient_quota: "account",
 };
 
 /**

@@ -12,7 +12,6 @@ export function budgetArgs(budget: BudgetSettings) {
     p_price_output: budget.prices.describeOutput,
     p_price_embed: budget.prices.embed,
     p_user_ceiling: budget.userCeilingUsd,
-    p_deployment_ceiling: budget.deploymentCeilingUsd,
   };
 }
 

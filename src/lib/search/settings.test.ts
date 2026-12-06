@@ -51,7 +51,7 @@ describe("the meaning half, from settings", () => {
     expect(meaning.embedder.model).toBe("fake/embed-v2");
     expect(meaning.settings).toEqual({ ...DEFAULT_SEARCH_SETTINGS, minSimilarity: 0.4 });
     // The ceiling's settings come with it: the default ceilings, the default describe model's prices, the fake embed's 0.
-    expect(meaning.budget).toEqual({ userCeilingUsd: 0.3, deploymentCeilingUsd: 0.6, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 } });
+    expect(meaning.budget).toEqual({ userCeilingUsd: 0.3, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 } });
     expect((await meaning.embedder.embed("car", { maxRetries: 0 }))?.embedding).toHaveLength(64);
   });
 

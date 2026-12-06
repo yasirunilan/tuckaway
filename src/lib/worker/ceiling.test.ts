@@ -3,14 +3,16 @@ import { describe, expect, it } from "vitest";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { BudgetConfigError, readBudgetSettings, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
+import { AiCallError } from "@/lib/ai/errors";
 
 import { CEILING_UNKNOWN_HOLD_SECONDS } from "./enrich";
 import type { Enricher } from "./enrichers/types";
 import type { ClaimedJob, JobRelease, JobResult, Queue, TokenUsage } from "./queue";
 import { runWorker } from "./run";
 
-// USE-38: the daily AI ceiling as the worker meets it. The database's side
-// (the sums, the next-day release) is in tests/db/budget.test.ts.
+// USE-38: the daily AI ceiling, one for each user, and AI credit that has run
+// out, as the worker meets them. The database's side (the sums, the
+// next-day release, the credit record) is in tests/db/budget.test.ts.
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ALICE = uuid(901);
@@ -18,12 +20,13 @@ const BOB = uuid(902);
 
 type Check = { userId: string; pending: TokenUsage; budget: BudgetSettings };
 type Answer = BudgetVerdict | "throw";
+type CreditState = Parameters<Queue["recordCredit"]>[0];
 
 /**
  * An in-memory queue whose ceiling check answers from `answer`, given the
  * job's user and how many checks that user has had.
  */
-function ceilingQueue(owners: string[], answer: (userId: string, nth: number) => Answer) {
+function ceilingQueue(owners: string[], answer: (userId: string, nth: number) => Answer, credit: { fails?: boolean } = {}) {
   const pending: ClaimedJob[] = owners.map((userId, index) => ({
     jobId: uuid(index),
     userId,
@@ -36,6 +39,7 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
   const completed: { job: ClaimedJob; result: JobResult }[] = [];
   const releases: { job: ClaimedJob; release: JobRelease }[] = [];
   const checks: Check[] = [];
+  const credits: CreditState[] = [];
   let claims = 0;
   const queue: Queue = {
     async claimJobs({ limit }) {
@@ -66,8 +70,12 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
       if (verdict === "throw") throw new Error("database down");
       return verdict;
     },
+    async recordCredit(state) {
+      credits.push(state);
+      if (credit.fails) throw new Error("database down");
+    },
   };
-  return { queue, completed, releases, checks, claims: () => claims };
+  return { queue, completed, releases, checks, credits, claims: () => claims };
 }
 
 /** A note enricher that counts its calls. */
@@ -80,27 +88,33 @@ function countingEnricher() {
   return { enricher, calls };
 }
 
-/** An adapter that counts its calls, reports tokens as a provider does, and returns a vector. */
-function countingAi() {
+/** An adapter that counts its calls, reports tokens as a provider does, and returns a vector. `cannotPay`: every call is answered "the account cannot pay". */
+function countingAi(options: { cannotPay?: "describe" | "embed" } = {}) {
   const calls = { describe: 0, embed: 0 };
+  const noCredit = () => new AiCallError({ kind: "config", setting: "account" });
   const ai: AiAdapter = {
-    async describe(_input, options) {
+    async describe(_input, call) {
       calls.describe++;
-      options?.onUsage?.({ inputTokens: 10, outputTokens: 5, embeddingTokens: 0 });
+      if (options.cannotPay === "describe") throw noCredit();
+      call?.onUsage?.({ inputTokens: 10, outputTokens: 5, embeddingTokens: 0 });
       return { status: "ok", model: "test/describe", inputTokens: 10, outputTokens: 5, description: { title: "T", summary: "S", itemType: "note", tags: [], extractedText: "" } };
     },
-    async embed(_text, options) {
+    async embed(_text, call) {
       calls.embed++;
-      options?.onUsage?.({ inputTokens: 0, outputTokens: 0, embeddingTokens: 3 });
+      if (options.cannotPay === "embed") throw noCredit();
+      call?.onUsage?.({ inputTokens: 0, outputTokens: 0, embeddingTokens: 3 });
       return { embedding: [0.1, 0.2], dimensions: 2, model: "test/embed", tokens: 3 };
     },
   };
   return { ai, calls };
 }
 
-async function run(memory: ReturnType<typeof ceilingQueue>, options: { runConcurrency?: number; readBudget?: () => BudgetSettings } = {}) {
+async function run(
+  memory: ReturnType<typeof ceilingQueue>,
+  options: { runConcurrency?: number; readBudget?: () => BudgetSettings; cannotPay?: "describe" | "embed" } = {},
+) {
   const { enricher, calls: enriched } = countingEnricher();
-  const { ai, calls } = countingAi();
+  const { ai, calls } = countingAi({ cannotPay: options.cannotPay });
   const lines: Record<string, unknown>[] = [];
   const result = await runWorker(
     { queue: memory.queue, createAi: () => ai, readBudget: options.readBudget ?? (() => FAR_CEILINGS), now: Date.now, log: (fields) => lines.push(fields), enrichers: { note: enricher } },
@@ -125,6 +139,8 @@ describe("the ceiling at the start of a job", () => {
     // A user's own ceiling does not stop the run.
     expect(result).toMatchObject({ status: "ok", claimed: 1, released: 1 });
     expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", outcome: "released", errorCode: "ai_ceiling_user" }));
+    // Nothing was asked of the provider, so nothing is said about credit.
+    expect(memory.credits).toEqual([]);
   });
 
   it("fails closed when the check cannot be made: no call, and the job waits the short hold with its attempt", async () => {
@@ -155,35 +171,17 @@ describe("the ceiling reached while the page was fetched", () => {
   });
 });
 
-describe("the ceiling at the embed step", () => {
-  it("stores the paid description without a vector and makes no embed call", async () => {
+describe("the embed step", () => {
+  it("is not checked: a described item always gets its vector, even with the ceiling reached meanwhile", async () => {
+    // Any third check would say the ceiling is reached; there is none.
     const memory = ceilingQueue([ALICE], (_user, nth) => (nth < 2 ? "open" : "user"));
     const { calls, lines } = await run(memory);
 
-    expect(calls).toEqual({ describe: 1, embed: 0 });
-    expect(memory.releases).toEqual([]);
-    expect(memory.completed).toHaveLength(1);
-    expect(memory.completed[0].result.content?.title).toBe("T");
-    expect(memory.completed[0].result.embedding).toBeNull();
-    expect(memory.completed[0].result).toMatchObject({ aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 });
-    expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", outcome: "done", vector: "ceiling" }));
-  });
-
-  it("counts the job's describe tokens, not written yet, as pending", async () => {
-    const memory = ceilingQueue([ALICE], () => "open");
-    const { calls } = await run(memory);
-
     expect(calls).toEqual({ describe: 1, embed: 1 });
-    expect(memory.checks.map((check) => check.pending)).toEqual([NO_TOKENS, NO_TOKENS, { aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 0 }]);
-  });
-
-  it("makes no vector when the check fails", async () => {
-    const memory = ceilingQueue([ALICE], (_user, nth) => (nth < 2 ? "open" : "throw"));
-    const { calls, lines } = await run(memory);
-
-    expect(calls).toEqual({ describe: 1, embed: 0 });
-    expect(memory.completed[0].result.embedding).toBeNull();
-    expect(lines).toContainEqual(expect.objectContaining({ outcome: "done", vector: "failed" }));
+    expect(memory.checks).toHaveLength(2);
+    expect(memory.completed[0].result.embedding).toEqual({ vector: [0.1, 0.2], model: "test/embed" });
+    expect(memory.completed[0].result).toMatchObject({ aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 3 });
+    expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", outcome: "done", vector: "stored" }));
   });
 });
 
@@ -204,25 +202,49 @@ describe("one user's ceiling and another user", () => {
   });
 });
 
-describe("the deployment's ceiling", () => {
-  it("holds the job, stops claiming after the round, and ends the run with ai_ceiling", async () => {
-    const memory = ceilingQueue([ALICE, BOB, ALICE], () => "deployment");
-    const { result, calls } = await run(memory, { runConcurrency: 1 });
+describe("AI credit that has run out", () => {
+  it("leaves the item waiting with its attempt, ends the run, and records it with the job that met it", async () => {
+    const memory = ceilingQueue([ALICE, BOB], () => "open");
+    const { result, lines } = await run(memory, { cannotPay: "describe" });
 
-    expect(calls).toEqual({ describe: 0, embed: 0 });
-    expect(memory.claims()).toBe(1);
-    expect(memory.releases.map(({ release }) => release)).toEqual([
-      { code: "ai_ceiling_deployment", giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true, ...NO_TOKENS },
-    ]);
-    expect(result).toMatchObject({ status: "ai_ceiling", claimed: 1, released: 1 });
+    expect(result).toMatchObject({ status: "ai_config", claimed: 1, released: 1 });
+    expect(memory.releases[0].release).toMatchObject({ code: "ai_config", giveBackAttempt: true });
+    expect(memory.credits).toEqual([{ out: true, job: expect.objectContaining({ userId: ALICE }) }]);
+    expect(lines).toContainEqual({ event: "ai_settings_wrong", step: "describe", setting: "account" });
+    expect(lines).toContainEqual({ event: "ai_credit", outcome: "out" });
   });
 
-  it("ends the run once any job of a round meets it", async () => {
-    const memory = ceilingQueue([ALICE, BOB, BOB], (user) => (user === ALICE ? "deployment" : "open"));
-    const { result } = await run(memory, { runConcurrency: 2 });
-    expect(memory.claims()).toBe(1);
-    expect(memory.releases.map(({ release }) => release.code)).toContain("ai_ceiling_deployment");
-    expect(result.status).toBe("ai_ceiling");
+  it("is recorded when the embed call meets it too, and the description is kept", async () => {
+    const memory = ceilingQueue([ALICE], () => "open");
+    await run(memory, { cannotPay: "embed" });
+    expect(memory.completed).toHaveLength(1);
+    expect(memory.completed[0].result.embedding).toBeNull();
+    expect(memory.credits).toEqual([{ out: true, job: expect.objectContaining({ userId: ALICE }) }]);
+  });
+
+  it("counts against nobody's ceiling: the refused call reports no tokens", async () => {
+    const memory = ceilingQueue([ALICE], () => "open");
+    await run(memory, { cannotPay: "describe" });
+    expect(memory.releases[0].release).toMatchObject(NO_TOKENS);
+  });
+
+  it("is cleared by a run whose describe call the provider answered", async () => {
+    const memory = ceilingQueue([ALICE], () => "open");
+    await run(memory);
+    expect(memory.credits).toEqual([{ out: false }]);
+  });
+
+  it("is neither recorded nor cleared by a run that asked the provider nothing", async () => {
+    const memory = ceilingQueue([], () => "open");
+    await run(memory);
+    expect(memory.credits).toEqual([]);
+  });
+
+  it("does not change the run's outcome when it cannot be written, and says so in the log", async () => {
+    const memory = ceilingQueue([ALICE], () => "open", { fails: true });
+    const { result, lines } = await run(memory);
+    expect(result).toMatchObject({ status: "ok", done: 1 });
+    expect(lines).toContainEqual({ event: "ai_credit", outcome: "write_failed" });
   });
 });
 

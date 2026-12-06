@@ -111,7 +111,7 @@ export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
  * details, so the original error is never kept, rethrown or logged.
  */
 export class QueueError extends Error {
-  constructor(operation: "claim" | "load" | "complete" | "fail" | "release" | "read_file" | "budget") {
+  constructor(operation: "claim" | "load" | "complete" | "fail" | "release" | "read_file" | "budget" | "credit") {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
   }
@@ -142,6 +142,12 @@ export type Queue = {
    * paid call.
    */
   checkBudget(job: ClaimedJob, pending: TokenUsage, budget: BudgetSettings): Promise<BudgetVerdict>;
+  /**
+   * Record that the AI provider said the deployment's account cannot pay
+   * (`out`, with the job whose call met it), or that a call has since
+   * succeeded. Throws `QueueError` when it cannot be written.
+   */
+  recordCredit(state: { out: true; job: ClaimedJob } | { out: false }): Promise<void>;
 };
 
 /** The one bucket that holds saved images. */
@@ -297,10 +303,7 @@ export function createQueue(
     },
 
     async checkBudget(job, pending, budget) {
-      // The one service-key read that looks past the job's user: the
-      // deployment's total is a sum over every account's row of the day. The
-      // function returns only the verdict, never a row or another account's
-      // figure (docs/ARCHITECTURE.md, section 6).
+      // The job's own user's row for the UTC day, and no other.
       const { data, error } = await bounded("budget", timeoutMs, (signal) => client.rpc("ai_budget_for_job", {
         p_user_id: job.userId,
         p_pending_input: pending.aiInputTokens,
@@ -308,9 +311,17 @@ export function createQueue(
         p_pending_embed: pending.embeddingTokens,
         ...budgetArgs(budget),
       }).abortSignal(signal));
-      const verdict = z.enum(["open", "user", "deployment"]).safeParse(data);
+      const verdict = z.enum(["open", "user"]).safeParse(data);
       if (error || !verdict.success) throw new QueueError("budget");
       return verdict.data;
+    },
+
+    async recordCredit(state) {
+      const { error } = await bounded("credit", timeoutMs, (signal) => client.rpc("record_ai_credit", {
+        p_user_id: state.out ? state.job.userId : null,
+        p_out: state.out,
+      }).abortSignal(signal));
+      if (error) throw new QueueError("credit");
     },
 
     async readFile(job, path, { maxBytes, signal }) {
