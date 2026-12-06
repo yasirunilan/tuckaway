@@ -158,7 +158,7 @@ Someone who knows your address can keep you from starting a new sign-in for as l
 
 No AI key is needed to try it: set `AI_DESCRIBE_PROVIDER=fake` (and `AI_EMBED_PROVIDER=fake` for vectors) to use the built-in stand-in models.
 
-With a real provider, two limits are worth knowing. A description may be at most 4,000 tokens for a picture, so a screenshot holding more text than that is stored with its title, summary and tags and the text as far as the reply got. And when the embedding model refuses or fails, the item is still described and found by keyword, but has no vector and is not found by meaning; nothing fills that in later yet. `docs/ARCHITECTURE.md` (section 5) has the details.
+With a real provider, two limits are worth knowing. A description may be at most 4,000 tokens for a picture, so a screenshot holding more text than that is stored with its title, summary and tags and the text as far as the reply got. And when the embedding model refuses or fails, the item is still described and found by keyword, but has no vector and is not found by meaning; nothing fills that in later yet. `docs/ARCHITECTURE.md` (section 5) has the details. Titles and summaries come in the item's own language, and tags always in English, so one topic has one tag across the library.
 
 Saved items are described by a background worker. Saving a new item, or retrying a failed one, starts a worker run by itself once the reply has gone out, locally too. An item that waits for a later try (after a page that could not be read, for example) is picked up by the next run. Locally nothing else starts one, so to start a run by hand, set `CRON_SECRET` in `.env.local` and, while `pnpm dev` is running, run:
 

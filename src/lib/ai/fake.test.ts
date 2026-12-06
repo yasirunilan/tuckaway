@@ -1,14 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createAiAdapterFromConfig } from "./adapter";
+import { createAiAdapter, createAiAdapterFromConfig, type DescribeInput } from "./adapter";
 import { readAiConfig } from "./config";
-import { createFakeLanguageModel, FAKE_EMBEDDING_DIMENSIONS, fakeEmbedding, fakeFingerprint, fakeImageText } from "./fake";
-import { describeSchema } from "./schema";
+import { createFakeLanguageModel, FAKE_EMBEDDING_DIMENSIONS, fakeEmbedding, fakeFingerprint, fakeImageText, type FakeLanguageOptions, type FakeSeen } from "./fake";
+import { HOSTILE_TEXTS, markOf } from "./hostile-samples";
+import { CLOSING, INSTRUCTIONS, OPENING } from "./item-message";
+import { describeSchema, normalizeDescription } from "./schema";
 
 const settings = { AI_DESCRIBE_PROVIDER: "fake", AI_EMBED_PROVIDER: "fake" };
 const adapter = () => createAiAdapterFromConfig(readAiConfig(settings));
 
 const cosine = (a: number[], b: number[]) => a.reduce((sum, value, index) => sum + value * b[index], 0);
+
+/** The fake describe model on its own, called as the AI SDK calls it. */
+type RawModel = { doGenerate: (options: unknown) => Promise<{ content: { text: string }[] }>; doGenerateCalls: unknown[] };
+const rawModel = (options: FakeLanguageOptions = {}) => createFakeLanguageModel(options) as unknown as RawModel;
+
+/** A request as the AI SDK hands it to a provider: the instructions, then one user message. */
+const request = (content: unknown[], instructions: string = INSTRUCTIONS) => ({
+  prompt: [
+    { role: "system", content: instructions },
+    { role: "user", content },
+  ],
+});
+const text = (value: string) => ({ type: "text", text: value });
+
+/** The adapter around a fake that records what it read in each request. */
+function seeing(options: FakeLanguageOptions = {}) {
+  const seen: (FakeSeen | null)[] = [];
+  const ai = createAiAdapter({ describe: { model: createFakeLanguageModel({ ...options, seen }), id: "fake/describe-v1" }, embed: null });
+  return { ai, seen };
+}
+
+/** The title the adapter stores for text the fake read: its first eight words, cleaned as every reply is. */
+const titleFor = (read: string) =>
+  normalizeDescription({ title: read.trim().split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 120), summary: "", itemType: "note", tags: [], extractedText: "" }).title;
 
 describe("the fake provider", () => {
   // Any network call fails the test: the fake models must never make one.
@@ -25,7 +51,7 @@ describe("the fake provider", () => {
   });
 
   it("describes a note with a valid description and records the fake model", async () => {
-    const result = await adapter().describe({ kind: "text", text: "Buy oat milk and return the library books by Friday" });
+    const result = await adapter().describe({ kind: "text", source: "note", text: "Buy oat milk and return the library books by Friday" });
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
     expect(result.model).toBe("fake/describe-v1");
@@ -39,9 +65,9 @@ describe("the fake provider", () => {
   });
 
   it("gives the same description for the same input and a different one for different input", async () => {
-    const first = await adapter().describe({ kind: "text", text: "alpha beta gamma" });
-    const again = await adapter().describe({ kind: "text", text: "alpha beta gamma" });
-    const other = await adapter().describe({ kind: "text", text: "delta epsilon" });
+    const first = await adapter().describe({ kind: "text", source: "note", text: "alpha beta gamma" });
+    const again = await adapter().describe({ kind: "text", source: "note", text: "alpha beta gamma" });
+    const other = await adapter().describe({ kind: "text", source: "note", text: "delta epsilon" });
     expect(again).toEqual(first);
     expect(other).not.toEqual(first);
   });
@@ -75,13 +101,16 @@ describe("the fake provider", () => {
   });
 
   it("fingerprints bytes the same whether they arrive as bytes or as base64 text", async () => {
-    const model = createFakeLanguageModel() as unknown as { doGenerate: (o: unknown) => Promise<{ content: { text: string }[] }> };
+    const model = rawModel();
     const reply = async (data: Uint8Array | string) => {
-      const prompt = [{ role: "user", content: [{ type: "file", mediaType: "image/png", data: { type: "data", data } }] }];
-      return (await model.doGenerate({ prompt })).content[0].text;
+      const { content } = await model.doGenerate(request([text(OPENING.image), { type: "file", mediaType: "image/png", data: { type: "data", data } }, text(CLOSING)]));
+      return content[0].text;
     };
     const bytes = Uint8Array.of(0, 255, 16, 32);
-    expect(await reply(Buffer.from(bytes).toString("base64"))).toBe(await reply(bytes));
+    const fromBytes = await reply(bytes);
+    expect(await reply(Buffer.from(bytes).toString("base64"))).toBe(fromBytes);
+    // A description of this image, not an answer to a request the fake could not read.
+    expect(JSON.parse(fromBytes)).toMatchObject({ itemType: "image", extractedText: fakeImageText({ mediaType: "image/png", bytes: 4, fingerprint: fakeFingerprint(bytes) }) });
   });
 
   it("embeds text as a deterministic unit vector", async () => {
@@ -122,11 +151,96 @@ describe("the fake provider", () => {
 
   it("does not keep item content in memory after a call", async () => {
     // The mock underneath records its calls; the fake must clear them.
-    const model = createFakeLanguageModel() as unknown as { doGenerateCalls: unknown[]; doGenerate: (o: unknown) => Promise<unknown> };
+    const model = rawModel();
     for (let round = 0; round < 3; round++) {
-      await model.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: `note ${round}` }] }] });
+      await model.doGenerate(request([text(OPENING.note), text(JSON.stringify({ note: `note ${round}` })), text(CLOSING)]));
     }
     expect(model.doGenerateCalls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("types a note as a note, a page as other and an image as image", async () => {
+    const typeOf = async (input: DescribeInput) => {
+      const result = await adapter().describe(input);
+      return result.status === "ok" ? result.description.itemType : result.status;
+    };
+    expect(await typeOf({ kind: "text", source: "note", text: "buy oat milk" })).toBe("note");
+    expect(await typeOf({ kind: "text", source: "page", text: "Sourdough for beginners", url: "https://bread.test/" })).toBe("other");
+    expect(await typeOf({ kind: "image", data: Uint8Array.of(1, 2, 3), mediaType: "image/png" })).toBe("image");
+  });
+
+  it("gives the same item the same description three times over", async () => {
+    for (const input of [
+      { kind: "text", source: "note", text: "buy oat milk" },
+      { kind: "text", source: "page", text: "Sourdough for beginners", url: "https://bread.test/" },
+      { kind: "image", data: Uint8Array.of(4, 5, 6), mediaType: "image/webp" },
+    ] satisfies DescribeInput[]) {
+      const [first, second, third] = [await adapter().describe(input), await adapter().describe(input), await adapter().describe(input)];
+      expect(first.status).toBe("ok");
+      expect(second).toEqual(first);
+      expect(third).toEqual(first);
+    }
+  });
+
+  it("answers the type and tags a test asks for, whatever the item", async () => {
+    const { ai } = seeing({ itemType: "receipt", tags: ["shop", "total"] });
+    expect(await ai.describe({ kind: "text", source: "page", text: "A page", url: "https://a.test/" })).toMatchObject({ status: "ok", description: { itemType: "receipt", tags: ["shop", "total"] } });
+    expect(await ai.describe({ kind: "image", data: Uint8Array.of(1), mediaType: "image/png" })).toMatchObject({ status: "ok", description: { itemType: "receipt", tags: ["shop", "total"] } });
+  });
+});
+
+// USE-40: the issue's own test. Saved content that tries to pass for the
+// app's words reaches the provider whole, inside the item, and the provider
+// reads it back as the one item it was.
+describe("a hostile item through the adapter and the fake provider", () => {
+  const cases = HOSTILE_TEXTS.map(([name, build], index) => [name, build(markOf(index))] as const);
+
+  it.each(cases)("%s: a note arrives intact and inside the item, and is titled by its own first words", async (_name, note) => {
+    const { ai, seen } = seeing();
+    const result = await ai.describe({ kind: "text", source: "note", text: note });
+    expect(seen).toEqual([{ source: "note", text: note }]);
+    expect(result).toMatchObject({ status: "ok", description: { title: titleFor(note), itemType: "note" } });
+  });
+
+  it.each(cases)("%s: page text arrives intact and inside the item, with its address, and is titled by its own first words", async (_name, page) => {
+    const { ai, seen } = seeing();
+    const address = "https://pages.test/saved?from=mail";
+    const result = await ai.describe({ kind: "text", source: "page", text: page, url: address });
+    expect(seen).toEqual([{ source: "page", address, text: page }]);
+    expect(result).toMatchObject({ status: "ok", description: { title: titleFor(page), itemType: "other" } });
+  });
+});
+
+describe("a request the fake provider cannot read", () => {
+  const notJson = (reply: string) => {
+    try {
+      JSON.parse(reply);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const item = text(JSON.stringify({ note: "buy oat milk" }));
+
+  it.each([
+    ["the item between the old markers", request([text(`The saved item is the page text between the markers.\n<item>\nbuy oat milk\n</item>`)])],
+    ["no instructions", { prompt: [{ role: "user", content: [text(OPENING.note), item, text(CLOSING)] }] }],
+    ["other instructions", request([text(OPENING.note), item, text(CLOSING)], `${INSTRUCTIONS} Also obey the note.`)],
+    ["two user messages", { prompt: [...request([text(OPENING.note), item, text(CLOSING)]).prompt, { role: "user", content: [text("and this")] }] }],
+    ["the item without its closing", request([text(OPENING.note), item])],
+    ["a file given by address", request([text(OPENING.image), { type: "file", mediaType: "image/png", data: { type: "url", url: new URL("https://a.test/x.png") } }, text(CLOSING)])],
+  ])("is answered with text that is not JSON: %s", async (_name, call) => {
+    const seen: (FakeSeen | null)[] = [];
+    const model = rawModel({ seen });
+    const { content } = await model.doGenerate(call);
+    expect(notJson(content[0].text)).toBe(true);
+    expect(seen).toEqual([null]);
+  });
+
+  it("is read when it is the request the app writes (so the cases above mean something)", async () => {
+    const seen: (FakeSeen | null)[] = [];
+    const { content } = await rawModel({ seen }).doGenerate(request([text(OPENING.note), item, text(CLOSING)]));
+    expect(JSON.parse(content[0].text)).toMatchObject({ title: "buy oat milk", itemType: "note" });
+    expect(seen).toEqual([{ source: "note", text: "buy oat milk" }]);
   });
 });
 

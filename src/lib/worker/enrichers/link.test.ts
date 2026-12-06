@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
+import { ITEM_TYPES } from "@/lib/ai/schema";
 import type { FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
 
@@ -52,11 +53,13 @@ describe("the link enricher, a reachable page", () => {
 
     expect(enriched.input).toEqual({
       kind: "text",
+      source: "page",
       url: "https://bread.test/sourdough?ref=mail",
       text: "Sourdough for beginners\n\nA first loaf, step by step.\n\nSourdough\n\nMix flour and water.\n\nWait a day.",
     });
     expect(enriched.extractedText).toBe("Sourdough\n\nMix flour and water.\n\nWait a day.");
     expect(enriched.fallback).toEqual({ title: "Sourdough for beginners", itemType: "other" });
+    expect(ITEM_TYPES).toContain(enriched.fallback.itemType);
     // The user's own words are embedded with the page's.
     expect(enriched.embedText).toBe("for the weekend\nA first loaf, step by step.\nSourdough\n\nMix flour and water.\n\nWait a day.");
     expect(web.requested).toEqual(["https://bread.test/sourdough?ref=mail"]);
@@ -77,7 +80,7 @@ describe("the link enricher, a reachable page", () => {
     const enriched = await createLinkEnricher(web.fetchPage)(link("https://short.test/x"), live());
 
     expect(web.requested).toHaveLength(2);
-    expect(enriched.input).toMatchObject({ url: "https://short.test/x" });
+    expect(enriched.input).toMatchObject({ kind: "text", source: "page", url: "https://short.test/x" });
     expect(JSON.stringify(enriched)).not.toContain("SENTINEL");
   });
 
@@ -153,7 +156,7 @@ describe("the link enricher, pages that are cut or empty", () => {
     const enriched = await createLinkEnricher(web.fetchPage)(link("https://app.test/"), live());
     // null, not undefined: the worker must not put the model's text here instead.
     expect(enriched.extractedText).toBeNull();
-    expect(enriched.input).toEqual({ kind: "text", text: "", url: "https://app.test/" });
+    expect(enriched.input).toEqual({ kind: "text", source: "page", text: "", url: "https://app.test/" });
     expect(enriched.fallback.title).toBe("app.test");
   });
 
@@ -314,7 +317,7 @@ describe("a link job through the worker", () => {
       };
       const slow: Enricher = async () => {
         change(state);
-        return { input: { kind: "text", text: "PRIVATE" }, embedText: "PRIVATE", fallback: { title: "t", itemType: "other" } };
+        return { input: { kind: "text", source: "note", text: "PRIVATE" }, embedText: "PRIVATE", fallback: { title: "t", itemType: "other" } };
       };
       const result = runWorker({ queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: { link: slow } });
       return { result, completed, failures, calls };

@@ -1,4 +1,5 @@
 import type { DescribeInput } from "@/lib/ai/adapter";
+import type { ItemType } from "@/lib/ai/schema";
 
 import type { FileRead, ItemKind, WorkerItem } from "../queue";
 
@@ -14,8 +15,8 @@ export type Enriched = {
   extractedText?: string | null;
   /** The item's own words, embedded together with the description. */
   embedText: string;
-  /** Used when the model's reply is invalid twice, so the item is still usable. */
-  fallback: { title: string; itemType: string };
+  /** Used when the model's reply is invalid twice, so the item is still usable. The type is one of the fixed list, as a reply's is. */
+  fallback: { title: string; itemType: ItemType };
 };
 
 /** What every enricher is given. */
