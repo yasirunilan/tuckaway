@@ -71,6 +71,18 @@ describe("the one place each part is made", () => {
     expect(writing).toEqual(["src/lib/security/headers.ts"]);
   });
 
+  // The one named exception: the service worker's offline page is built on
+  // the device and never served by the server, so it carries a fixed policy
+  // of its own, pinned in src/lib/share/sw.test.ts.
+  it("writes directives in public/ only in the service worker's offline page", () => {
+    const writing = sourceFiles(path.join(ROOT, "public"))
+      .filter((file) => /\b(script-src|default-src|frame-ancestors|style-src)\b/.test(readFileSync(file, "utf8")))
+      .map((file) => path.relative(ROOT, file));
+    expect(writing).toEqual(["public/sw.js"]);
+    const policies = readFileSync(path.join(ROOT, "public", "sw.js"), "utf8").match(/default-src[^"]*/g);
+    expect(policies).toHaveLength(1);
+  });
+
   it("makes the per-request policy and its nonce in src/proxy.ts only", () => {
     expect(files.filter(([, text]) => /contentSecurityPolicy\(/.test(text)).map(([file]) => file).sort()).toEqual(["src/lib/security/headers.ts", "src/proxy.ts"]);
     expect(files.filter(([, text]) => /getRandomValues|randomBytes|randomUUID/.test(text) && /nonce/i.test(text)).map(([file]) => file)).toEqual(["src/proxy.ts"]);

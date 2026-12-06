@@ -15,6 +15,7 @@ import {
   type RequestCodeState,
   type VerifyCodeState,
 } from "@/lib/auth/sign-in-state";
+import { leadsToShare } from "@/lib/share/sign-in";
 
 /**
  * The server's reply, stamped with when it arrived. The stamp starts the
@@ -62,6 +63,8 @@ export function SignInForm({ next }: { next: string }) {
   const codeField = useRef<HTMLInputElement>(null);
 
   const onCodeStep = request.step === "code" && changing !== request;
+  // Reached on the way to a share: one more line says why.
+  const fromShare = leadsToShare(next);
   const requestId = request.receivedAt;
   // An old code and its error never show beside a newly sent code.
   const { code, error: codeError } = codeStepView(requestId, typed, verify);
@@ -84,6 +87,7 @@ export function SignInForm({ next }: { next: string }) {
     return (
       <form action={requestAction} noValidate className="mt-10">
         <h1 className="font-serif text-heading font-medium">Sign in</h1>
+        {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to save what you shared. Nothing is saved until you do.</p> : null}
         <div className="mt-6">
           <TextField
             ref={emailField}

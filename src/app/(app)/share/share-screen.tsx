@@ -1,0 +1,399 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
+import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import type { ListItem } from "@/lib/items/summary";
+import { safeHttpUrl } from "@/lib/items/url";
+import { shrinkImage } from "@/lib/save/shrink";
+import { mayAutoSave } from "@/lib/share/auto-save";
+import { browserCaches, deleteEntry, isHeld, isShareId, markOpened, pruneInbox, readEntry } from "@/lib/share/inbox";
+import { interpretShare, sharedText, type Interpretation } from "@/lib/share/interpret";
+import { prepareImage, saveShare, type PreparedImage, type Saveable } from "@/lib/share/save";
+import { savedRow } from "@/lib/share/saved";
+import { causeOfOutcome, causeOfRefusal, failView, type FailCause } from "@/lib/share/screen";
+
+import { ItemRow } from "../item-row";
+
+// The share page: saves what another app shared, then says plainly whether
+// it was saved. "Saved" is shown only after the server confirmed the save;
+// every other ending is one of the "Not saved" states in
+// src/lib/share/screen.ts. What was shared is drawn as text only, never in
+// an attribute, the title or a live region (threat 17).
+
+// Public by design: it is the address the browser uploads to. See ../add-control.tsx.
+const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+
+/** What the page holds of the share, in memory, for as long as it is shown. */
+type Shared = {
+  what: Interpretation;
+  text: string;
+  /** The phone's own copy, for the preview. Never fetched. */
+  previewUrl: string | null;
+  fileCount: number;
+  file: Blob | null;
+};
+
+type Phase =
+  | { name: "loading" }
+  | { name: "check" }
+  | { name: "saving" }
+  | { name: "saved"; item: ListItem; skipAi: boolean | null; at: number }
+  | { name: "discarded" }
+  | { name: "failed"; cause: FailCause; held: boolean };
+
+type ShareScreenProps = {
+  owner: string;
+  shareId: string | null;
+  missed: boolean;
+  /** The owner's "Don't analyze new items" when the page was drawn, for the line in "Check before saving". Null when it could not be read. */
+  skipAiByDefault: boolean | null;
+};
+
+export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareScreenProps) {
+  const [phase, setPhase] = useState<Phase>({ name: "loading" });
+  const [shared, setShared] = useState<Shared | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const prepared = useRef<PreparedImage | null>(null);
+  const started = useRef(false);
+
+  async function save(entry: Shared) {
+    const storage = browserCaches();
+    if (!isShareId(shareId) || !storage || entry.what.kind === "refused") return;
+    const what: Saveable = entry.what;
+    setPhase({ name: "saving" });
+
+    // Told apart before anything is sent: the browser itself says it is offline.
+    if (!navigator.onLine) {
+      setPhase({ name: "failed", cause: "offline", held: await isHeld(storage, shareId) });
+      return;
+    }
+
+    const result = await saveShare({
+      what,
+      id: shareId,
+      owner,
+      fetcher: (input, init) => fetch(input, init),
+      storageBase: STORAGE_BASE,
+      // Made ready once, and the same bytes sent on every try.
+      image: async () => (prepared.current ??= entry.file ? await prepareImage(entry.file, shrinkImage) : { ok: false, cause: "unsupported_type" }),
+    });
+
+    if (result.outcome === "saved") {
+      await deleteEntry(storage, shareId);
+      const at = Date.now();
+      setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, entry.previewUrl), skipAi: result.skipAi, at });
+      return;
+    }
+    if (result.outcome === "unusable_image") {
+      await deleteEntry(storage, shareId);
+      setPhase({ name: "failed", cause: result.cause, held: false });
+      return;
+    }
+    const cause = causeOfOutcome(result.outcome);
+    // A refusal that another try cannot change ends the share. Signed out and
+    // another account keep it, to be checked after signing in or reloading.
+    if (cause === "rejected") await deleteEntry(storage, shareId);
+    setPhase({ name: "failed", cause, held: await isHeld(storage, shareId) });
+  }
+
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    let previewUrl: string | null = null;
+    void (async () => {
+      if (missed) return setPhase({ name: "failed", cause: "missed", held: false });
+      const storage = browserCaches();
+      if (!storage || !isShareId(shareId)) return setPhase({ name: "failed", cause: "expired", held: false });
+      const now = Date.now();
+      await pruneInbox(storage, now);
+      const entry = await readEntry(storage, shareId);
+      if (!entry) return setPhase({ name: "failed", cause: "expired", held: false });
+
+      const { meta, file } = entry;
+      const fields = { title: meta.title, text: meta.text, url: meta.url, problem: meta.problem, hasFile: file !== null };
+      const what = interpretShare(fields);
+      previewUrl = file ? URL.createObjectURL(file) : null;
+      const held: Shared = { what, text: sharedText(fields, what), previewUrl, fileCount: meta.fileCount, file };
+      setShared(held);
+
+      if (what.kind === "refused") {
+        // Nothing here can be saved, so nothing is kept.
+        await deleteEntry(storage, shareId);
+        return setPhase({ name: "failed", cause: causeOfRefusal(what.reason), held: false });
+      }
+      const auto = mayAutoSave({ standalone: window.matchMedia("(display-mode: standalone)").matches, receivedAt: meta.receivedAt, openedAt: meta.openedAt, now });
+      // Any later look at this share (a reload, coming back to it) asks first.
+      await markOpened(storage, meta, now);
+      if (auto) await save(held);
+      else setPhase({ name: "check" });
+    })();
+    // The screen is keyed by account and share, so this runs once for each.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Let go of the preview when the page goes.
+  useEffect(() => () => void (shared?.previewUrl && URL.revokeObjectURL(shared.previewUrl)), [shared]);
+
+  // Every new state starts at its heading, for a screen reader too.
+  useEffect(() => {
+    if (phase.name !== "loading") heading.current?.focus();
+  }, [phase.name]);
+
+  async function discard() {
+    const storage = browserCaches();
+    if (storage && isShareId(shareId)) await deleteEntry(storage, shareId);
+    setPhase({ name: "discarded" });
+  }
+
+  const signInAgain = isShareId(shareId) ? `${SIGN_IN_PATH}?next=${encodeURIComponent(`/share?id=${shareId}`)}` : SIGN_IN_PATH;
+
+  return (
+    <>
+      <Body phase={phase} shared={shared} skipAiByDefault={skipAiByDefault} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
+      {/* Polite: "Saving…", then "Saved." or "Nothing was saved." once each. Never anything shared. */}
+      <p role="status" className="sr-only">
+        {phase.name === "saving" ? "Saving…" : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
+      </p>
+      {/* Every "Not saved" is announced once: its heading and paragraph, both fixed words. */}
+      <div role="alert" className="sr-only">
+        {phase.name === "failed" ? `${failView(phase.cause, phase.held).heading}. ${failView(phase.cause, phase.held).paragraph}` : ""}
+      </div>
+    </>
+  );
+}
+
+type BodyProps = {
+  phase: Phase;
+  shared: Shared | null;
+  skipAiByDefault: boolean | null;
+  heading: React.RefObject<HTMLHeadingElement | null>;
+  onSave(): void;
+  onDiscard(): void;
+  signInAgain: string;
+};
+
+function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, signInAgain }: BodyProps) {
+  // Nothing to draw until the share has been read from the device: a moment at most.
+  if (phase.name === "loading") return null;
+
+  const title = (text: string) => (
+    <h1 ref={heading} tabIndex={-1} className="mt-2 font-serif text-heading font-medium outline-none">
+      {text}
+    </h1>
+  );
+  const goHome = (
+    // A plain link: home loads as a new document, whoever is signed in now.
+    // eslint-disable-next-line @next/next/no-html-link-for-pages
+    <a href="/" className={BUTTON_LINK.outlined}>
+      Go to your items
+    </a>
+  );
+
+  switch (phase.name) {
+    case "saving":
+      return (
+        <>
+          <Status icon={<><SpinnerIcon size={20} className="animate-spin motion-reduce:hidden" /><ClockIcon size={20} className="hidden motion-reduce:block" /></>}>Saving…</Status>
+          {title("Saving to Tuckaway")}
+          {shared?.what.kind === "image" ? <Paragraph>Made smaller and location removed before upload.</Paragraph> : null}
+          {shared ? <SharedBlock shared={shared} /> : null}
+        </>
+      );
+    case "saved":
+      return (
+        <>
+          <Status icon={<CheckCircleIcon size={20} />}>Saved</Status>
+          {title("Saved to Tuckaway")}
+          <ul className="mt-6 -mx-4 border-t border-border md:-mx-3">
+            <ItemRow item={phase.item} now={phase.at} timeZone={undefined} />
+          </ul>
+          <PrivacyAfter skipAi={phase.skipAi} />
+          <div className="mt-8">{goHome}</div>
+        </>
+      );
+    case "check":
+      return (
+        <>
+          <Status icon={<ShareIcon size={20} />}>Not saved yet</Status>
+          {title("Save this to Tuckaway?")}
+          <Paragraph>Check that this is what you meant to save. Nothing is saved until you choose Save.</Paragraph>
+          {shared ? <SharedBlock shared={shared} checking /> : null}
+          <PrivacyBefore skipAiByDefault={skipAiByDefault} />
+          <Button variant="primary" className="mt-6" onClick={onSave}>
+            Save
+          </Button>
+          <Button variant="outlined" className="mt-3" onClick={onDiscard}>
+            Discard
+          </Button>
+        </>
+      );
+    case "discarded":
+      return (
+        <>
+          {/* No status line in this state. The heading keeps its place below the top bar. */}
+          <div className="mt-12" />
+          {title("Discarded")}
+          <Paragraph>Nothing was saved.</Paragraph>
+          <div className="mt-6">{goHome}</div>
+        </>
+      );
+    case "failed": {
+      const view = failView(phase.cause, phase.held);
+      return (
+        <>
+          {view.icon === "padlock" ? <Status icon={<PadlockIcon size={20} />}>Not saved</Status> : <Status icon={<ErrorIcon size={20} />} danger>Not saved</Status>}
+          {title(view.heading)}
+          <Paragraph>{view.paragraph}</Paragraph>
+          {view.showShared && shared ? <SharedBlock shared={shared} /> : null}
+          {view.retry ? (
+            <Button variant="primary" className="mt-6" onClick={onSave}>
+              Try again
+            </Button>
+          ) : null}
+          {view.action === "sign_in" ? (
+            // A plain link, so the sign-in page loads as a new document. The share's id goes with it, and nothing else.
+            <a href={signInAgain} className={`mt-6 ${BUTTON_LINK.primary}`}>
+              Sign in again
+            </a>
+          ) : view.action === "reload" ? (
+            <Button variant="primary" className="mt-6" onClick={() => window.location.reload()}>
+              Reload
+            </Button>
+          ) : (
+            <div className={view.retry ? "mt-3" : "mt-6"}>{goHome}</div>
+          )}
+        </>
+      );
+    }
+  }
+}
+
+function Status({ icon, danger = false, children }: { icon: ReactNode; danger?: boolean; children: string }) {
+  return (
+    <p className={`mt-12 flex items-start gap-2 text-label font-medium ${danger ? "text-danger" : "text-foreground"}`}>
+      <span className="flex h-[1.4em] items-center">{icon}</span>
+      <span>{children}</span>
+    </p>
+  );
+}
+
+function Paragraph({ children }: { children: string }) {
+  return <p className="mt-3 text-body-sm text-muted">{children}</p>;
+}
+
+/** "What you shared": the plain text, or the phone's own preview of the picture. */
+function SharedBlock({ shared, checking = false }: { shared: Shared; checking?: boolean }) {
+  const link = shared.what.kind === "link" ? safeHttpUrl(shared.what.url) : null;
+  let content: ReactNode;
+  if (shared.fileCount > 1) {
+    content = <p className="text-body-sm">{`${shared.fileCount} images`}</p>;
+  } else if (shared.previewUrl && checking) {
+    content = (
+      <div className="flex justify-center rounded-control bg-sunken">
+        {/* A local preview of the shared file; nothing is fetched. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={shared.previewUrl} alt="" className="max-h-[240px] w-auto max-w-full object-contain" />
+      </div>
+    );
+  } else if (shared.previewUrl) {
+    content = (
+      <div className="flex items-center gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={shared.previewUrl} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
+        <p className="text-body-sm">1 image</p>
+      </div>
+    );
+  } else if (link && checking) {
+    content = (
+      <>
+        <p className="text-label font-medium wrap-anywhere">
+          <bdi>{link.hostname}</bdi>
+        </p>
+        <p className="mt-1 line-clamp-6 text-meta text-muted wrap-anywhere">
+          <bdi>{link.href}</bdi>
+        </p>
+      </>
+    );
+  } else if (shared.text.trim() !== "") {
+    content = (
+      <p className="line-clamp-6 text-body-sm whitespace-pre-line wrap-anywhere">
+        <bdi>{shared.text}</bdi>
+      </p>
+    );
+  } else {
+    return null;
+  }
+  return (
+    <section aria-labelledby="shared-label" className="mt-6 border-y border-border py-3">
+      <h2 id="shared-label" className="mb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase">
+        What you shared
+      </h2>
+      {content}
+    </section>
+  );
+}
+
+/** "Settings" inside a line of text: an underlined link to the settings page. */
+function SettingsLink() {
+  return (
+    <a href="/settings" className={`text-accent underline underline-offset-2 ${FOCUS}`}>
+      Settings
+    </a>
+  );
+}
+
+/**
+ * In "Check before saving": whether the item would go to an AI provider, from
+ * the owner's setting as the page was drawn. A setting that could not be read
+ * gets the "will be sent" line: it never says an item is private when that is
+ * not known. The server applies the setting as it is when the save is made.
+ */
+export function PrivacyBefore({ skipAiByDefault }: { skipAiByDefault: boolean | null }) {
+  return (
+    <p className="mt-4 flex items-start gap-2 text-meta text-muted">
+      {skipAiByDefault === true ? (
+        <>
+          <EyeOffIcon className="mt-px" />
+          <span>
+            It won&apos;t be analyzed, as set in <SettingsLink />.
+          </span>
+        </>
+      ) : (
+        <>
+          <InfoIcon className="mt-px" />
+          <span>If you save it, it will be sent to an AI provider to describe it for search.</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * Under a saved item: whether it goes to an AI provider, from the server's
+ * reply, which says what was stored. A reply that does not say gets the
+ * "will be sent" line, the cautious one.
+ */
+export function PrivacyAfter({ skipAi }: { skipAi: boolean | null }) {
+  return (
+    <p className="mt-4 flex items-start gap-2 text-meta text-muted">
+      {skipAi ? (
+        <>
+          <EyeOffIcon className="mt-px" />
+          <span>
+            Not analyzed, as set in <SettingsLink />. It was not sent to an AI provider.
+          </span>
+        </>
+      ) : (
+        <>
+          <InfoIcon className="mt-px" />
+          <span>
+            It will be sent to an AI provider to describe it for search. To stop this for new items, use <SettingsLink />.
+          </span>
+        </>
+      )}
+    </p>
+  );
+}

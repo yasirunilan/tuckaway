@@ -22,6 +22,7 @@ import {
 import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
+import { InstallSection } from "../install-guidance";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
@@ -30,7 +31,8 @@ import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
 import { TokenSheet } from "./token-sheet";
 
 // The settings page below the top bar: the "New items" section (./new-items.tsx),
-// the capture-token section and the account section. The wording and measurements are in docs/DESIGN.md,
+// "Save from other apps" (see ../install-guidance.tsx), the capture-token
+// section and the account section. The wording and measurements are in docs/DESIGN.md,
 // "Settings and capture tokens". The rules for the token section are in
 // src/lib/tokens/screen.ts; this draws them and makes the calls.
 //
@@ -63,7 +65,7 @@ function PageHeading() {
 function Intro() {
   return (
     <>
-      <h2 id="tokens-heading" className={SECTION_LABEL}>
+      <h2 id="tokens-heading" className={`mt-10 ${SECTION_LABEL}`}>
         Capture tokens
       </h2>
       <div className="px-4 md:px-0">
@@ -112,7 +114,8 @@ export function SettingsLoading() {
         <NewItemsHeading className={SECTION_LABEL} />
         <SettingRowLoading />
       </section>
-      <section aria-labelledby="tokens-heading" aria-busy="true" className="mt-10">
+      <InstallSection />
+      <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
           Loading your tokens…
@@ -264,7 +267,8 @@ function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, sk
     <>
       <PageHeading />
       <NewItems owner={owner} initial={skipAiByDefault} headingClassName={SECTION_LABEL} state={skipAiState} />
-      <section aria-labelledby="tokens-heading" className="mt-10">
+      <InstallSection />
+      <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">
           {limit ? (

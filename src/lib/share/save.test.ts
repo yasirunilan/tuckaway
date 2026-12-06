@@ -1,0 +1,130 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { crc32 } from "node:zlib";
+
+import { describe, expect, it, vi } from "vitest";
+
+import type { Fetcher } from "@/lib/save/client";
+import type { ShrunkImage } from "@/lib/save/shrink";
+
+import { prepareImage, saveShare, type PreparedImage, type Saveable } from "./save";
+
+const ROOT = process.cwd();
+const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const STORAGE = "http://127.0.0.1:54321";
+const UPLOAD_URL = `${STORAGE}/storage/v1/object/upload/sign/items/u/${ID}.webp?token=t`;
+const SHRUNK: ShrunkImage = { blob: new Blob(["pixels"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+
+type Call = { url: string; body: unknown };
+
+function fakeFetch(replies: Response[]): { fetcher: Fetcher; calls: Call[] } {
+  const calls: Call[] = [];
+  const fetcher: Fetcher = async (url, init) => {
+    calls.push({ url, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body });
+    const reply = replies.shift();
+    if (!reply) throw new Error("no reply left");
+    return reply;
+  };
+  return { fetcher, calls };
+}
+
+const saved = (body: unknown = { id: ID, status: "saved" }) => Response.json(body, { status: 201 });
+const ready: () => Promise<PreparedImage> = async () => ({ ok: true, image: SHRUNK });
+
+describe("a share's save", () => {
+  // The owner's setting decides (USE-25): a share never says whether to analyze.
+  it.each<[string, Saveable, Response[]]>([
+    ["a link", { kind: "link", url: "https://example.com/" }, [saved()]],
+    ["a note", { kind: "note", note: "n" }, [saved()]],
+    [
+      "an image",
+      { kind: "image" },
+      [Response.json({ id: ID, upload: { url: UPLOAD_URL, method: "PUT" } }), new Response(null, { status: 200 }), saved()],
+    ],
+  ])("of %s sends no skipAi, uses the share's id, and names the page's account", async (_what, what, replies) => {
+    const { fetcher, calls } = fakeFetch(replies);
+    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: null });
+    for (const call of calls) {
+      if (call.body instanceof Blob) continue;
+      expect(call.body).not.toHaveProperty("skipAi");
+      expect(call.body).toHaveProperty("id", ID);
+    }
+    expect(calls.at(-1)?.url).toBe("/api/capture");
+  });
+
+  // Moved here from misc.test.ts with the reading itself, which is now the save client's.
+  it.each([
+    [{ id: ID, status: "saved", skipAi: true }, true],
+    [{ id: ID, status: "saved", skipAi: false }, false],
+    [{ id: ID, status: "saved" }, null],
+    [{ skipAi: "yes" }, null],
+    [null, null],
+    ["x", null],
+  ])("reads whether the item will be analyzed from the server's reply %j only when it says true or false", async (reply, stored) => {
+    const { fetcher } = fakeFetch([saved(reply)]);
+    expect(await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: stored });
+  });
+
+  it("reads it from the confirm step of an image", async () => {
+    const { fetcher } = fakeFetch([Response.json({ id: ID, upload: { url: UPLOAD_URL, method: "PUT" } }), new Response(null, { status: 200 }), saved({ id: ID, status: "saved", skipAi: true })]);
+    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: true });
+  });
+
+  it("passes on a refusal and never reports it as saved", async () => {
+    const { fetcher } = fakeFetch([Response.json({ error: "account_changed" }, { status: 409 })]);
+    expect(await saveShare({ what: { kind: "link", url: "https://example.com/" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "account_changed" });
+  });
+
+  it("uploads nothing for a picture that cannot be made ready", async () => {
+    const { fetcher, calls } = fakeFetch([]);
+    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: async () => ({ ok: false, cause: "too_large" }) });
+    expect(result).toEqual({ outcome: "unusable_image", cause: "too_large" });
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("making a shared picture ready", () => {
+  const png = readFileSync(path.join(ROOT, "public", "icons", "icon-192.png"));
+
+  /** The same PNG declaring another size, with its header's checksum made right again. */
+  function declaring(width: number, height: number): Blob {
+    const copy = Buffer.from(png);
+    copy.writeUInt32BE(width, 16);
+    copy.writeUInt32BE(height, 20);
+    copy.writeUInt32BE(crc32(copy.subarray(12, 29)), 29);
+    return new Blob([copy], { type: "image/png" });
+  }
+
+  it("redraws a real picture", async () => {
+    const shrink = vi.fn(async () => SHRUNK);
+    expect(await prepareImage(new Blob([png], { type: "image/png" }), shrink)).toEqual({ ok: true, image: SHRUNK });
+    expect(shrink).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls a picture too large to decode 'too large', without trying to decode it", async () => {
+    const shrink = vi.fn(async () => SHRUNK);
+    expect(await prepareImage(declaring(30_000, 30_000), shrink)).toEqual({ ok: false, cause: "too_large" });
+    expect(shrink).not.toHaveBeenCalled();
+  });
+
+  it("calls a picture the phone could not redraw 'too large'", async () => {
+    expect(await prepareImage(new Blob([png], { type: "image/png" }), async () => null)).toEqual({ ok: false, cause: "too_large" });
+  });
+
+  it("calls a file that is not really a JPEG, PNG or WebP the wrong type", async () => {
+    const shrink = vi.fn(async () => SHRUNK);
+    expect(await prepareImage(new Blob(["GIF89a not a png"], { type: "image/png" }), shrink)).toEqual({ ok: false, cause: "unsupported_type" });
+    expect(shrink).not.toHaveBeenCalled();
+  });
+});
+
+describe("the share page", () => {
+  const source = readFileSync(path.join(ROOT, "src/app/(app)/share/share-screen.tsx"), "utf8");
+
+  it("saves only through saveShare, so what it sends is the above", () => {
+    expect(source).toContain("await saveShare(");
+    expect(source).not.toMatch(/\bsave(Text|Image)\b/);
+    expect(source).not.toMatch(/skipAi\s*:\s*(true|false)/);
+  });
+});

@@ -1,10 +1,11 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 
-import { Document, documentMetadata } from "../document";
+import { Document, documentMetadata, documentViewport } from "../document";
 import { SaveProvider } from "./save-provider";
 
 export const metadata: Metadata = documentMetadata;
+export const viewport: Viewport = documentViewport;
 
 // Pages for the signed-in owner. This layout does not check the session: a
 // layout cannot stop the page inside it from rendering, so the proxy guards

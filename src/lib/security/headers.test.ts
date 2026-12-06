@@ -15,7 +15,7 @@ const PRODUCTION =
   "style-src 'self'; " +
   `img-src 'self' blob: ${STORAGE}; ` +
   `connect-src 'self' ${STORAGE}; ` +
-  "font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; " +
+  "font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'self'; " +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 const FIXED = PRODUCTION.replace(`'self' 'nonce-${NONCE}' 'strict-dynamic'`, "'none'");

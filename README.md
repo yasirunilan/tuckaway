@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, and a settings page that creates and revokes capture tokens. Installing on a phone is not built. Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, and a settings page that creates and revokes capture tokens. The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -17,7 +17,7 @@ Early development. The foundations are built: the data model with per-user acces
 
 ## Where saved content goes
 
-To describe an item and make it searchable by meaning, the background worker sends it to the AI provider set in `.env.local`. What is sent: a note's text; a link's page text and the address as saved; an image without its metadata. The embedding model, when one is set, gets the description together with the item's own text (the note, and a link's page text or the text read out of an image), and every search query (see the [threat model](docs/THREAT_MODEL.md), threat 27). An item marked "Don't analyze" is sent to no AI provider; a search query is sent whatever is marked. The owner can make "Don't analyze" the default for every new item in Settings ("Don't analyze new items"); it applies to items saved from the app and with capture tokens alike, and a capture token cannot ask for an item to be analyzed while it is on. It changes only items saved afterwards, and does not cover search queries.
+To describe an item and make it searchable by meaning, the background worker sends it to the AI provider set in `.env.local`. What is sent: a note's text; a link's page text and the address as saved; an image without its metadata. The embedding model, when one is set, gets the description together with the item's own text (the note, and a link's page text or the text read out of an image), and every search query (see the [threat model](docs/THREAT_MODEL.md), threat 27). An item marked "Don't analyze" is sent to no AI provider; a search query is sent whatever is marked. The owner can make "Don't analyze" the default for every new item in Settings ("Don't analyze new items"); it applies to items saved from the app, shared from another app on Android, and saved with capture tokens alike, and a capture token cannot ask for an item to be analyzed while it is on. It changes only items saved afterwards, and does not cover search queries.
 
 Which companies can receive that content depends on the provider setting. The app asks for what is listed here and nothing else. It does not check or promise what a company keeps; that is set by each company's own terms with the deployer.
 
@@ -160,6 +160,27 @@ Saved items are described by a background worker. Saving a new item, or retrying
 ```sh
 pnpm worker:run          # prints the counts of jobs claimed, done, retried and failed
 ```
+
+## Installing and sharing on Android
+
+In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved"; anywhere else it shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, and today every shared item is analyzed.
+
+Installing needs a secure address: `https`, or `localhost` and any `*.localhost` name. To try the share flow without a phone, in desktop Chrome on `pnpm build && pnpm start`:
+
+1. Open `http://tuckaway.localhost:3000` once (a `*.localhost` name of its own keeps its cookies and service worker apart from other apps on `localhost`), so the service worker registers (DevTools > Application > Service workers: `/sw.js`, scope `/share`).
+2. In the DevTools console, post a share the way Android does:
+
+   ```js
+   const form = Object.assign(document.createElement("form"), { method: "post", action: "/share-target", enctype: "multipart/form-data" });
+   form.append(Object.assign(document.createElement("input"), { name: "text", value: "A page https://example.com/" }));
+   document.body.append(form);
+   form.submit();
+   ```
+
+   For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
+3. In a browser tab the page asks Save or Discard. In the installed app's window (install it from Chrome's address bar), it saves at once.
+
+`node scripts/make-icons.mjs` redraws the app icons in `public/icons/`.
 
 ## Deploying on free plans
 
@@ -322,7 +343,15 @@ Do these after the first deployment and after any change to the settings. Use on
 
 ### Phones
 
-- **Android:** install the app from the deployed address in Chrome (Add to Home screen), then share a link to Tuckaway from another app. This needs USE-22.
+- **Android** (USE-22, checked so far in desktop Chrome only). On the deployed address in Chrome, then record each result in USE-22:
+  1. Chrome offers to install; the app opens from the home screen in its own window, with its name and icon.
+  2. Tuckaway is in the share sheet for a link (from Chrome and from another app), plain text (a notes app) and a screenshot (Photos). Each saves with no typing and no tap after choosing Tuckaway, says "Saved", and the item is in the list next time.
+  3. Which fields Chrome fills for a link share (`url` or `text`).
+  4. A share launch saves at once (the window reports `display-mode: standalone`), and a form on another site that posts to `/share-target`, opened in a Chrome tab, asks first. Threat 98 rests on this.
+  5. In airplane mode a share says "Not saved", never "Saved".
+  6. Signed out, a share leads to sign-in and nothing is saved until then.
+  7. Sharing two pictures at once is refused.
+  8. What Back does after "Saved".
 - **iPhone:** later (USE-23).
 
 ## Owner decisions for the first deployment
@@ -353,8 +382,10 @@ pnpm db:reset   # rebuild the local database from the migrations
 | `src/lib/auth`, `src/lib/supabase` | Sign-in, the session check and the database client |
 | `src/proxy.ts` | Turns signed-out visitors away and keeps the session fresh |
 | `src/components` | Shared interface parts, built from [the design](docs/DESIGN.md) |
-| `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy |
+| `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy and the icon drawing |
 | `vercel.json` | The 15-minute worker schedule on Vercel |
+| `public` | The web app manifest, the share target's service worker and the app icons |
+| `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |
 | `docs` | Architecture, threat model and design |

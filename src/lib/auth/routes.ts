@@ -14,7 +14,14 @@ export const WORKER_RUN_PATH = "/api/worker/run";
  */
 export const CAPTURE_PATH = "/api/capture";
 export const CAPTURE_UPLOAD_PATH = "/api/capture/upload";
-export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH, CAPTURE_PATH, CAPTURE_UPLOAD_PATH];
+/**
+ * The share target's server fallback, reached only when the service worker
+ * did not catch a share. It reads nothing and saves nothing: it sends every
+ * caller to "Not saved". Public so a signed-out share is not answered with
+ * the proxy's 307, which would replay the multipart POST to the sign-in page.
+ */
+export const SHARE_TARGET_PATH = "/share-target";
+export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH, CAPTURE_PATH, CAPTURE_UPLOAD_PATH, SHARE_TARGET_PATH];
 
 /**
  * The body of every 401 from an endpoint, whether the proxy or the endpoint's

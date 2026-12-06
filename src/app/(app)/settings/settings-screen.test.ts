@@ -389,13 +389,15 @@ describe("the New items section", () => {
   const section = (html: string) => html.match(/<section aria-labelledby="new-items-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
   const toggle = (html: string) => html.match(/<input id="setting-skip-ai"[^>]*>/)?.[0] ?? "";
 
-  it("comes first, under the page heading, then Capture tokens and Account", () => {
-    const html = render(initialTokenScreen([]));
-    const order = ["<h1", ">New items</h2>", ">Capture tokens</h2>", ">Account</h2>"].map((text) => html.indexOf(text));
-    expect(order.every((at) => at >= 0)).toBe(true);
-    expect([...order].sort((x, y) => x - y)).toEqual(order);
-    expect(section(html)).toMatch(/^<section aria-labelledby="new-items-heading" class="mt-6">/);
-    expect(html).toContain('<section aria-labelledby="tokens-heading" class="mt-10">');
+  it("comes first, under the page heading, then Save from other apps, Capture tokens and Account, 40px apart", () => {
+    for (const html of [render(initialTokenScreen([])), withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)))]) {
+      const order = ["<h1", ">New items</h2>", ">Save from other apps</h2>", ">Capture tokens</h2>", ">Account</h2>"].map((text) => html.indexOf(text));
+      expect(order.every((at) => at >= 0)).toBe(true);
+      expect([...order].sort((x, y) => x - y)).toEqual(order);
+      expect(section(html)).toMatch(/^<section aria-labelledby="new-items-heading"[^>]* class="mt-6">/);
+      expect(html).toMatch(/<section id="save-from-other-apps" aria-labelledby="install-heading" class="mt-10 /);
+      expect(html).toContain('<h2 id="tokens-heading" class="mt-10 ');
+    }
   });
 
   it("is off by default: the label, both helper lines, and helper 1 as the description", () => {

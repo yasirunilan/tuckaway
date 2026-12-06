@@ -132,6 +132,25 @@ const eslintConfig = defineConfig([
     files: ["src/**"],
     rules: { "react/no-danger": "error" },
   },
+  {
+    // The share target's service worker: a plain script in the worker's own
+    // global scope, with no imports. Its own globals are listed so that an
+    // undeclared name (a typo) is an error. The browser globals that
+    // eslint-config-next adds, window and document among them, still pass;
+    // src/lib/share/sw.test.ts runs the file without them.
+    files: ["public/sw.js"],
+    languageOptions: {
+      sourceType: "script",
+      globals: {
+        self: "readonly",
+        caches: "readonly",
+        fetch: "readonly",
+        Response: "readonly",
+        URL: "readonly",
+      },
+    },
+    rules: { "no-undef": "error" },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
