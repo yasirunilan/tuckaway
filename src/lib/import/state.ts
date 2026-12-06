@@ -49,8 +49,13 @@ export type Phase = "running" | "paused" | "offline" | "signed_out" | "account_c
 
 export type Batch = {
   importId: string;
-  /** The batch's "don't analyze", fixed by the server when the import started. */
+  /** The batch's "don't analyze", as the server set it when the import started. */
   skipAi: boolean;
+  /**
+   * The batch started analyzed, and the owner's "Don't analyze new items"
+   * has since turned it to "don't analyze" (USE-54). The rest is not read.
+   */
+  analysisStopped: boolean;
   /** When the import started, in ms. */
   createdAt: number;
   entries: Entry[];
@@ -63,13 +68,13 @@ export type Batch = {
 export type BatchAction =
   | { type: "preparing" | "uploading" | "saved" | "requeue"; index: number }
   | { type: "failed"; index: number; reason: FailReason }
-  | { type: "pause" | "resume" | "offline" | "online" | "signed_out" | "account_changed" | "cancel" | "retry" };
+  | { type: "pause" | "resume" | "offline" | "online" | "signed_out" | "account_changed" | "cancel" | "retry" | "analysis_stopped" };
 
 /** After this many files in a row lose their connection, the import pauses instead of failing the rest. */
 export const CONNECTION_STREAK = 3;
 
-export function newBatch(importId: string, skipAi: boolean, createdAt: number, entries: Entry[]): Batch {
-  return { importId, skipAi, createdAt, entries, phase: "running", streak: [], nextFailedOrder: 0 };
+export function newBatch(importId: string, skipAi: boolean, createdAt: number, entries: Entry[], analysisStopped = false): Batch {
+  return { importId, skipAi, analysisStopped: analysisStopped && !skipAi, createdAt, entries, phase: "running", streak: [], nextFailedOrder: 0 };
 }
 
 const inFlight = (entry: Entry) => entry.state === "preparing" || entry.state === "uploading";
@@ -161,6 +166,9 @@ export function batchReducer(batch: Batch, action: BatchAction): Batch {
       const entries = batch.entries.map((entry) => (entry.state === "failed" && canRetry(entry.reason) ? { ...entry, state: "waiting" as const, reason: null, failedOrder: null } : entry));
       return settle({ ...batch, entries, phase: "running", streak: [] });
     }
+    case "analysis_stopped":
+      // Only ever towards "don't analyze", and only for a batch that started analyzed.
+      return batch.skipAi || batch.analysisStopped ? batch : { ...batch, analysisStopped: true };
   }
 }
 

@@ -24,10 +24,12 @@ export const supportedItemKinds = (registry: EnricherRegistry = enrichers) => Ob
 
 /**
  * `released`: back in the queue with the attempt its claim counted given
- * back. `error`: the outcome could not be written; the job stays locked
- * until its lock expires.
+ * back. `not_analyzed`: the job ended early, and its item was marked "don't
+ * analyze" meanwhile, so it is closed and the item is ready (USE-54).
+ * `error`: the outcome could not be written; the job stays locked until its
+ * lock expires.
  */
-export type JobOutcome = "done" | "retry" | "failed" | "stale" | "released" | "error";
+export type JobOutcome = "done" | "retry" | "failed" | "stale" | "released" | "not_analyzed" | "error";
 
 /**
  * What one worker run has learned about its AI provider, shared by every job

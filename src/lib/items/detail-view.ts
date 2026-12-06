@@ -24,10 +24,13 @@ export const FAILED_PARAGRAPH: Record<ItemKind, string> = {
   image: "The image is saved, but it couldn't be read. There is no summary, tags or text from it.",
   note: "The note is saved, but it couldn't be read. There is no summary or tags.",
 };
+// Says what is missing, never why: no reason is stored, and an item may have
+// been marked "don't analyze" when saved or stopped by the setting while it
+// waited (USE-54). Nor does it claim nothing was sent (threat 27).
 export const NOT_ANALYZED_PARAGRAPH: Record<ItemKind, string> = {
-  link: "Not analyzed, as you chose when saving. There is no summary, tags or page text, and search finds this only by its link and your note.",
-  image: "Not analyzed, as you chose when saving. There is no summary, tags or text from the image, and search finds this only by your note.",
-  note: "Not analyzed, as you chose when saving. There is no summary or tags.",
+  link: "Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note.",
+  image: "Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note.",
+  note: "Not analyzed. There is no summary or tags.",
 };
 
 /**

@@ -47,6 +47,8 @@ const recordSchema = z.object({
   account: z.uuid(),
   importId: z.uuid(),
   skipAi: z.boolean(),
+  // Optional: records written before USE-54 have no such field.
+  analysisStopped: z.boolean().optional(),
   createdAt: z.number(),
   savedAt: z.number(),
   entries: z.array(entrySchema).max(MAX_FILES),
@@ -60,6 +62,7 @@ export function recordOf(account: string, batch: Batch, now: number): ImportReco
     account,
     importId: batch.importId,
     skipAi: batch.skipAi,
+    analysisStopped: batch.analysisStopped,
     createdAt: batch.createdAt,
     savedAt: now,
     entries: batch.entries.map((entry) => ({

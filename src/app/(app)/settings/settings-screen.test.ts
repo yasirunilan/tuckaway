@@ -397,6 +397,8 @@ describe("a hostile label", () => {
 });
 
 describe("the New items section", () => {
+  // Line 2 under the switch (USE-54), as the page's markup has it.
+  const NOTE_LINE = "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn&#x27;t analyze them. While it&#x27;s on, “Try again” is paused for items that couldn&#x27;t be read.";
   const skipAi = (held: boolean | null, ...actions: SkipAiAction[]) => actions.reduce(skipAiReducer, initialSkipAiSection(held));
   const section = (html: string) => html.match(/<section aria-labelledby="new-items-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
   const toggle = (html: string) => html.match(/<input id="setting-skip-ai"[^>]*>/)?.[0] ?? "";
@@ -417,7 +419,7 @@ describe("the New items section", () => {
     const html = section(render(initialTokenScreen([])));
     expect(html).toContain("Don&#x27;t analyze new items");
     expect(html).toContain('<span id="setting-skip-ai-helper" class="text-meta text-muted">New items are never sent to an AI provider, and search finds them only by their link and your note.</span>');
-    expect(html).toContain("This changes only items you save from now on.");
+    expect(html).toContain(NOTE_LINE);
     expect(toggle(html)).toContain('aria-describedby="setting-skip-ai-helper"');
     expect(toggle(html)).toContain('role="switch"');
     expect(toggle(html)).not.toContain("checked");
@@ -441,7 +443,7 @@ describe("the New items section", () => {
     expect(toggle(html)).not.toMatch(/ disabled=/);
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain("Saving…");
-    expect(html).not.toContain("This changes only items you save from now on.");
+    expect(html).not.toContain(NOTE_LINE);
     expect(html).not.toContain("Setting saved.");
   });
 
@@ -453,7 +455,7 @@ describe("the New items section", () => {
   it("saved: line 2 returns, the switch shows the server's value, and Setting saved. is announced politely", () => {
     const html = section(render(initialTokenScreen([]), { skipAi: skipAi(false, { type: "change_start", value: true }, { type: "changed", value: true }) }));
     expect(toggle(html)).toContain('checked=""');
-    expect(html).toContain("This changes only items you save from now on.");
+    expect(html).toContain(NOTE_LINE);
     expect(html).toContain('<p role="status" class="sr-only">Setting saved.</p>');
     expect(html).not.toContain("aria-busy");
   });
@@ -465,7 +467,7 @@ describe("the New items section", () => {
     const html = section(render(initialTokenScreen([]), { skipAi: skipAi(from, { type: "change_start", value: to }, { type: "change_failed", error: "failed" }) }));
     expect(toggle(html).includes('checked=""')).toBe(from);
     expect(html).toMatch(new RegExp(`<div role="alert" class="mt-2 empty:hidden">[\\s\\S]*Couldn&#x27;t change this setting. ${still} Check your connection and try again.`));
-    expect(html).toContain("This changes only items you save from now on.");
+    expect(html).toContain(NOTE_LINE);
   });
 
   it("signed out while changing: the message and Sign in again, and the switch back where it was", () => {

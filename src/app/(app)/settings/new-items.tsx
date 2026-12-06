@@ -20,7 +20,10 @@ import { ErrorLine, SignedOut } from "./messages";
 const SWITCH_ID = "setting-skip-ai";
 const LABEL = "Don't analyze new items";
 const HELPER = "New items are never sent to an AI provider, and search finds them only by their link and your note.";
-const NOTE = "This changes only items you save from now on.";
+// Shown on and off alike, so it is read before the switch is pressed (USE-54).
+// Turning the setting on also stops items still waiting; the database does
+// that in the same step as the change.
+const NOTE = "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them. While it's on, “Try again” is paused for items that couldn't be read.";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 

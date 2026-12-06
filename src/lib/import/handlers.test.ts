@@ -28,6 +28,7 @@ function fakeDatabase() {
   const checks: string[] = [];
   let checkAnswer: (id: string, userId: string) => CheckRow[] = (id, userId) => (imports.get(id)?.owner === userId ? [{ pending: 3, ready: 1, failed: 0, run: true }] : []);
   let failing = false;
+  let batchReadFailing = false;
   let settingOn = false;
   const budgetCalls: unknown[] = [];
   let budgetAnswer: () => { data: unknown; error: unknown } = () => ({ data: [usageRow({ input_tokens: 12_300 })], error: null });
@@ -52,6 +53,7 @@ function fakeDatabase() {
               eq: (_column: string, id: string) => ({
                 abortSignal: () => ({
                   maybeSingle: async () => {
+                    if (batchReadFailing) return { data: null, error: { code: "XX000", message: SENTINEL } };
                     const found = imports.get(id);
                     return { data: found && found.owner === userId ? { id, skip_ai: found.skipAi } : null, error: null };
                   },
@@ -82,6 +84,7 @@ function fakeDatabase() {
     checks,
     client,
     fail: () => (failing = true),
+    failBatchRead: () => (batchReadFailing = true),
     settingOn: () => (settingOn = true),
     answer: (next: typeof checkAnswer) => (checkAnswer = next),
     budgetCalls,
@@ -240,13 +243,13 @@ describe("handleCheckImport", () => {
     const counted = await check(IMPORT);
     expect(counted.response.status).toBe(200);
     // Whether a run starts is not in the reply.
-    expect(await counted.response.json()).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.0123, ceilingUsd: 0.3, paused: null, resumesAt: null } });
+    expect(await counted.response.json()).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.0123, ceilingUsd: 0.3, paused: null, resumesAt: null }, skipAi: false });
     expect(counted.startsRun).toBe(true);
 
     db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
     const done = await check(IMPORT);
     // Nothing waits, so the ceiling is not read.
-    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0, budget: null });
+    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0, budget: null, skipAi: false });
     expect(done.startsRun).toBe(false);
     expect(db.budgetCalls).toHaveLength(1);
   });
@@ -257,10 +260,27 @@ describe("handleCheckImport", () => {
     const { response, startsRun } = await check(IMPORT);
     expect(startsRun).toBe(false);
     const body = await response.json();
-    expect(body).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.3, ceilingUsd: 0.3, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z" } });
+    expect(body).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.3, ceilingUsd: 0.3, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z" }, skipAi: false });
     // Nothing is sent: no user, no price, no ceiling.
     expect(db.budgetCalls).toEqual([undefined]);
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
+  });
+
+  // USE-54: turning "Don't analyze new items" on turns a batch in progress to "don't analyze".
+  it("says the batch's don't analyze as it is now, so an open page can show that analysis stopped", async () => {
+    db.imports.set(IMPORT, { owner: USER, skipAi: true });
+    db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
+    expect((await (await check(IMPORT)).response.json()).skipAi).toBe(true);
+  });
+
+  it("still answers the counts when the batch's choice cannot be read, with no choice and nothing of the error", async () => {
+    db.failBatchRead();
+    const { response, startsRun } = await check(IMPORT);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ pending: 3, ready: 1, failed: 0, skipAi: null });
+    expect(startsRun).toBe(true);
+    expect(JSON.stringify(body) + lines.join("\n")).not.toContain(SENTINEL);
   });
 
   it("starts no run while the AI credit has run out, says so with no time and no amount, and the scheduled run is left to find it back", async () => {

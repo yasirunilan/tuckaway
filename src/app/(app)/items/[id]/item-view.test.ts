@@ -316,7 +316,7 @@ describe("the item page, rendered", () => {
 
   it.each(["link", "image", "note"] as const)("shows a failed %s marked don't analyze with no button and no line about trying again", (kind) => {
     const html = render(detail({ kind, status: "failed", skipAi: true, url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
-    expect(html).toContain("Not analyzed, as you chose when saving.");
+    expect(html).toContain("Not analyzed. There is no summary");
     expect(html).not.toMatch(/to read this|won&#x27;t help|Starting/);
     expectOnlyOwnMarkup(html);
   });
@@ -380,7 +380,7 @@ describe("the item page, rendered", () => {
     ["note", "There is no summary or tags."],
   ] as const)("says a %s marked don't analyze was not analyzed, in place of a description", (kind, words) => {
     const html = render(detail({ kind, skipAi: true, url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null }));
-    expect(html).toContain("Not analyzed, as you chose when saving.");
+    expect(html).toContain("Not analyzed. There is no summary");
     expect(html).toContain(words);
     expect(html).toContain("kept");
     expect(html).not.toContain("Summary");
@@ -527,5 +527,60 @@ describe("the could-not-load screen of the item page", () => {
     const html = renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemLoadError)));
     expect(html).toContain("Couldn&#x27;t load this item");
     expect(html).toContain("Try again");
+  });
+});
+
+// USE-54: while "Don't analyze new items" is on, "Try again" is paused.
+describe("Try again while \"Don't analyze new items\" is on", () => {
+  const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+  const PAUSED = "Trying again is paused while “Don&#x27;t analyze new items” is on: it would send this item to an AI provider.";
+  const drawn = (item: ItemDetail, retryPaused: boolean | null) =>
+    renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemScreen, { owner: OWNER, initial: item, retryPaused })));
+
+  it.each(["link", "image", "note"] as const)("replaces a failed %s's button with why, and a link to Settings, in the same place", (kind) => {
+    const html = drawn(detail({ kind, status: "failed", url: kind === "link" ? "https://example.com/" : null, image: kind === "image" ? { url: STORAGE_LINK } : null }), true);
+    // No button at all, greyed out or otherwise.
+    expect(html).not.toContain(">Try again<");
+    expect(html).toMatch(
+      /be read\. There is no summary[^<]*<\/p><div tabindex="-1" class="mt-4 outline-none"><p class="flex items-start gap-2 text-body-sm text-muted"><svg[^>]*>[\s\S]*?<\/svg><span>Trying again is paused/,
+    );
+    expect(html).toContain(`<span>${PAUSED}</span>`);
+    expect(html).toMatch(/<a href="\/settings" class="ml-6 mt-1 underline underline-offset-2 inline-flex items-center min-h-11 [^"]*text-accent[^"]*">Open Settings<\/a>/);
+    // "Not started." only after a press.
+    expect(html).not.toContain("Not started.");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it.each([false, null])("draws Try again as before when the setting is %s (off, or could not be read)", (retryPaused) => {
+    const html = drawn(detail({ status: "failed" }), retryPaused);
+    expect(html).toContain('>Try again<span class="sr-only"> to read this page</span></button>');
+    expect(html).not.toContain("paused");
+    expect(html).not.toContain("Open Settings");
+  });
+
+  it("changes nothing for a failed item that is itself marked don't analyze, nor for a ready or waiting one", () => {
+    for (const item of [detail({ status: "failed", skipAi: true }), detail({ status: "ready" }), detail({ status: "pending" })]) {
+      const html = drawn(item, true);
+      expect(html).not.toContain("paused");
+      expect(html).not.toContain("Open Settings");
+    }
+  });
+
+  it("after a press answered setting_on: Not started., in place of the button, with focus moved to it and nothing in the alert", () => {
+    expect(source).toContain('if (result === "not_retryable" || result === "retry_limit" || result === "setting_on") setPhase(result);');
+    expect(source).toContain('paused || phase === "setting_on" ? (');
+    expect(source).toContain('<RetryPaused ref={pausedBlock} refused={phase === "setting_on"} />');
+    expect(source).toContain("{refused ? `Not started. ${RETRY_PAUSED}` : RETRY_PAUSED}");
+    expect(source).toContain('if (phase === "setting_on") pausedBlock.current?.focus();');
+    // Check now finding the item failed moves focus to where Try again would be: the paused sentence.
+    expect(source).toContain("const pausedBlock = useTakeFocus<HTMLDivElement>(focus);");
+  });
+
+  it("Check now that finds the item stopped by the setting says Not analyzed, not Ready", () => {
+    expect(source).toContain('if (pressed && result.status === "ready") say(result.skipAi ? "Not analyzed" : "Ready");');
+  });
+
+  it("never promises that turning the setting off would make the read work", () => {
+    expect(drawn(detail({ status: "failed" }), true).replace(/<[^>]+>/g, " ")).not.toMatch(/\boff\b/i);
   });
 });

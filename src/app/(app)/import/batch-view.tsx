@@ -19,7 +19,7 @@ import { prepareImage } from "@/lib/save/prepare";
 import { shrinkImage } from "@/lib/save/shrink";
 
 import { PausedNotice, usePauseClock } from "../budget-notice";
-import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "./parts";
+import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine, StoppedNote } from "./parts";
 
 // A running import, and everything after it starts: paused, connection lost,
 // signed out, another account, cancelled and finished (docs/DESIGN.md,
@@ -307,8 +307,10 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
   const stopped = phase === "signed_out" || phase === "account_changed";
   const done = phase === "finished" || phase === "cancelled";
   const allRead = useRef(false);
+  // Nothing more is read for a batch whose analysis the setting stopped (USE-54): no more checks.
+  const analysisStopped = batch.analysisStopped;
   useEffect(() => {
-    if (batch.skipAi || stopped) return;
+    if (batch.skipAi || analysisStopped || stopped) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let live = true;
     const tick = async () => {
@@ -319,6 +321,12 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
         if (!result.ok) {
           if (result.error === "signed_out" || result.error === "account_changed") return store.dispatch({ type: result.error });
         } else {
+          if (result.skipAi === true) {
+            // Said once: the check stops here, and the device's record keeps it.
+            store.dispatch({ type: "analysis_stopped" });
+            announce("Analysis stopped for this import.");
+            return;
+          }
           setReading(result.counts);
           if (result.budget) {
             setBudget(result.budget);
@@ -346,7 +354,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
       if (timer) clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [batch.skipAi, stopped, done]);
+  }, [batch.skipAi, analysisStopped, stopped, done]);
 
   // --- leaving with the app's own controls asks first ----------------------
   const inProgress = IN_PROGRESS.includes(phase);
@@ -418,7 +426,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
                 </Note>
               </>
             ) : null}
-            {done ? null : <AnalyzeNote skipAi={batch.skipAi} />}
+            {done ? null : <AnalyzeNote skipAi={batch.skipAi} stopped={batch.analysisStopped} />}
           </div>
         </>
       )}
@@ -426,6 +434,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
       {done ? (
         <Reading
           skipAi={batch.skipAi}
+          stopped={batch.analysisStopped}
           saved={counts.saved}
           reading={reading}
           pause={budget && paused ? { budget, paused, now: clock.now, inBrowser: clock.inBrowser } : null}
@@ -630,8 +639,17 @@ function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
 type Pause = { budget: BudgetStatus; paused: NonNullable<BudgetStatus["paused"]>; now: number; inBrowser: boolean };
 
 /** Exported for tests. */
-export function Reading({ skipAi, saved, reading, pause }: { skipAi: boolean; saved: number; reading: ReadCounts | null; pause: Pause | null }) {
+export function Reading({ skipAi, stopped = false, saved, reading, pause }: { skipAi: boolean; stopped?: boolean; saved: number; reading: ReadCounts | null; pause: Pause | null }) {
   if (saved === 0) return null;
+  // The page cannot tell images read before the change from those it
+  // stopped, so there are no Read, Waiting or Couldn't read counts (USE-54).
+  if (stopped && !skipAi) {
+    return (
+      <div className="mt-4">
+        <StoppedNote />
+      </div>
+    );
+  }
   if (skipAi) {
     return (
       <div className="mt-4">

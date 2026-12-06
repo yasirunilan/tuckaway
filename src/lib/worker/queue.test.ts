@@ -130,3 +130,24 @@ describe("a database error", () => {
     expect(error.cause).toBeUndefined();
   });
 });
+
+// USE-54: the database's answer when the item was marked "don't analyze" while the job ran.
+describe("the end-of-job answers", () => {
+  /** A database that answers every call with `answer`. */
+  function answering(answer: unknown) {
+    const fetch: typeof globalThis.fetch = async () => new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+    const client = createClient("http://127.0.0.1:9", "not-a-real-key", { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch } });
+    return createQueue(client);
+  }
+  const release = { code: "ai_busy", giveBackAttempt: false, notBeforeSeconds: 0, ...usage };
+
+  it("takes not_analyzed from fail_job and release_job", async () => {
+    expect(await answering("not_analyzed").failJob(job, { code: "internal", retryable: true, ...usage })).toBe("not_analyzed");
+    expect(await answering("not_analyzed").releaseJob(job, release)).toBe("not_analyzed");
+  });
+
+  it("still refuses a word it does not know", async () => {
+    await expect(answering("analyzed").failJob(job, { code: "internal", retryable: true, ...usage })).rejects.toBeInstanceOf(QueueError);
+    await expect(answering("analyzed").releaseJob(job, release)).rejects.toBeInstanceOf(QueueError);
+  });
+});
