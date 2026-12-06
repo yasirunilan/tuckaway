@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { inject } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { admin } from "./helpers";
+import { admin, createAccount, signInWithCode } from "./helpers";
 
 // Users and items for the search tests. The local stack is shared, and worker
 // tests elsewhere claim whatever job is waiting. So nothing here ever queues
@@ -11,21 +10,13 @@ import { admin } from "./helpers";
 // saves as ready with no job, and is then given the state the test wants.
 // Content and vectors are written directly, not by running the worker.
 
-const local = inject("supabase");
-const options = { auth: { persistSession: false, autoRefreshToken: false } };
-
 export type SearchUser = { id: string; email: string; client: SupabaseClient };
 
 /** A signed-in user who owns nothing yet. */
 export async function createSearchUser(name: string): Promise<SearchUser> {
   const email = `${name}-${randomUUID()}@example.test`;
-  const password = randomUUID();
-  const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-  if (created.error || !created.data.user) throw new Error(`create user: ${created.error?.message}`);
-  const client = createClient(local.url, local.anonKey, options);
-  const signedIn = await client.auth.signInWithPassword({ email, password });
-  if (signedIn.error) throw new Error(`sign in: ${signedIn.error.message}`);
-  return { id: created.data.user.id, email, client };
+  const id = await createAccount(email);
+  return { id, email, client: await signInWithCode(email) };
 }
 
 /** Deleting a user takes their items, content, vectors and usage with it. */

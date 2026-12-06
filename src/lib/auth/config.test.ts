@@ -90,13 +90,32 @@ describe("sign-in settings in supabase/config.toml", () => {
     }
   });
 
-  it("does not attach a phone number to an account without confirmation, and has no way to send one", () => {
+  it("does not attach a phone number to an account without confirmation, and has no SMS provider to send one", () => {
     const sms = section("auth.sms");
     expect(sms.enable_signup).toBe("false");
     expect(sms.enable_confirmations).toBe("true");
     const providers = [...config.matchAll(/^\[(auth\.sms\.[a-z_]+)\]$/gm)].map((match) => match[1]);
     expect(providers.length).toBeGreaterThan(0);
     for (const provider of providers) expect(section(provider).enabled, provider).toBe("false");
+  });
+
+  // The sign-in service refuses any password longer than 72 characters, so a
+  // longer minimum means no password is ever valid (threat 12).
+  it("accepts no password at all", () => {
+    expect(Number(auth.minimum_password_length)).toBeGreaterThan(72);
+  });
+
+  it("refuses every text message through the Send SMS hook", () => {
+    const hook = section("auth.hook.send_sms");
+    expect(hook.enabled).toBe("true");
+    expect(hook.uri).toBe('"pg-functions://postgres/private/refuse_sms"');
+  });
+
+  // Raised locally because every database test signs its users in with a
+  // code. The hosted project keeps the sign-in service's default (threat 35),
+  // and nothing here sets it there.
+  it("raises the local code-verification limit for the database tests", () => {
+    expect(Number(section("auth.rate_limit").token_verifications)).toBe(1000);
   });
 
   it.each(["password_changed", "email_changed"])("tells the owner by email when the account's %s", (name) => {
