@@ -1270,7 +1270,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
 | Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 48px |
-| Side margins | 24px, as the empty state and sign-in |
+| Side margins | 24px on a phone, as the empty state and sign-in; none from 768px, inside the 640px column |
 
 There is no Save button, no search box and no list. The page never moves on its own: it does not go to home after a delay and does not try to close itself. The system Back gesture returns to the app the person shared from, which is the "no further tap" in the issue.
 
@@ -1351,7 +1351,7 @@ All paragraphs are in the States table, word for word.
 ### Phone, desktop, 320px and 200% text
 
 - **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
-- **Desktop.** The page is only reached by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column with 24px side margins. Buttons stay full width of the column.
+- **Desktop.** The page is only reached by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
 - **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What you shared" and stops at 6 lines.
 - **200% text.** Status line, heading and paragraph wrap; the status icon stays 20px and aligns with the first line. Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
 - **Dark theme.** Tokens only; nothing special.
@@ -1431,7 +1431,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
 - **Words beside a link are dropped**, as recommended here; still awaiting the owner's decision. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
-- **The icon is candidate 1, as a placeholder** awaiting the owner's choice, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made.
+- **The icon is candidate 1, as a placeholder** awaiting the owner's choice, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made, and the favicon is not yet replaced: it is still the old one.
 - **The privacy line under a saved item** reads only "It will be sent to an AI provider to describe it for search." until USE-25 adds the setting; "To stop this for new items, use Settings." would point at a switch that does not exist yet. The "Not analyzed, as set in Settings" line is drawn when the server's reply says the item is not analyzed.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
@@ -1522,7 +1522,7 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
-- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button.
+- Every control is at least 44px tall and wide. The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "How" on home's empty state and "Settings" in a privacy line, are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - Screen readers: each row reads kind, title, status, then time. The countdown button announces only when it becomes available. Errors are announced when they appear.
 - The disabled "Send a new code" label uses `muted`, not a lighter grey.

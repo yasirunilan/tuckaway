@@ -231,6 +231,8 @@ describe("the share page, passed on", () => {
     const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1]);
     expect(styles).toHaveLength(1);
     const hash = createHash("sha256").update(styles[0]).digest("base64");
+    // Written out, so a change to the style block is a deliberate change here too.
+    expect(hash).toBe("S0luwzxg5hI1rsSxYijGFFU2X5qekbJb17dU3HdWlAw=");
     // Pinned in full: the one policy written outside src/lib/security/headers.ts.
     expect(reply.headers.get("content-security-policy")).toBe(
       `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,

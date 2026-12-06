@@ -37,7 +37,7 @@ const OFFLINE_STYLE =
   "@media (prefers-color-scheme:dark){:root{--background:#1A1714;--foreground:#EFE9E0;--muted:#A99F92;--danger:#F2A69E;--accent:#8FC7B4;--on-accent:#12241E;--border:#3A342D}}" +
   "body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
   "header{border-bottom:1px solid var(--border)}" +
-  ".bar,main{max-width:640px;margin:0 auto;padding:0 24px}" +
+  ".bar,main{max-width:640px;margin:0 auto;padding:0 24px}.bar{padding:0 16px}@media (min-width:768px){.bar,main{padding:0}}" +
   ".bar{min-height:3.5rem;display:flex;align-items:center;font-family:Georgia,serif;font-size:1.125rem;font-weight:500}" +
   "main{padding-top:48px}" +
   ".status{margin:0;color:var(--danger);font-size:0.875rem;font-weight:500;line-height:1.4}" +
@@ -46,7 +46,7 @@ const OFFLINE_STYLE =
   ".button{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:3.25rem;margin-top:24px;padding:0 16px;border-radius:6px;background:var(--accent);color:var(--on-accent);font-size:1rem;font-weight:500;text-decoration:none}" +
   ".button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}";
 const OFFLINE_POLICY =
-  "default-src 'none'; style-src 'sha256-g0W2yHSQ+O65a06+sMNAE31cKZ9/mG5B15Yi1YsOT44='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; style-src 'sha256-S0luwzxg5hI1rsSxYijGFFU2X5qekbJb17dU3HdWlAw='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 function metaKey(id) {
   return INBOX_PREFIX + id + "/meta";

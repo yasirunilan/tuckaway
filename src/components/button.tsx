@@ -19,8 +19,8 @@ export const TEXT_LINK = `inline-flex items-center ${VARIANTS.text} ${FOCUS}`;
 
 /** For a link that must look like a full-width button, such as "Go to your items". */
 export const BUTTON_LINK = {
-  primary: `flex items-center justify-center ${VARIANTS.primary} ${FOCUS}`,
-  outlined: `flex items-center justify-center ${VARIANTS.outlined} ${FOCUS}`,
+  primary: `flex items-center justify-center text-center ${VARIANTS.primary} ${FOCUS}`,
+  outlined: `flex items-center justify-center text-center ${VARIANTS.outlined} ${FOCUS}`,
 } as const;
 
 type ButtonProps = ComponentProps<"button"> & { variant: keyof typeof VARIANTS };

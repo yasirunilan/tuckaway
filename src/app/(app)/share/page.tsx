@@ -20,7 +20,7 @@ export default function SharePage({ searchParams }: PageProps<"/share">) {
     <>
       {/* The wordmark alone: a Save or a Settings link would only lead away from the answer. */}
       <TopBar />
-      <main className="mx-auto w-full px-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px]">
+      <main className="mx-auto w-full px-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:w-[640px] md:px-0">
         {/* Reading the session needs the request, so the page sits inside a boundary. */}
         <Suspense fallback={null}>
           <Share searchParams={searchParams} />
