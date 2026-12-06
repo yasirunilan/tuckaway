@@ -1433,6 +1433,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - **Words beside a link are dropped**, as recommended here; still awaiting the owner's decision. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
 - **The icon is candidate 1, as a placeholder** awaiting the owner's choice, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made.
 - **The privacy line under a saved item** reads only "It will be sent to an AI provider to describe it for search." until USE-25 adds the setting; "To stop this for new items, use Settings." would point at a switch that does not exist yet. The "Not analyzed, as set in Settings" line is drawn when the server's reply says the item is not analyzed.
+- **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
 - **The worker's offline page** has no "What you shared" block.
 - **"Discarded"** has no status line; its heading sits 56px below the top bar.

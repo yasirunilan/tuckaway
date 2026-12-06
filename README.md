@@ -165,9 +165,9 @@ pnpm worker:run          # prints the counts of jobs claimed, done, retried and 
 
 In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved"; anywhere else it shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, and today every shared item is analyzed.
 
-Installing needs a secure address: `https`, or `localhost`. To try the share flow without a phone, in desktop Chrome on `pnpm build && pnpm start`:
+Installing needs a secure address: `https`, or `localhost` and any `*.localhost` name. To try the share flow without a phone, in desktop Chrome on `pnpm build && pnpm start`:
 
-1. Open `http://localhost:3000` once, so the service worker registers (DevTools > Application > Service workers: `/sw.js`, scope `/share`).
+1. Open `http://tuckaway.localhost:3000` once (a `*.localhost` name of its own keeps its cookies and service worker apart from other apps on `localhost`), so the service worker registers (DevTools > Application > Service workers: `/sw.js`, scope `/share`).
 2. In the DevTools console, post a share the way Android does:
 
    ```js

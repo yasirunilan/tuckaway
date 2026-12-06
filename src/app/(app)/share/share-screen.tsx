@@ -7,12 +7,12 @@ import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIco
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ListItem } from "@/lib/items/summary";
 import { safeHttpUrl } from "@/lib/items/url";
-import { saveImage, saveText, type Fetcher } from "@/lib/save/client";
-import { shrinkImage, type ShrunkImage } from "@/lib/save/shrink";
+import { shrinkImage } from "@/lib/save/shrink";
 import { mayAutoSave } from "@/lib/share/auto-save";
 import { browserCaches, deleteEntry, isHeld, isShareId, markOpened, pruneInbox, readEntry } from "@/lib/share/inbox";
 import { interpretShare, sharedText, type Interpretation } from "@/lib/share/interpret";
-import { skipAiOfReply, savedRow } from "@/lib/share/saved";
+import { prepareImage, saveShare, type PreparedImage, type Saveable } from "@/lib/share/save";
+import { savedRow } from "@/lib/share/saved";
 import { causeOfOutcome, causeOfRefusal, failView, type FailCause } from "@/lib/share/screen";
 
 import { ItemRow } from "../item-row";
@@ -25,11 +25,6 @@ import { ItemRow } from "../item-row";
 
 // Public by design: it is the address the browser uploads to. See ../add-control.tsx.
 const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-const CAPTURE_PATH = "/api/capture";
-// shrinkImage's own output limit: a file it cannot use and this large is called too large.
-const LARGE_FILE_BYTES = 10 * 1024 * 1024;
-
-type Saveable = Extract<Interpretation, { kind: "link" | "note" | "image" }>;
 
 /** What the page holds of the share, in memory, for as long as it is shown. */
 type Shared = {
@@ -39,7 +34,6 @@ type Shared = {
   previewUrl: string | null;
   fileCount: number;
   file: Blob | null;
-  fileSize: number | null;
 };
 
 type Phase =
@@ -54,8 +48,7 @@ export function ShareScreen({ owner, shareId, missed }: { owner: string; shareId
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
   const [shared, setShared] = useState<Shared | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  // Made smaller once, and the same bytes sent on every try.
-  const shrunk = useRef<ShrunkImage | null>(null);
+  const prepared = useRef<PreparedImage | null>(null);
   const started = useRef(false);
 
   async function save(entry: Shared) {
@@ -70,38 +63,28 @@ export function ShareScreen({ owner, shareId, missed }: { owner: string; shareId
       return;
     }
 
-    // Only the reply to the last step is read here, for whether the item will be analyzed.
-    let confirmed: unknown = null;
-    const fetcher: Fetcher = async (input, init) => {
-      const response = await fetch(input, init);
-      if (input === CAPTURE_PATH && (response.status === 200 || response.status === 201)) confirmed = await response.clone().json().catch(() => null);
-      return response;
-    };
+    const result = await saveShare({
+      what,
+      id: shareId,
+      owner,
+      fetcher: (input, init) => fetch(input, init),
+      storageBase: STORAGE_BASE,
+      // Made ready once, and the same bytes sent on every try.
+      image: async () => (prepared.current ??= entry.file ? await prepareImage(entry.file, shrinkImage) : { ok: false, cause: "unsupported_type" }),
+    });
 
-    let outcome;
-    if (what.kind === "image") {
-      if (!shrunk.current && entry.file) shrunk.current = await shrinkImage(entry.file);
-      const image = shrunk.current;
-      if (!image) {
-        // The original is never a fallback.
-        await deleteEntry(storage, shareId);
-        setPhase({ name: "failed", cause: (entry.fileSize ?? 0) > LARGE_FILE_BYTES ? "too_large" : "unsupported_type", held: false });
-        return;
-      }
-      // No `skipAi`: the server applies the owner's setting.
-      outcome = await saveImage(fetcher, { id: shareId, blob: image.blob, contentType: image.contentType, note: "" }, STORAGE_BASE, owner);
-    } else {
-      outcome = await saveText(fetcher, what.kind === "link" ? { kind: "link", id: shareId, url: what.url } : { kind: "note", id: shareId, note: what.note }, owner);
-    }
-
-    if (outcome === "saved") {
+    if (result.outcome === "saved") {
       await deleteEntry(storage, shareId);
-      const skipAi = skipAiOfReply(confirmed);
       const at = Date.now();
-      setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), skipAi, entry.previewUrl), skipAi, at });
+      setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, entry.previewUrl), skipAi: result.skipAi, at });
       return;
     }
-    const cause = causeOfOutcome(outcome);
+    if (result.outcome === "unusable_image") {
+      await deleteEntry(storage, shareId);
+      setPhase({ name: "failed", cause: result.cause, held: false });
+      return;
+    }
+    const cause = causeOfOutcome(result.outcome);
     // A refusal that another try cannot change ends the share. Signed out and
     // another account keep it, to be checked after signing in or reloading.
     if (cause === "rejected") await deleteEntry(storage, shareId);
@@ -125,7 +108,7 @@ export function ShareScreen({ owner, shareId, missed }: { owner: string; shareId
       const fields = { title: meta.title, text: meta.text, url: meta.url, problem: meta.problem, hasFile: file !== null };
       const what = interpretShare(fields);
       previewUrl = file ? URL.createObjectURL(file) : null;
-      const held: Shared = { what, text: sharedText(fields, what), previewUrl, fileCount: meta.fileCount, file, fileSize: meta.fileSize };
+      const held: Shared = { what, text: sharedText(fields, what), previewUrl, fileCount: meta.fileCount, file };
       setShared(held);
 
       if (what.kind === "refused") {
