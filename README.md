@@ -448,7 +448,7 @@ pnpm db:reset   # rebuild the local database from the migrations
 | `src/lib/auth`, `src/lib/supabase` | Sign-in, the session check and the database client |
 | `src/proxy.ts` | Turns signed-out visitors away and keeps the session fresh |
 | `src/components` | Shared interface parts, built from [the design](docs/DESIGN.md) |
-| `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy and the icon drawing |
+| `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy and the icon drawing; and `ci-plan.mjs`, which decides what each CI run checks |
 | `vercel.json` | The 15-minute worker schedule on Vercel |
 | `public` | The web app manifest, the share target's service worker and the app icons |
 | `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
