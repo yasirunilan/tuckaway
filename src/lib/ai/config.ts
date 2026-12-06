@@ -3,11 +3,25 @@ import { z } from "zod";
 export const PROVIDERS = ["anthropic", "openai", "google", "gateway", "openai-compatible", "fake"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
+/**
+ * What a job sent through Vercel AI Gateway asks the gateway for. Left out,
+ * the gateway may serve a call through any company that offers the model,
+ * under that company's own retention terms.
+ */
+export type GatewayTerms = {
+  /** The only companies (gateway provider slugs) that may serve a call. */
+  only?: string[];
+  /** Serve a call only through companies with a zero data retention agreement with Vercel. */
+  zeroDataRetention?: boolean;
+};
+
 export type JobConfig = {
   provider: Provider;
   model: string;
   apiKey?: string;
   baseUrl?: string;
+  /** Set only when the provider is gateway and a gateway setting is filled in. */
+  gateway?: GatewayTerms;
 };
 
 export type AiConfig = {
@@ -79,6 +93,70 @@ function finishJob(job: Partial<JobConfig>, prefix: keyof typeof FAKE_MODELS): J
 }
 
 /**
+ * The provider names Vercel AI Gateway accepts in `only`, as listed under
+ * "Available providers" at
+ * https://vercel.com/docs/ai-gateway/models-and-providers/provider-options#available-providers
+ * (read 6 December 2026; the filtering page,
+ * https://vercel.com/docs/ai-gateway/models-and-providers/provider-filtering-and-ordering,
+ * points there for "the full list of provider slugs"), plus `token-pass`,
+ * which the same page names in a note. What the gateway answers for a name it
+ * does not know is not documented and has not been seen, so a misspelt name
+ * is refused here, before any request. A provider Vercel adds later is
+ * refused too until it is added to this list.
+ */
+export const GATEWAY_PROVIDER_SLUGS: ReadonlySet<string> = new Set([
+  "alibaba", "anthropic", "assemblyai", "azure", "baseten", "bedrock", "bfl", "boundless", "browserbase", "bytedance",
+  "callstack", "cerebras", "claudeaws", "cohere", "crusoe", "deepinfra", "deepseek", "digitalocean", "elevenlabs",
+  "elorian", "exa", "fireworks", "fish-audio", "friendli", "google", "groq", "heygen", "humansand", "inception",
+  "inference-net", "interfaze", "klingai", "liquid", "meituan", "meta", "minimax", "mistral", "mixedbread", "modaic",
+  "modal", "moonshotai", "morph", "nace-ai", "nebius", "novita", "nvidia", "openai", "parallel", "parasail", "pareto",
+  "particle", "perplexity", "piris", "prodia", "quiverai", "recraft", "recursive", "reflection", "relace", "runinfra",
+  "runware", "sail-research", "sakana", "scaledown", "scx-ai", "stealth", "stepfun", "streamlake", "subconscious",
+  "subquadratic", "tako", "telnyx", "tencent", "thinkingmachines", "togetherai", "token-pass", "topaz", "typesafe-ai",
+  "vertex", "voyage", "wafer", "xai", "xiaomi", "zai",
+]);
+
+const MAX_ONLY_PROVIDERS = 20;
+
+/**
+ * The gateway settings. They apply to every job whose provider is gateway, so
+ * one list can name the companies for both jobs: the gateway matches each
+ * name against the companies that offer the model asked for. They are read
+ * only for a job whose provider is gateway; with no such job they are not
+ * read at all. A value that is not understood is an error, never ignored: a
+ * typo must not quietly send content to companies the deployer meant to
+ * leave out. The error names the setting, never its value.
+ */
+export function readGatewayTerms(env: Record<string, string | undefined> = process.env): GatewayTerms | undefined {
+  const terms: GatewayTerms = {};
+
+  const only = optional.parse(env.AI_GATEWAY_ONLY_PROVIDERS);
+  if (only !== undefined) {
+    const slugs = [...new Set(only.split(",").map((slug) => slug.trim()).filter(Boolean))];
+    if (slugs.length === 0 || slugs.length > MAX_ONLY_PROVIDERS || !slugs.every((slug) => GATEWAY_PROVIDER_SLUGS.has(slug))) {
+      throw new AiConfigError(
+        `AI_GATEWAY_ONLY_PROVIDERS must be 1 to ${MAX_ONLY_PROVIDERS} names from Vercel AI Gateway's list of providers, in lower case, separated by commas.`,
+      );
+    }
+    terms.only = slugs;
+  }
+
+  const zdr = optional.parse(env.AI_GATEWAY_ZERO_DATA_RETENTION)?.toLowerCase();
+  if (zdr !== undefined) {
+    if (zdr !== "true" && zdr !== "false") throw new AiConfigError("AI_GATEWAY_ZERO_DATA_RETENTION must be true, false or blank.");
+    if (zdr === "true") terms.zeroDataRetention = true;
+  }
+
+  return Object.keys(terms).length > 0 ? terms : undefined;
+}
+
+function withGatewayTerms(job: JobConfig, env: Record<string, string | undefined>): JobConfig {
+  if (job.provider !== "gateway") return job;
+  const terms = readGatewayTerms(env);
+  return terms ? { ...job, gateway: terms } : job;
+}
+
+/**
  * The embed job's settings alone, or null when embeddings are off. For a
  * caller that never describes anything, such as search: it must work whether
  * or not the describe job is set up.
@@ -90,7 +168,7 @@ export function readEmbedConfig(env: Record<string, string | undefined> = proces
       "AI_EMBED_PROVIDER cannot be anthropic: Anthropic has no embedding models. Use openai, google, gateway or openai-compatible.",
     );
   }
-  return embed.provider !== undefined || embed.model !== undefined ? finishJob(embed, "AI_EMBED") : null;
+  return embed.provider !== undefined || embed.model !== undefined ? withGatewayTerms(finishJob(embed, "AI_EMBED"), env) : null;
 }
 
 /**
@@ -104,7 +182,7 @@ export function readAiConfig(env: Record<string, string | undefined> = process.e
   const embed = readEmbedConfig(env);
 
   return {
-    describe: finishJob(describe, "AI_DESCRIBE"),
+    describe: withGatewayTerms(finishJob(describe, "AI_DESCRIBE"), env),
     embed,
   };
 }

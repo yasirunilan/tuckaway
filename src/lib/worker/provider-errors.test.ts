@@ -162,6 +162,7 @@ describe("a wrong AI setting", () => {
     ["account", "account"],
     ["google_key", "key"],
     ["gateway_key", "key"],
+    ["gateway_no_zdr", "terms"],
   ])("(%s) stops the run after the first failed call and leaves every item waiting with no attempt used", async (failure, setting) => {
     const memory = memoryQueue(4);
     const { ai, meter } = fakeAi({ describe: Array(10).fill(failure) });
