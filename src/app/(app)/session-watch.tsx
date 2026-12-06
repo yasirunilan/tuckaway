@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-import { checkSession, SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
+import { checkSession, SESSION_CHANGED, SESSION_CHANNEL, sessionVerifier } from "@/lib/auth/session-watch";
 
 /**
  * Keeps a page that shows one account's items from outliving that account's
@@ -19,19 +19,12 @@ import { checkSession, SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/sessi
  */
 export function SessionWatch({ owner }: { owner: string }) {
   useEffect(() => {
-    let checking = false;
-    let gone = false;
-
-    async function verify() {
-      if (checking || gone) return;
-      checking = true;
-      const result = await checkSession((input, init) => fetch(input, init), owner);
-      checking = false;
-      if (result === "changed" && !gone) {
-        gone = true;
-        window.location.reload();
-      }
-    }
+    // Reloading makes a new document, so it happens once.
+    const verifier = sessionVerifier(
+      () => checkSession((input, init) => fetch(input, init), owner),
+      () => window.location.reload(),
+    );
+    const verify = () => verifier.verify();
 
     const onVisible = () => {
       if (document.visibilityState === "visible") void verify();
@@ -53,7 +46,7 @@ export function SessionWatch({ owner }: { owner: string }) {
     channel?.postMessage(SESSION_CHANGED);
 
     return () => {
-      gone = true;
+      verifier.stop();
       channel?.close();
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("pageshow", onShow);

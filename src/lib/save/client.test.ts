@@ -83,9 +83,10 @@ describe("saveText", () => {
     expect(calls[1]).not.toHaveProperty("account");
   });
 
-  it("reports the server's refusal for another account apart from any other 409", async () => {
+  it("tells the 409s apart: another account, a taken id, and any other", async () => {
     expect(await saveText(fakeFetch([json(409, { error: "account_changed" })]).fetcher, { kind: "note", id: ID, note: "n", skipAi: false }, OWNER)).toBe("account_changed");
-    expect(await saveText(fakeFetch([json(409, { error: "id_conflict" })]).fetcher, { kind: "note", id: ID, note: "n", skipAi: false }, OWNER)).toBe("refused");
+    // The id is taken: an unchanged retry sends the same id and is refused again.
+    expect(await saveText(fakeFetch([json(409, { error: "id_conflict" })]).fetcher, { kind: "note", id: ID, note: "n", skipAi: false }, OWNER)).toBe("rejected");
     expect(await saveText(fakeFetch([new Response("<html>", { status: 409 })]).fetcher, { kind: "note", id: ID, note: "n", skipAi: false }, OWNER)).toBe("refused");
   });
 });
@@ -155,7 +156,8 @@ describe("saveImage", () => {
   it("stops at a refused reservation", async () => {
     for (const [reply, outcome] of [
       [json(400, { error: "unsupported_file_type" }), "rejected"],
-      [json(409, { error: "id_conflict" }), "refused"],
+      [json(409, { error: "id_conflict" }), "rejected"],
+      [json(409, { error: "x" }), "refused"],
       [json(401, { error: "unauthorized" }), "signed_out"],
       [json(500, { error: "server_error" }), "server"],
     ] as const) {

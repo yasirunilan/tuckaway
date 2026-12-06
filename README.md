@@ -15,6 +15,42 @@ Early development. The foundations are built: the data model with per-user acces
 3. **Saving is instant.** All slow work happens in the background.
 4. **Built for one user, structured for many.**
 
+## Where saved content goes
+
+To describe an item and make it searchable by meaning, the background worker sends it to the AI provider set in `.env.local`. What is sent: a note's text; a link's page text and the address as saved; an image without its metadata. The embedding model, when one is set, gets the description together with the item's own text (the note, and a link's page text or the text read out of an image), and every search query (see the [threat model](docs/THREAT_MODEL.md), threat 27). An item marked "Don't analyze" is sent to no AI provider; a search query is sent whatever is marked.
+
+Which companies can receive that content depends on the provider setting. The app asks for what is listed here and nothing else. It does not check or promise what a company keeps; that is set by each company's own terms with the deployer.
+
+| Setting | Companies that can receive saved content | What the app asks for |
+|---|---|---|
+| No AI settings (the default: `anthropic`, Claude Haiku 5.5; embeddings off) | Anthropic | Nothing beyond the request |
+| A provider's own key: `anthropic`, `openai` or `google` | That one company, for that job | Nothing beyond the request |
+| `openai-compatible` | Whoever runs that endpoint. A local model keeps content on the deployer's machine | Nothing beyond the request |
+| `gateway` (Vercel AI Gateway), gateway settings blank | Vercel, and any company the gateway chooses that offers the model: not only its maker. In the live check of 5 December 2026 the gateway's replies listed Amazon Bedrock, Google Vertex AI and Microsoft Azure as fallbacks | Nothing: no retention terms, no limit on companies |
+| `gateway` with `AI_GATEWAY_ONLY_PROVIDERS` | Vercel, and only the companies named, among those that offer the model | That the gateway use only those companies |
+| `gateway` with `AI_GATEWAY_ZERO_DATA_RETENTION=true` | Vercel, and only companies that Vercel says have a zero data retention agreement with it for that model | That the gateway use only such companies |
+
+What a deployer using the gateway can do, from Vercel's documentation as read on 6 December 2026:
+
+- **Name the companies** with `AI_GATEWAY_ONLY_PROVIDERS`: gateway provider names from Vercel's [list of providers](https://vercel.com/docs/ai-gateway/models-and-providers/provider-options#available-providers), separated by commas. A name not on that list is refused before any request. It costs nothing extra and works on every Vercel plan ([pricing](https://vercel.com/docs/ai-gateway/pricing), [provider filtering](https://vercel.com/docs/ai-gateway/models-and-providers/provider-filtering-and-ordering)). A call none of the named companies can serve fails instead of going elsewhere. The list must include a company that serves each gateway model in use, the embedding model as well as the describe model.
+- **Ask for zero data retention** with `AI_GATEWAY_ZERO_DATA_RETENTION=true`. It costs nothing extra per request but needs a paid account: bought gateway credits, or a Pro or Enterprise plan. Free credits do not count; on a free account the gateway refuses every such call with 403 ([zero data retention](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr)). Vercel's page lists which companies have such an agreement and what each excludes. Two exclusions matter for the models used so far: OpenAI's embedding models are not covered by OpenAI's agreement, so with this setting on, `openai/text-embedding-3-small` can be served only by Microsoft Azure (the one other company the gateway's model list showed for it when QA read it on 6 December 2026); and no Claude Fable model is covered by any company. The gateway's team-wide switch for the same thing is a setting in Vercel's dashboard and costs $0.10 per 1,000 requests; the app does not need it.
+- **Both together**: the list must name, for each gateway model, a company that has the agreement for that model, or that step can never be served. For Claude Haiku 5.5 and `openai/text-embedding-3-small` that means `azure` must be on the list, for example `anthropic,azure`. The list `anthropic,openai` leaves the embedding model with no company at all. The app cannot check this before a request: which company serves which model, and under which terms, is known only to the gateway.
+- **Leave the gateway out**: use a provider's own key, which reaches one company, or a local model through `openai-compatible`.
+
+When the gateway cannot serve a call under these settings, what happens depends on the step:
+
+- **Describing an item**: the worker logs one `ai_settings_wrong` line with the step `describe` and the kind of setting, `terms` when no company meets the retention terms or `permission` when the account may not ask for them, and stops the run. Items stay waiting with no attempt used, at every run, until the settings change.
+- **Embedding an item**: the worker logs one `ai_settings_wrong` line with the step `embed` and the kind of setting, makes no more embed calls in that run, and stores the description without a vector. The item is ready and keyword search finds it, but nothing adds the vector later, so it is never found by meaning. This happens to every item saved while the settings stay so.
+- **Searching**: the query cannot be embedded, so each search answers by keyword only. Nothing on screen says so.
+
+That is what the app does with the answers Vercel documents. Two answers have not been seen: the one for a call that none of the companies in `AI_GATEWAY_ONLY_PROVIDERS` can serve, and the one for a model no company can serve under zero data retention, if it differs from the documented one. If either comes as an ordinary refusal, each item it meets fails (`ai_refused`) instead of waiting (threat 93).
+
+A gateway setting the app cannot read (an unknown company name, or a retention value other than `true`, `false` or blank) is checked only when a step uses the gateway. Then worker runs end at once with the outcome `ai_config` and claim nothing, so every item waits, and search answers by keyword and logs `config_error`. Neither log line names the setting.
+
+Not asked for: the gateway also offers an option that keeps calls away from companies that train on prompts (`disallowPromptTraining`, free on every plan, [documentation](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training)). The app does not send it.
+
+Both gateway settings are blank in `.env.example`, so a new deployment asks for nothing until the deployer fills them in. For the project's own deployment, the owner decided on 5 December 2026 to ask for zero data retention and a limit on companies if the gateway plan offers them at no extra cost, and otherwise to ask for nothing and say so here. Zero data retention needs a paid account, so on free credits it is not asked for. Whether to fill in `AI_GATEWAY_ONLY_PROVIDERS`, which is free, on that deployment is awaiting the owner's decision.
+
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)

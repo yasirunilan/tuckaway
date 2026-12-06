@@ -73,6 +73,8 @@ describe("classifyAiError", () => {
       [{ error: { code: "model_not_found" } }, "model"],
       [{ error: { status: "PERMISSION_DENIED" } }, "permission"],
       [{ type: "error", error: { type: "permission_error" } }, "permission"],
+      // Vercel AI Gateway with zero data retention asked for and no company that can give it (USE-39).
+      [{ error: "no provider", type: "no_zdr_providers_available", statusCode: 400 }, "terms"],
     ])("reads the code in %j on a 400 as the setting %s", (body, setting) => {
       expect(classifyAiError(answered(400, { body: JSON.stringify(body) }), NOW)).toEqual({ kind: "config", setting });
     });
@@ -174,6 +176,7 @@ describe("classifyAiError", () => {
       rate_limit: { kind: "busy" },
       overloaded: { kind: "busy" },
       refused: { kind: "refused" },
+      gateway_no_zdr: { kind: "config", setting: "terms" },
       server: { kind: "transient" },
       network: { kind: "transient" },
     };

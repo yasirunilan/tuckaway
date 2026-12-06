@@ -114,14 +114,14 @@ afterAll(async () => {
 });
 
 function concrete(route: string, itemId: string): string {
-  return route.replace("[...rest]", "no/such/page").replace("[id]", itemId);
+  return route.replace("[[...rest]]", "no/such/endpoint").replace("[id]", itemId);
 }
 
 const STATIC_ROUTES = new Set(["/favicon.ico"]);
 
 describe("the route list of the build", () => {
   it("holds the pages and endpoints of the app", () => {
-    expect(ROUTES).toEqual(expect.arrayContaining(["/", "/sign-in", "/settings", "/items/[id]", "/[...rest]", "/api/items", "/api/search", "/api/capture", "/api/session"]));
+    expect(ROUTES).toEqual(expect.arrayContaining(["/", "/sign-in", "/settings", "/items/[id]", "/api/[[...rest]]", "/api/items", "/api/search", "/api/capture", "/api/session"]));
   });
 });
 
@@ -149,7 +149,6 @@ describe("pages", () => {
   it.each([
     ["home", "/", true],
     ["an item", "/items/{item}", true],
-    ["an unknown address", "/no/such/page", true],
     ["the sign-in page", "/sign-in", false],
     // Its sign-out form is a server action, so React adds an inline script
     // that replays a submit made before the page is ready; it must carry the nonce.
@@ -180,9 +179,8 @@ describe("replies the proxy and the framework make", () => {
     ["the redirect for an undecodable page", "/items/%zz", signedIn, undefined, 307],
     ["the 405 for a method a route lacks", "/api/search", signedIn, "GET", 405],
     ["a refused POST", "/api/search", signedIn, "POST", 403],
-    // The catch-all page answers it, and pages are now rendered per request,
-    // so the not-found screen comes with 200.
-    ["an endpoint no route has", "/api/nothing-here", signedIn, undefined, 200],
+    ["an endpoint no route has", "/api/nothing-here", signedIn, undefined, 404],
+    ["a page no route has", "/no/such/page", signedIn, undefined, 404],
   ])("%s", async (_what, address, cookie, method, status) => {
     const reply = await send(address, { cookie: cookie?.(), method });
     expect(reply.status).toBe(status);
@@ -207,10 +205,9 @@ describe("replies the proxy and the framework make", () => {
     ["a style file", `/_next/static/chunks/${chunks.find((name) => name.endsWith(".css"))}`, 200],
     ["a font file", `/_next/static/media/${media[0]}`, 200],
     ["the favicon", "/favicon.ico", 200],
-    // Both are answered by the catch-all page, without the proxy, so without
-    // a nonce: the fixed policy lets no script run and the page stays blank.
-    ["an unknown static file", "/_next/static/chunks/no-such-file.js", 200],
-    ["an unknown address under /_next/static/", "/_next/static/no-such-thing", 200],
+    // Next.js's own plain 404: no page, so nothing of the signed-in area.
+    ["an unknown static file", "/_next/static/chunks/no-such-file.js", 404],
+    ["an unknown address under /_next/static/", "/_next/static/no-such-thing", 404],
     ["a refused image optimizer request", "/_next/image?url=%2Fno-such.png&w=64&q=75", 400],
   ])("%s, which the proxy never sees, carries the fixed policy", async (_what, address, status) => {
     const reply = await send(address);
@@ -311,10 +308,11 @@ describe("addresses the framework would answer before any header is added", () =
     expectSecurityHeaders(await send("/_next/static/chunks/"), false);
   });
 
-  it("a decodable /_next/static/ address with a percent sign gets the not-found screen with the nonce", async () => {
+  it("a decodable /_next/static/ address with a percent sign gets Next.js's plain 404, with the nonce", async () => {
     const reply = await send("/_next/static/%41", { cookie: cookieHeader(owner.jar) });
-    expect(reply.status).toBe(200);
-    expectNoncedPage(reply, expectSecurityHeaders(reply, true)!);
+    expect(reply.status).toBe(404);
+    expect(reply.headers.get("content-type")?.[0]).toMatch(/^text\/plain/);
+    expectSecurityHeaders(reply, true);
   });
 });
 
@@ -339,5 +337,62 @@ describe("Next.js's prebuilt not-found and error pages", () => {
     const html = readFileSync(path.join(ROOT, ".next", "server", "app", "_not-found.html"), "utf8");
     expect(html).not.toMatch(/<style\b/i);
     expect(html).not.toMatch(/<[a-z][^>]*\sstyle=/i);
+  });
+});
+
+describe("an address no route has (USE-32)", () => {
+  const signedIn = () => cookieHeader(owner.jar);
+
+  // The redirect target for a page address that cannot be decoded is one of them.
+  it.each(["/no/such/page", "/items", "/not-found", "/settings/x"])("%s, signed in, gets a complete not-found page with status 404 that needs no script", async (address) => {
+    const nonces = new Set<string>();
+    for (let i = 0; i < 3; i += 1) {
+      const reply = await send(address, { cookie: signedIn() });
+      expect(reply.status).toBe(404);
+      expect(reply.headers.get("content-type")?.[0]).toMatch(/^text\/html/);
+      const nonce = expectSecurityHeaders(reply, true)!;
+      expectNoncedPage(reply, nonce);
+      nonces.add(nonce);
+      // Everything is in the HTML before any script runs: the language, the
+      // title in the head, the app's styles, the words and a plain link home.
+      const [head, body] = reply.body.split("</head>");
+      expect(reply.body).toMatch(/^<!DOCTYPE html><html lang="en"/);
+      expect(head).toContain("<title>Page not found · Tuckaway</title>");
+      expect(head).toMatch(/<link rel="stylesheet" href="\/_next\/static\/[^"]+\.css"/);
+      expect(body).toContain(">Page not found</h1>");
+      expect(body).toMatch(/<a href="\/"[^>]*>Go to your items<\/a>/);
+      // The top bar holds the wordmark alone, as a plain link home: no Save and no "Back".
+      const header = body.match(/<header\b.*?<\/header>/s)?.[0] ?? "";
+      expect(header).toMatch(/<a [^>]*href="\/"[^>]*>Tuckaway<\/a>/);
+      expect(header.match(/<a\b/g)).toHaveLength(1);
+      // Nothing hidden that a script would have to reveal, and no control that does nothing.
+      expect(body).not.toMatch(/<template\b/);
+      expect(body).not.toContain("<button");
+    }
+    expect(nonces.size).toBe(3);
+  });
+
+  it.each(["/api/nothing-here", "/api", "/api/items/00000000-0000-4000-8000-000000000000/nothing"])("%s, signed in, gets the JSON 404 for every method", async (address) => {
+    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+      const reply = await send(address, { method, cookie: signedIn(), headers: { "content-type": "application/json" }, body: method === "POST" || method === "PUT" || method === "PATCH" ? "{}" : undefined });
+      expect(reply.status, `${method}: ${reply.body}`).toBe(404);
+      expect(reply.headers.get("content-type")?.[0]).toMatch(/^application\/json/);
+      expect(JSON.parse(reply.body)).toEqual({ error: "not_found", message: "There is nothing at this address." });
+      expectSecurityHeaders(reply, true);
+    }
+  });
+
+  it("/api/nothing-here, signed out, still gets the proxy's 401", async () => {
+    const reply = await send("/api/nothing-here");
+    expect(reply.status).toBe(401);
+    expectSecurityHeaders(reply, true);
+  });
+
+  it.each(["/_next/static/no-such-thing", "/_next/static/chunks/no-such-file.js"])("%s, signed out, shows nothing of the signed-in area", async (address) => {
+    const reply = await send(address);
+    expect(reply.status).toBe(404);
+    expect(reply.body).not.toContain("<header");
+    expect(reply.body).not.toContain("Tuckaway");
+    expect(reply.body).not.toContain("Page not found");
   });
 });

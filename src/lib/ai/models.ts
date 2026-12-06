@@ -2,7 +2,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogle } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import { createGateway, type EmbeddingModel, type LanguageModel } from "ai";
+import { createGateway, type EmbeddingModel, type JSONValue, type LanguageModel } from "ai";
 
 import { AiConfigError, type JobConfig } from "./config";
 import { createFakeEmbeddingModel, createFakeLanguageModel } from "./fake";
@@ -45,6 +45,24 @@ export type Reasoning = "none" | "provider-default";
  */
 export function reasoningFor(job: JobConfig): Reasoning {
   return job.provider === "openai-compatible" ? "provider-default" : "none";
+}
+
+/** Options sent with every request of a job, keyed by provider as the AI SDK expects. */
+export type ProviderOptions = Record<string, Record<string, JSONValue>>;
+
+/**
+ * What a job asks the provider for on every request, beyond the prompt: for
+ * the gateway, the companies it may use and whether it must keep nothing.
+ * Undefined when there is nothing to ask, so the request is the one it was
+ * before these settings existed. Only the gateway reads them; a provider's
+ * own key already reaches one company.
+ */
+export function providerOptionsFor(job: JobConfig): ProviderOptions | undefined {
+  if (job.provider !== "gateway" || !job.gateway) return undefined;
+  const gateway: Record<string, JSONValue> = {};
+  if (job.gateway.only) gateway.only = job.gateway.only;
+  if (job.gateway.zeroDataRetention) gateway.zeroDataRetention = true;
+  return Object.keys(gateway).length > 0 ? { gateway } : undefined;
 }
 
 export function embeddingModelFor(job: JobConfig): EmbeddingModel {

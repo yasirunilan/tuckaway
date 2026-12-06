@@ -39,7 +39,7 @@ export type LogFields = {
   vector?: string;
   /** Which AI step a run-level line is about: `describe` or `embed`. */
   step?: string;
-  /** Which kind of AI setting a provider said is wrong: `key`, `model`, `permission` or `account`. Never its value. */
+  /** Which kind of AI setting a provider said is wrong: `key`, `model`, `permission`, `account` or `terms`. Never its value. */
   setting?: string;
   attempt?: number;
   ms?: number;

@@ -4,9 +4,11 @@ import { AISDKError, LoadAPIKeyError, NoSuchModelError, RetryError } from "ai";
  * Which setting a provider says is wrong. `key`: the key is wrong, expired
  * or missing. `model`: no model by that name (or, for an endpoint of its own,
  * nothing at that address). `permission`: the key is valid but may not use
- * this model. `account`: the account cannot pay for the call.
+ * this model. `account`: the account cannot pay for the call. `terms`: the
+ * gateway has no company that serves this model under the data terms the
+ * gateway settings ask for.
  */
-export type AiSetting = "key" | "model" | "permission" | "account";
+export type AiSetting = "key" | "model" | "permission" | "account" | "terms";
 
 /**
  * What a failed provider call means for the caller, in fixed words. The
@@ -61,6 +63,10 @@ const SETTING_CODES: Readonly<Record<string, AiSetting>> = {
   permission_error: "permission",
   PERMISSION_DENIED: "permission",
   model_not_found: "model",
+  // Vercel AI Gateway, with zero data retention asked for: no company that
+  // offers the model has such an agreement. It comes as a 400, which would
+  // otherwise fail every item as refused, though no item is at fault.
+  no_zdr_providers_available: "terms",
 };
 
 /**

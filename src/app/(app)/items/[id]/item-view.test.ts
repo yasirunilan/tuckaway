@@ -10,7 +10,7 @@ import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
 import { AddControl } from "../../add-control";
 import { SaveProvider } from "../../save-provider";
-import { ItemLoadError, ItemScreen } from "./item-view";
+import { afterRetryFound, ItemLoadError, ItemScreen } from "./item-view";
 
 // There is no router outside the app. The page asks it for nothing while it
 // is drawn; `notFound` is called only after a reply these tests never get.
@@ -343,8 +343,29 @@ describe("the item page, rendered", () => {
     expect(source).toContain('if (hadFocus && result.status === "failed") moveFocus("retry");');
     // Try again: started goes to Check now.
     expect(source).toContain('moveFocus("check");');
+    // Try again that finds the item failed again leaves its button ready to press, not on "Starting…".
+    expect(source).toContain('if (fresh.status === "failed") setPhase("idle");');
     // In the same task as the change, before anything is painted.
     expect(source).toMatch(/useLayoutEffect\(\(\) => \{\n\s+if \(request\) element\.current\?\.focus\(\);/);
+  });
+
+  // USE-32 (from the USE-33 design re-check): "Try again" found the item
+  // ready and asked for it again, and that answer can be another status.
+  it.each([
+    ["ready", "title"],
+    ["pending", "check"],
+    ["failed", "retry"],
+  ] as const)("after Try again finds the item read, says what a %s answer is and moves focus to %s", (status, focus) => {
+    for (const kind of ["link", "image", "note"] as const) {
+      const found = afterRetryFound({ kind, status });
+      expect(found.focus).toBe(focus);
+      if (status === "ready") expect(found.say).toBe("Ready");
+      else {
+        expect(found.say).not.toBe("Ready");
+        // The same words the page shows for that status.
+        expect(render(detail({ kind, status, url: kind === "link" ? "https://example.com/" : null, image: kind === "image" ? { url: null } : null }))).toContain(escaped(found.say));
+      }
+    }
   });
 
   it("makes the title focusable from script only, with no visible outline", () => {
