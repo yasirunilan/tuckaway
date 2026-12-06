@@ -355,3 +355,81 @@ describe("races between a claim, the owner's delete and the worker", () => {
     console.info(`[race] claim + delete + retry: ${JSON.stringify(outcomes)}`);
   }, 300_000);
 });
+
+// ---------------------------------------------------------------------------
+// USE-54: turning "Don't analyze new items" on takes the account's lock, then
+// the owner's waiting items, their queued jobs and their batches. Saves and
+// retries take the same lock, shared, before anything else; the worker's
+// functions take no account lock. None of them may deadlock with the change.
+
+describe("turning the setting on, against every other writer at once", () => {
+  /** The owner turns the setting on through the database API, as any session could. */
+  const turnOn = () =>
+    a.client
+      .from("user_settings")
+      .upsert({ skip_ai_by_default: true }, { onConflict: "user_id" })
+      .then(({ error }) => (error ? `error:${error.code}` : "on"));
+
+  /** A failed note with one failed job that can pass, so a retry may queue it. */
+  async function failedNote(): Promise<string> {
+    const id = randomUUID();
+    const inserted = await admin.from("items").insert({ id, user_id: a.id, kind: "note", user_note: "lock order failed", skip_ai: true });
+    if (inserted.error) throw new Error(`failed note: ${inserted.error.message}`);
+    const failed = await admin.from("items").update({ status: "failed", skip_ai: false }).eq("id", id).eq("user_id", a.id);
+    if (failed.error) throw new Error(`failed note: ${failed.error.message}`);
+    const job = await admin.from("jobs").insert({ user_id: a.id, item_id: id, kind: "enrich", status: "failed", attempts: 5, last_error: "ai_error" });
+    if (job.error) throw new Error(`failed note: ${job.error.message}`);
+    return id;
+  }
+
+  it.each(OPS)(`the change, $name, the owner's delete, a retry, an import save and a new batch together, ${RACES} times: no deadlock, nothing left waiting`, async (op) => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < RACES; round++) {
+      await sql`delete from public.user_settings where user_id = ${a.id}`;
+      await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
+      const running = await expiredItem(op.maxAttempts);
+      const toDelete = await expiredItem(5);
+      const failed = await failedNote();
+      const batch = randomUUID();
+      const created = await a.client.from("imports").insert({ id: batch, skip_ai: false });
+      if (created.error) throw new Error(`import: ${created.error.message}`);
+      const imageId = randomUUID();
+
+      const newBatch = randomUUID();
+      const [changed, worker, deleted, retried, imported, started] = await heldQueue(() =>
+        Promise.all([
+          turnOn(),
+          op.call(running),
+          ownerDelete(toDelete.itemId),
+          rpcOutcome(a.client.rpc("retry_item", { p_item_id: failed })),
+          a.client
+            .from("items")
+            .insert({ id: imageId, kind: "image", file_path: `${a.id}/${imageId}.png`, import_id: batch })
+            .then(({ error }) => (error ? `error:${error.code}` : "saved")),
+          // A new batch that leaves its choice to the setting.
+          a.client
+            .from("imports")
+            .insert({ id: newBatch })
+            .then(({ error }) => (error ? `error:${error.code}` : "started")),
+        ]),
+      );
+      tally(outcomes, `${worker}/${retried}`);
+      expect(changed).toBe("on");
+      expect(deleted).toBe("deleted:1");
+      expect(imported).toBe("saved");
+      expect(started).toBe("started");
+      // Before the change: turned by it. After: it read the setting on.
+      expect((await sql`select skip_ai from public.imports where id = ${newBatch}`)[0].skip_ai).toBe(true);
+      expect(worker).not.toMatch(/^error:/);
+      // Before the change: queued, and then stopped by it. After: refused.
+      expect(["queued", "setting_on"]).toContain(retried);
+      // Whatever the order, nothing of the owner's waits to be read any more.
+      const [left] = await sql`
+        select (select count(*)::int from public.items where user_id = ${a.id} and status = 'pending') as pending,
+               (select count(*)::int from public.jobs where user_id = ${a.id} and status = 'queued') as queued`;
+      expect({ ...left }).toEqual({ pending: 0, queued: 0 });
+      await sql`delete from public.items where user_id = ${a.id} and id = any (${[running.itemId, failed, imageId]}::uuid[])`;
+    }
+    console.info(`[race] setting change + ${op.name} + delete + retry + import: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+});

@@ -206,6 +206,11 @@ const checkRow = z.object({
  * credit that has run out, has paused reading, and until when. While paused, or while the ceiling's settings are
  * wrong, no run is started: it would claim this user's jobs only to hand
  * them back. `budget` is null when nothing waits or it could not be read.
+ *
+ * `skipAi` is the batch's "don't analyze" as it is now. Turning the owner's
+ * setting on turns it on for a batch in progress (USE-54), and the page shows
+ * that while it is open. Read with the caller's session, so only their own
+ * batch is ever found; null when it could not be read.
  */
 export async function handleCheckImport(request: Request, id: unknown, deps: ImportDeps): Promise<ImportReply> {
   const reply = await checkImport(request, id, deps);
@@ -228,8 +233,13 @@ async function checkImport(request: Request, id: unknown, deps: ImportDeps): Pro
       log({ outcome: "not_found" });
       return answer(refuse(404, "not_found"));
     }
-    const { data, error } = await checked.who.supabase.rpc("check_import", { p_import_id: importId }).abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS));
+    const [{ data, error }, batch] = await Promise.all([
+      checked.who.supabase.rpc("check_import", { p_import_id: importId }).abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS)),
+      checked.who.supabase.from("imports").select("skip_ai").eq("id", importId).abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS)).maybeSingle(),
+    ]);
     if (error) throw new Error("check failed");
+    // The counts are the answer; the batch's choice is extra, and missing it is no news.
+    const skipAi = batch.error ? null : storedSkipAi(batch.data);
     const rows = z.array(checkRow).safeParse(data);
     if (!rows.success) throw new Error("unexpected rows");
     const row = rows.data[0];
@@ -261,7 +271,7 @@ async function checkImport(request: Request, id: unknown, deps: ImportDeps): Pro
       if (paused) startsRun = false;
     }
     log({ importId, outcome: startsRun ? "run" : paused && row.run ? "paused" : "counted", pending: row.pending });
-    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed, budget }), startsRun);
+    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed, budget, skipAi }), startsRun);
   } catch {
     log({ outcome: "server_error" });
     return answer(refuse(500, "server_error"));

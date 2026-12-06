@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) and the states for turning "Don't analyze new items" on over waiting items (USE-54) are designed but not built. Built so far: sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -2789,7 +2789,7 @@ The pending block stays until the page checks again, as today.
 
 Stitch: Import - Running, analysis stopped.
 
-**What the page needs.** Today the page learns the batch's choice only when the import starts or is continued; the 30-second check returns counts only. To show this state, the check's reply must also carry the batch's current "don't analyze". That is a small addition outside the architect's file list (the check route in `src/lib/import/handlers.ts` reading `imports.skip_ai` with the session client, or the check function). For the developer to confirm with the architect. Without it, an open page shows this state only after "Continue import".
+**What the page needs.** Today the page learns the batch's choice only when the import starts or is continued; the 30-second check returns counts only. To show this state, the check's reply must also carry the batch's current "don't analyze". That is a small addition outside the architect's file list (the check route in `src/lib/import/handlers.ts` reading `imports.skip_ai` with the session client, or the check function). For the developer to confirm with the architect.
 
 **When it applies.** The batch started as analyzed (as the device's record says) and the server now says "don't analyze". A batch that started as "don't analyze" keeps its existing notes.
 
@@ -2806,7 +2806,7 @@ Stitch: Import - Running, analysis stopped.
 | Announced once, politely, through the page's one status region, when a check first finds the change | Analysis stopped for this import. |
 
 - Once the change is found, the page stops checking (as for a batch that started not analyzed) and updates the device's record, so the interrupted and continue screens show the stopped note later.
-- Nothing is announced when the page opens on a batch already known to be stopped, or when "Continue import" reveals it. The note is on screen.
+- Nothing is announced when the page opens on a batch already known to be stopped. If the device doesn't know yet, the interrupted and continue screens show the analyze note. After "Continue import", the page's first check runs at once, finds the change, swaps in the stopped note and announces "Analysis stopped for this import."
 - The 1,000-image limit, upload failures and the other notes are unchanged.
 
 ### 9. Home

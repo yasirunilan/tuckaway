@@ -263,3 +263,16 @@ describe("POST /api/items/[id]/retry", () => {
     expect(lines.join()).not.toMatch(/SECRET|22222222/);
   });
 });
+
+// USE-54: while "Don't analyze new items" is on, the database refuses a retry.
+describe("POST /api/items/[id]/retry while the setting is on", () => {
+  it("answers 409 setting_on with fixed words, and logs the outcome with the item's id", async () => {
+    const { deps, lines } = fake({ answer: { data: "setting_on", error: null } });
+    const response = await ask(deps);
+    expect(response.status).toBe(409);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual({ error: "setting_on", message: "Trying again is paused while “Don't analyze new items” is on." });
+    expect(JSON.parse(lines[0])).toEqual({ source: "items", event: "retry", itemId: ID, outcome: "setting_on", ms: expect.any(Number) });
+    expect(lines[0]).not.toContain(USER);
+  });
+});

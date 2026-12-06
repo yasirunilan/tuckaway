@@ -81,6 +81,12 @@ export type ItemPage = {
   owner: string;
   /** The item, `not_found`, or `failed` when it could not be read. */
   result: ItemDetail | "not_found" | "failed";
+  /**
+   * Whether "Don't analyze new items" is on, which pauses "Try again"
+   * (USE-54). Null when it could not be read: the button is then drawn and the
+   * database still refuses a press.
+   */
+  retryPaused: boolean | null;
 };
 
 /**
@@ -92,15 +98,17 @@ export async function loadItemPage(id: unknown): Promise<ItemPage> {
   const user = await requireUser();
   try {
     const supabase = await createClient();
-    const row = await loadItem(supabase, user.id, id);
-    if (!row) return { owner: user.id, result: "not_found" };
+    // Read beside the item. It never throws: null when it could not be read.
+    const [row, setting] = await Promise.all([loadItem(supabase, user.id, id), readSkipAiByDefault(supabase, user.id)]);
+    const retryPaused = setting === null ? null : setting.skipAiByDefault;
+    if (!row) return { owner: user.id, result: "not_found", retryPaused };
     const base = supabaseEnv().url;
-    return { owner: user.id, result: toItemDetail(row, await signImageLink(supabase, user.id, row, base)) };
+    return { owner: user.id, result: toItemDetail(row, await signImageLink(supabase, user.id, row, base)), retryPaused };
   } catch (error) {
     // Only a failed read becomes the error screen. The framework's own
     // signals must pass through.
     if (!(error instanceof ItemsBackendError)) throw error;
     await signInIfEnded();
-    return { owner: user.id, result: "failed" };
+    return { owner: user.id, result: "failed", retryPaused: null };
   }
 }

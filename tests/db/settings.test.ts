@@ -343,30 +343,39 @@ describe("saving with a capture token", () => {
   it("a repeat after the setting changed answers as a repeat and changes nothing", async () => {
     const id = randomUUID();
     await capture({ kind: "note", note: "first", id }, { token: tokenA });
+    expect(await item(id)).toMatchObject(ANALYZED);
+    // Turning the setting on stopped the waiting item (USE-54); the repeat changes nothing more.
     await setting(a, true);
+    const swept = await item(id);
+    expect(swept).toMatchObject({ status: "ready", skip_ai: true, jobs: 1 });
     const again = await capture({ kind: "note", note: "first", id }, { token: tokenA });
     expect(`${again.status} ${await again.text()}`).toBe(`200 ${JSON.stringify({ id, status: "saved" })}`);
-    expect(await item(id)).toMatchObject(ANALYZED);
+    expect(await item(id)).toEqual(swept);
   });
 });
 
 describe("items already saved", () => {
-  it("turning the setting on leaves an earlier pending item and its queued job as they were", async () => {
+  // Inverted by USE-54: turning the setting on now stops items still waiting.
+  // The full cases are in skip-ai-waiting.test.ts.
+  it("turning the setting on stops an earlier pending item: ready, \"don't analyze\", and its queued job closed", async () => {
     const id = randomUUID();
     await capture({ kind: "note", note: "saved before", id }, { session: a });
-    const jobBefore = [...(await sql`select id, status, run_after, attempts from public.jobs where item_id = ${id}`)];
-    expect(jobBefore).toHaveLength(1);
+    const [jobBefore] = await sql`select id, status, attempts from public.jobs where item_id = ${id}`;
+    expect(jobBefore.status).toBe("queued");
     await setting(a, true);
-    expect([...(await sql`select id, status, run_after, attempts from public.jobs where item_id = ${id}`)]).toEqual(jobBefore);
-    expect(await item(id)).toMatchObject(ANALYZED);
+    expect([...(await sql`select id, status, attempts, last_error from public.jobs where item_id = ${id}`)]).toEqual([{ ...jobBefore, status: "done", last_error: "not_analyzed" }]);
+    expect(await item(id)).toMatchObject({ status: "ready", skip_ai: true, jobs: 1 });
   });
 
   it("turning the setting off leaves earlier \"don't analyze\" items as they were", async () => {
     await setting(a, true);
     const quiet = await save({ session: a });
-    await setting(a, false);
-    const rows = await sql`select status, skip_ai, (select count(*)::int from public.jobs j where j.item_id = i.id) as jobs from public.items i where user_id = ${a.id} and skip_ai`;
-    expect(rows.map((row) => ({ ...row }))).toEqual([QUIET]);
     expect(quiet.saved).toMatchObject(QUIET);
+    const all = () => sql`select id, status, skip_ai, updated_at, (select count(*)::int from public.jobs j where j.item_id = i.id) as jobs from public.items i where user_id = ${a.id} order by id`;
+    const before = [...(await all())];
+    // Positive case: there is something to change, and turning the setting off changes none of it.
+    expect(before.filter((row) => row.skip_ai).length).toBeGreaterThan(0);
+    await setting(a, false);
+    expect([...(await all())]).toEqual(before);
   });
 });

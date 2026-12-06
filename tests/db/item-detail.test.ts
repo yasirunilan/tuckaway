@@ -431,7 +431,8 @@ describe("the item page's loader", () => {
   it("finds nothing for another account's item, an unknown id, a deleted one or a malformed one: one answer", async () => {
     for (const id of [b.itemId, b.imageItemId, UNKNOWN, deletedId, "NOT-AN-ID", b.itemId.toUpperCase(), "", undefined, ["x"]]) {
       const page = await jars.current.run(a.jar, () => loadItemPage(id));
-      expect(page).toEqual({ owner: a.id, result: "not_found" });
+      // retryPaused is the caller's own setting: nothing of the other account's.
+      expect(page).toEqual({ owner: a.id, result: "not_found", retryPaused: false });
     }
   });
 

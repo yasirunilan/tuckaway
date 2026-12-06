@@ -226,7 +226,8 @@ describe("imports between accounts", () => {
     const own = await checkImport(a, theirs);
     expect(own.status).toBe(200);
     // With the owner's own spend today and ceiling, read with their session.
-    expect(await own.json()).toEqual({ pending: 2, ready: 0, failed: 0, budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null } });
+    // And the batch's choice as it is now (USE-54).
+    expect(await own.json()).toEqual({ pending: 2, ready: 0, failed: 0, budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null }, skipAi: false });
     expect(runs.count).toBe(1);
   });
 
@@ -248,6 +249,7 @@ describe("imports between accounts", () => {
       ready: 0,
       failed: 0,
       budget: { spentUsd: 0.5, ceilingUsd: 0.3, paused: "user", resumesAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() },
+      skipAi: false,
     });
     expect(runs.count).toBe(0);
 

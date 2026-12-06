@@ -263,3 +263,31 @@ describe("quarter announcements", () => {
     expect(quarterAnnouncement(counts(400), { quarter: 3, at: 0 }, 100_000)).toBeNull();
   });
 });
+
+// USE-54: turning "Don't analyze new items" on stops a batch that started analyzed.
+describe("analysis stopped by the setting", () => {
+  it("is not so when the batch starts, and is once, from any phase, for a batch that started analyzed", () => {
+    const started = batchOf(3);
+    expect(started.analysisStopped).toBe(false);
+    for (const phase of [started, run(started, { type: "pause" }), run(started, { type: "cancel" }), run(started, { type: "offline" })]) {
+      const stopped = run(phase, { type: "analysis_stopped" });
+      expect(stopped.analysisStopped).toBe(true);
+      // Nothing else changes: the files go on being saved.
+      expect({ ...stopped, analysisStopped: false }).toEqual(phase);
+      expect(run(stopped, { type: "analysis_stopped" })).toBe(stopped);
+    }
+  });
+
+  it("never applies to a batch that started as don't analyze, or to another account's tab", () => {
+    const quiet = newBatch(IMPORT, true, 0, batchOf(2).entries);
+    expect(run(quiet, { type: "analysis_stopped" })).toBe(quiet);
+    expect(newBatch(IMPORT, true, 0, [], true).analysisStopped).toBe(false);
+    const elsewhere = run(batchOf(2), { type: "account_changed" });
+    expect(run(elsewhere, { type: "analysis_stopped" })).toBe(elsewhere);
+  });
+
+  it("carries on when an import that was stopped is continued", () => {
+    expect(newBatch(IMPORT, false, 0, [], true).analysisStopped).toBe(true);
+    expect(newBatch(IMPORT, false, 0, []).analysisStopped).toBe(false);
+  });
+});

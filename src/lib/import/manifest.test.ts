@@ -126,3 +126,21 @@ describe("the device's record of an import", () => {
     expect([...match.toImport.keys()]).toEqual([1, 2]);
   });
 });
+
+describe("the record of an import whose analysis was stopped (USE-54)", () => {
+  it("keeps that it was stopped, and reads a record written before USE-54 as not stopped", async () => {
+    const store = memoryStore();
+    const stopped = batchReducer(batchReducer(batch(), SAVE_FIRST[0]), { type: "analysis_stopped" });
+    await store.put(recordOf(ALICE, stopped, NOW));
+    expect((await readUnfinished(store, ALICE, NOW)).record?.analysisStopped).toBe(true);
+
+    const older = memoryStore();
+    const before: Partial<ImportRecord> = recordOf(ALICE, batch(), NOW);
+    delete before.analysisStopped;
+    await older.put(before as ImportRecord);
+    const found = await readUnfinished(older, ALICE, NOW);
+    expect(found.unreadable).toBe(false);
+    expect(found.record).not.toBeNull();
+    expect(found.record?.analysisStopped).toBeUndefined();
+  });
+});

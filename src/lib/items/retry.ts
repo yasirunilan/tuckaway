@@ -8,7 +8,7 @@ import { itemLogLine } from "./log";
 // `POST /api/items/[id]/retry`, body `{}`: ask for one failed item of the
 // signed-in user's to be read again. The decision is the database's: the
 // function `retry_item` runs with the caller's own session, takes the item id
-// and nothing else, and answers with one of six fixed words. The service key
+// and nothing else, and answers with one of seven fixed words. The service key
 // is not used on this path.
 
 /** What the page may be told. `queued` and `already_pending` both mean "it is waiting now". */
@@ -21,6 +21,8 @@ const MESSAGES = {
   // Fixed sentences that quote nothing. Never why an item failed (threat 30).
   not_retryable: "This item cannot be read again.",
   retry_limit: "This item has been tried as often as allowed for now.",
+  // "Don't analyze new items" is on: nothing may be sent (USE-54). The page uses its own words.
+  setting_on: "Trying again is paused while “Don't analyze new items” is on.",
   server_error: "The retry could not be started. Try again.",
 } as const;
 
@@ -74,8 +76,9 @@ async function retry(request: Request, id: unknown, deps: ItemDetailDeps): Promi
         log("not_found");
         return refuse(404, "not_found");
       case "not_retryable":
+      case "setting_on":
         log(answer, id);
-        return refuse(409, "not_retryable");
+        return refuse(409, answer);
       case "limit":
         log("retry_limit", id);
         return refuse(429, "retry_limit");

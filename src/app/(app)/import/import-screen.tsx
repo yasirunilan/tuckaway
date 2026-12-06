@@ -190,7 +190,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       }
     }
     if (entries.length > MAX_FILES) return;
-    setView({ kind: "batch", started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries), files: aligned } });
+    setView({ kind: "batch", started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true), files: aligned } });
   }
 
   async function reloadSetting() {
@@ -268,7 +268,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
             </p>
             <ProgressBar done={counts.saved} total={counts.total} paused />
             <div className="mt-4">
-              <AnalyzeNote skipAi={record.skipAi} interrupted />
+              <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted />
             </div>
             <div className={BUTTONS}>
               <Button variant="primary" onClick={choose} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
@@ -560,7 +560,7 @@ function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAg
           <Switch
             id="import-extras"
             label={`Also import the ${n(extras)} that ${extras === 1 ? "wasn't" : "weren't"} in it`}
-            helper={`They join this import and follow its choice: ${record.skipAi ? "not analyzed" : "analyzed"}.`}
+            helper={`They join this import and follow its choice: ${record.skipAi || record.analysisStopped ? "not analyzed" : "analyzed"}.`}
             checked={withExtras}
             settingsRow
             onChange={onExtras}
@@ -568,7 +568,7 @@ function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAg
         </div>
       ) : null}
       <div className="mt-4">
-        <AnalyzeNote skipAi={record.skipAi} interrupted />
+        <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted />
       </div>
       <div className={BUTTONS}>
         {total > 0 ? (

@@ -59,12 +59,17 @@ const counts = z.object({ pending: z.number().int().nonnegative(), ready: z.numb
 
 export type ReadCounts = z.infer<typeof counts>;
 
-/** The import's items by status. While any are pending, the server may start reading them. Never throws. */
+/**
+ * The import's items by status. While any are pending, the server may start
+ * reading them. `skipAi`: the batch's "don't analyze" now, which the owner's
+ * setting can turn on while the import runs (USE-54); null when the reply did
+ * not carry it. Never throws.
+ */
 export async function checkImport(
   fetcher: Fetcher,
   id: string,
   owner: string,
-): Promise<{ ok: true; counts: ReadCounts; budget: BudgetStatus | null } | { ok: false; error: CallError }> {
+): Promise<{ ok: true; counts: ReadCounts; budget: BudgetStatus | null; skipAi: boolean | null } | { ok: false; error: CallError }> {
   try {
     const response = await post(fetcher, `/api/imports/${encodeURIComponent(id)}/check`, {}, owner);
     if (response.status !== 200) return { ok: false, error: await errorOf(response) };
@@ -72,7 +77,8 @@ export async function checkImport(
     const parsed = counts.safeParse(body);
     // The daily AI ceiling, while images wait (USE-38). A field that cannot be read is no news.
     const budget = parseBudgetStatus((body as { budget?: unknown } | null)?.budget);
-    return parsed.success ? { ok: true, counts: parsed.data, budget } : { ok: false, error: "failed" };
+    const skipAi = (body as { skipAi?: unknown } | null)?.skipAi;
+    return parsed.success ? { ok: true, counts: parsed.data, budget, skipAi: typeof skipAi === "boolean" ? skipAi : null } : { ok: false, error: "failed" };
   } catch {
     return { ok: false, error: "failed" };
   }

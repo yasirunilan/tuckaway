@@ -80,7 +80,12 @@ export type JobResult = TokenUsage & {
 
 export type JobFailure = TokenUsage & { code: string; retryable: boolean };
 
-export type FailOutcome = "retry" | "failed" | "stale";
+/**
+ * `not_analyzed`: the item was marked "don't analyze" while the job ran
+ * (USE-54). The job is closed and the item is ready, never failed or queued
+ * again.
+ */
+export type FailOutcome = "retry" | "failed" | "stale" | "not_analyzed";
 
 /**
  * A job handed back to the queue by `release_job`. With `giveBackAttempt`
@@ -92,8 +97,8 @@ export type FailOutcome = "retry" | "failed" | "stale";
  */
 export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean };
 
-/** `released`: back in the queue with its attempt given back. */
-export type ReleaseOutcome = "released" | "retry" | "failed" | "stale";
+/** `released`: back in the queue with its attempt given back. `not_analyzed`: as for `FailOutcome`. */
+export type ReleaseOutcome = "released" | "retry" | "failed" | "stale" | "not_analyzed";
 
 export type FileRead =
   | { status: "ok"; data: Uint8Array }
@@ -279,7 +284,7 @@ export function createQueue(
         p_ai_output_tokens: failure.aiOutputTokens,
         p_embedding_tokens: failure.embeddingTokens,
       }).abortSignal(signal));
-      const outcome = z.enum(["retry", "failed", "stale"]).safeParse(data);
+      const outcome = z.enum(["retry", "failed", "stale", "not_analyzed"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("fail");
       return outcome.data;
     },
@@ -297,7 +302,7 @@ export function createQueue(
         p_embedding_tokens: release.embeddingTokens,
         p_next_utc_day: release.nextUtcDay === true,
       }).abortSignal(signal));
-      const outcome = z.enum(["released", "retry", "failed", "stale"]).safeParse(data);
+      const outcome = z.enum(["released", "retry", "failed", "stale", "not_analyzed"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("release");
       return outcome.data;
     },

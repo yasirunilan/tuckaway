@@ -1,7 +1,7 @@
 "use client";
 
 import { notFound, useRouter } from "next/navigation";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
@@ -116,10 +116,15 @@ type ItemScreenProps = {
   /** Whose item this is, from the server. Every request the page makes names them. */
   owner: string;
   initial: ItemDetail;
+  /**
+   * "Don't analyze new items" is on, so "Try again" is paused (USE-54). Null
+   * when it could not be read: the button is drawn, and a press is refused.
+   */
+  retryPaused?: boolean | null;
 };
 
 /** One saved item, or the out-of-date notice in its place. */
-export function ItemScreen({ owner, initial }: ItemScreenProps) {
+export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const router = useRouter();
   const [item, setItem] = useState(initial);
@@ -186,7 +191,7 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
         {announcement}
       </p>
       {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "check" ? focusTo : null} /> : null}
-      {item.status === "failed" ? <FailedBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
+      {item.status === "failed" ? <FailedBlock item={item} owner={owner} paused={retryPaused === true} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
       {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} /> : null}
       {item.note ? (
@@ -358,7 +363,8 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus }: Pe
       return;
     }
     if (pressed && result.status === "pending") say("Still reading");
-    if (pressed && result.status === "ready") say("Ready");
+    // Stopped by the setting while it waited (USE-54), or marked so elsewhere.
+    if (pressed && result.status === "ready") say(result.skipAi ? "Not analyzed" : "Ready");
     if (pressed && result.status === "failed") say(failedWords(result.kind));
     const hadFocus = pressed || document.activeElement === checkNow.current;
     if (hadFocus && result.status === "ready") moveFocus("title");
@@ -393,6 +399,29 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus }: Pe
 }
 
 const CANNOT_RETRY = "This can't be read, and trying again won't help. What you saved is still here.";
+// Never promises that turning the setting off would make the read work (USE-54).
+const RETRY_PAUSED = "Trying again is paused while “Don't analyze new items” is on: it would send this item to an AI provider.";
+
+/**
+ * In place of "Try again" while "Don't analyze new items" is on: why, and the
+ * way to Settings. Never a greyed-out "Try again", which could not be
+ * focused or explained. Focusable from script only, for when a press is refused.
+ */
+function RetryPaused({ refused, ref }: { refused: boolean; ref: Ref<HTMLDivElement> }) {
+  return (
+    <div ref={ref} tabIndex={-1} className="mt-4 flex items-start gap-2 outline-none">
+      <EyeOffIcon className="mt-0.5 shrink-0 text-muted" />
+      {/* One column after the icon, so the link lines up with the sentence at any text size. */}
+      <div>
+        <p className="text-body-sm text-muted">{refused ? `Not started. ${RETRY_PAUSED}` : RETRY_PAUSED}</p>
+        {/* A plain link, as "Sign in again". */}
+        <a href="/settings" className={`mt-1 underline underline-offset-2 ${TEXT_LINK}`}>
+          Open Settings
+        </a>
+      </div>
+    </div>
+  );
+}
 
 // Ends the button's name for screen readers, after the visible "Try again",
 // so the name starts with the words on the button. Fixed words.
@@ -405,16 +434,20 @@ const RETRY_NAME: Record<ItemDetail["kind"], string> = { link: " to read this pa
  * words. An item marked "don't analyze" is never read, so it gets no button:
  * its "Not analyzed" paragraph further down says why.
  */
-function FailedBlock({ item, owner, onItem, say, settle, moveFocus, focus }: PendingProps) {
-  const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "failed" | "signed_out">("idle");
+function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focus }: PendingProps & { paused: boolean }) {
+  const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "setting_on" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
   const tryAgain = useTakeFocus<HTMLButtonElement>(focus);
+  // Where focus goes in place of "Try again" while it is paused.
+  const pausedBlock = useTakeFocus<HTMLDivElement>(focus);
   const cannot = useRef<HTMLDivElement>(null);
 
   // The button is gone: focus goes to the sentence that took its place, not to the top of the page.
+  // Nothing goes in the alert region as well: the focused text is read out once.
   useLayoutEffect(() => {
     if (phase === "not_retryable") cannot.current?.focus();
-  }, [phase]);
+    if (phase === "setting_on") pausedBlock.current?.focus();
+  }, [phase, pausedBlock]);
 
   async function retry() {
     if (busy.current) return;
@@ -447,7 +480,7 @@ function FailedBlock({ item, owner, onItem, say, settle, moveFocus, focus }: Pen
       return;
     }
     busy.current = false;
-    if (result === "not_retryable" || result === "retry_limit") setPhase(result);
+    if (result === "not_retryable" || result === "retry_limit" || result === "setting_on") setPhase(result);
     else setPhase(settle(result) ?? "idle");
   }
 
@@ -459,6 +492,8 @@ function FailedBlock({ item, owner, onItem, say, settle, moveFocus, focus }: Pen
         <div ref={cannot} tabIndex={-1} className="mt-4 outline-none">
           <ErrorLine>{CANNOT_RETRY}</ErrorLine>
         </div>
+      ) : paused || phase === "setting_on" ? (
+        <RetryPaused ref={pausedBlock} refused={phase === "setting_on"} />
       ) : (
         <>
           {/* Marked busy, not disabled, so keyboard focus stays on it while it starts. */}

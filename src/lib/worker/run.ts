@@ -144,6 +144,8 @@ const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
   failed: "failed",
   stale: "stale",
   released: "released",
+  // Finished, without a description: the item is ready (USE-54).
+  not_analyzed: "done",
   error: "errors",
 };
 

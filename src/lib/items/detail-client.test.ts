@@ -235,3 +235,10 @@ describe("retryItem", () => {
     expect(await fetchItem(reply({ error: "retry_limit" }, 429), ID, STORAGE, USER)).toBe("failed");
   });
 });
+
+describe("retryItem while the setting is on (USE-54)", () => {
+  it("tells setting_on apart, and a server error is still a failure", async () => {
+    expect(await retryItem(reply({ error: "setting_on" }, 409), ID, USER)).toBe("setting_on");
+    expect(await retryItem(reply({ error: "setting_on" }, 500), ID, USER)).toBe("failed");
+  });
+});

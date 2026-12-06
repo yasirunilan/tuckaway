@@ -114,8 +114,21 @@ export function Note({ icon, children, tone = "muted", className = "" }: { icon:
   );
 }
 
-/** The batch's choice, fixed when it started, shown as a note from then on. */
-export function AnalyzeNote({ skipAi, interrupted = false }: { skipAi: boolean; interrupted?: boolean }) {
+/** A batch that started analyzed, stopped by "Don't analyze new items" (USE-54). */
+export function StoppedNote() {
+  return (
+    <Note icon={<EyeOffIcon />}>
+      Analysis stopped: “Don&apos;t analyze new items” was turned on. Images already read keep their descriptions. The rest won&apos;t be analyzed, and search won&apos;t find them.
+    </Note>
+  );
+}
+
+/**
+ * The batch's choice, shown as a note from when it started. Fixed then, except
+ * that the owner's setting can stop a batch's analysis (`stopped`, USE-54).
+ */
+export function AnalyzeNote({ skipAi, stopped = false, interrupted = false }: { skipAi: boolean; stopped?: boolean; interrupted?: boolean }) {
+  if (stopped && !skipAi) return <StoppedNote />;
   if (skipAi) return <Note icon={<EyeOffIcon />}>Not analyzed. These images aren&apos;t sent to an AI provider, and search won&apos;t find them.</Note>;
   return (
     <Note icon={<InfoIcon />}>

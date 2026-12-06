@@ -6,6 +6,7 @@ import { maxDuration as retryMaxDuration } from "@/app/api/items/[id]/retry/rout
 import { maxDuration as workerMaxDuration } from "@/app/api/worker/run/route";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
+import { AiCallError } from "@/lib/ai/errors";
 
 import { QueueError, type ClaimedJob, type JobFailure, type JobRelease, type JobResult, type Queue, type WorkerItem } from "./queue";
 import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
@@ -444,5 +445,30 @@ describe("runWorker", () => {
     await runWorker(workerDeps);
     expect(JSON.stringify(lines)).not.toContain("SENTINEL");
     expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ outcome: "retry", errorCode: "ai_error" });
+  });
+});
+
+describe("a job whose item was marked \"don't analyze\" while it ran (USE-54)", () => {
+  it("counts not_analyzed from fail_job or release_job as done, never as failed, retried or released", async () => {
+    const stopped = memoryQueue(["first", "second"], {
+      async failJob() {
+        return "not_analyzed";
+      },
+      async releaseJob() {
+        return "not_analyzed";
+      },
+    });
+    let call = 0;
+    const ai = okAi({
+      async describe() {
+        // One ordinary failure, then one the provider asks to be held back.
+        call++;
+        if (call === 1) throw new Error("not a provider error");
+        throw new AiCallError({ kind: "busy", retryAfterMs: 1000 });
+      },
+    });
+    const { deps: wired } = deps(stopped.queue, ai);
+    const result = await runWorker(wired, { runConcurrency: 1 });
+    expect(result).toMatchObject({ claimed: 2, done: 2, retried: 0, failed: 0, released: 0, errors: 0 });
   });
 });

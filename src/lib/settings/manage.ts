@@ -33,9 +33,12 @@ export async function getSkipAiByDefault(owner: unknown): Promise<SkipAiResult> 
 }
 
 /**
- * Turn "Don't analyze new items" on or off. It applies to items saved from
- * now on; nothing already saved changes. The reply is the value the database
- * now holds, so the page never shows one it does not.
+ * Turn "Don't analyze new items" on or off. Turning it on also stops the
+ * owner's items still waiting to be read, and the rest of their imports in
+ * progress: a trigger on user_settings does that in the same transaction as
+ * the change (USE-54), whatever writes the row. Turning it off changes
+ * nothing already saved. The reply is the value the database now holds, so
+ * the page never shows one it does not.
  */
 export async function setSkipAiByDefault(owner: unknown, value: unknown): Promise<SkipAiResult> {
   const caller = await checkCaller(owner);

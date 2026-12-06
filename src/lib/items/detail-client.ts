@@ -72,8 +72,11 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
   };
 }
 
-/** Why a retry did not start, beyond the refusals every item request can get. */
-export type RetryRefusal = "not_retryable" | "retry_limit";
+/**
+ * Why a retry did not start, beyond the refusals every item request can get.
+ * `setting_on`: "Don't analyze new items" is on, so nothing is sent (USE-54).
+ */
+export type RetryRefusal = "not_retryable" | "retry_limit" | "setting_on";
 
 type Reply<Own extends string> = { body: Record<string, unknown> } | Refusal | Own;
 
@@ -145,7 +148,7 @@ const RETRY_RESULTS = ["queued", "already_pending", "ready"] as const;
  * was waiting already. `ready`: the item turned out to be ready.
  */
 export async function retryItem(fetcher: Fetcher, id: string, owner: string): Promise<"waiting" | "ready" | Refusal | RetryRefusal> {
-  const reply = await ask<RetryRefusal>(fetcher, "POST", id, "/retry", owner, ["not_retryable", "retry_limit"]);
+  const reply = await ask<RetryRefusal>(fetcher, "POST", id, "/retry", owner, ["not_retryable", "retry_limit", "setting_on"]);
   if (typeof reply === "string") return reply;
   const result = RETRY_RESULTS.find((word) => word === reply.body.result);
   if (!result) return "failed";
