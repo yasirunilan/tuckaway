@@ -284,6 +284,17 @@ const failedWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "faile
 const readingWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "pending", site: null }).status?.text ?? "";
 
 /**
+ * What the page says, and where focus goes, when "Try again" finds the item
+ * already read and asks for it again. That answer can, rarely, be another
+ * status by then, and the words follow the status that came back.
+ */
+export function afterRetryFound(item: Pick<ItemDetail, "kind" | "status">): { say: string; focus: FocusTarget } {
+  if (item.status === "ready") return { say: "Ready", focus: "title" };
+  if (item.status === "pending") return { say: readingWords(item.kind), focus: "check" };
+  return { say: failedWords(item.kind), focus: "retry" };
+}
+
+/**
  * A pending item does not update by itself. "Check now" asks again, and so
  * does the tab coming back to the front; only the press says what it found.
  * When the answer removes "Check now" while it has focus, focus goes to what
@@ -393,8 +404,11 @@ function FailedBlock({ item, owner, onItem, say, settle, moveFocus, focus }: Pen
         setPhase(settle(fresh) ?? "idle");
         return;
       }
-      say("Ready");
-      moveFocus(fresh.status === "ready" ? "title" : fresh.status === "pending" ? "check" : "retry");
+      const found = afterRetryFound(fresh);
+      say(found.say);
+      moveFocus(found.focus);
+      // Failed again: this block stays, so its button must not stay on "Starting…".
+      if (fresh.status === "failed") setPhase("idle");
       onItem(fresh);
       return;
     }

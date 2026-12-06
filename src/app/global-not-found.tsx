@@ -1,27 +1,31 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 
-import { TEXT_LINK } from "@/components/button";
-
+import NotFound from "./(app)/not-found";
 import { Document } from "./document";
 
 export const metadata: Metadata = { title: "Page not found · Tuckaway" };
 
-// For an address that reaches neither root layout. The catch-all route in the
-// signed-in area answers nearly every unknown address first; this is what is
-// left, and it still gets the language, the fonts and the styles through the
-// shared shell. It shows nothing saved and does not know who is signed in.
-export default function GlobalNotFound() {
+// The page for every address no route has. Next.js sends it with status 404
+// and without rendering either root layout, so it reads nothing, shows
+// nothing saved, and is the same whoever asks; the proxy has already sent a
+// signed-out visitor to sign-in. It is the signed-in area's not-found screen
+// on the shared shell, so a mistyped address and a missing item look the
+// same (docs/DESIGN.md, "Top bar per page"), with the language, the fonts and
+// the styles. It needs no script: the whole page is in the HTML and its links
+// are plain ones. The Turbopack build uses this file without the
+// `experimental.globalNotFound` setting, so none is set; the test against the
+// built app fails if an unknown address stops getting it.
+//
+// Rendered for each request, so that its scripts carry the reply's nonce. A
+// copy built ahead of time would carry none. See ./(app)/layout.tsx.
+export const instant = false;
+
+export default async function GlobalNotFound() {
+  await connection();
   return (
     <Document>
-      <main className="mx-auto w-full px-6 pt-24 md:w-[400px] md:px-0 md:pt-[20vh]">
-        <p className="font-serif text-display font-medium">Tuckaway</p>
-        <h1 className="mt-10 font-serif text-heading font-medium">Page not found</h1>
-        <p className="mt-3 text-body-sm text-muted">There is nothing at this address.</p>
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-        <a href="/" className={`mt-4 ${TEXT_LINK}`}>
-          Go to Tuckaway
-        </a>
-      </main>
+      <NotFound />
     </Document>
   );
 }

@@ -43,7 +43,7 @@ function post(fetcher: Fetcher, path: string, body: unknown, owner: string | nul
  * - `account_changed`: the session now belongs to another account than the
  *   page was drawn for. Nothing was stored.
  * - `rejected`: the server or storage said no to this request, and the same
- *   request would get the same answer.
+ *   request would get the same answer. A 409 `id_conflict` is one of these.
  * - `refused`: said no for now (a conflict, too many requests); trying again
  *   can work.
  * - `server`: the server or storage failed.
@@ -53,7 +53,12 @@ export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected
 
 function refusalOf(status: number, code: unknown): Exclude<SaveOutcome, "saved"> {
   if (status === 401) return "signed_out";
-  if (status === 409) return code === "account_changed" ? "account_changed" : "refused";
+  if (status === 409) {
+    if (code === "account_changed") return "account_changed";
+    // The id is taken. An unchanged retry sends the same id, so another try
+    // would be refused the same way.
+    return code === "id_conflict" ? "rejected" : "refused";
+  }
   if (status === 429) return "refused";
   if (status >= 400 && status < 500) return "rejected";
   return status >= 500 && status < 600 ? "server" : "failed";

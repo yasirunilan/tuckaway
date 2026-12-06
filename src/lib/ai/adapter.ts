@@ -15,7 +15,7 @@ import { cutToBytes, cutText, hasVisibleCharacter, utf8Length } from "@/lib/text
 
 import { readAiConfig, readEmbedConfig, type AiConfig, type JobConfig } from "./config";
 import { AiCallError, classifyAiError } from "./errors";
-import { embeddingModelFor, languageModelFor, reasoningFor, type Reasoning } from "./models";
+import { embeddingModelFor, languageModelFor, providerOptionsFor, reasoningFor, type ProviderOptions, type Reasoning } from "./models";
 import { describeSchema, normalizeDescription, shortDescribeSchema, type Description } from "./schema";
 
 export type DescribeInput =
@@ -87,9 +87,12 @@ export type Embedder = {
 };
 
 export type AdapterModels = {
-  /** `reasoning` left out: the model is asked not to reason before it answers. */
-  describe: { model: LanguageModel; id: string; reasoning?: Reasoning };
-  embed: { model: EmbeddingModel; id: string } | null;
+  /**
+   * `reasoning` left out: the model is asked not to reason before it answers.
+   * `providerOptions` is sent with every request of the job, as it is.
+   */
+  describe: { model: LanguageModel; id: string; reasoning?: Reasoning; providerOptions?: ProviderOptions };
+  embed: { model: EmbeddingModel; id: string; providerOptions?: ProviderOptions } | null;
 };
 
 /** Page text beyond this is cut before it is sent, to bound cost per item. */
@@ -312,7 +315,13 @@ export function createEmbedder(embed: NonNullable<AdapterModels["embed"]>): Embe
         if (!value) return null;
         let result;
         try {
-          result = await sdkEmbed({ model: embed.model, value, abortSignal: options?.signal, maxRetries: options?.maxRetries });
+          result = await sdkEmbed({
+            model: embed.model,
+            value,
+            providerOptions: embed.providerOptions,
+            abortSignal: options?.signal,
+            maxRetries: options?.maxRetries,
+          });
         } catch (error) {
           throw new AiCallError(classifyAiError(error));
         }
@@ -378,6 +387,7 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
             // is taken out of the output limit above. Cataloguing one item
             // does not need it.
             reasoning: models.describe.reasoning ?? "none",
+            providerOptions: models.describe.providerOptions,
             abortSignal: options?.signal,
             maxRetries: options?.maxRetries,
           });
@@ -436,19 +446,30 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
 
 const id = (job: { provider: string; model: string }) => `${job.provider}/${job.model}`;
 
+const embedModels = (job: JobConfig): NonNullable<AdapterModels["embed"]> => ({
+  model: embeddingModelFor(job),
+  id: id(job),
+  providerOptions: providerOptionsFor(job),
+});
+
 /**
  * The embedder from settings, or null when no embedding model is set. It
  * reads the embed settings only, so it works when the describe job is not set
  * up. Throws `AiConfigError` when the embed settings are incomplete.
  */
 export function createEmbedderFromConfig(config: JobConfig | null = readEmbedConfig()): Embedder | null {
-  return config ? createEmbedder({ model: embeddingModelFor(config), id: id(config) }) : null;
+  return config ? createEmbedder(embedModels(config)) : null;
 }
 
 /** Build the adapter from settings. This is what the app uses. */
 export function createAiAdapterFromConfig(config: AiConfig = readAiConfig()): AiAdapter {
   return createAiAdapter({
-    describe: { model: languageModelFor(config.describe), id: id(config.describe), reasoning: reasoningFor(config.describe) },
-    embed: config.embed ? { model: embeddingModelFor(config.embed), id: id(config.embed) } : null,
+    describe: {
+      model: languageModelFor(config.describe),
+      id: id(config.describe),
+      reasoning: reasoningFor(config.describe),
+      providerOptions: providerOptionsFor(config.describe),
+    },
+    embed: config.embed ? embedModels(config.embed) : null,
   });
 }
