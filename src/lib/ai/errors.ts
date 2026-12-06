@@ -5,8 +5,8 @@ import { AISDKError, LoadAPIKeyError, NoSuchModelError, RetryError } from "ai";
  * or missing. `model`: no model by that name (or, for an endpoint of its own,
  * nothing at that address). `permission`: the key is valid but may not use
  * this model. `account`: the account cannot pay for the call. `terms`: the
- * gateway has no company that serves this model under the data terms the
- * gateway settings ask for.
+ * gateway has no company that serves this model under the gateway settings:
+ * none that keeps no data, or none among those the `only` list names.
  */
 export type AiSetting = "key" | "model" | "permission" | "account" | "terms";
 
@@ -152,6 +152,36 @@ function settingInBody(body: string | undefined): AiSetting | undefined {
   return undefined;
 }
 
+/**
+ * The start of the message Vercel AI Gateway sends when
+ * `AI_GATEWAY_ONLY_PROVIDERS` names no company that serves the model. Seen in
+ * the USE-39 live check (6 December 2026):
+ *   400 {"error":{"message":"No available providers match the 'only' filter: …",
+ *        "type":"invalid_request_error","param":{"modelId":"…"}}}
+ * This is the one place message text is read. The gateway sends no code for
+ * this case, only the general `invalid_request_error` it also sends for a
+ * request it refuses, so without the text every item would fail for good on a
+ * setting no item is at fault for. The match is kept narrow: the gateway's own
+ * error, status 400, that type, and a fixed prefix. The message is compared,
+ * never logged or passed on.
+ */
+const GATEWAY_ONLY_FILTER_PREFIX = "No available providers match the 'only' filter";
+
+/** Whether the body is the gateway's answer to an `only` list that leaves no company for the model. */
+function isGatewayOnlyFilterMiss(body: string | undefined): boolean {
+  if (!body || body.length > MAX_BODY_CHARS) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const inner = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>).error : undefined;
+  if (typeof inner !== "object" || inner === null) return false;
+  const { type, message } = inner as Record<string, unknown>;
+  return type === "invalid_request_error" && typeof message === "string" && message.startsWith(GATEWAY_ONLY_FILTER_PREFIX);
+}
+
 /** How long the provider asked to wait, from the standard headers, in milliseconds. */
 function retryAfterMs(headers: Record<string, string> | undefined, now: number): number | undefined {
   if (!headers) return undefined;
@@ -196,7 +226,8 @@ function isGatewayAuthentication(error: unknown): boolean {
 
 /**
  * Turn whatever a provider call threw into a fixed kind. Statuses and error
- * codes only: message text differs by provider and is never read.
+ * codes only: message text differs by provider and is not read, with one
+ * exception, the gateway's `only` filter (see `GATEWAY_ONLY_FILTER_PREFIX`).
  */
 export function classifyAiError(error: unknown, now: number = Date.now()): AiFailure {
   if (error instanceof AiCallError) return error.failure;
@@ -215,8 +246,10 @@ export function classifyAiError(error: unknown, now: number = Date.now()): AiFai
   const gatewayType = fields[0].name?.startsWith("Gateway") ? fields[0].type : undefined;
 
   if (gatewayType && Object.hasOwn(GATEWAY_TYPES, gatewayType)) return GATEWAY_TYPES[gatewayType];
+  const body = fields.find((field) => field.body)?.body;
+  if (gatewayType === "invalid_request_error" && status === 400 && isGatewayOnlyFilterMiss(body)) return { kind: "config", setting: "terms" };
   // A setting named in the body wins over the status it came with.
-  const named = status !== undefined && status >= 400 && status < 500 ? settingInBody(fields.find((field) => field.body)?.body) : undefined;
+  const named = status !== undefined && status >= 400 && status < 500 ? settingInBody(body) : undefined;
   if (named) return { kind: "config", setting: named };
 
   if (gatewayType === "rate_limit_exceeded" || status === 429 || status === 503 || status === 529) {

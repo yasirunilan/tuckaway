@@ -99,10 +99,17 @@ function finishJob(job: Partial<JobConfig>, prefix: keyof typeof FAKE_MODELS): J
  * (read 6 December 2026; the filtering page,
  * https://vercel.com/docs/ai-gateway/models-and-providers/provider-filtering-and-ordering,
  * points there for "the full list of provider slugs"), plus `token-pass`,
- * which the same page names in a note. What the gateway answers for a name it
- * does not know is not documented and has not been seen, so a misspelt name
- * is refused here, before any request. A provider Vercel adds later is
- * refused too until it is added to this list.
+ * which the same page names in a note, plus `vertexAnthropic`. That page
+ * (last updated 2 December 2026, read again 6 December 2026) lists only
+ * `vertex` for Google, but the gateway serves Claude on Vertex under
+ * `vertexAnthropic`: its public endpoint list,
+ * https://ai-gateway.vercel.sh/v1/models/anthropic/claude-haiku-5.5/endpoints
+ * (read 6 December 2026), gives that as the `provider_name`, and the USE-39
+ * live check got it back in the gateway's list of available providers. Names
+ * are compared as written, so its capital A must be kept. What the gateway
+ * answers for a name it does not know is not documented and has not been
+ * seen, so a misspelt name is refused here, before any request. A provider
+ * Vercel adds later is refused too until it is added to this list.
  */
 export const GATEWAY_PROVIDER_SLUGS: ReadonlySet<string> = new Set([
   "alibaba", "anthropic", "assemblyai", "azure", "baseten", "bedrock", "bfl", "boundless", "browserbase", "bytedance",
@@ -113,7 +120,7 @@ export const GATEWAY_PROVIDER_SLUGS: ReadonlySet<string> = new Set([
   "particle", "perplexity", "piris", "prodia", "quiverai", "recraft", "recursive", "reflection", "relace", "runinfra",
   "runware", "sail-research", "sakana", "scaledown", "scx-ai", "stealth", "stepfun", "streamlake", "subconscious",
   "subquadratic", "tako", "telnyx", "tencent", "thinkingmachines", "togetherai", "token-pass", "topaz", "typesafe-ai",
-  "vertex", "voyage", "wafer", "xai", "xiaomi", "zai",
+  "vertex", "vertexAnthropic", "voyage", "wafer", "xai", "xiaomi", "zai",
 ]);
 
 const MAX_ONLY_PROVIDERS = 20;
@@ -135,7 +142,7 @@ export function readGatewayTerms(env: Record<string, string | undefined> = proce
     const slugs = [...new Set(only.split(",").map((slug) => slug.trim()).filter(Boolean))];
     if (slugs.length === 0 || slugs.length > MAX_ONLY_PROVIDERS || !slugs.every((slug) => GATEWAY_PROVIDER_SLUGS.has(slug))) {
       throw new AiConfigError(
-        `AI_GATEWAY_ONLY_PROVIDERS must be 1 to ${MAX_ONLY_PROVIDERS} names from Vercel AI Gateway's list of providers, in lower case, separated by commas.`,
+        `AI_GATEWAY_ONLY_PROVIDERS must be 1 to ${MAX_ONLY_PROVIDERS} names from Vercel AI Gateway's list of providers, spelt as Vercel lists them, separated by commas.`,
       );
     }
     terms.only = slugs;
