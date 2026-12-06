@@ -60,6 +60,8 @@ describe("the export's own words and names", () => {
     expect(savedSentence(4)).toBe("Parts 1, 2, 3 and 4 are saved.");
     expect(cancelText(2)).toBe("Parts 1 and 2 are saved. The rest of the export won't be built.");
     expect(leaveText(2, 5)).toBe("Parts 1 and 2 are saved. Part 3 isn't finished, and it and the parts after it will be lost. To get them, you'd start the export again from part 1.");
+    expect(leaveText(1, 2)).toBe("Part 1 is saved. Part 2 isn't finished and will be lost. To get it, you'd start the export again from part 1.");
+    expect(leaveText(4, 5)).toBe("Parts 1, 2, 3 and 4 are saved. Part 5 isn't finished and will be lost. To get it, you'd start the export again from part 1.");
     expect(leaveText(0, 5)).toBe("Nothing has been saved yet. If you leave, the export is lost and you'd start again from the beginning.");
     expect(leaveText(0, 1)).toBe("Your export isn't saved yet. If you leave, it's lost and you'd start again.");
   });

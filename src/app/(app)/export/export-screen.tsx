@@ -72,6 +72,7 @@ function useRunState(run: ExportRun): ExportState {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let phase = run.get().phase;
+    let offline = false;
     const draw = () => {
       timer = null;
       setShown(run.get());
@@ -79,8 +80,11 @@ function useRunState(run: ExportRun): ExportState {
     draw();
     const stop = run.subscribe(() => {
       const next = run.get();
-      if (next.phase !== phase || (next.phase === "building" && next.offline)) {
+      const nextOffline = next.phase === "building" && next.offline;
+      // A change of phase, or the connection going or coming back, is drawn at once.
+      if (next.phase !== phase || nextOffline !== offline) {
         phase = next.phase;
+        offline = nextOffline;
         if (timer) clearTimeout(timer);
         draw();
       } else if (!timer) {
@@ -151,6 +155,8 @@ export function ExportScreen({ owner }: { owner: string }) {
   const anchor = useRef<HTMLAnchorElement>(null);
   // A Save waiting for the session check: a second press does nothing meanwhile.
   const saving = useRef(false);
+  // Set when the owner chose the app's own "Leave".
+  const leaving = useRef(false);
   // Hydration-safe: the server never knows the width.
   const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
 
@@ -228,7 +234,15 @@ export function ExportScreen({ owner }: { owner: string }) {
     if (before.phase === phase) return;
     switch (current.phase) {
       case "ready":
-        announce(`Ready to export: ${items(current.plan.items)} and ${images(current.plan.images)}, ${current.plan.parts.length === 1 ? "in one file" : `in ${n(current.plan.parts.length)} parts`}.`);
+        // At the weekly limit the images are not on offer, so they are not announced either.
+        announce(
+          current.plan.images > current.plan.imageAllowance.left
+            ? `Ready to export: ${items(current.plan.items)}. ${limitLine(current.plan)}.`
+            : `Ready to export: ${items(current.plan.items)} and ${images(current.plan.images)}, ${current.plan.parts.length === 1 ? "in one file" : `in ${n(current.plan.parts.length)} parts`}.`,
+        );
+        break;
+      case "empty":
+        focusHeading();
         break;
       case "building":
         if (before.phase === "ready") announce("Export started.");
@@ -301,11 +315,13 @@ export function ExportScreen({ owner }: { owner: string }) {
 
   // --- leaving ----------------------------------------------------------------
   const holding = HOLDING.includes(phase);
-  // The browser's own prompt while a part builds or a built part has not been sent.
+  // The browser's own prompt while a part builds or a built part has not been
+  // sent. Not after the app's own "Leave": the owner has already said yes.
   const unsent = phase === "building" || phase === "part_ready";
   useEffect(() => {
     if (!unsent) return;
     const prompt = (event: BeforeUnloadEvent) => {
+      if (leaving.current) return;
       event.preventDefault();
     };
     window.addEventListener("beforeunload", prompt);
@@ -399,6 +415,8 @@ export function ExportScreen({ owner }: { owner: string }) {
         onSecondary={() => {
           const href = confirm?.kind === "leave" ? confirm.href : "/settings";
           setConfirm(null);
+          // If the router falls back to a full page load, the browser does not ask again.
+          leaving.current = true;
           run.release();
           router.push(href);
         }}
@@ -459,59 +477,58 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
           <PlanReady plan={state.plan} onStart={(withImages) => onBuild(() => run.start(withImages))} />
         </ExportIntro>
       );
-    case "building":
-      return state.offline ? (
+    case "building": {
+      // One tree for building and for a lost connection, each part in a fixed
+      // place, so the first button stays the same element and keeps focus
+      // when the connection goes and comes back (as import-first does).
+      const off = state.offline;
+      return (
         <>
-          <StatusLine icon={<CloudOffIcon size={20} />}>Paused</StatusLine>
+          {off ? (
+            <StatusLine icon={<CloudOffIcon size={20} />}>Paused</StatusLine>
+          ) : (
+            <StatusLine icon={<Spinner />} tone="pending">
+              Exporting…
+            </StatusLine>
+          )}
           <Heading headingRef={headingRef} afterStatus>
-            Connection lost
-          </Heading>
-          <p className="mt-3 text-body-sm text-muted">{parts === 1 ? "Your export is waiting." : `${partOf(state.part, parts)} is waiting.`} It carries on by itself when you&apos;re back online.</p>
-          <ProgressBar done={shareDone(state)} total={1} paused />
-          <PartColumns state={state} />
-          <div className={BUTTONS}>
-            <Button id="export-first" variant={wide ? "outlined" : "primary"} onClick={() => run.setOnline(true)} className={BUTTON_WIDTH}>
-              Try now
-            </Button>
-            <Button variant="outlined" onClick={onCancel} className={BUTTON_WIDTH}>
-              Cancel export
-            </Button>
-          </div>
-        </>
-      ) : (
-        <>
-          <StatusLine icon={<Spinner />} tone="pending">
-            Exporting…
-          </StatusLine>
-          <Heading headingRef={headingRef} afterStatus>
-            {parts === 1 ? "Building your export" : `Building part ${state.part} of ${parts}`}
+            {off ? "Connection lost" : parts === 1 ? "Building your export" : `Building part ${state.part} of ${parts}`}
           </Heading>
           <p className="mt-3 text-body-sm text-muted">
-            {state.part === 1
-              ? state.gathered !== null
-                ? `Gathering your items: ${n(state.gathered)} of ${n(state.plan.items)}.`
-                : "Your items are gathered. Now the images."
-              : `${savedSentence(state.sent.parts)} When this part is built, you'll save it with a button here.`}
+            {off
+              ? `${parts === 1 ? "Your export is waiting." : `${partOf(state.part, parts)} is waiting.`} It carries on by itself when you're back online.`
+              : state.part === 1
+                ? state.gathered !== null
+                  ? `Gathering your items: ${n(state.gathered)} of ${n(state.plan.items)}.`
+                  : "Your items are gathered. Now the images."
+                : `${savedSentence(state.sent.parts)} When this part is built, you'll save it with a button here.`}
           </p>
-          <ProgressBar done={shareDone(state)} total={1} paused={false} />
+          <ProgressBar done={shareDone(state)} total={1} paused={off} />
           <PartColumns state={state} />
-          <div className="mt-4 flex flex-col gap-2">
-            <Note icon={<PhoneIcon />} className="md:hidden">
-              Keep this screen open. If you switch apps or lock the phone, the export waits until you come back.
-            </Note>
-            <Note icon={<WindowIcon />} className="max-md:hidden">
-              Keep this tab open. You can use other tabs meanwhile.
-            </Note>
-            <Note icon={<WarningIcon />}>These files aren&apos;t encrypted.</Note>
-          </div>
+          {off ? null : (
+            <div className="mt-4 flex flex-col gap-2">
+              <Note icon={<PhoneIcon />} className="md:hidden">
+                Keep this screen open. If you switch apps or lock the phone, the export waits until you come back.
+              </Note>
+              <Note icon={<WindowIcon />} className="max-md:hidden">
+                Keep this tab open. You can use other tabs meanwhile.
+              </Note>
+              <Note icon={<WarningIcon />}>These files aren&apos;t encrypted.</Note>
+            </div>
+          )}
           <div className={BUTTONS}>
-            {/* The same element as "Try now", so focus stays on it when the connection goes. */}
-            <Button id="export-first" variant="outlined" onClick={onCancel} className={BUTTON_WIDTH}>
-              Cancel export
+            <Button id="export-first" variant={off && !wide ? "primary" : "outlined"} onClick={off ? () => run.setOnline(true) : onCancel} className={BUTTON_WIDTH}>
+              {off ? "Try now" : "Cancel export"}
             </Button>
+            {off ? (
+              <Button variant="outlined" onClick={onCancel} className={BUTTON_WIDTH}>
+                Cancel export
+              </Button>
+            ) : null}
           </div>
         </>
       );
+    }
     case "part_ready": {
       const last = state.part >= parts;
       const failed = state.failedIds.length;
@@ -534,10 +551,10 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
           />
           {failed > 0 ? (
             <Note icon={<ErrorIcon />} className="mt-3">
-              {images(failed)} couldn&apos;t be downloaded. Save the part as it is, or try them again first.
+              {failed === 1 ? "1 image couldn't be downloaded. Save the part as it is, or try it again first." : `${images(failed)} couldn't be downloaded. Save the part as it is, or try them again first.`}
             </Note>
           ) : null}
-          <div className={BUTTONS}>
+          <div className={`${BUTTONS} md:items-start`}>
             {/* The file name sits under the button it belongs to: the export's own name, nothing saved. */}
             <div className="md:max-w-full">
               <Button ref={saveRef} variant="primary" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
@@ -548,7 +565,7 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
             </div>
             {failed > 0 ? (
               <Button variant="outlined" onClick={() => onBuild(() => run.retryMissing())} className={BUTTON_WIDTH}>
-                Try the {n(failed)} again
+                {failed === 1 ? "Try it again" : `Try the ${n(failed)} again`}
               </Button>
             ) : null}
             <Button variant="outlined" onClick={onCancel} className={BUTTON_WIDTH}>
@@ -601,21 +618,25 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
             Export finished
           </Heading>
           <p className="mt-3 text-body-sm wrap-anywhere text-muted">
-            {parts === 1
+            {!state.withImages
+              ? `${items(state.plan.items)} in ${state.file.name}. Images aren't included.`
+              : parts === 1
               ? `${items(state.plan.items)} and ${images(state.sent.images)} in ${state.file.name}.`
               : `${items(state.plan.items)} and ${images(state.sent.images)} in ${n(parts)} files, named ${first} and so on.`}
           </p>
           <Rows
             rows={[
               { label: "Items", value: n(state.plan.items) },
-              { label: "Images", value: n(state.sent.images) },
+              ...(state.withImages ? [{ label: "Images", value: n(state.sent.images) }] : []),
               { label: "Files", value: n(parts) },
               ...(missing > 0 ? [{ label: "Images missing", value: n(missing), danger: true }] : []),
             ]}
           />
           {missing > 0 ? (
             <Note icon={<ErrorIcon />} className="mt-3">
-              {images(missing)} couldn&apos;t be included: their files were missing or didn&apos;t download completely. Their items are in the export, marked as missing an image.
+              {missing === 1
+                ? "1 image couldn't be included: its file was missing or didn't download completely. Its item is in the export, marked as missing an image."
+                : `${images(missing)} couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image.`}
             </Note>
           ) : null}
           <NotEncrypted>These files aren&apos;t encrypted. Keep them somewhere only you can open, and delete copies you don&apos;t need.</NotEncrypted>
@@ -663,7 +684,15 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
             Weekly image limit reached
           </Heading>
           <p className="mt-3 text-body-sm text-muted">
-            {savedSentence(state.sent.parts)} {state.from ? `The rest can be exported from ${shortDay(state.from, state.plan.imageAllowance.today)}.` : "The rest can't be exported within one week."} Then start the export again; it begins from part 1.
+            {savedSentence(state.sent.parts)}{" "}
+            {state.sent.parts === 0
+              ? state.from
+                ? `Images can be exported again from ${shortDay(state.from, state.plan.imageAllowance.today)}.`
+                : "The images can't all be exported within one week."
+              : state.from
+                ? `The rest can be exported from ${shortDay(state.from, state.plan.imageAllowance.today)}.`
+                : "The rest can't be exported within one week."}{" "}
+            Then start the export again; it begins from part 1.
           </p>
           <div className={BUTTONS}>
             <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
@@ -796,9 +825,9 @@ function PartColumns({ state }: { state: Extract<ExportState, { phase: "building
   ];
   return (
     <div className="@container mt-3">
-      <dl className="grid divide-y divide-border @min-[18rem]:grid-cols-3 @min-[18rem]:divide-y-0">
+      <dl className="grid divide-y divide-border @min-[18rem]:grid-cols-3 @min-[18rem]:gap-x-4 @min-[18rem]:divide-y-0">
         {columns.map((column) => (
-          <div key={column.label} className="flex items-baseline justify-between gap-3 py-2 @min-[18rem]:flex-col-reverse @min-[18rem]:items-start @min-[18rem]:justify-end @min-[18rem]:gap-1 @min-[18rem]:py-0">
+          <div key={column.label} className="flex min-w-0 items-baseline justify-between gap-3 py-2 @min-[18rem]:flex-col-reverse @min-[18rem]:items-start @min-[18rem]:justify-end @min-[18rem]:gap-1 @min-[18rem]:py-0">
             <dt className="text-body-sm text-muted @min-[18rem]:text-meta">{column.label}</dt>
             <dd className={`flex items-center gap-1.5 text-body font-medium tabular-nums @min-[18rem]:text-[1.375rem] @min-[18rem]:leading-tight ${column.danger ? "text-danger" : "text-foreground"}`}>
               {column.value}
@@ -811,11 +840,19 @@ function PartColumns({ state }: { state: Extract<ExportState, { phase: "building
   );
 }
 
+/** Line 1 of the weekly limit notice, without a full stop: also what the ready announcement says at the limit. */
+function limitLine(plan: ExportPlan): string {
+  const { cap, fullExportFrom, today } = plan.imageAllowance;
+  if (cap === 0) return "Images can't be exported here";
+  if (fullExportFrom) return `Images can be exported again from ${shortDay(fullExportFrom, today)}`;
+  return "Your library has more images than can be exported in 7 days";
+}
+
 /** Plan ready, and the weekly limit before starting. */
 function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: boolean): void }) {
   const parts = plan.parts.length;
   const missing = plan.missingIds.length;
-  const { left, cap, fullExportFrom } = plan.imageAllowance;
+  const { left, cap } = plan.imageAllowance;
   const fits = plan.images <= left;
   return (
     <>
@@ -865,7 +902,7 @@ function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: bo
             <PauseCircleIcon size={20} className="mt-px text-pending" />
             <div>
               <p className="text-label font-medium text-pending">
-                {cap === 0 ? "Images can't be exported here" : fullExportFrom ? `Images can be exported again from ${shortDay(fullExportFrom, plan.imageAllowance.today)}` : "Your library has more images than can be exported in 7 days"}
+                {limitLine(plan)}
               </p>
               <p className="mt-1 text-meta text-muted">
                 {cap === 0

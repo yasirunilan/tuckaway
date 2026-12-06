@@ -58,6 +58,8 @@ export function partOf(part: number, parts: number): string {
 export function leaveText(saved: number, parts: number): string {
   if (parts === 1) return "Your export isn't saved yet. If you leave, it's lost and you'd start again.";
   if (saved === 0) return "Nothing has been saved yet. If you leave, the export is lost and you'd start again from the beginning.";
+  // The unfinished part is the last one: there are no parts after it.
+  if (saved + 1 >= parts) return `${savedSentence(saved)} Part ${saved + 1} isn't finished and will be lost. To get it, you'd start the export again from part 1.`;
   return `${savedSentence(saved)} Part ${saved + 1} isn't finished, and it and the parts after it will be lost. To get them, you'd start the export again from part 1.`;
 }
 
