@@ -1465,7 +1465,7 @@ The Switch component (Components) as a settings row: the whole row is the touch 
 - **The change is saved the moment the switch is pressed.** There is no Save button.
 - **The switch shows what the server holds, never a hope.** On press the thumb moves and the row is busy (`aria-busy`, line 2 reads "Saving…", further presses ignored). When the server confirms, line 2 returns and "Setting saved." is announced politely. If it fails, the thumb moves back, and the error shows 8px below the row with an error icon in `label` size, `danger`, announced as an alert. The error says which way the setting still is, so nobody believes their saves are private when they are not.
 - **Loading.** The page arrives with the setting known. If it could not be read, a `sunken` bar 56px tall stands in for the row while loading, and the could-not-load line with an outlined "Try again" replaces it on failure. The add sheet and the share page do not depend on this page: the server applies the stored setting to every save.
-- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1.
+- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1. When "Try again" after "Couldn't load this setting." succeeds, focus moves to the switch that replaces it.
 - Turning it off shows nothing extra: line 2 already says only new items change.
 
 ### The add sheet's default

@@ -1,6 +1,6 @@
 "use client";
 
-import { useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 
 import { Button } from "@/components/button";
 import { Switch } from "@/components/switch";
@@ -52,6 +52,14 @@ export function NewItems({ owner, initial, headingClassName, state }: NewItemsPr
   const [section, act] = useReducer(skipAiReducer, state ?? initialSkipAiSection(initial));
   const shown = shownSkipAi(section);
   const saving = section.pending !== null;
+  const focusSwitch = useRef(false);
+
+  // Once the switch is drawn after a successful "Try again".
+  useEffect(() => {
+    if (!focusSwitch.current || shown === null) return;
+    focusSwitch.current = false;
+    document.getElementById(SWITCH_ID)?.focus();
+  }, [shown]);
 
   /** A refusal that is not this section's to show: the whole screen goes. */
   function changed(error: string): boolean {
@@ -66,8 +74,8 @@ export function NewItems({ owner, initial, headingClassName, state }: NewItemsPr
     const result = await callServer(() => setSkipAiByDefault(owner, value), fetcher, owner);
     if (result.ok) {
       act({ type: "changed", value: result.value });
-      // The add sheet, if it is drawn again in this visit, starts from the new value.
-      tell({ type: "setting", owner, skipAiByDefault: result.value });
+      // The add sheet starts from the new value, even on a home page that Back shows again with older props.
+      tell({ type: "setting", owner, skipAiByDefault: result.value, updatedAt: result.updatedAt });
       return;
     }
     if (changed(result.error)) return;
@@ -80,7 +88,9 @@ export function NewItems({ owner, initial, headingClassName, state }: NewItemsPr
     const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
     if (result.ok) {
       act({ type: "loaded", value: result.value });
-      tell({ type: "setting", owner, skipAiByDefault: result.value });
+      tell({ type: "setting", owner, skipAiByDefault: result.value, updatedAt: result.updatedAt });
+      // "Try again" is gone: focus goes to the switch that replaced it.
+      focusSwitch.current = true;
       return;
     }
     if (changed(result.error)) return;

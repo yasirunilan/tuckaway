@@ -7,7 +7,7 @@ import { z } from "zod";
 import { checkCaller, type CallerRefusal } from "@/lib/auth/caller";
 import { createClient } from "@/lib/supabase/server";
 
-import { logSettingFailure, readSkipAiByDefault } from "./read";
+import { logSettingFailure, readSkipAiByDefault, toSkipAiValue } from "./read";
 
 // The owner's settings: the server functions of the settings page. Each one is
 // reachable by a direct request, so each checks its caller itself
@@ -17,7 +17,8 @@ import { logSettingFailure, readSkipAiByDefault } from "./read";
 // Both use the owner's own session client, so row-level security and the
 // column grants decide what they reach. No service key is involved.
 
-export type SkipAiResult = { ok: true; value: boolean } | { ok: false; error: CallerRefusal | "invalid_value" | "failed" };
+/** `updatedAt` orders this value against others the page was told (see version.ts). */
+export type SkipAiResult = { ok: true; value: boolean; updatedAt: string | null } | { ok: false; error: CallerRefusal | "invalid_value" | "failed" };
 
 const valueSchema = z.boolean();
 
@@ -25,8 +26,8 @@ const valueSchema = z.boolean();
 export async function getSkipAiByDefault(owner: unknown): Promise<SkipAiResult> {
   const caller = await checkCaller(owner);
   if ("refused" in caller) return { ok: false, error: caller.refused };
-  const value = await readSkipAiByDefault(await createClient(), caller.user.id);
-  return value === null ? { ok: false, error: "failed" } : { ok: true, value };
+  const read = await readSkipAiByDefault(await createClient(), caller.user.id);
+  return read === null ? { ok: false, error: "failed" } : { ok: true, value: read.skipAiByDefault, updatedAt: read.updatedAt };
 }
 
 /**
@@ -47,14 +48,15 @@ export async function setSkipAiByDefault(owner: unknown, value: unknown): Promis
     const { data, error } = await supabase
       .from("user_settings")
       .upsert({ skip_ai_by_default: parsed.data }, { onConflict: "user_id" })
-      .select("user_id, skip_ai_by_default")
+      .select("user_id, skip_ai_by_default, updated_at")
       .single();
     if (error) {
       logSettingFailure("Setting change", error);
       return { ok: false, error: "failed" };
     }
-    if (data.user_id !== caller.user.id || typeof data.skip_ai_by_default !== "boolean") return { ok: false, error: "failed" };
-    return { ok: true, value: data.skip_ai_by_default };
+    const stored = toSkipAiValue(data);
+    if (data.user_id !== caller.user.id || stored === null) return { ok: false, error: "failed" };
+    return { ok: true, value: stored.skipAiByDefault, updatedAt: stored.updatedAt };
   } catch (error) {
     logSettingFailure("Setting change", error);
     return { ok: false, error: "failed" };

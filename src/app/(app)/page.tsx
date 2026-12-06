@@ -50,7 +50,7 @@ async function SavedItems() {
         <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
       )}
       {/* After the list, which claims the shared state for this account first. */}
-      <SkipAiSetting owner={first.owner} skipAiByDefault={first.skipAiByDefault} />
+      <SkipAiSetting owner={first.owner} value={first.skipAi} />
     </>
   );
 }

@@ -10,6 +10,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { toListItem } from "@/lib/items/summary";
 import { saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
+import type { SkipAiValue } from "@/lib/settings/version";
 import { shrinkImage } from "@/lib/save/shrink";
 import { EMPTY_DRAFT, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
 
@@ -52,11 +53,15 @@ type SubmittedDraft = Draft & { id: string };
 /**
  * Tells the add sheet the owner's "Don't analyze new items" setting, as the
  * page that holds it was drawn. Draws nothing. Placed after the list, so the
- * list has claimed the shared state for this account first.
+ * list has claimed the shared state for this account first. Back can show
+ * this page again with these props after the setting was changed; the value
+ * then arrives older than the one the state holds, and is dropped there.
  */
-export function SkipAiSetting({ owner, skipAiByDefault }: { owner: string; skipAiByDefault: boolean | null }) {
+export function SkipAiSetting({ owner, value }: { owner: string; value: SkipAiValue | null }) {
   const { dispatch } = useSave();
-  useEffect(() => dispatch({ type: "setting", owner, skipAiByDefault }), [dispatch, owner, skipAiByDefault]);
+  const skipAiByDefault = value?.skipAiByDefault ?? null;
+  const updatedAt = value?.updatedAt ?? null;
+  useEffect(() => dispatch({ type: "setting", owner, skipAiByDefault, updatedAt }), [dispatch, owner, skipAiByDefault, updatedAt]);
   return null;
 }
 

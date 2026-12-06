@@ -48,5 +48,5 @@ export async function loadSettings(): Promise<SettingsPage> {
     // The address is a courtesy; the page works without it.
   }
   const [tokens, skipAiByDefault] = await Promise.all([readTokens(supabase, user.id), readSkipAiByDefault(supabase, user.id)]);
-  return { owner: user.id, email, tokens, skipAiByDefault, loadedAt: Date.now() };
+  return { owner: user.id, email, tokens, skipAiByDefault: skipAiByDefault?.skipAiByDefault ?? null, loadedAt: Date.now() };
 }

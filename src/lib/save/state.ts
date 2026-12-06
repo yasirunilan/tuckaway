@@ -1,5 +1,7 @@
 import type { ListItem } from "@/lib/items/summary";
 
+import { rankOf } from "@/lib/settings/version";
+
 import type { SaveOutcome } from "./client";
 import type { ShrunkImage } from "./shrink";
 
@@ -73,8 +75,11 @@ export function sheetSkipAiNote(choice: boolean | null, setting: boolean | null)
 export type SaveState = {
   /** Whose rows and drafts these are. Null until the first list arrives. */
   owner: string | null;
-  /** The owner's "Don't analyze new items" as the page was last told it, and for whom. Null value: not known. */
-  setting: { owner: string; skipAiByDefault: boolean | null } | null;
+  /**
+   * The newest "Don't analyze new items" the page has been told, for whom,
+   * and when the server last changed it. Null value: not known.
+   */
+  setting: { owner: string; skipAiByDefault: boolean | null; updatedAt: string | null } | null;
   open: boolean;
   /** Changes whenever the sheet is given new contents, so the form starts over from `draft`. */
   key: number;
@@ -113,8 +118,12 @@ export const INITIAL_SAVE_STATE: SaveState = {
 
 export type SaveAction =
   | { type: "claim"; owner: string }
-  /** The server said what `owner`'s "Don't analyze new items" is: when a page loaded, or when it was changed. */
-  | { type: "setting"; owner: string; skipAiByDefault: boolean | null }
+  /**
+   * The server said what `owner`'s "Don't analyze new items" is, as of
+   * `updatedAt`: when a page was drawn, or when it was changed. A page shown
+   * again by Back says it again, with what it was first drawn with.
+   */
+  | { type: "setting"; owner: string; skipAiByDefault: boolean | null; updatedAt: string | null }
   | { type: "open" }
   /** `draft` is what is in the sheet as it closes. Left out, the sheet closes with what it opened with. */
   | { type: "close"; draft?: Draft }
@@ -160,8 +169,11 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
     case "setting":
       // Never taken in for an account other than the one the rows are held for.
       if (now.stale || (now.owner !== null && now.owner !== action.owner)) return now;
-      if (now.setting?.owner === action.owner && now.setting.skipAiByDefault === action.skipAiByDefault) return now;
-      return { ...now, setting: { owner: action.owner, skipAiByDefault: action.skipAiByDefault } };
+      // A value never replaces a newer one. Not known is oldest of all; no row comes next.
+      if (now.setting?.owner === action.owner && rankOf(action.skipAiByDefault, action.updatedAt) <= rankOf(now.setting.skipAiByDefault, now.setting.updatedAt)) {
+        return now;
+      }
+      return { ...now, setting: { owner: action.owner, skipAiByDefault: action.skipAiByDefault, updatedAt: action.updatedAt } };
     case "open":
       // With the draft the sheet was last closed with, or an empty one.
       return now.open ? now : { ...now, open: true, key: now.key + 1, error: null };

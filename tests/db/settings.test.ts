@@ -4,6 +4,8 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
+import { microsOf, rankOf } from "@/lib/settings/version";
+
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
 
@@ -122,21 +124,39 @@ afterAll(async () => {
 
 describe("the setting itself", () => {
   it("is off with no row, and the server function turns it on and off for the caller", async () => {
-    expect(await withJar(a.jar, () => getSkipAiByDefault(a.id))).toEqual({ ok: true, value: false });
+    expect(await withJar(a.jar, () => getSkipAiByDefault(a.id))).toEqual({ ok: true, value: false, updatedAt: null });
     await setting(a, true);
     expect(await stored(a)).toEqual([{ user_id: a.id, skip_ai_by_default: true }]);
-    expect(await withJar(a.jar, () => getSkipAiByDefault(a.id))).toEqual({ ok: true, value: true });
+    expect(await withJar(a.jar, () => getSkipAiByDefault(a.id))).toMatchObject({ ok: true, value: true });
     await setting(a, false);
     expect(await stored(a)).toEqual([{ user_id: a.id, skip_ai_by_default: false }]);
+  });
+
+  it("dates every value, later for each change, so a page can tell an older value from a newer one", async () => {
+    const times: number[] = [];
+    for (const value of [true, false, true]) {
+      const result = await withJar(a.jar, () => setSkipAiByDefault(a.id, value));
+      if (!result.ok || result.updatedAt === null) throw new Error("no time");
+      const micros = microsOf(result.updatedAt);
+      expect(micros).not.toBeNull();
+      times.push(micros!);
+      // The read and the home page carry the same time as the change.
+      expect(await withJar(a.jar, () => getSkipAiByDefault(a.id))).toEqual(result);
+      expect((await withJar(a.jar, () => loadFirstPage())).skipAi).toEqual({ skipAiByDefault: value, updatedAt: result.updatedAt });
+    }
+    expect([...times].sort((x, y) => x - y)).toEqual(times);
+    expect(new Set(times).size).toBe(3);
+    // A time the server wrote is newer than "no row", which is what a page drawn before the first change carries.
+    expect(rankOf(true, null)).toBeLessThan(times[0]);
   });
 
   it("reaches the settings page and home with the page, for the signed-in owner only", async () => {
     await setting(b, true);
     expect((await withJar(b.jar, () => loadSettings())).skipAiByDefault).toBe(true);
-    expect((await withJar(b.jar, () => loadFirstPage())).skipAiByDefault).toBe(true);
+    expect((await withJar(b.jar, () => loadFirstPage())).skipAi).toMatchObject({ skipAiByDefault: true });
     // A has no row of their own and never sees B's.
     expect((await withJar(a.jar, () => loadSettings())).skipAiByDefault).toBe(false);
-    expect((await withJar(a.jar, () => loadFirstPage())).skipAiByDefault).toBe(false);
+    expect((await withJar(a.jar, () => loadFirstPage())).skipAi).toEqual({ skipAiByDefault: false, updatedAt: null });
   });
 
   it("grants signed-in users exactly: read user_id, the setting and updated_at; write the setting only", async () => {
@@ -231,7 +251,7 @@ describe("cross-account: a second user cannot read or change the setting", () =>
     expect(await stored(a)).toEqual([]);
     expect(await stored(b)).toEqual([]);
     // Positive case: the same call with B's own page goes through.
-    expect(await withJar(b.jar, () => setSkipAiByDefault(b.id, true))).toEqual({ ok: true, value: true });
+    expect(await withJar(b.jar, () => setSkipAiByDefault(b.id, true))).toMatchObject({ ok: true, value: true });
   });
 
   it("refuses the server function with a capture token or from another site", async () => {

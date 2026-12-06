@@ -29,6 +29,11 @@ function run(actions: SaveAction[], from: SaveState = INITIAL_SAVE_STATE): SaveS
 
 const draft = (text: string): Draft => ({ ...EMPTY_DRAFT, id: crypto.randomUUID(), text });
 
+// Two times as Postgres writes `updated_at`, T1 before T2.
+const T1 = "2026-12-06T06:20:26.7111+00:00";
+const T2 = "2026-12-06T06:21:03.5+00:00";
+const setting = (owner: string, skipAiByDefault: boolean | null, updatedAt: string | null): SaveAction => ({ type: "setting", owner, skipAiByDefault, updatedAt });
+
 describe("whose rows the shared state holds (threat 53)", () => {
   it("keeps what was saved before the first list arrived", () => {
     const early = note("saved while loading");
@@ -314,30 +319,72 @@ describe("the sheet's switch and the owner's \"Don't analyze new items\"", () =>
   });
 
   it("is told the setting for the account whose rows it holds, and keeps it across that account's claim", () => {
-    const told = run([{ type: "setting", owner: ALICE, skipAiByDefault: true }, { type: "claim", owner: ALICE }]);
+    const told = run([setting(ALICE, true, T1), { type: "claim", owner: ALICE }]);
     expect(skipAiSetting(told)).toBe(true);
-    expect(skipAiSetting(saveReducer(told, { type: "setting", owner: ALICE, skipAiByDefault: false }))).toBe(false);
+    expect(skipAiSetting(saveReducer(told, setting(ALICE, false, T2)))).toBe(false);
   });
 
   it("never takes in another account's setting, and drops one when another account claims the state", () => {
-    const alice = run([{ type: "claim", owner: ALICE }, { type: "setting", owner: ALICE, skipAiByDefault: true }]);
-    expect(saveReducer(alice, { type: "setting", owner: BOB, skipAiByDefault: false })).toBe(alice);
+    const alice = run([{ type: "claim", owner: ALICE }, setting(ALICE, true, T1)]);
+    expect(saveReducer(alice, setting(BOB, false, T2))).toBe(alice);
     expect(skipAiSetting(saveReducer(alice, { type: "claim", owner: BOB }))).toBeNull();
     // Told before any list claimed the state, then Bob's list arrives.
-    expect(skipAiSetting(run([{ type: "setting", owner: ALICE, skipAiByDefault: true }, { type: "claim", owner: BOB }]))).toBeNull();
+    expect(skipAiSetting(run([setting(ALICE, true, T1), { type: "claim", owner: BOB }]))).toBeNull();
   });
 
   it("is not known until the page has said", () => {
     expect(skipAiSetting(INITIAL_SAVE_STATE)).toBeNull();
-    expect(skipAiSetting(run([{ type: "setting", owner: ALICE, skipAiByDefault: null }]))).toBeNull();
+    expect(skipAiSetting(run([setting(ALICE, null, null)]))).toBeNull();
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])("an older value never replaces a newer one: %s from before, after %s was saved", (older, newer) => {
+    const state = run([{ type: "claim", owner: ALICE }, setting(ALICE, newer, T2), setting(ALICE, older, T1)]);
+    expect(skipAiSetting(state)).toBe(newer);
+    // And a newer one does replace an older one.
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, older, T1), setting(ALICE, newer, T2)]))).toBe(newer);
+  });
+
+  it("orders values a microsecond apart", () => {
+    const state = run([{ type: "claim", owner: ALICE }, setting(ALICE, false, "2026-12-06T06:20:26.711124+00:00"), setting(ALICE, true, "2026-12-06T06:20:26.711123+00:00")]);
+    expect(skipAiSetting(state)).toBe(false);
+  });
+
+  it("an account with no row is older than any value the server has written", () => {
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, true, T1), setting(ALICE, false, null)]))).toBe(true);
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, false, null), setting(ALICE, true, T1)]))).toBe(true);
+  });
+
+  it("a value that could not be read never hides a known one", () => {
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, true, null), setting(ALICE, null, null)]))).toBe(true);
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, null, null), setting(ALICE, false, null)]))).toBe(false);
+  });
+
+  it("Back after changing the setting: home shown again with the props it was drawn with keeps the newer value", () => {
+    // Home drawn with the setting on, then Settings turns it off, then Back shows home again and its effect runs once more.
+    for (const [drawnWith, drawnAt, changedTo] of [
+      [true, T1, false],
+      [true, null, false],
+      [false, null, true],
+      [false, T1, true],
+    ] as const) {
+      const home = run([{ type: "claim", owner: ALICE }, setting(ALICE, drawnWith, drawnAt)]);
+      const changed = saveReducer(home, setting(ALICE, changedTo, T2));
+      const back = run([{ type: "claim", owner: ALICE }, setting(ALICE, drawnWith, drawnAt), { type: "open" }], changed);
+      expect(skipAiSetting(back)).toBe(changedTo);
+      expect(sheetSkipAi(back.draft.skipAiChoice, skipAiSetting(back))).toBe(changedTo);
+      expect(wireSkipAi(back.draft.skipAiChoice, skipAiSetting(back))).toBe(changedTo ? true : undefined);
+    }
   });
 
   it("a kept draft keeps only a touched switch: an untouched one follows the setting as it is when the sheet opens again", () => {
     const kept = run([
-      { type: "setting", owner: ALICE, skipAiByDefault: false },
+      setting(ALICE, false, null),
       { type: "open" },
       { type: "close", draft: { ...draft("half a thought"), skipAiChoice: null } },
-      { type: "setting", owner: ALICE, skipAiByDefault: true },
+      setting(ALICE, true, T1),
       { type: "open" },
     ]);
     expect(kept.draft.skipAiChoice).toBeNull();
