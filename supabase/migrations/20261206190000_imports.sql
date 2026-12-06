@@ -147,7 +147,7 @@ alter table public.jobs add column priority smallint not null default 0 check (p
 --
 -- An imported image counts in `imported`, not in `captures`, so a large
 -- import does not use up the capture-token ceiling for the rest of the day
--- (threat 108; awaiting the owner's decision).
+-- (threat 108; the owner's decision of 6 December 2026).
 -- ---------------------------------------------------------------------------
 alter table public.usage add column imported integer not null default 0;
 alter table public.usage add column import_checks integer not null default 0;
@@ -374,8 +374,8 @@ $$;
 -- The import screen calls this every 30 seconds while it is open. It answers
 -- the batch's counts by status and, when the batch still has a pending item,
 -- counts one check for the caller's UTC day and says `run`. The route then
--- starts one worker run after its reply (threat 104; awaiting the owner's
--- decision). At most 300 checks a day say `run`, decided in one statement,
+-- starts one worker run after its reply (threat 104; the owner's decision
+-- of 6 December 2026). At most 300 checks a day say `run`, decided in one statement,
 -- so two checks at once cannot both take the last one.
 --
 -- Security definer, because signed-in users cannot write usage and must not

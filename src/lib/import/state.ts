@@ -214,7 +214,7 @@ export function isUnfinished(entries: readonly Pick<Entry, "state" | "reason">[]
 // Choosing files
 // ---------------------------------------------------------------------------
 
-/** The most files one import takes (threat 109; awaiting the owner's decision). */
+/** The most files one import takes (threat 109; the owner's decision of 6 December 2026). */
 export const MAX_FILES = 1000;
 
 const USABLE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -263,7 +263,7 @@ export type Match = {
 
 /**
  * Match the files chosen again with an unfinished import, by name, size and
- * last-modified time (awaiting the owner's decision). Two different files
+ * last-modified time (the team's choice). Two different files
  * with all three equal are taken as the same. Each entry is matched at most
  * once, so a file chosen twice is only counted once.
  */
