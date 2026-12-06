@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. The screenshot import (USE-24) is designed and not yet built. Built so far: Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -50,6 +50,14 @@ Screens, all at mobile width, light theme:
 | Share - Signed out | `d3d5407f3fa5436e90516619def190e5` | USE-22 |
 | Settings - Privacy and install | `61cf7aed30e348a5b283651203ec649f` | USE-25 and USE-22 |
 | Home - Add sheet, don't analyze by default | `265949af1c554b1885654b79e719363d` | USE-25 |
+| Import - Start | `458b6dcb8ef54957bf6e7098c9df4fd4` | USE-24 |
+| Import - Running | `18efe66a32524bb49993c247604a10c4` | USE-24 |
+| Import - Paused, connection lost | `7e5f2e0b344a4f7d889232203a9983a2` | USE-24 |
+| Import - Finished with failures | `718767d01ae84e39be4f82e4c964cafd` | USE-24 |
+| Import - Interrupted import found | `f7d42c1564e7498a9f0e0837327af628` | USE-24 |
+| Import - Continue last import | `60b8e23308b64600968b6ca9a1e3bcf3` | USE-24 |
+| Home - Importing, folded | `750be76106c842d48e383caa3dedb1d3` | USE-24 (taken) |
+| Home - Importing, every row (not taken) | `8355dbf45a3445debcdc3901dfe43341` | USE-24 (variant, not taken) |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -1450,8 +1458,9 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 |---|---|---|
 | 1 | New items | USE-25 |
 | 2 | Save from other apps | USE-22 |
-| 3 | Capture tokens | USE-17 |
-| 4 | Account | USE-17 |
+| 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
+| 4 | Capture tokens | USE-17 |
+| 5 | Account | USE-17 |
 
 40px between sections, as between "Capture tokens" and "Account" today. "New items" sits 24px below the page heading, where "Capture tokens" sat. If USE-25 ships before USE-22, "Save from other apps" is simply absent.
 
@@ -1518,6 +1527,316 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 - **Saying that searches are sent.** Threat 27 records as open whether queries may be sent to the embedding provider at all. Until that is decided, the setting says nothing about search. Proposed line, if the owner wants it, shown only when the deployment has an embedding model set: "This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning."
 
+## Screenshot import (USE-24)
+
+The owner picks hundreds of existing screenshots at once and imports them. Each one is made smaller and has its location removed on the device, then goes straight to storage, as a single image save does. The architect's plan is in USE-24 ("Agent notes: architect's plan"); this section covers what the screens show and say.
+
+Stitch: Import - Start, Import - Running, Import - Paused, connection lost, Import - Finished with failures, Import - Interrupted import found, Import - Continue last import, Home - Importing, folded. All phone width, light theme. The other states are in the tables below, in words.
+
+### Where it starts
+
+| Place | What shows | Why |
+|---|---|---|
+| Settings, section "Import" (third, see [Settings page order](#settings-page-order)) | Paragraph in `body-sm` `muted`: "Bring in screenshots you already have, hundreds at a time." Then an outlined button, 48px, full width on a phone and as wide as its label from 768px, 20px images icon: "Import screenshots". It is a link to `/import` | Always findable, where owners look for one-off tasks |
+| Settings, same section, while this device holds an unfinished import | The paragraph reads "Your last import didn't finish: 143 of 400 saved." and the button reads "Continue import" | So the interrupted import is not lost behind a screen nobody revisits |
+| Home's empty state | A quiet line under the existing padlock line (and under the install line on Android): 16px images icon, "Have screenshots already?" then an underlined text link "Import them" to `/import` | A new owner with an empty library is the person import is for. It leaves with the empty state |
+| Home, while imported images wait to be read | The import row (below). It is a link to `/import` | |
+
+Not in the add sheet: the sheet is for one thing at a time, and a second image button there would add a choice to every save. Not in the top bar.
+
+### Page layout
+
+`/import`, a page of the signed-in app. Phone, 16px side margins; from 768px, home's 640px centred column.
+
+| Element | Measurement and style |
+|---|---|
+| Top bar | As in Components. Right action: "Back", as on the item page: a step back in history, or home when there is no history |
+| Status line (all states but Start and Chosen) | 24px below the top bar. 20px icon, 8px gap, words in `label` weight 500. Colour per state below. Icon and words both carry the state |
+| Heading | 24px below the top bar, or 8px below the status line. `heading`, the page's `h1` |
+| Paragraph | 12px below. `body-sm`, `muted` |
+| Progress bar (Running, Paused, Interrupted) | 16px below. New component, see below |
+| Counts (Running, Paused, Finished) | 12px below the bar. New component, see below |
+| Notes | 16px below. Quiet lines: 16px icon, 8px gap, `meta` `muted`, 8px between lines |
+| Switch (Start, Chosen) | 24px below the paragraph. The settings-row Switch (Components), at least 56px tall |
+| Buttons | 24px below the last element above. Phone: stacked, full width, 12px apart, primary first. From 768px: side by side, as wide as their labels plus 20px side padding, 12px apart, left aligned |
+| Lists (failures) | 32px below the buttons. Section label in `caps` `muted` with hairline below, as "Recent" on home, then rows |
+| Bottom padding | 40px plus the safe area |
+
+There is no Save button and no search box on this page.
+
+### New components
+
+**Progress bar.** 8px tall, full width, 4px radius (fully rounded at this height), track `sunken`, fill `accent` while running and `border-strong` while paused or interrupted. The height is fixed in px. Fill against track: 6.4 to 1 light, 7.5 dark (running); 3.2 light, 3.8 dark (paused). It is decorative: `aria-hidden="true"`, no `role="progressbar"`, because screen readers announce every change of a progress bar and an import changes it hundreds of times. The counts beside it carry the same information as text. The fill never animates; with "reduce motion" nothing changes, since nothing moves.
+
+**Counts.** Three equal columns in a `dl`. Each: the number in Geist 22px (1.375rem) weight 500, tabular figures, `foreground`; the label 4px below in `meta` `muted`. A count of failures above zero is in `danger` with a 16px error icon after the number, so it is not colour alone. When a column would be narrower than 88px (320px screens at large text, or 200% text), the counts become rows: label on the left in `body-sm`, number on the right in `body` weight 500, hairlines between, as in "Import - Continue last import". The numbers are not a live region (see Announcements).
+
+**File row.** A flat row in a failure list, not a link, with no thumbnail: 14px top and bottom padding, hairline between rows. Line 1: the file name in `body-sm`, `foreground`, Geist (it is not a title the owner wrote, so not the serif), wrapping anywhere (`overflow-wrap: anywhere`), at most 3 lines then an ellipsis. Line 2, 4px below: 16px error icon and the reason in `meta`, `danger`. See [File names are untrusted](#file-names-are-untrusted).
+
+**Import row** (home). Specified under [Home during an import](#home-during-an-import).
+
+### Start
+
+Stitch: Import - Start (setting off, switch off).
+
+| Element | Text |
+|---|---|
+| Browser tab title | Import · Tuckaway |
+| Heading | Import screenshots |
+| Paragraph | Bring in screenshots you already have, hundreds at a time. Each one is made smaller and has its location removed on this device before it is uploaded. |
+| Switch label | Don't analyze |
+| Switch helper, line 1 | Never sent to AI. Search won't find these images; they will only be in your list. |
+| Switch helper, line 2, owner's setting on and switch untouched | On because of your setting for new items. |
+| Switch helper, line 2, owner's setting on and switch turned off | These images will be analyzed. Your setting stays on. |
+| Note, switch off (info icon) | If you import them, they will be sent to an AI provider to describe them for search. |
+| Note, switch on (crossed-eye icon) | They won't be sent to an AI provider. |
+| Note, imported images still waiting to be read from earlier imports (spinner, `pending`) | 292 imported images are still being read. |
+| Primary button, 20px images icon | Choose images |
+| Line under the button, `meta` `muted`, 8px below | JPEG, PNG or WebP. Up to 1,000 at a time. |
+| Could not read the owner's setting | In place of the switch and the button: "Couldn't load your setting for new items. Check your connection and try again." in `label` `danger` with an error icon, then an outlined "Try again" 12px below |
+
+- **The switch** follows USE-25's rule for the add sheet: it starts at the owner's "Don't analyze new items" setting, and turning it off here never changes the setting. Its value is fixed for the whole batch the moment the import starts (the architect's plan stores it on the import), so after Start it becomes a read-only note (see Running).
+- **Helper line 1 says search won't find them.** An image that is not analyzed has no title, no note and no description, so nothing in it can match a search. Saying only "Never sent to AI" here would let an owner import 500 screenshots they can never find. This differs from the add sheet's helper on purpose: there the owner can type a note.
+- **"Choose images"** opens the system picker for many files (`multiple`, accepting `image/jpeg`, `image/png`, `image/webp`). If the picker is cancelled, nothing changes and focus returns to the button.
+- **Loading.** The page arrives with the owner's setting known, as settings does. Until the device's own record of an unfinished import has been read (fast, local), a `sunken` block 52px tall stands in for "Choose images", so the page never shows Start and then jumps to "Interrupted".
+
+### Chosen, before starting
+
+Same page; the button and its line are replaced by a summary. Not rendered: it is Start with this block.
+
+| Element | Text |
+|---|---|
+| Summary line, `body` weight 500, `foreground`, focus moves here (tabindex -1) | 400 images chosen |
+| Some are not usable by their type, `meta` `muted` | 3 of them aren't JPEG, PNG or WebP and will be skipped. |
+| Primary button | Import 400 images (the usable count) |
+| Outlined button | Choose again |
+| None usable, error icon, `label` `danger` | None of these can be imported. Choose JPEG, PNG or WebP images. |
+| More than 1,000, error icon, `label` `danger` | You chose 1,240 images. Import up to 1,000 at a time: choose fewer, such as one folder or one month. |
+
+- With none usable or more than 1,000, there is no primary button; "Choose again" is the only action, as a primary button.
+- The switch stays above and can still be changed. The note under it follows it.
+- "Choose again" opens the picker; if cancelled, the current choice stays.
+- Nothing has been uploaded or created yet. Leaving the page loses nothing.
+- The count uses each file's declared type. A file whose bytes turn out to be something else fails during the import with "Not a JPEG, PNG or WebP image".
+
+### Running
+
+Stitch: Import - Running (light, phone).
+
+| Element | Text |
+|---|---|
+| Status line (spinner, `pending`) | Importing… |
+| Heading | Importing 400 screenshots |
+| Counts | Saved / Left / Couldn't import |
+| Note, phone (16px phone icon) | Keep this screen open. If you switch apps or lock the phone, the import waits until you come back. |
+| Note, desktop (16px window icon) | Keep this tab open. You can use other tabs meanwhile. |
+| Note, batch analyzed (info icon) | These images will be sent to an AI provider to describe them for search. |
+| Note, batch not analyzed (crossed-eye icon) | Not analyzed. These images aren't sent to an AI provider, and search won't find them. |
+| First button, outlined | Pause |
+| Second button, outlined | Cancel import |
+| List label, retryable failures | Couldn't upload · 9 |
+| List label, failures that won't succeed | Can't be imported · 3 |
+
+- **Counts.** "Saved" counts files whose item was confirmed by the server. "Left" counts files not yet saved and not failed, including the ones being prepared or uploaded now. "Couldn't import" counts files marked failed after their retries. Saved + Left + Couldn't import = the number of usable files chosen. The screen redraws the counts and the bar at most every 250ms.
+- **A file is only "saved" after the server confirmed its item**, as everywhere else ("Saved" is never shown before the server confirmed).
+- **The two failure lists** appear when they get their first row, retryable first. Rows are added at the bottom, so the rows above never move. Each list shows its first 50 rows, then an outlined list-row button "Show all 312", whose accessible name includes the list ("Show all 312 that couldn't be uploaded"). No failure is announced one by one (see Announcements).
+- **Leaving during an import.** "Back" and the wordmark open a confirmation (the Sheet as an alert dialog) instead of leaving. Heading "Leave the import?", paragraph "143 of 400 are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.", primary "Keep importing" (focus starts here), outlined "Leave". "Leave" stops the import; the device keeps its record, so Import shows "Interrupted" next time. The browser's own Back, a reload and closing the tab cannot be asked about; the device's record covers them the same way.
+- **A screen wake lock** is held while running and released when paused or finished. Nothing is shown if the browser refuses it.
+
+### Paused, stopped and the other interruptions
+
+The status line, heading, paragraph and buttons change; the counts and lists stay. The first button is the same element in every state (Pause, Resume, Try now), so keyboard focus is never lost when the state changes. Below 768px it is a primary button in every paused state and outlined while running.
+
+| State | Status line (icon, words, colour) | Heading | Paragraph | First button | Second button |
+|---|---|---|---|---|---|
+| Paused by the owner | pause icon, "Paused", `foreground` | Import paused | 143 of 400 saved. Nothing more is uploaded until you resume. | Resume | Cancel import |
+| Connection lost (offline, or 3 files in a row lost their connection). Stitch: Import - Paused, connection lost | cloud-off icon, "Paused", `foreground` | Connection lost | 143 of 400 saved. The import carries on by itself when you're back online. | Try now | Cancel import |
+| Signed out | padlock icon, "Paused", `foreground` | You've been signed out | 143 of 400 saved. Sign in again, then open Import and choose the same images to carry on. | Sign in again (a link to `/sign-in`) | None |
+| Signed in to another account meanwhile | error icon, "Stopped", `danger` | Import stopped | This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account. | Reload | None |
+| Cancelled by the owner | stop icon, "Stopped", `foreground` | 143 of 400 imported | You stopped the import. The other 245 weren't imported. | Go to your items (primary) | Import more |
+
+- **Cancel import** asks first, as an alert dialog: heading "Stop this import?", paragraph "143 images are saved and stay in Tuckaway. The other 245 won't be imported.", primary "Stop import", outlined "Keep importing" (focus starts here). Stopping drops the device's record: a cancelled import is not offered again.
+- **Cancel stops uploads, not reading.** Images already saved are still read, as the architect's plan says (owner question 7). The cancelled state shows the Reading block (Finished) for them.
+- **Account changed:** the counts and lists go, along with every file name, because they belong to the other account. Only the status, heading, paragraph and "Reload" remain.
+- **Signed out** works because the device's record survives signing in again as the same account. See [Decided](#decided-use-24).
+
+### Finished
+
+Stitch: Import - Finished with failures.
+
+| State | Status line | Heading | Paragraph | Buttons |
+|---|---|---|---|---|
+| All saved | check-circle, "Done", `foreground` | 400 screenshots imported | None | Primary "Go to your items", outlined "Import more" |
+| Some failed, some can be retried | check-circle, "Done", `foreground` | 388 of 400 imported | 12 couldn't be imported. They are listed below. | Primary "Try 9 again", outlined "Done" |
+| Some failed, none can be retried | check-circle, "Done", `foreground` | 397 of 400 imported | 3 can't be imported. They are listed below. | Primary "Done" |
+| None saved | error, "Not imported", `danger` | Nothing was imported | None of the 400 images could be saved. They are listed below. | Primary "Try 400 again" when any can be retried, outlined "Done" |
+
+**Reading block**, under the paragraph, only when the batch is analyzed:
+
+| Element | Text |
+|---|---|
+| Section label | Reading |
+| Counts | Read / Waiting (16px clock icon, `pending`) / Couldn't read |
+| Line under the counts, while any wait | Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly. |
+| Line once none wait | All 388 are read. |
+| Batch not analyzed, instead of the block (crossed-eye note) | Not analyzed. They're in your list now; search won't find them. |
+
+- "Try 9 again" uploads only the failed files that can succeed (connection, server, refused), with their own item ids. Wrong type and too large are not retried. The page returns to Running.
+- "Done" and "Go to your items" go home and drop the device's record of this import, as the architect's plan asks. "Import more" drops it and shows Start.
+- The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Read failures show as "Couldn't read"; those items are ordinary failed items on home, with "Try again" on their item page.
+- When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
+
+### Interrupted import found
+
+Stitch: Import - Interrupted import found, and Import - Continue last import.
+
+Opening `/import` when this device holds an unfinished import of the signed-in account (any file not saved, not failed for good):
+
+| Element | Text |
+|---|---|
+| Status line (pause-circle, `foreground`) | Not finished |
+| Heading | Your last import didn't finish |
+| Paragraph | 143 of 400 images were saved on 6 Dec. To import the other 257, choose the same images again. The ones already saved are skipped. |
+| Progress bar | Paused colour, at the saved share |
+| Note | The batch's analyze note, as in Running ("This import is analyzed: its images are sent to an AI provider to describe them for search." or the not-analyzed one) |
+| Primary button, images icon | Choose the same images |
+| Outlined button | Discard this import |
+| Line under it, `meta` `muted` | Discarding keeps the 143 images already saved. |
+
+After choosing, the matching result (by name, size and last-modified time, per the architect's plan):
+
+| Element | Text |
+|---|---|
+| Heading | Continue your last import |
+| Paragraph | You chose 412 images. 143 were saved last time and are skipped. |
+| Summary rows (label left, number right) | To import / Already saved, skipped / Not in the last import |
+| Switch, only when some are not in the last import, off by default | Label: "Also import the 12 that weren't in it". Helper: "They join this import and follow its choice: analyzed." (or "not analyzed") |
+| Primary button | Import 257 images (269 with the switch on) |
+| Outlined button | Choose again |
+| None of the chosen images were in it | Heading "None of these were in your last import", paragraph "Choose the same images to carry on, or start a new import with these.", primary "Choose again", outlined "Start a new import" (drops the old record, keeps its saved images, and goes to Chosen with these) |
+| All of them already saved | Heading "These are all imported already", paragraph "Nothing is left to import from your last import.", primary "Done" |
+
+- **Discard this import** asks first: heading "Discard this import?", paragraph "The 143 images already saved stay in Tuckaway. The other 257 won't be imported.", primary "Discard", outlined "Keep it" (focus starts here).
+- Only the signed-in account's record is ever read or shown. The record expires after 7 days (architect's plan); after that, Import shows Start.
+- The batch's "don't analyze" cannot be changed here; it was fixed when the import started.
+
+### Failure reasons
+
+One line each, in the file row's line 2.
+
+| Reason (architect's code) | Line | Retried by "Try again" | List |
+|---|---|---|---|
+| `unsupported_type` | Not a JPEG, PNG or WebP image | No | Can't be imported |
+| `too_large` | Too large, or this device couldn't open it | No | Can't be imported |
+| `failed` (no usable answer) | Connection lost while uploading | Yes | Couldn't upload |
+| `server` (5xx) | Something went wrong on our side | Yes | Couldn't upload |
+| `refused` (409, 429 and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
+
+`signed_out` and `account_changed` are not per file: they pause or stop the whole import (table above).
+
+### File names are untrusted
+
+Anyone can name a file anything, including markup, direction-changing characters and very long strings. A file name can also say something private (a person, an app, a place).
+
+- Drawn as a text node only, inside `<bdi>`, never in an attribute (`title`, `aria-label`, `alt`), never in the tab title, an announcement, an address, a log, or anything sent to the server.
+- For display only, control characters (C0, C1) and direction formatting characters (U+200E, U+200F, U+061C, U+202A to U+202E, U+2066 to U+2069) are each shown as U+FFFD (�). The device's record keeps the name unchanged, for matching.
+- It wraps anywhere and stops at 3 lines with an ellipsis. There is no tooltip with the full name (that would be an attribute).
+- Names are never shown on home, in search or on an item: they never reach the server.
+- QA names to try: `<img src=x onerror=alert(1)>.png`, a name with U+202E before "gnp.exe", a 255-character name with no spaces, an Arabic name, a name with emoji and zero-width joiners.
+
+### Home during an import
+
+Variants considered (Stitch: Home - Importing, folded; Home - Importing, every row):
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Every row | Each imported image is its own pending row, "Image · Reading this image…" | Not taken. 400 identical rows push everything else, including a link saved a minute later, 400 rows down behind "Show more". Home stops being a place to find things for hours |
+| B. One import row | Pending imported images are folded into one row at the top of "Recent"; each image appears as its own row once it is read | **Taken** (designer's recommendation, accepted as the coordinator's decision). Home stays usable, the import's progress is visible, and a link saved during the import is the second row and fills in as usual |
+| C. A line above the search box | A banner under the top bar | Not taken. Moves the search box, the thing home is for |
+
+**Import row** (variant B):
+
+| Part | Spec |
+|---|---|
+| Geometry | The item row's: 16px side padding, 14px top and bottom, at least 64px, hairline below |
+| Line 1 | "Reading 292 imported images", Geist `body` weight 500, `foreground` (app text, so not the serif) |
+| Line 2 | spinner (clock icon with reduced motion), then "96 of 388 read · Imported today" in `meta`, `pending`. The time follows home's wording ("Imported 2 hours ago", "Imported yesterday", "Imported 3 Dec") |
+| Right | 56px `sunken` square, 6px radius, 20px stacked-images icon in `muted` |
+| Target | The whole row is a link to `/import`, as item rows are. Accessible name: line 1; then line 2 is read |
+| Position | Always the first row under "Recent" while any imported image waits to be read |
+| Counts | From the server, when home loads: images waiting, and the total of the imports they belong to. Home does not refresh it on its own (live updates are not designed yet) |
+| Gone | When nothing imported waits. Each image is already in the list as its own row from the moment it is read, at its place by save time |
+
+- **Only pending imported images fold.** Read ones are ordinary rows; ones the worker could not read are ordinary failed rows. Images imported with "Don't analyze" are ready at once and never fold.
+- **Search is not folded.** Pending images have nothing to match yet, so they rarely appear in results anyway.
+- **"Show more"** pages through the list without the folded images.
+- **The folded row meets the issue's "imported images appear in the list as pending"** (the coordinator's decision; see [Decided](#decided-use-24)).
+
+### Announcements
+
+Screen readers must hear progress without being flooded. One polite status region (visually hidden, always present) and one alert region on the page; nothing else on the page is live.
+
+| Moment | Region | Text |
+|---|---|---|
+| Import starts | status | Import started: 400 images. |
+| Each quarter saved (25%, 50%, 75%), at most one every 30 seconds; a quarter reached sooner is skipped | status | 200 of 400 saved. (plus " 3 couldn't be imported." when above zero) |
+| Paused by the owner / resumed | status | Import paused. / Import resumed. |
+| Connection lost | alert, once | Connection lost. 143 of 400 saved. The import carries on when you're back online. |
+| Back online, carrying on | status | Import resumed. |
+| Signed out | alert, once | You've been signed out. 143 of 400 saved. |
+| Account changed | alert, once | Import stopped. This tab is signed in to a different account now. |
+| Finished | status | Import finished. 388 of 400 imported, 12 couldn't be. |
+| Retry starts | status | Trying 9 again. |
+| Every image read (checked while the page is open) | status, once | All 388 are read. |
+| Cancelled | status | Import stopped. 143 saved. |
+
+- **Never announced:** each file saved, each file failed, each count change, the bar, the Reading counts as they change, any file name.
+- The visible counts are plain text a screen reader user can read at any time by moving to them.
+- Announce the same text twice in a row (two pauses) by emptying the region first, as the copy result does on settings.
+
+### Focus
+
+- On arrival, focus goes to the `h1` (tabindex -1, no visible outline), as on the share page.
+- After the picker returns files, focus goes to the summary line ("400 images chosen") so it is read. Cancelled picker: focus returns to the button that opened it.
+- Start, Retry and "Import 257 images": focus goes to the `h1` "Importing 400 screenshots".
+- Pause, Resume, Try now and a connection change: focus stays on the first button, whose label changes.
+- Finished, Stopped, Signed out, Account changed: focus goes to the `h1`, whose text has changed.
+- Each confirmation is an alert dialog: focus starts on the safe button and returns to the control that opened it when it closes without acting.
+- "Show all 312" moves focus to the first newly shown row.
+- Tab order: wordmark, "Back", the switch (before start), the buttons in page order, then the failure lists.
+
+### Phone, desktop, 320px and 200% text
+
+- **Phone.** As above. Buttons are in the page flow, never pinned, so system bars and the keyboard cannot cover them. Only one hand is needed: the main button sits in the lower half after the counts on a 390 by 844 screen.
+- **Desktop.** 640px column. Buttons side by side. The desktop note replaces the phone note. Picking 200 or more files at once works with the system picker (Shift or Ctrl/Cmd click); drag and drop is not part of this issue.
+- **320px.** Counts become rows (see Counts). File names wrap anywhere; nothing scrolls sideways. The status line wraps under its icon's indent.
+- **200% text.** Heading, paragraph, notes and buttons grow and wrap; the counts become rows; the bar stays 8px; icons stay their size and align with the first line. The switch follows USE-25's rule (moves above its label when the text column would be under 160px).
+- **Dark theme.** Tokens only. Check on the real screen: the bar's `accent` `#8FC7B4` on `sunken` `#2E2924`; paused `#8C8275` on `#2E2924` (3.8 to 1, above the 3 to 1 needed for a non-text graphic); failure counts in `danger` `#F2A69E`.
+
+### Do not approximate
+
+- No progress bar role and no live region on the counts. Announcements only as in the table.
+- No file name in an attribute, a title, an announcement, a log or a request.
+- "Saved" counts only server-confirmed items.
+- Helper line 1 of the switch says search won't find unanalyzed images.
+- The batch's analyze choice is fixed at start and shown as a note afterwards; it is never shown as a switch that can be changed mid-import.
+- Leaving with the app's own controls asks first; "Keep importing" is the default.
+- Cancel and Discard say that saved images stay.
+- No thumbnails, previews or object URLs of chosen files anywhere on this page (memory on phones, architect's plan).
+- Home folds pending imported images into one row, always first, and never folds anything else.
+
+### Decided (USE-24)
+
+- **Home's import row counts as "imported images appear in the list as pending"** (the coordinator's decision, 6 Dec 2026). Variant B is built.
+- **When the device's import record is cleared** (the coordinator's decision, 6 Dec 2026): only on an explicit "Sign out" and when a different account signs in. Signing in again as the same account after the session ended keeps the record, so "Sign in again, then open Import and choose the same images to carry on" works. The 7-day expiry and dropping the record on "Done", "Import more", "Stop import" and "Discard" stay as above. This replaces the architect's plan's "the sign-in page clears every manifest".
+
+### Awaiting decisions (USE-24)
+
+1. Decided; see above.
+2. **The 1,000-file limit and the 1 GB free storage** (threat 109): awaiting the owner's decision. If the owner wants it, the Chosen state can show one more line in `meta` `muted`: "These will take about 120 MB of storage." The figure would be an estimate, about 300 KB per image.
+3. **The check that starts reading runs** (threat 104): awaiting the owner's decision. Without it, the Reading line becomes "They are read in the background. A few hundred can take most of a day." and the 30-second check only counts.
+4. Decided; see above.
+5. **Imported images dated by the import** (architect's question 6): awaiting the owner's decision. The design works either way; with the file's own date, the import row's "Imported today" stays, and read images land at their screenshot dates instead of at the top.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -1538,6 +1857,8 @@ Stitch: Home - Add sheet, don't analyze by default.
 - A step that shows something once cannot be dismissed by a tap outside it or by Escape.
 - A privacy control never shows a state the server does not hold, and a failed change says which way it still is.
 - "Saved" is never shown or announced before the server has confirmed the save.
+- Long-running progress is announced at a few milestones through one status region, never on every change. Progress bars that change often are decorative, and the same numbers are on screen as text.
+- File names and other text from the device are untrusted like saved content: text nodes only, never in an attribute or an announcement.
 
 ## Stitch drift
 
@@ -1565,6 +1886,11 @@ Differences between the renders and this specification. Build to the specificati
 - The token in "Settings - Token reveal" is a made-up example.
 - "Share - Saved, link" shows the page title on the row; a just-shared link is pending and its title is the address without `https://`, in `muted`. Its metadata line ends with " ·", which the item row never does, and "Reading this page…" renders red-brown; it is `pending`.
 - The Share and "Settings - Privacy and install" renders were checked against this file by eye for layout only; the copy tables here are the text.
+- "Import - Start" says "on this phone"; the text is "on this device".
+- "Import - Running" draws "Cancel import" as a text button beside "Pause" and one list "Couldn't import · 12". On a phone both buttons are stacked and outlined, and failures are in two lists, "Couldn't upload" and "Can't be imported". Its reason line "Too large to import" is "Too large, or this device couldn't open it".
+- "Import - Paused, connection lost" and "Import - Finished with failures" were checked by layout; the copy tables are the text.
+- "Home - Importing, folded" shows a link saved "Just now" above the import row. The import row is always the first row.
+- On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
 
 ## Directions considered
 
@@ -1578,7 +1904,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
-- Import.
+- Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - On an item: delete, editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
