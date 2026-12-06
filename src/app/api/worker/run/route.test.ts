@@ -16,7 +16,7 @@ import { GET, POST } from "./route";
 
 const SECRET = "s".repeat(40);
 const URL = "http://localhost/api/worker/run";
-const COUNTS = { status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, errors: 0 };
+const COUNTS = { status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 };
 
 const request = (method: "GET" | "POST", authorization?: string) =>
   new Request(URL, { method, headers: authorization ? { authorization } : {} });
