@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 5 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Android share and install (USE-22) and "don't analyze" by default (USE-25) are designed and not yet built. Built so far: the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -45,6 +45,11 @@ Screens, all at mobile width, light theme:
 | Item - Link, ready | `94b830390fbf4f38aefdfcbe982eccd6` | USE-21 |
 | Item - Image, ready | `1db62250170e4fc38c9b832149d62bd6` | USE-21 |
 | Item - Link, failed | `2f80f949f6814d26995817131b83b2ab` | USE-21 |
+| Share - Saved, link | `3f0967571d6a43e685c5f66ec9eaa9be` | USE-22 |
+| Share - Not saved, offline | `d7494263c9d244baa2d6f8acfaa134bd` | USE-22 |
+| Share - Signed out | `d3d5407f3fa5436e90516619def190e5` | USE-22 |
+| Settings - Privacy and install | `61cf7aed30e348a5b283651203ec649f` | USE-25 and USE-22 |
+| Home - Add sheet, don't analyze by default | `265949af1c554b1885654b79e719363d` | USE-25 |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -431,7 +436,7 @@ The Save button opens a sheet. Focus goes to the text field.
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
-- **Switch.** Off for every new draft. It is never carried from one save to the next.
+- **Switch.** Starts at the owner's "Don't analyze new items" setting for every new draft: off unless that setting is on. It is never carried from one save to the next. See [Don't analyze by default](#dont-analyze-by-default-use-25).
 - **Closing does not discard.** If the sheet is closed with text, an image or the switch on, that draft is kept in memory for the rest of the visit and the sheet opens with it next time, switch included. It is cleared when it is saved or when the person empties it. It is never written to storage, so a reload starts fresh.
 - **Save** is disabled until the field has text or an image is chosen.
 - While the button reads "Saving…", the field is read-only and the switch, the image button and "Remove" are disabled.
@@ -452,7 +457,7 @@ The Save button opens a sheet. Focus goes to the text field.
 
 - Thumbnails on the right, so every title starts at the same left edge.
 - Status as icon plus words, in the wording above.
-- The switch label "Don't analyze" and its helper text, and the switch starting off.
+- The switch label "Don't analyze" and its helper text, and the switch starting at the owner's setting (off unless "Don't analyze new items" is on).
 - Saved text shown as plain text only, with long titles cut at two lines.
 - No cards, no shadows, no tab bar.
 
@@ -489,7 +494,7 @@ Home is built to this section. These are the places where the build differs from
 
 Stitch: Settings - Tokens list, Settings - Tokens empty, Settings - Create token sheet, Settings - Token reveal, Settings - Leave without copying, and Settings - Revoke confirm. All are phone width, light theme. Dark theme and desktop are in words. Each sheet render shows one state; the other states of that sheet are in the tables below.
 
-The settings page is at `/settings`. It holds two sections: capture tokens, and account. No other settings exist yet.
+The settings page is at `/settings`. It holds two sections: capture tokens, and account. USE-25 adds "New items" above them and USE-22 adds "Save from other apps"; the new order is under [Settings page order](#settings-page-order).
 
 ### Reaching settings
 
@@ -974,6 +979,7 @@ The top bar is the same component everywhere, but what sits on its right is chos
 | Settings | Wordmark | "Back" |
 | Item, in every state: loaded, loading, could not load | Wordmark | "Back" |
 | Page not found, signed in | Wordmark | Nothing |
+| Share landing, every state (USE-22) | Wordmark | Nothing |
 | Tab out of date | Wordmark | Nothing |
 
 The not-found page has no "Back", because it must look the same whether a missing item or a mistyped address led to it, and no Save, because a control that does nothing must not be shown. Its own link "Go to your items" and the wordmark both lead home. A phone never shows the floating Save button anywhere but home.
@@ -1228,6 +1234,279 @@ Built as specified above. Notes from the build, for the designer's review:
 - With the fake embedding model, a word can come back as "Similar in meaning" for an unrelated item by chance. That is the stand-in model, not the screen.
 - Looked at in Chrome against a production build, dark theme: box empty, results with each reason line, best 50, no matches, error and "Try again", clearing by the button, Escape, the wordmark and "/", desktop width, 390px and 320px wide in a frame, 200% text. Not seen in a browser, covered by render tests only: "Searching…", signed out, the out-of-date notice over a search, the light theme, a real phone keyboard, a screen reader.
 
+## Android share and install (USE-22)
+
+On Android, Tuckaway is installed from Chrome and then appears in the system share sheet. Saving is two taps: Share, then Tuckaway. The app opens on a small landing page that saves at once and says so. Nothing on that page has to be pressed for the save to happen.
+
+Stitch: Share - Saved, link; Share - Not saved, offline; Share - Signed out; Settings - Privacy and install. All phone width, light theme. The other states are in the tables below.
+
+These screens do not depend on how the share reaches the app; that is the architect's plan (in USE-22: a service worker keeps the share on the phone and the page at `/share` saves it). They depend only on what the page must know: what was shared, whether it may save without asking, whether the server confirmed the save, and, if not, which of the failures below happened.
+
+### What gets saved
+
+| Shared | Saved as |
+|---|---|
+| A link: the share's URL field holds one `http://` or `https://` address | A link, that address |
+| Text holding exactly one `http://` or `https://` address and maybe other words (many apps share "Page title https://…") | A link, that address. The other words are not saved |
+| Any other text, including an address without `http://` or `https://` | A note, the whole text, as the add sheet does |
+| One image, JPEG, PNG or WebP | An image, made smaller on the phone and with its location removed before upload, as the add sheet does |
+| Anything else | Nothing. See "Wrong type" |
+
+- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. The two disagree; which one is built is awaiting the owner's decision.
+- The "don't analyze" value is the owner's setting (USE-25). There is no switch on this page: a switch would add a step, and the item is saved before anyone could reach it.
+
+### Layout
+
+One page, phone first. It is a page of the signed-in app, so it uses the app's top bar, fonts and tokens.
+
+| Element | Measurement and style |
+|---|---|
+| Top bar | As in Components. Wordmark only (a link home); nothing on the right |
+| Status line | 48px below the top bar. 20px icon, 8px gap, words in `label` weight 500. Colour per state below. Icon and words both carry the state |
+| Heading | 8px below. `heading` (Newsreader 22px, 500), `foreground`. The page's `h1` |
+| Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
+| Item block (saved) | 24px below. Hairline, one item row, hairline. The row is home's item row, with no side padding |
+| "What you shared" block (the states that list it) | 24px below. Hairline, section label "What you shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
+| Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
+| Primary button | 24px below. Full width, only in states that offer one |
+| Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 48px |
+| Side margins | 24px, as the empty state and sign-in |
+
+There is no Save button, no search box and no list. The page never moves on its own: it does not go to home after a delay and does not try to close itself. The system Back gesture returns to the app the person shared from, which is the "no further tap" in the issue.
+
+### States
+
+| State | Status line (icon, words, colour) | Heading | Paragraph | Block | Buttons |
+|---|---|---|---|---|---|
+| Saving | spinner, "Saving…", `foreground` | Saving to Tuckaway | Image only: "Made smaller and location removed before upload." | What you shared | None |
+| Saved | check-circle, "Saved", `foreground`. Stitch: Share - Saved, link | Saved to Tuckaway | None | The item row, with its status: pending ("Reading this page…") or ready with "Not analyzed" | Outlined "Go to your items" |
+| Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What you shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused for now (409, 429) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What you shared | Outlined "Go to your items" only |
+| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 10 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
+| Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What you shared (first 6 lines) | Outlined "Go to your items" only |
+| Wrong type | error, "Not saved", `danger` | This can't be saved | Tuckaway saves links, text and images in JPEG, PNG or WebP. What was shared is none of these, so nothing was saved. | None | Outlined "Go to your items" only |
+| Several images | error, "Not saved", `danger` | One image at a time | Nothing was saved. Share each image on its own. | "3 images" with the first preview | Outlined "Go to your items" only |
+| Nothing came through | error, "Not saved", `danger` | Nothing to save | The other app didn't send anything Tuckaway can save. Try sharing it again. | None | Outlined "Go to your items" only |
+| Check before saving | share icon, "Not saved yet", `foreground` | Save this to Tuckaway? | Check that this is what you meant to save. Nothing is saved until you choose Save. | What you shared, then the "before" privacy line | Primary "Save", outlined "Discard" |
+| Discarded | None | Discarded | Nothing was saved. | None | Outlined "Go to your items" |
+| Signed out during the save | padlock, "Not saved", `foreground`. Stitch: Share - Signed out shows the layout; the words are these | This wasn't saved | You've been signed out. Sign in again, then check it before saving. | What you shared | Primary "Sign in again" |
+| Signed in to another account meanwhile | error, "Not saved", `danger` | This wasn't saved | You're signed in to a different account now. Reload, then check it before saving. | None | Primary "Reload" |
+| The share has expired or was handled already | error, "Not saved", `danger` | Nothing to save | This share has expired or was already handled. If you still want it, share it again from the other app. | None | Outlined "Go to your items" |
+| Tuckaway wasn't ready (the share never reached the page) | error, "Not saved", `danger` | This wasn't saved | Tuckaway wasn't ready to receive it. Open Tuckaway once from your home screen, then share it again. | None | Outlined "Go to your items" |
+
+- **"Saved" only after the server confirmed** the item, and for an image only after the upload and the item both succeeded. Never before, never guessed. If the page is left before the answer, nothing on screen has said "Saved".
+- **Which "Not saved" shows** follows the add sheet's rules (Home, "Which error shows"), with offline told apart by the browser's own offline signal before the request is sent.
+- **"Try again"** repeats the same save with the same id, so it can never make two items. It shows only while the shared content is still held on the phone. If it is gone, the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
+- **When the page saves without asking, and when it asks.** In the installed app, straight after a share, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, after a sign-in that took a while, after a reload. The rule itself is the architect's (USE-22, threat 94). If the owner decides that every share must be confirmed, "Check before saving" becomes the normal path and capture takes three taps.
+- **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
+- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
+- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
+- **Too large.** A file the phone cannot decode because of its size, or one still over 10 MB after shrinking. Shared screenshots are far below either limit.
+- **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
+
+### The saved item and the privacy line
+
+The row is exactly home's item row (Components). A just-shared link has no title yet, so the row's title is the address without `https://`, in `muted`, as for any pending row. It links to the item page.
+
+| Owner's setting (USE-25) | Row status | Privacy line icon and words |
+|---|---|---|
+| Off, link | Reading this page… | info icon: "It will be sent to an AI provider to describe it for search. To stop this for new items, use Settings." |
+| Off, image | Reading this image… | info icon: same sentence |
+| Off, note | Reading this note… | info icon: same sentence |
+| On, any kind | Ready, then crossed-eye icon and "Not analyzed" | crossed-eye icon: "Not analyzed, as set in Settings. It was not sent to an AI provider." |
+
+Before saving, in "Check before saving", the line is in the future: setting off, info icon, "If you save it, it will be sent to an AI provider to describe it for search."; setting on, crossed-eye icon, "It won't be analyzed, as set in Settings."
+
+"Settings" in these lines is an underlined text link to `/settings` (it sits inside a line of text). Both lines are true to README "Where saved content goes": what is sent is the item, and an item marked "don't analyze" is sent to no provider. Neither line says anything about search queries.
+
+### Copy
+
+| Element | Text |
+|---|---|
+| Browser tab title | Save · Tuckaway (never anything shared) |
+| Status words | Saving… / Saved / Not saved |
+| Headings | Saving to Tuckaway / Saved to Tuckaway / This wasn't saved / This can't be saved / This image is too large / This is too long to save / One image at a time / Nothing to save / Sign in to save this |
+| Block label | What you shared |
+| Image line | 1 image / 3 images |
+| Buttons | Try again / Go to your items / Save / Discard / Sign in again / Reload |
+| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to save what you shared. Nothing is saved until you do." |
+| Button while trying | The page returns to "Saving"; the button is gone while it saves |
+
+All paragraphs are in the States table, word for word.
+
+### Focus and announcements
+
+- On arrival, focus goes to the `h1` (tabindex -1, no visible outline), so a screen reader starts at the heading.
+- The status line is a polite status region. It announces "Saving…" and then "Saved." once each. It never contains anything that was shared.
+- Every "Not saved" state is announced once through an alert: the heading and the paragraph. Focus stays on the `h1`, whose text has changed. "Try again", when shown, is the next stop.
+- "Try again" returns the page to "Saving"; focus goes to the `h1`.
+- Tab order: wordmark, the item row (saved), the "Settings" link in the privacy line, then the buttons in page order. In "Check before saving", "Save" comes before "Discard".
+- "Discard" moves focus to the `h1` "Discarded", and "Nothing was saved." is announced politely.
+- The shared text and the item title reach a screen reader as text nodes only, never through an attribute, as everywhere else.
+- Reduced motion: the spinner is the still clock icon.
+
+### Phone, desktop, 320px and 200% text
+
+- **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
+- **Desktop.** The page is only reached by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column with 24px side margins. Buttons stay full width of the column.
+- **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What you shared" and stops at 6 lines.
+- **200% text.** Status line, heading and paragraph wrap; the status icon stays 20px and aligns with the first line. Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
+- **Dark theme.** Tokens only; nothing special.
+
+### Install guidance
+
+Chrome on Android offers installation itself. The app adds a way to find it, in two places, and nothing that interrupts.
+
+**Placement (designer's decision).** Variants considered:
+
+| Variant | Where | Verdict |
+|---|---|---|
+| A | A dismissible line above the search box on home, until installed or dismissed | Not taken. Pushes the search box down on the screen people use most, every visit until dismissed |
+| B | Settings only | Not taken alone. New owners would rarely find it, and two-tap capture is the point of the app |
+| C | Settings section always, plus one line in home's empty state | **Taken.** The empty state is where a new owner looks for how to start; settings is where anyone looks later. Home with items stays a search box and a list |
+
+**Settings section "Save from other apps".** Stitch: Settings - Privacy and install. Section label in `caps` with a hairline, as the others. Its content depends on where the page is open:
+
+| Where | Paragraph (`body-sm`, `muted`) | Control |
+|---|---|---|
+| Android, Chrome offers installation now | Install Tuckaway on this phone to save links and screenshots from any app's Share menu, in two taps. | Outlined button, 48px, full width on a phone, 20px install icon: "Install Tuckaway". It opens Chrome's own install prompt |
+| Android, the prompt is not available (already dismissed, another browser) | To save from any app's Share menu, install Tuckaway: in Chrome, open the menu (the three dots) and choose "Install app" or "Add to Home screen". | None |
+| Installed and open from the home screen | Tuckaway is installed on this phone. To save something, tap Share in any app, then Tuckaway. | None |
+| Just installed in this visit | Installed. Open Tuckaway from your home screen, then share to it from any app. | None, focus moves to this paragraph and it is announced politely |
+| iPhone or iPad | On iPhone and iPad, save from other apps with a Shortcut and a capture token. See Capture tokens below. | None |
+| Desktop | Saving from other apps' Share menu works on Android. Open Tuckaway in Chrome on your phone to install it there. | None |
+
+- If the person dismisses Chrome's prompt, the button stays while Chrome still offers it, and is replaced by the second row's text when Chrome stops offering it.
+- Whether Chrome also shows its own small install bar is the developer's call; the design works either way.
+
+**Home empty state line.** Only on Android, in a browser tab (not the installed app), and only while home is empty. A quiet line under the empty paragraph, as the existing padlock line: 16px phone icon, "Install Tuckaway to save from any app's Share menu." and an underlined text link "How" that goes to the settings section. It leaves with the empty state.
+
+### Manifest, app name and icon
+
+| Field | Value |
+|---|---|
+| `name` | Tuckaway |
+| `short_name` | Tuckaway (8 letters, fits under a launcher icon and in the share sheet) |
+| `description` | Save it now, find it later. |
+| `id`, `start_url`, `scope` | `/` |
+| `display` | `standalone` |
+| `background_color` | `#FAF7F2` (`background`, light). Android draws the launch screen from it and the icon |
+| `theme_color` | `#FAF7F2`. In the page, `<meta name="theme-color">` is `#FAF7F2` for light and `#1A1714` for dark, by `prefers-color-scheme` |
+| `orientation` | Not set |
+| `icons` | 192 and 512 px PNG, `purpose: "any"`; 512 px PNG, `purpose: "maskable"`; optionally a one-colour 512 px PNG, `purpose: "monochrome"`, for Android's themed icons. Plus a 180 px `apple-touch-icon` and a favicon from the same artwork |
+| `share_target` | The architect's plan. For the design: it offers links, text and images in JPEG, PNG and WebP, and lands on the page above |
+
+All icon files ship with the app. Nothing is loaded from another site.
+
+**The icon is awaiting the owner's decision.** Two candidates, both flat, in the Quiet Paper colours, original to Tuckaway:
+
+| | Candidate | Drawing |
+|---|---|---|
+| 1 (designer's recommendation) | Tucked page | A full-bleed `#2F5D50` square. In the middle a plain page shape in `#FAF7F2`, its lower-right corner folded under along a diagonal so a small triangle of the page is hidden. Says "tucked away" without a word, and stays readable at 48px |
+| 2 | Serif t | A full-bleed `#2F5D50` square with a lowercase "t" in Newsreader 500, `#FAF7F2`, drawn as an outline shape (Newsreader is under the SIL Open Font License). Ties to the wordmark; plainer |
+
+For either: the motif sits inside the centre 80% circle of the maskable icon (radius 40% of the side), so no launcher mask cuts it. The "any" icon is the same artwork on the full square. The monochrome icon is the motif alone. Final artwork is drawn once the owner chooses; until then the developer may ship candidate 1 as a placeholder only if the owner agrees.
+
+### Do not approximate
+
+- "Saved" never shows before the server confirmed the save, and the page never shows it for something lost.
+- No typing and no switch before saving, and in the installed app straight after a share, no confirmation step either.
+- No auto-redirect and no auto-close after saving.
+- The "Not saved" paragraph says what happened and what to do, word for word.
+- What was shared is plain text, never rendered, never in an address, a tab title, an attribute or a status message.
+- The privacy line under a saved item, in both versions.
+- Status as icon plus words, never colour alone.
+
+### Open points
+
+- The icon: awaiting the owner's decision.
+- The words beside a shared link: the designer recommends dropping them, the architect's plan keeps them as the note. Awaiting the owner's decision.
+- Whether every share must be confirmed (threat 94 in the architect's plan): awaiting the owner's decision. The design supports both.
+- "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
+
+## Don't analyze by default (USE-25)
+
+One setting, "Don't analyze new items", decides how every new item starts: from the add sheet, the Android share and a capture token alike. It changes nothing already saved.
+
+Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't analyze by default.
+
+### Settings page order
+
+| Order | Section (an `h2`, styled as a section label) | Issue |
+|---|---|---|
+| 1 | New items | USE-25 |
+| 2 | Save from other apps | USE-22 |
+| 3 | Capture tokens | USE-17 |
+| 4 | Account | USE-17 |
+
+40px between sections, as between "Capture tokens" and "Account" today. "New items" sits 24px below the page heading, where "Capture tokens" sat. If USE-25 ships before USE-22, "Save from other apps" is simply absent.
+
+### The setting
+
+The Switch component (Components) as a settings row: the whole row is the touch target, at least 56px tall, label left, switch right, helper text below the label. 16px below the section label's hairline. No hairline under the row.
+
+| Element | Text |
+|---|---|
+| Section label | New items |
+| Switch label | Don't analyze new items |
+| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. |
+| Helper, line 2 (4px below) | This changes only items you save from now on. |
+| While saving the change | Line 2 reads "Saving…" |
+| Announced after it is saved | Setting saved. |
+| Could not save | Couldn't change this setting. It is still off. Check your connection and try again. (or "It is still on.") |
+| Could not load | Couldn't load this setting. Check your connection and try again. |
+| Could not load, button | Try again |
+| Signed out while changing | You've been signed out. Sign in again to continue. / Sign in again |
+
+- **Off by default.**
+- **The change is saved the moment the switch is pressed.** There is no Save button.
+- **The switch shows what the server holds, never a hope.** On press the thumb moves and the row is busy (`aria-busy`, line 2 reads "Saving…", further presses ignored). When the server confirms, line 2 returns and "Setting saved." is announced politely. If it fails, the thumb moves back, and the error shows 8px below the row with an error icon in `label` size, `danger`, announced as an alert. The error says which way the setting still is, so nobody believes their saves are private when they are not.
+- **Loading.** The page arrives with the setting known. If it could not be read, a `sunken` bar 56px tall stands in for the row while loading, and the could-not-load line with an outlined "Try again" replaces it on failure. The add sheet and the share page do not depend on this page: the server applies the stored setting to every save.
+- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1.
+- Turning it off shows nothing extra: line 2 already says only new items change.
+
+### The add sheet's default
+
+Stitch: Home - Add sheet, don't analyze by default.
+
+| Owner's setting | Sheet's "Don't analyze" switch on a new draft | Helper, line 2 (under the existing helper, `meta` `muted`) |
+|---|---|---|
+| Off | Off | None, as today |
+| On, switch untouched | On | On because of your setting for new items. |
+| On, owner turned the switch off for this item | Off | This item will be analyzed. Your setting stays on. |
+
+- The existing helper, "Never sent to AI. Search will only match what you typed.", is unchanged.
+- **A kept draft** (the sheet was closed with something in it) keeps its own switch only if the owner touched it. An untouched switch follows the setting as it is when the sheet opens again, so changing the setting in this visit is never undone by an old draft.
+- After saving with the switch on, the row is ready with "Not analyzed", as today. With it off, pending, as today.
+- Turning the sheet's switch off never changes the setting. Nothing in the sheet links to settings.
+- The switch keeps its sizes at every text size; only the label and helper lines grow and wrap.
+
+### Other routes
+
+- **Android share:** the saved item shows "Not analyzed" and the crossed-eye privacy line (see [Android share and install](#android-share-and-install-use-22)).
+- **Capture token:** no screen. The item appears on home as ready with "Not analyzed".
+- **The item page** already says "Not analyzed, as you chose when saving." That stays true: the owner chose it, in settings. No new wording.
+
+### Phone, desktop, 320px and 200% text
+
+- **Phone:** as above, 16px side margins.
+- **Desktop:** from 768px the 640px column, as the rest of settings. The switch stays at the right edge of the column.
+- **320px and 200% text:** the label and helper lines wrap; the switch keeps 52 by 32px and stays top-aligned with the label's first line, never pushed off the edge. When the text column would be narrower than 160px, the switch moves above the label, left aligned.
+
+### Do not approximate
+
+- The label "Don't analyze new items", off by default.
+- Helper line 1 word for word. It must not say or suggest that searches are private: README "Where saved content goes" says a search query is sent whatever is marked.
+- The switch never shows "on" unless the server holds "on"; a failed change says which way it still is.
+- The add sheet's switch starts at the setting and can be turned off for one item without touching the setting.
+
+### Awaiting the owner's decision
+
+- **Saying that searches are sent.** Threat 27 records as open whether queries may be sent to the embedding provider at all. Until that is decided, the setting says nothing about search. Proposed line, if the owner wants it, shown only when the deployment has an embedding model set: "This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning."
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -1246,6 +1525,8 @@ Built as specified above. Notes from the build, for the designer's review:
 - Content that is being replaced stays readable at full contrast until its replacement arrives; waiting is said in words ("Searching…"), not by dimming.
 - A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
 - A step that shows something once cannot be dismissed by a tap outside it or by Escape.
+- A privacy control never shows a state the server does not hold, and a failed change says which way it still is.
+- "Saved" is never shown or announced before the server has confirmed the save.
 
 ## Stitch drift
 
@@ -1271,6 +1552,8 @@ Differences between the renders and this specification. Build to the specificati
 - "Settings - Tokens empty" reads "so you can turn one off"; the text is "so you can revoke one".
 - Behind each settings sheet the dimmed page is invented: a padlock in the top bar, serif token labels, chevrons, a red text "Revoke", the word "Active". Ignore it; the page is "Settings - Tokens list".
 - The token in "Settings - Token reveal" is a made-up example.
+- "Share - Saved, link" shows the page title on the row; a just-shared link is pending and its title is the address without `https://`, in `muted`. Its metadata line ends with " ·", which the item row never does, and "Reading this page…" renders red-brown; it is `pending`.
+- The Share and "Settings - Privacy and install" renders were checked against this file by eye for layout only; the copy tables here are the text.
 
 ## Directions considered
 
@@ -1284,8 +1567,8 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
-- Android share and install, import.
-- Settings other than capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
+- Import.
+- Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - On an item: delete, editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.
