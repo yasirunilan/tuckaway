@@ -560,6 +560,36 @@ describe("races with a second connection (threat 125)", () => {
     expect(await jobRows(id)).toEqual([]);
   });
 
+  // QA's finding on the first build: a batch that leaves out "don't analyze" read the setting without the lock.
+  it("a new import batch open first: the change waits for it, then turns it to \"don't analyze\", and its later images are not analyzed", async () => {
+    const batch = randomUUID();
+    const starting = await holdOpen(async (tx) => {
+      await asSession(tx, a);
+      await tx`set local role authenticated`;
+      await tx`insert into public.imports (id) values (${batch})`;
+    });
+    const turning = setSetting(a, true);
+    expect(await settlesWithin(turning, 500)).toBe(false);
+    await starting.commit();
+    await turning;
+    expect((await sql`select skip_ai from public.imports where id = ${batch}`)[0].skip_ai).toBe(true);
+    const image = randomUUID();
+    const saved = await a.client.from("items").insert({ id: image, kind: "image", file_path: `${a.id}/${image}.png`, import_id: batch }).select("status, skip_ai").single();
+    expect(saved.data).toEqual({ status: "ready", skip_ai: true });
+    expect(await jobRows(image)).toEqual([]);
+  });
+
+  it("the setting change open first: a new import batch waits for it, then follows the setting", async () => {
+    const change = await holdOpen(async (tx) => {
+      await tx`insert into public.user_settings (user_id, skip_ai_by_default) values (${a.id}, true) on conflict (user_id) do update set skip_ai_by_default = true`;
+    });
+    const batch = randomUUID();
+    const starting = Promise.resolve(a.client.from("imports").insert({ id: batch }).select("skip_ai").single());
+    expect(await settlesWithin(starting, 500)).toBe(false);
+    await change.commit();
+    expect((await starting).data).toEqual({ skip_ai: true });
+  });
+
   it("a retry open first: the change waits for it, then stops the retried item", async () => {
     const failed = await failedItem(a);
     const retrying = await holdOpen(async (tx) => {
@@ -748,6 +778,20 @@ describe("the catalog", () => {
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { name: "skip_ai_lock_key", definer: false, config: ['search_path=""'], authenticated: false, anon: false, service_role: false },
       { name: "user_settings_after_write", definer: true, config: ['search_path=""'], authenticated: false, anon: false, service_role: false },
+    ]);
+  });
+
+  it("takes the account's lock in every database function that reads the setting, except the change itself", async () => {
+    const readers = await sql`
+      select n.nspname || '.' || p.proname as name, p.prosrc ~ 'skip_ai_lock_key' as locks
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname in ('public', 'private') and p.prosrc ~ 'public\.user_settings'
+       order by 1`;
+    expect(readers.map((row) => ({ ...row }))).toEqual([
+      { name: "private.imports_before_insert", locks: true },
+      { name: "private.items_before_insert", locks: true },
+      // The change itself reads the row it was fired for (`new`), not the table.
+      { name: "public.retry_item", locks: true },
     ]);
   });
 

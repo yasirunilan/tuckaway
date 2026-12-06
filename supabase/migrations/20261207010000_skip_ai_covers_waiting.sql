@@ -6,7 +6,8 @@
 --     waiting items "don't analyze" and ready, closes their queued jobs, and
 --     turns the owner's batches that still analyze to "don't analyze", in
 --     the same transaction as the change
---   * items_before_insert: takes the account's lock, shared, first
+--   * items_before_insert, imports_before_insert: take the account's lock,
+--     shared, first
 --   * retry_item: takes the account's lock, shared, first, and refuses while
 --     the setting is on (`setting_on`)
 --   * fail_job, release_job: a job whose item is "don't analyze" by now ends
@@ -19,10 +20,12 @@
 -- ---------------------------------------------------------------------------
 -- skip_ai_lock_key: the advisory lock key of one account
 --
--- Every save and every retry takes it in shared mode, first; turning the
--- setting on takes it in exclusive mode before it looks for waiting items. So
--- a save either commits before the sweep, and is swept, or reads the setting
--- after it, and is saved "don't analyze" (threat 125). Two accounts whose
+-- Every save, every new import batch and every retry takes it in shared mode,
+-- first; turning the setting on takes it in exclusive mode before it looks
+-- for waiting items. So a save or a batch either commits before the sweep,
+-- and is swept, or reads the setting after it, and is saved "don't analyze"
+-- (threat 125). These, with retry_item, are every reader of the setting in
+-- the database. Two accounts whose
 -- keys collide only wait for each other's sweep, for milliseconds; nothing
 -- depends on the key being unique.
 -- ---------------------------------------------------------------------------
@@ -192,6 +195,41 @@ end;
 $$;
 
 revoke all on function private.items_before_insert() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- imports_before_insert: from 20261206190000_imports.sql, with the account's
+-- lock taken first
+--
+-- A batch that leaves out "don't analyze" reads the owner's setting. Shared,
+-- and first, as for an item: a batch either commits before the change, and
+-- is turned to "don't analyze" by it, or reads the setting after it. Taken
+-- whatever the request says, so every batch insert is ordered against the
+-- change: one that asks for analysis and commits first is turned by it too,
+-- and one that asks after it is the owner's choice while the setting is on,
+-- as for an item (threat 102).
+--
+-- Lock order: the account's lock, then the new import row.
+-- ---------------------------------------------------------------------------
+create or replace function private.imports_before_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform pg_catalog.pg_advisory_xact_lock_shared(private.skip_ai_lock_key(new.user_id));
+
+  if new.skip_ai is null then
+    select s.skip_ai_by_default into new.skip_ai
+      from public.user_settings s
+     where s.user_id = new.user_id;
+    new.skip_ai := coalesce(new.skip_ai, false);
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.imports_before_insert() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
 -- retry_item: from 20261206090000_retry_item.sql, with the account's lock

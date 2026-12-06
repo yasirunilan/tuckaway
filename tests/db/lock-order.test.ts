@@ -382,7 +382,7 @@ describe("turning the setting on, against every other writer at once", () => {
     return id;
   }
 
-  it.each(OPS)(`the change, $name, the owner's delete, a retry and an import save together, ${RACES} times: no deadlock, nothing left waiting`, async (op) => {
+  it.each(OPS)(`the change, $name, the owner's delete, a retry, an import save and a new batch together, ${RACES} times: no deadlock, nothing left waiting`, async (op) => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
       await sql`delete from public.user_settings where user_id = ${a.id}`;
@@ -395,7 +395,8 @@ describe("turning the setting on, against every other writer at once", () => {
       if (created.error) throw new Error(`import: ${created.error.message}`);
       const imageId = randomUUID();
 
-      const [changed, worker, deleted, retried, imported] = await heldQueue(() =>
+      const newBatch = randomUUID();
+      const [changed, worker, deleted, retried, imported, started] = await heldQueue(() =>
         Promise.all([
           turnOn(),
           op.call(running),
@@ -405,12 +406,20 @@ describe("turning the setting on, against every other writer at once", () => {
             .from("items")
             .insert({ id: imageId, kind: "image", file_path: `${a.id}/${imageId}.png`, import_id: batch })
             .then(({ error }) => (error ? `error:${error.code}` : "saved")),
+          // A new batch that leaves its choice to the setting.
+          a.client
+            .from("imports")
+            .insert({ id: newBatch })
+            .then(({ error }) => (error ? `error:${error.code}` : "started")),
         ]),
       );
       tally(outcomes, `${worker}/${retried}`);
       expect(changed).toBe("on");
       expect(deleted).toBe("deleted:1");
       expect(imported).toBe("saved");
+      expect(started).toBe("started");
+      // Before the change: turned by it. After: it read the setting on.
+      expect((await sql`select skip_ai from public.imports where id = ${newBatch}`)[0].skip_ai).toBe(true);
       expect(worker).not.toMatch(/^error:/);
       // Before the change: queued, and then stopped by it. After: refused.
       expect(["queued", "setting_on"]).toContain(retried);
