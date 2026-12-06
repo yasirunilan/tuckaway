@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "./routes";
-import { isSessionEnded, sessionEnded, sessionIsLive, signedOutIfEnded, type ProbeClient } from "./session-ended";
+import { isSessionEnded, PROBE_TIMEOUT_MS, sessionEnded, sessionIsLive, signedOutIfEnded, type ProbeClient } from "./session-ended";
 
 // The answer PostgREST gives when guard.check_request refuses an ended session.
 const ENDED = { code: "session_ended", message: "This session has ended. Sign in again.", details: null, hint: null };
@@ -52,6 +52,23 @@ describe("sessionIsLive", () => {
       expect(await sessionIsLive(client(answer))).toBeNull();
     }
     expect(await sessionIsLive(client(new TypeError("fetch failed")))).toBeNull();
+  });
+
+  it("gives up on a database that never answers: null within the timeout, with the call aborted", async () => {
+    let signal: AbortSignal | undefined;
+    const never = new Promise<never>(() => {});
+    const hanging: ProbeClient = { rpc: () => Object.assign(never, { abortSignal: (given: AbortSignal) => ((signal = given), never) }) };
+    const started = Date.now();
+    expect(await sessionIsLive(hanging, 50)).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(signal?.aborted).toBe(true);
+    // A client that cannot abort is still waited out.
+    expect(await sessionIsLive({ rpc: () => never }, 50)).toBeNull();
+    expect(await sessionEnded(hanging)).toBe(false);
+  });
+
+  it("waits about a second and a half at most by default", () => {
+    expect(PROBE_TIMEOUT_MS).toBe(1_500);
   });
 
   it("sessionEnded is true only for a definite end", async () => {

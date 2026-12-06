@@ -74,9 +74,10 @@ export async function proxy(request: NextRequest) {
     // everywhere" on another device, the account deleted). The visitor is
     // signed out from here on: this browser's session cookies are cleared,
     // on the reply and on the request, so no page or endpoint behind this
-    // proxy sees them. Any other answer, including none, lets the request
-    // through: the database still refuses its data, and an outage must not
-    // sign everyone out (threat 124).
+    // proxy sees them. Any other answer, including none within the probe's
+    // 1.5 seconds, lets the request through: the database still refuses its
+    // data, and an outage must neither sign everyone out nor hold every
+    // request up (threat 124).
     signedIn = false;
     ended = true;
     try {

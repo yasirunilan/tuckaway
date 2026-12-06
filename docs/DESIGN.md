@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -948,6 +948,10 @@ On this device: the same clean-up as "Sign out" (marker, import records, share i
 - **The 5-minute check while a tab is visible** (question 5) changes no wording: "the next time they load anything" stays true, and the check only makes it sooner. Awaiting the owner's decision.
 - **`signed_out` keeps the sheet open** instead of going to sign-in, as the plan proposed. Designer's recommendation; for the architect and developer to agree.
 - **"Also revoke recent tokens"** (question 3) is not designed. If wanted later, it is a checkbox in this confirmation, off by default, under the token line.
+
+### Built in USE-48
+
+- **The sheet's `signed_out` state is a fallback that is rarely seen.** When this browser's session has already ended, the proxy answers the press before the server function can, and the page lands on sign-in with "You were signed out on this device." instead; the sheet's message stays for the case where the proxy let the request through.
 
 ## Item detail (USE-21)
 

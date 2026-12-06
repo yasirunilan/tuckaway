@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const request = { headers: new Headers() };
 const session = { user: null as { id: string } | null, asked: 0 };
 // What the database says about the session: the probe's answer.
-const probe = { answer: { data: true as unknown, error: null as unknown }, asked: 0 };
+const probe = { answer: { data: true as unknown, error: null as unknown } as { data: unknown; error: unknown } | "never", asked: 0 };
 
 vi.mock("next/headers", () => ({ headers: async () => request.headers }));
 vi.mock("@/lib/supabase/server", () => ({
@@ -15,7 +15,7 @@ vi.mock("@/lib/supabase/server", () => ({
     rpc: async (name: string) => {
       if (name !== "session_is_live") throw new Error(`unexpected rpc ${name}`);
       probe.asked += 1;
-      return probe.answer;
+      return probe.answer === "never" ? new Promise(() => {}) : probe.answer;
     },
   }),
 }));
@@ -66,6 +66,13 @@ describe("checkCaller", () => {
       probe.answer = answer;
       expect(await checkCaller(OWNER)).toEqual({ user: { id: OWNER }, live: null });
     }
+  });
+
+  it("does not wait for a database that never answers: it lets the session through as unclear within the timeout", async () => {
+    probe.answer = "never";
+    const started = Date.now();
+    expect(await checkCaller(OWNER)).toEqual({ user: { id: OWNER }, live: null });
+    expect(Date.now() - started).toBeLessThan(2_500);
   });
 
   it("asks the database only once the session and the account are known to be right", async () => {
