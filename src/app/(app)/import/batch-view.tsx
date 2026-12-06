@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { BUTTON_LINK, Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { pauseAnnouncement, pausedNow } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
 import { checkImport, type ReadCounts } from "@/lib/import/client";
 import { browserRecordStore } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
@@ -16,6 +18,7 @@ import { saveImage } from "@/lib/save/client";
 import { prepareImage } from "@/lib/save/prepare";
 import { shrinkImage } from "@/lib/save/shrink";
 
+import { PausedNotice, usePauseClock } from "../budget-notice";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "./parts";
 
 // A running import, and everything after it starts: paused, connection lost,
@@ -104,9 +107,16 @@ function useRegion(): [string, (text: string) => void, () => void] {
 
 const IN_PROGRESS: readonly Phase[] = ["running", "paused", "offline"];
 
-type Props = { owner: string; started: Started; onImportMore(): void };
+type Props = {
+  owner: string;
+  started: Started;
+  onImportMore(): void;
+  /** The daily AI ceiling as the page last heard it (USE-38); each check brings it again. */
+  budget?: BudgetStatus | null;
+  serverNow?: number;
+};
 
-export function BatchView({ owner, started, onImportMore }: Props) {
+export function BatchView({ owner, started, onImportMore, budget: firstBudget = null, serverNow = 0 }: Props) {
   const router = useRouter();
   const [store] = useState(() => createImportStore(started.batch));
   const [driver] = useState(() =>
@@ -122,6 +132,11 @@ export function BatchView({ owner, started, onImportMore }: Props) {
   const [status, announce] = useRegion();
   const [alert, alarm, clearAlert] = useRegion();
   const [reading, setReading] = useState<ReadCounts | null>(null);
+  const [budget, setBudget] = useState<BudgetStatus | null>(firstBudget);
+  const clock = usePauseClock(serverNow);
+  const paused = pausedNow(budget, clock.now);
+  // A pause is said once in a visit, the first time a check reports one.
+  const announcedPause = useRef(false);
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const pausedByLeaving = useRef(false);
@@ -305,6 +320,15 @@ export function BatchView({ owner, started, onImportMore }: Props) {
           if (result.error === "signed_out" || result.error === "account_changed") return store.dispatch({ type: result.error });
         } else {
           setReading(result.counts);
+          if (result.budget) {
+            setBudget(result.budget);
+            const now = Date.now();
+            const pausedAt = pausedNow(result.budget, now);
+            if (pausedAt && result.counts.pending > 0 && !announcedPause.current) {
+              announcedPause.current = true;
+              announce(pauseAnnouncement(result.budget, pausedAt, now));
+            }
+          }
           if (done && result.counts.pending === 0) {
             if (!allRead.current && result.counts.ready + result.counts.failed > 0) {
               allRead.current = true;
@@ -399,7 +423,14 @@ export function BatchView({ owner, started, onImportMore }: Props) {
         </>
       )}
 
-      {done ? <Reading skipAi={batch.skipAi} saved={counts.saved} reading={reading} /> : null}
+      {done ? (
+        <Reading
+          skipAi={batch.skipAi}
+          saved={counts.saved}
+          reading={reading}
+          pause={budget && paused ? { budget, paused, now: clock.now, inBrowser: clock.inBrowser } : null}
+        />
+      ) : null}
 
       <div className={BUTTONS}>
         {IN_PROGRESS.includes(phase) ? (
@@ -596,7 +627,10 @@ function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
 }
 
 /** Reading, under the paragraph of Finished and Cancelled: from the server's check. */
-function Reading({ skipAi, saved, reading }: { skipAi: boolean; saved: number; reading: ReadCounts | null }) {
+type Pause = { budget: BudgetStatus; paused: NonNullable<BudgetStatus["paused"]>; now: number; inBrowser: boolean };
+
+/** Exported for tests. */
+export function Reading({ skipAi, saved, reading, pause }: { skipAi: boolean; saved: number; reading: ReadCounts | null; pause: Pause | null }) {
   if (saved === 0) return null;
   if (skipAi) {
     return (
@@ -618,7 +652,14 @@ function Reading({ skipAi, saved, reading }: { skipAi: boolean; saved: number; r
           { label: "Couldn't read", value: reading?.failed ?? 0, danger: (reading?.failed ?? 0) > 0, icon: (reading?.failed ?? 0) > 0 ? <ErrorIcon /> : undefined },
         ]}
       />
-      <p className="mt-3 text-meta text-muted">{waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : `All ${n((reading?.ready ?? 0) + (reading?.failed ?? 0))} are read.`}</p>
+      {waiting > 0 && pause ? (
+        // While a daily AI ceiling holds reading back, keeping the screen open reads nothing faster (USE-38).
+        <PausedNotice budget={pause.budget} paused={pause.paused} now={pause.now} inBrowser={pause.inBrowser} where={{ place: "import", waiting }} className="mt-3" />
+      ) : (
+        <p className="mt-3 text-meta text-muted">
+          {waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : `All ${n((reading?.ready ?? 0) + (reading?.failed ?? 0))} are read.`}
+        </p>
+      )}
     </section>
   );
 }

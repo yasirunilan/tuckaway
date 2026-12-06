@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getUser, requireUser } from "@/lib/auth/session";
+import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
@@ -22,6 +23,7 @@ export const itemsDeps: ItemsDeps = {
   },
   storageBase: () => supabaseEnv().url,
   log: (line) => console.log(line),
+  budget: (supabase) => readOwnBudgetStatus(supabase, Date.now()),
 };
 
 export type FirstPage = {
@@ -33,6 +35,8 @@ export type FirstPage = {
   skipAi: SkipAiValue | null;
   /** Imported images waiting to be read, folded into one row (USE-24). Null when none wait or it could not be read. */
   importBacklog: ImportBacklog | null;
+  /** The daily AI ceiling as it stands for the owner (USE-38). Null when it could not be read. */
+  budget: BudgetStatus | null;
   loadedAt: number;
 };
 
@@ -55,8 +59,13 @@ export async function loadFirstPage(): Promise<FirstPage> {
       return null;
     }
   };
-  const [page, skipAi, importBacklog] = await Promise.all([list(), readSkipAiByDefault(supabase, user.id), readImportBacklog(supabase)]);
-  return { owner: user.id, page, skipAi, importBacklog, loadedAt: Date.now() };
+  const [page, skipAi, importBacklog, budget] = await Promise.all([
+    list(),
+    readSkipAiByDefault(supabase, user.id),
+    readImportBacklog(supabase),
+    readOwnBudgetStatus(supabase, Date.now()),
+  ]);
+  return { owner: user.id, page, skipAi, importBacklog, budget, loadedAt: Date.now() };
 }
 
 /** What the three item endpoints run with in the app: the same wiring as the list, and a clock. */

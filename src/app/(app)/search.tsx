@@ -132,6 +132,8 @@ type SearchAreaProps = {
   children(searching: boolean): ReactNode;
   /** For tests, which have no other way to start from results. */
   initial?: SearchState;
+  /** Shown under the box whatever is below it, so it does not move while a query is typed: the paused notice (USE-38). */
+  notice?: ReactNode;
 };
 
 /**
@@ -139,7 +141,7 @@ type SearchAreaProps = {
  * results in its place. The content is not unmounted by typing: whatever was
  * on screen stays, at full strength, until its replacement arrives.
  */
-export function SearchArea({ owner, now, timeZone, children, initial }: SearchAreaProps) {
+export function SearchArea({ owner, now, timeZone, children, initial, notice }: SearchAreaProps) {
   const search = useSearch(owner, initial);
   const { state, clear } = search;
   const box = useRef<HTMLInputElement>(null);
@@ -236,6 +238,8 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
           ) : null}
         </div>
       </div>
+
+      {notice}
 
       {/* Written once each time a search settles. Never the query, never while typing. */}
       <p role="status" className="sr-only">

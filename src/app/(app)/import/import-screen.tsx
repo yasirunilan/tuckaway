@@ -6,12 +6,15 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
+import { backlogNote, pausedNow } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
 import { createImport, type CallError } from "@/lib/import/client";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
 import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match } from "@/lib/import/state";
 import { getSkipAiByDefault } from "@/lib/settings/manage";
 import { callServer } from "@/lib/tokens/call";
 
+import { usePauseClock } from "../budget-notice";
 import { SignedOut } from "../settings/messages";
 import { BatchView, type Started } from "./batch-view";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, StatusLine } from "./parts";
@@ -44,6 +47,10 @@ type Props = {
   skipAiByDefault: boolean | null;
   /** Imported images of earlier imports still waiting to be read. */
   backlogWaiting: number | null;
+  /** The daily AI ceiling as the server saw it when the page loaded (USE-38). Null when it could not be read. */
+  budget?: BudgetStatus | null;
+  /** When the server read it, for the first render. */
+  serverNow?: number;
 };
 
 type Chosen = { files: File[]; choice: Choice };
@@ -56,7 +63,9 @@ type View =
   | { kind: "batch"; started: Started }
   | { kind: "account_changed" };
 
-export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) {
+export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = null, serverNow = 0 }: Props) {
+  const clock = usePauseClock(serverNow);
+  const paused = pausedNow(budget, clock.now);
   const router = useRouter();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
@@ -206,6 +215,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
       <BatchView
         owner={owner}
         started={view.started}
+        budget={budget}
+        serverNow={serverNow}
         onImportMore={() => {
           focusNext.current = "heading";
           setView({ kind: "start", chosen: null });
@@ -342,9 +353,16 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
           <div className="mt-4 flex flex-col gap-2">
             {skipAi ? <Note icon={<EyeOffIcon />}>They won&apos;t be sent to an AI provider.</Note> : <Note icon={<InfoIcon />}>If you import them, they will be sent to an AI provider to describe them for search.</Note>}
             {backlogWaiting ? (
-              <Note tone="pending" icon={<Spinner />}>
-                {n(backlogWaiting)} imported {backlogWaiting === 1 ? "image is" : "images are"} still being read.
-              </Note>
+              budget && paused ? (
+                // While a daily AI ceiling holds reading back: no spinner, and when it goes on (USE-38).
+                <Note tone="pending" icon={<PauseCircleIcon />}>
+                  {backlogNote(backlogWaiting, budget, paused, clock.now, clock.inBrowser)}
+                </Note>
+              ) : (
+                <Note tone="pending" icon={<Spinner />}>
+                  {n(backlogWaiting)} imported {backlogWaiting === 1 ? "image is" : "images are"} still being read.
+                </Note>
+              )
             ) : null}
           </div>
         </>

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import { budgetArgs, nextUtcMidnight, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
+import { budgetArgs, nextUtcMidnight, readBudgetSettings, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
 
 // The signed-in user's side of the daily AI ceiling (USE-38): their own spend
 // today and the verdict, read through `ai_budget_for_me` with their own
@@ -47,6 +47,32 @@ export type BudgetStatus = {
   paused: null | "user" | "deployment" | "off";
   resumesAt: string | null;
 };
+
+/**
+ * The caller's status for a screen, read with their own session, or null
+ * when the settings are wrong or the database did not answer: the screens
+ * then show no notice. Never throws.
+ */
+export async function readBudgetStatus(
+  supabase: SupabaseClient,
+  settings: () => BudgetSettings,
+  now: number,
+  timeoutMs = 5000,
+): Promise<BudgetStatus | null> {
+  let budget: BudgetSettings;
+  try {
+    budget = settings();
+  } catch {
+    return null;
+  }
+  const own = await readOwnBudget(supabase, budget, timeoutMs);
+  return own ? toBudgetStatus(own, budget, now) : null;
+}
+
+/** `readBudgetStatus` with the deployment's own settings, for pages and routes that hold no AI code of their own. */
+export function readOwnBudgetStatus(supabase: SupabaseClient, now: number): Promise<BudgetStatus | null> {
+  return readBudgetStatus(supabase, () => readBudgetSettings(), now);
+}
 
 export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: number): BudgetStatus {
   const ceiling = own.verdict === "user" ? budget.userCeilingUsd : budget.deploymentCeilingUsd;

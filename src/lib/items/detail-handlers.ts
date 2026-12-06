@@ -11,7 +11,7 @@ import { itemLogLine, type ItemLogFields } from "./log";
 // session, so row-level security decides whether the item exists for them.
 // None takes a parameter that names a user, a path or a size.
 
-export type ItemDetailDeps = ItemsDeps & { now(): number };
+export type ItemDetailDeps = Omit<ItemsDeps, "budget"> & { now(): number };
 
 /** `{}` is two bytes. Anything much longer is not the request this endpoint takes. */
 export const MAX_BODY_BYTES = 64;
