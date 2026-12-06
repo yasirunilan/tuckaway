@@ -21,3 +21,13 @@ export function meaningFromEnv(env: Record<string, string | undefined> = process
     return { state: "config_error" };
   }
 }
+
+/**
+ * Whether a search sends what is typed to the embedding provider: exactly when
+ * the meaning half is on. Off and wrongly set both search by keyword alone, so
+ * no query leaves the app's own server. Settings says so in "New items"
+ * (USE-55, threat 27).
+ */
+export function searchSendsQueries(env: Record<string, string | undefined> = process.env): boolean {
+  return meaningFromEnv(env).state === "on";
+}

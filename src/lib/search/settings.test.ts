@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_SEARCH_SETTINGS, readSearchSettings, SearchConfigError } from "./config";
 import { createSearchLogger, safeSearchLogFields } from "./log";
-import { meaningFromEnv } from "./meaning";
+import { meaningFromEnv, searchSendsQueries } from "./meaning";
 import { cleanQuery, MAX_QUERY_LENGTH, parseSearch } from "./query";
 
 describe("search settings", () => {
@@ -61,6 +61,16 @@ describe("the meaning half, from settings", () => {
     ["a search setting outside its range", { AI_EMBED_PROVIDER: "fake", SEARCH_EMBED_TIMEOUT_MS: "5" }],
   ])("is a configuration error with %s", (_name, env) => {
     expect(meaningFromEnv(env)).toEqual({ state: "config_error" });
+  });
+
+  it("sends queries to the provider only when the meaning half is on", () => {
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake" })).toBe(true);
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "openai", AI_EMBED_MODEL: "text-embedding-3-small", AI_EMBED_API_KEY: "k" })).toBe(true);
+    // No model: keyword only.
+    expect(searchSendsQueries({})).toBe(false);
+    expect(searchSendsQueries({ AI_DESCRIBE_PROVIDER: "openai" })).toBe(false);
+    // Wrong settings: keyword only, so nothing is sent either.
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "openai", AI_EMBED_MODEL: "text-embedding-3-small" })).toBe(false);
   });
 });
 

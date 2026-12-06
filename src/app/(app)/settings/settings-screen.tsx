@@ -177,6 +177,8 @@ type SettingsScreenProps = {
   initial: TokenSummary[] | null;
   /** "Don't analyze new items", or null when it could not be read. */
   skipAiByDefault: boolean | null;
+  /** Whether search sends what is typed to the AI provider, which is so when an embedding model is set. */
+  searchSendsQueries: boolean;
   serverNow: number;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
@@ -197,7 +199,7 @@ export function SettingsScreen(props: SettingsScreenProps) {
   return state.stale ? <StaleNotice notSignedOut={notSignedOut} /> : <Settings {...props} onEverywhereRefused={() => setNotSignedOut(true)} />;
 }
 
-function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, skipAiState, everywhereState, importOnDevice, onEverywhereRefused }: SettingsScreenProps & { onEverywhereRefused(): void }) {
+function Settings({ owner, email, initial, skipAiByDefault, searchSendsQueries, serverNow, state, skipAiState, everywhereState, importOnDevice, onEverywhereRefused }: SettingsScreenProps & { onEverywhereRefused(): void }) {
   const { dispatch: tell } = useSave();
   const unfinished = useUnfinishedImport(owner);
   const [screen, act] = useReducer(tokenScreenReducer, state ?? initialTokenScreen(initial));
@@ -309,7 +311,7 @@ function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, sk
   return (
     <>
       <PageHeading />
-      <NewItems owner={owner} initial={skipAiByDefault} headingClassName={SECTION_LABEL} state={skipAiState} />
+      <NewItems owner={owner} initial={skipAiByDefault} searchSendsQueries={searchSendsQueries} headingClassName={SECTION_LABEL} state={skipAiState} />
       <InstallSection />
       <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
       <ExportSection headingClassName={SECTION_LABEL} />

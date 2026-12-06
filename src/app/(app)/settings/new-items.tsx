@@ -21,6 +21,9 @@ const SWITCH_ID = "setting-skip-ai";
 const LABEL = "Don't analyze new items";
 const HELPER = "New items are never sent to an AI provider, and search finds them only by their link and your note.";
 const NOTE = "This changes only items you save from now on.";
+// The switch is about items. Without this an owner could read it as covering
+// search too, which it does not (threat 27).
+const SEARCH_SENT = "This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning.";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
@@ -42,12 +45,14 @@ type NewItemsProps = {
   owner: string;
   /** What the server held when the page was drawn, or null when it could not be read. */
   initial: boolean | null;
+  /** Whether search sends what is typed to the AI provider: true when an embedding model is set. */
+  searchSendsQueries: boolean;
   headingClassName: string;
   /** For tests: the state to start from. */
   state?: SkipAiSection;
 };
 
-export function NewItems({ owner, initial, headingClassName, state }: NewItemsProps) {
+export function NewItems({ owner, initial, searchSendsQueries, headingClassName, state }: NewItemsProps) {
   const { dispatch: tell } = useSave();
   const [section, act] = useReducer(skipAiReducer, state ?? initialSkipAiSection(initial));
   const shown = shownSkipAi(section);
@@ -133,6 +138,8 @@ export function NewItems({ owner, initial, headingClassName, state }: NewItemsPr
           </div>
         </div>
       )}
+      {/* About search, not the setting: shown however the setting stands, even when it could not be read. */}
+      {searchSendsQueries ? <p className="mt-2 px-4 text-meta text-muted md:px-0">{SEARCH_SENT}</p> : null}
       <p role="status" className="sr-only">
         {section.announcement}
       </p>
