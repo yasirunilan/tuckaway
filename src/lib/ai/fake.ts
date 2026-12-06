@@ -365,6 +365,13 @@ export type FakeLanguageOptions = FakeAnswer & {
    * test's made-up content in memory; the meter stays numbers only.
    */
   seen?: (FakeSeen | null)[];
+  /**
+   * Filled, one entry per request, with everything the request carried
+   * besides its prompt and its stop signal: the provider options, the
+   * headers, the response format and every other setting. A test can check
+   * that nothing of an item travels outside the item part.
+   */
+  settings?: Record<string, unknown>[];
   /** Hidden reasoning tokens spent on every call, unless the call asks for no reasoning. */
   reasoningTokens?: number;
   /**
@@ -390,13 +397,20 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
   const model = new MockLanguageModelV4({
     provider: "fake",
     modelId: "describe-v1",
-    doGenerate: async ({ prompt, maxOutputTokens, reasoning, responseFormat }) => {
+    doGenerate: async (received) => {
+      const { prompt, maxOutputTokens, reasoning, responseFormat } = received;
       // The mock keeps every call it receives. Drop them, so item content
       // does not pile up in memory.
       model.doGenerateCalls.length = 0;
 
       const request = readRequest(prompt);
       options.seen?.push(request.item);
+      if (options.settings) {
+        const settings: Record<string, unknown> = { ...received };
+        delete settings.prompt;
+        delete settings.abortSignal;
+        options.settings.push(settings);
+      }
 
       // A refused or failed request bills nothing and reports no usage.
       const failure = options.failures?.[requests++] ?? null;

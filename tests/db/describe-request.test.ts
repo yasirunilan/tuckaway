@@ -242,7 +242,8 @@ describe("each describe request", () => {
     const alices = await saveAndClaim(a, { kind: "note", note: aliceNote });
     const bobs = await saveAndClaim(b, { kind: "note", note: bobNote });
     const seen: (FakeSeen | null)[] = [];
-    const { ai, meter } = fakeAi({ seen });
+    const settings: Record<string, unknown>[] = [];
+    const { ai, meter } = fakeAi({ seen, settings });
 
     const outcomes = await Promise.all([work(alices, ai), work(bobs, ai)]);
 
@@ -251,6 +252,14 @@ describe("each describe request", () => {
     // Two requests, each one whole note and nothing else.
     expect(seen).toHaveLength(2);
     expect(seen).toEqual(expect.arrayContaining([{ source: "note", text: aliceNote }, { source: "note", text: bobNote }]));
+    // Nor does either note travel outside the item part: not in the provider
+    // options, the headers or any other setting of either request.
+    expect(settings).toHaveLength(2);
+    for (const sent of settings) {
+      expect(Object.keys(sent)).toEqual(expect.arrayContaining(["providerOptions", "headers", "responseFormat"]));
+      const all = JSON.stringify(sent);
+      for (const word of ["zq3mark", "zq4mark", "alice only", "bob only", aliceNote, bobNote]) expect(all).not.toContain(word);
+    }
     // Each job stored the description of the request that held its own item.
     const [aliceContent, bobContent] = [await contentOf(alices.itemId), await contentOf(bobs.itemId)];
     expect(aliceContent).toMatchObject({ user_id: a.id, title: titleFor(aliceNote) });

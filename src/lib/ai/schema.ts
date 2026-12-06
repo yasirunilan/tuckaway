@@ -51,11 +51,14 @@ export const ITEM_TYPE_DEFINITIONS: Readonly<Record<ItemType, string>> = {
  * repeat the rules of the instructions: a provider may not pass them on.
  */
 export const describeSchema = z.object({
-  title: z.string().min(1).describe("A short, specific title of at most 12 words, in the item's own language and script."),
+  title: z
+    .string()
+    .min(1)
+    .describe("A short, specific title of at most 12 words, in the language of the item's own main text and its script, never translated and with no translation added."),
   summary: z
     .string()
     .describe(
-      "Two or three sentences in the item's own language and script, saying what the item is and why someone might have saved it. A note is a note: never call it an article or a web page.",
+      "Two or three sentences in the language of the item's own main text and its script, never translated and with no translation added, saying what the item is and why someone might have saved it. Dates and amounts exactly as the item shows them. A note is a note: never call it an article or a web page.",
     ),
   itemType: z.enum(ITEM_TYPES).describe("The one type from the list in the instructions that says what the whole item is. A note saved in the app is always note."),
   tags: z

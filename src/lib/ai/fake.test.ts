@@ -181,6 +181,20 @@ describe("the fake provider", () => {
     }
   });
 
+  it("records what each request carried besides its prompt: the provider options, the headers and every other setting", async () => {
+    const settings: Record<string, unknown>[] = [];
+    const ai = createAiAdapter({
+      describe: { model: createFakeLanguageModel({ settings }), id: "fake/describe-v1", providerOptions: { gateway: { only: ["anthropic"] } } },
+      embed: null,
+    });
+    await ai.describe({ kind: "text", source: "note", text: "zq9mark buy oat milk" });
+    expect(settings).toHaveLength(1);
+    expect(settings[0]).toMatchObject({ providerOptions: { gateway: { only: ["anthropic"] } }, maxOutputTokens: 1000, responseFormat: { type: "json" } });
+    expect(Object.keys(settings[0])).toEqual(expect.arrayContaining(["headers", "providerOptions", "responseFormat", "temperature", "tools", "toolChoice"]));
+    expect(settings[0]).not.toHaveProperty("prompt");
+    expect(JSON.stringify(settings[0])).not.toContain("zq9mark");
+  });
+
   it("answers the type and tags a test asks for, whatever the item", async () => {
     const { ai } = seeing({ itemType: "receipt", tags: ["shop", "total"] });
     expect(await ai.describe({ kind: "text", source: "page", text: "A page", url: "https://a.test/" })).toMatchObject({ status: "ok", description: { itemType: "receipt", tags: ["shop", "total"] } });
