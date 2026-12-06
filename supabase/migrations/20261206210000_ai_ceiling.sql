@@ -3,12 +3,14 @@
 -- The ceiling is money, worked out from the token counters that usage already
 -- keeps: describe input, describe output, and embeddings (items and search
 -- queries use the same embed model). The prices and the two ceilings are
--- settings of the app, passed in on every check; nothing about them is
+-- settings of the app, passed in on every worker check; nothing about them is
 -- stored. Spend is summed over today's UTC rows only, for the user's own row
 -- and over every row of the day.
 --
--- No table is created. Signed-in users keep exactly the privileges on usage
--- they had: they read their own row and write nothing.
+-- One table is created, in `private`: the record that the deployment's
+-- ceiling was reached today (see private.deployment_pauses below). Signed-in
+-- users keep exactly the privileges on usage they had: they read their own
+-- row and write nothing.
 
 -- ---------------------------------------------------------------------------
 -- The deployment's total for a day is a sum over every account's row.
@@ -172,16 +174,46 @@ grant execute on function public.release_job(uuid, uuid, uuid, text, boolean, in
   to service_role;
 
 -- ---------------------------------------------------------------------------
--- private.ai_budget: today's spend against the two ceilings.
+-- private.deployment_pauses: the one fact signed-in users may learn about the
+-- deployment's spending, that it reached its daily ceiling today.
+--
+-- The worker's check writes it (ai_budget_for_job, below) when the
+-- deployment's ceiling is reached, and removes it when a later check finds
+-- the deployment under its ceiling again (the deployer raised it). One row per
+-- UTC day at most. `user_id` is the account whose job met the ceiling: it is
+-- never shown to anyone, and goes with that account. Nobody but the worker's
+-- check and ai_budget_for_me reaches the table: it is in `private`, which the
+-- database API does not serve, row-level security is on with no policy, and
+-- signed-in users and visitors have no privilege on it (rule 1;
+-- tests/db/budget.test.ts).
+--
+-- Why a recorded fact and not a sum: a signed-in user who could ask for the
+-- deployment's verdict against ceilings and prices of their own choosing
+-- could recover other accounts' token counts exactly (QA of USE-38, threat
+-- 111). The ceilings and prices live in the app's settings, not here, so the
+-- database cannot work the verdict out for a user without being told them.
+-- ---------------------------------------------------------------------------
+create table private.deployment_pauses (
+  day         date primary key,
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  recorded_at timestamptz not null default pg_catalog.now()
+);
+
+alter table private.deployment_pauses enable row level security;
+
+revoke all on private.deployment_pauses from public, anon, authenticated;
+grant select, insert, delete on private.deployment_pauses to service_role;
+
+-- ---------------------------------------------------------------------------
+-- private.ai_budget: today's spend against the two ceilings, for the worker.
 --
 -- Spend is tokens times price, in US dollars, with prices per million
 -- tokens. Pending tokens (spent by a job but not written yet) count toward
 -- both totals. `spend >= ceiling` means stop, so a ceiling of 0 stops paid
 -- calls even when every price is 0.
 --
--- It returns the verdict and the user's own spend, never a row, an id or
--- another account's figure. It takes no locks: it is a read, made before a
--- call, and the overshoot that allows is stated in threat 110.
+-- It takes no locks: it is a read, made before a call, and the overshoot that
+-- allows is stated in threat 110. Only the service role can run it.
 -- ---------------------------------------------------------------------------
 create function private.ai_budget(
   p_user_id            uuid,
@@ -194,7 +226,7 @@ create function private.ai_budget(
   p_user_ceiling       numeric,
   p_deployment_ceiling numeric
 )
-returns table (verdict text, user_spent numeric)
+returns table (verdict text, deployment_reached boolean)
 language plpgsql
 stable
 security invoker
@@ -236,12 +268,12 @@ begin
        where u.day = v_day
     ) c;
 
+  deployment_reached := v_all + v_pending >= p_deployment_ceiling;
   verdict := case
     when v_user + v_pending >= p_user_ceiling then 'user'
-    when v_all + v_pending >= p_deployment_ceiling then 'deployment'
+    when deployment_reached then 'deployment'
     else 'open'
   end;
-  user_spent := v_user;
   return next;
 end;
 $$;
@@ -260,6 +292,10 @@ grant execute on function private.ai_budget(uuid, bigint, bigint, bigint, numeri
 -- verdict leaves the function: no row, id or figure of any account.
 -- Awaiting the owner's decision: whether this fits rule 2 as written (see
 -- docs/ARCHITECTURE.md section 6).
+--
+-- It also keeps today's row in private.deployment_pauses true: written when
+-- the deployment's ceiling is reached, removed when it is not. Earlier days'
+-- rows are removed on the way.
 -- ---------------------------------------------------------------------------
 create function public.ai_budget_for_job(
   p_user_id            uuid,
@@ -273,15 +309,31 @@ create function public.ai_budget_for_job(
   p_deployment_ceiling numeric
 )
 returns text
-language sql
-stable
+language plpgsql
 security invoker
 set search_path = ''
 as $$
-  select b.verdict
+declare
+  v_day     date := (pg_catalog.now() at time zone 'utc')::date;
+  v_verdict text;
+  v_reached boolean;
+begin
+  select b.verdict, b.deployment_reached into v_verdict, v_reached
     from private.ai_budget(p_user_id, p_pending_input, p_pending_output, p_pending_embed,
                            p_price_input, p_price_output, p_price_embed,
                            p_user_ceiling, p_deployment_ceiling) b;
+
+  if v_reached then
+    delete from private.deployment_pauses p where p.day < v_day;
+    insert into private.deployment_pauses (day, user_id)
+    values (v_day, p_user_id)
+    on conflict (day) do nothing;
+  else
+    delete from private.deployment_pauses p where p.day <= v_day;
+  end if;
+
+  return v_verdict;
+end;
 $$;
 
 revoke execute on function public.ai_budget_for_job(uuid, bigint, bigint, bigint, numeric, numeric, numeric, numeric, numeric)
@@ -290,23 +342,20 @@ grant execute on function public.ai_budget_for_job(uuid, bigint, bigint, bigint,
   to service_role;
 
 -- ---------------------------------------------------------------------------
--- ai_budget_for_me: the signed-in user's own spend today and the verdict.
+-- ai_budget_for_me: the signed-in user's own counts today, and whether the
+-- deployment is paused.
 --
--- It runs with its owner's rights because it must sum rows the caller cannot
--- see. It takes no user: the user is auth.uid() and nothing else, and with no
--- user it returns no row. It returns the caller's own spend and the verdict,
--- never the deployment's total. The ceilings are the caller's to pass, so a
--- caller who tries many can narrow down the deployment's total from the
--- verdict alone (threat 111, awaiting the owner's decision).
+-- It takes no argument at all, so nothing a caller sends can change what it
+-- reveals (threat 111). The user is auth.uid() and nothing else; with no user
+-- it returns no row. It returns the caller's own three token counts for the
+-- UTC day, which they can read from their own usage row anyway, and one bit
+-- about the deployment: whether the worker recorded today that its ceiling is
+-- reached. The app turns the counts into dollars against the user's ceiling
+-- with its own settings (src/lib/budget/status.ts). It runs with its owner's
+-- rights only to read that bit.
 -- ---------------------------------------------------------------------------
-create function public.ai_budget_for_me(
-  p_price_input        numeric,
-  p_price_output       numeric,
-  p_price_embed        numeric,
-  p_user_ceiling       numeric,
-  p_deployment_ceiling numeric
-)
-returns table (verdict text, spent_usd numeric)
+create function public.ai_budget_for_me()
+returns table (input_tokens bigint, output_tokens bigint, embedding_tokens bigint, deployment_paused boolean)
 language plpgsql
 stable
 security definer
@@ -314,20 +363,23 @@ set search_path = ''
 as $$
 declare
   v_uid uuid := auth.uid();
+  v_day date := (pg_catalog.now() at time zone 'utc')::date;
 begin
   if v_uid is null then
     return;
   end if;
   return query
-    select b.verdict, b.user_spent
-      from private.ai_budget(v_uid, 0, 0, 0,
-                             p_price_input, p_price_output, p_price_embed,
-                             p_user_ceiling, p_deployment_ceiling) b;
+    select coalesce(sum(u.ai_input_tokens), 0)::bigint,
+           coalesce(sum(u.ai_output_tokens), 0)::bigint,
+           coalesce(sum(u.embedding_tokens), 0)::bigint,
+           exists (select 1 from private.deployment_pauses p where p.day = v_day)
+      from public.usage u
+     where u.user_id = v_uid and u.day = v_day;
 end;
 $$;
 
 -- The service role gets nothing: it has no auth.uid().
-revoke execute on function public.ai_budget_for_me(numeric, numeric, numeric, numeric, numeric)
+revoke execute on function public.ai_budget_for_me()
   from public, anon, authenticated, service_role;
-grant execute on function public.ai_budget_for_me(numeric, numeric, numeric, numeric, numeric)
+grant execute on function public.ai_budget_for_me()
   to authenticated;

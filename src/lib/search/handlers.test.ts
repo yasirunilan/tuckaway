@@ -357,7 +357,9 @@ describe("POST /api/search: the meaning half never fails a search", () => {
   it.each(["user", "deployment"])("at the %s's daily AI ceiling: calls no provider, searches by keyword, and replies in the same shape", async (verdict) => {
     const model = embedder(async () => vector());
     meaning = on(model.embedder);
-    use({ budget: { data: [{ verdict, spent_usd: 0.31 }], error: null }, search: [{ data: [row()], error: null }] });
+    // Far ceilings and prices of 0 in these tests: the user's case sets their own ceiling to 0, the deployment's sends its bit.
+    if (verdict === "user") meaning = () => ({ state: "on", embedder: model.embedder, settings: DEFAULT_SEARCH_SETTINGS, budget: { ...FAR_CEILINGS, userCeilingUsd: 0 } });
+    use({ budget: { data: [{ input_tokens: 5, output_tokens: 5, embedding_tokens: 5, deployment_paused: verdict === "deployment" }], error: null }, search: [{ data: [row()], error: null }] });
     const response = await searchFor({ q: QUERY });
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -367,7 +369,8 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expect(calls.record).toEqual([]);
     expect(calls.search[0].args.p_embedding).toBeNull();
     // Read with the caller's own session, which names no user.
-    expect(calls.budget).toEqual([{ args: { p_price_input: 0, p_price_output: 0, p_price_embed: 0, p_user_ceiling: 1000, p_deployment_ceiling: 1000 } }]);
+    // Asked with no argument: nothing the app sends can change what it reveals.
+    expect(calls.budget).toEqual([{ args: undefined }]);
     expect(embedOf()).toBe("ceiling");
   });
 
@@ -384,7 +387,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
   it("when the ceiling's answer cannot be used: calls no provider", async () => {
     const model = embedder(async () => vector());
     meaning = on(model.embedder);
-    use({ budget: { data: [{ verdict: "maybe", spent_usd: 0 }], error: null }, search: [{ data: [], error: null }] });
+    use({ budget: { data: [{ input_tokens: -1, output_tokens: 0, embedding_tokens: 0, deployment_paused: "maybe" }], error: null }, search: [{ data: [], error: null }] });
     await searchFor({ q: QUERY });
     expect(model.asked).toEqual([]);
     expect(embedOf()).toBe("skipped");

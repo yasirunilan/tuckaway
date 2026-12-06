@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
+import type { BudgetSettings } from "@/lib/ai/budget";
 
 import { handleCheckImport, handleCreateImport, MAX_BODY_BYTES, type ImportDeps } from "./handlers";
 
@@ -13,6 +13,10 @@ const ORIGIN = `https://${HOST}`;
 const SENTINEL = "SENTINEL-c0ffee";
 
 type Stored = { owner: string; skipAi: boolean };
+
+/** $1 a million tokens of every kind, $0.30 a user and $0.60 the deployment. */
+const CEILINGS: BudgetSettings = { userCeilingUsd: 0.3, deploymentCeilingUsd: 0.6, prices: { describeInput: 1, describeOutput: 1, embed: 1 } };
+const usageRow = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, deployment_paused: false, ...change });
 type CheckRow = { pending: number; ready: number; failed: number; run: boolean };
 
 /**
@@ -25,8 +29,8 @@ function fakeDatabase() {
   let checkAnswer: (id: string, userId: string) => CheckRow[] = (id, userId) => (imports.get(id)?.owner === userId ? [{ pending: 3, ready: 1, failed: 0, run: true }] : []);
   let failing = false;
   let settingOn = false;
-  const budgetCalls: Record<string, unknown>[] = [];
-  let budgetAnswer: () => { data: unknown; error: unknown } = () => ({ data: [{ verdict: "open", spent_usd: 0.0123 }], error: null });
+  const budgetCalls: unknown[] = [];
+  let budgetAnswer: () => { data: unknown; error: unknown } = () => ({ data: [usageRow({ input_tokens: 12_300 })], error: null });
 
   const client = (userId: string) =>
     ({
@@ -99,7 +103,7 @@ beforeEach(() => {
     authenticate: async () => (signedInAs ? { userId: signedInAs, supabase: db.client(signedInAs) } : null),
     log: (line) => lines.push(line),
     now: () => (clock += 5),
-    budget: () => FAR_CEILINGS,
+    budget: () => CEILINGS,
   };
 });
 
@@ -236,7 +240,7 @@ describe("handleCheckImport", () => {
     const counted = await check(IMPORT);
     expect(counted.response.status).toBe(200);
     // Whether a run starts is not in the reply.
-    expect(await counted.response.json()).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.0123, ceilingUsd: 1000, paused: null, resumesAt: null } });
+    expect(await counted.response.json()).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.0123, ceilingUsd: 0.3, paused: null, resumesAt: null } });
     expect(counted.startsRun).toBe(true);
 
     db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
@@ -248,13 +252,13 @@ describe("handleCheckImport", () => {
   });
 
   it.each(["user", "deployment"] as const)("starts no run while the %s ceiling is reached, and says until when", async (verdict) => {
-    db.budget(() => ({ data: [{ verdict, spent_usd: 0.3 }], error: null }));
+    db.budget(() => ({ data: [verdict === "user" ? usageRow({ input_tokens: 300_000 }) : usageRow({ input_tokens: 300_000 - 1, deployment_paused: true })], error: null }));
     const { response, startsRun } = await check(IMPORT);
     expect(startsRun).toBe(false);
     const body = await response.json();
-    expect(body).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.3, ceilingUsd: 1000, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z" } });
-    // The prices and ceilings go to the database; no user does.
-    expect(db.budgetCalls[0]).toEqual({ p_price_input: 0, p_price_output: 0, p_price_embed: 0, p_user_ceiling: 1000, p_deployment_ceiling: 1000 });
+    expect(body).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.3, ceilingUsd: 0.3, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z" } });
+    // Nothing is sent: no user, no price, no ceiling.
+    expect(db.budgetCalls).toEqual([undefined]);
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
   });
 

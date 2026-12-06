@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createClient } from "@supabase/supabase-js";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
@@ -15,8 +16,9 @@ import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./qu
 
 // USE-38: the daily AI ceiling in the database. private.ai_budget sums
 // today's UTC usage rows; ai_budget_for_job is the worker's check (service
-// role only) and ai_budget_for_me the signed-in user's (their own spend and
-// a verdict, never another account's figure).
+// role only), which also records whether the deployment's ceiling is reached
+// today; ai_budget_for_me is the signed-in user's: no argument, their own
+// counts and that one bit, never another account's figure.
 //
 // The deployment's total is a sum over every account on this database, other
 // test runs included. So these tests give the deployment a ceiling far above
@@ -25,6 +27,7 @@ import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./qu
 
 let a: TestUser;
 let b: TestUser;
+const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 
 beforeAll(async () => {
   [a, b] = await Promise.all([createUserWithData("budget-alice"), createUserWithData("budget-bob")]);
@@ -36,10 +39,16 @@ beforeEach(async () => {
   await admin.from("usage").delete().in("user_id", [a.id, b.id]);
 });
 
-afterEach(() => deleteNotes(a, b));
+afterEach(async () => {
+  await deleteNotes(a, b);
+  // The deployment's pause is one row for the whole database: a check under
+  // far ceilings removes it, so no other test file sees a pause left here.
+  await forJob(a, { user: 1000, deployment: 1000 });
+});
 
 afterAll(async () => {
   await Promise.all([deleteUser(a), deleteUser(b)]);
+  await sql.end();
 });
 
 const utcDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
@@ -72,12 +81,14 @@ async function forJob(user: TestUser, ceilings: { user: number; deployment?: num
   return data as string;
 }
 
-const meArgs = (ceilings: { user: number; deployment?: number }) => ({ ...prices, p_user_ceiling: ceilings.user, p_deployment_ceiling: ceilings.deployment ?? 1000 });
+type OwnRow = { input_tokens: number; output_tokens: number; embedding_tokens: number; deployment_paused: boolean };
+const own = (input: number, paused = false, output = 0, embedding = 0): OwnRow[] => [{ input_tokens: input, output_tokens: output, embedding_tokens: embedding, deployment_paused: paused }];
 
-async function forMe(user: TestUser, ceilings: { user: number; deployment?: number }) {
-  const { data, error } = await user.client.rpc("ai_budget_for_me", meArgs(ceilings));
+/** What a signed-in user is told: asked with no argument, as the app asks. */
+async function forMe(user: TestUser) {
+  const { data, error } = await user.client.rpc("ai_budget_for_me");
   if (error) throw new Error(`ai_budget_for_me: ${error.message}`);
-  return data as { verdict: string; spent_usd: number }[];
+  return data as OwnRow[];
 }
 
 /** Today's total over every account, in dollars at $1 per million tokens. */
@@ -91,9 +102,9 @@ describe("the sums", () => {
   it("count today's UTC row only, and ignore yesterday's", async () => {
     await setSpend(a, 5 * DOLLAR, utcDay(-1));
     expect(await forJob(a, { user: 0.5 })).toBe("open");
-    expect(await forMe(a, { user: 0.5 })).toEqual([{ verdict: "open", spent_usd: 0 }]);
+    expect(await forMe(a)).toEqual(own(0));
     await setSpend(a, 0.25 * DOLLAR);
-    expect(await forMe(a, { user: 0.5 })).toEqual([{ verdict: "open", spent_usd: 0.25 }]);
+    expect(await forMe(a)).toEqual(own(0.25 * DOLLAR));
   });
 
   it("treat spend exactly at the ceiling as reached", async () => {
@@ -127,8 +138,24 @@ describe("the sums", () => {
     expect(total).toBeGreaterThanOrEqual(0.1);
     // Alice has spent nothing; the deployment's ceiling is what everyone has spent.
     expect(await forJob(a, { user: 1, deployment: total })).toBe("deployment");
-    expect(await forMe(a, { user: 1, deployment: total })).toEqual([{ verdict: "deployment", spent_usd: 0 }]);
     expect(await forJob(a, { user: 1, deployment: 1000 })).toBe("open");
+  });
+
+  it("record the deployment's pause for every signed-in user to see as one bit, and remove it when the ceiling is no longer reached", async () => {
+    await setSpend(b, 0.1 * DOLLAR);
+    expect(await forMe(a)).toEqual(own(0));
+    // The worker's check, for Bob's job, finds the deployment at its ceiling.
+    expect(await forJob(b, { user: 1000, deployment: await deploymentTotal() })).toBe("deployment");
+    expect(await forMe(a)).toEqual(own(0, true));
+    expect(await forMe(b)).toEqual(own(0.1 * DOLLAR, true));
+    // A user's own ceiling being reached records nothing about the deployment.
+    await forJob(a, { user: 1000, deployment: 1000 });
+    expect(await forJob(b, { user: 0.05, deployment: 1000 })).toBe("user");
+    expect(await forMe(a)).toEqual(own(0));
+    // The deployer raised the ceiling: the next check removes the pause.
+    expect(await forJob(b, { user: 1000, deployment: await deploymentTotal() })).toBe("deployment");
+    expect(await forJob(a, { user: 1000, deployment: 1000 })).toBe("open");
+    expect(await forMe(a)).toEqual(own(0));
   });
 
   it.each([
@@ -155,33 +182,70 @@ describe("the sums", () => {
       auth: { persistSession: false, autoRefreshToken: false },
       global: { headers: { Prefer: `timezone=${zone}`, Authorization: `Bearer ${session?.access_token}` } },
     });
-    const { data, error } = await zoned.rpc("ai_budget_for_me", meArgs({ user: 1 }));
+    const { data, error } = await zoned.rpc("ai_budget_for_me");
     expect(error).toBeNull();
-    expect(data).toEqual([{ verdict: "open", spent_usd: 0.2 }]);
+    expect(data).toEqual(own(0.2 * DOLLAR));
   });
 });
 
 describe("one account and another", () => {
-  it("ai_budget_for_me returns the caller's own spend only, also when the other spent more", async () => {
+  it("ai_budget_for_me returns the caller's own counts only, also when the other spent more", async () => {
     await setSpend(a, 0.1 * DOLLAR);
     await setSpend(b, 0.4 * DOLLAR);
-    expect(await forMe(a, { user: 0.3 })).toEqual([{ verdict: "open", spent_usd: 0.1 }]);
-    expect(await forMe(b, { user: 0.3 })).toEqual([{ verdict: "user", spent_usd: 0.4 }]);
+    expect(await forMe(a)).toEqual(own(0.1 * DOLLAR));
+    expect(await forMe(b)).toEqual(own(0.4 * DOLLAR));
   });
 
   it("one user at their ceiling does not stop the other", async () => {
     await setSpend(a, 0.3 * DOLLAR);
     expect(await forJob(a, { user: 0.3 })).toBe("user");
     expect(await forJob(b, { user: 0.3 })).toBe("open");
-    expect((await forMe(a, { user: 0.3 }))[0].verdict).toBe("user");
-    expect((await forMe(b, { user: 0.3 }))[0].verdict).toBe("open");
+    expect(await forMe(b)).toEqual(own(0));
   });
 
-  it("no one can name a user to ai_budget_for_me", async () => {
+  it.each([
+    ["a user", (other: TestUser) => ({ p_user_id: other.id })],
+    ["prices and ceilings, as QA's attack sent them", () => ({ p_price_input: 1000, p_price_output: 0, p_price_embed: 0, p_user_ceiling: 1000, p_deployment_ceiling: 0.5 })],
+    ["one ceiling alone", () => ({ p_deployment_ceiling: 0.5 })],
+  ])("refuses any argument to ai_budget_for_me: %s", async (_name, args) => {
     await setSpend(b, 0.4 * DOLLAR);
-    const { data, error } = await a.client.rpc("ai_budget_for_me", { ...meArgs({ user: 1 }), p_user_id: b.id });
+    const { data, error } = await a.client.rpc("ai_budget_for_me", args(b));
     expect(error?.code).toBe("PGRST202");
     expect(data).toBeNull();
+  });
+
+  it("tells one account nothing that another account's spending changes, short of the worker's pause (QA's attack, again)", async () => {
+    // QA recovered Bob's exact counts from Alice's session in 60 calls by
+    // choosing prices and ceilings. Now Alice has nothing to choose, and her
+    // answer is the same whatever Bob spends.
+    await setSpend(a, 777);
+    const before = await forMe(a);
+    for (const [input, output, embed] of [
+      [123_457, 6_543, 789],
+      [0, 0, 0],
+      [999_999_999, 1, 2],
+    ]) {
+      const { error } = await admin
+        .from("usage")
+        .upsert({ user_id: b.id, day: utcDay(), ai_input_tokens: input, ai_output_tokens: output, embedding_tokens: embed }, { onConflict: "user_id,day" });
+      expect(error).toBeNull();
+      expect(await forMe(a)).toEqual(before);
+    }
+    expect(before).toEqual(own(777));
+  });
+
+  it("keeps the record of the pause out of every user's reach", async () => {
+    for (const client of [a.client, anon]) {
+      const { data, error } = await client.schema("private").from("deployment_pauses").select("*");
+      expect(error).not.toBeNull();
+      expect(data).toBeNull();
+    }
+    const [grants] = await sql`
+      select has_table_privilege('authenticated', 'private.deployment_pauses', 'select, insert, update, delete') as authenticated,
+             has_table_privilege('anon', 'private.deployment_pauses', 'select, insert, update, delete') as anon,
+             (select relrowsecurity from pg_class where oid = 'private.deployment_pauses'::regclass) as rls,
+             (select attnotnull from pg_attribute where attrelid = 'private.deployment_pauses'::regclass and attname = 'user_id') as user_id_not_null`;
+    expect({ ...grants }).toEqual({ authenticated: false, anon: false, rls: true, user_id_not_null: true });
   });
 
   it("a signed-in user and a visitor cannot run the worker's check", async () => {
@@ -197,7 +261,7 @@ describe("one account and another", () => {
 
   it("a visitor and the service role cannot run ai_budget_for_me, and get no row", async () => {
     for (const client of [anon, admin]) {
-      const { data, error } = await client.rpc("ai_budget_for_me", meArgs({ user: 1 }));
+      const { data, error } = await client.rpc("ai_budget_for_me");
       expect(error?.code).toBe("42501");
       expect(data).toBeNull();
     }
