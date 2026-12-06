@@ -1,0 +1,624 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+
+import { BUTTON_LINK, Button } from "@/components/button";
+import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { checkImport, type ReadCounts } from "@/lib/import/client";
+import { browserRecordStore } from "@/lib/import/manifest";
+import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
+import { createRecordWriter } from "@/lib/import/writer";
+import { countsOf, failureLists, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
+import { saveImage } from "@/lib/save/client";
+import { prepareImage } from "@/lib/save/prepare";
+import { shrinkImage } from "@/lib/save/shrink";
+
+import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "./parts";
+
+// A running import, and everything after it starts: paused, connection lost,
+// signed out, another account, cancelled and finished (docs/DESIGN.md,
+// "Running", "Paused, stopped and the other interruptions", "Finished").
+
+const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+const fetcher = (input: string, init: RequestInit) => fetch(input, init);
+
+/** Counts and the bar are redrawn at most this often; a change of phase is drawn at once. */
+const REDRAW_MS = 250;
+/** The device's record is written at most this often; a change of phase is written at once. */
+const RECORD_MS = 1000;
+/** While the page is open, the server is asked how reading is going this often (and may start reading). */
+const CHECK_MS = 30_000;
+
+const n = (value: number) => value.toLocaleString("en-GB");
+const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
+
+export type Started = { batch: Batch; files: readonly (File | null)[] };
+
+/** The batch, redrawn at most every 250ms except when its phase changes. */
+function useBatch(store: ImportStore): Batch {
+  const [batch, setBatch] = useState(store.get);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let phase = store.get().phase;
+    const draw = () => {
+      timer = null;
+      setBatch(store.get());
+    };
+    const stop = store.subscribe(() => {
+      const next = store.get().phase;
+      if (next !== phase) {
+        phase = next;
+        if (timer) clearTimeout(timer);
+        draw();
+      } else if (!timer) {
+        timer = setTimeout(draw, REDRAW_MS);
+      }
+    });
+    return () => {
+      stop();
+      if (timer) clearTimeout(timer);
+    };
+  }, [store]);
+  return batch;
+}
+
+/**
+ * One region. Each text stays at least 1.5 s before the next replaces it, so
+ * none is lost; the region is emptied first so the same words twice in a row
+ * are read twice. `clear` empties the queue and the region.
+ */
+function useRegion(): [string, (text: string) => void, () => void] {
+  const [text, setText] = useState("");
+  const queue = useRef<string[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  const next = () => {
+    const head = queue.current.shift();
+    if (head === undefined) {
+      timer.current = null;
+      return;
+    }
+    setText("");
+    timer.current = setTimeout(() => {
+      setText(head);
+      timer.current = setTimeout(next, 1500);
+    }, 50);
+  };
+  return [
+    text,
+    (value) => {
+      queue.current.push(value);
+      if (!timer.current) next();
+    },
+    () => {
+      queue.current = [];
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      setText("");
+    },
+  ];
+}
+
+const IN_PROGRESS: readonly Phase[] = ["running", "paused", "offline"];
+
+type Props = { owner: string; started: Started; onImportMore(): void };
+
+export function BatchView({ owner, started, onImportMore }: Props) {
+  const router = useRouter();
+  const [store] = useState(() => createImportStore(started.batch));
+  const [driver] = useState(() =>
+    createDriver(store, started.files, {
+      prepare: (file) => prepareImage(file, shrinkImage),
+      save: (input) => saveImage(fetcher, input, STORAGE_BASE, owner),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    }),
+  );
+  const batch = useBatch(store);
+  const counts = countsOf(batch.entries);
+  const phase = batch.phase;
+  const [status, announce] = useRegion();
+  const [alert, alarm, clearAlert] = useRegion();
+  const [reading, setReading] = useState<ReadCounts | null>(null);
+  const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pausedByLeaving = useRef(false);
+  const announcedStart = useRef(false);
+  // Writes the record unless this tab's session was signed out on purpose
+  // since the page opened, or the owner is done with the import (threat 106).
+  const [writer] = useState(() => createRecordWriter({ records: browserRecordStore(), owner, openedAt: Date.now(), now: Date.now }));
+
+  // --- the device's record -------------------------------------------------
+  function writeRecord() {
+    writer.write(store.get());
+  }
+
+  function dropRecord(): Promise<void> {
+    return writer.drop(store.get().importId);
+  }
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let phase = store.get().phase;
+    writeRecord();
+    const stop = store.subscribe(() => {
+      const next = store.get().phase;
+      if (next !== phase) {
+        phase = next;
+        if (timer) clearTimeout(timer);
+        timer = null;
+        writeRecord();
+      } else if (!timer) {
+        timer = setTimeout(() => {
+          timer = null;
+          writeRecord();
+        }, RECORD_MS);
+      }
+    });
+    return () => {
+      stop();
+      if (timer) clearTimeout(timer);
+      // Leaving the page stops the import; the record lets it carry on later.
+      // If the page is shown again (React may take effects down and up again
+      // without leaving), the import that was running carries on.
+      if (store.get().phase === "running") {
+        pausedByLeaving.current = true;
+        store.dispatch({ type: "pause" });
+      }
+      writeRecord();
+    };
+    // Once for this import: the store and the owner do not change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store]);
+
+  // --- starting, and the connection ----------------------------------------
+  useEffect(() => {
+    if (pausedByLeaving.current) {
+      pausedByLeaving.current = false;
+      store.dispatch({ type: "resume" });
+    }
+    driver.start();
+    if (!announcedStart.current) {
+      announcedStart.current = true;
+      heading.current?.focus({ preventScroll: true });
+      announce(`Import started: ${images(store.get().entries.length)}.`);
+    }
+    const offline = () => store.dispatch({ type: "offline" });
+    const online = () => {
+      store.dispatch({ type: "online" });
+      driver.start();
+    };
+    if (typeof navigator !== "undefined" && navigator.onLine === false) offline();
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driver, store]);
+
+  // --- what is said, and where focus goes, when the phase changes ----------
+  const previous = useRef<Phase>(started.batch.phase);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = phase;
+    if (before === phase) return;
+    // A confirmation open when the import ended goes with it (its `open` is
+    // already false from this render); the state follows once drawn.
+    if (!IN_PROGRESS.includes(phase)) requestAnimationFrame(() => setConfirm(null));
+    // Back online: the "Connection lost" alert is no longer true.
+    if (before === "offline" && phase !== "offline") clearAlert();
+    // After the dialog has closed, or the page is inert and refuses focus.
+    const focusHeading = () => requestAnimationFrame(() => heading.current?.focus());
+    const { saved, total, failed } = countsOf(store.get().entries);
+    switch (phase) {
+      case "paused":
+        announce("Import paused.");
+        break;
+      case "running":
+        if (before === "paused" || before === "offline") announce("Import resumed.");
+        break;
+      case "offline":
+        alarm(`Connection lost. ${n(saved)} of ${n(total)} saved. The import carries on when you're back online.`);
+        break;
+      case "signed_out":
+        alarm(`You've been signed out. ${n(saved)} of ${n(total)} saved.`);
+        focusHeading();
+        break;
+      case "account_changed":
+        alarm("Import stopped. This tab is signed in to a different account now.");
+        focusHeading();
+        break;
+      case "cancelled": {
+        focusHeading();
+        // Uploads under way when Cancel was pressed still finish: the count is
+        // said once they have, as the heading shows it (at most 15 s later).
+        const until = Date.now() + 15_000;
+        const sayWhenIdle = () => {
+          if (driver.busy() && Date.now() < until) return void setTimeout(sayWhenIdle, 250);
+          announce(`Import stopped. ${n(countsOf(store.get().entries).saved)} saved.`);
+        };
+        sayWhenIdle();
+        break;
+      }
+      case "finished":
+        announce(failed > 0 ? `Import finished. ${n(saved)} of ${n(total)} imported, ${n(failed)} couldn't be.` : `Import finished. ${n(saved)} of ${n(total)} imported.`);
+        focusHeading();
+        break;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
+
+  // 25, 50 and 75% saved, at most one every 30 seconds.
+  const quarters = useRef<QuarterMemory>({ quarter: 0, at: null });
+  useEffect(() => {
+    if (phase !== "running") return;
+    const said = quarterAnnouncement(countsOf(store.get().entries), quarters.current, Date.now());
+    if (!said) return;
+    quarters.current = said.memory;
+    if (said.text) announce(said.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counts.saved, phase]);
+
+  // --- the screen stays on while the import runs ---------------------------
+  useEffect(() => {
+    if (phase !== "running" || typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let live = true;
+    const request = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.wakeLock
+        .request("screen")
+        .then((sentinel) => {
+          if (live) lock = sentinel;
+          else void sentinel.release();
+        })
+        // Nothing is shown if the browser refuses.
+        .catch(() => {});
+    };
+    request();
+    document.addEventListener("visibilitychange", request);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", request);
+      void lock?.release().catch(() => {});
+    };
+  }, [phase]);
+
+  // --- reading: counts from the server, which may start reading ------------
+  const stopped = phase === "signed_out" || phase === "account_changed";
+  const done = phase === "finished" || phase === "cancelled";
+  const allRead = useRef(false);
+  useEffect(() => {
+    if (batch.skipAi || stopped) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let live = true;
+    const tick = async () => {
+      const current = store.get();
+      if (countsOf(current.entries).saved > 0) {
+        const result = await checkImport(fetcher, current.importId, owner);
+        if (!live) return;
+        if (!result.ok) {
+          if (result.error === "signed_out" || result.error === "account_changed") return store.dispatch({ type: result.error });
+        } else {
+          setReading(result.counts);
+          if (done && result.counts.pending === 0) {
+            if (!allRead.current && result.counts.ready + result.counts.failed > 0) {
+              allRead.current = true;
+              announce(`All ${n(result.counts.ready + result.counts.failed)} are read.`);
+            }
+            return;
+          }
+        }
+      }
+      timer = setTimeout(() => void tick(), CHECK_MS);
+    };
+    void tick();
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batch.skipAi, stopped, done]);
+
+  // --- leaving with the app's own controls asks first ----------------------
+  const inProgress = IN_PROGRESS.includes(phase);
+  useEffect(() => {
+    if (!inProgress) return;
+    const onClick = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest("header a") : null;
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setConfirm({ kind: "leave", href: link.getAttribute("href") ?? "/" });
+    };
+    // Before the app's own handlers, which follow the link.
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [inProgress]);
+
+  // --- actions --------------------------------------------------------------
+  function firstButton() {
+    if (phase === "running") store.dispatch({ type: "pause" });
+    else {
+      store.dispatch({ type: "resume" });
+      driver.start();
+    }
+  }
+
+  function retry() {
+    const again = countsOf(store.get().entries).retryable;
+    setConfirm(null);
+    store.dispatch({ type: "retry" });
+    announce(`Trying ${n(again)} again.`);
+    heading.current?.focus();
+    driver.start();
+  }
+
+  function finish(to: "home" | "more") {
+    void dropRecord().then(() => (to === "home" ? router.push("/") : onImportMore()));
+  }
+
+  const lists = failureLists(batch.entries);
+
+  return (
+    <Page>
+      <Status phase={phase} saved={counts.saved} />
+      <Heading headingRef={heading} afterStatus>
+        {headingOf(phase, counts)}
+      </Heading>
+      <Paragraph phase={phase} counts={counts} />
+
+      {phase === "account_changed" ? null : (
+        <>
+          {IN_PROGRESS.includes(phase) || phase === "signed_out" ? <ProgressBar done={counts.saved} total={counts.total} paused={phase !== "running"} /> : null}
+          <Counts
+            counts={[
+              { label: "Saved", value: counts.saved },
+              { label: "Left", value: counts.left },
+              { label: "Couldn't import", value: counts.failed, danger: counts.failed > 0, icon: counts.failed > 0 ? <ErrorIcon /> : undefined },
+            ]}
+          />
+          <div className="mt-4 flex flex-col gap-2">
+            {phase === "running" ? (
+              <>
+                <Note icon={<PhoneIcon />} className="md:hidden">
+                  Keep this screen open. If you switch apps or lock the phone, the import waits until you come back.
+                </Note>
+                <Note icon={<WindowIcon />} className="max-md:hidden">
+                  Keep this tab open. You can use other tabs meanwhile.
+                </Note>
+              </>
+            ) : null}
+            {done ? null : <AnalyzeNote skipAi={batch.skipAi} />}
+          </div>
+        </>
+      )}
+
+      {done ? <Reading skipAi={batch.skipAi} saved={counts.saved} reading={reading} /> : null}
+
+      <div className={BUTTONS}>
+        {IN_PROGRESS.includes(phase) ? (
+          <>
+            {/* One element in every state, so focus stays on it when its label changes. Primary below 768px while paused. */}
+            <Button id="import-first" variant={phase === "running" ? "outlined" : "primary"} onClick={firstButton} className={`${phase === "running" ? "" : "md:border md:border-border-strong md:bg-transparent md:text-body-sm md:text-accent"} ${BUTTON_WIDTH}`}>
+              {phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}
+            </Button>
+            <Button variant="outlined" onClick={() => setConfirm({ kind: "cancel" })} className={BUTTON_WIDTH}>
+              Cancel import
+            </Button>
+          </>
+        ) : null}
+        {phase === "signed_out" ? (
+          // A plain link, so the sign-in page loads as a new document.
+          <a href={SIGN_IN_PATH} className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}>
+            Sign in again
+          </a>
+        ) : null}
+        {phase === "account_changed" ? (
+          <Button variant="primary" onClick={() => window.location.reload()} className={BUTTON_WIDTH}>
+            Reload
+          </Button>
+        ) : null}
+        {phase === "cancelled" || (phase === "finished" && counts.failed === 0) ? (
+          <>
+            <Link href="/" prefetch={false} onClick={() => void dropRecord()} className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}>
+              Go to your items
+            </Link>
+            <Button variant="outlined" onClick={() => finish("more")} className={BUTTON_WIDTH}>
+              Import more
+            </Button>
+          </>
+        ) : null}
+        {phase === "finished" && counts.failed > 0 ? (
+          <>
+            {counts.retryable > 0 ? (
+              <Button variant="primary" onClick={retry} className={BUTTON_WIDTH}>
+                Try {n(counts.retryable)} again
+              </Button>
+            ) : null}
+            <Button variant={counts.retryable > 0 ? "outlined" : "primary"} onClick={() => finish("home")} className={BUTTON_WIDTH}>
+              Done
+            </Button>
+          </>
+        ) : null}
+      </div>
+
+      {phase === "account_changed" ? null : (
+        <>
+          <FailureList id="import-retryable" label="Couldn't upload" rows={lists.retryable} showAllName="that couldn't be uploaded" />
+          <FailureList id="import-permanent" label="Can't be imported" rows={lists.permanent} showAllName="that can't be imported" />
+          {lists.permanent.some((row) => row.reason === "unsupported_type") ? (
+            <Note icon={<InfoIcon />} className="mt-3">
+              Photos saved as HEIC, as iPhones do by default, can&apos;t be imported. Screenshots can.
+            </Note>
+          ) : null}
+        </>
+      )}
+
+      {/* The only live parts of the page. Never a count as it changes, and never a file name. */}
+      <p role="status" className="sr-only">
+        {status}
+      </p>
+      <p role="alert" className="sr-only">
+        {alert}
+      </p>
+
+      <Confirm
+        open={confirm?.kind === "cancel" && inProgress}
+        heading="Stop this import?"
+        text={`${images(counts.saved)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. The other ${n(counts.left)} won't be imported.`}
+        primary="Stop import"
+        secondary="Keep importing"
+        safe="secondary"
+        onPrimary={() => {
+          setConfirm(null);
+          store.dispatch({ type: "cancel" });
+          void dropRecord();
+        }}
+        onSecondary={() => setConfirm(null)}
+        onDismiss={() => setConfirm(null)}
+      />
+      <Confirm
+        open={confirm?.kind === "leave" && inProgress}
+        heading="Leave the import?"
+        text={`${n(counts.saved)} of ${n(counts.total)} are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.`}
+        primary="Keep importing"
+        secondary="Leave"
+        safe="primary"
+        onPrimary={() => setConfirm(null)}
+        onSecondary={() => {
+          const href = confirm?.kind === "leave" ? confirm.href : "/";
+          setConfirm(null);
+          store.dispatch({ type: "pause" });
+          writeRecord();
+          router.push(href);
+        }}
+        onDismiss={() => setConfirm(null)}
+      />
+    </Page>
+  );
+}
+
+function Spinner() {
+  return (
+    <>
+      <SpinnerIcon size={20} className="animate-spin motion-reduce:hidden" />
+      <ClockIcon size={20} className="hidden motion-reduce:block" />
+    </>
+  );
+}
+
+function Status({ phase, saved }: { phase: Phase; saved: number }) {
+  switch (phase) {
+    case "running":
+      return (
+        <StatusLine icon={<Spinner />} tone="pending">
+          Importing…
+        </StatusLine>
+      );
+    case "paused":
+      return <StatusLine icon={<PauseIcon size={20} />}>Paused</StatusLine>;
+    case "offline":
+      return <StatusLine icon={<CloudOffIcon size={20} />}>Paused</StatusLine>;
+    case "signed_out":
+      return <StatusLine icon={<PadlockIcon size={20} />}>Paused</StatusLine>;
+    case "account_changed":
+      return (
+        <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
+          Stopped
+        </StatusLine>
+      );
+    case "cancelled":
+      return <StatusLine icon={<StopIcon size={20} />}>Stopped</StatusLine>;
+    case "finished":
+      return saved === 0 ? (
+        <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
+          Not imported
+        </StatusLine>
+      ) : (
+        <StatusLine icon={<CheckCircleIcon size={20} />}>Done</StatusLine>
+      );
+  }
+}
+
+function headingOf(phase: Phase, counts: BatchCounts): string {
+  switch (phase) {
+    case "running":
+      return `Importing ${n(counts.total)} screenshots`;
+    case "paused":
+      return "Import paused";
+    case "offline":
+      return "Connection lost";
+    case "signed_out":
+      return "You've been signed out";
+    case "account_changed":
+      return "Import stopped";
+    case "cancelled":
+      return `${n(counts.saved)} of ${n(counts.total)} imported`;
+    case "finished":
+      if (counts.saved === 0) return "Nothing was imported";
+      if (counts.failed === 0) return `${n(counts.total)} screenshots imported`;
+      return `${n(counts.saved)} of ${n(counts.total)} imported`;
+  }
+}
+
+function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
+  const saved = `${n(counts.saved)} of ${n(counts.total)} saved.`;
+  let text: string | null = null;
+  switch (phase) {
+    case "paused":
+      text = `${saved} Nothing more is uploaded until you resume.`;
+      break;
+    case "offline":
+      text = `${saved} The import carries on by itself when you're back online.`;
+      break;
+    case "signed_out":
+      text = `${saved} Sign in again, then open Import and choose the same images to carry on.`;
+      break;
+    case "account_changed":
+      text = "This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.";
+      break;
+    case "cancelled":
+      text = `You stopped the import. The other ${n(counts.left)} weren't imported.`;
+      break;
+    case "finished":
+      if (counts.saved === 0) text = `None of the ${n(counts.total)} images could be saved. They are listed below.`;
+      else if (counts.retryable > 0) text = `${n(counts.failed)} couldn't be imported. They are listed below.`;
+      else if (counts.failed > 0) text = `${n(counts.failed)} can't be imported. They are listed below.`;
+      break;
+  }
+  return text ? <p className="mt-3 text-body-sm text-muted">{text}</p> : null;
+}
+
+/** Reading, under the paragraph of Finished and Cancelled: from the server's check. */
+function Reading({ skipAi, saved, reading }: { skipAi: boolean; saved: number; reading: ReadCounts | null }) {
+  if (saved === 0) return null;
+  if (skipAi) {
+    return (
+      <div className="mt-4">
+        <Note icon={<EyeOffIcon />}>Not analyzed. They&apos;re in your list now; search won&apos;t find them.</Note>
+      </div>
+    );
+  }
+  const waiting = reading ? reading.pending : saved;
+  return (
+    <section aria-labelledby="import-reading" className="mt-8">
+      <h2 id="import-reading" className={SECTION_LABEL}>
+        Reading
+      </h2>
+      <Counts
+        counts={[
+          { label: "Read", value: reading?.ready ?? 0 },
+          { label: "Waiting", value: waiting, icon: <ClockIcon className="text-pending" /> },
+          { label: "Couldn't read", value: reading?.failed ?? 0, danger: (reading?.failed ?? 0) > 0, icon: (reading?.failed ?? 0) > 0 ? <ErrorIcon /> : undefined },
+        ]}
+      />
+      <p className="mt-3 text-meta text-muted">{waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : `All ${n((reading?.ready ?? 0) + (reading?.failed ?? 0))} are read.`}</p>
+    </section>
+  );
+}

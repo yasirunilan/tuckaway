@@ -35,6 +35,7 @@ export const VALIDATION_MESSAGES = {
   unsupported_file_type: "Only JPEG, PNG and WebP images can be saved.",
   invalid_size: 'The "size" must be the file size in bytes, as a whole number above zero.',
   file_too_large: "The image is larger than 10 MB.",
+  invalid_import: '"importId" must be a UUID, and is sent without "skipAi": an imported image follows its import.',
 } as const;
 
 export type ValidationCode = keyof typeof VALIDATION_MESSAGES;
@@ -80,6 +81,12 @@ const id = z
 // absent, and the items insert trigger fills an absent value from the
 // owner's "Don't analyze new items" setting.
 const skipAi = z.boolean(issue("invalid_skip_ai")).optional();
+
+/** The import an image belongs to. Lower case, as item ids, so it matches the stored uuid. */
+const importId = z
+  .uuid(issue("invalid_import"))
+  .transform((value) => value.toLowerCase())
+  .optional();
 
 /** A note saved on its own: it must say something. */
 const requiredNote = z
@@ -138,13 +145,21 @@ const captureSchema = z.discriminatedUnion(
     z.strictObject({ kind: z.literal("link"), id, url: link, note: optionalNote, skipAi }),
     z.strictObject({ kind: z.literal("note"), id, note: requiredNote, skipAi }),
     // The second step of saving an image: the id names the upload to confirm.
-    z.strictObject({
-      kind: z.literal("image"),
-      id: z.uuid(issue("invalid_id")).transform((value) => value.toLowerCase()),
-      contentType,
-      note: optionalNote,
-      skipAi,
-    }),
+    // `importId` names the batch it comes in with (USE-24). The batch holds
+    // its own "don't analyze", which the database applies, so a request that
+    // names a batch may not also say what to do.
+    z
+      .strictObject({
+        kind: z.literal("image"),
+        id: z.uuid(issue("invalid_id")).transform((value) => value.toLowerCase()),
+        contentType,
+        note: optionalNote,
+        skipAi,
+        importId,
+      })
+      .check((context) => {
+        if (context.value.importId !== undefined && context.value.skipAi !== undefined) fail(context, "invalid_import");
+      }),
   ],
   issue("invalid_kind"),
 );

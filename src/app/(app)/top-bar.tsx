@@ -5,7 +5,7 @@ import { FOCUS } from "@/components/button";
 import { ArrowLeftIcon } from "@/components/icons";
 
 import { TopBarSave } from "./add-control";
-import { BackAction, WhenCurrent } from "./top-bar-actions";
+import { BackAction, HistoryBack, WhenCurrent } from "./top-bar-actions";
 import { Wordmark } from "./wordmark";
 
 /** The muted text button of the top bar, as a link. */
@@ -59,6 +59,19 @@ export function ItemTopBar() {
   return (
     <TopBar>
       <BackAction />
+    </TopBar>
+  );
+}
+
+/**
+ * Import: "Back", a step back in history, or home when there is none. While
+ * an import runs, the import screen asks before either this or the wordmark
+ * leaves (see ./import/batch-view.tsx).
+ */
+export function ImportTopBar() {
+  return (
+    <TopBar>
+      <HistoryBack />
     </TopBar>
   );
 }

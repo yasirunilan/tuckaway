@@ -1,0 +1,288 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+
+import { Button } from "@/components/button";
+import { ErrorIcon, EyeOffIcon, InfoIcon } from "@/components/icons";
+import { displayName } from "@/lib/import/names";
+import { REASON_TEXT, type FailureRow } from "@/lib/import/state";
+
+// The pieces of the import screen (docs/DESIGN.md, "Screenshot import"):
+// status line, progress bar, counts, notes, failure lists and the
+// confirmations. The screen itself is in ./import-screen.tsx.
+
+/** The page's own margins: 16px on a phone; from 768px the 640px column of the main element. */
+export function Page({ children }: { children: ReactNode }) {
+  return <div className="px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:px-0">{children}</div>;
+}
+
+export const SECTION_LABEL = "border-b border-border pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase";
+
+/** Phone: stacked, full width, 12px apart. From 768px: side by side, as wide as their labels. */
+export const BUTTONS = "mt-6 flex flex-col gap-3 md:flex-row md:flex-wrap";
+export const BUTTON_WIDTH = "md:w-auto! md:px-5";
+
+export function StatusLine({ icon, tone = "foreground", children }: { icon: ReactNode; tone?: "foreground" | "pending" | "danger"; children: ReactNode }) {
+  const colour = tone === "danger" ? "text-danger" : tone === "pending" ? "text-pending" : "text-foreground";
+  return (
+    <p className={`mt-6 flex items-start gap-2 text-label font-medium ${colour}`}>
+      <span className="mt-px">{icon}</span>
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * The page's h1. Focus comes here on arrival and on each state that replaces
+ * the page. `tabIndex` -1 and no visible outline, as on the share page.
+ */
+export function Heading({ headingRef, children, afterStatus }: { headingRef: RefObject<HTMLHeadingElement | null>; children: ReactNode; afterStatus: boolean }) {
+  return (
+    <h1 ref={headingRef} tabIndex={-1} className={`${afterStatus ? "mt-2" : "mt-6"} font-serif text-heading font-medium outline-none`}>
+      {children}
+    </h1>
+  );
+}
+
+/**
+ * Decorative: screen readers would announce every change of a progress bar,
+ * and an import changes it hundreds of times. The counts carry the same
+ * numbers as text. Never animated.
+ */
+export function ProgressBar({ done, total, paused }: { done: number; total: number; paused: boolean }) {
+  const fill = useRef<HTMLDivElement>(null);
+  const share = total > 0 ? Math.min(1, done / total) : 0;
+  // Set through the CSSOM: the content security policy refuses style
+  // attributes in the markup (src/lib/security/headers.ts).
+  useLayoutEffect(() => {
+    if (fill.current) fill.current.style.width = `${(share * 100).toFixed(2)}%`;
+  }, [share]);
+  return (
+    <div aria-hidden="true" className="mt-4 h-[8px] w-full overflow-hidden rounded-full bg-sunken">
+      <div ref={fill} className={`h-full w-0 rounded-full ${paused ? "bg-border-strong" : "bg-accent"}`} />
+    </div>
+  );
+}
+
+export type Count = { label: string; value: number; danger?: boolean; icon?: ReactNode };
+
+/**
+ * Three equal columns; label-and-number rows when a column would be narrower
+ * than 88px (320px screens at large text, or 200% text). Plain text, never a
+ * live region.
+ */
+export function Counts({ counts, className = "mt-3", rows = false }: { counts: Count[]; className?: string; rows?: boolean }) {
+  // Label-and-number rows at every width, as "Continue your last import" shows them.
+  if (rows) {
+    return (
+      <dl className={`grid divide-y divide-border border-y border-border ${className}`}>
+        {counts.map((count) => (
+          <div key={count.label} className="flex items-baseline justify-between gap-3 py-3">
+            <dt className="text-body-sm text-muted">{count.label}</dt>
+            <dd className={`flex items-center gap-1.5 font-sans text-body font-medium tabular-nums ${count.danger ? "text-danger" : "text-foreground"}`}>
+              {count.value.toLocaleString("en-GB")}
+              {count.icon}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
+  return (
+    <div className={`@container ${className}`}>
+      <dl className="grid divide-y divide-border @min-[18rem]:grid-cols-3 @min-[18rem]:divide-y-0">
+        {counts.map((count) => (
+          <div key={count.label} className="flex items-baseline justify-between gap-3 py-2 @min-[18rem]:flex-col-reverse @min-[18rem]:items-start @min-[18rem]:justify-end @min-[18rem]:gap-1 @min-[18rem]:py-0">
+            <dt className="text-body-sm text-muted @min-[18rem]:text-meta">{count.label}</dt>
+            <dd className={`flex items-center gap-1.5 font-sans text-body font-medium tabular-nums @min-[18rem]:text-[1.375rem] @min-[18rem]:leading-tight ${count.danger ? "text-danger" : "text-foreground"}`}>
+              {count.value.toLocaleString("en-GB")}
+              {count.icon}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+export function Note({ icon, children, tone = "muted", className = "" }: { icon: ReactNode; children: ReactNode; tone?: "muted" | "pending"; className?: string }) {
+  return (
+    <p className={`flex items-start gap-2 text-meta ${tone === "pending" ? "text-pending" : "text-muted"} ${className}`}>
+      <span className="mt-px">{icon}</span>
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** The batch's choice, fixed when it started, shown as a note from then on. */
+export function AnalyzeNote({ skipAi, interrupted = false }: { skipAi: boolean; interrupted?: boolean }) {
+  if (skipAi) return <Note icon={<EyeOffIcon />}>Not analyzed. These images aren&apos;t sent to an AI provider, and search won&apos;t find them.</Note>;
+  return (
+    <Note icon={<InfoIcon />}>
+      {interrupted ? "This import is analyzed: its images are sent to an AI provider to describe them for search." : "These images will be sent to an AI provider to describe them for search."}
+    </Note>
+  );
+}
+
+/** An error in `label` size and `danger`, with its icon. */
+export function ErrorLine({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 text-label text-danger">
+      <ErrorIcon className="mt-0.5" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+const SHOWN_AT_FIRST = 50;
+
+/**
+ * A list of files that could not be imported. Each name is drawn as a text
+ * node inside <bdi>, with control and direction characters shown as U+FFFD,
+ * and never in an attribute (docs/DESIGN.md, "File names are untrusted").
+ */
+export function FailureList({ id, label, rows, showAllName }: { id: string; label: string; rows: FailureRow[]; showAllName: string }) {
+  const [all, setAll] = useState(false);
+  const firstNew = useRef<HTMLLIElement>(null);
+  // "Show all" moves focus to the first row it showed, once it is drawn.
+  const focusNew = useRef(false);
+  useEffect(() => {
+    if (!all || !focusNew.current) return;
+    focusNew.current = false;
+    firstNew.current?.focus();
+  }, [all]);
+  if (rows.length === 0) return null;
+  const shown = all ? rows : rows.slice(0, SHOWN_AT_FIRST);
+  return (
+    <section aria-labelledby={`${id}-label`} className="mt-8">
+      <h2 id={`${id}-label`} className={SECTION_LABEL}>
+        {label} · {rows.length.toLocaleString("en-GB")}
+      </h2>
+      <ul>
+        {shown.map((row, position) => (
+          <li
+            key={row.index}
+            ref={position === SHOWN_AT_FIRST ? firstNew : undefined}
+            tabIndex={position === SHOWN_AT_FIRST ? -1 : undefined}
+            className="border-b border-border py-3.5 outline-accent focus:outline-2"
+          >
+            <p className="line-clamp-3 font-sans text-body-sm wrap-anywhere text-foreground">
+              <bdi>{displayName(row.name)}</bdi>
+            </p>
+            <p className="mt-1 flex items-start gap-1.5 text-meta text-danger">
+              <ErrorIcon className="mt-px" />
+              <span>{REASON_TEXT[row.reason]}</span>
+            </p>
+          </li>
+        ))}
+      </ul>
+      {!all && rows.length > SHOWN_AT_FIRST ? (
+        <Button
+          variant="outlined"
+          onClick={() => {
+            focusNew.current = true;
+            setAll(true);
+          }}
+          className="mt-3 min-h-11!"
+        >
+          Show all {rows.length.toLocaleString("en-GB")}
+          <span className="sr-only"> {showAllName}</span>
+        </Button>
+      ) : null}
+    </section>
+  );
+}
+
+export type ConfirmProps = {
+  open: boolean;
+  heading: string;
+  text: string;
+  primary: string;
+  secondary: string;
+  /** Which of the two is the safe one: focus starts there, and pressing it, Escape or the scrim calls `onDismiss`. */
+  safe: "primary" | "secondary";
+  /** The other button's action. */
+  onPrimary(): void;
+  onSecondary(): void;
+  onDismiss(): void;
+};
+
+/**
+ * A confirmation, as the Sheet in an alert dialog (docs/DESIGN.md, "Leaving
+ * during an import", "Cancel import", "Discard this import"). Focus starts on
+ * the safe button, and returns to the control that opened it when it closes
+ * without acting.
+ */
+export function Confirm({ open, heading, text, primary, secondary, safe, onPrimary, onSecondary, onDismiss }: ConfirmProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<Element | null>(null);
+  const primaryButton = useRef<HTMLButtonElement>(null);
+  const secondaryButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) {
+      opener.current = document.activeElement;
+      element.showModal();
+      (safe === "primary" ? primaryButton : secondaryButton).current?.focus();
+    } else if (!open && element.open) {
+      element.close();
+    }
+  }, [open, safe]);
+
+  const dismiss = () => {
+    onDismiss();
+    if (opener.current instanceof HTMLElement) opener.current.focus();
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      role="alertdialog"
+      aria-labelledby="import-confirm-heading"
+      aria-describedby="import-confirm-text"
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss();
+      }}
+      className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+    >
+      {open ? (
+        <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+          <h2 id="import-confirm-heading" className="font-serif text-heading font-medium">
+            {heading}
+          </h2>
+          <p id="import-confirm-text" className="mt-3 text-body-sm">
+            {text}
+          </p>
+          <Button
+            ref={primaryButton}
+            variant="primary"
+            onClick={() => {
+              if (safe === "primary") dismiss();
+              else onPrimary();
+            }}
+            className="mt-6"
+          >
+            {primary}
+          </Button>
+          <Button
+            ref={secondaryButton}
+            variant="outlined"
+            onClick={() => {
+              if (safe === "secondary") dismiss();
+              else onSecondary();
+            }}
+            className="mt-3"
+          >
+            {secondary}
+          </Button>
+        </div>
+      ) : null}
+    </dialog>
+  );
+}

@@ -210,6 +210,64 @@ export function BlockedIcon(props: IconProps) {
   );
 }
 
+/** Two pictures, one behind the other: many images, as in an import. */
+export function ImagesIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="5.5" y="6" width="12" height="10.5" rx="1.5" />
+      <path d="M3 13.5V5a1.5 1.5 0 0 1 1.5-1.5H14" />
+      <circle cx="9.5" cy="9.75" r="1" />
+      <path d="m6 15 3.5-3 2.5 2 2-1.5 3.5 2.75" />
+    </Icon>
+  );
+}
+
+export function PauseIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M7.5 4.5v11M12.5 4.5v11" />
+    </Icon>
+  );
+}
+
+export function PauseCircleIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M8.25 7.5v5M11.75 7.5v5" />
+    </Icon>
+  );
+}
+
+/** A cloud with a slash: no connection. */
+export function CloudOffIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M6 15.5h8.25a3 3 0 0 0 1-5.83A5 5 0 0 0 7 6.6" />
+      <path d="M5.2 8.1A3.75 3.75 0 0 0 6 15.5" />
+      <path d="m3 3 14 14" />
+    </Icon>
+  );
+}
+
+export function StopIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="5" y="5" width="10" height="10" rx="1.5" />
+    </Icon>
+  );
+}
+
+/** A browser window, for the desktop note. */
+export function WindowIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="2.75" y="4" width="14.5" height="12" rx="1.5" />
+      <path d="M2.75 7.5h14.5" />
+    </Icon>
+  );
+}
+
 export function CopyIcon(props: IconProps) {
   return (
     <Icon {...props}>

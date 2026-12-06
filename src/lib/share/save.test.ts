@@ -5,9 +5,10 @@ import { crc32 } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Fetcher } from "@/lib/save/client";
+import { prepareImage, type PreparedImage } from "@/lib/save/prepare";
 import type { ShrunkImage } from "@/lib/save/shrink";
 
-import { prepareImage, saveShare, type PreparedImage, type Saveable } from "./save";
+import { saveShare, type Saveable } from "./save";
 
 const ROOT = process.cwd();
 const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";

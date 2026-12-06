@@ -1593,6 +1593,7 @@ Stitch: Import - Start (setting off, switch off).
 | Primary button, 20px images icon | Choose images |
 | Line under the button, `meta` `muted`, 8px below | JPEG, PNG or WebP. Up to 1,000 at a time. |
 | Could not read the owner's setting | In place of the switch and the button: "Couldn't load your setting for new items. Check your connection and try again." in `label` `danger` with an error icon, then an outlined "Try again" 12px below |
+| An earlier import's record on this device could not be read (written by the team for QA's finding, for the designer's review). Under the paragraph, in an alert region, error icon, `label` `danger` | An earlier import on this device couldn't be read, so it can't be carried on. The images it saved stay in Tuckaway. |
 
 - **The switch** follows USE-25's rule for the add sheet: it starts at the owner's "Don't analyze new items" setting, and turning it off here never changes the setting. Its value is fixed for the whole batch the moment the import starts (the architect's plan stores it on the import), so after Start it becomes a read-only note (see Running).
 - **Helper line 1 says search won't find them.** An image that is not analyzed has no title, no note and no description, so nothing in it can match a search. Saying only "Never sent to AI" here would let an owner import 500 screenshots they can never find. This differs from the add sheet's helper on purpose: there the owner can type a note.
@@ -1611,6 +1612,8 @@ Same page; the button and its line are replaced by a summary. Not rendered: it i
 | Outlined button | Choose again |
 | None usable, error icon, `label` `danger` | None of these can be imported. Choose JPEG, PNG or WebP images. |
 | More than 1,000, error icon, `label` `danger` | You chose 1,240 images. Import up to 1,000 at a time: choose fewer, such as one folder or one month. |
+| Primary button while the import is being created (`aria-disabled`, keeps focus) | Starting… |
+| The import could not be created: error icon, `label` `danger`, in an alert region above the buttons | Couldn't start the import. Check your connection and try again. |
 
 - With none usable or more than 1,000, there is no primary button; "Choose again" is the only action, as a primary button.
 - The switch stays above and can still be changed. The note under it follows it.
@@ -1644,7 +1647,7 @@ Stitch: Import - Running (light, phone).
 
 ### Paused, stopped and the other interruptions
 
-The status line, heading, paragraph and buttons change; the counts and lists stay. The first button is the same element in every state (Pause, Resume, Try now), so keyboard focus is never lost when the state changes. Below 768px it is a primary button in every paused state and outlined while running.
+The status line, heading, paragraph and buttons change; the counts and lists stay. The first button is the same element in every state (Pause, Resume, Try now), so keyboard focus is never lost when the state changes. Below 768px it is a primary button in every paused state and outlined while running. From 768px it is outlined in every state, beside "Cancel import".
 
 | State | Status line (icon, words, colour) | Heading | Paragraph | First button | Second button |
 |---|---|---|---|---|---|
@@ -1654,7 +1657,7 @@ The status line, heading, paragraph and buttons change; the counts and lists sta
 | Signed in to another account meanwhile | error icon, "Stopped", `danger` | Import stopped | This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account. | Reload | None |
 | Cancelled by the owner | stop icon, "Stopped", `foreground` | 143 of 400 imported | You stopped the import. The other 245 weren't imported. | Go to your items (primary) | Import more |
 
-- **Cancel import** asks first, as an alert dialog: heading "Stop this import?", paragraph "143 images are saved and stay in Tuckaway. The other 245 won't be imported.", primary "Stop import", outlined "Keep importing" (focus starts here). Stopping drops the device's record: a cancelled import is not offered again.
+- **Cancel import** asks first, as an alert dialog: heading "Stop this import?", paragraph "143 images are saved and stay in Tuckaway. The other 245 won't be imported.", primary "Stop import", outlined "Keep importing" (focus starts here). Stopping drops the device's record: a cancelled import is not offered again. In this dialog and in the Cancelled paragraph, "the other N" is the Left count; files that already failed are in the lists.
 - **Cancel stops uploads, not reading.** Images already saved are still read, as the architect's plan says (owner question 7). The cancelled state shows the Reading block (Finished) for them.
 - **Account changed:** the counts and lists go, along with every file name, because they belong to the other account. Only the status, heading, paragraph and "Reload" remain.
 - **Signed out** works because the device's record survives signing in again as the same account. See [Decided](#decided-use-24).
@@ -1675,7 +1678,7 @@ Stitch: Import - Finished with failures.
 | Element | Text |
 |---|---|
 | Section label | Reading |
-| Counts | Read / Waiting (16px clock icon, `pending`) / Couldn't read |
+| Counts | Read / Waiting (16px clock icon, `pending`) / Couldn't read (above zero: `danger` with the 16px error icon, as in Counts) |
 | Line under the counts, while any wait | Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly. |
 | Line once none wait | All 388 are read. |
 | Batch not analyzed, instead of the block (crossed-eye note) | Not analyzed. They're in your list now; search won't find them. |
@@ -1708,12 +1711,16 @@ After choosing, the matching result (by name, size and last-modified time, per t
 |---|---|
 | Heading | Continue your last import |
 | Paragraph | You chose 412 images. 143 were saved last time and are skipped. |
-| Summary rows (label left, number right) | To import / Already saved, skipped / Not in the last import |
+| Summary rows (label left, number right), at every width, hairlines above, between and below, as in Import - Continue last import | To import / Already saved, skipped / Not in the last import |
 | Switch, only when some are not in the last import, off by default | Label: "Also import the 12 that weren't in it". Helper: "They join this import and follow its choice: analyzed." (or "not analyzed") |
 | Primary button | Import 257 images (269 with the switch on) |
 | Outlined button | Choose again |
 | None of the chosen images were in it | Heading "None of these were in your last import", paragraph "Choose the same images to carry on, or start a new import with these.", primary "Choose again", outlined "Start a new import" (drops the old record, keeps its saved images, and goes to Chosen with these) |
 | All of them already saved | Heading "These are all imported already", paragraph "Nothing is left to import from your last import.", primary "Done" |
+
+The analyze note is the interrupted one, as above.
+
+Written by the team for the 1,000-file limit (threat 109), for the designer's review: when the chosen files that were not in the last import would take it past 1,000, the switch is not offered, and an info note says "The 12 that weren't in it can't join: an import holds up to 1,000 images. Import them on their own afterwards."
 
 - **Discard this import** asks first: heading "Discard this import?", paragraph "The 143 images already saved stay in Tuckaway. The other 257 won't be imported.", primary "Discard", outlined "Keep it" (focus starts here).
 - Only the signed-in account's record is ever read or shown. The record expires after 7 days (architect's plan); after that, Import shows Start.
@@ -1730,6 +1737,7 @@ One line each, in the file row's line 2.
 | `failed` (no usable answer) | Connection lost while uploading | Yes | Couldn't upload |
 | `server` (5xx) | Something went wrong on our side | Yes | Couldn't upload |
 | `refused` (409, 429 and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
+| `rejected` (400 and other refusals that the same request would get again) | Couldn't be saved | No | Can't be imported |
 
 `signed_out` and `account_changed` are not per file: they pause or stop the whole import (table above).
 
@@ -1792,6 +1800,9 @@ Screen readers must hear progress without being flooded. One polite status regio
 - **Never announced:** each file saved, each file failed, each count change, the bar, the Reading counts as they change, any file name.
 - The visible counts are plain text a screen reader user can read at any time by moving to them.
 - Announce the same text twice in a row (two pauses) by emptying the region first, as the copy result does on settings.
+- Announcements are queued: each stays in its region at least 1.5 seconds before the next replaces it, so none is lost when two moments come together (finished and all read).
+- When the connection returns, the alert region is emptied.
+- Numbers are written as on screen (1,000). "Import stopped. 143 saved." gives the count once uploads already under way have ended.
 
 ### Focus
 
@@ -1827,15 +1838,14 @@ Screen readers must hear progress without being flooded. One polite status regio
 ### Decided (USE-24)
 
 - **Home's import row counts as "imported images appear in the list as pending"** (the coordinator's decision, 6 Dec 2026). Variant B is built.
-- **When the device's import record is cleared** (the coordinator's decision, 6 Dec 2026): only on an explicit "Sign out" and when a different account signs in. Signing in again as the same account after the session ended keeps the record, so "Sign in again, then open Import and choose the same images to carry on" works. The 7-day expiry and dropping the record on "Done", "Import more", "Stop import" and "Discard" stay as above. This replaces the architect's plan's "the sign-in page clears every manifest".
+- **When the device's import record is cleared** (the coordinator's decision, 6 Dec 2026): only on an explicit "Sign out" and when a different account signs in. Signing in again as the same account after the session ended keeps the record, so "Sign in again, then open Import and choose the same images to carry on" works. The 7-day expiry and dropping the record on "Done", "Import more", "Stop import" and "Discard" stay as above. This replaces the architect's plan's "the sign-in page clears every manifest". "Sign out" leaves a marker in the browser before it clears, so a tab still importing writes no record back afterwards; an ended session alone leaves no marker.
+- **At most 1,000 files per import, and the free storage** (threat 109; the owner's decision, 6 Dec 2026). The limit holds however the import grows, carrying on included, and the server refuses a 1,001st image. The optional storage estimate line is not built.
+- **The check that starts reading runs** (threat 104; the owner's decision, 6 Dec 2026). The Reading line is the one in Finished.
+- **Imported images are dated by the import** (the owner's decision, 6 Dec 2026).
 
 ### Awaiting decisions (USE-24)
 
-1. Decided; see above.
-2. **The 1,000-file limit and the 1 GB free storage** (threat 109): awaiting the owner's decision. If the owner wants it, the Chosen state can show one more line in `meta` `muted`: "These will take about 120 MB of storage." The figure would be an estimate, about 300 KB per image.
-3. **The check that starts reading runs** (threat 104): awaiting the owner's decision. Without it, the Reading line becomes "They are read in the background. A few hundred can take most of a day." and the 30-second check only counts.
-4. Decided; see above.
-5. **Imported images dated by the import** (architect's question 6): awaiting the owner's decision. The design works either way; with the file's own date, the import row's "Imported today" stays, and read images land at their screenshot dates instead of at the top.
+Every design question above is decided. Still awaiting the owner: whether the AI spending ceiling (USE-38) must come before a large import with a live model. It changes nothing on these screens.
 
 ## Accessibility checks
 
@@ -1889,6 +1899,8 @@ Differences between the renders and this specification. Build to the specificati
 - "Import - Start" says "on this phone"; the text is "on this device".
 - "Import - Running" draws "Cancel import" as a text button beside "Pause" and one list "Couldn't import · 12". On a phone both buttons are stacked and outlined, and failures are in two lists, "Couldn't upload" and "Can't be imported". Its reason line "Too large to import" is "Too large, or this device couldn't open it".
 - "Import - Paused, connection lost" and "Import - Finished with failures" were checked by layout; the copy tables are the text.
+- "Import - Finished with failures" has no Saved / Left / Couldn't import counts; Finished shows them above the Reading block (Page layout, Counts).
+- "Import - Continue last import" shows Running's analyze note; the text is the interrupted one ("This import is analyzed: …").
 - "Home - Importing, folded" shows a link saved "Just now" above the import row. The import row is always the first row.
 - On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
 

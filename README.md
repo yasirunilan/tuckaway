@@ -182,6 +182,12 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
 
 `node scripts/make-icons.mjs` redraws the app icons in `public/icons/`.
 
+## Importing screenshots
+
+Settings > Import, or "Import them" on an empty home, opens `/import`. Choose up to 1,000 JPEG, PNG or WebP images at once (Shift or Ctrl/Cmd click in the system picker). Each is made smaller (at most 2,000 pixels on its long side) and has its location removed on the device, then goes straight to storage. A "Don't analyze" switch applies to the whole import and is fixed when it starts. Keep the page open while it runs; if it is interrupted (a closed tab, a reload, a sign-out), open Import again and choose the same images: the ones already saved are skipped.
+
+Storage: a 2,000-pixel WebP screenshot is usually a few hundred KB, so Supabase's free 1 GB holds roughly 3,000 imported screenshots, fewer with other images (threat 109). Reading: while the import page is open it asks the server every 30 seconds how reading is going, which starts a worker run while images wait (at most 300 such runs per account per day); with the page closed the rest are read by the 15-minute schedule, about 25 to 40 images an hour with the default settings. A new save is read first: imported images are background work in the queue. With a real AI provider each screenshot costs about $0.001 to describe; there is no spending ceiling in the app yet.
+
 ## Deploying on free plans
 
 This puts the app at an `https://<name>.vercel.app` address, on Vercel's free Hobby plan with a free Supabase project behind it. Nothing here costs money. It takes about an hour the first time. The plan limits quoted below were read from Vercel's and Supabase's pages on 6 December 2026; check them again, since they change.
@@ -252,7 +258,7 @@ A preview deployment (every branch other than `main`) gets none of the secrets. 
 
 There is no server that runs all the time. A worker run starts in two ways:
 
-1. **When something is saved.** A save that creates a new item, and a retry that queues a new try, start one worker run in the same request, after the reply has gone out. The item is usually picked up within seconds. A repeat of a save that already succeeded, a retry of an item that is already waiting or already ready, and every refused request start nothing.
+1. **When something is saved.** A save that creates a new item, and a retry that queues a new try, start one worker run in the same request, after the reply has gone out. The item is usually picked up within seconds. A repeat of a save that already succeeded, a retry of an item that is already waiting or already ready, and every refused request start nothing. An imported screenshot starts none either: while the import page is open, its check every 30 seconds starts one run when images are waiting (at most 300 a day per account).
 2. **Every 15 minutes, as a backstop.** `vercel.json` declares a Vercel Schedule that calls `/api/worker/run` with `CRON_SECRET`. It catches what the first way missed: an item whose first try failed and is waiting to be tried again (after about 30 seconds, then 2, 8 and 32 minutes), items handed back when the AI provider was busy, and a run that was cut short.
 
 The Hobby plan's limits for Schedules, which are in Beta:
@@ -363,6 +369,7 @@ These were open for the project's own deployment and were decided by the owner o
 3. **Which service sends sign-in emails:** Supabase's own, with the owner's address as a member of the Supabase organisation.
 4. **An item that waits for a later try may wait up to about 30 minutes,** which is what the free Schedules give. No pg_cron. The alternative was a once-a-minute job inside the database (Supabase's pg_cron and pg_net) that calls the worker route; it is free, but the worker secret and the app address would then be stored in the database, and the SQL would be set up by hand per deployment.
 5. **The open risks in the threat model** that matter for deploying: threat 86 (an item that looks like a wrong setting) is accepted for the first deployment, and counting releases per job comes in Phase 2; threat 89 (a deleted account's session) is accepted, and the JWT expiry stays at 3600; threat 92 (deleting an account while its items are being processed) is accepted, and no account is deleted while its items are being processed. Threats 94 to 96 (the Hobby allowance, previews, Schedules in Beta) are still awaiting the owner's decision. Threat 97 (an SMTP password) does not apply while Supabase's own mail service is used.
+6. **Screenshot import (USE-24):** the import page's check starts worker runs (threat 104), imported images count apart from captures (threat 108), at most 1,000 files an import (threat 109), imports use one of the account's worker slots (threat 105), imported images are dated by the import, and "Cancel import" stops uploads only. Still awaiting the owner: whether the AI spending ceiling (USE-38) must come before a large import with a live model.
 
 ## Checks
 

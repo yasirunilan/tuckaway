@@ -1,0 +1,56 @@
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { requireUser } from "@/lib/auth/session";
+import { readImportBacklog } from "@/lib/import/backlog";
+import { readSkipAiByDefault } from "@/lib/settings/read";
+import { createClient } from "@/lib/supabase/server";
+import { namesBearerScheme } from "@/lib/tokens/format";
+
+import { ImportTopBar } from "../top-bar";
+import { ImportScreen } from "./import-screen";
+
+export const metadata: Metadata = { title: "Import · Tuckaway" };
+
+export default function ImportPage() {
+  return (
+    <>
+      <ImportTopBar />
+      <main className="mx-auto w-full md:w-[640px]">
+        {/* Reading the session needs the request, so the page sits inside a boundary. */}
+        <Suspense fallback={<ImportLoading />}>
+          <Import />
+        </Suspense>
+      </main>
+    </>
+  );
+}
+
+/** The fixed text, while the page is read. */
+function ImportLoading() {
+  return (
+    <div className="px-4 md:px-0">
+      <h1 className="mt-6 font-serif text-heading font-medium">Import screenshots</h1>
+      <div aria-hidden="true" className="mt-6 h-14 rounded-control bg-sunken" />
+    </div>
+  );
+}
+
+// Read for each request and never cached. The import itself runs in the
+// browser; the server only says what the switch starts at and how many
+// imported images of earlier imports are still being read.
+async function Import() {
+  // A capture token never reaches a session's page, even beside a cookie.
+  if (namesBearerScheme((await headers()).get("authorization"))) redirect(SIGN_IN_PATH);
+  // Checks the session itself before it reads anything.
+  const user = await requireUser();
+  const supabase = await createClient();
+  const [setting, backlog] = await Promise.all([readSkipAiByDefault(supabase, user.id), readImportBacklog(supabase)]);
+  return (
+    // Keyed by the account: another account's import is a new screen, never this one updated.
+    <ImportScreen key={user.id} owner={user.id} skipAiByDefault={setting?.skipAiByDefault ?? null} backlogWaiting={backlog?.waiting ?? null} />
+  );
+}

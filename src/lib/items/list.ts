@@ -113,6 +113,10 @@ export async function listItems(
     .from("items")
     .select("id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title)")
     .eq("user_id", userId)
+    // Imported images waiting to be read are folded into home's one import
+    // row (USE-24), so hundreds of them do not push everything else down.
+    // Each joins the list as its own row once it is read or has failed.
+    .or("import_id.is.null,status.neq.pending")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     // One more than a page, to learn whether there is a next one.

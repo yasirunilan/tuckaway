@@ -4,7 +4,7 @@ import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type Up
 export type CaptureResult =
   /** `skipAi`: what the database stored, or null when the caller is not told. */
   | { outcome: "created" | "duplicate"; id: string; skipAi: boolean | null }
-  | { outcome: "conflict" | "upload_missing" | "upload_invalid" };
+  | { outcome: "conflict" | "upload_missing" | "upload_invalid" | "unknown_import" | "import_full" };
 
 export type ReserveResult =
   | { outcome: "reserved"; id: string; upload: { url: string; method: "PUT"; contentType: ImageType } }
@@ -50,10 +50,12 @@ export async function captureItem(
       return { outcome: "upload_invalid" };
     }
     row.file_path = path;
+    if (input.importId !== undefined) row.import_id = input.importId;
   }
 
   const inserted = await ctx.insertItem(row);
-  return inserted.outcome === "conflict" ? { outcome: "conflict" } : { outcome: inserted.outcome, id, skipAi: inserted.skipAi };
+  if (!("skipAi" in inserted)) return { outcome: inserted.outcome };
+  return { outcome: inserted.outcome, id, skipAi: inserted.skipAi };
 }
 
 /**

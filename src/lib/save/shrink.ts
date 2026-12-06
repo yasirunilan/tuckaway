@@ -39,10 +39,11 @@ export async function shrinkImage(file: Blob): Promise<ShrunkImage | null> {
   } catch {
     return null;
   }
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const size = fitWithin(bitmap.width, bitmap.height);
     if (!size) return null;
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = size.width;
     canvas.height = size.height;
     const context = canvas.getContext("2d");
@@ -67,5 +68,8 @@ export async function shrinkImage(file: Blob): Promise<ShrunkImage | null> {
     return null;
   } finally {
     bitmap.close();
+    // Phones cap the memory all canvases may hold together, and an import
+    // calls this hundreds of times. A canvas of no size holds none.
+    if (canvas) canvas.width = canvas.height = 0;
   }
 }

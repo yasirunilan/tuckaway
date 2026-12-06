@@ -4,7 +4,7 @@ import { generateToken, hashToken } from "@/lib/tokens/format";
 
 import { authenticate } from "./authenticate";
 import { CaptureBackendError, CaptureRefused, type CaptureContext, type NewItem, type StoredFile } from "./context";
-import { handleCapture, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
+import { handleCapture, handleCaptureRequest, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
 import { createCaptureLogger } from "./log";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -20,6 +20,10 @@ function fakeBackend() {
   const items = new Map<string, NewItem & { owner: string }>();
   const files = new Map<string, StoredFile>();
   const signed: string[] = [];
+  /** Import id to its owner. */
+  const imports = new Map<string, string>();
+  /** Imports that already hold 1,000 images. */
+  const fullImports = new Set<string>();
   let failing = false;
   // The owners whose "Don't analyze new items" is on. The database fills a
   // missing skip_ai from it; the fake does the same in what it answers.
@@ -31,6 +35,9 @@ function fakeBackend() {
     userId,
     async insertItem(row) {
       if (failing) throw new CaptureBackendError("insert");
+      // The composite reference: an item may only name its owner's own import.
+      if (row.import_id !== undefined && imports.get(row.import_id) !== userId) return { outcome: "unknown_import" };
+      if (row.import_id !== undefined && fullImports.has(row.import_id)) return { outcome: "import_full" };
       const existing = items.get(row.id);
       if (existing) return existing.owner === userId ? { outcome: "duplicate", skipAi: stored(existing) } : { outcome: "conflict" };
       const item = { ...row, owner: userId };
@@ -48,7 +55,7 @@ function fakeBackend() {
     },
   });
 
-  return { items, files, signed, settingOn, context, fail: () => (failing = true) };
+  return { items, files, signed, imports, fullImports, settingOn, context, fail: () => (failing = true) };
 }
 
 let backend: ReturnType<typeof fakeBackend>;
@@ -384,6 +391,96 @@ describe("images", () => {
   ])("refuses to confirm a file that %s", async (_name, file) => {
     backend.files.set(path, file);
     await expectRefused(await capture({ kind: "image", id: ID, contentType: "image/png" }), 400, "upload_invalid");
+  });
+});
+
+describe("imported images (USE-24)", () => {
+  const path = `${USER}/${ID}.png`;
+  const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+  const confirm = (extra: Record<string, unknown> = {}) => ({ kind: "image", id: ID, contentType: "image/png", importId: IMPORT, ...extra });
+  const captureRequest = (body: unknown, options?: Options) => handleCaptureRequest(post("/api/capture", body, options), deps);
+
+  beforeEach(() => {
+    backend.files.set(path, { size: 70, contentType: "image/png" });
+    backend.imports.set(IMPORT, USER);
+  });
+
+  it("saves the image into its import, and starts no worker run for it", async () => {
+    const { response, startsRun } = await captureRequest(confirm());
+    expect(response.status).toBe(201);
+    expect(startsRun).toBe(false);
+    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "image", file_path: path, import_id: IMPORT, owner: USER });
+  });
+
+  it("names the import in lower case, as the database stores it", async () => {
+    await captureRequest(confirm({ importId: IMPORT.toUpperCase() }));
+    expect(backend.items.get(ID)?.import_id).toBe(IMPORT);
+  });
+
+  it("starts a run for a new item that is not imported, and none for a repeat", async () => {
+    expect((await captureRequest({ kind: "image", id: ID, contentType: "image/png" })).startsRun).toBe(true);
+    const repeat = await captureRequest({ kind: "image", id: ID, contentType: "image/png" });
+    expect(repeat.response.status).toBe(200);
+    expect(repeat.startsRun).toBe(false);
+  });
+
+  it("refuses an import together with skipAi: the import decides", async () => {
+    for (const skipAi of [true, false]) {
+      const { response, startsRun } = await captureRequest(confirm({ skipAi }));
+      await expectRefused(response, 400, "invalid_import");
+      expect(startsRun).toBe(false);
+    }
+  });
+
+  it("refuses an import id that is not a uuid", async () => {
+    await expectRefused(await capture(confirm({ importId: "../other" })), 400, "invalid_import");
+  });
+
+  it("refuses an import on a link or a note", async () => {
+    await expectRefused(await capture({ kind: "link", url: "https://example.com/", importId: IMPORT }), 400, "unknown_field");
+    await expectRefused(await capture({ kind: "note", note: "n", importId: IMPORT }), 400, "unknown_field");
+  });
+
+  it("gives another account's import and one that does not exist the same refusal, and stores nothing", async () => {
+    backend.imports.set(IMPORT, OTHER);
+    const theirs = await capture(confirm());
+    backend.imports.delete(IMPORT);
+    const none = await capture(confirm());
+    const texts = [await theirs.clone().text(), await none.clone().text()];
+    expect(texts[0]).toBe(texts[1]);
+    await expectRefused(theirs, 400, "invalid_import");
+  });
+
+  it("refuses an image into an import that already holds 1,000, with a fixed 400 and no run (threat 109)", async () => {
+    backend.fullImports.add(IMPORT);
+    const { response, startsRun } = await captureRequest(confirm());
+    await expectRefused(response, 400, "import_full");
+    expect(startsRun).toBe(false);
+  });
+
+  it("refuses a capture token that names an import before the database is asked", async () => {
+    const TOKEN = generateToken();
+    let asked = false;
+    deps.authenticate = (request) =>
+      authenticate(request, {
+        session: async () => null,
+        token: async (tokenHash) => {
+          if (tokenHash !== hashToken(TOKEN)) return null;
+          const ctx = backend.context(USER);
+          return {
+            ...ctx,
+            auth: "token",
+            async insertItem(row) {
+              asked = true;
+              return ctx.insertItem(row);
+            },
+          };
+        },
+      });
+    const { response, startsRun } = await captureRequest(confirm(), { headers: { authorization: `Bearer ${TOKEN}`, origin: null } });
+    await expectRefused(response, 400, "invalid_import");
+    expect(startsRun).toBe(false);
+    expect(asked).toBe(false);
   });
 });
 

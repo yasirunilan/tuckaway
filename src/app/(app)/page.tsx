@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { loadFirstPage } from "@/lib/items/deps";
 
 import { AddControl, SkipAiSetting } from "./add-control";
+import { ImportRecordGuard } from "./import-guard";
 import { ItemList, LoadError } from "./item-list";
 import { ListSkeleton } from "./list-skeleton";
 import { SessionWatch } from "./session-watch";
@@ -42,10 +43,12 @@ async function SavedItems() {
     <>
       {/* Loads the page again if the session stops being this account's. */}
       <SessionWatch owner={first.owner} />
+      {/* Another account's import records on this device go (threat 106). */}
+      <ImportRecordGuard owner={first.owner} />
       {first.page ? (
         // Keyed by the account: another account's list is a new list, never
         // this one updated, so nothing it holds can carry over.
-        <ItemList key={first.owner} owner={first.owner} initial={first.page} serverNow={first.loadedAt} />
+        <ItemList key={first.owner} owner={first.owner} initial={first.page} importBacklog={first.importBacklog} serverNow={first.loadedAt} />
       ) : (
         <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
       )}

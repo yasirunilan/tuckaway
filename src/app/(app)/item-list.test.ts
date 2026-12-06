@@ -192,6 +192,33 @@ describe("the home list, rendered", () => {
     expect(html).not.toContain("Recent");
   });
 
+  it("offers an import on the empty state (USE-24)", () => {
+    const html = render([]);
+    expect(html).toContain("Have screenshots already?");
+    expect(hrefs(html)).toEqual(["/import"]);
+  });
+
+  it("draws imported images waiting to be read as one row, first under Recent, linking to the import (USE-24)", () => {
+    const item = toListItem(source({ title: "A link saved during the import" }));
+    const backlog = { waiting: 292, total: 388, latest: "2026-12-05T11:30:00+00:00" };
+    const html = renderToStaticMarkup(
+      createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemList, { owner: ALICE, initial: { items: [item], nextCursor: null }, importBacklog: backlog, serverNow: NOW })),
+    );
+    expect(hrefs(html)).toEqual(["/import", `/items/${item.id}`]);
+    expect(html).toContain("Reading 292 imported images");
+    expect(html).toContain("96 of 388 read · Imported 30 minutes ago");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("shows the import row, not the empty state, when only imported images waiting to be read exist", () => {
+    const html = renderToStaticMarkup(
+      createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemList, { owner: ALICE, initial: { items: [], nextCursor: null }, importBacklog: { waiting: 3, total: 3, latest: "2026-12-05T11:59:30+00:00" }, serverNow: NOW })),
+    );
+    expect(html).not.toContain("Nothing saved yet");
+    expect(html).toContain("Reading 3 imported images");
+    expect(html).toContain("0 of 3 read · Imported just now");
+  });
+
   it("offers more only when there is more", () => {
     const item = toListItem(source({ title: "t" }));
     expect(render([item], "2026-12-05T11:00:00.000000Z~x")).toContain("Show more");

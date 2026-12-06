@@ -23,6 +23,11 @@ export type ImageSave = {
   /** Blank means no note. */
   note: string;
   skipAi?: boolean;
+  /**
+   * The import the image comes in with (USE-24), named in the confirm only.
+   * The import holds the batch's "don't analyze", so `skipAi` is then not sent.
+   */
+  importId?: string;
 };
 
 const CAPTURE_PATH = "/api/capture";
@@ -144,7 +149,8 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase:
       if (code !== "upload_exists") return { outcome: refusalOf(reserved.status, code) };
     }
 
-    const confirm = withSkipAi({ kind: "image", id: input.id, contentType: input.contentType }, input.skipAi);
+    const base = { kind: "image", id: input.id, contentType: input.contentType };
+    const confirm = input.importId === undefined ? withSkipAi(base, input.skipAi) : { ...base, importId: input.importId };
     if (input.note.trim() !== "") confirm.note = input.note;
     return await resultOf(await post(fetcher, CAPTURE_PATH, confirm, owner));
   } catch {
