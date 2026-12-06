@@ -255,6 +255,33 @@ describe("parseUpload", () => {
   });
 });
 
+describe("parseCapture: an image's import (USE-24)", () => {
+  const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+  const image = { kind: "image", id: ID, contentType: "image/webp" };
+
+  it("accepts an import id on an image, in lower case", () => {
+    expect(value(parseCapture({ ...image, importId: IMPORT.toUpperCase() }))).toMatchObject({ importId: IMPORT });
+  });
+
+  it.each(["", "not-a-uuid", `${IMPORT}/..`, 7, null])("refuses the import id %j", (importId) => {
+    expect(code(parseCapture({ ...image, importId }))).toBe("invalid_import");
+  });
+
+  it.each([true, false])("refuses an import id with skipAi %s: the import decides", (skipAi) => {
+    expect(code(parseCapture({ ...image, importId: IMPORT, skipAi }))).toBe("invalid_import");
+  });
+
+  it("accepts skipAi on an image that names no import, as before", () => {
+    expect(value(parseCapture({ ...image, skipAi: true }))).toMatchObject({ skipAi: true });
+  });
+
+  it("refuses an import id on a link, a note and an upload", () => {
+    expect(code(parseCapture({ kind: "link", url: "https://example.com/", importId: IMPORT }))).toBe("unknown_field");
+    expect(code(parseCapture({ kind: "note", note: "n", importId: IMPORT }))).toBe("unknown_field");
+    expect(code(parseUpload({ contentType: "image/png", size: 10, importId: IMPORT }))).toBe("unknown_field");
+  });
+});
+
 describe("messages", () => {
   it("has a fixed message for every code, with no placeholder for request content", () => {
     for (const message of Object.values(VALIDATION_MESSAGES)) {

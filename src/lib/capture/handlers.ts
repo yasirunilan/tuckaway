@@ -150,8 +150,22 @@ function savedBody(ctx: CaptureContext, result: { id: string; skipAi: boolean | 
   return body;
 }
 
+/**
+ * The reply to a capture, and whether it saved a new item that should be
+ * picked up at once. An imported image does not: its import's own check
+ * starts runs (USE-24, threat 104), so hundreds of confirms do not start
+ * hundreds of runs. The route reads this instead of parsing the body again.
+ */
+export type CaptureReply = { response: Response; startsRun: boolean };
+
 /** `POST /api/capture`: save a link or a note, or confirm an uploaded image. */
 export async function handleCapture(request: Request, deps: CaptureDeps): Promise<Response> {
+  return (await handleCaptureRequest(request, deps)).response;
+}
+
+/** `handleCapture`, also telling the route whether to start a worker run. */
+export async function handleCaptureRequest(request: Request, deps: CaptureDeps): Promise<CaptureReply> {
+  const answer = (response: Response, startsRun = false): CaptureReply => ({ response, startsRun });
   const started = deps.now();
   const ms = () => Math.max(0, deps.now() - started);
   let auth: CaptureContext["auth"] | undefined;
@@ -159,35 +173,44 @@ export async function handleCapture(request: Request, deps: CaptureDeps): Promis
     const checked = await check(request, deps, parseCapture);
     if (!checked.ok) {
       deps.log({ event: "capture", auth: checked.auth, outcome: checked.outcome, ms: ms() });
-      return checked.response;
+      return answer(checked.response);
     }
     const { ctx, input } = checked;
     auth = ctx.auth;
+    const imported = input.kind === "image" && input.importId !== undefined;
+    // An import belongs to a session. A token can add items and nothing else,
+    // so it cannot name one (threat 107). Refused before the database is asked.
+    if (imported && ctx.auth === "token") {
+      deps.log({ event: "capture", kind: input.kind, auth: ctx.auth, outcome: "invalid_import", ms: ms() });
+      return answer(refuse(400, "invalid_import"));
+    }
     const result = await captureItem(ctx, input);
     const itemId = "id" in result ? result.id : undefined;
     deps.log({ event: "capture", itemId, kind: input.kind, auth: ctx.auth, outcome: result.outcome, ms: ms() });
 
     switch (result.outcome) {
       case "created":
-        return reply(201, savedBody(ctx, result));
+        return answer(reply(201, savedBody(ctx, result)), !imported);
       case "duplicate":
         // A repeat of a request that was already saved. The first one stands.
-        return reply(200, savedBody(ctx, result));
+        return answer(reply(200, savedBody(ctx, result)));
       case "conflict":
-        return refuse(409, "id_conflict");
+        return answer(refuse(409, "id_conflict"));
+      case "unknown_import":
+        return answer(refuse(400, "invalid_import"));
       default:
-        return refuse(400, result.outcome);
+        return answer(refuse(400, result.outcome));
     }
   } catch (error) {
     if (error instanceof CaptureRefused) {
       deps.log({ event: "capture", auth, outcome: error.reason, ms: ms() });
       // A token revoked while its request was on the way gets the reply every
       // other refused token gets.
-      return error.reason === "over_limit" ? refuse(429, "over_limit") : refuse(401, "unauthorized");
+      return answer(error.reason === "over_limit" ? refuse(429, "over_limit") : refuse(401, "unauthorized"));
     }
     // The error is not logged: a database error can quote the row it refused.
     deps.log({ event: "capture", outcome: "server_error", ms: ms() });
-    return refuse(500, "server_error");
+    return answer(refuse(500, "server_error"));
   }
 }
 

@@ -104,6 +104,9 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
     userId,
 
     async insertItem(row) {
+      // The handler refuses a token request that names an import before this
+      // is reached; `capture_with_token` has no way to pass one either.
+      if (row.import_id !== undefined) throw new CaptureBackendError("insert");
       const { data, error } = await client
         .rpc("capture_with_token", {
           p_token_hash: tokenHash,

@@ -1,0 +1,51 @@
+"use client";
+
+import Link from "next/link";
+
+import { ClockIcon, ImagesIcon, SpinnerIcon } from "@/components/icons";
+import type { ImportBacklog } from "@/lib/import/backlog";
+import { relativeTime } from "@/lib/items/time";
+
+// Home's import row (docs/DESIGN.md, "Home during an import", variant B):
+// imported images still waiting to be read, folded into one row that is
+// always first under "Recent". Each image is its own row once it is read.
+// The counts come from the server when home loads; the row does not refresh
+// on its own.
+
+const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
+
+const n = (value: number) => value.toLocaleString("en-GB");
+
+/** "Imported today"-style wording: "Imported just now", "Imported 2 hours ago", "Imported yesterday", "Imported 3 Dec". */
+export function importedWhen(latest: string, now: number, timeZone: string | undefined): string {
+  const when = relativeTime(latest, now, timeZone);
+  if (when === "") return "Imported";
+  const lower = /^[A-Z][a-z]/.test(when) ? `${when[0].toLowerCase()}${when.slice(1)}` : when;
+  return `Imported ${lower}`;
+}
+
+export function ImportRow({ backlog, now, timeZone }: { backlog: ImportBacklog; now: number; timeZone: string | undefined }) {
+  const read = Math.max(0, backlog.total - backlog.waiting);
+  return (
+    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${ROW_LINK}`}>
+      <div className="min-w-0 flex-1">
+        <p className="font-sans text-body font-medium">
+          {/* The whole row is the link, as item rows are. Its name is line 1; line 2 is read after it. */}
+          <Link href="/import" prefetch={false} className="outline-none after:absolute after:inset-0 after:z-1">
+            Reading {n(backlog.waiting)} imported {backlog.waiting === 1 ? "image" : "images"}
+          </Link>
+        </p>
+        <p className="mt-1 flex items-center gap-1.5 text-meta text-pending">
+          <SpinnerIcon className="animate-spin motion-reduce:hidden" />
+          <ClockIcon className="hidden motion-reduce:block" />
+          <span>
+            {n(read)} of {n(backlog.total)} read · {importedWhen(backlog.latest, now, timeZone)}
+          </span>
+        </p>
+      </div>
+      <span className="flex size-[56px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
+        <ImagesIcon size={20} />
+      </span>
+    </li>
+  );
+}

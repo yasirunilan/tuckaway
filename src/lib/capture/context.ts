@@ -12,6 +12,11 @@ export type NewItem = {
    * setting (the items insert trigger). Only a session may send false.
    */
   skip_ai?: boolean;
+  /**
+   * The import this image comes in with (USE-24). Sessions only: the database
+   * takes "don't analyze" from the import, and `skip_ai` is then never set.
+   */
+  import_id?: string;
 };
 
 /**
@@ -19,7 +24,7 @@ export type NewItem = {
  * can draw the saved row as it is; null when the caller is not told, as a
  * capture token never is.
  */
-export type Inserted = { outcome: "created" | "duplicate"; skipAi: boolean | null } | { outcome: "conflict" };
+export type Inserted = { outcome: "created" | "duplicate"; skipAi: boolean | null } | { outcome: "conflict" | "unknown_import" };
 
 export type StoredFile = { size: number; contentType: string };
 
@@ -65,6 +70,7 @@ export class CaptureRefused extends Error {
 
 const BUCKET = "items";
 const UNIQUE_VIOLATION = "23505";
+const FOREIGN_KEY_VIOLATION = "23503";
 // Capture is one small write. A database or a storage service that has not
 // answered by now is not going to in time for "saved in under a second", so
 // give up and say so.
@@ -147,6 +153,9 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
       // have filled it from the owner's setting. No content does.
       const { data, error } = await supabase.from("items").insert(row).select("skip_ai").abortSignal(AbortSignal.timeout(timeoutMs)).single();
       if (!error) return { outcome: "created", skipAi: storedSkipAi(data) };
+      // The import is not one of the caller's: another account's, or none.
+      // One answer for both, so it says nothing about the other account.
+      if (error.code === FOREIGN_KEY_VIOLATION && row.import_id !== undefined) return { outcome: "unknown_import" };
       if (error.code !== UNIQUE_VIOLATION) throw new CaptureBackendError("insert");
 
       // The id is taken. Row-level security shows the row only to its owner,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { maxDuration as captureMaxDuration } from "@/app/api/capture/route";
+import { maxDuration as importCheckMaxDuration } from "@/app/api/imports/[id]/check/route";
 import { maxDuration as retryMaxDuration } from "@/app/api/items/[id]/retry/route";
 import { maxDuration as workerMaxDuration } from "@/app/api/worker/run/route";
 import type { AiAdapter } from "@/lib/ai/adapter";
@@ -89,14 +90,16 @@ describe("the run budget", () => {
   });
 });
 
-// Every route that starts a run: the scheduler's, and the two that start one
-// after their reply. The run inside capture and retry is bounded by the same
-// maxDuration as their own work, which their backend timeouts keep to a few
-// seconds; a run cut short leaves its jobs to the next run.
+// Every route that starts a run: the scheduler's, and the three that start
+// one after their reply. The run inside capture, retry and the import check
+// is bounded by the same maxDuration as their own work, which their backend
+// timeouts keep to a few seconds; a run cut short leaves its jobs to the next
+// run.
 describe.each([
   ["the worker route", workerMaxDuration],
   ["the capture route", captureMaxDuration],
   ["the retry route", retryMaxDuration],
+  ["the import check route", importCheckMaxDuration],
 ])("the fixed time limits, for %s", (_route, maxDuration) => {
   it("keeps the visibility timeout above the route's maxDuration", () => {
     // A lock must not expire while the run that took it can still be alive,

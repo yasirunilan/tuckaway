@@ -1,17 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import { Button, TEXT_LINK } from "@/components/button";
-import { ErrorIcon, PadlockIcon } from "@/components/icons";
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { ErrorIcon, ImagesIcon, PadlockIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import type { ImportBacklog } from "@/lib/import/backlog";
 import { fetchMore } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, type ListState } from "@/lib/items/list-state";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
+import { ImportRow } from "./import-row";
 import { InstallHint } from "./install-guidance";
 import { ItemRow, SectionLabel, useReturnFocus, useSeen } from "./item-row";
 import { useSave } from "./save-provider";
@@ -85,6 +88,16 @@ function EmptyState() {
         <span>Only you can see what you save.</span>
       </p>
       <InstallHint />
+      {/* A new owner with an empty library is who import is for (USE-24). */}
+      <p className="mt-3 flex items-start gap-2 text-meta text-muted">
+        <ImagesIcon className="mt-px" />
+        <span>
+          Have screenshots already?{" "}
+          <Link href="/import" prefetch={false} className={`text-accent underline underline-offset-2 ${FOCUS}`}>
+            Import them
+          </Link>
+        </span>
+      </p>
     </section>
   );
 }
@@ -94,6 +107,8 @@ type ItemListProps = {
   owner: string;
   initial: ItemsPage;
   serverNow: number;
+  /** Imported images waiting to be read, drawn as one row first under "Recent" (USE-24). */
+  importBacklog?: ImportBacklog | null;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -109,7 +124,7 @@ export function ItemList(props: ItemListProps) {
 }
 
 /** What was saved in this visit, then what the server sent, newest first. */
-function LoadedList({ owner, initial, serverNow, search }: ItemListProps) {
+function LoadedList({ owner, initial, serverNow, importBacklog = null, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
@@ -134,25 +149,36 @@ function LoadedList({ owner, initial, serverNow, search }: ItemListProps) {
     });
   }
 
-  // An empty library has nothing to search, and no search box.
-  if (items.length === 0) return <EmptyState />;
+  // An empty library has nothing to search, and no search box. Imported
+  // images still waiting to be read are not nothing: they have their row.
+  if (items.length === 0 && !importBacklog) return <EmptyState />;
 
   return (
     <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search}>
-      {(searching) => <RecentList list={list} items={items} now={now} timeZone={timeZone} searching={searching} onShowMore={showMore} />}
+      {(searching) => <RecentList list={list} items={items} importBacklog={importBacklog} now={now} timeZone={timeZone} searching={searching} onShowMore={showMore} />}
     </SearchArea>
   );
 }
 
-type RecentListProps = { list: ListState; items: ListItem[]; now: number; timeZone: string | undefined; searching: boolean; onShowMore(): void };
+type RecentListProps = {
+  list: ListState;
+  items: ListItem[];
+  importBacklog: ImportBacklog | null;
+  now: number;
+  timeZone: string | undefined;
+  searching: boolean;
+  onShowMore(): void;
+};
 
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
-function RecentList({ list, items, now, timeZone, searching, onShowMore }: RecentListProps) {
+function RecentList({ list, items, importBacklog, now, timeZone, searching, onShowMore }: RecentListProps) {
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
       <SectionLabel>{searching ? SEARCHING_LABEL : "Recent"}</SectionLabel>
       <ul>
+        {/* Always the first row while any imported image waits to be read. */}
+        {importBacklog ? <ImportRow backlog={importBacklog} now={now} timeZone={timeZone} /> : null}
         {items.map((item) => (
           <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
         ))}

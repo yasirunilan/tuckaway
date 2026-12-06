@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { loadSettings } from "@/lib/tokens/settings";
 
+import { ImportRecordGuard } from "../import-guard";
 import { SessionWatch } from "../session-watch";
 import { SettingsTopBar } from "../top-bar";
 import { SettingsLoading, SettingsScreen } from "./settings-screen";
@@ -33,6 +34,8 @@ async function Settings() {
     <>
       {/* Loads the page again if the session stops being this account's. */}
       <SessionWatch owner={page.owner} />
+      {/* Another account's import records on this device go (threat 106). */}
+      <ImportRecordGuard owner={page.owner} />
       {/* Keyed by the account: another account's settings are a new screen, never this one updated. */}
       <SettingsScreen key={page.owner} owner={page.owner} email={page.email} initial={page.tokens} skipAiByDefault={page.skipAiByDefault} serverNow={page.loadedAt} />
     </>

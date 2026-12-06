@@ -1,0 +1,315 @@
+// The state of one import on the device (USE-24): each file's state, the
+// counts the screen shows, and the rules for pausing, stopping and trying
+// again. Pure functions only; the driver (run.ts) does the work and the
+// screen draws what is here. Wording is in docs/DESIGN.md, "Screenshot import".
+
+/** Why a file could not be imported. `rejected` is a refusal that the same request would get again. */
+export type FailReason = "unsupported_type" | "too_large" | "failed" | "server" | "refused" | "rejected";
+
+export const REASON_TEXT: Record<FailReason, string> = {
+  unsupported_type: "Not a JPEG, PNG or WebP image",
+  too_large: "Too large, or this device couldn't open it",
+  failed: "Connection lost while uploading",
+  server: "Something went wrong on our side",
+  refused: "Couldn't be saved",
+  rejected: "Couldn't be saved",
+};
+
+/** "Try again" sends these again. The others would get the same answer. */
+export function canRetry(reason: FailReason | null): boolean {
+  return reason === "failed" || reason === "server" || reason === "refused";
+}
+
+export type EntryState = "waiting" | "preparing" | "uploading" | "saved" | "failed";
+
+/**
+ * One chosen file. The name, size and last-modified time are what the device
+ * knows of the file, kept to match it when the same images are chosen again;
+ * none of them is ever sent to the server. The item id is chosen once, here,
+ * so every try of this file, in this visit or a later one, is the same save.
+ */
+export type Entry = {
+  name: string;
+  size: number;
+  lastModified: number;
+  itemId: string;
+  state: EntryState;
+  reason: FailReason | null;
+  /** When it failed, in the order failures happened, so rows are added at the bottom of a list and never move. */
+  failedOrder: number | null;
+};
+
+/**
+ * - `offline`: the browser went offline, or three files in a row lost their
+ *   connection. It carries on by itself when the browser is back online.
+ * - `signed_out`: the session ended. Nothing more is sent.
+ * - `account_changed`: the tab is now signed in to another account. Stopped.
+ */
+export type Phase = "running" | "paused" | "offline" | "signed_out" | "account_changed" | "cancelled" | "finished";
+
+export type Batch = {
+  importId: string;
+  /** The batch's "don't analyze", fixed by the server when the import started. */
+  skipAi: boolean;
+  /** When the import started, in ms. */
+  createdAt: number;
+  entries: Entry[];
+  phase: Phase;
+  /** Files that ended `failed` one after another, most recent last. */
+  streak: number[];
+  nextFailedOrder: number;
+};
+
+export type BatchAction =
+  | { type: "preparing" | "uploading" | "saved" | "requeue"; index: number }
+  | { type: "failed"; index: number; reason: FailReason }
+  | { type: "pause" | "resume" | "offline" | "online" | "signed_out" | "account_changed" | "cancel" | "retry" };
+
+/** After this many files in a row lose their connection, the import pauses instead of failing the rest. */
+export const CONNECTION_STREAK = 3;
+
+export function newBatch(importId: string, skipAi: boolean, createdAt: number, entries: Entry[]): Batch {
+  return { importId, skipAi, createdAt, entries, phase: "running", streak: [], nextFailedOrder: 0 };
+}
+
+const inFlight = (entry: Entry) => entry.state === "preparing" || entry.state === "uploading";
+const open = (entry: Entry) => entry.state === "waiting" || inFlight(entry);
+
+function setEntry(batch: Batch, index: number, change: Partial<Entry>): Entry[] {
+  const entries = batch.entries.slice();
+  entries[index] = { ...entries[index], ...change };
+  return entries;
+}
+
+/** A running import with nothing left to send has finished. */
+function settle(batch: Batch): Batch {
+  if (batch.phase === "running" && !batch.entries.some(open)) return { ...batch, phase: "finished" };
+  return batch;
+}
+
+/** Files that were on their way go back to wait for the next start. */
+function requeueInFlight(entries: Entry[]): Entry[] {
+  return entries.map((entry) => (inFlight(entry) ? { ...entry, state: "waiting" } : entry));
+}
+
+const STOPPED: readonly Phase[] = ["account_changed"];
+
+export function batchReducer(batch: Batch, action: BatchAction): Batch {
+  // Another account's tab: nothing more is recorded for this one.
+  if (STOPPED.includes(batch.phase)) return batch;
+
+  switch (action.type) {
+    case "preparing": {
+      if (batch.entries[action.index]?.state !== "waiting") return batch;
+      return { ...batch, entries: setEntry(batch, action.index, { state: "preparing" }) };
+    }
+    case "uploading": {
+      if (batch.entries[action.index]?.state !== "preparing") return batch;
+      return { ...batch, entries: setEntry(batch, action.index, { state: "uploading" }) };
+    }
+    case "requeue": {
+      if (!batch.entries[action.index] || !inFlight(batch.entries[action.index])) return batch;
+      return settle({ ...batch, entries: setEntry(batch, action.index, { state: "waiting" }) });
+    }
+    case "saved": {
+      if (!batch.entries[action.index]) return batch;
+      return settle({ ...batch, entries: setEntry(batch, action.index, { state: "saved", reason: null, failedOrder: null }), streak: [] });
+    }
+    case "failed": {
+      const entry = batch.entries[action.index];
+      if (!entry || entry.state === "saved") return batch;
+      if (action.reason !== "failed") {
+        return settle({
+          ...batch,
+          entries: setEntry(batch, action.index, { state: "failed", reason: action.reason, failedOrder: batch.nextFailedOrder }),
+          nextFailedOrder: batch.nextFailedOrder + 1,
+          streak: [],
+        });
+      }
+      // Lost its connection while the import was not running: it simply waits.
+      if (batch.phase !== "running") return { ...batch, entries: setEntry(batch, action.index, { state: "waiting" }) };
+      const streak = [...batch.streak, action.index];
+      if (streak.length >= CONNECTION_STREAK) {
+        // The connection, not these files: they wait for it with the rest.
+        const entries = batch.entries.map((found, index) => (streak.includes(index) || index === action.index ? { ...found, state: "waiting" as const, reason: null, failedOrder: null } : found));
+        return { ...batch, entries, phase: "offline", streak: [] };
+      }
+      return settle({
+        ...batch,
+        entries: setEntry(batch, action.index, { state: "failed", reason: "failed", failedOrder: batch.nextFailedOrder }),
+        nextFailedOrder: batch.nextFailedOrder + 1,
+        streak,
+      });
+    }
+    case "pause":
+      return batch.phase === "running" ? { ...batch, phase: "paused" } : batch;
+    case "offline":
+      return batch.phase === "running" ? { ...batch, phase: "offline", streak: [] } : batch;
+    case "resume":
+      return batch.phase === "paused" || batch.phase === "offline" ? settle({ ...batch, phase: "running", streak: [] }) : batch;
+    case "online":
+      return batch.phase === "offline" ? settle({ ...batch, phase: "running", streak: [] }) : batch;
+    case "signed_out":
+      if (batch.phase === "cancelled" || batch.phase === "finished") return batch;
+      return { ...batch, phase: "signed_out", entries: requeueInFlight(batch.entries) };
+    case "account_changed":
+      return { ...batch, phase: "account_changed" };
+    case "cancel":
+      return batch.phase === "finished" ? batch : { ...batch, phase: "cancelled" };
+    case "retry": {
+      if (batch.phase !== "finished") return batch;
+      const entries = batch.entries.map((entry) => (entry.state === "failed" && canRetry(entry.reason) ? { ...entry, state: "waiting" as const, reason: null, failedOrder: null } : entry));
+      return settle({ ...batch, entries, phase: "running", streak: [] });
+    }
+  }
+}
+
+export type Counts = {
+  total: number;
+  saved: number;
+  /** Not saved and not failed, the ones on their way now included. */
+  left: number;
+  failed: number;
+  retryable: number;
+};
+
+export function countsOf(entries: readonly Entry[]): Counts {
+  const counts: Counts = { total: entries.length, saved: 0, left: 0, failed: 0, retryable: 0 };
+  for (const entry of entries) {
+    if (entry.state === "saved") counts.saved += 1;
+    else if (entry.state === "failed") {
+      counts.failed += 1;
+      if (canRetry(entry.reason)) counts.retryable += 1;
+    } else counts.left += 1;
+  }
+  return counts;
+}
+
+export type FailureRow = { index: number; name: string; reason: FailReason };
+
+/** The two failure lists, retryable first, each in the order the files failed. */
+export function failureLists(entries: readonly Entry[]): { retryable: FailureRow[]; permanent: FailureRow[] } {
+  const failed = entries
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.state === "failed" && entry.reason !== null)
+    .sort((a, b) => (a.entry.failedOrder ?? 0) - (b.entry.failedOrder ?? 0));
+  const rows = (keep: (reason: FailReason) => boolean) => failed.filter(({ entry }) => keep(entry.reason as FailReason)).map(({ entry, index }) => ({ index, name: entry.name, reason: entry.reason as FailReason }));
+  return { retryable: rows(canRetry), permanent: rows((reason) => !canRetry(reason)) };
+}
+
+/** The next file to send, or -1. */
+export function nextWaiting(entries: readonly Entry[]): number {
+  return entries.findIndex((entry) => entry.state === "waiting");
+}
+
+/**
+ * An import this device should offer to carry on: some file is neither saved
+ * nor failed for good.
+ */
+export function isUnfinished(entries: readonly Pick<Entry, "state" | "reason">[]): boolean {
+  return entries.some((entry) => entry.state === "waiting" || entry.state === "preparing" || entry.state === "uploading" || (entry.state === "failed" && canRetry(entry.reason)));
+}
+
+// ---------------------------------------------------------------------------
+// Choosing files
+// ---------------------------------------------------------------------------
+
+/** The most files one import takes (threat 109; awaiting the owner's decision). */
+export const MAX_FILES = 1000;
+
+const USABLE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const USABLE_EXTENSIONS = /\.(jpe?g|png|webp)$/i;
+
+/**
+ * Usable by its declared type. A file with no declared type is judged by its
+ * name's ending. Either way its bytes are checked before it is sent, and one
+ * that is something else fails then with "Not a JPEG, PNG or WebP image".
+ */
+export function isUsableType(file: { type: string; name: string }): boolean {
+  if (file.type !== "") return USABLE_TYPES.has(file.type);
+  return USABLE_EXTENSIONS.test(file.name);
+}
+
+export type Choice =
+  | { kind: "ok"; chosen: number; usable: number[]; unusable: number }
+  | { kind: "none_usable"; chosen: number }
+  | { kind: "too_many"; chosen: number };
+
+export function classifyChoice(files: readonly { type: string; name: string }[]): Choice {
+  if (files.length > MAX_FILES) return { kind: "too_many", chosen: files.length };
+  const usable = files.flatMap((file, index) => (isUsableType(file) ? [index] : []));
+  if (usable.length === 0) return { kind: "none_usable", chosen: files.length };
+  return { kind: "ok", chosen: files.length, usable, unusable: files.length - usable.length };
+}
+
+export type FileFacts = { name: string; size: number; lastModified: number };
+
+export function entryFor(file: FileFacts, itemId: string): Entry {
+  return { name: file.name, size: file.size, lastModified: file.lastModified, itemId, state: "waiting", reason: null, failedOrder: null };
+}
+
+const keyOf = (file: FileFacts) => `${file.size}\u0000${file.lastModified}\u0000${file.name}`;
+
+export type Match = {
+  /** Entry index to the chosen file's index, for each entry not yet saved that was chosen again. */
+  toImport: Map<number, number>;
+  /** Entries already saved that were chosen again. */
+  alreadySaved: number;
+  /** Chosen files of a usable type that were not in the import. */
+  extras: number[];
+  /** Entries matched by any chosen file. */
+  matched: number;
+};
+
+/**
+ * Match the files chosen again with an unfinished import, by name, size and
+ * last-modified time (awaiting the owner's decision). Two different files
+ * with all three equal are taken as the same. Each entry is matched at most
+ * once, so a file chosen twice is only counted once.
+ */
+export function matchChosen(entries: readonly Entry[], files: readonly (FileFacts & { type: string })[]): Match {
+  const byKey = new Map<string, number[]>();
+  entries.forEach((entry, index) => {
+    const key = keyOf(entry);
+    byKey.set(key, [...(byKey.get(key) ?? []), index]);
+  });
+  const toImport = new Map<number, number>();
+  const extras: number[] = [];
+  let alreadySaved = 0;
+  let matched = 0;
+  files.forEach((file, fileIndex) => {
+    const waiting = byKey.get(keyOf(file));
+    const index = waiting?.shift();
+    if (index === undefined) {
+      if (isUsableType(file)) extras.push(fileIndex);
+      return;
+    }
+    matched += 1;
+    if (entries[index].state === "saved") alreadySaved += 1;
+    else toImport.set(index, fileIndex);
+  });
+  return { toImport, alreadySaved, extras, matched };
+}
+
+// ---------------------------------------------------------------------------
+// Announcements (docs/DESIGN.md, "Announcements")
+// ---------------------------------------------------------------------------
+
+/** At most one quarter announcement in this long. */
+export const QUARTER_GAP_MS = 30_000;
+
+export type QuarterMemory = { quarter: number; at: number | null };
+
+/**
+ * "200 of 400 saved." when a new quarter (25, 50 or 75%) has been reached and
+ * the last one was announced at least 30 seconds ago; a quarter reached sooner
+ * is skipped. Null when there is nothing to say.
+ */
+export function quarterAnnouncement(counts: Counts, memory: QuarterMemory, now: number): { text: string; memory: QuarterMemory } | null {
+  if (counts.total === 0) return null;
+  const quarter = Math.min(3, Math.floor((counts.saved * 4) / counts.total));
+  if (quarter <= memory.quarter) return null;
+  if (memory.at !== null && now - memory.at < QUARTER_GAP_MS) return { text: "", memory: { quarter, at: memory.at } };
+  const failed = counts.failed > 0 ? ` ${counts.failed} couldn't be imported.` : "";
+  return { text: `${counts.saved} of ${counts.total} saved.${failed}`, memory: { quarter, at: now } };
+}

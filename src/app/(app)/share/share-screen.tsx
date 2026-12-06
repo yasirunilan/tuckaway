@@ -11,7 +11,8 @@ import { shrinkImage } from "@/lib/save/shrink";
 import { mayAutoSave } from "@/lib/share/auto-save";
 import { browserCaches, deleteEntry, isHeld, isShareId, markOpened, pruneInbox, readEntry } from "@/lib/share/inbox";
 import { interpretShare, sharedText, type Interpretation } from "@/lib/share/interpret";
-import { prepareImage, saveShare, type PreparedImage, type Saveable } from "@/lib/share/save";
+import { prepareImage, type PreparedImage } from "@/lib/save/prepare";
+import { saveShare, type Saveable } from "@/lib/share/save";
 import { savedRow } from "@/lib/share/saved";
 import { causeOfOutcome, causeOfRefusal, failView, type FailCause } from "@/lib/share/screen";
 

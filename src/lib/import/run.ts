@@ -1,0 +1,131 @@
+import type { ImageSave, SaveResult } from "@/lib/save/client";
+import type { PreparedImage } from "@/lib/save/prepare";
+
+import { batchReducer, canRetry, type Batch, type BatchAction, type FailReason } from "./state";
+
+// Runs an import in the browser (USE-24): each file is checked, made smaller
+// and stripped of its location on this device (`prepareImage`, the share
+// page's), then saved as any image is: reserve, upload straight to storage,
+// confirm with the import's id.
+//
+// Memory on a phone: the chosen files are handles, never read all at once.
+// Two lanes send files side by side, and only one file at a time is read and
+// decoded, so at most one file is being prepared, at most two smaller copies
+// exist, and at most two uploads are in flight. Each copy goes out of reach
+// as soon as its save has ended. No preview and no object URL is made.
+
+/** A small store for the batch: the driver and the screen read and change the same one. */
+export type ImportStore = {
+  get(): Batch;
+  dispatch(action: BatchAction): void;
+  subscribe(listener: () => void): () => void;
+};
+
+export function createImportStore(initial: Batch): ImportStore {
+  let batch = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => batch,
+    dispatch(action) {
+      const next = batchReducer(batch, action);
+      if (next === batch) return;
+      batch = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+export type DriverDeps = {
+  /** Check, decode, shrink. Never given anything but the chosen file. */
+  prepare(file: Blob): Promise<PreparedImage>;
+  /** One image save. Never throws. */
+  save(input: ImageSave): Promise<SaveResult>;
+  sleep(ms: number): Promise<void>;
+};
+
+export const LANES = 2;
+/** Waits before the second and third try of a file whose save failed in a way that can pass. */
+export const RETRY_WAITS_MS = [2000, 10_000] as const;
+
+export type Driver = {
+  /** Start sending, if the import is running and anything waits. Safe to call at any time. */
+  start(): void;
+  /** Lanes still working, for tests and for the screen's wake lock. */
+  busy(): boolean;
+};
+
+/**
+ * `files[i]` is the chosen file for entry `i`, or null when it was not chosen
+ * this time (it is then not sent).
+ */
+export function createDriver(store: ImportStore, files: readonly (Blob | null)[], deps: DriverDeps): Driver {
+  let lanes = 0;
+  // One decode at a time: each prepare waits for the one before.
+  let decoding: Promise<unknown> = Promise.resolve();
+  const oneAtATime = <T>(work: () => Promise<T>): Promise<T> => {
+    const turn = decoding.then(work);
+    decoding = turn.catch(() => {});
+    return turn;
+  };
+
+  const running = () => store.get().phase === "running";
+  const next = () => store.get().entries.findIndex((entry, index) => entry.state === "waiting" && files[index]);
+
+  async function send(index: number, image: Extract<PreparedImage, { ok: true }>["image"]): Promise<void> {
+    const { itemId } = store.get().entries[index];
+    const { importId } = store.get();
+    for (let attempt = 0; ; attempt++) {
+      // Only the smaller copy is sent, never the chosen file.
+      const result = await deps.save({ id: itemId, blob: image.blob, contentType: image.contentType, note: "", importId });
+      if (result.outcome === "saved") return store.dispatch({ type: "saved", index });
+      if (result.outcome === "signed_out" || result.outcome === "account_changed") return store.dispatch({ type: result.outcome });
+      const reason: FailReason = result.outcome;
+      const wait = RETRY_WAITS_MS[attempt];
+      if (!canRetry(reason) || wait === undefined) return store.dispatch({ type: "failed", index, reason });
+      if (!running()) return store.dispatch({ type: "requeue", index });
+      await deps.sleep(wait);
+      // Paused, offline or stopped meanwhile: the file waits with the rest.
+      if (!running()) return store.dispatch({ type: "requeue", index });
+    }
+  }
+
+  async function lane(): Promise<void> {
+    for (let index = next(); running() && index >= 0; index = next()) {
+      const file = files[index];
+      if (!file) return;
+      store.dispatch({ type: "preparing", index });
+      let prepared: PreparedImage;
+      try {
+        prepared = await oneAtATime(() => deps.prepare(file));
+      } catch {
+        prepared = { ok: false, cause: "too_large" };
+      }
+      if (!prepared.ok) {
+        store.dispatch({ type: "failed", index, reason: prepared.cause });
+        continue;
+      }
+      if (!running()) {
+        store.dispatch({ type: "requeue", index });
+        return;
+      }
+      store.dispatch({ type: "uploading", index });
+      await send(index, prepared.image);
+    }
+  }
+
+  return {
+    start() {
+      while (lanes < LANES && running() && next() >= 0) {
+        lanes += 1;
+        void lane().finally(() => {
+          lanes -= 1;
+        });
+      }
+    },
+    busy: () => lanes > 0,
+  };
+}

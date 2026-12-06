@@ -76,13 +76,16 @@ describe("the rest of the schema", () => {
   // cross-account tests for the function (threat 8). One entry per line, in
   // alphabetical order.
   const API_FUNCTIONS = [
+    { name: "check_import", arguments: "p_import_id uuid", definer: true },
+    { name: "import_backlog", arguments: "", definer: false },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer", definer: false },
   ];
-  // The one uuid parameter a user may pass: an item id, checked against
-  // auth.uid() inside the function (tests/db/retry.test.ts). Never a user.
-  const ITEM_ID_PARAMETERS = new Set(["retry_item"]);
+  // The uuid parameters a user may pass: an item id and an import id, each
+  // checked against auth.uid() inside its function (tests/db/retry.test.ts,
+  // tests/db/imports.test.ts). Never a user.
+  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], check_import: ["p_import_id"] };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
     const functions = await sql`
@@ -105,8 +108,7 @@ describe("the rest of the schema", () => {
 
   it("lets no API function name a user, and keeps the service key away from them", async () => {
     // The user is always the session's. A uuid parameter would be a way to
-    // name another one, so the only one allowed is `p_item_id` on the
-    // functions listed above. The functions a user can call are for users:
+    // name another one, so the only ones allowed are those in UUID_PARAMETERS. The functions a user can call are for users:
     // the service role, which bypasses row-level security, cannot run them.
     const functions = await sql`
       select p.proname as name,
@@ -118,7 +120,7 @@ describe("the rest of the schema", () => {
       where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
       order by p.proname`;
     expect(functions.map((row) => ({ ...row }))).toEqual(
-      API_FUNCTIONS.map(({ name }) => ({ name, uuid_parameters: ITEM_ID_PARAMETERS.has(name) ? ["p_item_id"] : [], service_role: false })),
+      API_FUNCTIONS.map(({ name }) => ({ name, uuid_parameters: UUID_PARAMETERS[name] ?? [], service_role: false })),
     );
   });
 

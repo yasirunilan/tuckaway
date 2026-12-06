@@ -1,0 +1,70 @@
+import { z } from "zod";
+
+import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import type { Fetcher } from "@/lib/save/client";
+
+// The import screen's calls to the app (USE-24). Each names the account the
+// page was drawn for. Nothing a person chose, such as a file name, is sent.
+
+const TIMEOUT_MS = 15_000;
+
+export type CallError = "signed_out" | "account_changed" | "failed";
+
+function post(fetcher: Fetcher, path: string, body: unknown, owner: string): Promise<Response> {
+  return fetcher(path, {
+    method: "POST",
+    headers: { "content-type": "application/json", [PAGE_ACCOUNT_HEADER]: owner },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+}
+
+async function errorOf(response: Response): Promise<CallError> {
+  if (response.status === 401) return "signed_out";
+  if (response.status === 409) {
+    try {
+      const code = ((await response.json()) as { error?: unknown } | null)?.error;
+      if (code === "account_changed") return "account_changed";
+    } catch {
+      // Not the app's reply.
+    }
+  }
+  return "failed";
+}
+
+const created = z.object({ skipAi: z.boolean() });
+
+/**
+ * Start the import. `skipAi` as USE-25's rule for the add sheet: true when the
+ * switch is on, false only when the owner turned it off while their setting
+ * is on, otherwise left out. The answer is the batch's choice as the server
+ * fixed it. Never throws.
+ */
+export async function createImport(fetcher: Fetcher, id: string, skipAi: boolean | undefined, owner: string): Promise<{ ok: true; skipAi: boolean } | { ok: false; error: CallError }> {
+  try {
+    const body: Record<string, unknown> = { id };
+    if (skipAi !== undefined) body.skipAi = skipAi;
+    const response = await post(fetcher, "/api/imports", body, owner);
+    if (response.status !== 201 && response.status !== 200) return { ok: false, error: await errorOf(response) };
+    const parsed = created.safeParse(await response.json());
+    return parsed.success ? { ok: true, skipAi: parsed.data.skipAi } : { ok: false, error: "failed" };
+  } catch {
+    return { ok: false, error: "failed" };
+  }
+}
+
+const counts = z.object({ pending: z.number().int().nonnegative(), ready: z.number().int().nonnegative(), failed: z.number().int().nonnegative() });
+
+export type ReadCounts = z.infer<typeof counts>;
+
+/** The import's items by status. While any are pending, the server may start reading them. Never throws. */
+export async function checkImport(fetcher: Fetcher, id: string, owner: string): Promise<{ ok: true; counts: ReadCounts } | { ok: false; error: CallError }> {
+  try {
+    const response = await post(fetcher, `/api/imports/${encodeURIComponent(id)}/check`, {}, owner);
+    if (response.status !== 200) return { ok: false, error: await errorOf(response) };
+    const parsed = counts.safeParse(await response.json());
+    return parsed.success ? { ok: true, counts: parsed.data } : { ok: false, error: "failed" };
+  } catch {
+    return { ok: false, error: "failed" };
+  }
+}

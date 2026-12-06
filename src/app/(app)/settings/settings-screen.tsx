@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore, t
 import { Button, FOCUS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { signOut } from "@/lib/auth/actions";
+import { clearAllImportRecords } from "@/lib/import/manifest";
 import { savedAt } from "@/lib/items/detail-view";
 import { relativeTime } from "@/lib/items/time";
 import { callServer } from "@/lib/tokens/call";
@@ -23,6 +24,7 @@ import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { InstallSection } from "../install-guidance";
+import { ImportSection } from "./import-section";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
@@ -79,10 +81,15 @@ function Intro() {
   );
 }
 
-/** "Sign out" stays a form post: a link can be prefetched, or opened from another site. */
+/**
+ * "Sign out" stays a form post: a link can be prefetched, or opened from
+ * another site. It also deletes this device's import records, whoever's
+ * (threat 106; the coordinator's decision of 6 Dec 2026): file names can say
+ * something private, and the next person to use the browser is not the owner.
+ */
 function SignOutButton() {
   return (
-    <form action={signOut}>
+    <form action={signOut} onSubmit={() => void clearAllImportRecords()}>
       <button type="submit" className={ROW_BUTTON}>
         Sign out
       </button>
@@ -115,6 +122,7 @@ export function SettingsLoading() {
         <SettingRowLoading />
       </section>
       <InstallSection />
+      <ImportSection owner={null} headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
@@ -268,6 +276,7 @@ function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, sk
       <PageHeading />
       <NewItems owner={owner} initial={skipAiByDefault} headingClassName={SECTION_LABEL} state={skipAiState} />
       <InstallSection />
+      <ImportSection owner={owner} headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">

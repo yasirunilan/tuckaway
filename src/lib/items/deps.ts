@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getUser, requireUser } from "@/lib/auth/session";
+import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -30,6 +31,8 @@ export type FirstPage = {
   page: ItemsPage | null;
   /** The owner's "Don't analyze new items" and when it was changed, which the add sheet's switch starts from. Null when it could not be read. */
   skipAi: SkipAiValue | null;
+  /** Imported images waiting to be read, folded into one row (USE-24). Null when none wait or it could not be read. */
+  importBacklog: ImportBacklog | null;
   loadedAt: number;
 };
 
@@ -52,8 +55,8 @@ export async function loadFirstPage(): Promise<FirstPage> {
       return null;
     }
   };
-  const [page, skipAi] = await Promise.all([list(), readSkipAiByDefault(supabase, user.id)]);
-  return { owner: user.id, page, skipAi, loadedAt: Date.now() };
+  const [page, skipAi, importBacklog] = await Promise.all([list(), readSkipAiByDefault(supabase, user.id), readImportBacklog(supabase)]);
+  return { owner: user.id, page, skipAi, importBacklog, loadedAt: Date.now() };
 }
 
 /** What the three item endpoints run with in the app: the same wiring as the list, and a clock. */

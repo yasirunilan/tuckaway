@@ -135,6 +135,14 @@ describe("saveImage", () => {
     expect(calls[2].body).toEqual({ kind: "image", id: ID, contentType: "image/webp" });
   });
 
+  it("names the import in the confirm only, and never sends skipAi with it (USE-24)", async () => {
+    const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, {})]);
+    await saveImage(fetcher, { ...image, skipAi: true, importId: IMPORT }, STORAGE);
+    expect(calls[0].body).toEqual({ id: ID, contentType: "image/webp", size: 6 });
+    expect(calls[2].body).toEqual({ kind: "image", id: ID, contentType: "image/webp", importId: IMPORT });
+  });
+
   it("goes straight to confirming when an earlier try already uploaded the file", async () => {
     const { fetcher, calls } = fakeFetch([json(409, { error: "upload_exists" }), json(201, {})]);
     expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("saved");

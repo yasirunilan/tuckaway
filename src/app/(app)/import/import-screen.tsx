@@ -1,0 +1,535 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type RefObject } from "react";
+
+import { Button } from "@/components/button";
+import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { Switch } from "@/components/switch";
+import { createImport, type CallError } from "@/lib/import/client";
+import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished, type ImportRecord } from "@/lib/import/manifest";
+import { classifyChoice, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match } from "@/lib/import/state";
+import { getSkipAiByDefault } from "@/lib/settings/manage";
+import { callServer } from "@/lib/tokens/call";
+
+import { SignedOut } from "../settings/messages";
+import { BatchView, type Started } from "./batch-view";
+import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, StatusLine } from "./parts";
+
+// The import page below the top bar (USE-24). Wording, measurements and the
+// order of things are in docs/DESIGN.md, "Screenshot import". This part
+// covers what comes before an import runs: Start, Chosen, and an unfinished
+// import found on this device. The running import is ./batch-view.tsx.
+
+const fetcher = (input: string, init: RequestInit) => fetch(input, init);
+
+const SWITCH_ID = "import-skip-ai";
+const SWITCH_HELPER = "Never sent to AI. Search won't find these images; they will only be in your list.";
+const ACCEPT = "image/jpeg,image/png,image/webp";
+
+const n = (value: number) => value.toLocaleString("en-GB");
+const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
+
+/** "6 Dec", in the device's own time zone. */
+function shortDate(time: number): string {
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const date = new Date(time);
+  return `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+}
+
+type Props = {
+  /** Whose import this is, from the server. Every request names them. */
+  owner: string;
+  /** "Don't analyze new items", or null when it could not be read. */
+  skipAiByDefault: boolean | null;
+  /** Imported images of earlier imports still waiting to be read. */
+  backlogWaiting: number | null;
+};
+
+type Chosen = { files: File[]; choice: Choice };
+
+type View =
+  | { kind: "loading" }
+  | { kind: "start"; chosen: Chosen | null }
+  | { kind: "interrupted"; record: ImportRecord }
+  | { kind: "rechosen"; record: ImportRecord; files: File[]; match: Match }
+  | { kind: "batch"; started: Started }
+  | { kind: "account_changed" };
+
+export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) {
+  const router = useRouter();
+  const [view, setView] = useState<View>({ kind: "loading" });
+  const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
+  const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | null }>({ busy: false, error: null });
+  // The switch starts at the owner's setting; turning it off here never changes the setting.
+  const [skipAi, setSkipAi] = useState(skipAiByDefault ?? false);
+  const [withExtras, setWithExtras] = useState(false);
+  const [startError, setStartError] = useState<CallError | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const summary = useRef<HTMLParagraphElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const focusNext = useRef<"heading" | "summary" | null>("heading");
+
+  // The device's record: another account's goes (threat 106), and this
+  // account's unfinished import, if any, is offered.
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      await clearOtherImportRecords(owner);
+      let record: ImportRecord | null = null;
+      try {
+        const store = browserRecordStore();
+        record = store ? await readUnfinished(store, owner, Date.now()) : null;
+      } catch {
+        record = null;
+      }
+      if (!live) return;
+      focusNext.current = "heading";
+      setView(record ? { kind: "interrupted", record } : { kind: "start", chosen: null });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [owner]);
+
+  // Focus moves after the page it belongs to is drawn.
+  useEffect(() => {
+    const target = focusNext.current;
+    if (!target || view.kind === "loading" || view.kind === "batch") return;
+    focusNext.current = null;
+    (target === "summary" ? summary.current : heading.current)?.focus({ preventScroll: target === "heading" });
+  }, [view]);
+
+  function choose() {
+    picker.current?.click();
+  }
+
+  function chosenFiles(list: FileList | null) {
+    const files = list ? Array.from(list) : [];
+    if (picker.current) picker.current.value = "";
+    if (files.length === 0) return;
+    setStartError(null);
+    if (view.kind === "interrupted" || view.kind === "rechosen") {
+      focusNext.current = "heading";
+      setWithExtras(false);
+      setView({ kind: "rechosen", record: view.record, files, match: matchChosen(entriesOf(view.record), files) });
+      return;
+    }
+    focusNext.current = "summary";
+    setView({ kind: "start", chosen: { files, choice: classifyChoice(files) } });
+  }
+
+  async function dropRecord(importId: string) {
+    try {
+      await browserRecordStore()?.delete(importId);
+    } catch {
+      // It expires within 7 days.
+    }
+  }
+
+  /** USE-25's rule: true when on, false only when turned off against the setting, otherwise left to the server. */
+  function wireSkipAi(): boolean | undefined {
+    if (skipAi) return true;
+    return setting ? false : undefined;
+  }
+
+  async function startNew(chosen: Chosen) {
+    if (chosen.choice.kind !== "ok" || starting) return;
+    setStarting(true);
+    setStartError(null);
+    const importId = crypto.randomUUID();
+    const created = await createImport(fetcher, importId, wireSkipAi(), owner);
+    setStarting(false);
+    if (!created.ok) {
+      if (created.error === "account_changed") setView({ kind: "account_changed" });
+      else setStartError(created.error);
+      return;
+    }
+    const usable = chosen.choice.usable.map((index) => chosen.files[index]);
+    const entries = usable.map((file) => entryFor(file, crypto.randomUUID()));
+    setView({ kind: "batch", started: { batch: newBatch(importId, created.skipAi, Date.now(), entries), files: usable } });
+  }
+
+  function continueOld(record: ImportRecord, files: File[], match: Match) {
+    const entries: Entry[] = [];
+    const aligned: (File | null)[] = [];
+    entriesOf(record).forEach((entry, index) => {
+      if (entry.state === "saved") {
+        entries.push(entry);
+        aligned.push(null);
+        return;
+      }
+      const file = match.toImport.get(index);
+      // Not chosen again: it leaves this import. Its saved neighbours stay.
+      if (file === undefined) return;
+      entries.push({ ...entry, state: "waiting", reason: null, failedOrder: null });
+      aligned.push(files[file]);
+    });
+    if (withExtras) {
+      for (const index of match.extras) {
+        entries.push(entryFor(files[index], crypto.randomUUID()));
+        aligned.push(files[index]);
+      }
+    }
+    setView({ kind: "batch", started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries), files: aligned } });
+  }
+
+  async function reloadSetting() {
+    if (settingLoad.busy) return;
+    setSettingLoad({ busy: true, error: null });
+    const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
+    if (result.ok) {
+      setSetting(result.value);
+      setSkipAi(result.value);
+      setSettingLoad({ busy: false, error: null });
+      return;
+    }
+    if (result.error === "account_changed") return setView({ kind: "account_changed" });
+    setSettingLoad({ busy: false, error: result.error === "signed_out" ? "signed_out" : "failed" });
+  }
+
+  if (view.kind === "batch") {
+    return (
+      <BatchView
+        owner={owner}
+        started={view.started}
+        onImportMore={() => {
+          focusNext.current = "heading";
+          setView({ kind: "start", chosen: null });
+        }}
+      />
+    );
+  }
+
+  const input = <input ref={picker} type="file" multiple accept={ACCEPT} className="hidden" tabIndex={-1} aria-hidden="true" onChange={(event) => chosenFiles(event.currentTarget.files)} />;
+
+  if (view.kind === "account_changed") {
+    return (
+      <Page>
+        <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
+          Stopped
+        </StatusLine>
+        <Heading headingRef={heading} afterStatus>
+          Import stopped
+        </Heading>
+        <p className="mt-3 text-body-sm text-muted">This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.</p>
+        <div className={BUTTONS}>
+          <Button variant="primary" onClick={() => window.location.reload()} className={BUTTON_WIDTH}>
+            Reload
+          </Button>
+        </div>
+        <p role="alert" className="sr-only">
+          Import stopped. This tab is signed in to a different account now.
+        </p>
+      </Page>
+    );
+  }
+
+  if (view.kind === "interrupted" || view.kind === "rechosen") {
+    const record = view.record;
+    const entries = entriesOf(record);
+    const counts = countsOf(entries);
+    const others = counts.total - counts.saved;
+    return (
+      <Page>
+        {input}
+        {view.kind === "interrupted" ? (
+          <>
+            <StatusLine icon={<PauseCircleIcon size={20} />}>Not finished</StatusLine>
+            <Heading headingRef={heading} afterStatus>
+              Your last import didn&apos;t finish
+            </Heading>
+            <p className="mt-3 text-body-sm text-muted">
+              {n(counts.saved)} of {images(counts.total)} were saved on {shortDate(record.createdAt)}. To import the other {n(others)}, choose the same images again. The ones already saved are skipped.
+            </p>
+            <ProgressBar done={counts.saved} total={counts.total} paused />
+            <div className="mt-4">
+              <AnalyzeNote skipAi={record.skipAi} interrupted />
+            </div>
+            <div className={BUTTONS}>
+              <Button variant="primary" onClick={choose} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+                <ImagesIcon size={20} />
+                Choose the same images
+              </Button>
+              <Button variant="outlined" onClick={() => setConfirmDiscard(true)} className={BUTTON_WIDTH}>
+                Discard this import
+              </Button>
+            </div>
+            <p className="mt-2 text-meta text-muted">Discarding keeps the {images(counts.saved)} already saved.</p>
+          </>
+        ) : (
+          <Rechosen
+            view={view}
+            headingRef={heading}
+            withExtras={withExtras}
+            onExtras={setWithExtras}
+            onImport={() => continueOld(view.record, view.files, view.match)}
+            onChooseAgain={choose}
+            onStartNew={() => {
+              void dropRecord(record.importId);
+              focusNext.current = "summary";
+              setView({ kind: "start", chosen: { files: view.files, choice: classifyChoice(view.files) } });
+            }}
+            onDone={() => {
+              void dropRecord(record.importId).then(() => router.push("/"));
+            }}
+          />
+        )}
+        <Confirm
+          open={confirmDiscard}
+          heading="Discard this import?"
+          text={`The ${images(counts.saved)} already saved stay in Tuckaway. The other ${n(others)} won't be imported.`}
+          primary="Discard"
+          secondary="Keep it"
+          safe="secondary"
+          onPrimary={() => {
+            setConfirmDiscard(false);
+            void dropRecord(record.importId);
+            focusNext.current = "heading";
+            setView({ kind: "start", chosen: null });
+          }}
+          onSecondary={() => setConfirmDiscard(false)}
+          onDismiss={() => setConfirmDiscard(false)}
+        />
+      </Page>
+    );
+  }
+
+  // Start, and Chosen.
+  const chosen = view.kind === "start" ? view.chosen : null;
+  const settingKnown = setting !== null;
+  return (
+    <Page>
+      {input}
+      <Heading headingRef={heading} afterStatus={false}>
+        Import screenshots
+      </Heading>
+      <p className="mt-3 text-body-sm text-muted">Bring in screenshots you already have, hundreds at a time. Each one is made smaller and has its location removed on this device before it is uploaded.</p>
+
+      {settingKnown ? (
+        <>
+          <div className="mt-6">
+            <Switch
+              id={SWITCH_ID}
+              label="Don't analyze"
+              helper={SWITCH_HELPER}
+              note={setting ? (skipAi ? "On because of your setting for new items." : "These images will be analyzed. Your setting stays on.") : null}
+              noteDescribes
+              checked={skipAi}
+              settingsRow
+              onChange={setSkipAi}
+            />
+          </div>
+          <div className="mt-4 flex flex-col gap-2">
+            {skipAi ? <Note icon={<EyeOffIcon />}>They won&apos;t be sent to an AI provider.</Note> : <Note icon={<InfoIcon />}>If you import them, they will be sent to an AI provider to describe them for search.</Note>}
+            {backlogWaiting ? (
+              <Note tone="pending" icon={<Spinner />}>
+                {n(backlogWaiting)} imported {backlogWaiting === 1 ? "image is" : "images are"} still being read.
+              </Note>
+            ) : null}
+          </div>
+        </>
+      ) : (
+        <div className="mt-6">
+          <div role="alert">{settingLoad.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>}</div>
+          {settingLoad.error === "signed_out" ? null : (
+            <Button variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
+              {settingLoad.busy ? "Loading…" : "Try again"}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {!settingKnown ? null : view.kind === "loading" ? (
+        // Until the device's record is read, so the page never shows Start and then jumps to "Interrupted".
+        <div aria-hidden="true" className="mt-6 h-[52px] rounded-control bg-sunken md:w-48" />
+      ) : chosen ? (
+        <ChosenBlock
+          chosen={chosen}
+          summaryRef={summary}
+          starting={starting}
+          error={startError}
+          onImport={() => void startNew(chosen)}
+          onChooseAgain={choose}
+        />
+      ) : (
+        <>
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={choose} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+              <ImagesIcon size={20} />
+              Choose images
+            </Button>
+          </div>
+          <p className="mt-2 text-meta text-muted">JPEG, PNG or WebP. Up to {n(MAX_FILES)} at a time.</p>
+        </>
+      )}
+    </Page>
+  );
+}
+
+function Spinner() {
+  return (
+    <>
+      <SpinnerIcon className="animate-spin motion-reduce:hidden" />
+      <ClockIcon className="hidden motion-reduce:block" />
+    </>
+  );
+}
+
+type ChosenProps = {
+  chosen: Chosen;
+  summaryRef: RefObject<HTMLParagraphElement | null>;
+  starting: boolean;
+  error: CallError | null;
+  onImport(): void;
+  onChooseAgain(): void;
+};
+
+function ChosenBlock({ chosen, summaryRef, starting, error, onImport, onChooseAgain }: ChosenProps) {
+  const { choice } = chosen;
+  const usable = choice.kind === "ok" ? choice.usable.length : 0;
+  return (
+    <div className="mt-6">
+      <p ref={summaryRef} tabIndex={-1} className="text-body font-medium text-foreground outline-none">
+        {images(choice.chosen)} chosen
+      </p>
+      {choice.kind === "ok" && choice.unusable > 0 ? (
+        <p className="mt-1 text-meta text-muted">
+          {n(choice.unusable)} of them {choice.unusable === 1 ? "isn't" : "aren't"} JPEG, PNG or WebP and will be skipped.
+        </p>
+      ) : null}
+      {choice.kind === "none_usable" ? (
+        <div className="mt-2">
+          <ErrorLine>None of these can be imported. Choose JPEG, PNG or WebP images.</ErrorLine>
+        </div>
+      ) : null}
+      {choice.kind === "too_many" ? (
+        <div className="mt-2">
+          <ErrorLine>
+            You chose {images(choice.chosen)}. Import up to {n(MAX_FILES)} at a time: choose fewer, such as one folder or one month.
+          </ErrorLine>
+        </div>
+      ) : null}
+      {/* Always present, so a failure is announced when it appears. */}
+      <div role="alert" className="mt-3 empty:hidden">
+        {error === "signed_out" ? <SignedOut /> : error ? <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine> : null}
+      </div>
+      <div className={BUTTONS}>
+        {choice.kind === "ok" ? (
+          <>
+            <Button variant="primary" onClick={onImport} aria-disabled={starting || undefined} className={`aria-disabled:bg-disabled aria-disabled:text-muted ${BUTTON_WIDTH}`}>
+              {starting ? "Starting…" : `Import ${images(usable)}`}
+            </Button>
+            <Button variant="outlined" onClick={onChooseAgain} className={BUTTON_WIDTH}>
+              Choose again
+            </Button>
+          </>
+        ) : (
+          <Button variant="primary" onClick={onChooseAgain} className={BUTTON_WIDTH}>
+            Choose again
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type RechosenProps = {
+  view: Extract<View, { kind: "rechosen" }>;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  withExtras: boolean;
+  onExtras(value: boolean): void;
+  onImport(): void;
+  onChooseAgain(): void;
+  onStartNew(): void;
+  onDone(): void;
+};
+
+/** After the same images were chosen again (docs/DESIGN.md, "Interrupted import found"). */
+function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
+  const { match, files, record } = view;
+  const toImport = match.toImport.size;
+  const extras = match.extras.length;
+  const total = toImport + (withExtras ? extras : 0);
+
+  if (match.matched === 0) {
+    return (
+      <>
+        <Heading headingRef={headingRef} afterStatus={false}>
+          None of these were in your last import
+        </Heading>
+        <p className="mt-3 text-body-sm text-muted">Choose the same images to carry on, or start a new import with these.</p>
+        <div className={BUTTONS}>
+          <Button variant="primary" onClick={onChooseAgain} className={BUTTON_WIDTH}>
+            Choose again
+          </Button>
+          <Button variant="outlined" onClick={onStartNew} className={BUTTON_WIDTH}>
+            Start a new import
+          </Button>
+        </div>
+      </>
+    );
+  }
+
+  if (toImport === 0 && extras === 0) {
+    return (
+      <>
+        <Heading headingRef={headingRef} afterStatus={false}>
+          These are all imported already
+        </Heading>
+        <p className="mt-3 text-body-sm text-muted">Nothing is left to import from your last import.</p>
+        <div className={BUTTONS}>
+          <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
+            Done
+          </Button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Heading headingRef={headingRef} afterStatus={false}>
+        Continue your last import
+      </Heading>
+      <p className="mt-3 text-body-sm text-muted">
+        You chose {images(files.length)}. {n(match.alreadySaved)} {match.alreadySaved === 1 ? "was" : "were"} saved last time and {match.alreadySaved === 1 ? "is" : "are"} skipped.
+      </p>
+      <Counts
+        className="mt-4"
+        counts={[
+          { label: "To import", value: toImport },
+          { label: "Already saved, skipped", value: match.alreadySaved },
+          { label: "Not in the last import", value: extras },
+        ]}
+      />
+      {extras > 0 ? (
+        <div className="mt-4">
+          <Switch
+            id="import-extras"
+            label={`Also import the ${n(extras)} that ${extras === 1 ? "wasn't" : "weren't"} in it`}
+            helper={`They join this import and follow its choice: ${record.skipAi ? "not analyzed" : "analyzed"}.`}
+            checked={withExtras}
+            settingsRow
+            onChange={onExtras}
+          />
+        </div>
+      ) : null}
+      <div className="mt-4">
+        <AnalyzeNote skipAi={record.skipAi} interrupted />
+      </div>
+      <div className={BUTTONS}>
+        {total > 0 ? (
+          <Button variant="primary" onClick={onImport} className={BUTTON_WIDTH}>
+            Import {images(total)}
+          </Button>
+        ) : null}
+        <Button variant={total > 0 ? "outlined" : "primary"} onClick={onChooseAgain} className={BUTTON_WIDTH}>
+          Choose again
+        </Button>
+      </div>
+    </>
+  );
+}

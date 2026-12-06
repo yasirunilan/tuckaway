@@ -7,6 +7,8 @@ import { handleList, type ItemsDeps } from "./handlers";
 const USER = "11111111-1111-4111-8111-111111111111";
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const STORAGE = "http://127.0.0.1:54321";
+// Imported images still waiting to be read are folded into home's import row (USE-24).
+const FOLDED = "import_id.is.null,status.neq.pending";
 
 type Recorded = { filters: string[]; limit?: number; asked: number };
 
@@ -65,7 +67,7 @@ describe("GET /api/items", () => {
     const body = await response.json();
     expect(body.items.map((item: { title: string }) => item.title)).toEqual(["note 1", "note 2"]);
     expect(body.nextCursor).toBeNull();
-    expect(seen.filters).toEqual([`user_id=${USER}`]);
+    expect(seen.filters).toEqual([`user_id=${USER}`, FOLDED]);
   });
 
   it("hands out a cursor when there is another page, and never the extra row", async () => {
@@ -83,7 +85,7 @@ describe("GET /api/items", () => {
     const at = "2026-12-05T09:00:00.000000Z";
     const response = await handleList(get(`?cursor=${encodeURIComponent(`${at}~${ID}`)}`), deps);
     expect(response.status).toBe(200);
-    expect(seen.filters).toEqual([`user_id=${USER}`, `created_at.lt."${at}",and(created_at.eq."${at}",id.lt.${ID})`]);
+    expect(seen.filters).toEqual([`user_id=${USER}`, FOLDED, `created_at.lt."${at}",and(created_at.eq."${at}",id.lt.${ID})`]);
   });
 
   it.each([
@@ -201,7 +203,7 @@ describe("GET /api/items: the account a page was drawn for", () => {
     await handleList(get("", { [ACCOUNT]: OTHER }), deps);
     await handleList(get("", { [ACCOUNT]: USER }), deps);
     // Every read that did happen was for the session's own user.
-    expect(seen.filters).toEqual([`user_id=${USER}`]);
+    expect(seen.filters).toEqual([`user_id=${USER}`, FOLDED]);
   });
 
   it("answers a signed-out request 401 whatever the header says", async () => {

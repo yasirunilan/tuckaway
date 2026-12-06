@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+
+import type { ImageSave, SaveResult } from "@/lib/save/client";
+import type { PreparedImage } from "@/lib/save/prepare";
+
+import { createDriver, createImportStore, RETRY_WAITS_MS, type DriverDeps } from "./run";
+import { countsOf, entryFor, newBatch, type Batch } from "./state";
+
+const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+
+function batchOf(count: number): Batch {
+  const entries = Array.from({ length: count }, (_, index) => entryFor({ name: `f${index}.png`, size: index + 1, lastModified: index }, `item-${index}`));
+  return newBatch(IMPORT, false, 0, entries);
+}
+
+const chosen = (count: number) => Array.from({ length: count }, (_, index) => new Blob([`original ${index}`], { type: "image/png" }));
+const shrunk = (index: number) => ({ blob: new Blob([`small ${index}`], { type: "image/webp" }), contentType: "image/webp" as const, width: 1, height: 1 });
+
+/** Resolves once every queued microtask and timer-free promise has run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+type Harness = {
+  deps: DriverDeps;
+  saves: ImageSave[];
+  sleeps: number[];
+  peak: { preparing: number; uploading: number };
+  /** Release the oldest pending prepare or save. */
+  flush(): Promise<void>;
+};
+
+/** Prepares and saves that wait until released, so what is in flight at once can be counted. */
+function harness(answer: (save: ImageSave, attempt: number) => SaveResult = () => ({ outcome: "saved", skipAi: false }), prepare?: (file: Blob) => PreparedImage): Harness {
+  const saves: ImageSave[] = [];
+  const sleeps: number[] = [];
+  // Prepares are released before saves, so both lanes reach their upload
+  // together and the most in flight at once is what the driver allows.
+  const pending: { prepare: boolean; release: () => void }[] = [];
+  const peak = { preparing: 0, uploading: 0 };
+  let preparing = 0;
+  let uploading = 0;
+  const tries = new Map<string, number>();
+  const deps: DriverDeps = {
+    prepare: (file) =>
+      new Promise((resolve) => {
+        preparing += 1;
+        peak.preparing = Math.max(peak.preparing, preparing);
+        pending.push({
+          prepare: true,
+          release: () => {
+            preparing -= 1;
+            void file.text().then((text) => resolve(prepare ? prepare(file) : { ok: true, image: shrunk(Number(text.split(" ")[1])) }));
+          },
+        });
+      }),
+    save: (input) =>
+      new Promise((resolve) => {
+        uploading += 1;
+        peak.uploading = Math.max(peak.uploading, uploading);
+        saves.push(input);
+        const attempt = tries.get(input.id) ?? 0;
+        tries.set(input.id, attempt + 1);
+        pending.push({
+          prepare: false,
+          release: () => {
+            uploading -= 1;
+            resolve(answer(input, attempt));
+          },
+        });
+      }),
+    sleep: async (ms) => void sleeps.push(ms),
+  };
+  return {
+    deps,
+    saves,
+    sleeps,
+    peak,
+    async flush() {
+      await settle();
+      const at = pending.findIndex((call) => call.prepare);
+      pending.splice(at >= 0 ? at : 0, 1)[0]?.release();
+      await settle();
+    },
+  };
+}
+
+async function drain(h: Harness, store: ReturnType<typeof createImportStore>, rounds = 200) {
+  for (let round = 0; round < rounds && countsOf(store.get().entries).left > 0; round++) await h.flush();
+}
+
+describe("the import driver", () => {
+  it("saves every file with its own item id and the import's id, and finishes", async () => {
+    const store = createImportStore(batchOf(5));
+    const h = harness();
+    createDriver(store, chosen(5), h.deps).start();
+    await drain(h, store);
+    expect(store.get().phase).toBe("finished");
+    expect(h.saves.map((save) => save.id).sort()).toEqual(["item-0", "item-1", "item-2", "item-3", "item-4"]);
+    expect(new Set(h.saves.map((save) => save.importId))).toEqual(new Set([IMPORT]));
+    // The batch decides "don't analyze": the driver never sends it.
+    expect(h.saves.every((save) => save.skipAi === undefined)).toBe(true);
+  });
+
+  it("sends the smaller copy, never the chosen file", async () => {
+    const store = createImportStore(batchOf(3));
+    const files = chosen(3);
+    const h = harness();
+    createDriver(store, files, h.deps).start();
+    await drain(h, store);
+    for (const save of h.saves) {
+      expect(files).not.toContain(save.blob);
+      expect(await save.blob.text()).toMatch(/^small /);
+    }
+  });
+
+  it("decodes one file at a time and uploads at most two at once", async () => {
+    const store = createImportStore(batchOf(12));
+    const h = harness();
+    createDriver(store, chosen(12), h.deps).start();
+    await drain(h, store);
+    expect(h.peak).toEqual({ preparing: 1, uploading: 2 });
+    expect(countsOf(store.get().entries).saved).toBe(12);
+  });
+
+  it("marks a file that cannot be prepared as failed, and carries on", async () => {
+    const store = createImportStore(batchOf(3));
+    const h = harness(undefined, () => ({ ok: false, cause: "unsupported_type" }));
+    createDriver(store, chosen(3), h.deps).start();
+    await drain(h, store);
+    expect(countsOf(store.get().entries)).toMatchObject({ saved: 0, failed: 3 });
+    expect(h.saves).toEqual([]);
+  });
+
+  it("tries a failing save twice more, after 2 and 10 seconds, then marks it failed", async () => {
+    const store = createImportStore(batchOf(1));
+    const h = harness(() => ({ outcome: "server" }));
+    createDriver(store, chosen(1), h.deps).start();
+    await drain(h, store);
+    expect(h.saves).toHaveLength(3);
+    expect(h.sleeps).toEqual([...RETRY_WAITS_MS]);
+    expect(store.get().entries[0]).toMatchObject({ state: "failed", reason: "server" });
+  });
+
+  it("does not try again a save that the same request would get refused again", async () => {
+    const store = createImportStore(batchOf(1));
+    const h = harness(() => ({ outcome: "rejected" }));
+    createDriver(store, chosen(1), h.deps).start();
+    await drain(h, store);
+    expect(h.saves).toHaveLength(1);
+    expect(store.get().entries[0]).toMatchObject({ state: "failed", reason: "rejected" });
+  });
+
+  it("succeeds on a later try with the same item id", async () => {
+    const store = createImportStore(batchOf(1));
+    const h = harness((_save, attempt) => (attempt < 2 ? { outcome: "failed" } : { outcome: "saved", skipAi: false }));
+    createDriver(store, chosen(1), h.deps).start();
+    await drain(h, store);
+    expect(new Set(h.saves.map((save) => save.id))).toEqual(new Set(["item-0"]));
+    expect(store.get().phase).toBe("finished");
+  });
+
+  it("stops the whole import when the session ends", async () => {
+    const store = createImportStore(batchOf(6));
+    const h = harness(() => ({ outcome: "signed_out" }));
+    createDriver(store, chosen(6), h.deps).start();
+    await drain(h, store, 20);
+    expect(store.get().phase).toBe("signed_out");
+    expect(h.saves.length).toBeLessThanOrEqual(2);
+  });
+
+  it("starts nothing new while paused, and carries on after Resume", async () => {
+    const store = createImportStore(batchOf(6));
+    const h = harness();
+    const driver = createDriver(store, chosen(6), h.deps);
+    driver.start();
+    store.dispatch({ type: "pause" });
+    await drain(h, store, 20);
+    const sentWhilePaused = h.saves.length;
+    expect(sentWhilePaused).toBeLessThanOrEqual(2);
+    expect(store.get().phase).toBe("paused");
+    store.dispatch({ type: "resume" });
+    driver.start();
+    await drain(h, store);
+    expect(store.get().phase).toBe("finished");
+    expect(new Set(h.saves.map((save) => save.id)).size).toBe(6);
+  });
+
+  it("sends only the files chosen this time", async () => {
+    const store = createImportStore(batchOf(3));
+    const h = harness();
+    const files = chosen(3);
+    createDriver(store, [files[0], null, files[2]], h.deps).start();
+    await drain(h, store, 30);
+    expect(h.saves.map((save) => save.id).sort()).toEqual(["item-0", "item-2"]);
+  });
+});
