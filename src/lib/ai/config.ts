@@ -92,16 +92,40 @@ function finishJob(job: Partial<JobConfig>, prefix: keyof typeof FAKE_MODELS): J
   return job as JobConfig;
 }
 
-/** A gateway provider slug, such as `anthropic` or `bedrock`. */
-const PROVIDER_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/**
+ * The provider names Vercel AI Gateway accepts in `only`, as listed under
+ * "Available providers" at
+ * https://vercel.com/docs/ai-gateway/models-and-providers/provider-options#available-providers
+ * (read 6 December 2026; the filtering page,
+ * https://vercel.com/docs/ai-gateway/models-and-providers/provider-filtering-and-ordering,
+ * points there for "the full list of provider slugs"), plus `token-pass`,
+ * which the same page names in a note. What the gateway answers for a name it
+ * does not know is not documented and has not been seen, so a misspelt name
+ * is refused here, before any request. A provider Vercel adds later is
+ * refused too until it is added to this list.
+ */
+export const GATEWAY_PROVIDER_SLUGS: ReadonlySet<string> = new Set([
+  "alibaba", "anthropic", "assemblyai", "azure", "baseten", "bedrock", "bfl", "boundless", "browserbase", "bytedance",
+  "callstack", "cerebras", "claudeaws", "cohere", "crusoe", "deepinfra", "deepseek", "digitalocean", "elevenlabs",
+  "elorian", "exa", "fireworks", "fish-audio", "friendli", "google", "groq", "heygen", "humansand", "inception",
+  "inference-net", "interfaze", "klingai", "liquid", "meituan", "meta", "minimax", "mistral", "mixedbread", "modaic",
+  "modal", "moonshotai", "morph", "nace-ai", "nebius", "novita", "nvidia", "openai", "parallel", "parasail", "pareto",
+  "particle", "perplexity", "piris", "prodia", "quiverai", "recraft", "recursive", "reflection", "relace", "runinfra",
+  "runware", "sail-research", "sakana", "scaledown", "scx-ai", "stealth", "stepfun", "streamlake", "subconscious",
+  "subquadratic", "tako", "telnyx", "tencent", "thinkingmachines", "togetherai", "token-pass", "topaz", "typesafe-ai",
+  "vertex", "voyage", "wafer", "xai", "xiaomi", "zai",
+]);
+
 const MAX_ONLY_PROVIDERS = 20;
 
 /**
  * The gateway settings. They apply to every job whose provider is gateway, so
  * one list can name the companies for both jobs: the gateway matches each
- * name against the companies that offer the model asked for. A value that is
- * not understood is an error, never ignored: a typo must not quietly send
- * content to companies the deployer meant to leave out.
+ * name against the companies that offer the model asked for. They are read
+ * only for a job whose provider is gateway; with no such job they are not
+ * read at all. A value that is not understood is an error, never ignored: a
+ * typo must not quietly send content to companies the deployer meant to
+ * leave out. The error names the setting, never its value.
  */
 export function readGatewayTerms(env: Record<string, string | undefined> = process.env): GatewayTerms | undefined {
   const terms: GatewayTerms = {};
@@ -109,9 +133,9 @@ export function readGatewayTerms(env: Record<string, string | undefined> = proce
   const only = optional.parse(env.AI_GATEWAY_ONLY_PROVIDERS);
   if (only !== undefined) {
     const slugs = [...new Set(only.split(",").map((slug) => slug.trim()).filter(Boolean))];
-    if (slugs.length === 0 || slugs.length > MAX_ONLY_PROVIDERS || !slugs.every((slug) => PROVIDER_SLUG.test(slug))) {
+    if (slugs.length === 0 || slugs.length > MAX_ONLY_PROVIDERS || !slugs.every((slug) => GATEWAY_PROVIDER_SLUGS.has(slug))) {
       throw new AiConfigError(
-        `AI_GATEWAY_ONLY_PROVIDERS must be 1 to ${MAX_ONLY_PROVIDERS} gateway provider names in lower case, separated by commas, for example anthropic,openai.`,
+        `AI_GATEWAY_ONLY_PROVIDERS must be 1 to ${MAX_ONLY_PROVIDERS} names from Vercel AI Gateway's list of providers, in lower case, separated by commas.`,
       );
     }
     terms.only = slugs;
@@ -127,8 +151,9 @@ export function readGatewayTerms(env: Record<string, string | undefined> = proce
 }
 
 function withGatewayTerms(job: JobConfig, env: Record<string, string | undefined>): JobConfig {
+  if (job.provider !== "gateway") return job;
   const terms = readGatewayTerms(env);
-  return job.provider === "gateway" && terms ? { ...job, gateway: terms } : job;
+  return terms ? { ...job, gateway: terms } : job;
 }
 
 /**
