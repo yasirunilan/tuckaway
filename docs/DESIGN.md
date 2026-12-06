@@ -836,7 +836,7 @@ Contents, top to bottom:
 | Paragraph | 12px below. `body-sm`, `foreground` |
 | Lines | 12px below, 8px apart. Each: a 16px icon aligned with its first line, 8px gap, text in `meta`, `muted` |
 | "See your capture tokens" | Directly under the token line's text, indented with it. Text button, `accent`, underlined, `label` size, at least 44px tall |
-| Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. 20px error icon and the message in `label`, `danger`. An alert region |
+| Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. 16px error icon (the shared error line) and the message in `label`, `danger`. An alert region |
 | Danger button | 24px below the last line (or 12px below the error). **Button, danger**, full width |
 | Outlined button | 12px below. 48px tall, full width |
 
@@ -2710,6 +2710,7 @@ Differences between the renders and this specification. Build to the specificati
 - On the settings screens, the hairline under a section label runs to the screen edges while row hairlines stop at the margins. Both follow home.
 - "Settings - Tokens empty" reads "so you can turn one off"; the text is "so you can revoke one".
 - The USE-48 renders were checked by eye. Behind each "Sign out everywhere" sheet the dimmed page is invented: a bookmark icon before the wordmark, a "Settings" heading, rows with hairlines, and "Sign out everywhere" in red text. The page is "Settings - Sign out everywhere, idle", where the button is outlined with an `accent` label and no red. The danger button renders a brighter red than `danger`. The renders say "recognise"; the text is "recognize". "Settings - Sign out everywhere failed" puts "See your capture tokens" at the end of the sentence; it is on a line of its own, as in the confirm render.
+- "Settings - Sign out everywhere, working, dark" keeps the danger fill while "Signing out…" shows. The build uses the house busy style (disabled fill, muted label), as the revoke and delete sheets do.
 - Behind each settings sheet the dimmed page is invented: a padlock in the top bar, serif token labels, chevrons, a red text "Revoke", the word "Active". Ignore it; the page is "Settings - Tokens list".
 - The token in "Settings - Token reveal" is a made-up example.
 - "Share - Saved, link" shows the page title on the row; a just-shared link is pending and its title is the address without `https://`, in `muted`. Its metadata line ends with " ·", which the item row never does, and "Reading this page…" renders red-brown; it is `pending`.

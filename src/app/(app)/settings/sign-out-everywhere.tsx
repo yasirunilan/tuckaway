@@ -32,7 +32,7 @@ export function SignOutEverywhereLoading() {
   return (
     <>
       <p className={PARAGRAPH_CLASS}>{PARAGRAPH}</p>
-      <div aria-hidden="true" className="mx-4 mt-3 h-12 w-48 rounded-control bg-sunken md:mx-0" />
+      <div aria-hidden="true" className="mx-4 mt-3 h-12 w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full" />
     </>
   );
 }
@@ -164,14 +164,18 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccou
         }}
         // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
         onClick={(event) => {
-          if (event.target === event.currentTarget) close();
+          if (event.target !== event.currentTarget) return;
+          // While "Signing out…" shows the sheet stays, and focus stays on the danger button.
+          if (working.current || busy) danger.current?.focus();
+          else close();
         }}
         className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
         {open ? (
           <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-            <div className="flex items-center justify-between gap-3">
-              <h2 id={ids.heading} className="font-serif text-heading font-medium">
+            {/* The heading wraps and may break its long word, so at 200% text the close button stays inside the sheet. */}
+            <div className="flex items-start justify-between gap-3">
+              <h2 id={ids.heading} className="min-w-0 font-serif text-heading font-medium wrap-anywhere">
                 Sign out everywhere?
               </h2>
               <button type="button" onClick={() => close()} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
@@ -192,7 +196,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccou
                   <p id={ids.tokens}>{tokens.text}</p>
                   {/* A button, not a link: the page behind a modal cannot be reached until the sheet closes. */}
                   {tokens.link ? (
-                    <button type="button" onClick={() => close("tokens")} aria-disabled={busy || undefined} className={`${TEXT_LINK} underline underline-offset-2`}>
+                    <button type="button" onClick={() => close("tokens")} aria-disabled={busy || undefined} className={`${TEXT_LINK} text-left underline underline-offset-2`}>
                       See your capture tokens
                     </button>
                   ) : null}

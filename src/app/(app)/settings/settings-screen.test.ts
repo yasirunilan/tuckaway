@@ -536,6 +536,10 @@ describe("sign out everywhere", () => {
   it("confirms once: heading, paragraph, the three lines with the live token count, the token link, danger button and Cancel", () => {
     const html = open({ importOnDevice: true });
     expect(html).toContain(">Sign out everywhere?</h2>");
+    // At 200% text the heading wraps, breaking its long word if need be, so the close button stays inside the sheet.
+    expect(html).toMatch(/<div class="flex items-start justify-between gap-3"><h2 id="[^"]+" class="min-w-0 font-serif text-heading font-medium wrap-anywhere">Sign out everywhere\?<\/h2>/);
+    // Indented with the token line's text when it wraps, not centred.
+    expect(html).toMatch(/<button type="button" class="[^"]* text-left underline underline-offset-2">See your capture tokens<\/button>/);
     expect(html).toContain("Every browser and the installed app, this one included, will need a new code from your email to get back in.");
     expect(html).toContain("Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes.");
     // Two live tokens; the revoked one is not counted.
@@ -612,7 +616,7 @@ describe("sign out everywhere", () => {
   it("loading the page: the paragraph, and a sunken 48 by 192px stand-in instead of a button that cannot work yet", () => {
     const html = account(withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading))));
     expect(html).toContain(PARAGRAPH);
-    expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-3 h-12 w-48 rounded-control bg-sunken md:mx-0"></div>');
+    expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-3 h-12 w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full"></div>');
     expect(html).not.toContain(">Sign out everywhere</button>");
     expect(html).toContain(">Sign out</button>");
   });
