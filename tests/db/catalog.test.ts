@@ -76,6 +76,7 @@ describe("the rest of the schema", () => {
   // cross-account tests for the function (threat 8). One entry per line, in
   // alphabetical order.
   const API_FUNCTIONS = [
+    { name: "ai_budget_for_me", arguments: "", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
@@ -133,12 +134,14 @@ describe("the rest of the schema", () => {
   // cross-account tests for the function. One entry per line, in
   // alphabetical order.
   const SERVICE_FUNCTIONS = [
+    "ai_budget_for_job",
     "capture_id_deleted",
     "capture_with_token",
     "claim_jobs",
     "complete_enrich_job",
     "create_capture_token",
     "fail_job",
+    "record_ai_credit",
     "release_job",
     "verify_capture_token",
   ];

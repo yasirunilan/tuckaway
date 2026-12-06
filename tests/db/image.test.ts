@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter, type DescribeInput } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
 import { fakeFingerprint, fakeImageText } from "@/lib/ai/fake";
@@ -167,7 +168,7 @@ function run(ai: AiAdapter | (() => AiAdapter), options: Partial<WorkerOptions> 
   const { queue = createQueue(admin), enrichers = IMAGES_ONLY, ...workerOptions } = options;
   const lines: string[] = [];
   const result = runWorker(
-    { queue, createAi: typeof ai === "function" ? ai : () => ai, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers },
+    { queue, createAi: typeof ai === "function" ? ai : () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers },
     workerOptions,
   );
   return { result, lines };

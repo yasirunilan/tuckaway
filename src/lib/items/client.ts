@@ -1,4 +1,6 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { parseBudgetStatus } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
 
 import type { ItemsPage, ListItem } from "./summary";
 import { safeStorageUrl } from "./url";
@@ -33,7 +35,8 @@ export function toItem(value: unknown, storageBase: string): ListItem | null {
 }
 
 export type MoreResult =
-  | ItemsPage
+  /** `budget`: the daily AI ceiling as the server last saw it, when the page holds a waiting row (USE-38). */
+  | (ItemsPage & { budget?: BudgetStatus })
   /** The session is gone: trying again cannot help. */
   | "signed_out"
   /** The session now belongs to another account than the page was drawn for. Nothing may be drawn. */
@@ -59,7 +62,7 @@ export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: s
       return refusal?.error === "account_changed" ? "account_changed" : null;
     }
     if (response.status !== 200) return null;
-    const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown } | null;
+    const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown; budget?: unknown } | null;
     if (!body) return null;
     // Rows for anyone but this page's account are not looked at, let alone drawn.
     if (body.owner !== owner) return "account_changed";
@@ -70,7 +73,8 @@ export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: s
       if (!item) return null;
       items.push(item);
     }
-    return { items, nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null };
+    const budget = parseBudgetStatus(body.budget);
+    return { items, nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null, ...(budget ? { budget } : {}) };
   } catch {
     return null;
   }

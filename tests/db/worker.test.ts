@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
 import { FAKE_EMBEDDING_DIMENSIONS } from "@/lib/ai/fake";
@@ -48,7 +49,7 @@ const WITH_EMBEDDINGS = { AI_DESCRIBE_PROVIDER: "fake", AI_EMBED_PROVIDER: "fake
 
 function run(createAi: () => AiAdapter, options: Partial<WorkerOptions> = {}) {
   const lines: string[] = [];
-  const result = runWorker({ queue: createQueue(admin), createAi, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
+  const result = runWorker({ queue: createQueue(admin), createAi, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
   return { result, lines };
 }
 
@@ -387,7 +388,7 @@ describe("processing one user's jobs", () => {
       return okDescribe(input, options);
     });
     const result = await runWorker(
-      { queue: createQueue(admin), createAi: () => ai, now: () => clock, log: () => {}, enrichers: NOTES_ONLY },
+      { queue: createQueue(admin), createAi: () => ai, readBudget: () => FAR_CEILINGS, now: () => clock, log: () => {}, enrichers: NOTES_ONLY },
       { runConcurrency: 2 },
     );
 

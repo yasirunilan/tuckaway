@@ -15,6 +15,8 @@ export const importDeps: ImportDeps = {
   },
   log: (line) => console.log(line),
   now: Date.now,
+  // Loaded when a check needs it, so the route does not load the AI settings code before it answers.
+  budget: async () => (await import("@/lib/ai/budget")).readBudgetSettings(),
   // A request that failed because the session ended answers "signed out", not 500.
   sessionEnded: cookieSessionEnded,
 };

@@ -4,6 +4,7 @@ import { maxDuration as captureMaxDuration } from "@/app/api/capture/route";
 import { maxDuration as importCheckMaxDuration } from "@/app/api/imports/[id]/check/route";
 import { maxDuration as retryMaxDuration } from "@/app/api/items/[id]/retry/route";
 import { maxDuration as workerMaxDuration } from "@/app/api/worker/run/route";
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 
 import { QueueError, type ClaimedJob, type JobFailure, type JobRelease, type JobResult, type Queue, type WorkerItem } from "./queue";
@@ -52,6 +53,10 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
     async readFile() {
       return { status: "missing" };
     },
+    async checkBudget() {
+      return "open";
+    },
+    async recordCredit() {},
     ...overrides,
   };
   return { queue, completed, failures, releases, pending, claims: () => claims };
@@ -79,7 +84,7 @@ function deps(queue: Queue, ai: AiAdapter | (() => AiAdapter)) {
   const lines: Record<string, unknown>[] = [];
   return {
     lines,
-    deps: { queue, createAi: typeof ai === "function" ? ai : () => ai, now: Date.now, log: (fields: Record<string, unknown>) => lines.push(fields) },
+    deps: { queue, createAi: typeof ai === "function" ? ai : () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: (fields: Record<string, unknown>) => lines.push(fields) },
   };
 }
 

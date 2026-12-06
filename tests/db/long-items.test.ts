@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, MAX_EMBED_BYTES, MAX_OUTPUT_TOKENS, SHORT_EMBED_BYTES, type AiAdapter } from "@/lib/ai/adapter";
 import {
   createFakeEmbeddingModel,
@@ -130,7 +131,7 @@ async function work(job: ClaimedJob, ai: AiAdapter, pages: Record<string, string
   const web = createFakeWeb(Object.fromEntries(Object.entries(pages).map(([url, body]) => [url, { body }])));
   const enrichers: EnricherRegistry = { note: enrichNote, link: createLinkEnricher(web.fetchPage), image: enrichImage };
   const lines: string[] = [];
-  const outcome = await processJob(job, { queue: createQueue(admin), ai, log: createWorkerLogger((line) => lines.push(line)), now: Date.now, enrichers }, 60_000);
+  const outcome = await processJob(job, { queue: createQueue(admin), ai, budget: FAR_CEILINGS, log: createWorkerLogger((line) => lines.push(line)), now: Date.now, enrichers }, 60_000);
   return { outcome, line: JSON.parse(lines[0] ?? "{}") as Record<string, unknown>, raw: lines.join("\n"), web };
 }
 

@@ -1,10 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import type { BudgetSettings } from "@/lib/ai/budget";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { readOwnBudget, toBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { importLogLine, type ImportLogFields } from "./log";
@@ -22,6 +24,8 @@ export type ImportDeps = {
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
   log(line: string): void;
   now(): number;
+  /** The daily AI ceilings and prices. Rejects when a setting is wrong. */
+  budget(): BudgetSettings | Promise<BudgetSettings>;
   /**
    * Whether the session has ended, asked only before a server error is sent:
    * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
@@ -196,6 +200,12 @@ const checkRow = z.object({
  * counted this check, which it does only while the batch has a pending item
  * and at most 300 times a day (threat 104), the route starts one worker run
  * after the reply. Whether it did is not in the reply.
+ *
+ * While items wait, the reply also carries `budget` (see `BudgetStatus`):
+ * the caller's own spend today and whether their daily AI ceiling, or AI
+ * credit that has run out, has paused reading, and until when. While paused, or while the ceiling's settings are
+ * wrong, no run is started: it would claim this user's jobs only to hand
+ * them back. `budget` is null when nothing waits or it could not be read.
  */
 export async function handleCheckImport(request: Request, id: unknown, deps: ImportDeps): Promise<ImportReply> {
   const reply = await checkImport(request, id, deps);
@@ -228,8 +238,30 @@ async function checkImport(request: Request, id: unknown, deps: ImportDeps): Pro
       log({ outcome: "not_found" });
       return answer(refuse(404, "not_found"));
     }
-    log({ importId, outcome: row.run ? "run" : "counted", pending: row.pending });
-    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed }), row.run);
+    let startsRun = row.run;
+    let budget: BudgetStatus | null = null;
+    let paused = false;
+    if (row.pending > 0) {
+      let settings: BudgetSettings | null = null;
+      try {
+        settings = await deps.budget();
+      } catch {
+        // Wrong settings stop paid calls; a run would claim nothing.
+        paused = true;
+      }
+      if (settings) {
+        const own = await readOwnBudget(checked.who.supabase, settings, BACKEND_TIMEOUT_MS);
+        // Unread, the run still starts: the worker checks the ceiling itself
+        // before every paid call.
+        if (own) {
+          budget = toBudgetStatus(own, settings, deps.now());
+          paused = budget.paused !== null;
+        }
+      }
+      if (paused) startsRun = false;
+    }
+    log({ importId, outcome: startsRun ? "run" : paused && row.run ? "paused" : "counted", pending: row.pending });
+    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed, budget }), startsRun);
   } catch {
     log({ outcome: "server_error" });
     return answer(refuse(500, "server_error"));

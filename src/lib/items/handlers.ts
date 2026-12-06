@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import type { BudgetStatus } from "@/lib/budget/status";
 
 import { decodeCursor } from "./cursor";
 import { ItemsCursorError, listItems } from "./list";
@@ -12,6 +13,8 @@ export type ItemsDeps = {
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
   storageBase(): string;
   log(line: string): void;
+  /** The caller's daily AI ceiling, read with their own client (USE-38). Null when it could not be read. Never throws. */
+  budget(supabase: SupabaseClient): Promise<BudgetStatus | null>;
   /**
    * Whether the session has ended, asked only before a server error is sent:
    * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
@@ -67,9 +70,12 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
     if (given.length === 1 && !cursor) return refuse(400, "invalid_cursor");
 
     const page = await listItems(who.supabase, who.userId, cursor, deps.storageBase());
+    // Whether reading is paused matters only while something waits, so the
+    // ceiling is read only then. The caller's own figure and nothing else.
+    const budget = page.items.some((item) => item.status === "pending") ? await deps.budget(who.supabase) : null;
     // `owner` lets the page check, once more, that these rows are for the
     // account it is showing. It is the caller's own id and nothing else.
-    return Response.json({ ...page, owner: who.userId }, { status: 200, headers: NO_STORE });
+    return Response.json({ ...page, budget, owner: who.userId }, { status: 200, headers: NO_STORE });
   } catch (error) {
     // The database would not read the cursor as a date and an id. That is
     // the request's fault, like any other cursor that is not valid.

@@ -10,6 +10,8 @@ export type WorkerErrorCode =
   | "ai_config"
   | "ai_busy"
   | "ai_refused"
+  | "ai_ceiling_user"
+  | "ai_ceiling_unknown"
   | "timeout"
   | "internal"
   | "item_missing"
@@ -30,8 +32,10 @@ export type WorkerErrorCode =
  * `fail_job`. `giveBackAttempt`: the attempt its claim counted is returned,
  * because the failure says nothing about the item (a wrong AI setting).
  * `notBeforeSeconds`: the job is not claimed again sooner than this.
+ * `nextUtcDay`: the job waits for the next UTC midnight, when a daily AI
+ * ceiling lifts; the database picks the time.
  */
-export type ReleaseRequest = { giveBackAttempt: boolean; notBeforeSeconds: number };
+export type ReleaseRequest = { giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean };
 
 /**
  * The only error an enricher may throw on purpose. It carries a fixed code and

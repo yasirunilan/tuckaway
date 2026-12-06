@@ -12,12 +12,18 @@ export type Script = {
   /** One answer per call to `search_items`, in order. The last one repeats. */
   search?: (Answer | (() => Answer))[];
   record?: Answer | (() => Answer);
+  /** The answer of `ai_budget_for_me`: the caller's own counts and the credit bit. Unset: nothing spent, credit not run out. */
+  budget?: Answer | (() => Answer);
 };
+
+/** `ai_budget_for_me` with both ceilings far off. */
+export const OPEN_BUDGET: Answer = { data: [{ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false }], error: null };
 
 export type Calls = {
   usage: { filters: [string, unknown][] }[];
   search: { args: Record<string, unknown>; options: unknown }[];
   record: { args: Record<string, unknown> }[];
+  budget: { args: unknown }[];
   signed: string[][];
 };
 
@@ -32,7 +38,7 @@ function settle(answer: Answer | (() => Answer) | undefined): Promise<Answer> {
 }
 
 export function stubClient(script: Script = {}): { client: SupabaseClient; calls: Calls } {
-  const calls: Calls = { usage: [], search: [], record: [], signed: [] };
+  const calls: Calls = { usage: [], search: [], record: [], budget: [], signed: [] };
   const client = {
     from(table: string) {
       if (table !== "usage") throw new Error(`search read the table ${table}`);
@@ -58,6 +64,10 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
       if (name === "record_search_embedding") {
         calls.record.push({ args });
         return { abortSignal: () => settle(script.record) };
+      }
+      if (name === "ai_budget_for_me") {
+        calls.budget.push({ args });
+        return { abortSignal: () => settle(script.budget ?? OPEN_BUDGET) };
       }
       throw new Error(`search called the function ${name}`);
     },

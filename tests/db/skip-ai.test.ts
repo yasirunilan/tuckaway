@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
@@ -34,7 +35,7 @@ const stored = async (itemId: string) => ({
 const description = { title: "A title", summary: "A summary", itemType: "note" as const, tags: ["t"], extractedText: "" };
 
 function run(ai: AiAdapter) {
-  return runWorker({ queue: createQueue(admin), createAi: () => ai, now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
+  return runWorker({ queue: createQueue(admin), createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
 }
 
 describe("complete_enrich_job and \"don't analyze\"", () => {

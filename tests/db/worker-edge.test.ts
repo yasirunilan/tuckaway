@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, QueueError, type ClaimedJob, type Queue } from "@/lib/worker/queue";
@@ -49,7 +50,7 @@ const embedOk: AiAdapter["embed"] = async (_text, options) => {
 
 function run(ai: AiAdapter, options: Partial<WorkerOptions> = {}, queue: Queue = createQueue(admin)) {
   const lines: string[] = [];
-  const result = runWorker({ queue, createAi: () => ai, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
+  const result = runWorker({ queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
   return { result, lines };
 }
 

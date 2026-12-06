@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
 import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, type FakeFailure } from "@/lib/ai/fake";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { deleteNotes, getJob, itemStatus, NOTES_ONLY, snapshot, usageTotal, type JobRow } from "./queue-helpers";
+import { claim, deleteNotes, getJob, itemStatus, NOTES_ONLY, snapshot, usageTotal, type JobRow } from "./queue-helpers";
 
 // USE-37: release_job, the fourth function that changes a job.
 //
@@ -60,6 +62,7 @@ const releaseArgs = (job: Running, overrides: Record<string, unknown> = {}) => (
   p_ai_input_tokens: 0,
   p_ai_output_tokens: 0,
   p_embedding_tokens: 0,
+  p_next_utc_day: false,
   ...overrides,
 });
 
@@ -137,6 +140,72 @@ describe("release_job, keeping the attempt (a busy provider)", () => {
     expect(await release(job, { p_error_code: "ai_busy", p_give_back_attempt: false, p_not_before_seconds: 60 })).toBe("failed");
     expect(await getJob(job.jobId)).toMatchObject({ status: "failed", attempts: 5, last_error: "ai_busy", lock_token: null });
     expect(await itemStatus(job.itemId)).toBe("failed");
+  });
+});
+
+/** The next UTC midnight, as the database will have worked it out a moment ago. */
+const nextUtcMidnight = () => {
+  const now = new Date();
+  return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+};
+
+describe("release_job to the next UTC day (USE-38, a daily AI ceiling)", () => {
+  it("holds the job until the next UTC midnight, with its attempt given back and the item still pending", async () => {
+    const job = await runningNote(a, 2);
+    expect(await release(job, { p_error_code: "ai_ceiling_user", p_next_utc_day: true })).toBe("released");
+    const row = await getJob(job.jobId);
+    expect(row).toMatchObject({ status: "queued", attempts: 1, lock_token: null, locked_at: null, last_error: "ai_ceiling_user" });
+    expect(Date.parse(row.run_after)).toBe(nextUtcMidnight());
+    expect(await itemStatus(job.itemId)).toBe("pending");
+  });
+
+  it("chooses the time itself: a caller's own wait is ignored, and a session time zone changes nothing", async () => {
+    const job = await runningNote(a, 5, 5);
+    // The last attempt: it still does not fail.
+    expect(await release(job, { p_error_code: "ai_ceiling_user", p_next_utc_day: true, p_not_before_seconds: 3600 })).toBe("released");
+    expect(Date.parse((await getJob(job.jobId)).run_after)).toBe(nextUtcMidnight());
+
+    const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
+    try {
+      const other = await runningNote(a);
+      const [answer] = await sql.begin(async (tx) => {
+        await tx`set local time zone 'Pacific/Kiritimati'`;
+        return tx`select public.release_job(${other.jobId}, ${a.id}, ${other.lockToken}, 'ai_ceiling_user', true, 0, 0, 0, 0, true) as outcome`;
+      });
+      expect(answer.outcome).toBe("released");
+      expect(Date.parse((await getJob(other.jobId)).run_after)).toBe(nextUtcMidnight());
+    } finally {
+      await sql.end();
+    }
+  });
+
+  it("is not handed out by claim_jobs before then", async () => {
+    const job = await runningNote(a);
+    await release(job, { p_next_utc_day: true });
+    const claimed = await claim();
+    expect(claimed.map((row) => row.job_id)).not.toContain(job.jobId);
+    expect(await getJob(job.jobId)).toMatchObject({ status: "queued", attempts: 0 });
+  });
+
+  it("refuses a next-day hold that keeps the attempt, or an unset choice, and writes nothing", async () => {
+    const job = await runningNote(a);
+    const before = await snapshot(a);
+    const keeping = await admin.rpc("release_job", releaseArgs(job, { p_give_back_attempt: false, p_next_utc_day: true, p_ai_input_tokens: 9 }));
+    expect(keeping.error?.code).toBe("22023");
+    const unset = await admin.rpc("release_job", releaseArgs(job, { p_next_utc_day: null, p_ai_input_tokens: 9 }));
+    expect(unset.error?.code).toBe("22023");
+    expect(await snapshot(a)).toBe(before);
+    expect(await getJob(job.jobId)).toMatchObject({ status: "running", lock_token: job.lockToken });
+  });
+
+  it("is stale for another account's job or a wrong token, and neither account's rows change", async () => {
+    const alices = await runningNote(a);
+    const bobs = await runningNote(b);
+    const [beforeA, beforeB] = [await snapshot(a), await snapshot(b)];
+    expect(await release({ ...alices, userId: b.id }, { p_next_utc_day: true, p_ai_input_tokens: 5 })).toBe("stale");
+    expect(await release({ ...bobs, lockToken: alices.lockToken }, { p_next_utc_day: true, p_ai_input_tokens: 5 })).toBe("stale");
+    expect(await snapshot(a)).toBe(beforeA);
+    expect(await snapshot(b)).toBe(beforeB);
   });
 });
 
@@ -238,7 +307,7 @@ describe("the worker with the real queue functions", () => {
     const usageBefore = await usageTotal(a);
     const { ai, meter } = fakeAi(Array(10).fill("key"));
     const lines: Record<string, unknown>[] = [];
-    const result = await runWorker({ queue: queueFor(jobs), createAi: () => ai, now: Date.now, log: (line) => lines.push(line), enrichers: NOTES_ONLY }, { runConcurrency: 1 });
+    const result = await runWorker({ queue: queueFor(jobs), createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: (line) => lines.push(line), enrichers: NOTES_ONLY }, { runConcurrency: 1 });
 
     expect(result).toMatchObject({ status: "ai_config", claimed: 1, released: 1, failed: 0 });
     expect(meter.failed).toHaveLength(1);
@@ -254,7 +323,7 @@ describe("the worker with the real queue functions", () => {
   it("puts an item back for as long as a busy provider asked, keeping the attempt", async () => {
     const job = await runningNote(a);
     const { ai } = fakeAi(["rate_limit"], { retryAfterSeconds: 900 });
-    const result = await runWorker({ queue: queueFor([job]), createAi: () => ai, now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
+    const result = await runWorker({ queue: queueFor([job]), createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
     expect(result).toMatchObject({ status: "ai_busy", retried: 1 });
     const row = await getJob(job.jobId);
     expect(row).toMatchObject({ status: "queued", attempts: 1, last_error: "ai_busy" });
@@ -264,7 +333,7 @@ describe("the worker with the real queue functions", () => {
   it("fails an item the provider refused, without repeating the request", async () => {
     const job = await runningNote(a);
     const { ai, meter } = fakeAi(["refused", null]);
-    expect(await runWorker({ queue: queueFor([job]), createAi: () => ai, now: Date.now, log: () => {}, enrichers: NOTES_ONLY })).toMatchObject({ status: "ok", failed: 1 });
+    expect(await runWorker({ queue: queueFor([job]), createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: NOTES_ONLY })).toMatchObject({ status: "ok", failed: 1 });
     expect(meter.failed).toHaveLength(1);
     expect(await getJob(job.jobId)).toMatchObject({ status: "failed", last_error: "ai_refused" });
   });

@@ -32,6 +32,7 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string):
     authenticate: async () => (signedIn ? { userId: USER, supabase } : null),
     storageBase: () => STORAGE,
     log: (line) => lines.push(line),
+    budget: async () => null,
   };
   return { deps, seen, lines };
 }
@@ -68,6 +69,20 @@ describe("GET /api/items", () => {
     expect(body.items.map((item: { title: string }) => item.title)).toEqual(["note 1", "note 2"]);
     expect(body.nextCursor).toBeNull();
     expect(seen.filters).toEqual([`user_id=${USER}`, FOLDED]);
+  });
+
+  it("sends the caller's AI ceiling status only while a row on the page waits to be read (USE-38)", async () => {
+    const paused = { spentUsd: 0.31, ceilingUsd: 0.3, paused: "user" as const, resumesAt: "2026-12-07T00:00:00.000Z" };
+    let reads = 0;
+    const ready = fakeDeps([row(1)]);
+    ready.deps.budget = async () => (reads++, paused);
+    expect((await (await handleList(get(), ready.deps)).json()).budget).toBeNull();
+    expect(reads).toBe(0);
+
+    const waiting = fakeDeps([{ ...row(1), status: "pending", skip_ai: false }]);
+    waiting.deps.budget = async () => (reads++, paused);
+    expect((await (await handleList(get(), waiting.deps)).json()).budget).toEqual(paused);
+    expect(reads).toBe(1);
   });
 
   it("hands out a cursor when there is another page, and never the extra row", async () => {

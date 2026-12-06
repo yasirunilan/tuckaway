@@ -1,13 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { CaptureBackendError, type CaptureContext } from "@/lib/capture/context";
 import { handleCaptureRequest, handleUpload, type CaptureDeps } from "@/lib/capture/handlers";
 import { createCaptureLogger } from "@/lib/capture/log";
 import { handleCheckImport, handleCreateImport, type ImportDeps } from "@/lib/import/handlers";
 import { handleDelete } from "@/lib/items/delete";
 import { handleImageLink, handleItemDetail, handleItemText, type ItemDetailDeps } from "@/lib/items/detail-handlers";
-import { handleList } from "@/lib/items/handlers";
+import { handleList, type ItemsDeps } from "@/lib/items/handlers";
 import { handleRetry } from "@/lib/items/retry";
 import { handleSearch, type SearchDeps } from "@/lib/search/handlers";
 
@@ -53,17 +54,19 @@ async function expectSignedOut(response: Response) {
 
 function itemDeps(ended: boolean) {
   const asked = vi.fn(async () => ended);
-  const deps: ItemDetailDeps = {
+  // The list also reads the AI ceiling (USE-38); it is never reached here, because the list read fails first.
+  const deps: ItemDetailDeps & ItemsDeps = {
     authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
     storageBase: () => "http://127.0.0.1:54321",
     log: () => {},
     now: () => 0,
     sessionEnded: asked,
+    budget: async () => null,
   };
   return { deps, asked };
 }
 
-const ITEM_CALLS: [string, (deps: ItemDetailDeps) => Promise<Response>][] = [
+const ITEM_CALLS: [string, (deps: ItemDetailDeps & ItemsDeps) => Promise<Response>][] = [
   ["GET /api/items", (deps) => handleList(get("/api/items"), deps)],
   ["GET /api/items/[id]", (deps) => handleItemDetail(get(`/api/items/${ITEM}`), ITEM, deps)],
   ["GET /api/items/[id]/text", (deps) => handleItemText(get(`/api/items/${ITEM}/text`), ITEM, deps)],
@@ -108,6 +111,7 @@ describe("the import endpoints", () => {
     log: () => {},
     now: () => 0,
     sessionEnded: async () => ended,
+    budget: () => FAR_CEILINGS,
   });
 
   it("starting an import answers signed out for an ended session, and 500 for a live one", async () => {
