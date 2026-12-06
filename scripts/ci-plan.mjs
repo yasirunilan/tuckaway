@@ -11,6 +11,12 @@
 // pull request. It writes `code` and `database` to GITHUB_OUTPUT, and the
 // reasons to the run's summary page. File names go to the summary only, never
 // to the log. The rules are tested by scripts/ci-plan.test.ts.
+//
+// CI plans a pull request with main's copy of this file, run on its own from a
+// temporary folder, so that a slip in a branch's copy cannot skip the tests
+// that would catch it. It must therefore import nothing from the repository,
+// and a change to the rules applies to the pull requests after the one that
+// makes it.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -57,8 +63,10 @@ export function kindWithLinks(file, links) {
   for (let i = 0; i < reached.length && i < 20; i++) {
     const at = reached[i];
     for (const { link, target } of links) {
-      if (at !== target && !at.startsWith(`${target}/`)) continue;
-      const through = link + at.slice(target.length);
+      // A target of "" is the repository's root: every file is under it.
+      const under = target === "" || at === target || at.startsWith(`${target}/`);
+      if (!under) continue;
+      const through = target === "" ? `${link}/${at}` : link + at.slice(target.length);
       if (seen.has(through)) continue;
       seen.add(through);
       reached.push(through);
@@ -106,7 +114,8 @@ export function changedFiles(git, base, head) {
     // -z: each name exactly as it is; git quotes a name with ", \ or a control
     // character otherwise. --no-renames: a file moved from src/ to docs/ still
     // changes src/.
-    return git(["diff", "-z", "--name-only", "--no-renames", bases[0], head]).split("\0").filter(Boolean);
+    // --ignore-submodules=none: a committed .gitmodules cannot hide a submodule.
+    return git(["diff", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", bases[0], head]).split("\0").filter(Boolean);
   } catch {
     return null;
   }
@@ -123,8 +132,9 @@ export function symlinks(git, rev) {
     const pointsTo = git(["cat-file", "blob", object]);
     // A target outside the repository cannot change in a pull request.
     if (path.posix.isAbsolute(pointsTo)) continue;
-    const target = path.posix.normalize(path.posix.join(path.posix.dirname(link), pointsTo));
-    if (target !== ".." && !target.startsWith("../")) links.push({ link, target });
+    // "folder/" is the same folder as "folder"; "." is the repository's root.
+    const target = path.posix.normalize(path.posix.join(path.posix.dirname(link), pointsTo.replace(/\/+$/, "") || "."));
+    if (target !== ".." && !target.startsWith("../")) links.push({ link, target: target === "." ? "" : target });
   }
   return links;
 }
@@ -159,6 +169,9 @@ export async function pushPlan(git, sha, api, { attempts = 3, wait = (ms) => new
       pull = pulls.find((candidate) => candidate.merged_at && candidate.merge_commit_sha === sha);
     }
     if (!pull) return everything("No merged pull request brought this commit to main, so every check runs.");
+    // GitHub's squash, rebase and merge-commit merges always make a new commit.
+    // The branch's own head on main was pushed there directly.
+    if (pull.head.sha === sha) return everything(`This commit is the branch of #${pull.number} itself, pushed to main directly, so every check runs.`);
     const branchTree = (await api(`git/commits/${pull.head.sha}`)).tree.sha;
     const tree = git(["rev-parse", `${sha}^{tree}`]).trim();
     if (tree === branchTree) {
@@ -173,11 +186,16 @@ export async function pushPlan(git, sha, api, { attempts = 3, wait = (ms) => new
 }
 
 /** A reader of this repository's GitHub API, with the job's read-only token. */
-function githubApi(env) {
+export function githubApi(env, timeoutMs = 20_000) {
   return async (route) => {
     if (!env.GITHUB_API_URL || !env.GITHUB_REPOSITORY || !env.GITHUB_TOKEN) throw new Error("no API");
     const reply = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/${route}`, {
       headers: { accept: "application/vnd.github+json", authorization: `Bearer ${env.GITHUB_TOKEN}`, "x-github-api-version": "2022-11-28" },
+      // A reply that never comes would hold the job, and the scan, to its time limit.
+      signal: AbortSignal.timeout(timeoutMs),
+      // The answer must come from the API itself: a reply from anywhere else is
+      // not believed, and every check runs.
+      redirect: "error",
     });
     if (!reply.ok) throw new Error(`GitHub API ${reply.status}`);
     return reply.json();

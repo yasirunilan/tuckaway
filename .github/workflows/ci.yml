@@ -58,7 +58,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           # Only on a push to main, which runs main's own code.
           GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: node scripts/ci-plan.mjs
+        # A pull request is planned by main's copy of the script, so a slip in
+        # the branch's copy cannot skip the tests that would catch it. A push
+        # runs main's own copy, which its pull request checked.
+        run: |
+          script=scripts/ci-plan.mjs
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -n "$BASE_SHA" ] &&
+            git cat-file -e "$BASE_SHA:scripts/ci-plan.mjs" 2>/dev/null; then
+            script=$RUNNER_TEMP/ci-plan-main.mjs
+            git show "$BASE_SHA:scripts/ci-plan.mjs" >"$script"
+          fi
+          node "$script"
       # Runs even when the plan failed, so that every run scans the history.
       - name: Scan the full history with gitleaks
         if: ${{ !cancelled() }}
@@ -81,6 +91,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Nothing here fetches or pushes again, so the token is not kept
+          # where the pull request's own code runs.
+          persist-credentials: false
       - uses: supabase/setup-cli@v3
         if: needs.secrets.outputs.database != 'false'
         with:

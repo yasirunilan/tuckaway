@@ -49,4 +49,6 @@ GitHub Actions minutes are limited while the repository is private, so each run 
 - **A push to main:** the secret scan only, when the files on main are those of the merged pull request's branch. Otherwise every check runs.
 - **When the changed files cannot be worked out:** every check runs.
 
-The rules are in `scripts/ci-plan.mjs`, and `scripts/ci-plan.test.ts` tests each case. When the database tests start to depend on a file outside these places, add it to both.
+A file under `docs/` that code imports or reads is not covered by these rules, so keep anything the code needs out of `docs/`.
+
+The rules are in `scripts/ci-plan.mjs`, and `scripts/ci-plan.test.ts` tests each case. When the database tests start to depend on a file outside these places, add it to both. A pull request is planned with main's copy of the script, so a change to the rules applies from the next pull request on.

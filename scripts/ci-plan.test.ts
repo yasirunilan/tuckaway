@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { changedFiles, decide, kindOf, pullRequestPlan, pushPlan, summary, symlinks } from "./ci-plan.mjs";
+import { changedFiles, decide, githubApi, kindOf, pullRequestPlan, pushPlan, summary, symlinks } from "./ci-plan.mjs";
 
 // The rules that decide which CI checks a change runs (USE-63). The scenarios
 // come from the developer's and QA's harnesses on pull request #55. Each is a
@@ -136,6 +136,8 @@ describe("what a change runs", () => {
       { link: "docs/b.ts", target: "docs/c.ts" },
     ];
     expect(decide(["docs/c.ts"], chain)).toMatchObject(ALL);
+    // A link to the repository's root reaches every file.
+    expect(decide(["docs/data.json"], [{ link: "src/root", target: "" }])).toMatchObject(ALL);
     // A link that reaches nothing that changed changes nothing.
     expect(decide(["docs/other.md"], links)).toMatchObject(NOTHING);
   });
@@ -300,6 +302,54 @@ describe("the changed files of a pull request", () => {
   });
 });
 
+describe("what a pull request changes through links and submodules", () => {
+  // Each in a repository of its own: a link to the root reaches every file,
+  // and would hide whether the others are followed.
+  it("follows a folder link written with a trailing slash", () => {
+    const repo = repository("slash-link");
+    repo.write("src/a.ts");
+    repo.write("docs/content/data.json");
+    symlinkSync("../docs/content/", path.join(repo.dir, "src/content"));
+    const base = repo.commit("base");
+    expect(symlinks(repo.git, base)).toEqual([{ link: "src/content", target: "docs/content" }]);
+    repo.branch(base);
+    repo.write("docs/content/data.json", "changed\n");
+    expect(pullRequestPlan(repo.git, base, repo.commit("edit through the link"))).toMatchObject(ALL);
+  });
+
+  it("follows a link to the repository's root", () => {
+    const repo = repository("root-link");
+    repo.write("src/a.ts");
+    repo.write("docs/data.json");
+    symlinkSync("..", path.join(repo.dir, "src/root"));
+    const base = repo.commit("base");
+    expect(symlinks(repo.git, base)).toEqual([{ link: "src/root", target: "" }]);
+    repo.branch(base);
+    repo.write("docs/data.json", "changed\n");
+    expect(pullRequestPlan(repo.git, base, repo.commit("edit through the root link"))).toMatchObject(ALL);
+  });
+
+  it("sees a submodule move that a committed .gitmodules tells git to ignore", () => {
+    const repo = repository("submodule");
+    repo.write("src/a.ts");
+    repo.write("README.md");
+    repo.write(".gitmodules", '[submodule "vendor"]\n\tpath = src/vendor\n\turl = https://example.com/vendor.git\n\tignore = all\n');
+    repo.git(["add", "-A"]);
+    // The submodule is only an entry in the index: nothing is cloned.
+    repo.git(["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},src/vendor`]);
+    repo.git(["commit", "-q", "-m", "base"]);
+    const base = repo.git(["rev-parse", "HEAD"]).trim();
+    repo.git(["checkout", "-q", "-b", "move"]);
+    repo.write("README.md", "more\n");
+    repo.git(["add", "README.md"]);
+    repo.git(["update-index", "--cacheinfo", `160000,${"2".repeat(40)},src/vendor`]);
+    repo.git(["commit", "-q", "-m", "move the submodule, edit the README"]);
+    const head = repo.git(["rev-parse", "HEAD"]).trim();
+    expect(changedFiles(repo.git, base, head)?.sort()).toEqual(["README.md", "src/vendor"]);
+    expect(pullRequestPlan(repo.git, base, head)).toMatchObject(ALL);
+  });
+});
+
 describe("a push to main", () => {
   const repo = repository("push");
   let merged = "";
@@ -348,6 +398,60 @@ describe("a push to main", () => {
       throw new Error("GitHub API 500");
     };
     expect(await pushPlan(repo.git, merged, failing, noWait)).toMatchObject({ ...ALL, warning: true });
+  });
+
+  it("runs every check when the commit is the branch's own head, pushed to main directly", async () => {
+    // GitHub's own merges always make a new commit. Were it to mark the pull
+    // request merged by such a push, the files would match trivially.
+    const own = { ...pull(merged), head: { sha: merged } };
+    const answers = async (route: string) => (route.startsWith("commits/") ? [own] : { tree: { sha: tree } });
+    expect(await pushPlan(repo.git, merged, answers, noWait)).toMatchObject({ ...ALL, warning: false });
+  });
+});
+
+describe("the GitHub API reader", () => {
+  const token = ["test", "only"].join("-");
+  let server: Server;
+  let origin = "";
+  let handle: (request: IncomingMessage, response: ServerResponse) => void = () => {};
+  beforeAll(async () => {
+    server = createServer((request, response) => handle(request, response));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    origin = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  });
+  afterAll(() => {
+    server.closeAllConnections();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const read = (timeoutMs: number) => githubApi({ GITHUB_API_URL: origin, GITHUB_REPOSITORY: "owner/repo", GITHUB_TOKEN: token }, timeoutMs)("commits/abc/pulls");
+  const json = (response: ServerResponse, body: unknown) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(body));
+  };
+
+  it("reads an answer from the API", async () => {
+    let asked = "";
+    handle = (request, response) => {
+      asked = `${request.url} ${request.headers.authorization}`;
+      json(response, [{ number: 1 }]);
+    };
+    expect(await read(2000)).toEqual([{ number: 1 }]);
+    expect(asked).toBe(`/repos/owner/repo/commits/abc/pulls Bearer ${token}`);
+  });
+
+  it("gives up on an answer that never comes", async () => {
+    handle = () => {};
+    await expect(read(200)).rejects.toThrow();
+  });
+
+  it("does not believe an answer from wherever a redirect points", async () => {
+    handle = (request, response) => {
+      if (request.url === "/elsewhere") return json(response, []);
+      response.writeHead(302, { location: `${origin}/elsewhere` });
+      response.end();
+    };
+    await expect(read(2000)).rejects.toThrow();
   });
 });
 
@@ -441,7 +545,21 @@ describe("the script as the workflow runs it", () => {
     expect(failed.output).toBe("code=true\ndatabase=true\n");
     expect(failed.stdout).toContain("::warning title=Every check runs::");
     // Without a token, it does not ask at all.
+    let asked = false;
+    reply = () => {
+      asked = true;
+      return [500, {}];
+    };
     expect((await run({ ...env, GITHUB_TOKEN: "" })).output).toBe("code=true\ndatabase=true\n");
+    expect(asked).toBe(false);
+  });
+
+  it("writes code=true and database=false for a change the database tests do not depend on", async () => {
+    repo.branch(base);
+    repo.write("eslint.config.mjs");
+    const codeOnly = repo.commit("lint configuration only");
+    const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: codeOnly });
+    expect(result.output).toBe("code=true\ndatabase=false\n");
   });
 });
 
