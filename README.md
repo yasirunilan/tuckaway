@@ -74,6 +74,8 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Confirm email | On. Otherwise a change of address made with a session is applied at once |
 | Secure email change | On |
 | Secure password change | On |
+| Minimum password length (Providers > Email) | 73. Supabase refuses any password longer than 72 characters, so no password is ever accepted. If the dashboard will not take 73, try the Management API (`PATCH /v1/projects/{ref}/config/auth` with `password_min_length: 73`); if that refuses too, tell the team (threat 12) |
+| Send SMS hook (Hooks) | On, type Postgres, function `private.refuse_sms`. The function comes from the migrations; apply them first. It refuses every text message, so a phone number is never attached to an account |
 | "Magic Link" email template | Subject "Your Tuckaway sign-in code" and the body from `supabase/templates/magic_link.html`. It must contain `{{ .Token }}` and no link. The default template contains only a link, and sign-in does not work with it |
 | "Confirm signup" email template | Subject and body from `supabase/templates/confirmation.html`. No code and no link. Tuckaway never asks for this email, but anyone can ask the sign-in service to send it again while an account is being created |
 | "Invite user" email template | Subject and body from `supabase/templates/invite.html`. No code and no link. The owner-creation script makes the account through an invitation without sending this email; the dashboard's "invite" button would send it |
@@ -84,7 +86,16 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | "Password changed" and "Email address changed" notification emails | On, with the subjects from `supabase/config.toml` and the bodies from `password_changed.html` and `email_changed.html` |
 | Site URL | The address of your deployed app |
 | Redirect URLs | Empty, or the exact address of your deployed app. Never a wildcard |
-| Rate limits | Leave the defaults |
+| Rate limits | Leave the defaults. `supabase/config.toml` raises the code-verification limit to 1,000 for the local database tests only (threat 35) |
+
+Apply the migrations to the hosted database too (`supabase db push`). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Afterwards, check in the SQL editor:
+
+```sql
+select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
+select tgname from pg_trigger where tgrelid = 'auth.users'::regclass and tgname = 'refuse_account_password'; -- expect 1 row
+```
+
+If the hosted project refuses the trigger, the length and the hook still close the gap, but the backstop is missing; tell the team (threat 90).
 
 Then create your account once. Give the script the hosted project's values in the shell, not in a file, so the secret key is not left on disk:
 
@@ -92,11 +103,11 @@ Then create your account once. Give the script the hosted project's values in th
 NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create you@example.com
 ```
 
-Values set in the shell take precedence over `.env.local`. Check the project address the script prints before trusting the result. Do not create the account with the dashboard's "create user" form, which requires a password.
+Values set in the shell take precedence over `.env.local`. Check the project address the script prints before trusting the result. Do not create the account with the dashboard's "create user" form. It stores a password, which the database now refuses, so it fails.
 
 Only the sign-in email may contain a code, and none of them may contain a link. The subjects of all these emails are in `supabase/config.toml`. Supabase sends them as HTML; there is no plain-text setting, so the templates are bare paragraphs.
 
-Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway never sets a password, and the settings above close every way to set one except this: someone already signed in, within a day of signing in, can call Supabase directly and set one. You would get the "password was set" email. If you do, remove the password and end the account's sessions in the dashboard. This is an open risk that has not been decided on; the planned fix is tracked as USE-29. With the phone settings above, a direct request to attach a phone number fails. If that request also carries a password, the password is not set, but you still get the "password was set" email; that false notice is part of USE-29 too. See threats 12 and 13 in the [threat model](docs/THREAT_MODEL.md).
+Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway closes it with three settings that work together: the minimum password length of 73, which no password can meet, so a signed-in session that asks Supabase directly to set one is refused and no "password was set" email goes out; the Send SMS hook, which refuses a phone number with a fixed message; and the trigger from the migration, which refuses a password or a phone number however it is written. Password sign-in fails for every account, because no account has a password. See threat 12 in the [threat model](docs/THREAT_MODEL.md). If any of the three is missing on the hosted project, the protection is silently weaker (threat 90), so run the check above after every change to the project.
 
 Supabase's built-in mail service delivers only to members of your Supabase organisation and sends about two emails an hour. That is enough for one owner.
 

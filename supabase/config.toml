@@ -174,7 +174,11 @@ enable_anonymous_sign_ins = false
 # Allow/disallow testing manual linking of accounts
 enable_manual_linking = false
 # Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
-minimum_password_length = 6
+# 73 on purpose: the sign-in service refuses any password longer than 72 characters (bcrypt's limit),
+# so with this minimum no password is ever valid. Accounts sign in with an emailed code only, and
+# no setting turns password sign-in off while keeping codes. A trigger on auth.users backs this up
+# (supabase/migrations/20261206150000_no_passwords_no_phones.sql; threat 12, USE-29).
+minimum_password_length = 73
 # Passwords that do not meet the following requirements will be rejected as weak. Supported values
 # are: `letters_digits`, `lower_upper_letters_digits`, `lower_upper_letters_digits_symbols`
 password_requirements = ""
@@ -198,7 +202,9 @@ token_refresh = 150
 # Number of sign up and sign-in requests that can be made in a 5 minute interval per IP address (excludes anonymous users).
 sign_in_sign_ups = 30
 # Number of OTP / Magic link verifications that can be made in a 5 minute interval per IP address.
-token_verifications = 30
+# Local only: raised for the database tests, which sign every test user in with a code. The hosted
+# project keeps the sign-in service's default (threat 35).
+token_verifications = 1000
 # Number of Web3 logins that can be made in a 5 minute interval per IP address.
 web3 = 30
 
@@ -221,9 +227,8 @@ double_confirm_changes = true
 # the codes from the email_change emails below, which carry none.
 enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-# On: a session more than a day old cannot set a password. The sign-in service has no switch that
-# stops a newer session from setting one. That is an open risk; see threat 12 in
-# docs/THREAT_MODEL.md and Linear issue USE-29.
+# On: a session more than a day old cannot set a password. A newer session cannot either, because
+# no password meets minimum_password_length above (threat 12).
 secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 max_frequency = "1s"
@@ -299,8 +304,9 @@ content_path = "./templates/email_changed.html"
 # Allow/disallow new user signups via SMS to your project.
 enable_signup = false
 # If enabled, users need to confirm their phone number before signing in.
-# On, so that a phone number sent with a session is not attached to the account on the spot. No
-# SMS provider is set up, so the confirmation can never be sent or completed.
+# On, so that a phone number sent with a session is not attached to the account on the spot. The
+# confirmation goes through the Send SMS hook below, which refuses every message, so it is never
+# sent and the number is never attached.
 enable_confirmations = true
 # Template for sending OTP to users
 template = "Your code is {{ .Code }}"
@@ -317,6 +323,14 @@ max_frequency = "5s"
 # timebox = "24h"
 # Force log out if the user has been inactive longer than the specified duration.
 # inactivity_timeout = "8h"
+
+# Tuckaway accounts have no phone number. Without this hook the sign-in service fails with a server
+# error for want of an SMS provider; with it, every message is refused by design with a 422 and a
+# fixed message, and nothing is stored (threat 12). The function is in the migration
+# 20261206150000_no_passwords_no_phones.sql.
+[auth.hook.send_sms]
+enabled = true
+uri = "pg-functions://postgres/private/refuse_sms"
 
 # This hook runs before a new user is created and allows developers to reject the request based on the incoming user object.
 # [auth.hook.before_user_created]

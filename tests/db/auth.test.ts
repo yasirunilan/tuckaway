@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
-import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { admin, createAccount, createUserWithData, deleteUser, type TestUser } from "./helpers";
 import { mailAfter, waitForMail, type Mail } from "./mail";
 
 const local = inject("supabase");
@@ -39,12 +39,8 @@ function address(name: string): string {
 /** An account made the way the operator script makes it: confirmed, with no password. */
 async function createOwner(name: string): Promise<{ id: string; email: string }> {
   const email = address(name);
-  const invited = await admin.auth.admin.generateLink({ type: "invite", email });
-  if (invited.error || !invited.data.user) throw new Error(`create owner: ${invited.error?.message}`);
-  const id = invited.data.user.id;
+  const id = await createAccount(email);
   created.push(id);
-  const confirmed = await admin.auth.admin.updateUserById(id, { email_confirm: true });
-  if (confirmed.error) throw new Error(`confirm owner: ${confirmed.error.message}`);
   return { id, email };
 }
 
@@ -84,6 +80,14 @@ async function accountsWith(email: string): Promise<number> {
 }
 
 type Jar = Map<string, string>;
+
+// How the sign-in service refuses each request. Pinned so that a refusal
+// that changes kind, for example to a server error, fails a test.
+const PASSWORD_REFUSAL = { status: 422, code: "weak_password" };
+const OLD_SESSION_REFUSAL = "reauthentication_needed";
+const PHONE_SIGN_IN_REFUSAL = "phone_provider_disabled";
+// The Send SMS hook's fixed answer (supabase/migrations/20261206150000_no_passwords_no_phones.sql).
+const SMS_REFUSAL = "Tuckaway accounts do not use phone numbers.";
 
 /** The app's server client, with a Map standing in for the browser's cookies. */
 function clientWithJar(jar: Jar) {
@@ -543,7 +547,7 @@ describe("the sign-in service, called directly", () => {
     await sql`update auth.users set last_sign_in_at = now() - interval '25 hours' where id = ${owner.id}`;
 
     const refused = await client.auth.updateUser({ password: randomUUID() });
-    expect(refused.error?.code).toBe("reauthentication_needed");
+    expect(refused.error?.code).toBe(OLD_SESSION_REFUSAL);
     expect((await storedAccount(owner.id)).password).toBe("");
 
     // The way round the refusal is a code sent by email. The email carries none.
@@ -555,65 +559,74 @@ describe("the sign-in service, called directly", () => {
     expect((await storedAccount(owner.id)).password).toBe("");
   });
 
-  it("does not attach a phone number to the account when a session asks for it", async () => {
+  // Threat 12. No password meets the minimum length, which is above the
+  // longest password the service accepts, so the service refuses the call
+  // before it writes anything or sends the "a password was set" notice. A
+  // session less than a day old could set a password before this was built.
+  it.each([6, 36, 72, 73])("refuses a %i-character password from a session less than a day old, and sends no notice", async (length) => {
     const owner = await createOwner("owner");
     const client = await signedInClient(owner.email);
     // Positive case: the session is good enough to change the account's own profile data.
     expect((await client.auth.updateUser({ data: { probe: true } })).error).toBeNull();
+    const password = "p".repeat(length);
+
+    const refused = await client.auth.updateUser({ password });
+    expect(refused.error?.status).toBe(PASSWORD_REFUSAL.status);
+    expect(refused.error?.code).toBe(PASSWORD_REFUSAL.code);
+
+    expect((await storedAccount(owner.id)).password).toBe("");
+    const byPassword = await visitor().auth.signInWithPassword({ email: owner.email, password });
+    expect(byPassword.error).not.toBeNull();
+    expect(byPassword.data.session).toBeNull();
+    expect(await mailAfter(owner.email, 1500)).toEqual([]);
+  });
+
+  it("does not attach a phone number to the account when a session asks for it, and refuses it by design", async () => {
+    const owner = await createOwner("owner");
+    const client = await signedInClient(owner.email);
+    expect((await client.auth.updateUser({ data: { probe: true } })).error).toBeNull();
     const phone = "+15005550006";
 
     const refused = await client.auth.updateUser({ phone });
-    expect(refused.error).not.toBeNull();
+    // The Send SMS hook's answer, not the server error of a missing provider.
+    expect(refused.error?.status).toBe(422);
+    expect(refused.error?.message).toBe(SMS_REFUSAL);
 
     const rows = await sql`
       select coalesce(phone, '') as phone, coalesce(phone_change, '') as pending, phone_confirmed_at
       from auth.users where id = ${owner.id}`;
     expect(rows[0]).toMatchObject({ phone: "", pending: "", phone_confirmed_at: null });
-    // And a phone number is not a way in.
-    const byPhone = await visitor().auth.signInWithOtp({ phone });
-    expect(byPhone.error?.code).toBe("phone_provider_disabled");
+    expect(await mailAfter(owner.email, 1500)).toEqual([]);
   });
 
-  // OPEN RISK, part of USE-29. The refusal above is the sign-in service failing
-  // for want of an SMS provider, not a designed refusal. When the refused
-  // request also carries a password, the password is not set, but the owner
-  // is still told that one was. This records what happens today.
-  it("OPEN RISK (USE-29): sends a false password notice when a refused phone request also carries a password", async () => {
+  it("does not let a phone number sign anyone in or make an account", async () => {
+    const phone = "+15005550007";
+    const byPhone = await visitor().auth.signInWithOtp({ phone });
+    expect(byPhone.error?.code).toBe(PHONE_SIGN_IN_REFUSAL);
+    expect(byPhone.data.session).toBeNull();
+    // The service stores a number without its "+".
+    const rows = await sql`select count(*)::int as n from auth.users where phone in (${phone}, ${phone.slice(1)})`;
+    expect(rows[0].n).toBe(0);
+  });
+
+  // This request used to fail with a server error and still send the owner a
+  // false "a password was set" notice.
+  it("refuses a phone number and a password sent together, stores neither and sends no notice", async () => {
     const owner = await createOwner("owner");
     const client = await signedInClient(owner.email);
     const password = randomUUID();
 
     const refused = await client.auth.updateUser({ phone: "+15005550006", password });
-    expect(refused.error?.status).toBe(500);
+    expect(refused.error?.status).toBe(PASSWORD_REFUSAL.status);
+    expect(refused.error?.code).toBe(PASSWORD_REFUSAL.code);
 
-    expect((await storedAccount(owner.id)).password).toBe("");
+    const rows = await sql`
+      select coalesce(encrypted_password, '') as password, coalesce(phone, '') as phone, coalesce(phone_change, '') as pending
+      from auth.users where id = ${owner.id}`;
+    expect(rows[0]).toMatchObject({ password: "", phone: "", pending: "" });
     const byPassword = await visitor().auth.signInWithPassword({ email: owner.email, password });
     expect(byPassword.data.session).toBeNull();
-    const mail = await waitForMail(owner.email);
-    expect(mail.map((message) => message.subject)).toEqual(["A password was set on your Tuckaway account"]);
-  });
-
-  // OPEN RISK, threat 12 in docs/THREAT_MODEL.md; the planned fix is USE-29.
-  // The sign-in service has no setting that stops a session less than a day
-  // old from setting a password. Nobody has decided to live with this. The
-  // test records what happens today, so the documents stay true: when it
-  // starts failing because the call is refused, the risk is closed and the
-  // threat model and this test should say so.
-  it("OPEN RISK (USE-29): lets a session less than a day old set a password, and tells the owner by email", async () => {
-    const owner = await createOwner("owner");
-    const client = await signedInClient(owner.email);
-    const password = randomUUID();
-
-    const set = await client.auth.updateUser({ password });
-    expect(set.error).toBeNull();
-    expect((await storedAccount(owner.id)).password).not.toBe("");
-    const byPassword = await visitor().auth.signInWithPassword({ email: owner.email, password });
-    expect(byPassword.data.session?.user.id).toBe(owner.id);
-
-    // What is in place: the owner hears about it.
-    const mail = await waitForMail(owner.email);
-    expect(mail.map((message) => message.subject)).toContain("A password was set on your Tuckaway account");
-    for (const message of mail) expectNoCodeAndNoLink(message);
+    expect(await mailAfter(owner.email, 1500)).toEqual([]);
   });
 });
 
