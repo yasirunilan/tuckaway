@@ -49,7 +49,7 @@ A gateway setting the app cannot read (an unknown company name, or a retention v
 
 Not asked for: the gateway also offers an option that keeps calls away from companies that train on prompts (`disallowPromptTraining`, free on every plan, [documentation](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training)). The app does not send it.
 
-Both gateway settings are blank in `.env.example`, so a new deployment asks for nothing until the deployer fills them in. For the project's own deployment, the owner decided on 5 December 2026 to ask for zero data retention and a limit on companies if the gateway plan offers them at no extra cost, and otherwise to ask for nothing and say so here. Zero data retention needs a paid account, so on free credits it is not asked for. Whether to fill in `AI_GATEWAY_ONLY_PROVIDERS`, which is free, on that deployment is awaiting the owner's decision.
+Both gateway settings are blank in `.env.example`, so a new deployment asks for nothing until the deployer fills them in. For the project's own deployment, the owner decided on 5 December 2026 to ask for zero data retention and a limit on companies if the gateway plan offers them at no extra cost, and otherwise to ask for nothing and say so here. Zero data retention needs a paid account, so on free credits it is not asked for. The owner has since bought gateway credit, so per-request zero data retention is free on that account, and on 6 December 2026 the owner decided to turn on both settings for that deployment: `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and an `AI_GATEWAY_ONLY_PROVIDERS` list that includes a company offering zero data retention for each model (`azure` for the embedding model). The exact list waits for the live check in USE-39.
 
 ## Documentation
 
@@ -216,7 +216,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
 3. **Check the migrations took.** Open SQL Editor in the dashboard and run the two checks under "On a hosted Supabase project" above. The first should give `0`, the second one row.
 4. **Make sure the sign-in email can reach you.** Supabase's own mail service (the default) delivers only to members of your Supabase organisation. Open Organization > Team and check that the email address you will sign in with is listed. See "Sign-in emails" below for the limits and the other choices.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard. Leave Site URL and Redirect URLs until step B4, when you know the address.
-6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89).
+6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026.
 7. **Prepare the keys.** Open Project Settings > API Keys.
    - Copy the publishable key (`sb_publishable_...`). It is not secret.
    - Create a new secret key and name it after the deployment, for example "vercel". Copy it once into Vercel in step B2 and nowhere else. Its own key can be revoked without touching anything else.
@@ -247,7 +247,7 @@ The app's own repository holds none of these settings. Supabase holds the sign-i
 | `AI_DESCRIBE_API_KEY` | **Yes** | Production only | Only with a real provider |
 | `AI_EMBED_PROVIDER`, `AI_EMBED_MODEL`, `AI_EMBED_BASE_URL` | No | Production | Blank for keyword search only |
 | `AI_EMBED_API_KEY` | **Yes** | Production only | Only with a real provider |
-| `AI_GATEWAY_ONLY_PROVIDERS`, `AI_GATEWAY_ZERO_DATA_RETENTION` | No | Production | Only with `gateway`. See "Where saved content goes". Zero data retention needs a paid Vercel account: on free credits leave it blank, or every call is refused and items wait |
+| `AI_GATEWAY_ONLY_PROVIDERS`, `AI_GATEWAY_ZERO_DATA_RETENTION` | No | Production | Only with `gateway`. See "Where saved content goes". Zero data retention needs a paid Vercel account: on free credits leave it blank, or every call is refused and items wait. For the project's own deployment, decided by the owner on 6 December 2026: `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and an `AI_GATEWAY_ONLY_PROVIDERS` list that includes a company offering zero data retention for each model (`azure` for the embedding model); the exact list waits for the USE-39 live check |
 | `CAPTURE_TOKEN_DAILY_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. With one owner, `WORKER_PER_USER_CONCURRENCY` can equal the global limit. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
@@ -285,7 +285,7 @@ Anything else that can send `Authorization: Bearer <CRON_SECRET>` to `/api/worke
 
 ### Sign-in emails
 
-The 8-digit sign-in code is sent by email, by Supabase.
+The 8-digit sign-in code is sent by email, by Supabase. The project's own deployment uses Supabase's own mail service, with the owner's address as a member of the Supabase organisation, decided by the owner on 6 December 2026.
 
 - **Supabase's own mail service** (the default, no account, no cost): delivers only to members of your Supabase organisation, sends about 2 emails an hour for the whole project, and is "not meant for production use". That is enough for one owner who rarely signs in. The cost: two code requests an hour from anyone who knows your address use it up (threat 36).
 - **Your own mail provider (custom SMTP)**, set under Authentication > Emails > SMTP Settings. Supabase then allows 30 emails an hour, which you can change under Authentication > Rate Limits. Free plans that were looked at on 6 December 2026:
@@ -301,7 +301,7 @@ The 8-digit sign-in code is sent by email, by Supabase.
 - **`AI_DESCRIBE_PROVIDER=fake`** (and `AI_EMBED_PROVIDER=fake`). Items end ready with a placeholder description, and nothing describes them again when a real key is added later; "Try again" works only for failed items. Delete such items before switching.
 - **A real provider and key.** Items are described for real, and each one costs a little. Set a spending limit with the provider.
 
-The project's own first deployment uses one of these; which one is awaiting the owner's decision.
+The project's own first deployment starts with `fake`, decided by the owner on 6 December 2026: deploy and run the health checks with `fake`, delete the test items, then switch to a real key before saving anything real.
 
 ### After deploying: health checks
 
@@ -358,18 +358,18 @@ Do these after the first deployment and after any change to the settings. Use on
   6. Signed out, a share leads to sign-in and nothing is saved until then.
   7. Sharing two pictures at once is refused.
   8. What Back does after "Saved".
-- **iPhone:** later (USE-23).
+- **iPhone:** Phase 2 (USE-23).
 
 ## Owner decisions for the first deployment
 
-These are open for the project's own deployment. Each is awaiting the owner's decision; nothing in the code decides them.
+These were open for the project's own deployment and were decided by the owner on 6 December 2026. Nothing in the code decides them.
 
-1. **Which AI setting to start with:** `fake` for the first checks and then a real key, or a real key with a spending limit from the start. With no key at all items wait; they do not fail.
-2. **Whether to fill in `AI_GATEWAY_ONLY_PROVIDERS`** if the gateway is used. It is free. Zero data retention is not available on free credits.
-3. **Which service sends sign-in emails:** Supabase's own (recommended to start with: no account and no cost), or a mail provider.
-4. **Whether an item that waits for a later try may wait up to about 30 minutes,** which is what the free Schedules give. The alternative is a once-a-minute job inside the database (Supabase's pg_cron and pg_net) that calls the worker route; it is free, but the worker secret and the app address would then be stored in the database, and the SQL would be set up by hand per deployment.
-5. **The open risks in the threat model** that matter for deploying: threat 86 (an item that looks like a wrong setting), threat 89 (a deleted account's session, and whether to lower the JWT expiry), threat 92 (deleting an account while its items are being processed), and threats 94 to 97 (the Hobby allowance, previews, Schedules in Beta, an SMTP password).
-6. **Whether the AI spending ceiling (USE-38) must come before a large screenshot import with a live model.** The rest of the import was decided by the owner on 6 December 2026: the import page's check starts worker runs (threat 104), imported images count apart from captures (threat 108), at most 1,000 files an import (threat 109), imports use one of the account's worker slots (threat 105), imported images are dated by the import, and "Cancel import" stops uploads only.
+1. **Which AI setting to start with:** `fake` for the first checks, then delete the test items and switch to a real key. With no key at all items wait; they do not fail.
+2. **The gateway settings:** the owner has bought gateway credit, so per-request zero data retention is free. `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and `AI_GATEWAY_ONLY_PROVIDERS` lists a company offering zero data retention for each model (`azure` for the embedding model). The exact list waits for the USE-39 live check.
+3. **Which service sends sign-in emails:** Supabase's own, with the owner's address as a member of the Supabase organisation.
+4. **An item that waits for a later try may wait up to about 30 minutes,** which is what the free Schedules give. No pg_cron. The alternative was a once-a-minute job inside the database (Supabase's pg_cron and pg_net) that calls the worker route; it is free, but the worker secret and the app address would then be stored in the database, and the SQL would be set up by hand per deployment.
+5. **The open risks in the threat model** that matter for deploying: threat 86 (an item that looks like a wrong setting) is accepted for the first deployment, and counting releases per job comes in Phase 2; threat 89 (a deleted account's session) is accepted, and the JWT expiry stays at 3600; threat 92 (deleting an account while its items are being processed) is accepted, and no account is deleted while its items are being processed. Threats 94 to 96 (the Hobby allowance, previews, Schedules in Beta) are still awaiting the owner's decision. Threat 97 (an SMTP password) does not apply while Supabase's own mail service is used.
+6. **Screenshot import (USE-24):** the import page's check starts worker runs (threat 104), imported images count apart from captures (threat 108), at most 1,000 files an import (threat 109), imports use one of the account's worker slots (threat 105), imported images are dated by the import, and "Cancel import" stops uploads only. Still awaiting the owner: whether the AI spending ceiling (USE-38) must come before a large import with a live model.
 
 ## Checks
 

@@ -1260,7 +1260,7 @@ These screens do not depend on how the share reaches the app; that is the archit
 | One image, JPEG, PNG or WebP | An image, made smaller on the phone and with its location removed before upload, as the add sheet does |
 | Anything else | Nothing. See "Wrong type" |
 
-- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. The two disagree; which one is built is awaiting the owner's decision.
+- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026.
 - The "don't analyze" value is the owner's setting (USE-25). There is no switch on this page: a switch would add a step, and the item is saved before anyone could reach it.
 
 ### Layout
@@ -1308,7 +1308,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **"Saved" only after the server confirmed** the item, and for an image only after the upload and the item both succeeded. Never before, never guessed. If the page is left before the answer, nothing on screen has said "Saved".
 - **Which "Not saved" shows** follows the add sheet's rules (Home, "Which error shows"), with offline told apart by the browser's own offline signal before the request is sent.
 - **"Try again"** repeats the same save with the same id, so it can never make two items. It shows only while the shared content is still held on the phone. If it is gone, the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
-- **When the page saves without asking, and when it asks.** In the installed app, straight after a share, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, after a sign-in that took a while, after a reload. The rule itself is the architect's (USE-22, threat 94). If the owner decides that every share must be confirmed, "Check before saving" becomes the normal path and capture takes three taps.
+- **When the page saves without asking, and when it asks.** In the installed app, straight after a share, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, after a sign-in that took a while, after a reload. The rule itself is the architect's (USE-22, threat 94). The owner accepted this rule on 6 December 2026; confirming every share, which would make capture three taps, was the alternative.
 - **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
 - **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
 - **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
@@ -1409,14 +1409,14 @@ Chrome on Android offers installation itself. The app adds a way to find it, in 
 
 All icon files ship with the app. Nothing is loaded from another site.
 
-**The icon is awaiting the owner's decision.** Two candidates, both flat, in the Quiet Paper colours, original to Tuckaway:
+**The icon is candidate 1, decided by the owner on 6 December 2026.** Two candidates were offered, both flat, in the Quiet Paper colours, original to Tuckaway:
 
 | | Candidate | Drawing |
 |---|---|---|
 | 1 (designer's recommendation) | Tucked page | A full-bleed `#2F5D50` square. In the middle a plain page shape in `#FAF7F2`, its lower-right corner folded under along a diagonal so a small triangle of the page is hidden. Says "tucked away" without a word, and stays readable at 48px |
 | 2 | Serif t | A full-bleed `#2F5D50` square with a lowercase "t" in Newsreader 500, `#FAF7F2`, drawn as an outline shape (Newsreader is under the SIL Open Font License). Ties to the wordmark; plainer |
 
-For either: the motif sits inside the centre 80% circle of the maskable icon (radius 40% of the side), so no launcher mask cuts it. The "any" icon is the same artwork on the full square. The monochrome icon is the motif alone. Final artwork is drawn once the owner chooses; until then the developer may ship candidate 1 as a placeholder only if the owner agrees.
+For either: the motif sits inside the centre 80% circle of the maskable icon (radius 40% of the side), so no launcher mask cuts it. The "any" icon is the same artwork on the full square. The monochrome icon is the motif alone. Candidate 1 is the final artwork.
 
 ### Do not approximate
 
@@ -1430,16 +1430,16 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 
 ### Open points
 
-- The icon: awaiting the owner's decision.
-- The words beside a shared link: the designer recommends dropping them, the architect's plan keeps them as the note. Awaiting the owner's decision.
-- Whether every share must be confirmed (threat 94 in the architect's plan): awaiting the owner's decision. The design supports both.
+- The icon: candidate 1, decided by the owner on 6 December 2026.
+- The words beside a shared link: dropped, decided by the owner on 6 December 2026.
+- Whether every share must be confirmed (threat 94 in the architect's plan): not needed, decided by the owner on 6 December 2026. The design supports both.
 - "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
 
 ### Built in USE-22
 
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
-- **Words beside a link are dropped**, as recommended here; still awaiting the owner's decision. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
-- **The icon is candidate 1, as a placeholder** awaiting the owner's choice, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made, and the favicon is not yet replaced: it is still the old one.
+- **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
+- **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made, and the favicon is not yet replaced: it is still the old one.
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
