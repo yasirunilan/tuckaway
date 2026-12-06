@@ -199,8 +199,8 @@ Do the steps in this order. Each one says what you should see. If you see someth
 
 1. **Import the repository.** In Vercel: Add New > Project, and pick your GitHub copy. When Vercel asks for access to GitHub, give it this one repository only. Framework: Next.js. Root directory: the repository root. Do not deploy yet: open "Environment Variables" first.
 2. **Enter the settings.** Use the table below. For every setting marked secret, choose the type Sensitive and tick **Production only**: never Preview or Development (threat 95). Generate `CRON_SECRET` with `openssl rand -hex 32` and paste it with no space or newline at the end.
-3. **Choose the function region.** In Project > Settings > Functions, set the region to the one nearest your database: for `ap-southeast-1` that is Singapore (`sin1`), for `us-east-1` Washington, D.C. (`iad1`), for `eu-central-1` Frankfurt (`fra1`). Vercel's default is `iad1`. A region far from the database adds a long round trip to every database call, and saving stops feeling instant. Leave Fluid compute on, which is the default, and the Node.js version at 22 or later.
-4. **Deploy.** Wait for the deployment to finish, and note its address, `https://<name>.vercel.app`. If the build fails because of the pnpm version, add the setting `ENABLE_EXPERIMENTAL_COREPACK` with the value `1` (not secret) and deploy again.
+3. **Choose the function region.** In Project > Settings > Functions, set the region to the one nearest your database: for `ap-southeast-1` that is Singapore (`sin1`), for `us-east-1` Washington, D.C. (`iad1`), for `eu-central-1` Frankfurt (`fra1`). Vercel's default is `iad1`. A region far from the database adds a long round trip to every database call, and saving stops feeling instant. Leave Fluid compute on, which is the default, and the Node.js version at 22 or later. If the project was already deployed, redeploy after changing the region: the region applies only to new deployments.
+4. **Deploy.** Wait for the deployment to finish, and note its address, `https://<name>.vercel.app`. If you change the region or any setting later, deploy again (Deployments > the latest > Redeploy): a running deployment keeps the values it was built with. If the build fails because of the pnpm version, add the setting `ENABLE_EXPERIMENTAL_COREPACK` with the value `1` (not secret) and deploy again.
 5. **Finish step A5.** In Supabase, Authentication > URL Configuration: Site URL `https://<name>.vercel.app`. Redirect URLs: empty, or exactly that address. Never a wildcard.
 6. **Check the schedule.** In the Vercel project, open the Schedules tab. `worker-backstop` should be listed and active in Production. Do not press "Run now" often: manual runs count towards the 5,000 a month.
 7. **Leave Deployment Protection at its default:** previews behind Vercel sign-in, production public. Phones need the production address to be public. Do not turn on Web Analytics or Speed Insights (threat 24).
@@ -231,7 +231,7 @@ A preview deployment (every branch other than `main`) gets none of the secrets. 
 
 There is no server that runs all the time. A worker run starts in two ways:
 
-1. **When something is saved.** A save that creates a new item, and an accepted retry, start one worker run in the same request, after the reply has gone out. The item is usually picked up within seconds. A repeat of a save that already succeeded, and every refused request, start nothing.
+1. **When something is saved.** A save that creates a new item, and a retry that queues a new try, start one worker run in the same request, after the reply has gone out. The item is usually picked up within seconds. A repeat of a save that already succeeded, a retry of an item that is already waiting or already ready, and every refused request start nothing.
 2. **Every 15 minutes, as a backstop.** `vercel.json` declares a Vercel Schedule that calls `/api/worker/run` with `CRON_SECRET`. It catches what the first way missed: an item whose first try failed and is waiting to be tried again (after about 30 seconds, then 2, 8 and 32 minutes), items handed back when the AI provider was busy, and a run that was cut short.
 
 The Hobby plan's limits for Schedules, which are in Beta:
@@ -278,25 +278,52 @@ The project's own first deployment uses one of these; which one is awaiting the 
 
 ### After deploying: health checks
 
-Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `tuckaway-abc.vercel.app`.
+Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `tuckaway-abc.vercel.app`. Write down what each step showed.
 
 1. **Security headers.** Run `curl -sI https://<app>/sign-in`. You should see `content-security-policy` with a `nonce-` in `script-src` and no `unsafe-inline` there, `x-content-type-options: nosniff`, `x-frame-options: DENY`, `referrer-policy: same-origin`, `permissions-policy`, and `strict-transport-security` (Vercel adds this one). The policy should name your Supabase address exactly, `https://<project ref>.supabase.co`.
-2. **No secret in what browsers download.** Run, with your own values set in the shell for this one command only:
+2. **Replies the app does not make itself (threats 77 and 78).** Run each of these and note the status line, whether the answer comes from Vercel (a `server: Vercel` header with no `content-security-policy`) or from the app (it carries `content-security-policy`), and which of the headers from step 1 come back:
+   ```sh
+   curl -si 'https://<app>//sign-in' | head -20
+   curl -si 'https://<app>/\sign-in' | head -20
+   curl -si -X TRACE https://<app>/ | head -20
+   curl -si -X FOO https://<app>/ | head -20
+   ```
+   On a local build, the first two get a 308 redirect to `/sign-in` with no policy, `TRACE` a bare 500 and `FOO` a bare 400. A different answer is fine if it carries no page content, but write it down and tell the team, so threats 77 and 78 can be updated.
+3. **No secret in what browsers download.** Run, with your own values set in the shell for this one command only:
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
    ```
-   Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It checks the sign-in page and its scripts, which is what anyone can download without signing in; the scripts of the pages behind sign-in are not reached.
-3. **The worker route turns strangers away.** Each of these should print `401`:
+   Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+
+   **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
+   ```sh
+   NEXT_PUBLIC_SUPABASE_URL=https://<project ref>.supabase.co NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<publishable key> pnpm build
+   SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live --local
+   ```
+   That reads every file under `.next/static` and the pages prepared at build time, and prints the same lines.
+4. **The worker route turns strangers away.** Each of these should print `401`:
    ```sh
    curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<app>/api/worker/run
    curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'authorization: Bearer wrong' https://<app>/api/worker/run
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "authorization: Bearer $(printf '%.16s' <cron secret>)" https://<app>/api/worker/run
    ```
-4. **Sign in.** Open `https://<app>` on your phone or computer, ask for a code for your address, and sign in with it. The email should arrive within about a minute, with an 8-digit code and no link. Each request uses one of the built-in mail service's 2 emails an hour.
-5. **Save, and see it picked up.** On the home screen, save a short note and the link `https://example.com/`. Each save should answer in under a second. Within about a minute, without doing anything else, each should change from waiting to ready (or to failed, with a real key that is refused). In Vercel, Logs, you should see a line `"event":"run_finished"` from the `/api/capture` function.
-6. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Each later scheduled run tries it again, with longer waits in between; after five tries, about an hour, it shows as failed. Delete it.
-7. **Previews hold no secrets.** If you have a preview deployment, `curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "authorization: Bearer <your cron secret>" https://<preview address>/api/worker/run` should print `401` (or Vercel's own sign-in page, from Deployment Protection).
-8. **The hosted database matches the repository.** Run the two SQL checks from step A3 again: `0`, and one row.
-9. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings.
+   The last one sends only the first 16 characters of the real secret.
+5. **The function runs next to the database.** Run `curl -sI -X POST https://<app>/api/worker/run | grep -i x-vercel-id`. The header lists the regions the request went through, for example `sin1::sin1::...`; the region you chose in step B3 should be the one just before the final id. In Vercel, the deployment's page also shows the region under Functions. If it shows `iad1` and you chose another region, redeploy (step B4).
+6. **Sign in.** Open `https://<app>` on your phone or computer, ask for a code for your address, and sign in with it. The email should arrive within about a minute, with an 8-digit code and no link. Each request uses one of the built-in mail service's 2 emails an hour.
+7. **Save, and see it picked up.** On the home screen, save a short note and the link `https://example.com/`. Each save should answer in under a second. Within about a minute, without doing anything else, each should change from waiting to ready (or to failed, with a real key that is refused). In Vercel, Logs, you should see a line `"event":"run_finished"` from the `/api/capture` function.
+8. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Later scheduled runs try it again, with waits of 2, 8 and 32 minutes in between, each rounded up to the next scheduled run. After the fifth try, about 1.5 to 2 hours after saving, it shows as failed. Delete it.
+9. **Previews hold no secrets.** If you have a preview deployment, run `curl -si -X POST -H "authorization: Bearer <cron secret>" https://<preview address>/api/worker/run | head -20`. Either answer is a pass, but note which one you got:
+   - **Vercel's own 401**, from Deployment Protection: the body is an HTML page asking you to sign in to Vercel, and there is no `content-security-policy` header. The request never reached the app.
+   - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
+
+   Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
+10. **The hosted database matches the repository.** Run the two SQL checks from step A3 again: `0`, and one row.
+11. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings.
+
+### Phones
+
+- **Android:** install the app from the deployed address in Chrome (Add to Home screen), then share a link to Tuckaway from another app. This needs USE-22.
+- **iPhone:** later (USE-23).
 
 ## Owner decisions for the first deployment
 

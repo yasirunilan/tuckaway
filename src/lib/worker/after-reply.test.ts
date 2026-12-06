@@ -63,10 +63,46 @@ describe("startRunAfterReply", () => {
   });
 });
 
+type ModuleLinks = { value: string[]; typeOnly: string[]; sideEffect: string[]; reExport: string[]; dynamic: string[]; require: number };
+
+/** Every way a source file can load another module, after its comments are removed. */
+function linksOf(source: string): ModuleLinks {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const all = (pattern: RegExp, group = 1) => [...code.matchAll(pattern)].map((match) => match[group]);
+  return {
+    value: all(/\bimport\s+(?!type\s)[^"'();]*?\bfrom\s*["']([^"']+)["']/g),
+    typeOnly: all(/\bimport\s+type\s[^"'();]*?\bfrom\s*["']([^"']+)["']/g),
+    sideEffect: all(/\bimport\s*["']([^"']+)["']/g),
+    reExport: all(/\bexport\s[^"'();]*?\bfrom\s*["']([^"']+)["']/g),
+    dynamic: all(/\bimport\s*\(\s*([^)]*?)\s*\)/g),
+    require: (code.match(/\brequire\s*[(.]/g) ?? []).length,
+  };
+}
+
 describe("the after-reply module", () => {
-  it("loads no worker code before the reply: its only value imports are next/server and the logger", () => {
-    const code = readFileSync(fileURLToPath(new URL("./after-reply.ts", import.meta.url)), "utf8");
-    const valueImports = [...code.matchAll(/^import (?!type )[^;]* from "([^"]+)";$/gm)].map((match) => match[1]);
-    expect(valueImports).toEqual(["next/server", "./log"]);
+  it("loads no worker code before the reply: the logger and next/server up front, and the worker only on demand", () => {
+    const links = linksOf(readFileSync(fileURLToPath(new URL("./after-reply.ts", import.meta.url)), "utf8"));
+    expect(links).toEqual({
+      value: ["next/server", "./log"],
+      typeOnly: ["./start"],
+      sideEffect: [],
+      reExport: [],
+      dynamic: ['"./start"'],
+      require: 0,
+    });
+  });
+
+  it.each([
+    ["a side-effect import", 'import "./start";', "sideEffect"],
+    ["a side-effect import in single quotes", "import './queue';", "sideEffect"],
+    ["a re-export", 'export { startWorkerRun } from "./start";', "reExport"],
+    ["a re-export of everything", 'export * from "./run";', "reExport"],
+    ["a value import over several lines", 'import {\n  startWorkerRun,\n} from "./start";', "value"],
+    ["a dynamic import of another module", 'const x = () => import("@/lib/ai/adapter");', "dynamic"],
+    ["a require", 'const x = require("./start");', "require"],
+  ] as const)("would notice %s", (_what, line, kind) => {
+    const links = linksOf(line);
+    const found = links[kind];
+    expect(typeof found === "number" ? found : found.length).toBe(1);
   });
 });

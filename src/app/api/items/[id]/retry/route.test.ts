@@ -30,15 +30,37 @@ beforeEach(() => {
 });
 
 describe("the retry route's worker run", () => {
-  it("schedules one run for an accepted retry, after the reply", async () => {
-    const reply = Response.json({ result: "queued" }, { status: 200 });
+  it("schedules one run for a retry that queued a job, after the reply, and leaves the reply readable", async () => {
+    const reply = Response.json({ result: "queued", owner: "x" }, { status: 200 });
     handleRetry.mockResolvedValueOnce(reply);
-    expect(await call()).toBe(reply);
+    const answer = await call();
+    expect(answer).toBe(reply);
+    expect(await answer.json()).toEqual({ result: "queued", owner: "x" });
     expect(handleRetry).toHaveBeenCalledWith(expect.any(Request), ID);
     expect(tasks).toHaveLength(1);
     expect(startWorkerRun).not.toHaveBeenCalled();
     await tasks[0]();
     expect(startWorkerRun).toHaveBeenCalledTimes(1);
+  });
+
+  // Neither queues a job, and the retry limits count neither (threat 33).
+  it.each(["already_pending", "ready"])("schedules no run for a retry that answers %s", async (result) => {
+    const reply = Response.json({ result, owner: "x" }, { status: 200 });
+    handleRetry.mockResolvedValueOnce(reply);
+    const answer = await call();
+    expect(answer).toBe(reply);
+    expect(await answer.json()).toEqual({ result, owner: "x" });
+    expect(tasks).toHaveLength(0);
+  });
+
+  it.each([
+    ["a body that is not JSON", () => new Response("queued", { status: 200 })],
+    ["a 201 that says queued", () => Response.json({ result: "queued" }, { status: 201 })],
+  ])("schedules no run for %s", async (_what, make) => {
+    const reply = make();
+    handleRetry.mockResolvedValueOnce(reply);
+    expect(await call()).toBe(reply);
+    expect(tasks).toHaveLength(0);
   });
 
   // 404 is also the answer for another account's item.
