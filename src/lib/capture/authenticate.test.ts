@@ -8,7 +8,7 @@ import type { CaptureContext } from "./context";
 const context = (auth: CaptureContext["auth"], userId: string): CaptureContext => ({
   auth,
   userId,
-  insertItem: async () => "created",
+  insertItem: async () => ({ outcome: "created", skipAi: null }),
   createUploadUrl: async () => "exists",
   fileInfo: async () => null,
 });

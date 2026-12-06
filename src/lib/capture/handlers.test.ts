@@ -21,6 +21,10 @@ function fakeBackend() {
   const files = new Map<string, StoredFile>();
   const signed: string[] = [];
   let failing = false;
+  // The owners whose "Don't analyze new items" is on. The database fills a
+  // missing skip_ai from it; the fake does the same in what it answers.
+  const settingOn = new Set<string>();
+  const stored = (item: NewItem & { owner: string }) => item.skip_ai ?? settingOn.has(item.owner);
 
   const context = (userId: string): CaptureContext => ({
     auth: "session",
@@ -28,9 +32,10 @@ function fakeBackend() {
     async insertItem(row) {
       if (failing) throw new CaptureBackendError("insert");
       const existing = items.get(row.id);
-      if (existing) return existing.owner === userId ? "duplicate" : "conflict";
-      items.set(row.id, { ...row, owner: userId });
-      return "created";
+      if (existing) return existing.owner === userId ? { outcome: "duplicate", skipAi: stored(existing) } : { outcome: "conflict" };
+      const item = { ...row, owner: userId };
+      items.set(row.id, item);
+      return { outcome: "created", skipAi: stored(item) };
     },
     async createUploadUrl(path) {
       if (failing) throw new Error(`storage said: ${SENTINEL}`);
@@ -43,7 +48,7 @@ function fakeBackend() {
     },
   });
 
-  return { items, files, signed, context, fail: () => (failing = true) };
+  return { items, files, signed, settingOn, context, fail: () => (failing = true) };
 }
 
 let backend: ReturnType<typeof fakeBackend>;
@@ -87,12 +92,13 @@ async function expectRefused(response: Response, status: number, code: string) {
 }
 
 describe("handleCapture: saving", () => {
-  it("saves a link and replies 201 with the id only", async () => {
+  it("saves a link and replies 201 with the id and what was stored as \"don't analyze\", and no content", async () => {
     const response = await capture({ kind: "link", url: "https://example.com/article", id: ID });
     expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ id: ID, status: "saved" });
+    expect(await response.json()).toEqual({ id: ID, status: "saved", skipAi: false });
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "link", source_url: "https://example.com/article", skip_ai: false, owner: USER });
+    // No skip_ai is sent: the database fills it from the owner's setting.
+    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "link", source_url: "https://example.com/article", owner: USER });
   });
 
   it("saves a note and picks an id when none is sent", async () => {
@@ -100,19 +106,30 @@ describe("handleCapture: saving", () => {
     expect(response.status).toBe(201);
     const { id } = await response.json();
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(backend.items.get(id)).toMatchObject({ kind: "note", user_note: "remember this", skip_ai: false });
+    expect(backend.items.get(id)).toMatchObject({ kind: "note", user_note: "remember this" });
+    expect(backend.items.get(id)).not.toHaveProperty("skip_ai");
   });
 
-  it('passes "don\'t analyze" through', async () => {
-    await capture({ kind: "note", note: "private", skipAi: true, id: ID });
-    expect(backend.items.get(ID)?.skip_ai).toBe(true);
+  it.each([true, false])('passes "don\'t analyze" = %s through, and tells the session what was stored', async (skipAi) => {
+    backend.settingOn.add(USER);
+    const response = await capture({ kind: "note", note: "private", skipAi, id: ID });
+    expect(backend.items.get(ID)?.skip_ai).toBe(skipAi);
+    expect(await response.json()).toEqual({ id: ID, status: "saved", skipAi });
+  });
+
+  it("tells the session when the owner's setting made the item \"don't analyze\"", async () => {
+    backend.settingOn.add(USER);
+    const response = await capture({ kind: "note", note: "quiet by default", id: ID });
+    expect(backend.items.get(ID)).not.toHaveProperty("skip_ai");
+    expect(await response.json()).toEqual({ id: ID, status: "saved", skipAi: true });
   });
 
   it("answers a repeat with 200 and the same id, and keeps the first content", async () => {
     await capture({ kind: "note", note: "first", id: ID });
-    const again = await capture({ kind: "note", note: "second", id: ID });
+    const again = await capture({ kind: "note", note: "second", skipAi: true, id: ID });
     expect(again.status).toBe(200);
-    expect(await again.json()).toEqual({ id: ID, status: "saved" });
+    // What the first save stored, not what the repeat asked for.
+    expect(await again.json()).toEqual({ id: ID, status: "saved", skipAi: false });
     expect(backend.items.size).toBe(1);
     expect(backend.items.get(ID)?.user_note).toBe("first");
   });
@@ -347,7 +364,7 @@ describe("images", () => {
     backend.files.set(path, { size: 70, contentType: "image/png" });
     const response = await capture({ kind: "image", id: ID, contentType: "image/png", note: "receipt" });
     expect(response.status).toBe(201);
-    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "image", file_path: path, user_note: "receipt", skip_ai: false, owner: USER });
+    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "image", file_path: path, user_note: "receipt", owner: USER });
   });
 
   it("refuses to confirm when nothing was uploaded", async () => {
@@ -401,8 +418,18 @@ describe("a request with a capture token", () => {
   it("saves for the token's owner, with no Origin header", async () => {
     const response = await capture({ kind: "note", note: "from the phone", id: ID }, { headers: bearer(TOKEN) });
     expect(response.status).toBe(201);
+    // Exactly the keys a token reply has always had: never what was stored (threat 101).
+    expect(await response.json()).toEqual({ id: ID, status: "saved" });
     expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: "from the phone" });
     expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "created" });
+  });
+
+  it.each([true, false, undefined])("never tells a token what was stored, with skipAi = %s and the owner's setting on", async (skipAi) => {
+    backend.settingOn.add(OTHER);
+    const first = await capture({ kind: "note", note: "x", id: ID, ...(skipAi === undefined ? {} : { skipAi }) }, { headers: bearer(TOKEN) });
+    const repeat = await capture({ kind: "note", note: "x", id: ID }, { headers: bearer(TOKEN) });
+    expect(`${first.status} ${await first.text()}`).toBe(`201 ${JSON.stringify({ id: ID, status: "saved" })}`);
+    expect(`${repeat.status} ${await repeat.text()}`).toBe(`200 ${JSON.stringify({ id: ID, status: "saved" })}`);
   });
 
   it("acts as the token's owner even when the browser is signed in as someone else", async () => {

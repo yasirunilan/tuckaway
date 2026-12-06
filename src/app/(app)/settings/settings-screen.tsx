@@ -19,6 +19,7 @@ import {
   type TokenScreenAction,
   type TokenScreenState,
 } from "@/lib/tokens/screen";
+import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { InstallSection } from "../install-guidance";
@@ -26,10 +27,12 @@ import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
+import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
 import { TokenSheet } from "./token-sheet";
 
-// The settings page below the top bar: "Save from other apps" (see
-// ../install-guidance.tsx), the capture-token section and the account section. The wording and measurements are in docs/DESIGN.md,
+// The settings page below the top bar: the "New items" section (./new-items.tsx),
+// "Save from other apps" (see ../install-guidance.tsx), the capture-token
+// section and the account section. The wording and measurements are in docs/DESIGN.md,
 // "Settings and capture tokens". The rules for the token section are in
 // src/lib/tokens/screen.ts; this draws them and makes the calls.
 //
@@ -55,14 +58,8 @@ function useTimeZone(): string | undefined {
   return inBrowser ? undefined : "UTC";
 }
 
-/** The page heading and "Save from other apps", which come before the tokens. */
-function Top() {
-  return (
-    <>
-      <h1 className="px-4 pt-6 font-serif text-heading font-medium md:px-0">Settings</h1>
-      <InstallSection />
-    </>
-  );
+function PageHeading() {
+  return <h1 className="px-4 pt-6 font-serif text-heading font-medium md:px-0">Settings</h1>;
 }
 
 function Intro() {
@@ -112,7 +109,12 @@ function Account({ email }: { email: ReactNode }) {
 export function SettingsLoading() {
   return (
     <>
-      <Top />
+      <PageHeading />
+      <section aria-labelledby="new-items-heading" aria-busy="true" className="mt-6">
+        <NewItemsHeading className={SECTION_LABEL} />
+        <SettingRowLoading />
+      </section>
+      <InstallSection />
       <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
@@ -143,9 +145,13 @@ type SettingsScreenProps = {
   email: string | null;
   /** Null when the list could not be read. */
   initial: TokenSummary[] | null;
+  /** "Don't analyze new items", or null when it could not be read. */
+  skipAiByDefault: boolean | null;
   serverNow: number;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
+  /** For tests: the "New items" section's state to start from. */
+  skipAiState?: SkipAiSection;
 };
 
 /** The settings, or the out-of-date notice in their place. */
@@ -155,7 +161,7 @@ export function SettingsScreen(props: SettingsScreenProps) {
   return state.stale ? <StaleNotice /> : <Settings {...props} />;
 }
 
-function Settings({ owner, email, initial, serverNow, state }: SettingsScreenProps) {
+function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, skipAiState }: SettingsScreenProps) {
   const { dispatch: tell } = useSave();
   const [screen, act] = useReducer(tokenScreenReducer, state ?? initialTokenScreen(initial));
   const timeZone = useTimeZone();
@@ -259,7 +265,9 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
   const limit = atLimit(screen.tokens);
   return (
     <>
-      <Top />
+      <PageHeading />
+      <NewItems owner={owner} initial={skipAiByDefault} headingClassName={SECTION_LABEL} state={skipAiState} />
+      <InstallSection />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">

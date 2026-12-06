@@ -2,7 +2,7 @@ import { Suspense } from "react";
 
 import { loadFirstPage } from "@/lib/items/deps";
 
-import { AddControl } from "./add-control";
+import { AddControl, SkipAiSetting } from "./add-control";
 import { ItemList, LoadError } from "./item-list";
 import { ListSkeleton } from "./list-skeleton";
 import { SessionWatch } from "./session-watch";
@@ -49,6 +49,8 @@ async function SavedItems() {
       ) : (
         <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
       )}
+      {/* After the list, which claims the shared state for this account first. */}
+      <SkipAiSetting owner={first.owner} value={first.skipAi} />
     </>
   );
 }

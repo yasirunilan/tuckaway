@@ -7,6 +7,21 @@ type SwitchProps = {
   checked: boolean;
   onChange(checked: boolean): void;
   disabled?: boolean;
+  /** A second helper line, 4px below the first. Read as part of the description only when `noteDescribes` is set. */
+  note?: string | null;
+  noteDescribes?: boolean;
+  /**
+   * A change is on its way to the server: the row is marked busy and presses
+   * are ignored. The switch stays focusable, unlike `disabled`, so focus does
+   * not jump away while it waits.
+   */
+  busy?: boolean;
+  /**
+   * The settings-row layout: the switch is top-aligned with the label's first
+   * line, and moves above the label, left-aligned, when the text would be
+   * narrower than 160px (320px screens at 200% text).
+   */
+  settingsRow?: boolean;
 };
 
 /**
@@ -15,23 +30,35 @@ type SwitchProps = {
  * free; position and a check mark show the state, not colour alone. The
  * track and thumb are sized in px so they keep their shape at any text size.
  */
-export function Switch({ id, label, helper, checked, onChange, disabled }: SwitchProps) {
+export function Switch({ id, label, helper, checked, onChange, disabled, note, noteDescribes, busy, settingsRow }: SwitchProps) {
+  const describedBy = note && noteDescribes ? `${id}-helper ${id}-note` : `${id}-helper`;
+  // In the settings row the lines wrap in reverse, so a switch that no
+  // longer fits beside the text goes above it; `items-end` is the top there.
+  const row = settingsRow ? "flex-wrap-reverse items-end gap-y-3" : "items-center";
   return (
-    <label htmlFor={id} className="flex min-h-14 cursor-pointer items-center justify-between gap-4 py-2">
-      <span className="flex flex-col">
+    <label htmlFor={id} aria-busy={busy || undefined} className={`flex min-h-14 cursor-pointer justify-between gap-x-4 py-2 ${row}`}>
+      <span className={`flex flex-col ${settingsRow ? "min-w-0 flex-1 basis-40" : ""}`}>
         <span className="text-body font-medium">{label}</span>
         <span id={`${id}-helper`} className="text-meta text-muted">
           {helper}
         </span>
+        {note ? (
+          <span id={`${id}-note`} className="mt-1 text-meta text-muted">
+            {note}
+          </span>
+        ) : null}
       </span>
       <input
         id={id}
         type="checkbox"
         role="switch"
-        aria-describedby={`${id}-helper`}
+        aria-describedby={describedBy}
+        aria-disabled={busy || undefined}
         checked={checked}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
+        onChange={(event) => {
+          if (!busy) onChange(event.target.checked);
+        }}
         className="peer sr-only"
       />
       <span

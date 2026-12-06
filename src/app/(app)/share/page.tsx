@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { requireUser } from "@/lib/auth/session";
+import { readSkipAiByDefault } from "@/lib/settings/read";
+import { createClient } from "@/lib/supabase/server";
 
 import { TopBar } from "../top-bar";
 import { ShareScreen } from "./share-screen";
@@ -33,8 +35,8 @@ export default function SharePage({ searchParams }: PageProps<"/share">) {
 async function Share({ searchParams }: Pick<PageProps<"/share">, "searchParams">) {
   // Checks the session itself; the page names this account in every save.
   const user = await requireUser();
-  const { id, missed } = await searchParams;
+  const [{ id, missed }, setting] = await Promise.all([searchParams, createClient().then((supabase) => readSkipAiByDefault(supabase, user.id))]);
   // Keyed by the account and the share: either changing is a new screen, never this one updated.
   const shareId = typeof id === "string" ? id : null;
-  return <ShareScreen key={`${user.id}:${shareId}`} owner={user.id} shareId={shareId} missed={missed === "1"} />;
+  return <ShareScreen key={`${user.id}:${shareId}`} owner={user.id} shareId={shareId} missed={missed === "1"} skipAiByDefault={setting?.skipAiByDefault ?? null} />;
 }

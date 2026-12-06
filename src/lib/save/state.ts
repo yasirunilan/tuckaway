@@ -1,5 +1,7 @@
 import type { ListItem } from "@/lib/items/summary";
 
+import { rankOf } from "@/lib/settings/version";
+
 import type { SaveOutcome } from "./client";
 import type { ShrunkImage } from "./shrink";
 
@@ -16,23 +18,68 @@ export type Draft = {
   id: string | null;
   text: string;
   image: ChosenImage | null;
-  skipAi: boolean;
+  /**
+   * Where the owner put the "Don't analyze" switch for this item. Null while
+   * they have not touched it: the switch then follows the owner's setting.
+   */
+  skipAiChoice: boolean | null;
 };
 
 /** Why a save did not happen. The sheet turns each into its own words. */
 export type SaveError = Exclude<SaveOutcome, "saved">;
 
-// The switch is off in every new draft: it is never carried from one save to the next.
-export const EMPTY_DRAFT: Draft = { id: null, text: "", image: null, skipAi: false };
+// The switch is untouched in every new draft: a choice is never carried from one save to the next.
+export const EMPTY_DRAFT: Draft = { id: null, text: "", image: null, skipAiChoice: null };
 
-/** Nothing typed, nothing chosen, switch off: there is nothing to keep. */
+/**
+ * Nothing typed, nothing chosen, the switch not turned on by hand: there is
+ * nothing to keep. A switch that is on only because of the setting is not
+ * something the owner put in the draft.
+ */
 export function isEmptyDraft(draft: Draft): boolean {
-  return draft.text.trim() === "" && draft.image === null && !draft.skipAi;
+  return draft.text.trim() === "" && draft.image === null && draft.skipAiChoice !== true;
+}
+
+// The add sheet's "Don't analyze" switch and the owner's "Don't analyze new
+// items" setting. `setting` is what the page was told when it loaded: true,
+// false, or null when it could not be read. The server applies the setting
+// as it is at the moment of saving, so the page only needs it to draw the
+// switch and to know when the owner overrode it.
+
+/** Whether the sheet's switch shows on. Off when the setting is not known. */
+export function sheetSkipAi(choice: boolean | null, setting: boolean | null): boolean {
+  return choice ?? setting === true;
+}
+
+/**
+ * What the sheet sends as `skipAi`.
+ * - The switch shows on: true.
+ * - The owner turned it off while the setting was on: false, the one case
+ *   that asks for analysis against the setting.
+ * - Otherwise nothing, and the server applies the setting as it is then. A
+ *   tab drawn before the setting was turned on elsewhere therefore saves
+ *   "don't analyze" (threat 102).
+ */
+export function wireSkipAi(choice: boolean | null, setting: boolean | null): boolean | undefined {
+  if (sheetSkipAi(choice, setting)) return true;
+  if (choice === false && setting === true) return false;
+  return undefined;
+}
+
+/** The sheet's second helper line under the switch, or null for none. Wording in docs/DESIGN.md. */
+export function sheetSkipAiNote(choice: boolean | null, setting: boolean | null): string | null {
+  if (setting !== true) return null;
+  return choice === false ? "This item will be analyzed. Your setting stays on." : "On because of your setting for new items.";
 }
 
 export type SaveState = {
   /** Whose rows and drafts these are. Null until the first list arrives. */
   owner: string | null;
+  /**
+   * The newest "Don't analyze new items" the page has been told, for whom,
+   * and when the server last changed it. Null value: not known.
+   */
+  setting: { owner: string; skipAiByDefault: boolean | null; updatedAt: string | null } | null;
   open: boolean;
   /** Changes whenever the sheet is given new contents, so the form starts over from `draft`. */
   key: number;
@@ -57,6 +104,7 @@ export type SaveState = {
 
 export const INITIAL_SAVE_STATE: SaveState = {
   owner: null,
+  setting: null,
   open: false,
   key: 0,
   floor: 0,
@@ -70,6 +118,12 @@ export const INITIAL_SAVE_STATE: SaveState = {
 
 export type SaveAction =
   | { type: "claim"; owner: string }
+  /**
+   * The server said what `owner`'s "Don't analyze new items" is, as of
+   * `updatedAt`: when a page was drawn, or when it was changed. A page shown
+   * again by Back says it again, with what it was first drawn with.
+   */
+  | { type: "setting"; owner: string; skipAiByDefault: boolean | null; updatedAt: string | null }
   | { type: "open" }
   /** `draft` is what is in the sheet as it closes. Left out, the sheet closes with what it opened with. */
   | { type: "close"; draft?: Draft }
@@ -106,11 +160,20 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
     case "claim": {
       if (now.owner === action.owner) return now;
       // The first list of this visit: what was saved while it loaded stays.
-      if (now.owner === null) return { ...now, owner: action.owner };
+      if (now.owner === null) return { ...now, owner: action.owner, setting: now.setting?.owner === action.owner ? now.setting : null };
       // Another account. Nothing of the last one is kept, and nothing still
       // on its way for it will be let in.
-      return { ...INITIAL_SAVE_STATE, owner: action.owner, key: now.key + 1, floor: now.key + 1 };
+      const setting = now.setting?.owner === action.owner ? now.setting : null;
+      return { ...INITIAL_SAVE_STATE, owner: action.owner, setting, key: now.key + 1, floor: now.key + 1 };
     }
+    case "setting":
+      // Never taken in for an account other than the one the rows are held for.
+      if (now.stale || (now.owner !== null && now.owner !== action.owner)) return now;
+      // A value never replaces a newer one. Not known is oldest of all; no row comes next.
+      if (now.setting?.owner === action.owner && rankOf(action.skipAiByDefault, action.updatedAt) <= rankOf(now.setting.skipAiByDefault, now.setting.updatedAt)) {
+        return now;
+      }
+      return { ...now, setting: { owner: action.owner, skipAiByDefault: action.skipAiByDefault, updatedAt: action.updatedAt } };
     case "open":
       // With the draft the sheet was last closed with, or an empty one.
       return now.open ? now : { ...now, open: true, key: now.key + 1, error: null };
@@ -155,6 +218,12 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
     case "account_changed":
       return goStale(now);
   }
+}
+
+/** The owner's "Don't analyze new items" for the sheet: null when it is not known for the account the page holds. */
+export function skipAiSetting(state: SaveState): boolean | null {
+  if (!state.setting || (state.owner !== null && state.setting.owner !== state.owner)) return null;
+  return state.setting.skipAiByDefault;
 }
 
 /**

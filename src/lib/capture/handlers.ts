@@ -139,6 +139,17 @@ async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unkno
   return { ok: true, ctx, input: parsed.value };
 }
 
+/**
+ * The reply to a save. A session is told whether the item was stored as
+ * "don't analyze", so the page draws it as it is. A token's reply never says:
+ * it would tell the holder the owner's setting (threat 101).
+ */
+function savedBody(ctx: CaptureContext, result: { id: string; skipAi: boolean | null }): Record<string, unknown> {
+  const body: Record<string, unknown> = { id: result.id, status: "saved" };
+  if (ctx.auth === "session" && result.skipAi !== null) body.skipAi = result.skipAi;
+  return body;
+}
+
 /** `POST /api/capture`: save a link or a note, or confirm an uploaded image. */
 export async function handleCapture(request: Request, deps: CaptureDeps): Promise<Response> {
   const started = deps.now();
@@ -158,10 +169,10 @@ export async function handleCapture(request: Request, deps: CaptureDeps): Promis
 
     switch (result.outcome) {
       case "created":
-        return reply(201, { id: result.id, status: "saved" });
+        return reply(201, savedBody(ctx, result));
       case "duplicate":
         // A repeat of a request that was already saved. The first one stands.
-        return reply(200, { id: result.id, status: "saved" });
+        return reply(200, savedBody(ctx, result));
       case "conflict":
         return refuse(409, "id_conflict");
       default:

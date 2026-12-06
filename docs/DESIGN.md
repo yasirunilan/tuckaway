@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. "Don't analyze" by default (USE-25) and the screenshot import (USE-24) are designed and not yet built. Android share and install (USE-22) is built. Built so far: the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. The screenshot import (USE-24) is designed and not yet built. Built so far: Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -1440,7 +1440,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
 - **Words beside a link are dropped**, as recommended here; still awaiting the owner's decision. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
 - **The icon is candidate 1, as a placeholder** awaiting the owner's choice, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made, and the favicon is not yet replaced: it is still the old one.
-- **The privacy line under a saved item** reads only "It will be sent to an AI provider to describe it for search." until USE-25 adds the setting; "To stop this for new items, use Settings." would point at a switch that does not exist yet. The "Not analyzed, as set in Settings" line is drawn when the server's reply says the item is not analyzed.
+- **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
 - **The worker's offline page** has no "What you shared" block.
@@ -1485,7 +1485,7 @@ The Switch component (Components) as a settings row: the whole row is the touch 
 - **The change is saved the moment the switch is pressed.** There is no Save button.
 - **The switch shows what the server holds, never a hope.** On press the thumb moves and the row is busy (`aria-busy`, line 2 reads "Saving…", further presses ignored). When the server confirms, line 2 returns and "Setting saved." is announced politely. If it fails, the thumb moves back, and the error shows 8px below the row with an error icon in `label` size, `danger`, announced as an alert. The error says which way the setting still is, so nobody believes their saves are private when they are not.
 - **Loading.** The page arrives with the setting known. If it could not be read, a `sunken` bar 56px tall stands in for the row while loading, and the could-not-load line with an outlined "Try again" replaces it on failure. The add sheet and the share page do not depend on this page: the server applies the stored setting to every save.
-- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1.
+- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1. When "Try again" after "Couldn't load this setting." succeeds, focus moves to the switch that replaces it.
 - Turning it off shows nothing extra: line 2 already says only new items change.
 
 ### The add sheet's default
@@ -1506,7 +1506,7 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 ### Other routes
 
-- **Android share:** the saved item shows "Not analyzed" and the crossed-eye privacy line (see [Android share and install](#android-share-and-install-use-22)).
+- **Android share:** the saved item shows "Not analyzed" and the crossed-eye privacy line (see [Android share and install](#android-share-and-install-use-22)). With the setting off, the info line gets back its second sentence, "To stop this for new items, use Settings.", with "Settings" as the underlined link; USE-22 left it out because the switch did not exist yet. "Check before saving" reads the setting for its "before" line ("It won't be analyzed, as set in Settings." when on).
 - **Capture token:** no screen. The item appears on home as ready with "Not analyzed".
 - **The item page** already says "Not analyzed, as you chose when saving." That stays true: the owner chose it, in settings. No new wording.
 
@@ -1657,7 +1657,7 @@ The status line, heading, paragraph and buttons change; the counts and lists sta
 - **Cancel import** asks first, as an alert dialog: heading "Stop this import?", paragraph "143 images are saved and stay in Tuckaway. The other 245 won't be imported.", primary "Stop import", outlined "Keep importing" (focus starts here). Stopping drops the device's record: a cancelled import is not offered again.
 - **Cancel stops uploads, not reading.** Images already saved are still read, as the architect's plan says (owner question 7). The cancelled state shows the Reading block (Finished) for them.
 - **Account changed:** the counts and lists go, along with every file name, because they belong to the other account. Only the status, heading, paragraph and "Reload" remain.
-- **Signed out** depends on the device's record surviving sign-in. See [Awaiting decisions](#awaiting-decisions-use-24), point 4.
+- **Signed out** works because the device's record survives signing in again as the same account. See [Decided](#decided-use-24).
 
 ### Finished
 
@@ -1750,7 +1750,7 @@ Variants considered (Stitch: Home - Importing, folded; Home - Importing, every r
 | Variant | What shows | Verdict |
 |---|---|---|
 | A. Every row | Each imported image is its own pending row, "Image · Reading this image…" | Not taken. 400 identical rows push everything else, including a link saved a minute later, 400 rows down behind "Show more". Home stops being a place to find things for hours |
-| B. One import row | Pending imported images are folded into one row at the top of "Recent"; each image appears as its own row once it is read | **Taken** (designer's recommendation). Home stays usable, the import's progress is visible, and a link saved during the import is the second row and fills in as usual |
+| B. One import row | Pending imported images are folded into one row at the top of "Recent"; each image appears as its own row once it is read | **Taken** (designer's recommendation, accepted as the coordinator's decision). Home stays usable, the import's progress is visible, and a link saved during the import is the second row and fills in as usual |
 | C. A line above the search box | A banner under the top bar | Not taken. Moves the search box, the thing home is for |
 
 **Import row** (variant B):
@@ -1769,7 +1769,7 @@ Variants considered (Stitch: Home - Importing, folded; Home - Importing, every r
 - **Only pending imported images fold.** Read ones are ordinary rows; ones the worker could not read are ordinary failed rows. Images imported with "Don't analyze" are ready at once and never fold.
 - **Search is not folded.** Pending images have nothing to match yet, so they rarely appear in results anyway.
 - **"Show more"** pages through the list without the folded images.
-- **Whether a folded row meets the issue's "imported images appear in the list as pending"** is the product owner's call; see Awaiting decisions. If it does not, variant A is the fallback and needs no extra design: each row is the existing pending image row.
+- **The folded row meets the issue's "imported images appear in the list as pending"** (the coordinator's decision; see [Decided](#decided-use-24)).
 
 ### Announcements
 
@@ -1822,14 +1822,19 @@ Screen readers must hear progress without being flooded. One polite status regio
 - Leaving with the app's own controls asks first; "Keep importing" is the default.
 - Cancel and Discard say that saved images stay.
 - No thumbnails, previews or object URLs of chosen files anywhere on this page (memory on phones, architect's plan).
-- Home folds pending imported images into one row (if the product owner accepts it), always first, and never folds anything else.
+- Home folds pending imported images into one row, always first, and never folds anything else.
+
+### Decided (USE-24)
+
+- **Home's import row counts as "imported images appear in the list as pending"** (the coordinator's decision, 6 Dec 2026). Variant B is built.
+- **When the device's import record is cleared** (the coordinator's decision, 6 Dec 2026): only on an explicit "Sign out" and when a different account signs in. Signing in again as the same account after the session ended keeps the record, so "Sign in again, then open Import and choose the same images to carry on" works. The 7-day expiry and dropping the record on "Done", "Import more", "Stop import" and "Discard" stay as above. This replaces the architect's plan's "the sign-in page clears every manifest".
 
 ### Awaiting decisions (USE-24)
 
-1. **Home's import row as "appear in the list as pending"** (product owner). The designer recommends variant B. Variant A is the fallback.
+1. Decided; see above.
 2. **The 1,000-file limit and the 1 GB free storage** (threat 109): awaiting the owner's decision. If the owner wants it, the Chosen state can show one more line in `meta` `muted`: "These will take about 120 MB of storage." The figure would be an estimate, about 300 KB per image.
 3. **The check that starts reading runs** (threat 104): awaiting the owner's decision. Without it, the Reading line becomes "They are read in the background. A few hundred can take most of a day." and the 30-second check only counts.
-4. **Signed out mid-import, then signing in again.** The architect's plan clears every import record on the sign-in page. Then "Sign in again, then open Import and choose the same images to carry on" cannot work: after signing in, the saved files would be imported a second time. Proposed for the architect: clear records on "Sign out" and when a different account signs in, and keep the record when the same account signs in again. If that is refused, the signed-out paragraph becomes "143 of 400 saved. Sign in again. The other 257 will need a new import, and the 143 already saved would be imported twice if chosen again." Awaiting the architect, then the owner (threat 106 is theirs).
+4. Decided; see above.
 5. **Imported images dated by the import** (architect's question 6): awaiting the owner's decision. The design works either way; with the file's own date, the import row's "Imported today" stays, and read images land at their screenshot dates instead of at the top.
 
 ## Accessibility checks

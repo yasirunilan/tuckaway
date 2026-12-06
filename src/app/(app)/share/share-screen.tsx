@@ -44,7 +44,15 @@ type Phase =
   | { name: "discarded" }
   | { name: "failed"; cause: FailCause; held: boolean };
 
-export function ShareScreen({ owner, shareId, missed }: { owner: string; shareId: string | null; missed: boolean }) {
+type ShareScreenProps = {
+  owner: string;
+  shareId: string | null;
+  missed: boolean;
+  /** The owner's "Don't analyze new items" when the page was drawn, for the line in "Check before saving". Null when it could not be read. */
+  skipAiByDefault: boolean | null;
+};
+
+export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareScreenProps) {
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
   const [shared, setShared] = useState<Shared | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -144,7 +152,7 @@ export function ShareScreen({ owner, shareId, missed }: { owner: string; shareId
 
   return (
     <>
-      <Body phase={phase} shared={shared} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
+      <Body phase={phase} shared={shared} skipAiByDefault={skipAiByDefault} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
       {/* Polite: "Saving…", then "Saved." or "Nothing was saved." once each. Never anything shared. */}
       <p role="status" className="sr-only">
         {phase.name === "saving" ? "Saving…" : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
@@ -160,13 +168,14 @@ export function ShareScreen({ owner, shareId, missed }: { owner: string; shareId
 type BodyProps = {
   phase: Phase;
   shared: Shared | null;
+  skipAiByDefault: boolean | null;
   heading: React.RefObject<HTMLHeadingElement | null>;
   onSave(): void;
   onDiscard(): void;
   signInAgain: string;
 };
 
-function Body({ phase, shared, heading, onSave, onDiscard, signInAgain }: BodyProps) {
+function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, signInAgain }: BodyProps) {
   // Nothing to draw until the share has been read from the device: a moment at most.
   if (phase.name === "loading") return null;
 
@@ -212,10 +221,7 @@ function Body({ phase, shared, heading, onSave, onDiscard, signInAgain }: BodyPr
           {title("Save this to Tuckaway?")}
           <Paragraph>Check that this is what you meant to save. Nothing is saved until you choose Save.</Paragraph>
           {shared ? <SharedBlock shared={shared} checking /> : null}
-          <p className="mt-4 flex items-start gap-2 text-meta text-muted">
-            <InfoIcon className="mt-px" />
-            <span>If you save it, it will be sent to an AI provider to describe it for search.</span>
-          </p>
+          <PrivacyBefore skipAiByDefault={skipAiByDefault} />
           <Button variant="primary" className="mt-6" onClick={onSave}>
             Save
           </Button>
@@ -330,29 +336,62 @@ function SharedBlock({ shared, checking = false }: { shared: Shared; checking?: 
   );
 }
 
+/** "Settings" inside a line of text: an underlined link to the settings page. */
+function SettingsLink() {
+  return (
+    <a href="/settings" className={`text-accent underline underline-offset-2 ${FOCUS}`}>
+      Settings
+    </a>
+  );
+}
+
 /**
- * Under a saved item: whether it goes to an AI provider. From the server's
- * reply when it says; otherwise it will be analyzed, which is true for every
- * item until the owner can change the default (USE-25).
+ * In "Check before saving": whether the item would go to an AI provider, from
+ * the owner's setting as the page was drawn. A setting that could not be read
+ * gets the "will be sent" line: it never says an item is private when that is
+ * not known. The server applies the setting as it is when the save is made.
  */
-function PrivacyAfter({ skipAi }: { skipAi: boolean | null }) {
+export function PrivacyBefore({ skipAiByDefault }: { skipAiByDefault: boolean | null }) {
+  return (
+    <p className="mt-4 flex items-start gap-2 text-meta text-muted">
+      {skipAiByDefault === true ? (
+        <>
+          <EyeOffIcon className="mt-px" />
+          <span>
+            It won&apos;t be analyzed, as set in <SettingsLink />.
+          </span>
+        </>
+      ) : (
+        <>
+          <InfoIcon className="mt-px" />
+          <span>If you save it, it will be sent to an AI provider to describe it for search.</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * Under a saved item: whether it goes to an AI provider, from the server's
+ * reply, which says what was stored. A reply that does not say gets the
+ * "will be sent" line, the cautious one.
+ */
+export function PrivacyAfter({ skipAi }: { skipAi: boolean | null }) {
   return (
     <p className="mt-4 flex items-start gap-2 text-meta text-muted">
       {skipAi ? (
         <>
           <EyeOffIcon className="mt-px" />
           <span>
-            Not analyzed, as set in{" "}
-            <a href="/settings" className={`text-accent underline underline-offset-2 ${FOCUS}`}>
-              Settings
-            </a>
-            . It was not sent to an AI provider.
+            Not analyzed, as set in <SettingsLink />. It was not sent to an AI provider.
           </span>
         </>
       ) : (
         <>
           <InfoIcon className="mt-px" />
-          <span>It will be sent to an AI provider to describe it for search.</span>
+          <span>
+            It will be sent to an AI provider to describe it for search. To stop this for new items, use <SettingsLink />.
+          </span>
         </>
       )}
     </p>

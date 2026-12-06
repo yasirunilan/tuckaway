@@ -52,7 +52,8 @@ export function InstallSection() {
   }
 
   return (
-    <section id={INSTALL_SECTION_ID} aria-labelledby="install-heading" className="mt-6 scroll-mt-4">
+    // 40px below "New items", which comes first on the page.
+    <section id={INSTALL_SECTION_ID} aria-labelledby="install-heading" className="mt-10 scroll-mt-4">
       <h2 id="install-heading" className="border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0">
         Save from other apps
       </h2>

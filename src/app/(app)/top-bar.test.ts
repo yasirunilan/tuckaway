@@ -81,7 +81,7 @@ describe("signing out", () => {
   it("is on the settings page, as a form post, whatever the token section shows", () => {
     const states = [initialTokenScreen([]), initialTokenScreen(null), { ...initialTokenScreen(null), load: { error: "signed_out" as const, busy: false } }];
     for (const state of states) {
-      const html = render(createElement(SettingsScreen, { owner: "u", email: "owner@example.com", initial: state.tokens, serverNow: 0, state }));
+      const html = render(createElement(SettingsScreen, { owner: "u", email: "owner@example.com", initial: state.tokens, skipAiByDefault: false, serverNow: 0, state }));
       expect(html).toMatch(signOutForm);
     }
     expect(render(createElement(SettingsLoading))).toMatch(signOutForm);
@@ -95,7 +95,7 @@ describe("signing out", () => {
   });
 
   it("is never a link: a link can be prefetched or opened from another site", () => {
-    for (const html of [render(createElement(HomeTopBar)), render(createElement(SettingsScreen, { owner: "u", email: null, initial: [], serverNow: 0 }))]) {
+    for (const html of [render(createElement(HomeTopBar)), render(createElement(SettingsScreen, { owner: "u", email: null, initial: [], skipAiByDefault: false, serverNow: 0 }))]) {
       expect(html).not.toMatch(/<a [^>]*>[^<]*Sign out/);
     }
   });

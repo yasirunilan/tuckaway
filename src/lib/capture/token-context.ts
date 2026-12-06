@@ -112,7 +112,9 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
           p_source_url: row.source_url ?? null,
           p_file_path: row.file_path ?? null,
           p_user_note: row.user_note ?? null,
-          p_skip_ai: row.skip_ai,
+          // "Don't analyze" or nothing: a token cannot ask for analysis, so
+          // the owner's setting decides. The database applies the same rule.
+          p_skip_ai: row.skip_ai === true ? true : null,
           p_daily_cap: dailyCap,
         })
         .abortSignal(AbortSignal.timeout(timeoutMs));
@@ -121,7 +123,8 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
       if (data === "unauthorized" || data === "over_limit") throw new CaptureRefused(data);
       const outcome = INSERT_RESULTS.find((known) => known === data);
       if (!outcome) throw new CaptureBackendError("insert");
-      return outcome;
+      // A token's holder is never told what was stored: it would tell them the owner's setting.
+      return outcome === "conflict" ? { outcome } : { outcome, skipAi: null };
     },
 
     async createUploadUrl(path) {

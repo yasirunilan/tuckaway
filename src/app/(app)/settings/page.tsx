@@ -34,7 +34,7 @@ async function Settings() {
       {/* Loads the page again if the session stops being this account's. */}
       <SessionWatch owner={page.owner} />
       {/* Keyed by the account: another account's settings are a new screen, never this one updated. */}
-      <SettingsScreen key={page.owner} owner={page.owner} email={page.email} initial={page.tokens} serverNow={page.loadedAt} />
+      <SettingsScreen key={page.owner} owner={page.owner} email={page.email} initial={page.tokens} skipAiByDefault={page.skipAiByDefault} serverNow={page.loadedAt} />
     </>
   );
 }
