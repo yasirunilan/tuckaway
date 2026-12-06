@@ -226,8 +226,9 @@ export function fakeProviderError(failure: FakeFailure, options: { retryAfterSec
   }
   if (failure === "gateway_key") {
     // Built by shape, as the gateway package is not a dependency of the
-    // app. The marker is the gateway's own, so the SDK reads it as a
-    // gateway error that may not be retried.
+    // app. The markers are the gateway's own, for its errors and for this
+    // class, so the AI SDK treats it exactly as the real one: not retried,
+    // and replaced by `generateText` before the caller sees it.
     const cause = new APICallError({ message: "fake: refused", url, requestBodyValues: {}, statusCode: 400, isRetryable: false });
     return Object.assign(new Error("fake: authentication failed"), {
       name: "GatewayAuthenticationError",
@@ -236,6 +237,7 @@ export function fakeProviderError(failure: FakeFailure, options: { retryAfterSec
       isRetryable: false,
       cause,
       [Symbol.for("vercel.ai.gateway.error")]: true,
+      [Symbol.for("vercel.ai.gateway.error.GatewayAuthenticationError")]: true,
     });
   }
   const statusCode = FAKE_STATUS[failure];

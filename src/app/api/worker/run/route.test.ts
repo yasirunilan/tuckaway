@@ -71,6 +71,26 @@ describe.each([
     expect(runWorker).toHaveBeenCalledTimes(1);
   });
 
+  it("answers 200 with the status in the body when the provider was busy, an expected outcome", async () => {
+    const busy = { ...COUNTS, status: "ai_busy", done: 0, retried: 1 };
+    runWorker.mockResolvedValue(busy);
+
+    const response = await handler(request(method, `Bearer ${SECRET}`));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(busy);
+  });
+
+  it.each(["ai_config", "queue_error"])("answers 500 with the status in the body for %s", async (status) => {
+    const failed = { ...COUNTS, status, done: 0 };
+    runWorker.mockResolvedValue(failed);
+
+    const response = await handler(request(method, `Bearer ${SECRET}`));
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual(failed);
+  });
+
   it("answers 500 with a fixed code, and no detail, when the run cannot start", async () => {
     createQueue.mockImplementation(() => {
       throw new Error("SUPABASE_SECRET_KEY must be set: sentinel-detail");

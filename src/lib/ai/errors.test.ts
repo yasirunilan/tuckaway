@@ -1,8 +1,8 @@
-import { APICallError, LoadAPIKeyError, NoSuchModelError, RetryError } from "ai";
-import { describe, expect, it } from "vitest";
+import { AISDKError, APICallError, generateText, LoadAPIKeyError, NoSuchModelError, RetryError } from "ai";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiCallError, classifyAiError, MAX_RETRY_AFTER_MS } from "./errors";
-import { fakeProviderError, type FakeFailure } from "./fake";
+import { createFakeLanguageModel, fakeProviderError, type FakeFailure } from "./fake";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 
@@ -178,6 +178,51 @@ describe("classifyAiError", () => {
       network: { kind: "transient" },
     };
     for (const [failure, kind] of Object.entries(expected)) expect(classifyAiError(fakeProviderError(failure as FakeFailure), NOW)).toEqual(kind);
+  });
+});
+
+// QA, USE-37: a wrong gateway key on describe was read as transient, because
+// `generateText` replaces the gateway's authentication error before the
+// caller sees it. These run the installed SDK itself, so a change in what it
+// hands on fails here.
+describe("the gateway's authentication error as generateText hands it on", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function thrownByGenerateText() {
+    const model = createFakeLanguageModel({ failures: ["gateway_key"] });
+    return generateText({ model, prompt: "x", maxRetries: 0 }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  }
+
+  it("outside production: a plain Error named GatewayAuthenticationError, with no status or type, read as the key", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const error = await thrownByGenerateText();
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toMatchObject({ name: "GatewayAuthenticationError" });
+    expect(error).not.toHaveProperty("statusCode");
+    expect(error).not.toHaveProperty("type");
+    expect(Symbol.for("vercel.ai.gateway.error") in (error as object)).toBe(false);
+    expect(classifyAiError(error, NOW)).toEqual({ kind: "config", setting: "key" });
+  });
+
+  it("in production: an AISDKError named GatewayError, with no status or type, read as the key", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const error = await thrownByGenerateText();
+    expect(AISDKError.isInstance(error)).toBe(true);
+    expect(error).toMatchObject({ name: "GatewayError" });
+    expect(error).not.toHaveProperty("statusCode");
+    expect(error).not.toHaveProperty("type");
+    expect(classifyAiError(error, NOW)).toEqual({ kind: "config", setting: "key" });
+  });
+
+  it("reads only those exact shapes: other errors named like the gateway's are not a wrong key", () => {
+    expect(classifyAiError(Object.assign(new Error("x"), { name: "GatewayError" }), NOW)).toEqual({ kind: "transient" });
+    expect(classifyAiError(new AISDKError({ name: "GatewayResponseError", message: "x" }), NOW)).toEqual({ kind: "transient" });
+    // The gateway's own errors carry its marker and are read by their type and status instead.
+    const gatewayOwn = Object.assign(new AISDKError({ name: "GatewayError", message: "x" }), { [Symbol.for("vercel.ai.gateway.error")]: true, statusCode: 500 });
+    expect(classifyAiError(gatewayOwn, NOW)).toEqual({ kind: "transient" });
   });
 });
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
 import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, type FakeFailure, type FakeMeter } from "@/lib/ai/fake";
@@ -177,6 +177,22 @@ describe("a wrong AI setting", () => {
     expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting }]);
     expect(written.filter((line) => line.includes("ai_settings_wrong"))).toEqual([JSON.stringify({ source: "worker", event: "ai_settings_wrong", step: "describe", setting })]);
     expect(lines.at(-1)).toMatchObject({ event: "run_finished", outcome: "ai_config" });
+  });
+
+  describe("a wrong Vercel AI Gateway key, which generateText hands on in another shape", () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    // QA, USE-37: seen live, both jobs used all five attempts and ended failed.
+    it.each(["development", "production"])("with NODE_ENV=%s, stops the run and leaves the items waiting", async (mode) => {
+      vi.stubEnv("NODE_ENV", mode);
+      const memory = memoryQueue(3);
+      const { ai, meter } = fakeAi({ describe: Array(10).fill("gateway_key") });
+      const { result, lines } = run(memory, ai, { runConcurrency: 2 });
+      expect(await result).toMatchObject({ status: "ai_config", released: 2, failed: 0, retried: 0 });
+      expect(meter.failed.length).toBeLessThanOrEqual(2);
+      expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "key" }]);
+      expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0)).toBe(true);
+    });
   });
 
   it("never fails an item, however many runs meet it, and the first run after the fix describes them all", async () => {

@@ -1,4 +1,4 @@
-import { LoadAPIKeyError, NoSuchModelError, RetryError } from "ai";
+import { AISDKError, LoadAPIKeyError, NoSuchModelError, RetryError } from "ai";
 
 /**
  * Which setting a provider says is wrong. `key`: the key is wrong, expired
@@ -157,6 +157,29 @@ function retryAfterMs(headers: Record<string, string> | undefined, now: number):
   return Math.min(Math.ceil(wait), MAX_RETRY_AFTER_MS);
 }
 
+/** The marker every error class of the gateway package carries. */
+const GATEWAY_MARKER = Symbol.for("vercel.ai.gateway.error");
+
+/**
+ * Whether the error is the gateway's authentication error as `generateText`
+ * hands it on. The AI SDK replaces that one error before it reaches the
+ * caller (`wrapGatewayError` in the `ai` package), dropping its status, its
+ * type and its cause:
+ *   - outside production, with a plain `Error` named
+ *     `GatewayAuthenticationError`;
+ *   - in production, with an `AISDKError` named `GatewayError`. Nothing else
+ *     in the SDK makes an error of that name: the gateway's own base class is
+ *     not an `AISDKError` and carries the gateway's marker.
+ * `embed` does not wrap, so there the gateway's own error arrives, with its
+ * type. Only these fixed names are read, never the message.
+ */
+function isGatewayAuthentication(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  if (name === "GatewayAuthenticationError") return true;
+  return name === "GatewayError" && AISDKError.isInstance(error) && !(GATEWAY_MARKER in error);
+}
+
 /**
  * Turn whatever a provider call threw into a fixed kind. Statuses and error
  * codes only: message text differs by provider and is never read.
@@ -170,6 +193,7 @@ export function classifyAiError(error: unknown, now: number = Date.now()): AiFai
   // or the environment, or a model the package does not know.
   if (LoadAPIKeyError.isInstance(outer)) return { kind: "config", setting: "key" };
   if (NoSuchModelError.isInstance(outer)) return { kind: "config", setting: "model" };
+  if (isGatewayAuthentication(outer)) return { kind: "config", setting: "key" };
 
   const fields = chain.map(fieldsOf);
   const status = fields.find((field) => field.statusCode !== undefined)?.statusCode;

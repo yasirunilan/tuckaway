@@ -30,8 +30,12 @@ async function handle(request: Request): Promise<Response> {
     return Response.json({ status: "config_error" }, { status: 500, headers: NO_STORE });
   }
 
-  // Counts only: no identifiers and no content.
-  return Response.json(result, { status: result.status === "ok" ? 200 : 500, headers: NO_STORE });
+  // Counts only: no identifiers and no content. A busy provider is an
+  // expected outcome, not a fault of this server: the run stopped claiming
+  // and its jobs wait as the provider asked, so it answers 200 and the body
+  // says so.
+  const expected = result.status === "ok" || result.status === "ai_busy";
+  return Response.json(result, { status: expected ? 200 : 500, headers: NO_STORE });
 }
 
 // GET exists because schedulers such as Vercel's call with GET and send the
