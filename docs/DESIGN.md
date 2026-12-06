@@ -1939,8 +1939,8 @@ Contents, top to bottom:
 | Tab out of date (signed in to another account meanwhile) | Home's out-of-date notice replaces everything below the top bar, and the sheet goes with it. Its paragraph gains a second sentence: "This item wasn't deleted." |
 
 - **"It is still saved."** is in every failure, as "It is still active." is in a failed revoke: someone deleting something they regret saving must not believe it went.
-- **The page never shows a half-deleted item.** The owner sees Deleted or a failure that says it is still saved. If the stored file is removed after the item, a file left behind is the server's to clean up, never a third answer on screen (the architect's plan decides how).
-- **Not found must never stand for another account.** The delete request carries the account the page was drawn for, and an account change is answered as "out of date" before anything is looked up. Otherwise a tab now signed in as someone else would get "not found" for the first account's item and show "Deleted" while the item is still there. This needs the architect's plan to confirm.
+- **The page never shows a half-deleted item.** The owner sees Deleted or a failure that says it is still saved. The architect's plan removes the file first and the item second; a storage failure, or a file still present when the item is deleted (`file_present`), is a 500 and leaves the item in place, so "It is still saved." is true. It shows the server-error text.
+- **Not found must never stand for another account.** The delete request carries the account the page was drawn for (`X-Tuckaway-Account`, as the architect's plan has it), and an account change is answered as "out of date" before anything is looked up. Otherwise a tab now signed in as someone else would get "not found" for the first account's item and show "Deleted" while the item is still there.
 
 ### After deleting
 
@@ -1960,9 +1960,21 @@ Contents, top to bottom:
 | Saved with "don't analyze" | Delete works the same; the provider line is not shown, because nothing was sent |
 | An image whose file is missing, or whose picture could not be shown | Delete works the same, with the same words. "The image file … deleted" is true either way |
 | An image still uploading | Its row is not a link and it has no item page yet, so it cannot be deleted until it is pending |
-| An imported image while its import is running on this device | Delete works the same from its item page. On the import page "Saved" still counts it, because it was saved. "Choose the same images" later skips it as already saved, since the device's record says so; the owner who wants it back saves it on its own. The Reading counts and "All 388 are read" count the import's items that still exist (needs the architect's plan to confirm) |
+| An imported image while its import is running on this device | Delete works the same from its item page. On the import page "Saved" still counts it, because it was saved. "Choose the same images" later skips it as already saved, since the device's record says so; the owner who wants it back saves it on its own. The Reading counts and "All 388 are read" count the import's items that still exist, since the server's check counts live items (architect's plan) |
 | Home's import row | Not an item, so it has no delete. Deleting a whole import is deleting many items at once, out of scope |
 | Offline | No offline state is designed yet. Pressing "Delete" offline gives the "check your connection" failure |
+
+### A save refused because its id was deleted
+
+The architect's plan keeps a content-free record of each deleted id, so a replayed save with that id (the add sheet trying again, a share saved again, an import resumed, a token client) is refused with 409 `id_conflict` instead of bringing the item back. The existing wording already fits and nothing new is written:
+
+| Where | What shows |
+|---|---|
+| Add sheet | "Couldn't save this." (the `id_conflict` rule under [Built in USE-18](#built-in-use-18)) |
+| Share landing | "This can't be saved" / "Tuckaway refused it, and trying again won't help." (refused, other 4xx) |
+| Import | The file is listed under "Can't be imported" with "Couldn't be saved", and is not retried |
+
+None of these says the item was deleted: the same answer is given for an id used by another account, so it reveals nothing.
 
 ### Focus and announcements
 
