@@ -179,6 +179,9 @@ export const createFakeMeter = (): FakeMeter => ({ describe: [], embed: [], fail
  * - `rate_limit`: 429, with `retry-after` when the test gives one.
  * - `overloaded`: 529, as Anthropic says it is overloaded.
  * - `refused`: 400 with `invalid_request_error`, as for an input too long.
+ * - `gateway_no_zdr`: 400 with `no_zdr_providers_available`, as Vercel AI
+ *   Gateway answers when zero data retention is asked for and no company
+ *   that offers the model has such an agreement.
  * - `server`: 500. `network`: no answer at all.
  */
 export type FakeFailure =
@@ -191,6 +194,7 @@ export type FakeFailure =
   | "rate_limit"
   | "overloaded"
   | "refused"
+  | "gateway_no_zdr"
   | "server"
   | "network";
 
@@ -210,12 +214,15 @@ const FAKE_STATUS: Record<Exclude<FakeFailure, "network" | "gateway_key">, numbe
   rate_limit: 429,
   overloaded: 529,
   refused: 400,
+  gateway_no_zdr: 400,
   server: 500,
 };
 
 const FAKE_BODY: Partial<Record<FakeFailure, string>> = {
   google_key: JSON.stringify({ error: { code: 400, status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } }),
   refused: JSON.stringify({ error: { type: "invalid_request_error" } }),
+  // The shape in the gateway's documentation, with a fixed message.
+  gateway_no_zdr: JSON.stringify({ error: "fake: no provider", type: "no_zdr_providers_available", statusCode: 400 }),
 };
 
 /** The error a provider would throw for `failure`. */

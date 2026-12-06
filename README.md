@@ -15,6 +15,31 @@ Early development. The foundations are built: the data model with per-user acces
 3. **Saving is instant.** All slow work happens in the background.
 4. **Built for one user, structured for many.**
 
+## Where saved content goes
+
+To describe an item and make it searchable by meaning, the background worker sends it to the AI provider set in `.env.local`. What is sent: a note's text; a link's page text and the address as saved; an image without its metadata. The embedding model, when one is set, gets the description together with the item's own text (the note, and a link's page text or the text read out of an image), and every search query (see the [threat model](docs/THREAT_MODEL.md), threat 27). An item marked "Don't analyze" is sent to no AI provider; a search query is sent whatever is marked.
+
+Which companies can receive that content depends on the provider setting. The app asks for what is listed here and nothing else. It does not check or promise what a company keeps; that is set by each company's own terms with the deployer.
+
+| Setting | Companies that can receive saved content | What the app asks for |
+|---|---|---|
+| No AI settings (the default: `anthropic`, Claude Haiku 5.5; embeddings off) | Anthropic | Nothing beyond the request |
+| A provider's own key: `anthropic`, `openai` or `google` | That one company, for that job | Nothing beyond the request |
+| `openai-compatible` | Whoever runs that endpoint. A local model keeps content on the deployer's machine | Nothing beyond the request |
+| `gateway` (Vercel AI Gateway), gateway settings blank | Vercel, and any company the gateway chooses that offers the model: not only its maker. In the live check of 5 December 2026 the gateway's replies listed Amazon Bedrock, Google Vertex AI and Microsoft Azure as fallbacks | Nothing: no retention terms, no limit on companies |
+| `gateway` with `AI_GATEWAY_ONLY_PROVIDERS` | Vercel, and only the companies named, among those that offer the model | That the gateway use only those companies |
+| `gateway` with `AI_GATEWAY_ZERO_DATA_RETENTION=true` | Vercel, and only companies that Vercel says have a zero data retention agreement with it for that model | That the gateway use only such companies |
+
+What a deployer using the gateway can do, from Vercel's documentation as read on 6 December 2026:
+
+- **Name the companies** with `AI_GATEWAY_ONLY_PROVIDERS`, for example `anthropic,openai`. It costs nothing extra and works on every Vercel plan ([pricing](https://vercel.com/docs/ai-gateway/pricing), [provider filtering](https://vercel.com/docs/ai-gateway/models-and-providers/provider-filtering-and-ordering)). A call none of the named companies can serve fails instead of going elsewhere.
+- **Ask for zero data retention** with `AI_GATEWAY_ZERO_DATA_RETENTION=true`. It costs nothing extra per request but needs a paid account: bought gateway credits, or a Pro or Enterprise plan. Free credits do not count. On a free account the gateway refuses every such call with 403; the worker then stops each run, logs a `permission` setting error and leaves items waiting ([zero data retention](https://vercel.com/docs/ai-gateway/security-and-compliance/zdr)). The gateway's team-wide switch for the same thing is a setting in Vercel's dashboard and costs $0.10 per 1,000 requests; the app does not need it.
+- **Leave the gateway out**: use a provider's own key, which reaches one company, or a local model through `openai-compatible`.
+
+Not asked for: the gateway also offers an option that keeps calls away from companies that train on prompts (`disallowPromptTraining`, free on every plan, [documentation](https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training)). The app does not send it.
+
+Both gateway settings are blank in `.env.example`, so a new deployment asks for nothing until the deployer fills them in. For the project's own deployment, the owner decided on 5 December 2026 to ask for zero data retention and a limit on companies if the gateway plan offers them at no extra cost, and otherwise to ask for nothing and say so here. Zero data retention needs a paid account, so on free credits it is not asked for. Whether to fill in `AI_GATEWAY_ONLY_PROVIDERS`, which is free, on that deployment is awaiting the owner's decision.
+
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
