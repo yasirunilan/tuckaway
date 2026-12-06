@@ -79,6 +79,7 @@ describe("the rest of the schema", () => {
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
+    { name: "record_export_images", arguments: "p_count integer", definer: true },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer", definer: false },

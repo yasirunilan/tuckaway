@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+
+import { downloadImage, fetchItems, fetchLinks, fetchPlan, type Fetcher } from "./client";
+import { crc32 } from "./zip";
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const ITEM = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
+const STORAGE = "https://storage.example";
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 9]);
+
+type Seen = { input: string; init: RequestInit };
+
+function answering(response: () => Response): { fetcher: Fetcher; seen: Seen[] } {
+  const seen: Seen[] = [];
+  return { seen, fetcher: async (input, init) => (seen.push({ input, init }), response()) };
+}
+
+const PLAN = {
+  asOf: "2026-12-06T12:00:00.000000Z",
+  items: 1,
+  images: 0,
+  bytes: 0,
+  missingIds: [],
+  parts: [{ number: 1, bytes: 0, images: [] }],
+  imageAllowance: { left: 4000, fullExportFrom: "2026-12-06", cap: 4000, today: "2026-12-06", week: [] },
+};
+
+describe("the export page's calls to the app", () => {
+  it("name the page's account, are never cached, and accept only a reply for that account", async () => {
+    const mine = answering(() => Response.json({ ...PLAN, owner: OWNER }));
+    expect(await fetchPlan(mine.fetcher, OWNER)).toEqual({ ok: true, value: { ...PLAN, owner: OWNER } });
+    expect(new Headers(mine.seen[0].init.headers).get("x-tuckaway-account")).toBe(OWNER);
+    expect(mine.seen[0].init.cache).toBe("no-store");
+
+    const theirs = answering(() => Response.json({ ...PLAN, owner: OTHER }));
+    expect(await fetchPlan(theirs.fetcher, OWNER)).toEqual({ ok: false, error: "account_changed" });
+    const items = answering(() => Response.json({ items: [], nextCursor: null, owner: OTHER }));
+    expect(await fetchItems(items.fetcher, OWNER, PLAN.asOf, null)).toEqual({ ok: false, error: "account_changed" });
+    const links = answering(() => Response.json({ links: [], owner: OTHER }));
+    expect(await fetchLinks(links.fetcher, OWNER, [ITEM])).toEqual({ ok: false, error: "account_changed" });
+  });
+
+  it("tell a signed-out session, another account, too large and the weekly limit apart", async () => {
+    const reply = (status: number, body: unknown) => answering(() => Response.json(body, { status })).fetcher;
+    expect(await fetchPlan(reply(401, {}), OWNER)).toEqual({ ok: false, error: "signed_out" });
+    expect(await fetchPlan(reply(409, { error: "account_changed" }), OWNER)).toEqual({ ok: false, error: "account_changed" });
+    expect(await fetchPlan(reply(413, { error: "too_large" }), OWNER)).toEqual({ ok: false, error: "too_large" });
+    expect(await fetchPlan(reply(500, {}), OWNER)).toEqual({ ok: false, error: "server" });
+    const allowance = { cap: 4000, today: "2026-12-06", week: [{ day: "2026-12-06", images: 4000 }] };
+    expect(await fetchLinks(reply(429, { error: "export_limit", allowance }), OWNER, [ITEM])).toEqual({ ok: false, error: "export_limit", allowance });
+    expect(await fetchPlan(async () => Promise.reject(new TypeError("offline")), OWNER)).toEqual({ ok: false, error: "network" });
+  });
+
+  it("refuse an item record that carries a field the server must never send", async () => {
+    const row = { id: ITEM, kind: "note", status: "ready", createdAt: PLAN.asOf, updatedAt: PLAN.asOf, url: null, note: "x", analyze: true, description: null };
+    const leaky = answering(() => Response.json({ items: [{ ...row, file_path: `${OWNER}/x.png` }], nextCursor: null, owner: OWNER }));
+    expect(await fetchItems(leaky.fetcher, OWNER, PLAN.asOf, null)).toEqual({ ok: false, error: "server" });
+    const clean = answering(() => Response.json({ items: [row], nextCursor: null, owner: OWNER }));
+    expect(await fetchItems(clean.fetcher, OWNER, PLAN.asOf, "c")).toMatchObject({ ok: true });
+    expect(clean.seen[0].input).toBe(`/api/export/items?asOf=${encodeURIComponent(PLAN.asOf)}&cursor=c`);
+  });
+});
+
+describe("downloading one image from storage", () => {
+  const link = `${STORAGE}/storage/v1/object/sign/items/x.png?token=t`;
+
+  it("is fetched with no cookies, no referrer and no cache, and keeps the bytes, their CRC and their type", async () => {
+    const { fetcher, seen } = answering(() => new Response(PNG));
+    const got = await downloadImage(fetcher, link, PNG.length, STORAGE);
+    if (typeof got === "string") throw new Error(got);
+    expect(seen[0].init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+    expect(got.crc).toBe(crc32(PNG));
+    expect(got.sniffed.extension).toBe("png");
+    expect(new Uint8Array(await got.blob.arrayBuffer())).toEqual(PNG);
+  });
+
+  it("refuses a link that is not on the storage service, and asks nothing", async () => {
+    for (const other of ["https://evil.example/x.png", "javascript:alert(1)", `${STORAGE.replace("https", "http")}/x`]) {
+      const { fetcher, seen } = answering(() => new Response(PNG));
+      expect(await downloadImage(fetcher, other, PNG.length, STORAGE)).toBe("refused");
+      expect(seen).toEqual([]);
+    }
+  });
+
+  it("leaves out a file that is longer or shorter than the plan says, rather than trusting it", async () => {
+    expect(await downloadImage(answering(() => new Response(PNG)).fetcher, link, PNG.length - 1, STORAGE)).toBe("failed");
+    expect(await downloadImage(answering(() => new Response(PNG)).fetcher, link, PNG.length + 1, STORAGE)).toBe("failed");
+    expect(await downloadImage(answering(() => new Response("gone", { status: 400 })).fetcher, link, 4, STORAGE)).toBe("failed");
+  });
+});

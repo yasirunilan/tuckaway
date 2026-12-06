@@ -188,6 +188,47 @@ Settings > Import, or "Import them" on an empty home, opens `/import`. Choose up
 
 Storage: a 2,000-pixel WebP screenshot is usually a few hundred KB, so Supabase's free 1 GB holds roughly 3,000 imported screenshots, fewer with other images (threat 109). Reading: while the import page is open it asks the server every 30 seconds how reading is going, which starts a worker run while images wait (at most 300 such runs per account per day); with the page closed the rest are read by the 15-minute schedule, about 25 to 40 images an hour with the default settings. A new save is read first: imported images are background work in the queue. With a real AI provider each screenshot costs about $0.001 to describe; there is no spending ceiling in the app yet.
 
+## Exporting everything
+
+Settings > Export, "Download everything", opens `/export`. The browser builds the export and saves it as zip files; nothing of it is kept on the server, in storage or in any browser store. Closing the tab loses an export that is under way, and starting again begins from part 1.
+
+**The files aren't encrypted** (awaiting the owner's decision). Anyone who opens them can read everything saved, notes and images included.
+
+A large library comes in parts of at most 250 MB of images each (`EXPORT_PART_BYTES` in `src/lib/export/limits.ts`, awaiting the owner's decision), so the browser holds one part at a time. Part 1 holds the items, the bookmarks and the first images; the other parts hold images. Each part is saved with its own button, and the next part is built only when "Build part n of M" is pressed. Files are named `tuckaway-export-YYYY-MM-DD.zip`, or `tuckaway-export-YYYY-MM-DD-part-2-of-5.zip`; the name holds no account data. A free-plan library of about 3,000 images and 1 GB comes in 4 or 5 parts.
+
+**Weekly image limit.** Every exported image is read from storage once, and Supabase's free plan includes 5 GB of uncached egress a month, shared with the pictures shown in the app. So an account can export at most `EXPORT_WEEKLY_IMAGE_CAP` images in 7 UTC days (blank: 4,000, awaiting the owner's decision; 0: no images are exported). The export page says before starting when the limit is in the way. Items, links and notes are never limited: "Export without images" (awaiting the owner's decision) saves `items.json`, `bookmarks.html` and `README.txt` alone and counts nothing. One full 1 GB export uses about a fifth of the month's egress.
+
+### The format
+
+Each zip holds only fixed names and item ids, never a name taken from saved content. Part 1 also carries `README.txt`, a copy of this description.
+
+`items.json`:
+
+```json
+{ "format": "tuckaway-export", "version": 1, "exportedAt": "2026-12-06T12:00:00.000Z", "parts": 5, "imagesIncluded": true, "items": [ ... ] }
+```
+
+Each item, oldest first:
+
+| Field | Meaning |
+|---|---|
+| `id` | The item's id |
+| `kind` | `link`, `note` or `image` |
+| `status` | `pending` (not read yet), `ready` or `failed` |
+| `createdAt`, `updatedAt` | ISO 8601, UTC, six digits of fraction |
+| `url` | The saved address, for links; otherwise null |
+| `note` | The owner's note, or null |
+| `analyze` | False when the item was saved with "Don't analyze" |
+| `image` | Null for links and notes. For an image: `part` and `bytes` (null when not in the export), `missing` (true when storage had no file when the export was planned) and `leftOut` (true in an export without images). The file is named in that part's `images.json` |
+| `description` | What the app read from the page or picture, written by an AI model, or null. Untrusted text. `title`, `summary`, `type`, `tags` (a list), `text` (the whole read text, up to 200,000 characters), `model`, `updatedAt`. Always null for an item marked "Don't analyze" |
+
+- `images/<item id>.<ext>`: each stored file exactly as it is, with no recompression. The extension comes from the file's own first bytes: `jpg`, `png` or `webp`, or `bin` for anything else.
+- `images.json`, in each part with images: `{ "part": n, "images": [{ "id", "file", "type", "bytes" }] }`.
+- `missing.json`, in a part where images could not be downloaded after three tries: `{ "part": n, "missing": [item ids] }`. Their items are still in `items.json`.
+- `bookmarks.html`: the links in the Netscape bookmark format that Chrome, Firefox, Safari and Edge import, in one folder named Tuckaway. The title is the description's title, or the address.
+
+Not in the export: the account id, capture tokens and their hashes or labels, file paths, imports, search text and embeddings, the job queue and worker state, usage counters, settings, and deleted items. Items saved after the export started are not in it, and an image deleted during an export ends up in `missing.json`.
+
 ## Deploying on free plans
 
 This puts the app at an `https://<name>.vercel.app` address, on Vercel's free Hobby plan with a free Supabase project behind it. Nothing here costs money. It takes about an hour the first time. The plan limits quoted below were read from Vercel's and Supabase's pages on 6 December 2026; check them again, since they change.
@@ -248,7 +289,7 @@ The app's own repository holds none of these settings. Supabase holds the sign-i
 | `AI_EMBED_PROVIDER`, `AI_EMBED_MODEL`, `AI_EMBED_BASE_URL` | No | Production | Blank for keyword search only |
 | `AI_EMBED_API_KEY` | **Yes** | Production only | Only with a real provider |
 | `AI_GATEWAY_ONLY_PROVIDERS`, `AI_GATEWAY_ZERO_DATA_RETENTION` | No | Production | Only with `gateway`. See "Where saved content goes". Zero data retention needs a paid Vercel account: on free credits leave it blank, or every call is refused and items wait. For the project's own deployment, decided by the owner on 6 December 2026: `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and an `AI_GATEWAY_ONLY_PROVIDERS` list that includes a company offering zero data retention for each model (`azure` for the embedding model); the exact list waits for the USE-39 live check |
-| `CAPTURE_TOKEN_DAILY_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. With one owner, `WORKER_PER_USER_CONCURRENCY` can equal the global limit. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
+| `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. With one owner, `WORKER_PER_USER_CONCURRENCY` can equal the global limit. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 

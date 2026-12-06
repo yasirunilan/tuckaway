@@ -289,3 +289,33 @@ export function CopyIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** An arrow into a tray: a download. */
+export function DownloadIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M10 3.5v9" />
+      <path d="m6.5 9 3.5 3.5L13.5 9" />
+      <path d="M3.5 13.5v1.5a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-1.5" />
+    </Icon>
+  );
+}
+
+/** Three lines with dots: a list of things. */
+export function ListIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M7.5 5.5h9M7.5 10h9M7.5 14.5h9" />
+      <path d="M3.75 5.5h.01M3.75 10h.01M3.75 14.5h.01" />
+    </Icon>
+  );
+}
+
+/** A ribbon: bookmarks. */
+export function BookmarkIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5.5 3.5h9v13l-4.5-3.25-4.5 3.25Z" />
+    </Icon>
+  );
+}

@@ -1,0 +1,256 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it } from "vitest";
+
+import { handleItems, handleLinks, handlePlan, MAX_BODY_BYTES, type ExportDeps } from "./handlers";
+
+// The checks every export endpoint makes before it reads anything, and the
+// links endpoint's counting, against a stand-in for the caller's own client.
+// The cross-account behaviour, with real sessions, is in tests/db/export.test.ts.
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const ITEM = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
+const HOST = "tuckaway.example";
+const SITE = `https://${HOST}`;
+const STORAGE = "https://storage.example";
+const NOW = Date.parse("2026-12-06T12:00:00Z");
+
+type Tables = { items?: unknown[]; usage?: unknown[] };
+type Calls = { tables: string[]; rpc: { name: string; args: unknown }[]; signed: string[][] };
+
+/** Any chain of query methods, answered by table when awaited. */
+function fakeClient(tables: Tables, calls: Calls, sign: (paths: string[]) => unknown[] = (paths) => paths.map((path) => ({ path, signedUrl: `${STORAGE}/storage/v1/object/sign/items/${path}?token=t`, error: null }))): SupabaseClient {
+  const chain = (answer: () => unknown): unknown =>
+    new Proxy(() => {}, {
+      get(_target, name) {
+        if (name === "then") return (resolve: (value: unknown) => void) => resolve(answer());
+        return () => chain(answer);
+      },
+    });
+  return {
+    from(table: string) {
+      calls.tables.push(table);
+      return chain(() => ({ data: tables[table as keyof Tables] ?? [], error: null }));
+    },
+    rpc(name: string, args: unknown) {
+      calls.rpc.push({ name, args });
+      return chain(() => ({ data: null, error: null }));
+    },
+    storage: {
+      from: () => ({
+        list: async () => ({ data: [], error: null }),
+        createSignedUrls: async (paths: string[]) => {
+          calls.signed.push(paths);
+          return { data: sign(paths), error: null };
+        },
+      }),
+    },
+  } as unknown as SupabaseClient;
+}
+
+function setup(options: { signedIn?: boolean; tables?: Tables; cap?: number | null } = {}) {
+  const calls: Calls = { tables: [], rpc: [], signed: [] };
+  const lines: string[] = [];
+  const deps: ExportDeps = {
+    authenticate: async () => (options.signedIn === false ? null : { userId: USER, supabase: fakeClient(options.tables ?? {}, calls) }),
+    storageBase: () => STORAGE,
+    weeklyImageCap: () => (options.cap === undefined ? 4000 : options.cap),
+    log: (line) => lines.push(line),
+    now: () => NOW,
+  };
+  return { deps, calls, lines };
+}
+
+type Ask = { method?: "GET" | "POST"; path?: string; headers?: Record<string, string>; body?: string };
+
+function request({ method = "GET", path = "/api/export", headers = {}, body }: Ask): Request {
+  const base: Record<string, string> = { host: HOST, "sec-fetch-site": "same-origin", "x-tuckaway-account": USER };
+  if (method === "POST") Object.assign(base, { origin: SITE, "content-type": "application/json" });
+  return new Request(`${SITE}${path}`, { method, headers: { ...base, ...headers }, body });
+}
+
+const ROUTES = [
+  ["plan", (r: Request, d: ExportDeps) => handlePlan(r, d), {}],
+  ["items", (r: Request, d: ExportDeps) => handleItems(r, d), { path: "/api/export/items?asOf=2026-12-06T12:00:00.000000Z" }],
+  ["links", (r: Request, d: ExportDeps) => handleLinks(r, d), { method: "POST", path: "/api/export/links", body: JSON.stringify({ ids: [ITEM] }) }],
+] as const;
+
+describe.each(ROUTES)("the %s endpoint refuses before it reads anything", (_name, handler, ask) => {
+  const send = async (change: Partial<Ask>, options: Parameters<typeof setup>[0] = {}) => {
+    const { deps, calls } = setup(options);
+    const response = await handler(request({ ...(ask as Ask), ...change, headers: { ...change.headers } }), deps);
+    return { response, calls };
+  };
+
+  it("answers a capture token with 401, even beside a session", async () => {
+    for (const authorization of ["Bearer tka_x", "bearer", "BEARER,x"]) {
+      const { response, calls } = await send({ headers: { authorization } });
+      expect(response.status).toBe(401);
+      expect(calls.tables).toEqual([]);
+    }
+  });
+
+  it("answers a signed-out caller with 401", async () => {
+    const { response } = await send({}, { signedIn: false });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "unauthorized", message: "Sign in first." });
+  });
+
+  it("refuses another site, and a request with no proof of where it came from", async () => {
+    for (const headers of [{ "sec-fetch-site": "cross-site" } as Record<string, string>, { "sec-fetch-site": "same-site" }, { "sec-fetch-site": "", origin: "https://evil.example" }]) {
+      const { response, calls } = await send({ headers });
+      expect(response.status).toBe(403);
+      expect(calls.tables).toEqual([]);
+    }
+    // Neither Sec-Fetch-Site nor Origin: a program, not one of the app's pages.
+    const { deps, calls } = setup();
+    const bare = new Request(`${SITE}${(ask as Ask).path ?? "/api/export"}`, { method: (ask as Ask).method ?? "GET", headers: { host: HOST, "x-tuckaway-account": USER, "content-type": "application/json" }, body: (ask as Ask).body });
+    expect((await handler(bare, deps)).status).toBe(403);
+    expect(calls.tables).toEqual([]);
+  });
+
+  it("requires the account header, and refuses another account's, with 409 and nothing read", async () => {
+    for (const account of [OTHER, ""]) {
+      const { response, calls } = await send({ headers: { "x-tuckaway-account": account } });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "account_changed", message: "This page was loaded for a different account. Load it again." });
+      expect(calls.tables).toEqual([]);
+    }
+    const { deps, calls } = setup();
+    const headers = new Headers(request(ask as Ask).headers);
+    headers.delete("x-tuckaway-account");
+    const without = new Request(request(ask as Ask).url, { method: (ask as Ask).method ?? "GET", headers, body: (ask as Ask).body });
+    expect((await handler(without, deps)).status).toBe(409);
+    expect(calls.tables).toEqual([]);
+  });
+
+  it("refuses a parameter that could name a user", async () => {
+    const path = (ask as Ask).path ?? "/api/export";
+    for (const name of ["user_id", "owner", "p_user_id"]) {
+      const { response, calls } = await send({ path: `${path}${path.includes("?") ? "&" : "?"}${name}=${OTHER}` });
+      expect(response.status).toBe(400);
+      expect(calls.tables).toEqual([]);
+    }
+  });
+
+  it("marks every reply as private and never to be stored", async () => {
+    const { response } = await send({});
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
+
+describe("the items endpoint", () => {
+  it("needs exactly one valid asOf and at most one valid cursor", async () => {
+    for (const query of ["", "?asOf=yesterday", "?asOf=2026-12-06T12:00:00Z", "?asOf=2026-12-06T12:00:00.000000Z&asOf=2026-12-06T12:00:00.000000Z", "?asOf=2026-12-06T12:00:00.000000Z&cursor=x", `?asOf=2026-12-06T12:00:00.000000Z&cursor=2026-12-06T12:00:00.000000Z~${ITEM}&cursor=2026-12-06T12:00:00.000000Z~${ITEM}`]) {
+      const { deps, calls } = setup();
+      const response = await handleItems(request({ path: `/api/export/items${query}` }), deps);
+      expect(response.status, query).toBe(400);
+      expect(calls.tables).toEqual([]);
+    }
+  });
+
+  it("names its owner in the reply", async () => {
+    const { deps } = setup({ tables: { items: [] } });
+    const response = await handleItems(request({ path: `/api/export/items?asOf=2026-12-06T12:00:00.000000Z&cursor=2026-12-06T12:00:00.000000Z~${ITEM}` }), deps);
+    expect(await response.json()).toEqual({ items: [], nextCursor: null, owner: USER });
+  });
+});
+
+describe("the links endpoint", () => {
+  const post = (body: string, headers: Record<string, string> = {}) => request({ method: "POST", path: "/api/export/links", body, headers });
+  const ids = (count: number) => Array.from({ length: count }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`);
+
+  it("takes 1 to 20 distinct lower-case ids and nothing else", async () => {
+    for (const body of [
+      "{}",
+      JSON.stringify({ ids: [] }),
+      JSON.stringify({ ids: ids(21) }),
+      JSON.stringify({ ids: [ITEM, ITEM] }),
+      JSON.stringify({ ids: [ITEM.toUpperCase()] }),
+      JSON.stringify({ ids: [ITEM], user_id: OTHER }),
+      JSON.stringify({ ids: [ITEM], owner: OTHER }),
+      JSON.stringify([ITEM]),
+      "not json",
+    ]) {
+      const { deps, calls } = setup();
+      const response = await handleLinks(post(body), deps);
+      expect(response.status, body).toBe(400);
+      expect(calls.tables).toEqual([]);
+    }
+  });
+
+  it("refuses a body over the limit, and one that is not JSON", async () => {
+    const { deps } = setup();
+    expect((await handleLinks(post(" ".repeat(MAX_BODY_BYTES + 1)), deps)).status).toBe(413);
+    expect((await handleLinks(post("{}", { "content-type": "text/plain" }), deps)).status).toBe(415);
+  });
+
+  it("counts nothing and signs nothing when none of the ids is one of the caller's images", async () => {
+    const { deps, calls } = setup({ tables: { items: [] } });
+    const response = await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps);
+    expect(await response.json()).toEqual({ links: [], owner: USER });
+    expect(calls.rpc).toEqual([]);
+    expect(calls.signed).toEqual([]);
+  });
+
+  it("counts the images found, then signs them", async () => {
+    const path = `${USER}/${ITEM}.png`;
+    const { deps, calls, lines } = setup({ tables: { items: [{ id: ITEM, file_path: path }], usage: [] } });
+    const response = await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps);
+    const body = await response.json();
+    expect(body).toEqual({ links: [{ id: ITEM, link: `${STORAGE}/storage/v1/object/sign/items/${path}?token=t` }], owner: USER });
+    expect(calls.rpc).toEqual([{ name: "record_export_images", args: { p_count: 1 } }]);
+    expect(calls.signed).toEqual([[path]]);
+    // The log holds no id, no path and no link.
+    expect(lines.join("\n")).not.toMatch(new RegExp(`${ITEM}|${USER}|token=`));
+  });
+
+  it("answers 429 with the caller's own week, and counts and signs nothing, when the batch would pass the cap", async () => {
+    const path = `${USER}/${ITEM}.png`;
+    const { deps, calls } = setup({ tables: { items: [{ id: ITEM, file_path: path }], usage: [{ day: "2026-12-06", export_images: 4000 }] } });
+    const response = await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: "export_limit", allowance: { cap: 4000, today: "2026-12-06", week: [{ day: "2026-12-06", images: 4000 }] } });
+    expect(calls.rpc).toEqual([]);
+    expect(calls.signed).toEqual([]);
+  });
+
+  it("exports no images when the cap is 0 or the setting is wrong", async () => {
+    for (const cap of [0, null]) {
+      const { deps, calls } = setup({ cap, tables: { items: [{ id: ITEM, file_path: `${USER}/${ITEM}.png` }], usage: [] } });
+      expect((await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps)).status).toBe(429);
+      expect(calls.signed).toEqual([]);
+    }
+  });
+
+  it("never signs a recorded path outside the caller's folder, or hands on a link to another host", async () => {
+    const { deps, calls } = setup({ tables: { items: [{ id: ITEM, file_path: `${OTHER}/${ITEM}.png` }], usage: [] } });
+    expect(await (await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps)).json()).toEqual({ links: [], owner: USER });
+    expect(calls.signed).toEqual([]);
+
+    const elsewhere = setup({ tables: { items: [{ id: ITEM, file_path: `${USER}/${ITEM}.png` }], usage: [] } });
+    elsewhere.deps.authenticate = async () => ({
+      userId: USER,
+      supabase: fakeClient({ items: [{ id: ITEM, file_path: `${USER}/${ITEM}.png` }], usage: [] }, elsewhere.calls, (paths) => paths.map((path) => ({ path, signedUrl: "https://evil.example/x", error: null }))),
+    });
+    expect(await (await handleLinks(post(JSON.stringify({ ids: [ITEM] })), elsewhere.deps)).json()).toEqual({ links: [], owner: USER });
+  });
+});
+
+describe("the plan endpoint", () => {
+  it("answers with counts, parts and the weekly allowance, for the caller", async () => {
+    const { deps } = setup({ tables: { items: [], usage: [] } });
+    const response = await handlePlan(request({}), deps);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      asOf: "2026-12-06T12:00:00.000000Z",
+      items: 0,
+      images: 0,
+      bytes: 0,
+      missingIds: [],
+      parts: [{ number: 1, bytes: 0, images: [] }],
+      imageAllowance: { left: 4000, fullExportFrom: "2026-12-06", cap: 4000, today: "2026-12-06", week: [] },
+      owner: USER,
+    });
+  });
+});

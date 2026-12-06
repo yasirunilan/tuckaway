@@ -71,7 +71,7 @@ describe("decideRoute", () => {
     expect(decideRoute("//evil.example", false)).toEqual({ action: "redirect", to: "/sign-in" });
   });
 
-  it.each(["/api", "/api/x", "/api/items/1"])("answers a signed-out call to %s with 401, not a redirect", (path) => {
+  it.each(["/api", "/api/x", "/api/items/1", "/api/export", "/api/export/items", "/api/export/links"])("answers a signed-out call to %s with 401, not a redirect", (path) => {
     expect(decideRoute(path, false)).toEqual({ action: "unauthorized" });
   });
 
