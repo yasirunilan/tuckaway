@@ -125,9 +125,14 @@ async function ask(route: RouteName, user: User | null, id: string, options: Ask
   return jars.current.run(jar, () => handler(request, context));
 }
 
-/** Status, body and every header: all a caller could tell two replies apart by. */
+/**
+ * Status, body and every header: all a caller could tell two replies apart by.
+ * The content security policy's nonce is new on every reply by design, so it
+ * is masked; the rest of the policy is compared.
+ */
 async function whole(response: Response) {
-  return { status: response.status, body: await response.text(), headers: [...response.headers].sort() };
+  const masked = (value: string) => value.replace(/'nonce-[^']+'/g, "'nonce-…'");
+  return { status: response.status, body: await response.text(), headers: [...response.headers].map(([name, value]) => [name, masked(value)]).sort() };
 }
 
 function expectNothingOf(victim: User, text: string) {

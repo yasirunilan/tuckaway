@@ -1,4 +1,4 @@
-import type { AiAdapter } from "@/lib/ai/adapter";
+import type { AiAdapter, CallOptions, EmbedResult } from "@/lib/ai/adapter";
 
 import { enrichImage } from "./enrichers/image";
 import { enrichLink } from "./enrichers/link";
@@ -32,12 +32,38 @@ export type EnrichDeps = {
   enrichers?: EnricherRegistry;
 };
 
+/**
+ * What became of the two AI steps of a job, as fixed codes for the log.
+ * `description`: `ok`, `cut` (the reply ran into the output limit, see the
+ * adapter) or `fallback` (no usable reply). `vector`: `stored`, `none`
+ * (embeddings are off, or there was nothing real to embed) or `failed` (the
+ * call failed, was refused twice, or there was no time left for it).
+ */
+export type JobNotes = { description?: "ok" | "cut" | "fallback"; vector?: "stored" | "none" | "failed" };
+
+/** Time kept back from the embed step, so the result can still be stored before the job's deadline. A tenth of a shorter deadline. */
+export const EMBED_RESERVE_MS = 3_000;
+/** The longest the embed step may take, its own retries included. A live embed call took under a second. */
+export const EMBED_MAX_MS = 15_000;
+
 async function buildResult(
   job: ClaimedJob,
-  deps: Pick<EnrichDeps, "queue" | "ai" | "enrichers">,
+  deps: Pick<EnrichDeps, "queue" | "ai" | "enrichers" | "now">,
   spent: TokenUsage,
+  notes: JobNotes,
   signal: AbortSignal,
+  /** When the embed step must be over, on the clock of `deps.now`. */
+  embedBy: number,
 ): Promise<JobResult> {
+  // Every request a provider reports tokens for is added the moment its
+  // reply is in: a reply that is thrown away was billed all the same, and so
+  // was the first request of a call whose second one fails.
+  const onUsage: CallOptions["onUsage"] = (tokens) => {
+    spent.aiInputTokens += tokens.inputTokens;
+    spent.aiOutputTokens += tokens.outputTokens;
+    spent.embeddingTokens += tokens.embeddingTokens;
+  };
+
   // The item as it is now, read with the job's user. Gone: the job stops.
   const loadCurrent = async () => {
     const current = await deps.queue.loadItem(job);
@@ -75,14 +101,13 @@ async function buildResult(
     }
   };
 
-  const described = await callAi(() => deps.ai.describe(enriched.input, { signal }));
+  const described = await callAi(() => deps.ai.describe(enriched.input, { signal, onUsage }));
   // What the enricher read wins, even when it read nothing: text a model
   // returns for a page is not the page's text.
   const ownText = enriched.extractedText;
   let content: NonNullable<JobResult["content"]>;
   if (described.status === "ok") {
-    spent.aiInputTokens += described.inputTokens;
-    spent.aiOutputTokens += described.outputTokens;
+    notes.description = described.cut ? "cut" : "ok";
     content = {
       title: described.description.title,
       summary: described.description.summary || null,
@@ -92,8 +117,9 @@ async function buildResult(
       model: described.model,
     };
   } else {
-    // The reply was invalid twice. The item still becomes usable, with the
+    // No reply could be used. The item still becomes usable, with the
     // little that is known without the model.
+    notes.description = "fallback";
     content = {
       title: enriched.fallback.title,
       summary: null,
@@ -107,13 +133,38 @@ async function buildResult(
   if ((await loadCurrent()).skipAi) return withoutAi();
 
   // The words in an image are embedded too. A link's page text and a note's
-  // own text are already in embedText.
+  // own text are already in embedText. A fallback title is not the model's
+  // and may be a placeholder ("Saved image") that many items share, so with
+  // no usable reply only the item's own words are embedded. When there are
+  // none, there is no vector.
   const readByModel = item.kind === "image" ? content.extractedText : null;
-  const embedText = [content.title, content.summary, content.tags.join(" "), enriched.embedText, readByModel]
+  const embedText = (
+    described.status === "ok"
+      ? [content.title, content.summary, content.tags.join(" "), enriched.embedText, readByModel]
+      : [enriched.embedText]
+  )
     .filter(Boolean)
     .join("\n");
-  const embedded = await callAi(() => deps.ai.embed(embedText, { signal }));
-  if (embedded) spent.embeddingTokens += embedded.tokens;
+
+  // From here on the description is paid for, and nothing about the vector
+  // may cost it. A failed job is done again from the start, with a second
+  // paid description, so the embed step never fails the job: it gets a time
+  // budget of its own that ends before the job's deadline, and when the
+  // vector cannot be made the item is stored without one. Keyword search
+  // still finds it.
+  let embedded: EmbedResult | null = null;
+  notes.vector = "none";
+  if (embedText.trim()) {
+    const budget = Math.floor(Math.min(EMBED_MAX_MS, embedBy - deps.now()));
+    try {
+      if (budget < 1) throw new EnrichError("timeout", true);
+      embedded = await deps.ai.embed(embedText, { signal: AbortSignal.any([signal, AbortSignal.timeout(budget)]), onUsage });
+    } catch {
+      // The provider's error can quote the request, so it is dropped here.
+      notes.vector = "failed";
+    }
+    if (embedded) notes.vector = "stored";
+  }
 
   return {
     content,
@@ -143,6 +194,7 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
   const started = deps.now();
   // Filled in as calls succeed, so a later failure still reports what was spent.
   const spent: TokenUsage = { aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 };
+  const notes: JobNotes = {};
 
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -158,7 +210,7 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
   try {
     let result: JobResult;
     try {
-      const work = buildResult(job, deps, spent, controller.signal);
+      const work = buildResult(job, deps, spent, notes, controller.signal, started + jobTimeoutMs - Math.min(EMBED_RESERVE_MS, jobTimeoutMs / 10));
       // If the deadline wins, the work may still reject later. It writes
       // nothing (only this function writes), so that rejection is dropped.
       work.catch(() => {});
@@ -184,6 +236,9 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
     kind: job.kind,
     outcome,
     errorCode,
+    // Only for a job that stored a result: a failed job's steps say nothing
+    // about the item, which is described again on the next try.
+    ...(outcome === "done" ? notes : {}),
     attempt: job.attempts,
     ms: deps.now() - started,
   });

@@ -22,3 +22,30 @@ export function cutText(text: string, max: number): string {
   if (last >= 0xd800 && last <= 0xdbff) end -= 1;
   return text.slice(0, end);
 }
+
+/** How many bytes one code point takes in UTF-8. Half of a surrogate pair is sent as U+FFFD, three bytes. */
+const utf8Bytes = (codePoint: number) => (codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4);
+
+/** The length of `text` in UTF-8 bytes. */
+export function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const character of text) bytes += utf8Bytes(character.codePointAt(0)!);
+  return bytes;
+}
+
+/**
+ * The longest start of `text` that is at most `maxBytes` long in UTF-8. The
+ * cut falls between characters, never inside one.
+ */
+export function cutToBytes(text: string, maxBytes: number): string {
+  // One UTF-16 unit is never more than three bytes.
+  if (text.length * 3 <= maxBytes) return text;
+  let bytes = 0;
+  let end = 0;
+  for (const character of text) {
+    bytes += utf8Bytes(character.codePointAt(0)!);
+    if (bytes > maxBytes) break;
+    end += character.length;
+  }
+  return text.slice(0, end);
+}

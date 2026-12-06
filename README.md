@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, and a settings page that creates and revokes capture tokens. Installing on a phone and deployment are not built. `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, and a settings page that creates and revokes capture tokens. Installing on a phone and deployment are not built. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -36,6 +36,8 @@ pnpm dev                            # http://localhost:3000
 ```
 
 Fill in `.env.local` using the values that `pnpm db:start` prints: the project URL, the publishable key and the secret key. The AI settings are described in `.env.example`.
+
+The project URL is also written into the app's content security policy, as the one other origin pages may load images from and send requests to. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another shows no images and cannot upload. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
 
 ## Sign-in setup
 
@@ -102,6 +104,8 @@ Someone who knows your address can keep you from starting a new sign-in for as l
 
 No AI key is needed to try it: set `AI_DESCRIBE_PROVIDER=fake` (and `AI_EMBED_PROVIDER=fake` for vectors) to use the built-in stand-in models.
 
+With a real provider, two limits are worth knowing. A description may be at most 4,000 tokens for a picture, so a screenshot holding more text than that is stored with its title, summary and tags and the text as far as the reply got. And when the embedding model refuses or fails, the item is still described and found by keyword, but has no vector and is not found by meaning; nothing fills that in later yet. `docs/ARCHITECTURE.md` (section 5) has the details.
+
 Saved items are described by a background worker. Locally nothing starts it for you. Set `CRON_SECRET` in `.env.local` and, while `pnpm dev` is running, start one run with:
 
 ```sh
@@ -113,6 +117,7 @@ pnpm worker:run          # prints the counts of jobs claimed, done, retried and 
 ```sh
 pnpm check      # lint, type check and unit tests
 pnpm test:db    # cross-account isolation tests against the local database
+pnpm build && pnpm test:built   # security headers on every reply of the built app; needs the local database
 pnpm db:reset   # rebuild the local database from the migrations
 ```
 

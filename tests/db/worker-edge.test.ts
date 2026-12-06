@@ -36,7 +36,16 @@ const ok = (title = "A title"): Awaited<ReturnType<AiAdapter["describe"]>> => ({
   description: { title, summary: "A summary", itemType: "note", tags: ["t"], extractedText: "" },
 });
 
-const embedOk: AiAdapter["embed"] = async () => ({ embedding: [1, 0], dimensions: 2, model: "test/embed", tokens: 5 });
+/** Describe and embed steps that report their tokens as the adapter does, when the reply is in. */
+const describeOk: AiAdapter["describe"] = async (_input, options) => {
+  options?.onUsage?.({ inputTokens: 11, outputTokens: 3, embeddingTokens: 0 });
+  return ok();
+};
+
+const embedOk: AiAdapter["embed"] = async (_text, options) => {
+  options?.onUsage?.({ inputTokens: 0, outputTokens: 0, embeddingTokens: 5 });
+  return { embedding: [1, 0], dimensions: 2, model: "test/embed", tokens: 5 };
+};
 
 function run(ai: AiAdapter, options: Partial<WorkerOptions> = {}, queue: Queue = createQueue(admin)) {
   const lines: string[] = [];
@@ -140,7 +149,7 @@ describe("usage counters", () => {
     };
 
     // The worker then reports a failure, which must change nothing.
-    expect(await run({ describe: async () => ok(), embed: embedOk }, {}, lossy).result).toMatchObject({ claimed: 1, stale: 1 });
+    expect(await run({ describe: describeOk, embed: embedOk }, {}, lossy).result).toMatchObject({ claimed: 1, stale: 1 });
 
     expect(await getJob(note.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null });
     expect(await itemStatus(note.itemId)).toBe("ready");
@@ -148,16 +157,23 @@ describe("usage counters", () => {
   });
 
   it("count what a failed attempt really spent, then what the retry spent, each once", async () => {
-    const note = await addNote(a, "embedding fails the first time");
+    // Before USE-36 this was a failing embed call. That no longer fails a
+    // job (the description is stored without a vector), so the attempt that
+    // fails here is a describe call whose first reply was billed and whose
+    // second request the provider did not answer.
+    const note = await addNote(a, "the provider fails after a billed reply");
     const [before, bobBefore] = await Promise.all([usageTotal(a), usageTotal(b)]);
-    let embedCalls = 0;
+    let describeCalls = 0;
     const ai: AiAdapter = {
-      describe: async () => ok(),
-      async embed(text, options) {
-        embedCalls++;
-        if (embedCalls === 1) throw new Error("embedding provider is down");
-        return embedOk(text, options);
+      async describe(input, options) {
+        describeCalls++;
+        if (describeCalls === 1) {
+          options?.onUsage?.({ inputTokens: 11, outputTokens: 3, embeddingTokens: 0 });
+          throw new Error("provider is down");
+        }
+        return describeOk(input, options);
       },
+      embed: embedOk,
     };
 
     expect(await run(ai).result).toMatchObject({ claimed: 1, retried: 1 });

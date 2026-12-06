@@ -69,13 +69,17 @@ function aiWith(describeStep: AiAdapter["describe"]) {
   return { ai, calls: () => ({ describe: describeCalls, embed: embedCalls }) };
 }
 
-const okDescribe: AiAdapter["describe"] = async () => ({
-  status: "ok",
-  model: "test/describe",
-  inputTokens: 11,
-  outputTokens: 3,
-  description: { title: "A title", summary: "A summary", itemType: "note", tags: ["t"], extractedText: "" },
-});
+const okDescribe: AiAdapter["describe"] = async (_input, options) => {
+  // As the adapter does: the worker counts what is reported when a reply is in.
+  options?.onUsage?.({ inputTokens: 11, outputTokens: 3, embeddingTokens: 0 });
+  return {
+    status: "ok",
+    model: "test/describe",
+    inputTokens: 11,
+    outputTokens: 3,
+    description: { title: "A title", summary: "A summary", itemType: "note", tags: ["t"], extractedText: "" },
+  };
+};
 
 describe("one worker run with the fake AI setting and no AI key", () => {
   it("makes a queued note ready with a title, summary and tags from the fake model", async () => {
@@ -185,7 +189,7 @@ describe("a job that fails", () => {
   it("is not counted as a failure when the model's reply is invalid: the note gets minimal details", async () => {
     const long = `${"x".repeat(100)}\nsecond line`;
     const note = await addNote(a, long);
-    const { ai } = aiWith(async () => ({ status: "invalid", model: "test/describe" }));
+    const { ai } = aiWith(async () => ({ status: "invalid", model: "test/describe", inputTokens: 0, outputTokens: 0 }));
     expect(await run(() => ai).result).toMatchObject({ claimed: 1, done: 1, retried: 0 });
 
     expect(await itemStatus(note.itemId)).toBe("ready");

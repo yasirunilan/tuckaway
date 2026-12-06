@@ -375,7 +375,7 @@ describe("a link job through the worker", () => {
   it("records a refused address as a failure that is not retried, and never calls the model", async () => {
     const web = createFakeWeb({});
     let described = 0;
-    const ai: AiAdapter = { describe: async () => (described++, { status: "invalid", model: "m" }), embed: async () => null };
+    const ai: AiAdapter = { describe: async () => (described++, { status: "invalid", model: "m", inputTokens: 0, outputTokens: 0 }), embed: async () => null };
     const { queue, completed, failures } = oneLinkJob("http://10.0.0.1/");
     expect(await run(queue, ai, web.fetchPage)).toMatchObject({ claimed: 1, failed: 1, retried: 0 });
     expect(failures).toEqual([{ code: "blocked_address", retryable: false, aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 }]);

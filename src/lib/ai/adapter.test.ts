@@ -1,7 +1,7 @@
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
-import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_CHARS, MAX_INPUT_CHARS } from "./adapter";
+import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_BYTES, MAX_INPUT_CHARS } from "./adapter";
 
 const usage = {
   inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
@@ -39,6 +39,7 @@ describe("describe", () => {
     const result = await adapter.describe({ kind: "text", text: "Plans from $5", url: "https://example.com/pricing" });
     expect(result).toEqual({
       status: "ok",
+      cut: false,
       model: "fake/describe",
       inputTokens: 120,
       outputTokens: 40,
@@ -73,15 +74,17 @@ describe("describe", () => {
     expect(retried.model.doGenerateCalls).toHaveLength(2);
 
     const twice = adapterWith([empty]);
-    expect(await twice.adapter.describe({ kind: "text", text: "x" })).toEqual({ status: "invalid", model: "fake/describe" });
-    expect(await twice.adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" })).toEqual({ status: "invalid", model: "fake/describe" });
+    // Both requests were billed, and the result says so.
+    const billedTwice = { status: "invalid", model: "fake/describe", inputTokens: 240, outputTokens: 80 };
+    expect(await twice.adapter.describe({ kind: "text", text: "x" })).toEqual(billedTwice);
+    expect(await twice.adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" })).toEqual(billedTwice);
     expect(twice.model.doGenerateCalls).toHaveLength(4);
   });
 
   it("reports an invalid reply after two failed attempts instead of throwing", async () => {
     const { adapter, model } = adapterWith(["this is not json"]);
     const result = await adapter.describe({ kind: "text", text: "x" });
-    expect(result).toEqual({ status: "invalid", model: "fake/describe" });
+    expect(result).toEqual({ status: "invalid", model: "fake/describe", inputTokens: 240, outputTokens: 80 });
     expect(model.doGenerateCalls).toHaveLength(2);
   });
 
@@ -161,10 +164,12 @@ describe("embed", () => {
     });
     const { model } = adapterWith([JSON.stringify(good)]);
     const adapter = createAiAdapter({ describe: { model, id: "fake/describe" }, embed: { model: embedModel, id: "fake/embed" } });
-    await adapter.embed(`a${"\u{1F600}".repeat(MAX_EMBED_CHARS)}`);
+    await adapter.embed(`a${"\u{1F600}".repeat(MAX_EMBED_BYTES)}`);
     const [value] = embedModel.doEmbedCalls[0].values;
     expect(value.isWellFormed()).toBe(true);
-    expect(value.length).toBe(MAX_EMBED_CHARS - 1);
+    // One byte for the letter, then as many whole four-byte faces as fit.
+    expect(Buffer.byteLength(value)).toBe(MAX_EMBED_BYTES - 3);
+    expect(value).toBe(`a${"\u{1F600}".repeat((MAX_EMBED_BYTES - 4) / 4)}`);
   });
 });
 

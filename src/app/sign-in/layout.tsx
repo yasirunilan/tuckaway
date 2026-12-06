@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
 
 import { Document, documentMetadata } from "../document";
@@ -8,7 +9,13 @@ export const metadata: Metadata = documentMetadata;
 
 // A root layout of its own, apart from the signed-in area's. Crossing from
 // one to the other makes the browser load a new document; see ../document.tsx.
-export default function SignInLayout({ children }: { children: ReactNode }) {
+//
+// Rendered for each request, for the content security policy's nonce; see
+// ../(app)/layout.tsx.
+export const instant = false;
+
+export default async function SignInLayout({ children }: { children: ReactNode }) {
+  await connection();
   return (
     <Document>
       {/* Signing out lands here: tabs still showing items are told to check. */}

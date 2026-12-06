@@ -27,6 +27,17 @@ describe("the app's root layouts", () => {
     expect(source).toMatch(/<Document>/);
   });
 
+  it.each([
+    ["the signed-in area", path.join(APP, "(app)", "layout.tsx")],
+    ["the sign-in page", path.join(APP, "sign-in", "layout.tsx")],
+  ])("renders %s for each request, so no page is sent from a shell that carries no nonce", (_what, file) => {
+    // A prerendered shell is built before any request, so its scripts carry no
+    // nonce and the content security policy refuses them (src/lib/security/).
+    const source = readFileSync(file, "utf8");
+    expect(source).toMatch(/^export const instant = false;$/m);
+    expect(source).toMatch(/await connection\(\);/);
+  });
+
   it("puts every page under one of the two", () => {
     // A page straight under src/app would belong to neither root layout.
     expect(readdirSync(APP).filter((name) => /^page\.[cm]?[jt]sx?$/.test(name))).toEqual([]);
