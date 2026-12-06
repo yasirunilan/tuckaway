@@ -215,6 +215,14 @@ describe("when the server says the account has changed", () => {
     expect(JSON.stringify(stale)).not.toContain("alice one");
   });
 
+  // The reducer never leaves a row behind in a stale state, so only a state
+  // built by hand shows that `addedFor` does not rely on that alone.
+  it("hands back no row of a stale state, even one still held for the same account", () => {
+    const held: SaveState = { ...withRows(), stale: true };
+    expect(held.added).toHaveLength(1);
+    expect(addedFor(held, ALICE)).toEqual([]);
+  });
+
   it("takes in no row afterwards and never says saved", () => {
     const stale = saveReducer(withRows(), { type: "account_changed" });
     const later = run(

@@ -169,6 +169,7 @@ function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormPr
   const [imageError, setImageError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const { previews } = useSave();
 
   const typed = classifyText(text);
   const shownError = imageError ?? (error ? SAVE_ERRORS[error] : null);
@@ -191,12 +192,14 @@ function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormPr
       setImageError(UNUSABLE_IMAGE);
       return;
     }
-    setImage({ ...shrunk, previewUrl: URL.createObjectURL(shrunk.blob) });
+    const previewUrl = URL.createObjectURL(shrunk.blob);
+    previews.track(previewUrl);
+    setImage({ ...shrunk, previewUrl });
     setAttemptId(null);
   }
 
   function removeImage() {
-    if (image) URL.revokeObjectURL(image.previewUrl);
+    if (image) previews.release(image.previewUrl);
     setImage(null);
     setAttemptId(null);
   }
