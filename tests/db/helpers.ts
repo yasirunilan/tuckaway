@@ -27,17 +27,35 @@ function must<T>(result: { data: T; error: { message: string } | null }, what: s
   return result.data;
 }
 
+/**
+ * An account made the way the owner script makes it: an invitation, confirmed
+ * at once and never sent. Accounts have no password, and the plain "create
+ * user" call stores the hash of a random one, which the database refuses.
+ */
+export async function createAccount(email: string): Promise<string> {
+  const invited = await admin.auth.admin.generateLink({ type: "invite", email });
+  if (invited.error || !invited.data.user) throw new Error(`create account: ${invited.error?.message}`);
+  const confirmed = await admin.auth.admin.updateUserById(invited.data.user.id, { email_confirm: true });
+  if (confirmed.error) throw new Error(`confirm account: ${confirmed.error.message}`);
+  return invited.data.user.id;
+}
+
+/** A client signed in with a code, the way the app signs the owner in, without sending mail. */
+export async function signInWithCode(email: string): Promise<SupabaseClient> {
+  const link = await admin.auth.admin.generateLink({ type: "magiclink", email });
+  const code = link.data.properties?.email_otp;
+  if (!code) throw new Error(`sign-in code: ${link.error?.message}`);
+  const client = createClient(local.url, local.anonKey, options);
+  const signedIn = await client.auth.verifyOtp({ email, token: code, type: "email" });
+  if (signedIn.error || !signedIn.data.session) throw new Error(`sign in: ${signedIn.error?.message ?? "no session"}`);
+  return client;
+}
+
 /** Create a signed-in user who owns one of everything. */
 export async function createUserWithData(name: string): Promise<TestUser> {
   const email = `${name}-${randomUUID()}@example.test`;
-  const password = randomUUID();
-  const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-  if (created.error || !created.data.user) throw new Error(`create user: ${created.error?.message}`);
-  const id = created.data.user.id;
-
-  const client = createClient(local.url, local.anonKey, options);
-  const signedIn = await client.auth.signInWithPassword({ email, password });
-  if (signedIn.error) throw new Error(`sign in: ${signedIn.error.message}`);
+  const id = await createAccount(email);
+  const client = await signInWithCode(email);
 
   const item = must(
     await admin.from("items").insert({ user_id: id, kind: "link", source_url: `https://example.com/${name}`, user_note: `${name} secret note` }).select("id").single(),
