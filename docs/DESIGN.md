@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -19,7 +19,7 @@ Status: 6 December 2026. The design system is set and the sign-in, home, search,
 | Open | https://stitch.withgoogle.com/projects/8161054487235058509 |
 | Design system asset | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper) |
 
-Screens, all at mobile width, light theme unless marked dark:
+Screens, all at mobile width and light theme unless marked otherwise:
 
 | Screen title in Stitch | Screen id | Issue |
 |---|---|---|
@@ -36,6 +36,13 @@ Screens, all at mobile width, light theme unless marked dark:
 | Settings - Token reveal | `f5c31fb60f804ee885e0d58c5ebb8dd7` | USE-17 |
 | Settings - Leave without copying | `f78b68a79d214d468caee05f6a697610` | USE-17 |
 | Settings - Revoke confirm | `406aad6fb1814dfcb34152ad6b48fd17` | USE-17 |
+| Settings - Sign out everywhere, idle | `2ff1e955bce84d1686ed81ebc3e82a9b` | USE-48 |
+| Settings - Sign out everywhere confirm | `d12f1ac1bb2c428c8abda4990cd5e403` | USE-48 |
+| Settings - Sign out everywhere failed | `d02d09a022ff42748c55249233c4cbb4` | USE-48 |
+| Settings - Sign out everywhere, working, dark | `06338ad7a8964facbb79e6da3f8448a2` | USE-48 (dark theme) |
+| Sign in - Signed out everywhere | `eac10d28b538432cb8b9ffd2daa5a08d` | USE-48 |
+| Sign in - Session ended on another device | `96d0c2f2871a4196ac0c0e92377bf345` | USE-48 |
+| Settings - Sign out everywhere in the account row (variant, not taken) | `5fb0ac4fb04440c59b14d7503fff5bac` | USE-48 (variant, not taken) |
 | Search - Box empty | `39a5933ddec14954adf641c3a71db111` | USE-20 |
 | Search - Results | `426c884cc5dc4f4c9aef0ecf64c2f497` | USE-20 |
 | Search - Best 50 | `dbffe11cb4984596a83d353eb9e6bf84` | USE-20 |
@@ -66,6 +73,17 @@ Screens, all at mobile width, light theme unless marked dark:
 | Item - Delete confirm, pending, dark | `865595a659b641139ade0dd9e775f52e` | USE-45 (dark theme) |
 | Home - After delete | `6deabbcc0ea14828ba6889dfb0cd4058` | USE-45 |
 | Home - Row delete button (variant, not taken) | `272fd076815648c1bce268796fddbe72` | USE-45 (variant, not taken) |
+| Settings - Export section | `8134330d74494daab980d61ff16957cf` | USE-46 |
+| Export - Ready, 5 parts | `2bc85c92c7a04c359e95af2625d38732` | USE-46 |
+| Export - Building part 2 of 5 | `e01e8758881e42cfb86cd7e546f5fb03` | USE-46 |
+| Export - Part 2 of 5 ready to save | `e1a9e01cd2e1429b8f327fe0e1b7a2d6` | USE-46 |
+| Export - Part 2 saved, next part | `ae63f6bcd8c84c238f3a04f6641442fc` | USE-46 |
+| Export - Finished, 4 images missing | `4af91acbd29743d7bcf41d37deab4089` | USE-46 |
+| Export - Weekly image limit | `642a39fda0b04ed48361cc133b5ef2af` | USE-46 |
+| Export - Leave confirm | `43711c5042cf4b649ca39be27fe6d6df` | USE-46 |
+| Export - Stopped, account changed | `86ea60bc57b74c62a86426fc4366b457` | USE-46 |
+| Export - Building part 2 of 5, dark | `71dd00a0e23a4c649b6a61f1bbd331c2` | USE-46 (dark theme) |
+| Export - Ready, one part, desktop | `75523d08d5c6403dbe09829c21ddaa5d` | USE-46 (desktop, 1280px) |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -303,7 +321,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
-**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45); it still never appears on a page itself, only inside a confirmation.
+**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45) and of [Sign out everywhere](#sign-out-everywhere-use-48); it still never appears on a page itself, only inside a confirmation.
 
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used once: "Delete item" at the end of the item page (USE-45).
 
@@ -769,6 +787,171 @@ The settings page is built to this section. These are the places where the build
 - **Returning by "Settings" after leaving by "Back"** in the same visit otherwise shows the page as it was left, so "Last used" is not read again until the page is loaded again.
 - **Focus outline on a row after revoking.** On a phone the 2px `accent` outline sits 2px inside the row, within its 16px padding. From 768px, where the row has no side padding, it sits 2px outside the row, so it never touches the label.
 - Looked at in Chrome against a production build: desktop in the dark theme (empty, create sheet with "Enter a label.", the refused-label error, the token step, Escape and a tap outside on the token step, leave without copying, copied, revoke confirmation, revoked row, ten active tokens, hostile and long labels); a 390px frame in the light theme (list, two-line labels, revoke confirmation, token step, copy failed, out of date) and in the dark theme at 200% text; keyboard order and focus on open and close of every sheet. In the fix round: the browser's Back from the token step, then Forward, and then home's "Settings"; Back and Forward from the leave step; after each, no copy of the token anywhere in the document and no dialog open. Signed out while revoking and while creating, after the session cookie was cleared by the page's own sign-out form. The top bar at 320px and 200% text on home, settings and an item. Not seen in a browser, covered by render tests only: loading, could not load and "Try again", signed out on "Try again", "Creating…", "Revoking…", could not create, could not revoke, an eleventh token refused, the create sheet at phone width, a real phone, a screen reader.
+
+## Sign out everywhere (USE-48)
+
+The owner ends every session at once, from settings, after one confirmation: every browser and the installed app, this one included, then need a new code. Capture tokens keep working. The mechanics are in the architect's plan in USE-48 (section 7 lists the states); this section covers what the screens show and say.
+
+The design assumes the plan's **per-request session check** (other devices are refused at their next request). That needs the owner's decision; if it is declined, swap the lines marked "without the check" below and change nothing else.
+
+Stitch: Settings - Sign out everywhere, idle; Settings - Sign out everywhere confirm; Settings - Sign out everywhere failed; Settings - Sign out everywhere, working, dark; Sign in - Signed out everywhere; Sign in - Session ended on another device; Settings - Sign out everywhere in the account row (variant, not taken). All phone width. The other states are in the tables below, in words.
+
+### Where it lives
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Its own block under the account row | The account row is unchanged ("Signed in as …", "Sign out"). Below it, one paragraph that says what it is for, then an outlined "Sign out everywhere". Stitch: Settings - Sign out everywhere, idle | **Taken** (designer's recommendation). The paragraph says when to use it (a lost phone or laptop), so nobody presses it to sign out normally. The two buttons are on different lines, so a thumb going for "Sign out" does not land on it |
+| B. A second button in the account row | "Sign out" and "Sign out everywhere" side by side, no explanation. Stitch: Settings - Sign out everywhere in the account row (variant, not taken) | Not taken. Two outlined buttons with nearly the same words, side by side, invite the wrong one; nothing says why to use the second; at 320px or 200% text they stack anyway |
+
+The settings page order (under [Settings page order](#settings-page-order)) does not change: Account stays last.
+
+### The control
+
+Stitch: Settings - Sign out everywhere, idle.
+
+| Element | Measurement and style |
+|---|---|
+| Account row | Unchanged (see [Page layout](#page-layout)) |
+| Paragraph | 24px below the account row. `body-sm`, `muted`. 16px side margins, as the account row |
+| "Sign out everywhere" | 12px below. **Button, outlined** (not danger), 48px tall, as wide as its label plus 16px side padding, left aligned, at every width. `accent` label, no icon |
+| Bottom padding | 40px plus the safe area, as before, now below this button |
+
+| Element | Text |
+|---|---|
+| Paragraph | Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email. |
+| Button | Sign out everywhere |
+
+- **Not red on the page.** It is a safety control the owner should feel free to reach for, and it loses nothing saved. The danger colour is kept for the confirming button, as with "Revoke token".
+- **Tab order:** after "Sign out", last on the page.
+
+### The confirmation
+
+Stitch: Settings - Sign out everywhere confirm (focus on "Cancel"). The Sheet as an alert dialog, the revoke and delete confirmations' pattern; from 768px the 480px dialog.
+
+Contents, top to bottom:
+
+| Element | Measurement and style |
+|---|---|
+| Header row | Heading on the left, close button on the right |
+| Paragraph | 12px below. `body-sm`, `foreground` |
+| Lines | 12px below, 8px apart. Each: a 16px icon aligned with its first line, 8px gap, text in `meta`, `muted` |
+| "See your capture tokens" | Directly under the token line's text, indented with it. Text button, `accent`, underlined, `label` size, at least 44px tall |
+| Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. 16px error icon (the shared error line) and the message in `label`, `danger`. An alert region |
+| Danger button | 24px below the last line (or 12px below the error). **Button, danger**, full width |
+| Outlined button | 12px below. 48px tall, full width |
+
+| Element | Text |
+|---|---|
+| Heading | Sign out everywhere? |
+| Paragraph | Every browser and the installed app, this one included, will need a new code from your email to get back in. |
+| Line, clock icon: when (with the check) | Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes. |
+| Line, clock icon: when (**without the check**) | Other devices may stay signed in for up to an hour. |
+| Line, key icon: 1 or more active tokens | Your 3 active capture tokens keep working. Revoke any you don't recognize. (1: "Your 1 active capture token keeps working. Revoke it if you don't recognize it.") |
+| Line, key icon: no active tokens | You have no active capture tokens. (no link) |
+| Line, key icon: the token list could not be read | Capture tokens keep working. Revoke any you don't recognize. |
+| Token link | See your capture tokens |
+| Line, upload icon: only while an import is running or paused on this device | The import running on this device stops. Items it already saved stay. |
+| Danger button | Sign out everywhere |
+| Danger button while working | Signing out… |
+| Outlined button | Cancel |
+| Close button, accessible name | Close |
+
+- **The count** is the number of active (not revoked) tokens in the list the page already holds; no extra request. It is a numeral.
+- **"See your capture tokens"** closes the sheet without doing anything, scrolls the "Capture tokens" heading to the top and moves focus to it (tabindex -1, no visible outline). It is a button, not an anchor link, because the page behind a modal cannot be reached.
+- **The pictures sentence** comes from the residuals in threat 121: signed image links already issued stay valid, up to 10 minutes from home. It is said because "private by default, and visibly so" means not overstating what the button does.
+- "Cancel", the close button, Escape and a tap on the scrim close the sheet and change nothing. Focus returns to "Sign out everywhere".
+
+### Working
+
+Stitch: Settings - Sign out everywhere, working, dark. The danger button reads "Signing out…". Both buttons and the close button are `aria-disabled`; Escape, the scrim and the token link do nothing; a second press sends nothing. Focus stays on the danger button. No spinner: the word carries it.
+
+### Answers
+
+| Answer | What shows |
+|---|---|
+| Done (`ok`) | A full load of the sign-in page, which shows the done line. See [After signing out everywhere](#after-signing-out-everywhere). Nothing on the settings page says "done" first |
+| No usable answer (offline, the request did not get through) | Sheet stays. Error area: "Couldn't sign out everywhere. Nothing changed: you're still signed in on every device. Check your connection and try again." The button reads "Sign out everywhere" again and is the retry. Stitch: Settings - Sign out everywhere failed |
+| A server error (5xx), or `forbidden` | Sheet stays. "Couldn't sign out everywhere. Nothing changed: you're still signed in on every device. Something went wrong on our side. Try again." |
+| `signed_out`: this browser was already signed out | Sheet stays. Error area: "You've been signed out here, so no other device was signed out. Sign in again, then sign out everywhere." with the text button "Sign in again" directly below, as elsewhere |
+| `account_changed`: the tab is out of date | Home's out-of-date notice replaces everything below the top bar, and the sheet goes with it. Its paragraph gains a second sentence: "No device was signed out." |
+
+- **"Nothing changed: you're still signed in on every device."** is in every failure, as "It is still active." is in a failed revoke. Someone whose phone was just stolen must not believe it worked.
+- **A refusal never looks like Done.** The architect's plan sends `signed_out` straight to sign-in; this design keeps the sheet open instead, because a sign-in page right after pressing would read as success while every other device is still signed in. This needs the architect's and developer's agreement.
+- **An answer that was lost after the server acted.** If the request reached the sign-in service and only the reply was lost, the other sessions are gone though the sheet says "Nothing changed". After a no-usable-answer failure the page asks the session check once; if it says signed out, the page loads sign-in **without** the done line (the app cannot confirm it). The next device to be used then shows that it worked.
+
+### After signing out everywhere
+
+On this device: the same clean-up as "Sign out" (marker, import records, share inbox; architect's plan), then a full load of `/sign-in`.
+
+**Done line on sign-in.** Stitch: Sign in - Signed out everywhere. 24px below the tagline and 24px above the "Sign in" heading, the sign-in column's side margins. No box, no close button, it does not fade:
+
+| Part | Text and style |
+|---|---|
+| Line 1 | 16px check-circle icon, 8px gap, "Signed out on every device." in `label` weight 500, `foreground` |
+| Line 2 (with the check) | "Each one needs a new code to get back in." in `meta`, `muted`, under line 1's text |
+| Line 2 (**without the check**) | "Other devices may stay signed in for up to an hour." |
+
+- It is text only. A link that fakes it shows a harmless sentence. It shows once: after the load the marker that asked for it is removed from the address, so a reload shows the plain sign-in page.
+- It goes when the owner presses "Send code".
+
+**Another device, afterwards.** Stitch: Sign in - Session ended on another device. When the device next loads anything it lands on sign-in. When the ended marker is present (architect's plan, section 5), the same kind of line shows in the same place:
+
+| Part | Text and style |
+|---|---|
+| Line 1 | 16px info-circle icon, 8px gap, "You were signed out on this device." in `label` weight 500, `foreground` |
+| Line 2 | "Sign in again to continue. If you didn't do this, sign in and check your capture tokens in Settings." in `meta`, `muted` |
+
+- Not in `danger`: being signed out is expected after the owner pressed the button on another device. Line 2 covers the case where they did not (threat 122) without alarming the usual case.
+- The marker and this line are part of the owner's question 2 in the plan. Without the marker, the device shows the plain sign-in page; nothing else changes.
+- An open page on that device that has not been used shows what it showed until its next request or until it comes back to the front (existing checks), then goes to sign-in.
+
+**Other tabs of this browser** follow the existing session signal into sign-in, without the done line.
+
+### Loading and out of date
+
+| State | What shows |
+|---|---|
+| Loading (`SettingsLoading`) | The paragraph shows. In place of the button, a `sunken` block 48px tall and 192px wide, as "Create a token" has. "Sign out" works, as today. No control is shown that cannot work |
+| Tab out of date | Home's notice replaces the account section with everything else, as today |
+| Could not load the token list | The control works. The confirmation uses the "could not be read" token line |
+
+### Focus and announcements
+
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph and the lines that show, in order. The token link is not in the description.
+- **Closing without acting.** Focus returns to "Sign out everywhere". After the token link, focus goes to the "Capture tokens" heading.
+- **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button. If the message pushes it out of view, the sheet scrolls so it is in view.
+- **Done line and ended line on sign-in.** In a polite status region, filled after the page loads so each is announced once. Focus goes where the sign-in page already puts it.
+- **Never in an announcement or an attribute:** the address, a token label or a session detail.
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** The control is at the end of settings; the confirmation's buttons are in the lower half of the screen, in thumb reach.
+- **Desktop.** From 768px the 640px column; the button stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, with a 1px `border` on all sides, appearing at once.
+- **320px and 200% text.** The paragraph and lines wrap; icons keep 16px and align with the first line. When the sheet is taller than the screen less 24px, it scrolls inside its frame, header row included, and focus on "Cancel" scrolls into view. Buttons never clip their labels.
+- **Dark theme.** Tokens only. Stitch: Settings - Sign out everywhere, working, dark. The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1; the lines are `muted` `#A99F92`, 6.9 to 1; the token link is `accent` `#8FC7B4`, 9.4 to 1.
+- **Not by colour alone.** Failures have an error icon and words; the done line a check icon; the ended line an info icon. The page button and the danger button differ by place and wording, not only by colour.
+
+### Do not approximate
+
+- One confirmation, focus starting on "Cancel", which cannot be closed while "Signing out…" shows.
+- The confirmation says this device is included, when other devices are signed out, and that capture tokens keep working, with the live count and the way to the token list.
+- Every failure says "Nothing changed: you're still signed in on every device."
+- A `signed_out` or `account_changed` answer never leads to the done line.
+- The done line shows only after a confirmed `ok`, and is text only.
+- "Sign out everywhere" on the page is outlined, not red; the danger colour is only inside the confirmation.
+- "Sign out" stays a form post, unchanged.
+
+### Awaiting decisions (USE-48)
+
+- **The per-request session check** (plan, question 1). With it, the copy above; without it, the two lines marked "without the check". Awaiting the owner's decision.
+- **The ended marker and the "You were signed out on this device." line** (question 2). Awaiting the owner's decision.
+- **The 5-minute check while a tab is visible** (question 5) changes no wording: "the next time they load anything" stays true, and the check only makes it sooner. Awaiting the owner's decision.
+- **`signed_out` keeps the sheet open** instead of going to sign-in, as the plan proposed. Designer's recommendation; for the architect and developer to agree.
+- **"Also revoke recent tokens"** (question 3) is not designed. If wanted later, it is a checkbox in this confirmation, off by default, under the token line.
+
+### Built in USE-48
+
+- **The sheet's `signed_out` state is a fallback that is rarely seen.** When this browser's session has already ended, the proxy answers the press before the server function can, and the page lands on sign-in with "You were signed out on this device." instead; the sheet's message stays for the case where the proxy let the request through.
 
 ## Item detail (USE-21)
 
@@ -1471,8 +1654,9 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 | 1 | New items | USE-25 |
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
-| 4 | Capture tokens | USE-17 |
-| 5 | Account | USE-17 |
+| 4 | Export | USE-46, see [Export](#export-use-46) |
+| 5 | Capture tokens | USE-17 |
+| 6 | Account | USE-17 |
 
 40px between sections, as between "Capture tokens" and "Account" today. "New items" sits 24px below the page heading, where "Capture tokens" sat. If USE-25 ships before USE-22, "Save from other apps" is simply absent.
 
@@ -2173,6 +2357,308 @@ Built as specified above, with these notes for review:
 - **Checked in a browser** in QA and in design review (PR 44, head e2b5228): every status, every kind of sheet, every answer, and home after a delete from home, from search and opened directly, at 375px, 320px, 200% text and 1280px, in light and dark, by keyboard.
 - **Awaiting the owner's decision** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
 
+## Export (USE-46)
+
+The owner downloads everything they have saved, as zip files other tools can read. The browser builds each file; nothing of the export is kept on the server. The architect's plan is in USE-46 ("Agent notes: architect's plan"), including the format and its 18 screen states. This section covers what the screens show and say.
+
+Stitch: Settings - Export section; Export - Ready, 5 parts; Export - Building part 2 of 5; Export - Part 2 of 5 ready to save; Export - Part 2 saved, next part; Export - Finished, 4 images missing; Export - Weekly image limit; Export - Leave confirm; Export - Stopped, account changed; Export - Building part 2 of 5, dark; Export - Ready, one part, desktop. The other states are in the tables below, in words.
+
+### Decisions
+
+- **A page, not a sheet.** `/export`, a page of the signed-in app, laid out as the import page is. An export can take many minutes, comes in parts, and must ask before it is left; a sheet suits none of that.
+- **Reached from Settings only**, in a new "Export" section after "Import". Not on home, not in the top bar: it is a rare task, and home is for finding.
+- **Counting starts when the page opens.** The architect's Idle and Planning states share one screen: the explanation shows at once and the counts fill in below it. Counting reads no images and costs nothing against any limit, so a "Count" button would only add a step. The first button the owner meets is "Start export".
+- **One part at a time, and the owner moves on.** After "Save part 2 of 5" the page waits for "Build part 3 of 5" instead of starting part 3 by itself. Variants considered:
+
+| Variant | What happens after "Save part n of M" | Verdict |
+|---|---|---|
+| A. Carry on by itself | Part n+1 starts building at once | Not taken. Part n must be let go when the next part starts (one part in memory at a time), and a browser that asks where to save may still be using it. On a phone that would lose the file the owner thinks they saved |
+| B. The owner presses "Build part n+1 of M" | Part n stays saved-able ("Save part n again") until the next part starts | **Taken** (designer's recommendation). One more press per part, on a task done rarely, in exchange for never losing a part |
+
+- **No pause button.** Cancel only. A lost connection pauses by itself, as import does.
+- **"Not encrypted" is said four times:** in the Settings section, before starting (in full), as a quiet line while building, and when done.
+- **The weekly image limit is known before starting.** See **Weekly image limit** under [States](#states-3) for the one addition to the plan's contract.
+- **No list of missing images.** Counts and a reason in words, never item ids or titles (the plan's state 8).
+
+### Settings section
+
+The settings page order becomes:
+
+| Order | Section | Issue |
+|---|---|---|
+| 1 | New items | USE-25 |
+| 2 | Save from other apps | USE-22 |
+| 3 | Import | USE-24 |
+| 4 | **Export** | USE-46 |
+| 5 | Capture tokens | USE-17 |
+| 6 | Account | USE-17 |
+
+Stitch: Settings - Export section. 40px above, as between every section.
+
+| Element | Spec | Text |
+|---|---|---|
+| Section label (`h2`) | `caps`, `muted`, hairline below | Export |
+| Paragraph | 16px below. `body-sm`, `muted` | Download everything you've saved: your items, your links as bookmarks, and every image, as files other apps can open. |
+| Line | 8px below. 16px warning-triangle icon, `meta`, `muted` | The files aren't encrypted. |
+| Button | 16px below. Outlined, 48px, 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export` | Download everything |
+
+The section shows the same way in every state of the settings page; it reads nothing from the server.
+
+### Page layout
+
+`/export`. Phone, 16px side margins; from 768px, the 640px centred column. The import page's layout table applies ([Page layout](#page-layout-1) under Screenshot import): status line, heading (`h1`), paragraph, progress bar, counts, notes, buttons stacked on a phone and side by side from 768px, 40px plus the safe area at the bottom. Browser tab title: "Export · Tuckaway". Top bar right action: "Back", a step back in history, or Settings when there is no history.
+
+**The explanation** (shown before the export starts: counting, plan ready, empty, too large, could not count, weekly limit). Stitch: Export - Ready, 5 parts.
+
+| Element | Spec | Text |
+|---|---|---|
+| Heading | `heading`, 24px below the top bar | Download everything |
+| Paragraph | 12px below. `body-sm`, `muted` | Everything you've saved, as files other apps can open. Your browser saves them where it saves downloads. |
+| What's in it | 16px below. Three quiet lines: 16px icon, 8px gap, `meta`, `muted`, 8px apart | (list icon) Your items, with links, notes, titles, summaries, tags, read text and dates / (bookmark icon) Your links as a bookmarks file most browsers can import / (image icon) Every image, as it was saved |
+| Not encrypted | 20px below. 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`. No box, no fill, no colour: the icon and the words carry it, as the token warning does | These files aren't encrypted. Anyone who opens them can read everything you've saved, including your notes and images. |
+| Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Your export |
+| Then | The plan block for the state, below | |
+
+**Summary rows** (not a new component: the import page's Counts in their row form, at every width). Label on the left in `body-sm` `foreground`, value on the right in `body` weight 500 with tabular figures, 14px top and bottom padding, at least 48px tall, hairline between rows and below the last. A `dl`. When the label and value do not fit on one line (320px at 200% text), the value drops below the label, left aligned.
+
+**Numbers and sizes.** Counts with thousands separators (3,012). Sizes in decimal units, as phones and computers show file sizes: below 1 MB "under 1 MB"; below 1,000 MB whole megabytes ("246 MB"); from there gigabytes with two decimals ("1.02 GB"). A size the plan does not know exactly (the whole export, whose item text is not yet fetched) is prefixed "About".
+
+### States
+
+The architect's state numbers are in brackets.
+
+**Counting** [1, 2]. The explanation, then under "Your export": 16px spinner (clock icon with reduced motion) in `pending`, 8px gap, "Counting what you've saved…" in `label` `pending`; then, 24px below, a `sunken` block 52px tall in place of "Start export" (192px wide from 768px). No button that cannot work is shown.
+
+**Plan ready** [3]. Stitch: Export - Ready, 5 parts (phone) and Export - Ready, one part, desktop.
+
+| Element | One part | Several parts |
+|---|---|---|
+| Summary rows | Items 214 / Images 38 / Size About 41 MB | Items 3,012 / Images 2,980 / Size About 1.02 GB / Parts 5 |
+| Row, only when the plan marks images missing | Images missing 4, value in `danger` with a 16px error icon after it | same |
+| Line under the rows, only with missing images (16px error icon, `meta`, `muted`) | 4 images' files weren't found. Their items are still exported, marked as missing an image. | same |
+| Parts line, 16px below. `body` weight 500 | None | Your export comes in 5 parts |
+| Parts paragraph, 4px below. `body-sm`, `muted` | None | Each part is up to 250 MB, so your browser can hold it while it's built. Part 1 has all your items and links and the first images. The other parts hold images. You save each part with its own button. |
+| Note, phone (16px phone icon) | Keep this screen open until the file is saved. If you leave, the export stops and starts again from the beginning. | Keep this screen open until the last part is saved. If you leave, the export stops and starts again from the beginning. |
+| Note, desktop (16px window icon) | Keep this tab open until the file is saved. You can use other tabs meanwhile. | Keep this tab open until the last part is saved. You can use other tabs meanwhile. |
+| Primary button, 20px download icon | Start export | Start export |
+
+"Images" counts the images that will be in the export; "Images missing" is not part of it. "250 MB" is the plan's part size (`EXPORT_PART_BYTES`), written from the constant, never typed in the copy. The phone note shows below 768px and the desktop note from 768px.
+
+**Building part n of M** [4, 5]. Stitch: Export - Building part 2 of 5, and its dark render.
+
+| Element | Text |
+|---|---|
+| Status line (spinner, `pending`) | Exporting… |
+| Heading | Building part 2 of 5 (one part: "Building your export") |
+| Paragraph, part 1 while items are gathered [4] | Gathering your items: 1,200 of 3,012. |
+| Paragraph, part 1 after that | Your items are gathered. Now the images. |
+| Paragraph, later parts | Part 1 is saved. When this part is built, you'll save it with a button here. (from part 3: "Parts 1 and 2 are saved." and so on) |
+| Progress bar | The import page's bar. The whole export's share done, by image bytes; it does not move while items are gathered |
+| Counts (three columns) | Images "248 of 610" (this part) / Size "98 of 246 MB" (this part) / Couldn't download "0" (this part; above zero in `danger` with the error icon) |
+| Note, phone (phone icon) | Keep this screen open. If you switch apps or lock the phone, the export waits until you come back. |
+| Note, desktop (window icon) | Keep this tab open. You can use other tabs meanwhile. |
+| Note (warning-triangle icon) | These files aren't encrypted. |
+| Outlined button | Cancel export |
+
+- The paragraph's item count changes as pages arrive; it is not a live region (see Announcements).
+- A screen wake lock is held while a part builds, as during an import, and released when it is ready. Nothing shows if the browser refuses it.
+- **Cancel export** asks first, as an alert dialog: heading "Stop this export?", paragraph "Parts 1 and 2 are saved. The rest of the export won't be built." (nothing saved yet: "Nothing has been saved yet."), primary "Stop export", outlined "Keep exporting" (focus starts here). Stopping drops everything held and returns to Plan ready, counted again.
+
+**Part ready** [6]. Stitch: Export - Part 2 of 5 ready to save.
+
+| Element | Text |
+|---|---|
+| Status line (check-circle, `foreground`) | Part 2 ready (one part: "Ready") |
+| Heading | Part 2 of 5 is ready (one part: "Your export is ready") |
+| Paragraph | Save it now. The next part is built after this one is saved. (last part: "Save it now. It's the last part." One part: "Save it now.") |
+| Progress bar | As while building |
+| Summary rows | This part 246 MB / Images in it 610 / Couldn't download 0 (above zero: `danger` with the error icon). Part 1 adds a first row "Items 3,012" |
+| Primary button, 20px download icon | Save part 2 of 5 (one part: "Save export") |
+| File name, 8px below, `meta`, `muted`, left aligned, wrapping anywhere | tuckaway-export-2026-12-06-part-2-of-5.zip (one part: tuckaway-export-2026-12-06.zip) |
+| Outlined button | Cancel export |
+
+- The press is a plain download of the built file. The file name's date is the device's own date when the export started.
+- Sizes here are exact: the part is built.
+
+**Some images missing in a part** [9]. Part ready, with a count above zero. Under the summary rows, 12px below, a line with a 16px error icon in `meta` `muted`: "3 images couldn't be downloaded. Save the part as it is, or try them again first." Between the primary and the cancel button, an outlined button "Try the 3 again", which fetches only those images and builds the part again (status and heading return to Building). Saving as it is lists them in the part's `missing.json`, as the plan says.
+
+**Part saved** [7]. Stitch: Export - Part 2 saved, next part. Shown after "Save part n of M" for every part but the last.
+
+| Element | Text |
+|---|---|
+| Status line (download icon, `foreground`) | Part 2 of 5 sent to your downloads |
+| Heading | Ready for part 3 of 5 |
+| Paragraph | If your browser asked where to save part 2, finish that first. Part 2 is let go when part 3 starts, so this device doesn't hold both. |
+| Progress bar | The whole export's share done |
+| Summary rows | Parts saved 2 of 5 / Images exported 1,210 of 2,980 / Couldn't download 0 (whole export so far) |
+| Primary button | Build part 3 of 5 |
+| Outlined button, 20px download icon | Save part 2 again |
+| Outlined button | Cancel export |
+
+The page cannot know whether the file reached the disk (a save dialog can be cancelled), so it says "sent to your downloads", never "saved", and keeps "Save part 2 again" until part 3 starts. See [For the architect and developer](#for-the-architect-and-developer).
+
+**Done** [8]. Stitch: Export - Finished, 4 images missing. Shown after the last "Save".
+
+| Element | Text |
+|---|---|
+| Status line (check-circle, `foreground`) | Done |
+| Heading | Export finished |
+| Paragraph | 3,012 items and 2,976 images in 5 files, named tuckaway-export-2026-12-06-part-1-of-5.zip and so on. (one part: "214 items and 38 images in tuckaway-export-2026-12-06.zip.") |
+| Summary rows | Items / Images / Files / Images missing (only above zero, `danger` with the error icon) |
+| Missing line, only above zero (16px error icon, `meta`, `muted`) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. |
+| Not encrypted, 20px below (warning-triangle, `body-sm` weight 500, `foreground`) | These files aren't encrypted. Keep them somewhere only you can open, and delete copies you don't need. |
+| Primary button | Done (goes to Settings and drops everything held) |
+| Outlined button, 20px download icon | Save part 5 again (one part: "Save again") |
+
+"Images missing" adds the plan's missing images and those that could not be downloaded. The reason is said in words; no id, title or list is shown.
+
+**Weekly image limit** [10]. Stitch: Export - Weekly image limit (before starting).
+
+The plan's reply gains one field: `imageAllowance: { left, fullExportFrom }`: how many images this account can still have linked in the current 7 days, and the first UTC day on which the whole export's images fit. The server already reads the 7-day sum for the cap; this sends it before the first image is asked for, so the owner learns of the limit on the first screen, not after part 1. It is the account's own count only.
+
+| Situation | What shows |
+|---|---|
+| The whole export fits (`left` ≥ images) | Plan ready as above. Nothing about the limit |
+| It does not fit, before starting | Plan ready's rows, then, in place of the parts line, paragraph, note and button: a notice with the layout of USE-38's notice (20px pause-circle icon in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`, no box). Then, if the owner offers it, the export without images |
+| Notice line 1 | Images can be exported again from 13 Dec |
+| Notice line 2 | You can export up to 4,000 images in 7 days, so pictures keep loading in the app for the rest of the month. 1,020 are left this week, and your library has 2,980. |
+| Primary button (awaiting the owner's decision) | Export without images |
+| Line under it, `meta` `muted` | Your items, notes and links, in one file. Images aren't included, and this doesn't count toward the limit. |
+| Refused part-way (429 `export_limit`, for example a second tab), status line | pause-circle, "Stopped", `pending` |
+| Heading | Weekly image limit reached |
+| Paragraph | Parts 1 and 2 are saved. The rest can be exported from 13 Dec. Then start the export again; it begins from part 1. |
+| Button | Primary "Done" |
+
+- "13 Dec" is `fullExportFrom`, written as on home (day and short month, the year only when it is not this year). It is a date, not a time, so the time-zone rule of USE-38 does not arise; the day is a UTC day and may be read a few hours early or late, which is acceptable for a weekly allowance.
+- "4,000" is `EXPORT_WEEKLY_IMAGE_CAP`, from the constant.
+- With the cap set to 0 (no image export): line 1 "Images can't be exported here", line 2 "This Tuckaway is set not to export images.", and the without-images button if offered.
+- Without the owner's "yes" to an export without images there is no button, and line 2 is the only way forward: wait.
+- No `danger`, no warning triangle: waiting is not an error, as in USE-38.
+
+**Connection lost** [11]. The import page's rule: the first button is the same element in every running state, so focus is not lost.
+
+| Element | Text |
+|---|---|
+| Status line (cloud-off, `foreground`) | Paused |
+| Heading | Connection lost |
+| Paragraph | Part 3 of 5 is waiting. It carries on by itself when you're back online. (one part: "Your export is waiting. …") |
+| First button | Try now (primary below 768px, outlined from 768px) |
+| Second button | Cancel export |
+
+Counts and the bar stay. A part already built and ready to save can still be saved offline: Part ready does not change when the connection goes.
+
+**Account changed** [12]. Stitch: Export - Stopped, account changed. Status line error icon, "Stopped", `danger`. Heading "Export stopped". Paragraph "This tab is signed in to a different account now. Nothing more was downloaded, and the part being built was dropped. Reload to continue as that account." Outlined "Reload". Everything else goes: counts, bar, file names, notes. The top bar shows the wordmark alone, as on every page that is out of date. Files already saved stay on the device; the page does not mention them, since they are the other account's.
+
+**Signed out** [13]. Status line padlock, "Stopped", `foreground`. Heading "You've been signed out". Paragraph "Parts 1 and 2 are saved. Sign in again, then start the export again from the beginning." (nothing saved: "Nothing was saved. Sign in again, then start the export again.") Primary "Sign in again", a link to `/sign-in`. Held parts are dropped.
+
+**Server error** [14].
+
+| When | What shows |
+|---|---|
+| Counting, server error | In place of the counting line, error icon and "Couldn't count what you've saved. Something went wrong on our side. Try again." in `label` `danger`, then an outlined "Try again" 12px below |
+| Counting, no usable answer | "Couldn't count what you've saved. Check your connection and try again." and "Try again" |
+| Building, after the plan's retries | Status line error icon, "Stopped", `danger`. Heading "Export stopped". Paragraph "Something went wrong on our side while building part 3. Parts 1 and 2 are saved." Primary "Try part 3 again", outlined "Cancel export" |
+
+"Try part 3 again" builds that part again from the plan already held; it does not start over.
+
+**Empty account** [15]. The heading, then in place of everything else: "Nothing to export yet" in `body` weight 500, and 4px below in `body-sm` `muted`: "Once you've saved something, you can download it here." No button, no warning, no counts.
+
+**Too large** [16]. The explanation, then under "Your export", error icon and in `label` `danger`: "Your library is too large to export here: more than 20,000 items or 10,000 images. Nothing was downloaded." No button. The numbers come from the plan's limits.
+
+**Leaving mid-export** [17]. Stitch: Export - Leave confirm.
+
+| Leaving by | What happens |
+|---|---|
+| "Back" or the wordmark while a part builds, is ready, is saved but the next not built, or the export is paused | An alert dialog (the Sheet; the 480px dialog from 768px). Focus starts on "Keep exporting" |
+| The same in Plan ready, Done, stopped states, empty, too large | Leaves at once. Nothing is lost that is not already saved |
+| The browser's Back, a reload, closing the tab | While a part builds or a built part has not been sent: the browser's own "leave this page?" prompt (`beforeunload`), where the browser shows one. Its wording is the browser's. Phones often do not show it |
+| The page hidden by the router (Back, Forward) | The run stops and everything held is dropped, as the plan says. Coming back shows the page fresh, counting again |
+| Switching apps or locking the phone | Not leaving. The export waits and carries on, as the phone note says |
+
+| Element | Text |
+|---|---|
+| Heading | Leave the export? |
+| Paragraph, some parts saved | Parts 1 and 2 are saved. Part 3 isn't finished, and it and the parts after it will be lost. To get them, you'd start the export again from part 1. |
+| Paragraph, nothing saved yet | Nothing has been saved yet. If you leave, the export is lost and you'd start again from the beginning. |
+| Paragraph, one part | Your export isn't saved yet. If you leave, it's lost and you'd start again. |
+| Primary button | Keep exporting |
+| Outlined button | Leave |
+
+The token page does not use `beforeunload` because the token is cheap to replace. Here a lost part costs minutes and counts against the weekly image limit, so the browser's prompt is worth its rough wording on desktop.
+
+**Phone** [18]. The phone notes above are the memory wording: they ask the owner to keep the screen open, not to close other apps. If the phone check lowers the part size for small screens, the copy follows the constant and says nothing more.
+
+### Announcements
+
+One polite status region and one alert region, as on the import page. Nothing else is live.
+
+| Moment | Region | Text |
+|---|---|---|
+| Counting finished | status | Ready to export: 3,012 items and 2,980 images, in 5 parts. (one part: "…, in one file.") |
+| Export starts | status | Export started. |
+| A part is ready to save | status | Part 2 of 5 is ready to save. (one part: "Your export is ready to save.") |
+| Part sent to downloads | status | Part 2 of 5 sent to your downloads. |
+| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero) |
+| Connection lost | alert, once | Connection lost. The export carries on when you're back online. |
+| Back online | status | Export resumed. |
+| Weekly limit reached part-way | alert | Weekly image limit reached. Parts 1 and 2 are saved. |
+| Signed out | alert | You've been signed out. The export stopped. |
+| Account changed | alert | Export stopped. This tab is signed in to a different account now. |
+| Server error while building | alert | Export stopped. Something went wrong on our side. |
+| Could not count | alert | The error text as shown |
+
+- **Never announced:** each image, each items page, the counts or bar as they change, file names, sizes as they grow.
+- Same text twice in a row is announced again by emptying the region first; each announcement stays at least 1.5 seconds before the next replaces it (the import page's rules).
+
+### Focus
+
+- On arrival, focus goes to the `h1` (tabindex -1, no visible outline).
+- Counting finished: focus stays where it is; the status region says so.
+- "Start export", "Build part n", "Try part n again", "Try the 3 again": focus goes to the `h1`, whose text has changed.
+- **A part becomes ready:** focus goes to "Save part n of M". It is the only thing to do, its name says what it does, and the status region has just said why.
+- After "Save part n of M": focus goes to "Build part n+1 of M" (Part saved), or to the `h1` "Export finished" (Done).
+- Connection lost and back: focus stays on the first button, whose label changes.
+- Stopped, Signed out, Account changed, Weekly limit part-way: focus goes to the `h1`.
+- Dialogs (leave, cancel): focus starts on the safe button and returns to the control that opened it when closed without acting.
+- Tab order: wordmark, "Back", then the page's buttons in order.
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** Buttons in the page flow, never pinned. On a 390 by 844 screen "Save part n of M" is in the lower half, in thumb reach. The explanation scrolls; "Start export" is below the fold on a phone, which is accepted: the warning must be passed on the way to it.
+- **Desktop.** The 640px column. Buttons as wide as their labels plus 20px side padding, side by side, left aligned. Stitch: Export - Ready, one part, desktop.
+- **320px.** Summary rows stay rows; long file names wrap anywhere; the counts become rows when a column would be narrower than 88px (the import page's rule). Nothing scrolls sideways.
+- **200% text.** Everything grows and wraps; the bar stays 8px; icons keep their size and align with the first line; summary values drop under their labels when they do not fit beside them.
+- **Dark theme.** Tokens only. Stitch: Export - Building part 2 of 5, dark. Check on the real screen: the bar `#8FC7B4` on `#2E2924`; "Exporting…" in `#E0B565`; missing counts in `#F2A69E`; the warning line in `foreground`.
+- **Not by colour alone.** Every status has an icon and a word; missing images have an error icon and a sentence; the weekly notice has the pause icon and words.
+
+### Do not approximate
+
+- "These files aren't encrypted." appears in Settings, before starting (with "Anyone who opens them can read everything you've saved, including your notes and images."), while building, and when done. Never softened, never hidden behind a link.
+- One part held at a time. "Save part n of M" is pressed by the owner; the next part is built only after "Build part n+1 of M".
+- "Sent to your downloads", never "saved", for a part handed to the browser.
+- No item id, title, address or file name of saved content anywhere on the page, in an announcement or in an attribute. File names shown are only the export's own fixed names.
+- No progress bar role and no live region on the counts.
+- An account change drops every count and number from the page.
+- Leaving with the app's own controls asks first while anything unsaved is held; "Keep exporting" is the default.
+- The weekly limit notice uses `pending` and the pause icon, never `danger`.
+- Sizes in decimal units; part size, weekly cap and the 20,000 / 10,000 limits come from the constants.
+
+### For the architect and developer
+
+Two places where this design asks for something the plan does not yet say:
+
+- **`imageAllowance` in the plan reply** (`left`, `fullExportFrom`), so the limit is shown before starting. Read through the session, own rows only, as the cap check already is.
+- **When a built part is let go.** The plan revokes the `blob:` address 60 seconds after the click. This design keeps "Save part n again" until the next part starts, Done is pressed, the export is cancelled or the page is hidden, because a save dialog can outlast 60 seconds. Only one part is ever held, so memory is unchanged. If the architect keeps the 60-second rule, "Save part n again" must instead build the part again, which costs its images against the weekly limit again; the design prefers keeping it.
+
+### Awaiting the owner's decision (USE-46)
+
+- **Export without images** when the weekly limit is reached (the button and its line). The format of that file (each image item's `image` marking it left out) is for the architect if the owner says yes.
+- **The weekly cap** (proposed 4,000 images in 7 days) and **the part size** (proposed 250 MB). The copy follows the constants.
+- **Encryption.** The design assumes none, and says so plainly, as the plan proposes.
+- **Starting again after a stop** begins from part 1, so images of parts already saved count again against the weekly limit. Starting from a later part is not in the plan; the owner may want it if exports are often interrupted.
+- **The token label per item** ("saved with") is not exported, as the plan proposes. Nothing on the screen depends on it.
+- **Build the next part by a press** (variant B) is the designer's recommendation; variant A is listed above.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -2192,11 +2678,14 @@ Built as specified above, with these notes for review:
 - A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
 - A step that shows something once cannot be dismissed by a tap outside it or by Escape.
 - A confirmation for something that cannot be undone says so, starts on the safe button, and cannot be closed while it works. A failure says the thing is still there.
+- A control that ends sessions says when it takes effect and what it does not end (capture tokens). A failure says every device is still signed in, and a refusal never looks like success.
 - A privacy control never shows a state the server does not hold, and a failed change says which way it still is.
 - "Saved" is never shown or announced before the server has confirmed the save.
 - Long-running progress is announced at a few milestones through one status region, never on every change. Progress bars that change often are decorative, and the same numbers are on screen as text.
 - File names and other text from the device are untrusted like saved content: text nodes only, never in an attribute or an announcement.
 - A pause nobody can act on is said once, in words, with when it ends. It is not a live region on home, and spinners stop while nothing is happening.
+- A file that holds the owner's data unencrypted says so in plain words before it is made, while it is made, and after.
+- The app never says a file was saved when it only handed it to the browser.
 
 ## Stitch drift
 
@@ -2220,6 +2709,8 @@ Differences between the renders and this specification. Build to the specificati
 - On the settings screens, hairlines render grey-green, about `#C0C8C4`; they are `border`.
 - On the settings screens, the hairline under a section label runs to the screen edges while row hairlines stop at the margins. Both follow home.
 - "Settings - Tokens empty" reads "so you can turn one off"; the text is "so you can revoke one".
+- The USE-48 renders were checked by eye. Behind each "Sign out everywhere" sheet the dimmed page is invented: a bookmark icon before the wordmark, a "Settings" heading, rows with hairlines, and "Sign out everywhere" in red text. The page is "Settings - Sign out everywhere, idle", where the button is outlined with an `accent` label and no red. The danger button renders a brighter red than `danger`. The renders say "recognise"; the text is "recognize". "Settings - Sign out everywhere failed" puts "See your capture tokens" at the end of the sentence; it is on a line of its own, as in the confirm render.
+- "Settings - Sign out everywhere, working, dark" keeps the danger fill while "Signing out…" shows. The build uses the house busy style (disabled fill, muted label), as the revoke and delete sheets do.
 - Behind each settings sheet the dimmed page is invented: a padlock in the top bar, serif token labels, chevrons, a red text "Revoke", the word "Active". Ignore it; the page is "Settings - Tokens list".
 - The token in "Settings - Token reveal" is a made-up example.
 - "Share - Saved, link" shows the page title on the row; a just-shared link is pending and its title is the address without `https://`, in `muted`. Its metadata line ends with " ·", which the item row never does, and "Reading this page…" renders red-brown; it is `pending`.
@@ -2233,6 +2724,7 @@ Differences between the renders and this specification. Build to the specificati
 - On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
 - "Home - Reading paused, daily limit" has an older line 2 ("You've used today's AI limit: …", four lines long). The copy table under [AI spending ceiling](#ai-spending-ceiling-use-38) is the text. The notice's line 1 renders red-brown; it is `pending`.
 - "Import - Reading paused" draws a bookmark icon before the wordmark; there is none. Its notice renders red-brown; it is `pending`.
+- The USE-46 renders were checked by eye for "Export - Ready, 5 parts" and "Export - Part 2 of 5 ready to save" (the connector's `download_file` returns the picture); the others against Stitch's own description. Background renders `#FCF9F4` as everywhere. In "Part 2 of 5 ready to save" the file name under the button is centred; it is left aligned. Summary rows render taller than 48px; 14px padding is the spec. The page behind "Export - Leave confirm" is invented. The weekly-limit render shows "Export without images", which awaits the owner's decision.
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
 ## Directions considered
@@ -2247,9 +2739,10 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
+- Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - On an item: editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.
-- Desktop renders, and dark renders other than "Item - Delete confirm, pending, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
+- Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.

@@ -15,8 +15,16 @@ import { countsOf } from "@/lib/import/state";
 
 const n = (value: number) => value.toLocaleString("en-GB");
 
-export function ImportSection({ owner, headingClassName }: { owner: string | null; headingClassName: string }) {
-  const [unfinished, setUnfinished] = useState<{ saved: number; total: number } | null>(null);
+export type UnfinishedImport = { saved: number; total: number };
+
+/**
+ * This device's unfinished import of `owner`, read once in the browser; null
+ * until then, when there is none, or when the record cannot be read. The
+ * settings page reads it once and gives it to the import section and to
+ * "Sign out everywhere", which says the import stops.
+ */
+export function useUnfinishedImport(owner: string | null): UnfinishedImport | null {
+  const [unfinished, setUnfinished] = useState<UnfinishedImport | null>(null);
 
   useEffect(() => {
     if (!owner) return;
@@ -36,6 +44,10 @@ export function ImportSection({ owner, headingClassName }: { owner: string | nul
     };
   }, [owner]);
 
+  return unfinished;
+}
+
+export function ImportSection({ unfinished, headingClassName }: { unfinished: UnfinishedImport | null; headingClassName: string }) {
   return (
     <section aria-labelledby="import-heading" className="mt-10">
       <h2 id="import-heading" className={headingClassName}>

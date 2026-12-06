@@ -1,6 +1,7 @@
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { isInOwnFolder } from "@/lib/storage-path";
 
 import { IMAGE_LINK_SECONDS, loadItem, readTextOf, signImage, signImageLink, toItemDetail, type StoredItem } from "./detail";
@@ -115,6 +116,17 @@ type Answer = { body: Record<string, unknown> } | Refused;
 
 /** The shared shape of the three handlers: check, read the one item, answer, and write one log line. */
 async function handle(
+  request: Request,
+  id: unknown,
+  deps: ItemDetailDeps,
+  method: "GET" | "POST",
+  event: ItemLogFields["event"],
+  answer: (found: Found) => Promise<Answer> | Answer,
+): Promise<Response> {
+  return signedOutIfEnded(await handleOnce(request, id, deps, method, event, answer), deps.sessionEnded);
+}
+
+async function handleOnce(
   request: Request,
   id: unknown,
   deps: ItemDetailDeps,

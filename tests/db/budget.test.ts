@@ -11,7 +11,7 @@ import { processJob, createRunState } from "@/lib/worker/enrich";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { DEFAULT_WORKER_OPTIONS, runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { admin, anon, createAccount, createUserWithData, deleteUser, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
 import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./queue-helpers";
 
 // USE-38: the daily AI ceiling in the database. private.ai_budget sums
@@ -41,9 +41,11 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await deleteNotes(a, b);
-  // The deployment's pause is one row for the whole database: a check under
-  // far ceilings removes it, so no other test file sees a pause left here.
-  await forJob(a, { user: 1000, deployment: 1000 });
+  // The deployment's pause is one row for the whole database: a check with
+  // prices of 0 and a positive ceiling can never find it reached, so it
+  // removes the row, and no other test or file sees a pause left here.
+  const { error } = await admin.rpc("ai_budget_for_job", { ...jobArgs(a, { user: 1000, deployment: 1000 }), p_price_input: 0, p_price_output: 0, p_price_embed: 0 });
+  if (error) throw new Error(`clear the pause: ${error.message}`);
 });
 
 afterAll(async () => {
@@ -232,6 +234,26 @@ describe("one account and another", () => {
       expect(await forMe(a)).toEqual(before);
     }
     expect(before).toEqual(own(777));
+  });
+
+  it("answers a live session and refuses one that has ended, under the per-request session check (USE-48)", async () => {
+    const email = `budget-session-${randomUUID()}@example.test`;
+    const id = await createAccount(email);
+    try {
+      const client = await signInWithCode(email);
+      const live = await client.rpc("ai_budget_for_me");
+      expect(live.error).toBeNull();
+      expect(live.data).toEqual(own(0));
+      const token = (await client.auth.getSession()).data.session?.access_token;
+      if (!token) throw new Error("no session");
+      const { error: signOutError } = await admin.auth.admin.signOut(token, "local");
+      expect(signOutError).toBeNull();
+      const ended = await client.rpc("ai_budget_for_me");
+      expect(ended.error?.code).toBe("session_ended");
+      expect(ended.data).toBeNull();
+    } finally {
+      await admin.auth.admin.deleteUser(id);
+    }
   });
 
   it("keeps the record of the pause out of every user's reach", async () => {

@@ -5,6 +5,7 @@ import "server-only";
 import { z } from "zod";
 
 import { checkCaller, type CallerRefusal } from "@/lib/auth/caller";
+import { failedOrSignedOut } from "@/lib/auth/session-live";
 import { createClient } from "@/lib/supabase/server";
 
 import { logSettingFailure, readSkipAiByDefault, toSkipAiValue } from "./read";
@@ -27,7 +28,8 @@ export async function getSkipAiByDefault(owner: unknown): Promise<SkipAiResult> 
   const caller = await checkCaller(owner);
   if ("refused" in caller) return { ok: false, error: caller.refused };
   const read = await readSkipAiByDefault(await createClient(), caller.user.id);
-  return read === null ? { ok: false, error: "failed" } : { ok: true, value: read.skipAiByDefault, updatedAt: read.updatedAt };
+  // A read that failed because the session ended is answered as signed out.
+  return read === null ? { ok: false, error: await failedOrSignedOut() } : { ok: true, value: read.skipAiByDefault, updatedAt: read.updatedAt };
 }
 
 /**
@@ -52,13 +54,13 @@ export async function setSkipAiByDefault(owner: unknown, value: unknown): Promis
       .single();
     if (error) {
       logSettingFailure("Setting change", error);
-      return { ok: false, error: "failed" };
+      return { ok: false, error: await failedOrSignedOut() };
     }
     const stored = toSkipAiValue(data);
     if (data.user_id !== caller.user.id || stored === null) return { ok: false, error: "failed" };
     return { ok: true, value: stored.skipAiByDefault, updatedAt: stored.updatedAt };
   } catch (error) {
     logSettingFailure("Setting change", error);
-    return { ok: false, error: "failed" };
+    return { ok: false, error: await failedOrSignedOut() };
   }
 }

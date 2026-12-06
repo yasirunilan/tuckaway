@@ -1,6 +1,7 @@
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 
 import { captureItem, reserveUpload } from "./capture";
 import { CaptureRefused, type CaptureContext } from "./context";
@@ -27,6 +28,13 @@ export type CaptureDeps = {
   authenticate(request: Request): Promise<CaptureContext | null>;
   log: CaptureLogger;
   now(): number;
+  /**
+   * Whether the request's session cookie belongs to an ended session, asked
+   * only before a server error is sent to a request that was signed in with
+   * one: it is then answered as signed out (src/lib/auth/session-ended.ts).
+   * Never asked for a token's request.
+   */
+  sessionEnded?(): Promise<boolean>;
 };
 
 const HTTP_MESSAGES = {
@@ -159,6 +167,14 @@ function savedBody(ctx: CaptureContext, result: { id: string; skipAi: boolean | 
  */
 export type CaptureReply = { response: Response; startsRun: boolean };
 
+/**
+ * The server error, or the signed-out reply when the request came with a
+ * session that has since ended. A token's request is never asked about.
+ */
+function failed(auth: CaptureContext["auth"] | undefined, deps: CaptureDeps): Promise<Response> {
+  return signedOutIfEnded(refuse(500, "server_error"), auth === "session" ? deps.sessionEnded : undefined);
+}
+
 /** `POST /api/capture`: save a link or a note, or confirm an uploaded image. */
 export async function handleCapture(request: Request, deps: CaptureDeps): Promise<Response> {
   return (await handleCaptureRequest(request, deps)).response;
@@ -213,7 +229,7 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
     }
     // The error is not logged: a database error can quote the row it refused.
     deps.log({ event: "capture", outcome: "server_error", ms: ms() });
-    return answer(refuse(500, "server_error"));
+    return answer(await failed(auth, deps));
   }
 }
 
@@ -221,6 +237,7 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
 export async function handleUpload(request: Request, deps: CaptureDeps): Promise<Response> {
   const started = deps.now();
   const ms = () => Math.max(0, deps.now() - started);
+  let auth: CaptureContext["auth"] | undefined;
   try {
     const checked = await check(request, deps, parseUpload);
     if (!checked.ok) {
@@ -228,6 +245,7 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
       return checked.response;
     }
     const { ctx, input } = checked;
+    auth = ctx.auth;
     const result = await reserveUpload(ctx, input);
     if (result.outcome === "upload_exists") {
       deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
@@ -242,6 +260,6 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
     return reply(200, { id: result.id, upload: result.upload });
   } catch {
     deps.log({ event: "upload_reserve", outcome: "server_error", ms: ms() });
-    return refuse(500, "server_error");
+    return failed(auth, deps);
   }
 }

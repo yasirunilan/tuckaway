@@ -129,9 +129,12 @@ Apply the migrations to the hosted database too (`supabase db push`). One of the
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
 select tgname from pg_trigger where tgrelid = 'auth.users'::regclass and tgname = 'refuse_account_password'; -- expect 1 row
+select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
 ```
 
 If the hosted project refuses the trigger, the length and the hook still close the gap, but the backstop is missing; tell the team (threat 90).
+
+The third check is the session check from `20261206230000_session_liveness.sql` (USE-48): the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later. If the setting is missing, the app still sends an ended session to sign-in, but the database API answers a stolen token until it expires; tell the team (threat 124).
 
 Set the hosted values in the dashboard as above. Do not use `supabase config push`: it would copy `supabase/config.toml` to the hosted project, including the local-only code-verification limit of 1,000 and the localhost addresses. If you ever do, check and change those values first.
 
@@ -213,7 +216,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    supabase migration list                     # every migration should now be listed on both sides
    ```
    Never run `supabase config push`. It would copy the local test settings to the hosted project (threat 90).
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the two checks under "On a hosted Supabase project" above. The first should give `0`, the second one row.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the three checks under "On a hosted Supabase project" above. The first should give `0`, the second one row, the third a list that contains `pgrst.db_pre_request=guard.check_request`.
 4. **Make sure the sign-in email can reach you.** Supabase's own mail service (the default) delivers only to members of your Supabase organisation. Open Organization > Team and check that the email address you will sign in with is listed. See "Sign-in emails" below for the limits and the other choices.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard. Leave Site URL and Redirect URLs until step B4, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026.
@@ -353,8 +356,9 @@ Do these after the first deployment and after any change to the settings. Use on
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
-10. **The hosted database matches the repository.** Run the two SQL checks from step A3 again: `0`, and one row.
-11. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings.
+10. **The hosted database matches the repository.** Run the three SQL checks from step A3 again: `0`, one row, and the pre-request setting.
+11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Sign in on two browsers. In the second, open the browser's developer tools, find the `sb-...-auth-token` cookie, and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
+12. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings.
 
 ### Phones
 

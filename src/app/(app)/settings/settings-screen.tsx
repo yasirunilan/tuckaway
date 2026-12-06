@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Button, FOCUS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { signOut } from "@/lib/auth/actions";
+import { activeTokenCount } from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 import { savedAt } from "@/lib/items/detail-view";
@@ -25,12 +26,13 @@ import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { InstallSection } from "../install-guidance";
-import { ImportSection } from "./import-section";
+import { ImportSection, useUnfinishedImport } from "./import-section";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
+import { SignOutEverywhere, SignOutEverywhereLoading } from "./sign-out-everywhere";
 import { TokenSheet } from "./token-sheet";
 
 // The settings page below the top bar: the "New items" section (./new-items.tsx),
@@ -68,7 +70,8 @@ function PageHeading() {
 function Intro() {
   return (
     <>
-      <h2 id="tokens-heading" className={`mt-10 ${SECTION_LABEL}`}>
+      {/* Focused, without an outline, after "See your capture tokens" in the sign-out-everywhere sheet. */}
+      <h2 id="tokens-heading" tabIndex={-1} className={`mt-10 outline-none ${SECTION_LABEL}`}>
         Capture tokens
       </h2>
       <div className="px-4 md:px-0">
@@ -105,7 +108,8 @@ function SignOutButton() {
   );
 }
 
-function Account({ email }: { email: ReactNode }) {
+/** The account row, then "Sign out everywhere" (USE-48) under it, on lines of their own. */
+function Account({ email, everywhere }: { email: ReactNode; everywhere: ReactNode }) {
   return (
     <section aria-labelledby="account-heading" className="mt-10">
       <h2 id="account-heading" className={SECTION_LABEL}>
@@ -116,8 +120,16 @@ function Account({ email }: { email: ReactNode }) {
         <div className="min-w-0 flex-1 basis-48 text-body-sm text-muted">{email}</div>
         <SignOutButton />
       </div>
+      {everywhere}
     </section>
   );
+}
+
+/** "See your capture tokens": the token section's heading comes to the top of the screen and takes focus. */
+function showTokens() {
+  const heading = document.getElementById("tokens-heading");
+  heading?.scrollIntoView({ block: "start" });
+  heading?.focus({ preventScroll: true });
 }
 
 /** While the page is read: the fixed text, then stand-ins. "Sign out" already works. */
@@ -130,7 +142,7 @@ export function SettingsLoading() {
         <SettingRowLoading />
       </section>
       <InstallSection />
-      <ImportSection owner={null} headingClassName={SECTION_LABEL} />
+      <ImportSection unfinished={null} headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
@@ -150,7 +162,7 @@ export function SettingsLoading() {
           </ul>
         </div>
       </section>
-      <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} />
+      <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
     </>
   );
 }
@@ -168,17 +180,24 @@ type SettingsScreenProps = {
   state?: TokenScreenState;
   /** For tests: the "New items" section's state to start from. */
   skipAiState?: SkipAiSection;
+  /** For tests: the "Sign out everywhere" sheet as it is drawn at a given moment. */
+  everywhereState?: Parameters<typeof SignOutEverywhere>[0]["initial"];
+  /** For tests: whether this device holds an unfinished import. In the app it is read from the device. */
+  importOnDevice?: boolean;
 };
 
 /** The settings, or the out-of-date notice in their place. */
 export function SettingsScreen(props: SettingsScreenProps) {
   const { state } = useSave();
+  // Kept here, above the screen that goes: "Sign out everywhere" found out, and must never look like it worked.
+  const [notSignedOut, setNotSignedOut] = useState(false);
   // The notice takes the whole screen down, the sheet and anything it held with it.
-  return state.stale ? <StaleNotice /> : <Settings {...props} />;
+  return state.stale ? <StaleNotice notSignedOut={notSignedOut} /> : <Settings {...props} onEverywhereRefused={() => setNotSignedOut(true)} />;
 }
 
-function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, skipAiState }: SettingsScreenProps) {
+function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, skipAiState, everywhereState, importOnDevice, onEverywhereRefused }: SettingsScreenProps & { onEverywhereRefused(): void }) {
   const { dispatch: tell } = useSave();
+  const unfinished = useUnfinishedImport(owner);
   const [screen, act] = useReducer(tokenScreenReducer, state ?? initialTokenScreen(initial));
   const timeZone = useTimeZone();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -235,6 +254,12 @@ function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, sk
     }
   }, [focus]);
 
+  // "Sign out everywhere" met another account's session: no device was signed out, and the notice says so.
+  const accountChanged = useCallback(() => {
+    onEverywhereRefused();
+    tell({ type: "account_changed" });
+  }, [onEverywhereRefused, tell]);
+
   /** A refusal that is not the section's own to show. */
   function changed(error: string): boolean {
     if (error !== "account_changed") return false;
@@ -284,7 +309,7 @@ function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, sk
       <PageHeading />
       <NewItems owner={owner} initial={skipAiByDefault} headingClassName={SECTION_LABEL} state={skipAiState} />
       <InstallSection />
-      <ImportSection owner={owner} headingClassName={SECTION_LABEL} />
+      <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">
@@ -313,6 +338,16 @@ function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, sk
           ) : (
             <p>Signed in</p>
           )
+        }
+        everywhere={
+          <SignOutEverywhere
+            owner={owner}
+            activeTokens={activeTokenCount(screen.tokens)}
+            importOnDevice={importOnDevice ?? unfinished !== null}
+            onAccountChanged={accountChanged}
+            onSeeTokens={showTokens}
+            initial={everywhereState}
+          />
         }
       />
 

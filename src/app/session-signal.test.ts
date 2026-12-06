@@ -4,13 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // effect is called at once (React is mocked so that useEffect runs the
 // effect), with the Cache Storage and the cross-tab announcement replaced.
 // Signing out lands on the sign-in page, so this is where a share left on the
-// device is let go before anyone else signs in (threat 100).
+// device is let go before anyone else signs in (threat 100), and where a
+// device whose session was ended from elsewhere lets go of its import
+// records (threat 106, USE-48).
 
 const storage = { name: "fake cache storage" };
-const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0 }));
+const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as "everywhere" | "ended" | null, steps: [] as string[] }));
 
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useEffect: (effect: () => void) => effect() }));
 vi.mock("@/lib/auth/session-watch", () => ({ announceSessionChange: () => (calls.announce += 1) }));
+vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => calls.notice }));
+vi.mock("@/lib/import/writer", () => ({ markSignedOut: (now: number) => calls.steps.push(`mark ${typeof now}`) }));
+vi.mock("@/lib/import/manifest", () => ({ clearAllImportRecords: async () => void calls.steps.push("clear") }));
 vi.mock("@/lib/share/inbox", () => ({
   browserCaches: () => storage,
   clearInbox: async (from: unknown) => {
@@ -29,6 +34,8 @@ async function signInPageAt(search: string) {
 beforeEach(() => {
   calls.clear = [];
   calls.announce = 0;
+  calls.notice = null;
+  calls.steps = [];
 });
 
 afterEach(() => {
@@ -53,4 +60,16 @@ describe("the sign-in page", () => {
       expect(calls.announce).toBe(1);
     },
   );
+
+  it("clears this device's import records, the marker first, when the proxy found the session ended from elsewhere", async () => {
+    calls.notice = "ended";
+    await signInPageAt("");
+    expect(calls.steps).toEqual(["mark number", "clear"]);
+  });
+
+  it.each([null, "everywhere"] as const)("keeps the import records otherwise (%s): an expired session can still carry its import on, and this device already cleared them", async (notice) => {
+    calls.notice = notice;
+    await signInPageAt("");
+    expect(calls.steps).toEqual([]);
+  });
 });

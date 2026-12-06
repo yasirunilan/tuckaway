@@ -5,6 +5,7 @@ import type { BudgetSettings } from "@/lib/ai/budget";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { readOwnBudget, toBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -25,6 +26,11 @@ export type ImportDeps = {
   now(): number;
   /** The daily AI ceilings and prices. Rejects when a setting is wrong. */
   budget(): BudgetSettings | Promise<BudgetSettings>;
+  /**
+   * Whether the session has ended, asked only before a server error is sent:
+   * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
+   */
+  sessionEnded?(): Promise<boolean>;
 };
 
 /** The reply, and whether the route should start one worker run after it. */
@@ -138,6 +144,10 @@ function storedSkipAi(row: unknown): boolean | null {
  * answers 409 and nothing else.
  */
 export async function handleCreateImport(request: Request, deps: ImportDeps): Promise<Response> {
+  return signedOutIfEnded(await createImport(request, deps), deps.sessionEnded);
+}
+
+async function createImport(request: Request, deps: ImportDeps): Promise<Response> {
   const started = deps.now();
   const log = (fields: Omit<ImportLogFields, "event" | "ms">) => deps.log(importLogLine({ event: "import_create", ...fields, ms: Math.max(0, deps.now() - started) }));
   try {
@@ -198,6 +208,11 @@ const checkRow = z.object({
  * them back. `budget` is null when nothing waits or it could not be read.
  */
 export async function handleCheckImport(request: Request, id: unknown, deps: ImportDeps): Promise<ImportReply> {
+  const reply = await checkImport(request, id, deps);
+  return { ...reply, response: await signedOutIfEnded(reply.response, deps.sessionEnded) };
+}
+
+async function checkImport(request: Request, id: unknown, deps: ImportDeps): Promise<ImportReply> {
   const started = deps.now();
   const log = (fields: Omit<ImportLogFields, "event" | "ms">) => deps.log(importLogLine({ event: "import_check", ...fields, ms: Math.max(0, deps.now() - started) }));
   const answer = (response: Response, startsRun = false): ImportReply => ({ response, startsRun });
