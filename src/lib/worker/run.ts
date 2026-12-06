@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { AiAdapter } from "@/lib/ai/adapter";
 
-import { enrichers as defaultEnrichers, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
+import { createRunState, enrichers as defaultEnrichers, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
 import type { Queue } from "./queue";
@@ -113,14 +113,20 @@ export type WorkerDeps = {
   enrichers?: EnricherRegistry;
 };
 
-export type WorkerCounts = { claimed: number; done: number; retried: number; failed: number; stale: number; errors: number };
+/** `released`: jobs handed back with their attempt, because the AI settings are wrong. */
+export type WorkerCounts = { claimed: number; done: number; retried: number; failed: number; stale: number; released: number; errors: number };
 
 export type WorkerResult = WorkerCounts & {
   /**
-   * `ai_config`: the AI settings are wrong; nothing was claimed.
+   * `ai_config`: the AI settings are wrong. Either they could not be read and
+   * nothing was claimed, or the provider said so and the run stopped after
+   * the round in which it did: the jobs of that round that could not be
+   * described were handed back with their attempt.
+   * `ai_busy`: the provider was rate-limiting or overloaded; the run stopped
+   * claiming after that round.
    * `queue_error`: claiming failed; jobs already claimed were still finished.
    */
-  status: "ok" | "ai_config" | "queue_error";
+  status: "ok" | "ai_config" | "ai_busy" | "queue_error";
 };
 
 const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
@@ -128,6 +134,7 @@ const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
   retry: "retried",
   failed: "failed",
   stale: "stale",
+  released: "released",
   error: "errors",
 };
 
@@ -138,7 +145,7 @@ const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
  */
 export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions> = {}): Promise<WorkerResult> {
   const settings = { ...DEFAULT_WORKER_OPTIONS, ...options };
-  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, errors: 0 };
+  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 };
   const started = deps.now();
   const finish = (status: WorkerResult["status"]): WorkerResult => {
     deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });
@@ -156,6 +163,10 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
 
   const enrichers = deps.enrichers ?? defaultEnrichers;
   const itemKinds = supportedItemKinds(enrichers);
+  // Shared by every job of this run. A wrong setting or a busy provider met
+  // by one job stops the run from claiming more: each claim counts an
+  // attempt, and the next call would meet the same answer.
+  const run = createRunState();
   while (settings.runBudgetMs - (deps.now() - started) >= settings.minRemainingMs) {
     let jobs;
     try {
@@ -173,9 +184,11 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     counts.claimed += jobs.length;
 
     const outcomes = await Promise.all(
-      jobs.map((job) => processJob(job, { queue: deps.queue, ai, log: deps.log, now: deps.now, enrichers }, settings.jobTimeoutMs)),
+      jobs.map((job) => processJob(job, { queue: deps.queue, ai, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
     );
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
+    if (run.describeSetting) return finish("ai_config");
+    if (run.busy) return finish("ai_busy");
   }
 
   return finish("ok");

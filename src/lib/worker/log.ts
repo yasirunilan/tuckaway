@@ -20,6 +20,8 @@ const ALLOWED = {
   errorCode: isCode,
   description: isCode,
   vector: isCode,
+  step: isCode,
+  setting: isCode,
   attempt: isCount,
   ms: isCount,
 } as const;
@@ -35,6 +37,10 @@ export type LogFields = {
   description?: string;
   /** How the embed step ended, for a finished job: `stored`, `none` or `failed`. */
   vector?: string;
+  /** Which AI step a run-level line is about: `describe` or `embed`. */
+  step?: string;
+  /** Which kind of AI setting a provider said is wrong: `key`, `model`, `permission` or `account`. Never its value. */
+  setting?: string;
   attempt?: number;
   ms?: number;
 };

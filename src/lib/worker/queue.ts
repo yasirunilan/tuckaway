@@ -80,6 +80,17 @@ export type JobFailure = TokenUsage & { code: string; retryable: boolean };
 
 export type FailOutcome = "retry" | "failed" | "stale";
 
+/**
+ * A job handed back to the queue by `release_job`. With `giveBackAttempt`
+ * the attempt its claim counted is returned and the job always goes back;
+ * without, it is a failed attempt like any other, held back at least
+ * `notBeforeSeconds` (at most an hour), and fails when no attempt is left.
+ */
+export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number };
+
+/** `released`: back in the queue with its attempt given back. */
+export type ReleaseOutcome = "released" | "retry" | "failed" | "stale";
+
 export type FileRead =
   | { status: "ok"; data: Uint8Array }
   /** The path is not in the job owner's folder. Nothing was asked of storage. */
@@ -96,7 +107,7 @@ export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
  * details, so the original error is never kept, rethrown or logged.
  */
 export class QueueError extends Error {
-  constructor(operation: "claim" | "load" | "complete" | "fail" | "read_file") {
+  constructor(operation: "claim" | "load" | "complete" | "fail" | "release" | "read_file") {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
   }
@@ -113,6 +124,7 @@ export type Queue = {
    */
   completeJob(job: ClaimedJob, result: JobResult): Promise<boolean>;
   failJob(job: ClaimedJob, failure: JobFailure): Promise<FailOutcome>;
+  releaseJob(job: ClaimedJob, release: JobRelease): Promise<ReleaseOutcome>;
   /**
    * Read one stored file for a job, and only from the folder of the job's
    * user. At most `maxBytes` are ever held in memory. Throws `QueueError`
@@ -262,6 +274,23 @@ export function createQueue(
       }).abortSignal(signal));
       const outcome = z.enum(["retry", "failed", "stale"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("fail");
+      return outcome.data;
+    },
+
+    async releaseJob(job, release) {
+      const { data, error } = await bounded("release", timeoutMs, (signal) => client.rpc("release_job", {
+        p_job_id: job.jobId,
+        p_user_id: job.userId,
+        p_lock_token: job.lockToken,
+        p_error_code: release.code,
+        p_give_back_attempt: release.giveBackAttempt,
+        p_not_before_seconds: release.notBeforeSeconds,
+        p_ai_input_tokens: release.aiInputTokens,
+        p_ai_output_tokens: release.aiOutputTokens,
+        p_embedding_tokens: release.embeddingTokens,
+      }).abortSignal(signal));
+      const outcome = z.enum(["released", "retry", "failed", "stale"]).safeParse(data);
+      if (error || !outcome.success) throw new QueueError("release");
       return outcome.data;
     },
 

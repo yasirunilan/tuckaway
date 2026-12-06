@@ -16,7 +16,7 @@ import { GET, POST } from "./route";
 
 const SECRET = "s".repeat(40);
 const URL = "http://localhost/api/worker/run";
-const COUNTS = { status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, errors: 0 };
+const COUNTS = { status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 };
 
 const request = (method: "GET" | "POST", authorization?: string) =>
   new Request(URL, { method, headers: authorization ? { authorization } : {} });
@@ -69,6 +69,26 @@ describe.each([
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(COUNTS);
     expect(runWorker).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 200 with the status in the body when the provider was busy, an expected outcome", async () => {
+    const busy = { ...COUNTS, status: "ai_busy", done: 0, retried: 1 };
+    runWorker.mockResolvedValue(busy);
+
+    const response = await handler(request(method, `Bearer ${SECRET}`));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(busy);
+  });
+
+  it.each(["ai_config", "queue_error"])("answers 500 with the status in the body for %s", async (status) => {
+    const failed = { ...COUNTS, status, done: 0 };
+    runWorker.mockResolvedValue(failed);
+
+    const response = await handler(request(method, `Bearer ${SECRET}`));
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual(failed);
   });
 
   it("answers 500 with a fixed code, and no detail, when the run cannot start", async () => {

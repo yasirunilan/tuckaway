@@ -1,4 +1,5 @@
 import type { AiAdapter, CallOptions, EmbedResult } from "@/lib/ai/adapter";
+import { AiCallError, type AiSetting } from "@/lib/ai/errors";
 
 import { enrichImage } from "./enrichers/image";
 import { enrichLink } from "./enrichers/link";
@@ -20,8 +21,28 @@ export const enrichers: EnricherRegistry = {
 
 export const supportedItemKinds = (registry: EnricherRegistry = enrichers) => Object.keys(registry) as ItemKind[];
 
-/** `error`: the outcome could not be written; the job stays locked until its lock expires. */
-export type JobOutcome = "done" | "retry" | "failed" | "stale" | "error";
+/**
+ * `released`: back in the queue with the attempt its claim counted given
+ * back. `error`: the outcome could not be written; the job stays locked
+ * until its lock expires.
+ */
+export type JobOutcome = "done" | "retry" | "failed" | "stale" | "released" | "error";
+
+/**
+ * What one worker run has learned about its AI provider, shared by every job
+ * in the run. A wrong setting fails every call made with it, whatever the
+ * item, so the first call that meets one decides for the rest of the run.
+ */
+export type RunState = {
+  /** The describe settings are wrong: no describe call is made after this in the run. */
+  describeSetting: AiSetting | null;
+  /** The embed settings are wrong: no embed call is made after this in the run. */
+  embedSetting: AiSetting | null;
+  /** A describe call met a busy provider: the run claims no more jobs. */
+  busy: boolean;
+};
+
+export const createRunState = (): RunState => ({ describeSetting: null, embedSetting: null, busy: false });
 
 export type EnrichDeps = {
   queue: Queue;
@@ -30,7 +51,15 @@ export type EnrichDeps = {
   now: () => number;
   /** Defaults to the real enrichers. Tests pass ones that use no network. */
   enrichers?: EnricherRegistry;
+  /** Shared by the jobs of one run. Defaults to a state of its own. */
+  run?: RunState;
 };
+
+/** Longest a busy provider can hold a job back. The database caps the wait at the same hour. */
+const MAX_HOLD_SECONDS = 3600;
+
+/** Wrong describe settings: the job goes back with its attempt, due at once, so the first run after the fix takes it. */
+const settingsWrong = () => new EnrichError("ai_config", false, { giveBackAttempt: true, notBeforeSeconds: 0 });
 
 /**
  * What became of the two AI steps of a job, as fixed codes for the log.
@@ -48,7 +77,7 @@ export const EMBED_MAX_MS = 15_000;
 
 async function buildResult(
   job: ClaimedJob,
-  deps: Pick<EnrichDeps, "queue" | "ai" | "enrichers" | "now">,
+  deps: Pick<EnrichDeps, "queue" | "ai" | "enrichers" | "now" | "log"> & { run: RunState },
   spent: TokenUsage,
   notes: JobNotes,
   signal: AbortSignal,
@@ -80,6 +109,9 @@ async function buildResult(
   const withoutAi = (): JobResult => ({ content: null, embedding: null, ...spent });
   const item = await loadCurrent();
   if (item.skipAi) return withoutAi();
+  // Another job of this run already met a wrong setting: nothing is fetched
+  // or read for a description that cannot be asked for.
+  if (deps.run.describeSetting) throw settingsWrong();
 
   const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
@@ -91,17 +123,41 @@ async function buildResult(
 
   if ((await loadCurrent()).skipAi) return withoutAi();
 
-  // A provider's error can quote the request, so it is reduced to a code here
-  // and the original is dropped.
-  const callAi = async <T>(call: () => Promise<T>): Promise<T> => {
+  // Checked again: a job beside this one may have met the wrong setting
+  // while this one fetched its page or read its file.
+  if (deps.run.describeSetting) throw settingsWrong();
+
+  // The adapter has already reduced the provider's error to its kind, and
+  // the kind decides what becomes of the job.
+  const describeItem = async () => {
     try {
-      return await call();
-    } catch {
-      throw new EnrichError(signal.aborted ? "timeout" : "ai_error", true);
+      return await deps.ai.describe(enriched.input, { signal, onUsage });
+    } catch (error) {
+      if (signal.aborted) throw new EnrichError("timeout", true);
+      if (!(error instanceof AiCallError)) throw new EnrichError("ai_error", true);
+      const failure = error.failure;
+      switch (failure.kind) {
+        case "config":
+          // Said once per run, naming the kind of setting and never its value.
+          if (!deps.run.describeSetting) deps.log({ event: "ai_settings_wrong", step: "describe", setting: failure.setting });
+          deps.run.describeSetting ??= failure.setting;
+          throw settingsWrong();
+        case "busy":
+          deps.run.busy = true;
+          throw new EnrichError("ai_busy", true, {
+            giveBackAttempt: false,
+            notBeforeSeconds: Math.min(Math.ceil((failure.retryAfterMs ?? 0) / 1000), MAX_HOLD_SECONDS),
+          });
+        case "refused":
+          // The same request would be refused again.
+          throw new EnrichError("ai_refused", false);
+        case "transient":
+          throw new EnrichError("ai_error", true);
+      }
     }
   };
 
-  const described = await callAi(() => deps.ai.describe(enriched.input, { signal, onUsage }));
+  const described = await describeItem();
   // What the enricher read wins, even when it read nothing: text a model
   // returns for a page is not the page's text.
   const ownText = enriched.extractedText;
@@ -157,10 +213,17 @@ async function buildResult(
   if (embedText.trim()) {
     const budget = Math.floor(Math.min(EMBED_MAX_MS, embedBy - deps.now()));
     try {
+      // Wrong embed settings fail every embed call: after the first, none
+      // is made in this run. The description is stored all the same.
+      if (deps.run.embedSetting) throw new EnrichError("ai_config", false);
       if (budget < 1) throw new EnrichError("timeout", true);
       embedded = await deps.ai.embed(embedText, { signal: AbortSignal.any([signal, AbortSignal.timeout(budget)]), onUsage });
-    } catch {
-      // The provider's error can quote the request, so it is dropped here.
+    } catch (error) {
+      // Only the kind is read; the provider's error was dropped in the adapter.
+      if (error instanceof AiCallError && error.failure.kind === "config") {
+        if (!deps.run.embedSetting) deps.log({ event: "ai_settings_wrong", step: "embed", setting: error.failure.setting });
+        deps.run.embedSetting ??= error.failure.setting;
+      }
       notes.vector = "failed";
     }
     if (embedded) notes.vector = "stored";
@@ -195,6 +258,7 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
   // Filled in as calls succeed, so a later failure still reports what was spent.
   const spent: TokenUsage = { aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 };
   const notes: JobNotes = {};
+  const run = deps.run ?? createRunState();
 
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -210,7 +274,7 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
   try {
     let result: JobResult;
     try {
-      const work = buildResult(job, deps, spent, notes, controller.signal, started + jobTimeoutMs - Math.min(EMBED_RESERVE_MS, jobTimeoutMs / 10));
+      const work = buildResult(job, { ...deps, run }, spent, notes, controller.signal, started + jobTimeoutMs - Math.min(EMBED_RESERVE_MS, jobTimeoutMs / 10));
       // If the deadline wins, the work may still reject later. It writes
       // nothing (only this function writes), so that rejection is dropped.
       work.catch(() => {});
@@ -223,7 +287,12 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
     const failure = toFailure(error);
     errorCode = failure.code;
     try {
-      outcome = await deps.queue.failJob(job, { ...failure, ...spent });
+      // A failure that says nothing about the item, or that the provider
+      // asked to be held back, goes through release_job.
+      const release = error instanceof EnrichError ? error.release : undefined;
+      outcome = release
+        ? await deps.queue.releaseJob(job, { code: failure.code, ...release, ...spent })
+        : await deps.queue.failJob(job, { ...failure, ...spent });
     } catch {
       outcome = "error";
     }

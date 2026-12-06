@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { maxDuration } from "@/app/api/worker/run/route";
 import type { AiAdapter } from "@/lib/ai/adapter";
 
-import { QueueError, type ClaimedJob, type JobFailure, type JobResult, type Queue, type WorkerItem } from "./queue";
+import { QueueError, type ClaimedJob, type JobFailure, type JobRelease, type JobResult, type Queue, type WorkerItem } from "./queue";
 import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -22,6 +22,7 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
   }));
   const completed: { job: ClaimedJob; result: JobResult }[] = [];
   const failures: { job: ClaimedJob; failure: JobFailure }[] = [];
+  const releases: { job: ClaimedJob; release: JobRelease }[] = [];
   let claims = 0;
   const queue: Queue = {
     async claimJobs({ limit }) {
@@ -41,12 +42,16 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
       failures.push({ job, failure });
       return failure.retryable ? "retry" : "failed";
     },
+    async releaseJob(job, release) {
+      releases.push({ job, release });
+      return release.giveBackAttempt ? "released" : "retry";
+    },
     async readFile() {
       return { status: "missing" };
     },
     ...overrides,
   };
-  return { queue, completed, failures, pending, claims: () => claims };
+  return { queue, completed, failures, releases, pending, claims: () => claims };
 }
 
 const okAi = (overrides: Partial<AiAdapter> = {}): AiAdapter => ({
@@ -136,7 +141,7 @@ describe("runWorker", () => {
     const memory = memoryQueue(["one", "two", "three"]);
     const { deps: workerDeps } = deps(memory.queue, okAi());
     const result = await runWorker(workerDeps);
-    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, errors: 0 });
+    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 });
     expect(memory.completed).toHaveLength(3);
     expect(memory.completed[0].result).toMatchObject({ content: { title: "T", model: "test/describe" }, embedding: null, aiInputTokens: 10, aiOutputTokens: 5 });
   });

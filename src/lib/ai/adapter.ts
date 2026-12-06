@@ -6,7 +6,6 @@ import {
   NoOutputGeneratedError,
   Output,
   parsePartialJson,
-  RetryError,
   TypeValidationError,
   type EmbeddingModel,
   type LanguageModel,
@@ -15,6 +14,7 @@ import {
 import { cutToBytes, cutText, hasVisibleCharacter, utf8Length } from "@/lib/text";
 
 import { readAiConfig, readEmbedConfig, type AiConfig, type JobConfig } from "./config";
+import { AiCallError, classifyAiError } from "./errors";
 import { embeddingModelFor, languageModelFor, reasoningFor, type Reasoning } from "./models";
 import { describeSchema, normalizeDescription, shortDescribeSchema, type Description } from "./schema";
 
@@ -54,10 +54,15 @@ export type EmbedResult = { embedding: number[]; dimensions: number; model: stri
 export type BilledTokens = { inputTokens: number; outputTokens: number; embeddingTokens: number };
 
 /**
+ * A call that fails throws `AiCallError`, which says what kind of failure it
+ * was (see `./errors`) and carries nothing of the provider's error.
+ *
  * `signal` lets the caller cut a call off at its deadline. An aborted call
- * throws. `maxRetries` is how often a failed embed call is sent again; left
- * out, the AI SDK's own default applies (two more tries). A caller with
- * someone waiting for the answer passes 0.
+ * throws. `maxRetries` is how often the AI SDK sends one request again after
+ * an answer it reads as worth another try (a busy provider, a 5xx, no
+ * answer), waiting as the provider asks when that is under a minute; left
+ * out, the SDK's own default applies (two more tries). A caller with someone
+ * waiting for the answer passes 0.
  *
  * `onUsage` is called once for each request the provider reported tokens
  * for, as soon as its reply is in: also for a reply that turns out to be
@@ -275,19 +280,6 @@ async function readCutReply(text: string): Promise<Description | null> {
   return last >= 0xd800 && last <= 0xdbff ? { ...parsed.data, extractedText: read.slice(0, -1) } : parsed.data;
 }
 
-/**
- * Whether a provider refused the request itself, as it does an input over
- * the model's length limit. Providers word that refusal differently, and a
- * gateway has error classes of its own, so only the status is read: 400, 413
- * or 422. A wrong key (401), an unknown model (404), a busy provider (429)
- * and a provider that failed (5xx) are none of these.
- */
-function refusedTheInput(error: unknown): boolean {
-  const cause = RetryError.isInstance(error) ? error.lastError : error;
-  const status = typeof cause === "object" && cause !== null && "statusCode" in cause ? cause.statusCode : undefined;
-  return status === 400 || status === 413 || status === 422;
-}
-
 function userContent(input: DescribeInput) {
   if (input.kind === "image") {
     return [
@@ -318,7 +310,12 @@ export function createEmbedder(embed: NonNullable<AdapterModels["embed"]>): Embe
         // The cut can leave a space at the end; it is not worth a token.
         const value = cutToBytes(whole, maxBytes).trimEnd();
         if (!value) return null;
-        const result = await sdkEmbed({ model: embed.model, value, abortSignal: options?.signal, maxRetries: options?.maxRetries });
+        let result;
+        try {
+          result = await sdkEmbed({ model: embed.model, value, abortSignal: options?.signal, maxRetries: options?.maxRetries });
+        } catch (error) {
+          throw new AiCallError(classifyAiError(error));
+        }
         const tokens = count(result.usage.tokens);
         options?.onUsage?.({ inputTokens: 0, outputTokens: 0, embeddingTokens: tokens });
         return { embedding: result.embedding, dimensions: result.embedding.length, model: embed.id, tokens };
@@ -326,10 +323,13 @@ export function createEmbedder(embed: NonNullable<AdapterModels["embed"]>): Embe
       try {
         return await send(MAX_EMBED_BYTES);
       } catch (error) {
-        // Refused, and there is something shorter to send: once more with
-        // the start of the text. A second refusal is thrown, and the caller
-        // does without a vector. A refused request is not billed.
-        if (options?.signal?.aborted || !refusedTheInput(error) || utf8Length(whole) <= SHORT_EMBED_BYTES) throw error;
+        // Refused because of the input, and there is something shorter to
+        // send: once more with the start of the text. A second refusal is
+        // thrown, and the caller does without a vector. A refused request is
+        // not billed. A wrong setting, a busy provider and one that failed
+        // are not answered by a shorter request: it would fail the same way.
+        const refused = error instanceof AiCallError && error.failure.kind === "refused";
+        if (options?.signal?.aborted || !refused || utf8Length(whole) <= SHORT_EMBED_BYTES) throw error;
         return await send(SHORT_EMBED_BYTES);
       }
     },
@@ -379,6 +379,7 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
             // does not need it.
             reasoning: models.describe.reasoning ?? "none",
             abortSignal: options?.signal,
+            maxRetries: options?.maxRetries,
           });
           bill(result.usage);
           finishReason = result.finishReason;
@@ -390,7 +391,9 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
             if (!isInvalidReply(error)) throw error;
           }
         } catch (error) {
-          if (!isInvalidReply(error)) throw error;
+          // Anything but an unusable reply is a failed call, reduced here to
+          // its kind. The provider's error can quote the request.
+          if (!isInvalidReply(error)) throw new AiCallError(classifyAiError(error));
           // The SDK reports what an unusable reply cost on this error only.
           if (NoObjectGeneratedError.isInstance(error)) {
             if (error.usage) bill(error.usage);
@@ -414,8 +417,8 @@ export function createAiAdapter(models: AdapterModels): AiAdapter {
 
       // At most two requests. A malformed reply is asked for once more as it
       // was. A reply cut at the output limit would be cut again, so it is
-      // followed by the short form instead. Network and provider errors are
-      // thrown so the job queue can back off and try again later.
+      // followed by the short form instead. A failed call is thrown as an
+      // `AiCallError`, and the caller decides by its kind what happens next.
       let form: "full" | "short" = "full";
       for (let attempt = 0; attempt < 2; attempt++) {
         const answer = await ask(form);

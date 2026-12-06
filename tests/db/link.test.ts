@@ -161,7 +161,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     const usageBefore = await usageTotal(a);
 
     const { result, web } = run({ "https://bread.test/sourdough": { body: RECIPE } }, fakeAi(FAKE));
-    expect(await result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, errors: 0 });
+    expect(await result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 });
     expect(web.requested).toEqual(["https://bread.test/sourdough"]);
 
     expect(await itemStatus(link.itemId)).toBe("ready");

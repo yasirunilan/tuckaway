@@ -2,6 +2,7 @@ import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
 import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_BYTES, MAX_INPUT_CHARS } from "./adapter";
+import { AiCallError } from "./errors";
 
 const usage = {
   inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
@@ -93,14 +94,19 @@ describe("describe", () => {
     expect((await adapter.describe({ kind: "text", text: "x" })).status).toBe("invalid");
   });
 
-  it("throws provider errors so the queue can retry later", async () => {
+  it("throws a provider error as its kind only, with nothing of the provider's error in it", async () => {
     const model = new MockLanguageModelV4({
       doGenerate: async () => {
-        throw new Error("rate limited");
+        throw new Error("SENTINEL rate limited");
       },
     });
     const adapter = createAiAdapter({ describe: { model, id: "fake" }, embed: null });
-    await expect(adapter.describe({ kind: "text", text: "x" })).rejects.toThrow("rate limited");
+    const error = await adapter.describe({ kind: "text", text: "x" }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AiCallError);
+    // An error with no status says nothing about the settings or the item: another try may work.
+    expect((error as AiCallError).failure).toEqual({ kind: "transient" });
+    expect((error as AiCallError).cause).toBeUndefined();
+    expect(String(error)).not.toContain("SENTINEL");
   });
 
   it("gives the model no tools and caps the text it sends", async () => {
