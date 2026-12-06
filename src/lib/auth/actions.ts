@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { createClient, createSignedOutClient } from "@/lib/supabase/server";
 
+import { checkCaller, type CallerRefusal } from "./caller";
 import { safeNextPath, SIGN_IN_PATH } from "./routes";
 import { requireUser } from "./session";
 import {
@@ -80,8 +81,56 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
 export async function signOut(): Promise<void> {
   await requireUser();
   const supabase = await createClient();
-  // "local" ends this browser's session only. Signing out everywhere is a later feature.
+  // "local" ends this browser's session only; "Sign out everywhere" is
+  // signOutEverywhere below. Never call signOut() without a scope: the
+  // library's default is "global".
   const { error } = await supabase.auth.signOut({ scope: "local" });
   if (error) logFailure("Sign-out", error);
   redirect(SIGN_IN_PATH);
+}
+
+export type SignOutEverywhereResult = { ok: true } | { ok: false; error: CallerRefusal | "failed" };
+
+/**
+ * End every session of the signed-in owner: every browser and the installed
+ * app, this one included (USE-48). Capture tokens are not sessions and keep
+ * working. `owner` is the account the calling page was drawn for.
+ *
+ * `ok` only when the sign-in service answered the global logout without an
+ * error. The library's own `signOut` counts a 401, 403 or 404 as success,
+ * which here would mean nothing was ended while the page says it was, so the
+ * logout is called directly and its answer read as it is: a refusal means
+ * this browser's session was already gone (`signed_out`), anything else is
+ * `failed`, and in both cases no session was ended.
+ *
+ * It does not redirect: the page clears this device's import records after
+ * `ok` and before it leaves (threat 106).
+ */
+export async function signOutEverywhere(owner: unknown): Promise<SignOutEverywhereResult> {
+  const caller = await checkCaller(owner);
+  if ("refused" in caller) return { ok: false, error: caller.refused };
+  try {
+    const supabase = await createClient();
+    // The cookie's own access token, whose signature checkCaller has just checked.
+    const { data } = await supabase.auth.getSession();
+    const accessToken = data.session?.access_token;
+    if (!accessToken) return { ok: false, error: "signed_out" };
+
+    // The user's own token, not the service key: the service ends the
+    // sessions of whoever the token belongs to, and no one else's.
+    const { error } = await supabase.auth.admin.signOut(accessToken, "global");
+    if (error) {
+      logFailure("Sign-out everywhere", error);
+      return { ok: false, error: error.status === 401 || error.status === 403 || error.status === 404 ? "signed_out" : "failed" };
+    }
+
+    // Every session is gone on the server; this clears this browser's
+    // cookies. "local", so nothing more is asked of the service.
+    const local = await supabase.auth.signOut({ scope: "local" });
+    if (local.error) logFailure("Sign-out everywhere, this browser", local.error);
+    return { ok: true };
+  } catch (error) {
+    logFailure("Sign-out everywhere", error);
+    return { ok: false, error: "failed" };
+  }
 }

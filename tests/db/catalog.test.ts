@@ -83,6 +83,7 @@ describe("the rest of the schema", () => {
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer", definer: false },
+    { name: "session_is_live", arguments: "", definer: false },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
@@ -155,7 +156,7 @@ describe("the rest of the schema", () => {
   it("pins the search path of every privileged function", async () => {
     const unpinned = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname in ('public', 'private') and p.prosecdef
+      where n.nspname in ('public', 'private', 'guard') and p.prosecdef
         and not exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting like 'search_path=%')`;
     expect(unpinned.map((row) => row.proname)).toEqual([]);
   });
@@ -167,12 +168,64 @@ describe("the rest of the schema", () => {
 
   it("applies storage policies only to signed-in users in their own folder", async () => {
     const policies = await sql`
-      select policyname, cmd, roles::text[] as roles, coalesce(qual, with_check) as rule
-      from pg_policies where schemaname = 'storage' and tablename = 'objects'`;
+      select policyname, cmd, roles::text[] as roles, permissive, coalesce(qual, with_check) as rule
+      from pg_policies where schemaname = 'storage' and tablename = 'objects' and permissive = 'PERMISSIVE'`;
     expect(policies.map((policy) => policy.cmd).sort()).toEqual(["DELETE", "INSERT", "SELECT"]);
     for (const policy of policies) {
       expect(policy.roles, policy.policyname).toEqual(["authenticated"]);
       expect(policy.rule, policy.policyname).toMatch(/bucket_id = 'items'[\s\S]*foldername\(name\)[\s\S]*auth\.uid\(\)/);
     }
+  });
+
+  // USE-48: storage does not run the Data API's pre-request, so one
+  // restrictive policy refuses an ended session's token for every command.
+  // Written with `(select ...)` so it runs once per statement, not per row.
+  it("refuses an ended session's token in storage, for every command, with exactly one restrictive policy", async () => {
+    const policies = await sql`
+      select policyname, cmd, roles::text[] as roles, qual, with_check
+      from pg_policies where schemaname = 'storage' and tablename = 'objects' and permissive = 'RESTRICTIVE'`;
+    expect(policies.map((policy) => ({ ...policy }))).toEqual([
+      { policyname: "items_files_live_session", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.session_live() AS session_live)", with_check: "( SELECT guard.session_live() AS session_live)" },
+    ]);
+  });
+});
+
+describe("the session check (USE-48)", () => {
+  it("runs before every Data API request: the setting is on the role PostgREST connects as", async () => {
+    const [{ rolconfig }] = await sql`select rolconfig from pg_roles where rolname = 'authenticator'`;
+    expect(rolconfig).toContain("pgrst.db_pre_request=guard.check_request");
+  });
+
+  it("keeps guard to exactly its two functions, with owner's rights and a pinned search path", async () => {
+    const functions = await sql`
+      select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, p.prosecdef as definer,
+             exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting = 'search_path=""') as pinned
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'guard' order by p.proname`;
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      { name: "check_request", arguments: "", definer: true, pinned: true },
+      { name: "session_live", arguments: "", definer: true, pinned: true },
+    ]);
+  });
+
+  it("lets each API role run the pre-request, only signed-in users ask the rule, and nobody else reaches the schema", async () => {
+    const rows = await sql`
+      select r.role,
+             has_schema_privilege(r.role, 'guard', 'usage') as usage,
+             has_schema_privilege(r.role, 'guard', 'create') as create,
+             has_function_privilege(r.role, 'guard.check_request()', 'execute') as check_request,
+             has_function_privilege(r.role, 'guard.session_live()', 'execute') as session_live,
+             has_function_privilege(r.role, 'public.session_is_live()', 'execute') as probe
+      from (values ('anon'), ('authenticated'), ('service_role')) as r(role) order by r.role`;
+    expect(rows.map((row) => ({ ...row }))).toEqual([
+      { role: "anon", usage: true, create: false, check_request: true, session_live: false, probe: false },
+      { role: "authenticated", usage: true, create: false, check_request: true, session_live: true, probe: true },
+      { role: "service_role", usage: true, create: false, check_request: true, session_live: false, probe: false },
+    ]);
+    const open = await sql`
+      select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'guard'
+        and exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE')`;
+    expect(open.map((row) => row.proname)).toEqual([]);
   });
 });

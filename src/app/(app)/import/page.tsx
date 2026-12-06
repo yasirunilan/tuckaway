@@ -5,6 +5,7 @@ import { Suspense } from "react";
 
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { requireUser } from "@/lib/auth/session";
+import { signInIfEnded } from "@/lib/auth/session-live";
 import { readImportBacklog } from "@/lib/import/backlog";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
@@ -49,6 +50,8 @@ async function Import() {
   const user = await requireUser();
   const supabase = await createClient();
   const [setting, backlog] = await Promise.all([readSkipAiByDefault(supabase, user.id), readImportBacklog(supabase)]);
+  // A read that failed because the session ended goes to sign-in, not to a page that cannot save.
+  if (setting === null) await signInIfEnded();
   return (
     // Keyed by the account: another account's import is a new screen, never this one updated.
     <ImportScreen key={user.id} owner={user.id} skipAiByDefault={setting?.skipAiByDefault ?? null} backlogWaiting={backlog?.waiting ?? null} />

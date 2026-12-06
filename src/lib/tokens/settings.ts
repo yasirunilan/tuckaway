@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { requireUser } from "@/lib/auth/session";
+import { signInIfEnded } from "@/lib/auth/session-live";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
 
@@ -48,5 +49,7 @@ export async function loadSettings(): Promise<SettingsPage> {
     // The address is a courtesy; the page works without it.
   }
   const [tokens, skipAiByDefault] = await Promise.all([readTokens(supabase, user.id), readSkipAiByDefault(supabase, user.id)]);
+  // A read that failed because the session ended goes to sign-in, not to the page's error states.
+  if (tokens === null || skipAiByDefault === null) await signInIfEnded();
   return { owner: user.id, email, tokens, skipAiByDefault: skipAiByDefault?.skipAiByDefault ?? null, loadedAt: Date.now() };
 }

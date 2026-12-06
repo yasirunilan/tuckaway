@@ -1,11 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/button";
 import { PadlockIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { requestCode, verifyCode } from "@/lib/auth/actions";
+import { signInNoticeOnce } from "@/lib/auth/ended-marker";
 import {
   codeStepView,
   INITIAL_REQUEST_STATE,
@@ -16,6 +17,8 @@ import {
   type VerifyCodeState,
 } from "@/lib/auth/sign-in-state";
 import { leadsToShare } from "@/lib/share/sign-in";
+
+import { SignInNoticeLine } from "./sign-in-notice";
 
 /**
  * The server's reply, stamped with when it arrived. The stamp starts the
@@ -44,6 +47,9 @@ async function verifyCodeFromBrowser(previous: VerifyState, formData: FormData):
   return { ...(await verifyCode(previous, formData)), requestId };
 }
 
+/** The notice never changes while the page is open: there is nothing to subscribe to. */
+const noSubscription = () => () => {};
+
 function countdown(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
@@ -58,6 +64,12 @@ export function SignInForm({ next }: { next: string }) {
   // "Change" goes back to the email step until the server next replies.
   const [changing, setChanging] = useState<RequestState | null>(null);
   const [now, setNow] = useState(0);
+  // The line about a sign-out from elsewhere or everywhere. The server draws
+  // none; the browser fills it in once the page has loaded, so it is
+  // announced once (SessionSignal removes the markers). Gone once "Send code"
+  // is pressed.
+  const notice = useSyncExternalStore(noSubscription, signInNoticeOnce, () => null);
+  const [noticeGone, setNoticeGone] = useState(false);
 
   const emailField = useRef<HTMLInputElement>(null);
   const codeField = useRef<HTMLInputElement>(null);
@@ -84,8 +96,14 @@ export function SignInForm({ next }: { next: string }) {
   }, [verify]);
 
   if (!onCodeStep) {
+    const showNotice = notice !== null && !noticeGone;
     return (
-      <form action={requestAction} noValidate className="mt-10">
+      <>
+        {/* Filled after the page loads, so its line is announced once. */}
+        <div role="status">
+          <SignInNoticeLine notice={showNotice ? notice : null} />
+        </div>
+        <form action={requestAction} onSubmit={() => setNoticeGone(true)} noValidate className={showNotice ? "mt-6" : "mt-10"}>
         <h1 className="font-serif text-heading font-medium">Sign in</h1>
         {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to save what you shared. Nothing is saved until you do.</p> : null}
         <div className="mt-6">
@@ -116,7 +134,8 @@ export function SignInForm({ next }: { next: string }) {
           <PadlockIcon className="mt-px" />
           <span>Private by default. Only you can see what you save.</span>
         </p>
-      </form>
+        </form>
+      </>
     );
   }
 

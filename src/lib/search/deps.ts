@@ -3,6 +3,7 @@ import "server-only";
 import { after } from "next/server";
 
 import { getUser } from "@/lib/auth/session";
+import { cookieSessionEnded } from "@/lib/auth/session-live";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -21,6 +22,8 @@ export const searchDeps: SearchDeps = {
   storageBase: () => supabaseEnv().url,
   log: createSearchLogger(),
   now: Date.now,
+  // A request that failed because the session ended answers "signed out", not 500.
+  sessionEnded: cookieSessionEnded,
   // `after` keeps a serverless function open until the task settles, within
   // the route's maxDuration.
   defer: (task) => after(task),

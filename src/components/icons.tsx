@@ -301,6 +301,17 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+export function KeyIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="7" cy="13" r="3.25" />
+      <path d="M9.5 10.5 16 4" />
+      <path d="M13.5 6.5 15.5 8.5" />
+      <path d="M11.5 8.5 13 10" />
+    </Icon>
+  );
+}
+
 /** Three lines with dots: a list of things. */
 export function ListIcon(props: IconProps) {
   return (
@@ -316,6 +327,16 @@ export function BookmarkIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <path d="M5.5 3.5h9v13l-4.5-3.25-4.5 3.25Z" />
+    </Icon>
+  );
+}
+
+export function UploadIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M10 13V3.5" />
+      <path d="M6.5 7 10 3.5 13.5 7" />
+      <path d="M3.5 12.5v2A1.5 1.5 0 0 0 5 16h10a1.5 1.5 0 0 0 1.5-1.5v-2" />
     </Icon>
   );
 }

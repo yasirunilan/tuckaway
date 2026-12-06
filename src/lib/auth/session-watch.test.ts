@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { sessionVerifier } from "./session-watch";
+import { checkWhileVisible, sessionVerifier, VISIBLE_CHECK_MS } from "./session-watch";
 
 type Answer = "same" | "changed" | "unknown";
 
@@ -103,5 +103,45 @@ describe("sessionVerifier", () => {
     await verifier.verify();
     await verifier.verify();
     expect(check).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("checkWhileVisible", () => {
+  function timers() {
+    const set: { run: () => void; ms: number }[] = [];
+    const cleared: unknown[] = [];
+    return {
+      set,
+      cleared,
+      timers: {
+        setInterval: (run: () => void, ms: number) => {
+          set.push({ run, ms });
+          return set.length;
+        },
+        clearInterval: (timer: unknown) => void cleared.push(timer),
+      },
+    };
+  }
+
+  it("asks every five minutes while the tab is on the screen, and not while it is hidden", () => {
+    const clock = timers();
+    let visible = true;
+    const verify = vi.fn();
+    checkWhileVisible(verify, () => visible, clock.timers);
+    expect(clock.set).toHaveLength(1);
+    expect(clock.set[0].ms).toBe(VISIBLE_CHECK_MS);
+    expect(VISIBLE_CHECK_MS).toBe(300_000);
+    clock.set[0].run();
+    expect(verify).toHaveBeenCalledTimes(1);
+    visible = false;
+    clock.set[0].run();
+    expect(verify).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops its timer when asked", () => {
+    const clock = timers();
+    const stop = checkWhileVisible(() => {}, () => true, clock.timers);
+    stop();
+    expect(clock.cleared).toEqual([1]);
   });
 });
