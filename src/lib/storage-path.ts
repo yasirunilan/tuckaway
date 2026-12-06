@@ -1,3 +1,6 @@
+// Counted in UTF-16 units. The database counts the same limit in code points,
+// so a path holding an emoji can pass there and fail here; the app's own
+// paths are ASCII, where the two agree.
 const MAX_PATH_CHARS = 512;
 
 /**

@@ -18,12 +18,19 @@ import path from "node:path";
 // `import("...")` types. A specifier that is computed at run time cannot be
 // resolved here, so `import()` and `require()` with anything but a plain
 // string are rejected everywhere under src/ outside the allowed files. So is
-// `require` used as a value instead of being called (`const r = require`,
-// `require.call(...)`), because the call it leads to cannot be followed.
+// `require` or `X.require` used other than by a plain call, because the call
+// it leads to cannot be followed: taken as a value (`const r = require`,
+// `const r = module.require`), destructured (`const { require: r } = module`),
+// bound or called through `.call` or `.apply`, or handed to a function such
+// as `Reflect.apply`. The key may be written as a name, a string or a
+// template without holes.
 //
-// It cannot see: an allowed module that imports the client and hands it on
-// through its own exports, or code that builds a client from the key without
-// this module. Those are for review.
+// It cannot see: a key or a name built at run time (`module[k]` with
+// `k = "req" + "uire"`, `globalThis["req" + "uire"]`), code run from a string
+// (`eval("require")`, `new Function("return require")`), an allowed module
+// that imports the client and hands it on through its own exports, or code
+// that builds a client from the key without this module. Those are for
+// review.
 
 const SERVICE_MODULE = "src/lib/supabase/service";
 const SOURCE_DIRECTORY = "src/";
@@ -58,13 +65,19 @@ const staticString = (node) => {
   return null;
 };
 
+// The key of a member access or of a destructured property, when it is
+// written out: `x.require`, `x["require"]`, x[`require`], `{ require: r }`.
+const isRequireKey = (key, computed) =>
+  computed || key.type === "Literal" ? staticString(key) === "require" : key.type === "Identifier" && key.name === "require";
+
+const isRequireMember = (node) => node.type === "MemberExpression" && isRequireKey(node.property, node.computed);
+
 // `require(...)`, and `module.require(...)` or any other `X.require(...)`,
 // which loads a module the same way.
-const isRequireCallee = (callee) =>
-  (callee.type === "Identifier" && callee.name === "require") ||
-  (callee.type === "MemberExpression" &&
-    ((!callee.computed && callee.property.type === "Identifier" && callee.property.name === "require") ||
-      (callee.computed && staticString(callee.property) === "require")));
+const isRequireCallee = (callee) => (callee.type === "Identifier" && callee.name === "require") || isRequireMember(callee);
+
+// Whether the node is the function of a call, as in `node(...)` or `node?.(...)`.
+const isCalled = (node) => node.parent?.type === "CallExpression" && node.parent.callee === node;
 
 /** @type {import("eslint").Rule.RuleModule} */
 const rule = {
@@ -112,6 +125,15 @@ const rule = {
       CallExpression(node) {
         if (isRequireCallee(node.callee) && node.arguments.length > 0) check(node, node.arguments[0], { dynamic: true });
       },
+      // `X.require` that is not called on the spot: taken as a value, bound,
+      // called through `.call` or `.apply`, or handed to `Reflect.apply`.
+      MemberExpression(node) {
+        if (guarded && isRequireMember(node) && !isCalled(node)) context.report({ node, messageId: "computed" });
+      },
+      // `require` taken out of an object by destructuring: `const { require: r } = module`.
+      "ObjectPattern > Property"(node) {
+        if (guarded && isRequireKey(node.key, node.computed)) context.report({ node, messageId: "computed" });
+      },
       // `require` that is not called on the spot, wherever it comes from: the
       // global, or Node's own. A local variable of that name is someone
       // else's function and is left alone.
@@ -121,9 +143,7 @@ const rule = {
         const references = [...scope.through, ...(scope.set.get("require")?.references ?? [])];
         for (const reference of references) {
           const identifier = reference.identifier;
-          if (identifier.name !== "require") continue;
-          const parent = identifier.parent;
-          if (parent?.type === "CallExpression" && parent.callee === identifier) continue;
+          if (identifier.name !== "require" || isCalled(identifier)) continue;
           context.report({ node: identifier, messageId: "computed" });
         }
       },

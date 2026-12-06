@@ -57,8 +57,12 @@ drop index public.jobs_user_claimed_idx;
 -- transaction while the claim lock is held.
 --
 -- The final claim locks jobs with SKIP LOCKED and changes no key column, so it
--- takes no lock on items. Its write to queue_served is to rows that only
--- claims write, under the claim lock.
+-- takes no lock on items. Its write to queue_served can still wait, outside
+-- the item-then-job order: on that row, if another transaction holds it (only
+-- claims write it), and for an account's first row, on its auth.users row,
+-- which the foreign key locks with key share, if a transaction holds that row
+-- for update or is deleting it. Deleting an account can therefore deadlock
+-- with a claim of the account's job (docs/THREAT_MODEL.md, threat 92).
 -- ---------------------------------------------------------------------------
 create or replace function public.claim_jobs(
   p_limit              integer,
@@ -230,7 +234,10 @@ $$;
 --
 -- The old check looked only for a literal "..", so a climb written with a
 -- percent escape or with a tab between the dots got through. Now, as in code:
---   * at most 512 characters, and the first part is exactly the owner's id;
+--   * at most 512 characters, and the first part is exactly the owner's id
+--     (char_length counts code points, the code counts UTF-16 units: they
+--     differ only for characters outside the Basic Multilingual Plane, which
+--     no path the app builds holds);
 --   * at least two parts, none of them empty, and no leading slash;
 --   * no part that is "." or "..";
 --   * no backslash, "?", "#", "%" or control character.

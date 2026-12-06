@@ -80,8 +80,42 @@ describe("the service-key client", () => {
     ["require.apply()", "src/lib/auth/session.js", `module.exports = require.apply(null, ["../supabase/service"]);`],
     ["require in an array", "src/lib/auth/session.js", `const [load] = [require];\nmodule.exports = load("../supabase/service");`],
     ["require passed to a function", "src/lib/auth/session.ts", `const use = (load: (name: string) => unknown) => load("../supabase/service");\nexport const client = use(require);`],
+    // module.require used as a value, found by QA on the first version of this rule.
+    ["module.require taken as a value", "src/lib/auth/session.js", `const r = module.require;\nmodule.exports = r.call(module, "../supabase/service");`],
+    ["module.require destructured", "src/lib/auth/session.js", `const { require: r } = module;\nmodule.exports = r.call(module, "../supabase/service");`],
+    ["module.require destructured with a string key", "src/lib/auth/session.js", `const { "require": r } = module;\nmodule.exports = r("../supabase/service");`],
+    ["module.require bound", "src/lib/auth/session.js", `const r = module.require.bind(module);\nmodule.exports = r("../supabase/service");`],
+    ["module.require.call()", "src/lib/auth/session.js", `module.exports = module.require.call(module, "../supabase/service");`],
+    ["Reflect.apply on module.require", "src/lib/auth/session.js", `module.exports = Reflect.apply(module.require, module, ["../supabase/service"]);`],
+    ["module.require in brackets, taken as a value", "src/lib/auth/session.js", `const r = module["require"];\nmodule.exports = r.call(module, "../supabase/service");`],
+    ["module.require in a template, taken as a value", "src/lib/auth/session.js", "const r = module[`require`];\nmodule.exports = r.call(module, \"../supabase/service\");"],
   ])("cannot be reached through %s, which the rule could not resolve", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual(["computed"]);
+  });
+
+  it("cannot be reached through module.require destructured by its own name", async () => {
+    // The destructuring is refused, and the call that follows names the module, so it is refused as well.
+    const source = `const { require } = module;\nmodule.exports = require("../supabase/service");`;
+    expect(await violations("src/lib/auth/session.js", source)).toEqual(["computed", "restricted"]);
+  });
+
+  it("is still loaded with module.require() called by its plain name", async () => {
+    // The call itself is resolved like require(), so the static name is judged.
+    expect(await violations("src/lib/auth/session.js", "module.exports = module[`require`](\"../supabase/service\");")).toEqual(["restricted"]);
+    expect(await violations("src/lib/worker/x.js", `module.exports = module.require("../supabase/service");`)).toEqual([]);
+  });
+
+  // Stated so nobody reads the rule as more than it is: these get through and
+  // are caught by review, as docs/THREAT_MODEL.md says.
+  it("does not catch a key or a name built at run time, or code run from a string", async () => {
+    for (const source of [
+      `const k = "req" + "uire";\nmodule.exports = module[k]("../supabase/service");`,
+      `module.exports = globalThis["req" + "uire"]("../supabase/service");`,
+      `module.exports = eval("require")("../supabase/service");`,
+      `module.exports = new Function("return require")()("../supabase/service");`,
+    ]) {
+      expect(await violations("src/lib/auth/session.js", source)).toEqual([]);
+    }
   });
 
   it("leaves a local function named require alone", async () => {

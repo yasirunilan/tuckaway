@@ -48,7 +48,11 @@ describe("the network module rules", () => {
     // The function taken first and called later.
     ["getBuiltinModule bound to process", 'const load = process.getBuiltinModule.bind(process);\nexport const lib = load("node:http");\n'],
     ["getBuiltinModule assigned to a variable", 'const load = process.getBuiltinModule;\nexport const lib = load.call(process, "node:http");\n'],
-    ["getBuiltinModule named in a string", 'const method = "getBuiltinModule" as const;\nexport const lib = process[method]("node:http");\n'],
+    // Written as a template without holes, found by QA on the first version of this rule.
+    ["getBuiltinModule in a template", "export const lib = (process as unknown as Record<string, (id: string) => unknown>)[`getBuiltinModule`](\"node:http\");\n"],
+    ["getBuiltinModule through Reflect.get and a template", "export const lib = Reflect.get(process, `getBuiltinModule`)(\"node:http\");\n"],
+    ["getBuiltinModule through String.raw", "export const lib = (process as unknown as Record<string, (id: string) => unknown>)[String.raw`getBuiltinModule`](\"node:http\");\n"],
+    ["getBuiltinModule named in a string",'const method = "getBuiltinModule" as const;\nexport const lib = process[method]("node:http");\n'],
     ["a re-export", 'export { request } from "node:https";\n'],
     ["a type-only import", 'import type { Socket } from "node:net";\nexport type S = Socket;\n'],
     // A cast hides the name from a rule that looks only at the argument itself.
@@ -101,7 +105,7 @@ describe("the network module rules", () => {
 
   // Stated so nobody reads the rules as more than they are: these get through
   // and are caught by review, as docs/ARCHITECTURE.md says.
-  it("does not catch a module name built at run time, require under another name, or the global fetch", async () => {
+  it("does not catch a module name built at run time, require under another name, code run from a string, or the global fetch", async () => {
     const source = [
       'const name = ["node", "http"].join(":");',
       "export const load = () => import(name);",
@@ -110,6 +114,8 @@ describe("the network module rules", () => {
       'export const viaModule = module.require("node:http");',
       'const method = "getBuiltin" + "Module";',
       'export const computed = (process as unknown as Record<string, (id: string) => unknown>)[method]("node:http");',
+      'export const holed = (process as unknown as Record<string, (id: string) => unknown>)[`getBuiltin${"Module"}`]("node:http");',
+      'export const evaluated = eval("process.getBuiltinModule")("node:http");',
       'export const call = () => fetch("https://example.com/");',
       "",
     ].join("\n");

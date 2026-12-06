@@ -66,11 +66,13 @@ const eslintConfig = defineConfig([
     // The safe page fetcher is the only code allowed to call an address that
     // a user or a page chose (threat 16 in docs/THREAT_MODEL.md). These rules
     // catch a module named in the source as one whole string, and the name
-    // getBuiltinModule written anywhere. They cannot catch a name built at run
-    // time (joined, concatenated or held in a variable, including
-    // "getBuiltin" + "Module"), require under another name
-    // (const r = require; r("node:http") or module.require("node:http")), or a
-    // call to the global fetch: those are review rules.
+    // getBuiltinModule written anywhere as a name, a string or a template
+    // without holes (String.raw included). They cannot catch a name built at
+    // run time (joined, concatenated or held in a variable, including
+    // "getBuiltin" + "Module"), code run from a string (eval, new Function),
+    // require under another name (const r = require; r("node:http") or
+    // module.require("node:http")), or a call to the global fetch: those are
+    // review rules.
     files: ["src/**"],
     ignores: ["src/lib/fetcher/**"],
     rules: {
@@ -92,6 +94,12 @@ const eslintConfig = defineConfig([
         {
           // The same name as a string: process["getBuiltinModule"].
           selector: "Literal[value='getBuiltinModule']",
+          message: NETWORK_MESSAGE,
+        },
+        {
+          // And as a template: process[`getBuiltinModule`], String.raw`getBuiltinModule`.
+          // A template with holes is a name built at run time, which this cannot see.
+          selector: "TemplateElement[value.cooked='getBuiltinModule']",
           message: NETWORK_MESSAGE,
         },
       ],
