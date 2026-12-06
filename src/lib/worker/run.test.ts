@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { maxDuration } from "@/app/api/worker/run/route";
+import { maxDuration as captureMaxDuration } from "@/app/api/capture/route";
+import { maxDuration as retryMaxDuration } from "@/app/api/items/[id]/retry/route";
+import { maxDuration as workerMaxDuration } from "@/app/api/worker/run/route";
 import type { AiAdapter } from "@/lib/ai/adapter";
 
 import { QueueError, type ClaimedJob, type JobFailure, type JobRelease, type JobResult, type Queue, type WorkerItem } from "./queue";
@@ -80,7 +82,22 @@ function deps(queue: Queue, ai: AiAdapter | (() => AiAdapter)) {
   };
 }
 
-describe("the fixed time limits", () => {
+describe("the run budget", () => {
+  it("starts a round only when a full job timeout still fits in the budget", () => {
+    expect(WORKER_LIMITS.minRemainingMs).toBeGreaterThan(WORKER_LIMITS.jobTimeoutMs);
+    expect(WORKER_LIMITS.minRemainingMs).toBeLessThan(WORKER_LIMITS.runBudgetMs);
+  });
+});
+
+// Every route that starts a run: the scheduler's, and the two that start one
+// after their reply. The run inside capture and retry is bounded by the same
+// maxDuration as their own work, which their backend timeouts keep to a few
+// seconds; a run cut short leaves its jobs to the next run.
+describe.each([
+  ["the worker route", workerMaxDuration],
+  ["the capture route", captureMaxDuration],
+  ["the retry route", retryMaxDuration],
+])("the fixed time limits, for %s", (_route, maxDuration) => {
   it("keeps the visibility timeout above the route's maxDuration", () => {
     // A lock must not expire while the run that took it can still be alive,
     // or a second worker would start the same job.
@@ -89,11 +106,6 @@ describe("the fixed time limits", () => {
 
   it("keeps the run budget inside maxDuration", () => {
     expect(WORKER_LIMITS.runBudgetMs / 1000).toBeLessThan(maxDuration);
-  });
-
-  it("starts a round only when a full job timeout still fits in the budget", () => {
-    expect(WORKER_LIMITS.minRemainingMs).toBeGreaterThan(WORKER_LIMITS.jobTimeoutMs);
-    expect(WORKER_LIMITS.minRemainingMs).toBeLessThan(WORKER_LIMITS.runBudgetMs);
   });
 
   it("ends even the slowest possible last round before maxDuration", () => {

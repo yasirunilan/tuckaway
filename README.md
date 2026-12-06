@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, and a settings page that creates and revokes capture tokens. Installing on a phone and deployment are not built. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, and a settings page that creates and revokes capture tokens. Installing on a phone is not built. Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -147,7 +147,7 @@ Only the sign-in email may contain a code, and none of them may contain a link. 
 
 Supabase has no setting that turns password sign-in off while keeping email codes. Tuckaway closes it with three settings that work together: the minimum password length of 73, which no password can meet, so a signed-in session that asks Supabase directly to set one is refused and no "password was set" email goes out; the Send SMS hook, which refuses a phone number with a fixed message; and the trigger from the migration, which refuses a password or a phone number however it is written. Password sign-in fails for every account, because no account has a password. See threat 12 in the [threat model](docs/THREAT_MODEL.md). If any of the three is missing on the hosted project, the protection is silently weaker (threat 90), so run the check above after every change to the project.
 
-Supabase's built-in mail service delivers only to members of your Supabase organisation and sends about two emails an hour. That is enough for one owner.
+Supabase's built-in mail service delivers only to members of your Supabase organisation and sends about two emails an hour. That is enough for one owner. "Sign-in emails" under "Deploying on free plans" has the other choices.
 
 Someone who knows your address can keep you from starting a new sign-in for as long as they keep it up, by asking Supabase directly for a code or a password reset for your address about once a minute. Each request cancels the code you are waiting for, and on the built-in mail service the requests also use up the hourly allowance. Browsers where you are already signed in keep working, and nothing is read or changed. A CAPTCHA on the sign-in service, or a rate limit in front of it, would close this. That work is tracked as USE-31 for Phase 2 and is not designed or built; see threat 36 in the [threat model](docs/THREAT_MODEL.md).
 
@@ -155,11 +155,158 @@ No AI key is needed to try it: set `AI_DESCRIBE_PROVIDER=fake` (and `AI_EMBED_PR
 
 With a real provider, two limits are worth knowing. A description may be at most 4,000 tokens for a picture, so a screenshot holding more text than that is stored with its title, summary and tags and the text as far as the reply got. And when the embedding model refuses or fails, the item is still described and found by keyword, but has no vector and is not found by meaning; nothing fills that in later yet. `docs/ARCHITECTURE.md` (section 5) has the details.
 
-Saved items are described by a background worker. Locally nothing starts it for you. Set `CRON_SECRET` in `.env.local` and, while `pnpm dev` is running, start one run with:
+Saved items are described by a background worker. Saving a new item, or retrying a failed one, starts a worker run by itself once the reply has gone out, locally too. An item that waits for a later try (after a page that could not be read, for example) is picked up by the next run. Locally nothing else starts one, so to start a run by hand, set `CRON_SECRET` in `.env.local` and, while `pnpm dev` is running, run:
 
 ```sh
 pnpm worker:run          # prints the counts of jobs claimed, done, retried and failed
 ```
+
+## Deploying on free plans
+
+This puts the app at an `https://<name>.vercel.app` address, on Vercel's free Hobby plan with a free Supabase project behind it. Nothing here costs money. It takes about an hour the first time. The plan limits quoted below were read from Vercel's and Supabase's pages on 6 December 2026; check them again, since they change.
+
+You need:
+
+- a GitHub account holding a copy of this repository;
+- a Vercel account on the Hobby plan. Hobby is for personal, non-commercial use only;
+- a Supabase account with one project on the Free plan;
+- on your computer: Node 22 or later, pnpm, and the [Supabase CLI](https://supabase.com/docs/guides/local-development), with this repository checked out.
+
+Do the steps in this order. Each one says what you should see. If you see something else, stop there.
+
+### A. The Supabase project
+
+1. **Find the project's region.** In the Supabase dashboard, open the project, then Project Settings > General. Note the region, for example "Southeast Asia (Singapore)", `ap-southeast-1`. You need it in step B3.
+2. **Apply the database migrations.** In a terminal, in your checkout of the repository, on the `main` branch:
+   ```sh
+   supabase login
+   supabase link --project-ref <project ref>   # the ref is in the project's address: https://<project ref>.supabase.co
+   supabase migration list                     # what the hosted database has, next to what the repository has
+   supabase db push                            # asks for the database password
+   supabase migration list                     # every migration should now be listed on both sides
+   ```
+   Never run `supabase config push`. It would copy the local test settings to the hosted project (threat 90).
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the two checks under "On a hosted Supabase project" above. The first should give `0`, the second one row.
+4. **Make sure the sign-in email can reach you.** Supabase's own mail service (the default) delivers only to members of your Supabase organisation. Open Organization > Team and check that the email address you will sign in with is listed. See "Sign-in emails" below for the limits and the other choices.
+5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard. Leave Site URL and Redirect URLs until step B4, when you know the address.
+6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89).
+7. **Prepare the keys.** Open Project Settings > API Keys.
+   - Copy the publishable key (`sb_publishable_...`). It is not secret.
+   - Create a new secret key and name it after the deployment, for example "vercel". Copy it once into Vercel in step B2 and nowhere else. Its own key can be revoked without touching anything else.
+8. **Create your account,** as described under "On a hosted Supabase project" above: `pnpm owner:create` with the project URL and a secret key set in the shell for that one command. Check that the project address it prints is your hosted project.
+
+### B. The Vercel project
+
+1. **Import the repository.** In Vercel: Add New > Project, and pick your GitHub copy. When Vercel asks for access to GitHub, give it this one repository only. Framework: Next.js. Root directory: the repository root. Do not deploy yet: open "Environment Variables" first.
+2. **Enter the settings.** Use the table below. For every setting marked secret, choose the type Sensitive and tick **Production only**: never Preview or Development (threat 95). Generate `CRON_SECRET` with `openssl rand -hex 32` and paste it with no space or newline at the end.
+3. **Choose the function region.** In Project > Settings > Functions, set the region to the one nearest your database: for `ap-southeast-1` that is Singapore (`sin1`), for `us-east-1` Washington, D.C. (`iad1`), for `eu-central-1` Frankfurt (`fra1`). Vercel's default is `iad1`. A region far from the database adds a long round trip to every database call, and saving stops feeling instant. Leave Fluid compute on, which is the default, and the Node.js version at 22 or later.
+4. **Deploy.** Wait for the deployment to finish, and note its address, `https://<name>.vercel.app`. If the build fails because of the pnpm version, add the setting `ENABLE_EXPERIMENTAL_COREPACK` with the value `1` (not secret) and deploy again.
+5. **Finish step A5.** In Supabase, Authentication > URL Configuration: Site URL `https://<name>.vercel.app`. Redirect URLs: empty, or exactly that address. Never a wildcard.
+6. **Check the schedule.** In the Vercel project, open the Schedules tab. `worker-backstop` should be listed and active in Production. Do not press "Run now" often: manual runs count towards the 5,000 a month.
+7. **Leave Deployment Protection at its default:** previews behind Vercel sign-in, production public. Phones need the production address to be public. Do not turn on Web Analytics or Speed Insights (threat 24).
+8. **Run the health checks** under "After deploying" below.
+
+The app's own repository holds none of these settings. Supabase holds the sign-in settings and any SMTP password. Vercel holds the settings below. Your shell holds the secret key only while `pnpm owner:create` runs.
+
+### Settings on Vercel
+
+| Setting | Secret? | Environments | Value |
+|---|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | No: written into the browser's scripts | Production (and Preview, if previews should open) | `https://<project ref>.supabase.co` |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | No: written into the browser's scripts | Production (and Preview) | The publishable key from step A7 |
+| `SUPABASE_SECRET_KEY` | **Yes** | Production only | The secret key made for the deployment in step A7. Never give it a `NEXT_PUBLIC_` name |
+| `CRON_SECRET` | **Yes** | Production only | `openssl rand -hex 32`. The app needs at least 32 characters. Changing it needs a new deployment |
+| `AI_DESCRIBE_PROVIDER`, `AI_DESCRIBE_MODEL`, `AI_DESCRIBE_BASE_URL` | No | Production | `fake`, or a real provider. See "Which AI setting to start with" |
+| `AI_DESCRIBE_API_KEY` | **Yes** | Production only | Only with a real provider |
+| `AI_EMBED_PROVIDER`, `AI_EMBED_MODEL`, `AI_EMBED_BASE_URL` | No | Production | Blank for keyword search only |
+| `AI_EMBED_API_KEY` | **Yes** | Production only | Only with a real provider |
+| `AI_GATEWAY_ONLY_PROVIDERS`, `AI_GATEWAY_ZERO_DATA_RETENTION` | No | Production | Only with `gateway`. See "Where saved content goes". Zero data retention needs a paid Vercel account: on free credits leave it blank, or every call is refused and items wait |
+| `CAPTURE_TOKEN_DAILY_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. With one owner, `WORKER_PER_USER_CONCURRENCY` can equal the global limit. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
+
+`WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
+
+A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. That is on purpose.
+
+### How saved items are picked up
+
+There is no server that runs all the time. A worker run starts in two ways:
+
+1. **When something is saved.** A save that creates a new item, and an accepted retry, start one worker run in the same request, after the reply has gone out. The item is usually picked up within seconds. A repeat of a save that already succeeded, and every refused request, start nothing.
+2. **Every 15 minutes, as a backstop.** `vercel.json` declares a Vercel Schedule that calls `/api/worker/run` with `CRON_SECRET`. It catches what the first way missed: an item whose first try failed and is waiting to be tried again (after about 30 seconds, then 2, 8 and 32 minutes), items handed back when the AI provider was busy, and a run that was cut short.
+
+The Hobby plan's limits for Schedules, which are in Beta:
+
+- At most one run every 15 minutes, and each run starts at some point within a 15-minute window after its time. So an item that misses the first way can wait up to about 30 minutes.
+- 5,000 runs per billing period, manual runs included. Every 15 minutes is about 3,000 in a 31-day month. Past the limit, runs are skipped until the next period, and new saves are still picked up the first way.
+- Schedules start active in Production and inactive on preview deployments.
+- A failed scheduled run is not retried. The next one comes 15 minutes later.
+
+Schedules are a Beta feature, so their limits may change or the feature may stop (threat 96). If Vercel refuses the `schedules` entry when it builds, replace it in `vercel.json` with a daily Cron Job, the older feature, which Hobby runs once a day at some time within the hour:
+
+```json
+{ "crons": [{ "path": "/api/worker/run", "schedule": "0 3 * * *" }] }
+```
+
+A Cron Job sends `GET` with the same header, and the route accepts both. Items that wait for a later try would then wait up to a day, unless something new is saved.
+
+Anything else that can send `Authorization: Bearer <CRON_SECRET>` to `/api/worker/run` can start runs too, if you move off Vercel.
+
+### What can pause the deployment
+
+- **Vercel pauses every deployment of a Hobby account** (they answer `503 DEPLOYMENT_PAUSED`) when the month's free allowance of function time, memory or invocations (1 million) runs out. It does not resume by itself until the next month (threat 94). One owner's use is far below this. Requests that are refused also count as invocations.
+- **Supabase pauses a free project** that shows low activity for 7 days. Visiting the dashboard and requests from the app count. The 15-minute schedule calls the database on every run, about 96 times a day, so it will probably keep the project awake, but Supabase does not promise that automated requests count. Supabase emails a warning about a week before it pauses a project. While the project is paused, saving and signing in fail. Nothing is lost: you can restore the project from the dashboard for up to a year.
+
+### Sign-in emails
+
+The 8-digit sign-in code is sent by email, by Supabase.
+
+- **Supabase's own mail service** (the default, no account, no cost): delivers only to members of your Supabase organisation, sends about 2 emails an hour for the whole project, and is "not meant for production use". That is enough for one owner who rarely signs in. The cost: two code requests an hour from anyone who knows your address use it up (threat 36).
+- **Your own mail provider (custom SMTP)**, set under Authentication > Emails > SMTP Settings. Supabase then allows 30 emails an hour, which you can change under Authentication > Rate Limits. Free plans that were looked at on 6 December 2026:
+  - Resend: 3,000 a month, 100 a day. Without a domain of your own it sends only from `onboarding@resend.dev`, and only to the address of the Resend account. A real sender address needs a domain, which costs money.
+  - Brevo: 300 a day, no card. Its setup asks for a verified domain; whether a single sender address works without one was not confirmed.
+  - Gmail with an app password: not recommended. The app password can read and send everything in that mailbox, and it would sit in Supabase's settings (threat 97).
+  
+  The SMTP password is a secret. It lives only in Supabase's settings.
+
+### Which AI setting to start with
+
+- **No AI settings at all.** Worker runs stop at once with the outcome `ai_config` and claim nothing, so every saved item **stays waiting**. Items do not fail, and no "Try again" button appears. Nothing is lost: they are described once a working setting is in place.
+- **`AI_DESCRIBE_PROVIDER=fake`** (and `AI_EMBED_PROVIDER=fake`). Items end ready with a placeholder description, and nothing describes them again when a real key is added later; "Try again" works only for failed items. Delete such items before switching.
+- **A real provider and key.** Items are described for real, and each one costs a little. Set a spending limit with the provider.
+
+The project's own first deployment uses one of these; which one is awaiting the owner's decision.
+
+### After deploying: health checks
+
+Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `tuckaway-abc.vercel.app`.
+
+1. **Security headers.** Run `curl -sI https://<app>/sign-in`. You should see `content-security-policy` with a `nonce-` in `script-src` and no `unsafe-inline` there, `x-content-type-options: nosniff`, `x-frame-options: DENY`, `referrer-policy: same-origin`, `permissions-policy`, and `strict-transport-security` (Vercel adds this one). The policy should name your Supabase address exactly, `https://<project ref>.supabase.co`.
+2. **No secret in what browsers download.** Run, with your own values set in the shell for this one command only:
+   ```sh
+   SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
+   ```
+   Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It checks the sign-in page and its scripts, which is what anyone can download without signing in; the scripts of the pages behind sign-in are not reached.
+3. **The worker route turns strangers away.** Each of these should print `401`:
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<app>/api/worker/run
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'authorization: Bearer wrong' https://<app>/api/worker/run
+   ```
+4. **Sign in.** Open `https://<app>` on your phone or computer, ask for a code for your address, and sign in with it. The email should arrive within about a minute, with an 8-digit code and no link. Each request uses one of the built-in mail service's 2 emails an hour.
+5. **Save, and see it picked up.** On the home screen, save a short note and the link `https://example.com/`. Each save should answer in under a second. Within about a minute, without doing anything else, each should change from waiting to ready (or to failed, with a real key that is refused). In Vercel, Logs, you should see a line `"event":"run_finished"` from the `/api/capture` function.
+6. **The backstop picks up what the first run left.** Save the link `https://example.invalid/`. Addresses ending in `.invalid` never exist, so the page cannot be found; the app treats that as possibly temporary, and the item waits to be tried again in about 30 seconds. The run that the save started has finished by then, so only the schedule can pick it up. Do not save anything else for the next 30 minutes, since a new save would start a run too. Within about 30 minutes, Vercel's Logs should show, from the `/api/worker/run` function, a line with `"event":"job_finished"`, `"outcome":"retry"` and `"errorCode":"dns_failed"`, and the Schedules tab should show a run of `worker-backstop` that answered 200. Each later scheduled run tries it again, with longer waits in between; after five tries, about an hour, it shows as failed. Delete it.
+7. **Previews hold no secrets.** If you have a preview deployment, `curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "authorization: Bearer <your cron secret>" https://<preview address>/api/worker/run` should print `401` (or Vercel's own sign-in page, from Deployment Protection).
+8. **The hosted database matches the repository.** Run the two SQL checks from step A3 again: `0`, and one row.
+9. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings.
+
+## Owner decisions for the first deployment
+
+These are open for the project's own deployment. Each is awaiting the owner's decision; nothing in the code decides them.
+
+1. **Which AI setting to start with:** `fake` for the first checks and then a real key, or a real key with a spending limit from the start. With no key at all items wait; they do not fail.
+2. **Whether to fill in `AI_GATEWAY_ONLY_PROVIDERS`** if the gateway is used. It is free. Zero data retention is not available on free credits.
+3. **Which service sends sign-in emails:** Supabase's own (recommended to start with: no account and no cost), or a mail provider.
+4. **Whether an item that waits for a later try may wait up to about 30 minutes,** which is what the free Schedules give. The alternative is a once-a-minute job inside the database (Supabase's pg_cron and pg_net) that calls the worker route; it is free, but the worker secret and the app address would then be stored in the database, and the SQL would be set up by hand per deployment.
+5. **The open risks in the threat model** that matter for deploying: threat 86 (an item that looks like a wrong setting), threat 89 (a deleted account's session, and whether to lower the JWT expiry), threat 92 (deleting an account while its items are being processed), and threats 94 to 97 (the Hobby allowance, previews, Schedules in Beta, an SMTP password).
 
 ## Checks
 
@@ -179,7 +326,8 @@ pnpm db:reset   # rebuild the local database from the migrations
 | `src/lib/auth`, `src/lib/supabase` | Sign-in, the session check and the database client |
 | `src/proxy.ts` | Turns signed-out visitors away and keeps the session fresh |
 | `src/components` | Shared interface parts, built from [the design](docs/DESIGN.md) |
-| `scripts` | Tools the deployer runs by hand |
+| `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy |
+| `vercel.json` | The 15-minute worker schedule on Vercel |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |
 | `docs` | Architecture, threat model and design |

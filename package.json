@@ -16,6 +16,7 @@
     "db:reset": "supabase db reset",
     "owner:create": "node --env-file-if-exists=.env.local scripts/create-owner.mjs",
     "worker:run": "node --env-file=.env.local scripts/worker-run.mjs",
+    "check:live": "node scripts/check-live.mjs",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },
   "dependencies": {
