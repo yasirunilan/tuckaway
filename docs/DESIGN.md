@@ -792,7 +792,7 @@ The settings page is built to this section. These are the places where the build
 
 The owner ends every session at once, from settings, after one confirmation: every browser and the installed app, this one included, then need a new code. Capture tokens keep working. The mechanics are in the architect's plan in USE-48 (section 7 lists the states); this section covers what the screens show and say.
 
-The design assumes the plan's **per-request session check** (other devices are refused at their next request). That needs the owner's decision; if it is declined, swap the lines marked "without the check" below and change nothing else.
+The design assumes the plan's **per-request session check** (other devices are refused at their next request). The owner decided on 6 December 2026 to keep that check, so the lines marked "without the check" below are not used.
 
 Stitch: Settings - Sign out everywhere, idle; Settings - Sign out everywhere confirm; Settings - Sign out everywhere failed; Settings - Sign out everywhere, working, dark; Sign in - Signed out everywhere; Sign in - Session ended on another device; Settings - Sign out everywhere in the account row (variant, not taken). All phone width. The other states are in the tables below, in words.
 
@@ -943,9 +943,9 @@ On this device: the same clean-up as "Sign out" (marker, import records, share i
 
 ### Awaiting decisions (USE-48)
 
-- **The per-request session check** (plan, question 1). With it, the copy above; without it, the two lines marked "without the check". Awaiting the owner's decision.
-- **The ended marker and the "You were signed out on this device." line** (question 2). Awaiting the owner's decision.
-- **The 5-minute check while a tab is visible** (question 5) changes no wording: "the next time they load anything" stays true, and the check only makes it sooner. Awaiting the owner's decision.
+- **The per-request session check** (plan, question 1). Kept, decided by the owner on 6 December 2026: the copy above is used, not the two lines marked "without the check".
+- **The ended marker and the "You were signed out on this device." line** (question 2). Kept, decided by the owner on 6 December 2026: a session ended from another device clears that device's import records.
+- **The 5-minute check while a tab is visible** (question 5) changes no wording: "the next time they load anything" stays true, and the check only makes it sooner. Kept, decided by the owner on 6 December 2026.
 - **`signed_out` keeps the sheet open** instead of going to sign-in, as the plan proposed. Designer's recommendation; for the architect and developer to agree.
 - **"Also revoke recent tokens"** (question 3) is not designed. If wanted later, it is a checkbox in this confirmation, off by default, under the token line.
 
@@ -1217,6 +1217,8 @@ Not rendered. From 768px the page sits in the same 640px centred column as home.
 Deleting an item (designed since in [Delete an item](#delete-an-item-use-45)); editing the note, title, summary or tags; changing "don't analyze" after saving; sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
 
 ### Open points for this issue
+
+All six were accepted by the owner on 6 December 2026 as built.
 
 - The fixed tab title keeps saved titles out of browser history, at the cost of every item tab reading "Saved item".
 - A host outside ASCII is shown as `xn--…`. That is safe against look-alikes and unfriendly to real names in other scripts.
@@ -2247,7 +2249,7 @@ Contents, top to bottom:
 | Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (the host for a link, "Note", "Image"). A text node only, with its own reading direction |
 | Paragraph | 8px below. `body-sm`, `muted`. By kind, below |
 | Pending line | Only while the item is pending. 8px below. 16px clock icon (never spinning), `meta`, `muted` |
-| Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Awaiting decisions](#awaiting-decisions-use-45) |
+| Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Decisions](#decisions-use-45) |
 | Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. Error icon and the message in `label`, `danger`. An alert region |
 | Danger button | 24px below the last line (or 12px below the error). **Button, danger**, full width |
 | Outlined button | 12px below. 48px tall, full width |
@@ -2348,11 +2350,11 @@ None of these says the item was deleted: the same answer is given for an id used
 - After a delete on a page opened directly, the browser's Back does not return to the deleted address.
 - Busy states are `aria-disabled`, keep focus, and the sheet cannot be closed while "Deleting…" shows.
 
-### Awaiting decisions (USE-45)
+### Decisions (USE-45)
 
-- **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation, awaiting the owner's decision. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps. If the owner drops it, the sheet is otherwise unchanged.
-- **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. Whether the confirmation should then say so is awaiting the owner's decision; today it says nothing, because there are no backups.
-- **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; awaiting the owner's decision only if they see it differently.
+- **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation and stays, decided by the owner on 6 December 2026. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps.
+- **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. The owner decided on 6 December 2026 that the confirmation mentions backups once they exist (USE-47); today it says nothing, because there are no backups.
+- **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; decided by the owner on 6 December 2026.
 - **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
 
 ### Built in USE-45
@@ -2367,7 +2369,7 @@ Built as specified above, with these notes for review:
 - **A delete that half finished.** If storage removes an image's file after the route has stopped waiting, the page has already said "Couldn't delete this item. It is still saved. Something went wrong on our side. Try again." The item is still there, without its picture: its page shows the existing "Couldn't show this image." state, and "Delete item" finishes the delete. "It is still saved." stays true of the item; it is not true of the picture. No new state was designed for this.
 - **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.
 - **Checked in a browser** in QA and in design review (PR 44, head e2b5228): every status, every kind of sheet, every answer, and home after a delete from home, from search and opened directly, at 375px, 320px, 200% text and 1280px, in light and dark, by keyboard.
-- **Awaiting the owner's decision** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
+- **Decided by the owner on 6 December 2026** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
 
 ## Export (USE-46)
 
@@ -2534,7 +2536,7 @@ The plan's reply gains one field: `imageAllowance: { left, fullExportFrom }`: ho
 | It does not fit, before starting | Plan ready's rows, then, in place of the parts line, paragraph, note and button: a notice with the layout of USE-38's notice (20px pause-circle icon in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`, no box). Then, if the owner offers it, the export without images |
 | Notice line 1 | Images can be exported again from 13 Dec |
 | Notice line 2 | You can export up to 4,000 images in 7 days, so pictures keep loading in the app for the rest of the month. 1,020 are left this week, and your library has 2,980. |
-| Primary button (awaiting the owner's decision) | Export without images |
+| Primary button (decided by the owner on 6 December 2026) | Export without images |
 | Line under it, `meta` `muted` | Your items, notes and links, in one file. Images aren't included, and this doesn't count toward the limit. |
 | Refused part-way (429 `export_limit`, for example a second tab), status line | pause-circle, "Stopped", `pending` |
 | Heading | Weekly image limit reached |
@@ -2662,14 +2664,14 @@ Two places where this design asks for something the plan does not yet say:
 - **`imageAllowance` in the plan reply** (`left`, `fullExportFrom`), so the limit is shown before starting. Read through the session, own rows only, as the cap check already is.
 - **When a built part is let go.** The plan revokes the `blob:` address 60 seconds after the click. This design keeps "Save part n again" until the next part starts, Done is pressed, the export is cancelled or the page is hidden, because a save dialog can outlast 60 seconds. Only one part is ever held, so memory is unchanged. If the architect keeps the 60-second rule, "Save part n again" must instead build the part again, which costs its images against the weekly limit again; the design prefers keeping it.
 
-### Awaiting the owner's decision (USE-46)
+### Decided by the owner (USE-46)
 
-- **Export without images** when the weekly limit is reached (the button and its line). The format of that file (each image item's `image` marking it left out) is for the architect if the owner says yes.
-- **The weekly cap** (proposed 4,000 images in 7 days) and **the part size** (proposed 250 MB). The copy follows the constants.
-- **Encryption.** The design assumes none, and says so plainly, as the plan proposes.
-- **Starting again after a stop** begins from part 1, so images of parts already saved count again against the weekly limit. Starting from a later part is not in the plan; the owner may want it if exports are often interrupted.
-- **The token label per item** ("saved with") is not exported, as the plan proposes. Nothing on the screen depends on it.
-- **Build the next part by a press** (variant B) is the designer's recommendation; variant A is listed above.
+- **Export without images** when the weekly limit is reached (the button and its line): offered, decided by the owner on 6 December 2026. The format of that file (each image item's `image` marking it left out) is the architect's.
+- **The weekly cap** (4,000 images in 7 days) and **the part size** (250 MB), decided by the owner on 6 December 2026. The copy follows the constants.
+- **Encryption.** None, decided by the owner on 6 December 2026, and the design says so plainly, as the plan proposes.
+- **Starting again after a stop** begins from part 1, so images of parts already saved count again against the weekly limit. Kept as planned, decided by the owner on 6 December 2026.
+- **The token label per item** ("saved with") is not exported, as the plan proposes; decided by the owner on 6 December 2026. Nothing on the screen depends on it.
+- **Build the next part by a press** (variant B) is the designer's recommendation, decided by the owner on 6 December 2026; variant A is listed above.
 
 ## Accessibility checks
 
@@ -2736,7 +2738,7 @@ Differences between the renders and this specification. Build to the specificati
 - On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
 - "Home - Reading paused, daily limit" has an older line 2 ("You've used today's AI limit: …", four lines long). The copy table under [AI spending ceiling](#ai-spending-ceiling-use-38) is the text. The notice's line 1 renders red-brown; it is `pending`.
 - "Import - Reading paused" draws a bookmark icon before the wordmark; there is none. Its notice renders red-brown; it is `pending`.
-- The USE-46 renders were checked by eye for "Export - Ready, 5 parts" and "Export - Part 2 of 5 ready to save" (the connector's `download_file` returns the picture); the others against Stitch's own description. Background renders `#FCF9F4` as everywhere. In "Part 2 of 5 ready to save" the file name under the button is centred; it is left aligned. Summary rows render taller than 48px; 14px padding is the spec. The page behind "Export - Leave confirm" is invented. The weekly-limit render shows "Export without images", which awaits the owner's decision.
+- The USE-46 renders were checked by eye for "Export - Ready, 5 parts" and "Export - Part 2 of 5 ready to save" (the connector's `download_file` returns the picture); the others against Stitch's own description. Background renders `#FCF9F4` as everywhere. In "Part 2 of 5 ready to save" the file name under the button is centred; it is left aligned. Summary rows render taller than 48px; 14px padding is the spec. The page behind "Export - Leave confirm" is invented. The weekly-limit render shows "Export without images", which the owner decided on 6 December 2026 to offer.
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
 ## Directions considered
