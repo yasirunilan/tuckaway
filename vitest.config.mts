@@ -15,7 +15,8 @@ export default defineConfig({
     projects: [
       {
         resolve: { alias },
-        test: { name: "unit", include: ["src/**/*.test.ts"], environment: "node", setupFiles: ["tests/next-globals.ts"] },
+        // scripts/: the rules that decide which CI checks a change runs.
+        test: { name: "unit", include: ["src/**/*.test.ts", "scripts/**/*.test.ts"], environment: "node", setupFiles: ["tests/next-globals.ts"] },
       },
       {
         resolve: { alias },

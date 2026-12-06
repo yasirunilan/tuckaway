@@ -1,0 +1,461 @@
+import { execFile, execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { changedFiles, decide, kindOf, pullRequestPlan, pushPlan, summary, symlinks } from "./ci-plan.mjs";
+
+// The rules that decide which CI checks a change runs (USE-63). The scenarios
+// come from the developer's and QA's harnesses on pull request #55. Each is a
+// change and what it must run: nothing but the secret scan, the code checks,
+// or the code checks and the database tests.
+
+const NOTHING = { code: false, database: false };
+const CODE = { code: true, database: false };
+const ALL = { code: true, database: true };
+
+type Runs = typeof NOTHING | typeof CODE | typeof ALL;
+
+const SCENARIOS: [string, string[], Runs][] = [
+  // Documentation: Markdown, docs/ and the issue templates.
+  ["README.md", ["README.md"], NOTHING],
+  ["docs/ARCHITECTURE.md", ["docs/ARCHITECTURE.md"], NOTHING],
+  ["an image under docs/", ["docs/design/home.png"], NOTHING],
+  ["an issue template", [".github/ISSUE_TEMPLATE/bug.yml"], NOTHING],
+  ["Markdown anywhere else", [".claude/agents/qa.md"], NOTHING],
+  ["several documentation files", ["README.md", "CONTRIBUTING.md", "docs/ARCHITECTURE.md", "docs/new.md"], NOTHING],
+  ["a non-ASCII name", ["docs/naïve.md"], NOTHING],
+  ["a name with a space", ["docs/my notes.md"], NOTHING],
+  ["a name with a quote, under docs/", ['docs/quote"name.md'], NOTHING],
+
+  // Code that lint, the type check, the unit tests or the build read, but
+  // that test:db and test:built do not depend on.
+  ["eslint.config.mjs", ["eslint.config.mjs"], CODE],
+  ["a lint rule", ["eslint-rules/rule.ts"], CODE],
+  ["a nested package.json", ["eslint-rules/package.json"], CODE],
+  [".github/dependabot.yml", [".github/dependabot.yml"], CODE],
+  ["vercel.json", ["vercel.json"], CODE],
+  ["LICENSE", ["LICENSE"], CODE],
+  [".env.example, which Next.js does not load", [".env.example"], CODE],
+  ["an .env file Next.js does not load", [".env.custom"], CODE],
+  [".gitignore", [".gitignore"], CODE],
+  [".gitattributes", [".gitattributes"], CODE],
+  [".mcp.json", [".mcp.json"], CODE],
+  [".claude/settings.json", [".claude/settings.json"], CODE],
+  ["notes.mdx is not Markdown", ["notes.mdx"], CODE],
+  ["docs.txt at the root is not docs/", ["docs.txt"], CODE],
+  ["proxy.ts at the root, which Next.js does not read beside src/", ["proxy.ts"], CODE],
+  ["README.md and eslint.config.mjs", ["README.md", "eslint.config.mjs"], CODE],
+  // Lint and the type check read these, wherever they are.
+  ["TypeScript under docs/", ["docs/qa-probe.ts"], CODE],
+  ["a module under docs/", ["docs/examples/capture.mjs"], CODE],
+  ["TSX under docs/", ["docs/examples/widget.tsx"], CODE],
+  ["TypeScript in the issue templates", [".github/ISSUE_TEMPLATE/helper.ts"], CODE],
+
+  // What test:db and test:built depend on.
+  ...[
+    "src/a.ts",
+    "src/lib/x.ts",
+    "supabase/config.toml",
+    "supabase/migrations/2_new.sql",
+    "supabase/.env",
+    "tests/db/a.test.ts",
+    "tests/built/b.test.ts",
+    "tests/label-cases.ts",
+    "scripts/create-owner.mjs",
+    "public/sw.js",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".npmrc",
+    ".nvmrc",
+    "next.config.ts",
+    "next.config.mjs",
+    "tsconfig.json",
+    "tsconfig.build.json",
+    "jsconfig.json",
+    "vitest.config.mts",
+    "babel.config.js",
+    ".babelrc",
+    "postcss.config.mjs",
+    ".postcssrc.json",
+    ".browserslistrc",
+    "browserslist",
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".env.development.local",
+    ".github/workflows/ci.yml",
+    ".github/workflows/other.yml",
+    ".github/actions/setup/action.yml",
+  ].map((file): [string, string[], Runs] => [file, [file], ALL]),
+  // Names that git quotes unless asked for them as they are.
+  ['a quote in src/', ['src/lib/quote"name.ts'], ALL],
+  ["a quote in a migration", ['supabase/migrations/2_quote"name.sql'], ALL],
+  ["a backslash in src/", ["src/lib/back\\slash.ts"], ALL],
+  ["a tab in src/", ["src/lib/tab\tname.ts"], ALL],
+  ["a newline in tests/", ["tests/db/new\nline.test.ts"], ALL],
+  ["a carriage return in a migration", ["supabase/migrations/3_cr\r.sql"], ALL],
+  // Markdown in the tested folders: nothing reads one today, but a test or the
+  // app could, so it runs everything.
+  ["Markdown in src/", ["src/lib/NOTES.md"], ALL],
+  ["Markdown in src/lib/ai/", ["src/lib/ai/prompt.md"], ALL],
+  ["Markdown in tests/", ["tests/db/fixtures/page.md"], ALL],
+  ["Markdown in public/, which the app serves", ["public/notes.md"], ALL],
+  ["Markdown in supabase/", ["supabase/templates/magic_link.md"], ALL],
+  // Mixes and moves. A move lists both of its ends.
+  ["README.md and src/a.ts", ["README.md", "src/a.ts"], ALL],
+  ["moving src/b.ts to docs/b.ts", ["docs/b.ts", "src/b.ts"], ALL],
+  ["moving src/lib/x.ts to docs/x.md", ["docs/x.md", "src/lib/x.ts"], ALL],
+  ["moving a doc into src/", ["docs/ARCHITECTURE.md", "src/lib/arch.md"], ALL],
+  ["renaming a migration to .md", ["supabase/migrations/1_init.md", "supabase/migrations/1_init.sql"], ALL],
+  ["400 files under src/", Array.from({ length: 400 }, (_, i) => `src/gen-${i}.ts`), ALL],
+];
+
+describe("what a change runs", () => {
+  it.each(SCENARIOS)("%s", (_, files, runs) => {
+    expect(decide(files)).toMatchObject(runs);
+  });
+
+  it("runs every check, with no warning, when no file changed", () => {
+    expect(decide([])).toMatchObject({ ...ALL, warning: false });
+  });
+
+  it("counts a change to a symlink's target as a change at the link", () => {
+    const links = [{ link: "src/lib/linked.ts", target: "docs/linked.ts" }];
+    expect(decide(["docs/linked.ts"], links)).toMatchObject(ALL);
+    // A link to a folder, and a link to a link.
+    expect(decide(["docs/shared/x.png"], [{ link: "src/shared", target: "docs/shared" }])).toMatchObject(ALL);
+    const chain = [
+      { link: "src/lib/a.ts", target: "docs/b.ts" },
+      { link: "docs/b.ts", target: "docs/c.ts" },
+    ];
+    expect(decide(["docs/c.ts"], chain)).toMatchObject(ALL);
+    // A link that reaches nothing that changed changes nothing.
+    expect(decide(["docs/other.md"], links)).toMatchObject(NOTHING);
+  });
+
+  it("tells documentation, code and tested files apart", () => {
+    expect([kindOf("README.md"), kindOf("eslint.config.mjs"), kindOf("src/a.ts")]).toEqual(["docs", "code", "tested"]);
+  });
+});
+
+// A throwaway repository, without the user's or the system's git settings.
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@example.com",
+  GIT_COMMITTER_NAME: "test",
+  GIT_COMMITTER_EMAIL: "test@example.com",
+};
+const folder = mkdtempSync(path.join(tmpdir(), "ci-plan-"));
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+function repository(name: string) {
+  const dir = path.join(folder, name);
+  mkdirSync(dir);
+  const git = (args: string[]) => execFileSync("git", args, { cwd: dir, env: GIT_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(["init", "-q", "-b", "main"]);
+  const write = (file: string, text = `${file}\n`) => {
+    mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  const commit = (message: string) => {
+    git(["add", "-A"]);
+    git(["commit", "-q", "--allow-empty", "-m", message]);
+    return git(["rev-parse", "HEAD"]).trim();
+  };
+  const branch = (from: string) => git(["checkout", "-q", "-B", "work", from]);
+  return { dir, git, write, commit, branch };
+}
+
+describe("the changed files of a pull request", () => {
+  const repo = repository("pull");
+  let base = "";
+  beforeAll(() => {
+    for (const file of ["src/a.ts", "src/b.ts", "src/lib/x.ts", "docs/ARCHITECTURE.md", "README.md", "scripts/s.mjs", "supabase/migrations/1_init.sql"]) repo.write(file);
+    repo.write("docs/linked.ts", "export const v = 1;\n");
+    symlinkSync("../../docs/linked.ts", path.join(repo.dir, "src/lib/linked.ts"));
+    base = repo.commit("base");
+  });
+
+  const plan = (head: string, from = base) => pullRequestPlan(repo.git, from, head);
+
+  it("reads every name exactly, including ones git would quote", () => {
+    repo.branch(base);
+    const names = ['src/lib/quote"name.ts', "src/lib/back\\slash.ts", "src/lib/tab\tname.ts", "tests/db/new\nline.test.ts", "supabase/migrations/3_cr\r.sql", "src/lib/naïve.ts"];
+    for (const name of names) repo.write(name);
+    const head = repo.commit("names");
+    expect(changedFiles(repo.git, base, head)?.sort()).toEqual([...names].sort());
+    expect(plan(head)).toMatchObject(ALL);
+  });
+
+  it("lists both ends of a move, so moving code into docs/ is a code change", () => {
+    repo.branch(base);
+    repo.git(["mv", "src/b.ts", "docs/b.md"]);
+    const head = repo.commit("move");
+    expect(changedFiles(repo.git, base, head)?.sort()).toEqual(["docs/b.md", "src/b.ts"]);
+    expect(plan(head)).toMatchObject(ALL);
+  });
+
+  it("sees a change of mode", () => {
+    repo.branch(base);
+    chmodSync(path.join(repo.dir, "scripts/s.mjs"), 0o755);
+    const head = repo.commit("mode");
+    expect(changedFiles(repo.git, base, head)).toEqual(["scripts/s.mjs"]);
+    expect(plan(head)).toMatchObject(ALL);
+  });
+
+  it("follows a symlink in src/ to the file it points at in docs/", () => {
+    expect(symlinks(repo.git, base)).toEqual([{ link: "src/lib/linked.ts", target: "docs/linked.ts" }]);
+    repo.branch(base);
+    repo.write("docs/linked.ts", "export const v = 'changed';\n");
+    expect(plan(repo.commit("edit the target"))).toMatchObject(ALL);
+  });
+
+  it("counts what the branch changed, not what main changed since", () => {
+    repo.branch(base);
+    repo.write("README.md", "branch\n");
+    const docsOnly = repo.commit("docs on the branch");
+    repo.git(["checkout", "-q", "-B", "main-later", base]);
+    repo.write("src/b.ts", "main moved\n");
+    const mainLater = repo.commit("main moves on");
+    expect(plan(docsOnly, mainLater)).toMatchObject(NOTHING);
+    // An event that still names the older main.
+    expect(plan(docsOnly, base)).toMatchObject(NOTHING);
+    // The branch merges the new main, as CONTRIBUTING.md asks.
+    repo.git(["checkout", "-q", "work"]);
+    repo.git(["merge", "-q", "--no-edit", "main-later"]);
+    const merged = repo.git(["rev-parse", "HEAD"]).trim();
+    expect(plan(merged, mainLater)).toMatchObject(NOTHING);
+    // With the older main named, the merge's src/ change counts too: more, never less.
+    expect(plan(merged, base)).toMatchObject(ALL);
+  });
+
+  it("counts a change made inside a merge commit", () => {
+    repo.git(["checkout", "-q", "-B", "main-later", base]);
+    repo.write("src/a.ts", "main moved\n");
+    const mainLater = repo.commit("main moves on");
+    repo.branch(base);
+    repo.write("README.md", "docs\n");
+    repo.commit("docs");
+    repo.git(["merge", "-q", "--no-commit", "main-later"]);
+    repo.write("src/lib/x.ts", "slipped into the merge\n");
+    const head = repo.commit("merge main, with a src/ change");
+    expect(plan(head, mainLater)).toMatchObject(ALL);
+  });
+
+  it("runs every check, with a warning, when the changed files cannot be worked out", () => {
+    const fallback = { ...ALL, warning: true };
+    // No base or head in the event.
+    expect(plan(base, "")).toMatchObject(fallback);
+    expect(plan("", base)).toMatchObject(fallback);
+    // A base that is not in the clone, as after a force-push of main.
+    expect(plan(base, "0123456789abcdef0123456789abcdef01234567")).toMatchObject(fallback);
+    // Unrelated histories: no merge base.
+    repo.git(["checkout", "-q", "--orphan", "orphan"]);
+    repo.git(["rm", "-rqf", "."]);
+    repo.write("src.ts");
+    expect(plan(repo.commit("orphan"))).toMatchObject(fallback);
+  });
+
+  it("runs every check when the branch and main have several merge bases", () => {
+    // Criss-cross merges: each side merged the other's first commit.
+    repo.git(["checkout", "-q", "-B", "cc-main", base]);
+    repo.write("src/lib/x.ts", "v1\n");
+    const a1 = repo.commit("main changes src/lib/x.ts");
+    repo.branch(base);
+    repo.write("README.md", "d1\n");
+    const b1 = repo.commit("branch changes docs");
+    repo.git(["merge", "-q", "--no-edit", a1]);
+    repo.git(["checkout", "-q", "cc-main"]);
+    repo.git(["merge", "-q", "--no-edit", b1]);
+    const ccMain = repo.git(["rev-parse", "HEAD"]).trim();
+    repo.git(["checkout", "-q", "work"]);
+    repo.write("src/lib/x.ts", "src/lib/x.ts\n");
+    repo.write("README.md", "d2\n");
+    const ccHead = repo.commit("branch puts src/lib/x.ts back");
+    expect(repo.git(["merge-base", "--all", ccMain, ccHead]).trim().split("\n")).toHaveLength(2);
+    expect(changedFiles(repo.git, ccMain, ccHead)).toBeNull();
+    expect(plan(ccHead, ccMain)).toMatchObject({ ...ALL, warning: true });
+  });
+
+  it("runs every check in a shallow clone", () => {
+    // Main moves on, and a clone one commit deep no longer holds the base.
+    repo.git(["checkout", "-q", "main"]);
+    repo.write("src/c.ts");
+    repo.commit("main moves on");
+    const shallow = path.join(folder, "shallow");
+    execFileSync("git", ["clone", "-q", "--depth", "1", `file://${repo.dir}`, shallow], { env: GIT_ENV, stdio: "ignore" });
+    const git = (args: string[]) => execFileSync("git", args, { cwd: shallow, env: GIT_ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const head = git(["rev-parse", "HEAD"]).trim();
+    expect(pullRequestPlan(git, base, head)).toMatchObject({ ...ALL, warning: true });
+  });
+});
+
+describe("a push to main", () => {
+  const repo = repository("push");
+  let merged = "";
+  let tree = "";
+  beforeAll(() => {
+    repo.write("src/a.ts");
+    merged = repo.commit("squashed pull request");
+    tree = repo.git(["rev-parse", `${merged}^{tree}`]).trim();
+  });
+
+  const noWait = { wait: async () => {} };
+  const api = (pulls: unknown[][], headTree: string) => {
+    let call = 0;
+    return async (route: string) => {
+      if (route.startsWith("commits/")) return pulls[Math.min(call++, pulls.length - 1)];
+      if (route === "git/commits/branch-head") return { tree: { sha: headTree } };
+      throw new Error(`unexpected route ${route}`);
+    };
+  };
+  const pull = (sha: string) => ({ number: 7, merged_at: "2026-12-07T00:00:00Z", merge_commit_sha: sha, head: { sha: "branch-head" } });
+
+  it("runs the secret scan only when the files on main are its branch's", async () => {
+    expect(await pushPlan(repo.git, merged, api([[pull(merged)]], tree), noWait)).toMatchObject(NOTHING);
+  });
+
+  it("runs every check when the branch did not contain main", async () => {
+    expect(await pushPlan(repo.git, merged, api([[pull(merged)]], "another-tree"), noWait)).toMatchObject({ ...ALL, warning: false });
+  });
+
+  it("runs every check for a commit that no merged pull request brought", async () => {
+    let attempts = 0;
+    const counting = async (route: string) => {
+      attempts++;
+      return api([[{ ...pull("someone-else"), number: 8 }, { ...pull(merged), merged_at: null }]], tree)(route);
+    };
+    expect(await pushPlan(repo.git, merged, counting, noWait)).toMatchObject(ALL);
+    expect(attempts).toBe(3);
+  });
+
+  it("waits for GitHub to link the commit to its pull request", async () => {
+    expect(await pushPlan(repo.git, merged, api([[], [pull(merged)]], tree), noWait)).toMatchObject(NOTHING);
+  });
+
+  it("runs every check, with a warning, when GitHub cannot be asked", async () => {
+    const failing = async () => {
+      throw new Error("GitHub API 500");
+    };
+    expect(await pushPlan(repo.git, merged, failing, noWait)).toMatchObject({ ...ALL, warning: true });
+  });
+});
+
+describe("the script as the workflow runs it", () => {
+  const SCRIPT = fileURLToPath(new URL("./ci-plan.mjs", import.meta.url));
+  // Never a real token, not even a made-up one that looks like it.
+  const token = ["test", "only"].join("-");
+  const repo = repository("cli");
+  let base = "";
+  let head = "";
+  let tree = "";
+  let server: Server;
+  let api = "";
+  let reply: (route: string) => [number, unknown] = () => [404, {}];
+
+  beforeAll(async () => {
+    repo.write("src/a.ts");
+    repo.write("README.md");
+    base = repo.commit("base");
+    repo.branch(base);
+    repo.write("src/lib/distinctive-name.ts");
+    repo.write("docs/notes.md");
+    head = repo.commit("change");
+    tree = repo.git(["rev-parse", `${head}^{tree}`]).trim();
+    server = createServer((request, response) => {
+      const [status, body] = reply(request.url ?? "");
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(body));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    api = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  let runs = 0;
+  async function run(env: Record<string, string>) {
+    const output = path.join(folder, `output-${runs}`);
+    const summaryFile = path.join(folder, `summary-${runs++}`);
+    writeFileSync(output, "");
+    writeFileSync(summaryFile, "");
+    // Only what the step would have: none of this process's own GITHUB_*
+    // variables when the tests themselves run in CI.
+    const { stdout } = await promisify(execFile)(process.execPath, [SCRIPT], {
+      cwd: repo.dir,
+      env: {
+        PATH: process.env.PATH ?? "",
+        NODE_ENV: "test",
+        HOME: folder,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        ...env,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summaryFile,
+      },
+    });
+    return { stdout, output: readFileSync(output, "utf8"), summary: readFileSync(summaryFile, "utf8") };
+  }
+
+  it("writes the outputs and the summary, and keeps file names out of the log", async () => {
+    const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head });
+    expect(result.output).toBe("code=true\ndatabase=true\n");
+    expect(result.summary).toContain("| `test:db` and `test:built`, against a local Supabase | runs | Changed files they depend on: 1. |");
+    expect(result.summary).toContain("tested  src/lib/distinctive-name.ts");
+    expect(result.summary).toContain("docs    docs/notes.md");
+    expect(result.stdout).not.toContain("distinctive-name");
+    expect(result.stdout).not.toContain("notes.md");
+  });
+
+  it("runs every check, with a warning, when the plan cannot be made", async () => {
+    const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: "", HEAD_SHA: head });
+    expect(result.output).toBe("code=true\ndatabase=true\n");
+    expect(result.stdout).toContain("::warning title=Every check runs::");
+    const unexpected = await run({ GITHUB_EVENT_NAME: "workflow_dispatch" });
+    expect(unexpected.output).toBe("code=true\ndatabase=true\n");
+  });
+
+  it("asks GitHub which pull request a push came from", async () => {
+    const env = { GITHUB_EVENT_NAME: "push", GITHUB_SHA: head, GITHUB_API_URL: api, GITHUB_REPOSITORY: "owner/repo", GITHUB_TOKEN: token };
+    reply = (route) => {
+      if (route === `/repos/owner/repo/commits/${head}/pulls`) return [200, [{ number: 55, merged_at: "2026-12-07T00:00:00Z", merge_commit_sha: head, head: { sha: "branch" } }]];
+      if (route === "/repos/owner/repo/git/commits/branch") return [200, { tree: { sha: tree } }];
+      return [404, {}];
+    };
+    const scanOnly = await run(env);
+    expect(scanOnly.output).toBe("code=false\ndatabase=false\n");
+    expect(scanOnly.stdout).toContain("::notice title=Only the secret scan runs::A push to main from #55");
+
+    reply = () => [500, {}];
+    const failed = await run(env);
+    expect(failed.output).toBe("code=true\ndatabase=true\n");
+    expect(failed.stdout).toContain("::warning title=Every check runs::");
+    // Without a token, it does not ask at all.
+    expect((await run({ ...env, GITHUB_TOKEN: "" })).output).toBe("code=true\ndatabase=true\n");
+  });
+});
+
+describe("the summary page", () => {
+  it("shows a name that could break the listing with its characters replaced", () => {
+    const text = summary(decide(["src/a`b\nc.ts", "README.md"]));
+    expect(text).toContain("tested  src/a?b?c.ts");
+    expect(text).toContain("docs    README.md");
+  });
+
+  it("lists at most 500 files", () => {
+    const text = summary(decide(Array.from({ length: 501 }, (_, i) => `src/f${i}.ts`)));
+    expect(text).toContain("src/f499.ts");
+    expect(text).not.toContain("src/f500.ts");
+    expect(text).toContain("... and 1 more");
+  });
+});

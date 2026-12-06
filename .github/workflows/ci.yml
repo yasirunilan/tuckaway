@@ -2,15 +2,19 @@ name: CI
 
 # GitHub bills each job rounded up to a whole minute, and this private
 # repository has only the free plan's minutes (USE-63). So a run does only what
-# its change needs, and each run's summary page says what ran and why:
+# its change needs. scripts/ci-plan.mjs decides, and each run's summary page
+# says what ran and why:
 #
-# - A push to main runs the secret scan only. Its pull request already ran
-#   every check on the same tree, because a pull request is merged only when
-#   its branch contains the current main (CONTRIBUTING.md, "Merging").
 # - A pull request that changes only documentation runs the secret scan only.
 # - Any other pull request also runs lint, type check, unit tests and build,
 #   and the tests against a local Supabase (test:db and test:built) when a file
 #   they depend on changed.
+# - A push to main runs the secret scan only when its files are those of the
+#   merged pull request's branch, whose run checked them: a pull request is
+#   merged only when its branch contains the current main (CONTRIBUTING.md,
+#   "Merging"). Otherwise every check runs.
+# - A check is skipped only when the plan says 'false'. When the plan cannot be
+#   made, every check runs.
 
 on:
   push:
@@ -31,6 +35,10 @@ jobs:
     name: Secret scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # To find the pull request that a push to main came from.
+      pull-requests: read
     outputs:
       code: ${{ steps.plan.outputs.code }}
       database: ${{ steps.plan.outputs.database }}
@@ -38,118 +46,43 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # Nothing here fetches or pushes again, so the token is not kept.
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
       - name: Work out which checks this change needs
         id: plan
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # Documentation: Markdown anywhere, docs/ and the issue templates.
-          docs_re='\.md$|^docs/|^\.github/ISSUE_TEMPLATE/'
-          # What test:db and test:built depend on: the app, the scripts they
-          # run, the schema, the tests and their configuration, what installs
-          # or builds the app, and the workflows.
-          tested_re='^(src|supabase|tests|scripts|public)/|^\.github/workflows/|^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.nvmrc|next\.config\.[a-z]+|tsconfig[^/]*\.json|vitest\.config\.[a-z]+)$'
-
-          code=true database=true total=0 listing=""
-          if [ "$EVENT_NAME" != pull_request ]; then
-            code=false database=false
-            why_code="A push to main. Its pull request ran these checks on the same tree (CONTRIBUTING.md, Merging)."
-            why_database=$why_code
-          else
-            if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
-              echo "::error::The pull request event has no base or head commit."
-              exit 1
-            fi
-            # Three dots: what the branch changed since it left main.
-            # --no-renames: a file moved from src/ to docs/ still changes src/.
-            changed=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA")
-            docs=0 tested=0
-            while IFS= read -r path; do
-              [ -n "$path" ] || continue
-              total=$((total + 1))
-              if [[ $path =~ $docs_re ]]; then
-                docs=$((docs + 1)) kind=docs
-              elif [[ $path =~ $tested_re ]]; then
-                tested=$((tested + 1)) kind=tested
-              else
-                kind=code
-              fi
-              printf -v line '%-7s %s' "$kind" "$path"
-              listing+="$line"$'\n'
-            done <<<"$changed"
-
-            if [ "$total" -eq 0 ]; then
-              why_code="No changed file was found, so every check runs to be safe."
-              why_database=$why_code
-            elif [ "$docs" -eq "$total" ]; then
-              code=false database=false
-              why_code="Only documentation changed."
-              why_database=$why_code
-            else
-              why_code="Changed files that are not documentation: $((total - docs)) of $total."
-              if [ "$tested" -eq 0 ]; then
-                database=false
-                why_database="No changed file is one they depend on."
-              else
-                why_database="Changed files they depend on: $tested."
-              fi
-            fi
-          fi
-
-          echo "code=$code" >>"$GITHUB_OUTPUT"
-          echo "database=$database" >>"$GITHUB_OUTPUT"
-
-          runs() { if [ "$1" = true ]; then echo runs; else echo skipped; fi; }
-          {
-            echo "### What this run checks"
-            echo
-            echo "| Check | This run | Why |"
-            echo "|---|---|---|"
-            echo "| Secret scan of the full history | runs | Every run. |"
-            echo "| Lint, type check, unit tests, build | $(runs "$code") | $why_code |"
-            echo "| \`test:db\` and \`test:built\`, against a local Supabase | $(runs "$database") | $why_database |"
-            if [ "$total" -gt 0 ]; then
-              echo
-              echo "<details><summary>Changed files: $total (docs: documentation only; tested: a file test:db and test:built depend on)</summary>"
-              echo
-              echo '```'
-              printf '%s' "$listing"
-              echo '```'
-              echo
-              echo "</details>"
-            fi
-          } >>"$GITHUB_STEP_SUMMARY"
-
-          echo "Lint, type check, unit tests, build: $(runs "$code"). $why_code"
-          echo "test:db and test:built: $(runs "$database"). $why_database"
-          if [ "$code" = false ]; then
-            echo "::notice title=Only the secret scan runs::$why_code"
-          elif [ "$database" = false ]; then
-            echo "::notice title=Database tests skipped::test:db and test:built are skipped. $why_database"
-          fi
+          # Only on a push to main, which runs main's own code.
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: node scripts/ci-plan.mjs
+      # Runs even when the plan failed, so that every run scans the history.
       - name: Scan the full history with gitleaks
+        if: ${{ !cancelled() }}
         run: |
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
             git /repo --redact --no-banner --exit-code 1
 
-  # Pull requests that change more than documentation. One install and one
-  # build serve every check, and a local Supabase starts in the background
-  # while the checks that need no database run.
+  # Every change that is not documentation only. One install and one build
+  # serve every check, and a local Supabase starts in the background while the
+  # checks that need no database run.
   checks:
-    name: Code checks
+    # The name says whether the database tests run, so `gh pr checks` shows it.
+    name: ${{ needs.secrets.outputs.code == 'false' && 'Code checks (not needed)' || needs.secrets.outputs.database == 'false' && 'Code checks (no database tests)' || 'Code checks and database tests' }}
     needs: secrets
+    # Skipped only when the plan said 'false'; a missing answer runs it.
     # !cancelled(): a failed secret scan does not hold back the other checks,
     # so one run reports every problem.
-    if: ${{ !cancelled() && needs.secrets.outputs.code == 'true' }}
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: supabase/setup-cli@v3
-        if: needs.secrets.outputs.database == 'true'
+        if: needs.secrets.outputs.database != 'false'
         with:
           version: 2.90.0
       # Starts only what test:db and test:built use: the database, the API
@@ -157,9 +90,9 @@ jobs:
       # the mail catcher (mailpit) that the tests read sign-in emails from.
       # Image transformation (imgproxy), realtime, Studio and postgres-meta,
       # edge functions, logs (logflare, vector) and the pooler (supavisor) are
-      # not used, and pulling their images was much of the start's time.
+      # not used.
       - name: Start local Supabase and apply migrations (in the background)
-        if: needs.secrets.outputs.database == 'true'
+        if: needs.secrets.outputs.database != 'false'
         background: true
         timeout-minutes: 10
         run: supabase start --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
@@ -179,7 +112,7 @@ jobs:
       # as two accounts, so it needs the local stack's public settings at
       # build time. They belong to the throwaway local stack only.
       - name: Point the build at the local stack
-        if: needs.secrets.outputs.database == 'true'
+        if: needs.secrets.outputs.database != 'false'
         run: |
           eval "$(supabase status -o env | grep -E '^(API_URL|PUBLISHABLE_KEY)=')"
           echo "::add-mask::$PUBLISHABLE_KEY"
@@ -187,6 +120,6 @@ jobs:
           echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY" >> "$GITHUB_ENV"
       - run: pnpm build
       - run: pnpm test:db
-        if: needs.secrets.outputs.database == 'true'
+        if: needs.secrets.outputs.database != 'false'
       - run: pnpm test:built
-        if: needs.secrets.outputs.database == 'true'
+        if: needs.secrets.outputs.database != 'false'

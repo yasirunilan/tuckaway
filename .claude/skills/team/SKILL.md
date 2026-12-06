@@ -19,7 +19,7 @@ Take the work in the arguments through the five roles in `.claude/agents/`. You 
    4. **QA.** Ask `qa` to verify the pull request. Give it the issue identifier and the pull request number only, not the developer's summary, so its view is independent.
    5. **Design review.** For an issue that had a design, ask `designer` to review the built screens against it. Treat blocking findings like a QA failure.
    6. **Fix loop.** If QA or the design review fails the pull request, send the findings to `developer`, then back to the reviewer. After three rounds without a pass, stop and report to the owner.
-   7. **Merge.** When QA and any design review pass and CI is green, squash-merge the pull request, delete the branch, attach the pull request link to the issue, and move the issue to Done.
+   7. **Merge.** When QA and any design review pass and CI is green, check that the branch contains the current main: `gh api repos/yasirunilan/tuckaway/compare/main...<head sha> --jq .behind_by` must print `0`. If it prints more, merge main into the branch without force-pushing (for a Dependabot pull request, comment `@dependabot rebase`), wait for CI to pass again, and check again. Then squash-merge the pull request, delete the branch, attach the pull request link to the issue, and move the issue to Done.
 
 3. **Acceptance.** When a batch of issues is merged, ask `product-owner` to check the results against the original goal.
 

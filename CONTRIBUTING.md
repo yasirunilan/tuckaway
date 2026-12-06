@@ -32,15 +32,21 @@ Rules that every change must keep:
 
 ## Merging
 
-A pull request is merged only when its branch contains the current main. If main has moved on since the branch was last updated, merge main into the branch, without force-pushing, and wait for CI to pass again. The tree CI checked is then the tree that lands on main, so a push to main runs only the secret scan.
+A pull request is merged only when its branch contains the current main, that is when `gh api repos/yasirunilan/tuckaway/compare/main...<head sha> --jq .behind_by` prints `0`. If it prints more, merge main into the branch, without force-pushing (for a Dependabot pull request, comment `@dependabot rebase`), and wait for CI to pass again. The files CI checked are then the files that land on main, so a push to main runs only the secret scan. If a branch that did not contain main is merged anyway, the push to main runs every check.
 
 ## What CI runs
 
 GitHub Actions minutes are limited while the repository is private, so each run does only what its change needs. Each run's summary page says which checks ran and why.
 
 - **Every run:** the secret scan, over the full history.
-- **A pull request that changes only Markdown files, `docs/` or `.github/ISSUE_TEMPLATE/`:** nothing else.
-- **Any other pull request:** lint, type check, unit tests and build. Also `pnpm test:db` and `pnpm test:built`, against a local Supabase, when it changes anything they depend on: `src/`, `supabase/`, `tests/`, `scripts/`, `public/`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc`, `.nvmrc`, the Next.js, TypeScript or Vitest configuration, or `.github/workflows/`.
-- **A push to main:** the secret scan only.
+- **A pull request that changes only documentation:** nothing else. Documentation is Markdown, `docs/` and `.github/ISSUE_TEMPLATE/`, but not a file that lint or the type check reads (`.ts`, `.tsx`, `.js`, `.mjs` and the like), and not anything in the places listed next.
+- **Any other pull request:** lint, type check, unit tests and build. Also `pnpm test:db` and `pnpm test:built`, against a local Supabase, when it changes anything they depend on:
+  - `src/`, `supabase/`, `tests/`, `scripts/` and `public/`;
+  - `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc` and `.nvmrc`;
+  - the Next.js, TypeScript and Vitest configuration, and what else Next.js reads at the root: Babel, PostCSS and browserslist configuration, and `.env` files;
+  - `.github/workflows/` and `.github/actions/`;
+  - a file that a symlink in one of these places reaches.
+- **A push to main:** the secret scan only, when the files on main are those of the merged pull request's branch. Otherwise every check runs.
+- **When the changed files cannot be worked out:** every check runs.
 
-These lists are in `.github/workflows/ci.yml`. When the database tests start to depend on a file outside them, add it there.
+The rules are in `scripts/ci-plan.mjs`, and `scripts/ci-plan.test.ts` tests each case. When the database tests start to depend on a file outside these places, add it to both.
