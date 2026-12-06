@@ -185,13 +185,15 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   // by one job stops the run from claiming more: each claim counts an
   // attempt, and the next call would meet the same answer.
   const run = createRunState();
-  // Before the run ends: whether the AI credit has run out, as this run
-  // found it (USE-38). A call answered "the account cannot pay" records it;
-  // otherwise a describe call the provider answered removes the record. A
-  // write that fails is said in the log and changes nothing else: the next
-  // run tries again.
+  // Before the run ends: what this run learned about the AI credit (USE-38),
+  // written for the job's own user only. A call answered "the account cannot
+  // pay" records `out` for that job's user; otherwise a describe call the
+  // provider answered records `ok` for its job's user. Whether the credit has
+  // run out is worked out from all users' latest times, in the database
+  // function signed-in users call, never here. A write that fails is said in
+  // the log and changes nothing else: the next run tries again.
   const settle = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
-    const state = run.creditOut ? ({ out: true, job: run.creditOut } as const) : run.answered ? ({ out: false } as const) : null;
+    const state = run.creditOut ? { out: true, job: run.creditOut } : run.answered ? { out: false, job: run.answered } : null;
     if (state) {
       try {
         await deps.queue.recordCredit(state);

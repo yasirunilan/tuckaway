@@ -17,7 +17,8 @@ import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./qu
 // USE-38: the daily AI ceiling, one for each user, in the database.
 // ai_budget_for_job is the worker's check (service role only) and reads the
 // job's own user's row for the UTC day and no other; record_ai_credit is the
-// worker's record that the AI credit has run out; ai_budget_for_me is the
+// worker's record, for the job's own user only, of a call answered "the
+// account cannot pay" or answered at all; ai_budget_for_me is the
 // signed-in user's: no argument, their own counts and that one bit, never
 // another account's figure. Prices are 1 dollar per million tokens.
 
@@ -37,9 +38,10 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await deleteNotes(a, b);
-  // The credit record is one row for the whole database: no other test or
-  // file may see one left here.
-  await credit(false);
+  // Whether credit has run out is read across every user's row: a later
+  // answered call for Alice makes sure no other test or file sees it left
+  // out here.
+  await credit(false, a);
 });
 
 afterAll(async () => {
@@ -70,9 +72,9 @@ const jobArgs = (user: TestUser, ceilings: { user: number }, pending = { input: 
   p_user_ceiling: ceilings.user,
 });
 
-/** The worker's record that the AI credit has run out (`out`), with the user whose job met it, or that it has not. */
-async function credit(out: boolean, user?: TestUser) {
-  const { error } = await admin.rpc("record_ai_credit", { p_user_id: user?.id ?? null, p_out: out });
+/** The worker's record for `user`'s job: a call answered "the account cannot pay" (`out`), or a describe call answered. */
+async function credit(out: boolean, user: TestUser) {
+  const { error } = await admin.rpc("record_ai_credit", { p_user_id: user.id, p_out: out });
   if (error) throw new Error(`record_ai_credit: ${error.message}`);
 }
 
@@ -232,15 +234,15 @@ describe("one account and another", () => {
 
   it("keeps the record of the run-out credit out of every user's reach", async () => {
     for (const client of [a.client, anon]) {
-      const { data, error } = await client.schema("private").from("ai_credit_out").select("*");
+      const { data, error } = await client.schema("private").from("ai_credit_events").select("*");
       expect(error).not.toBeNull();
       expect(data).toBeNull();
     }
     const [grants] = await sql`
-      select has_table_privilege('authenticated', 'private.ai_credit_out', 'select, insert, update, delete') as authenticated,
-             has_table_privilege('anon', 'private.ai_credit_out', 'select, insert, update, delete') as anon,
-             (select relrowsecurity from pg_class where oid = 'private.ai_credit_out'::regclass) as rls,
-             (select attnotnull from pg_attribute where attrelid = 'private.ai_credit_out'::regclass and attname = 'user_id') as user_id_not_null`;
+      select has_table_privilege('authenticated', 'private.ai_credit_events', 'select, insert, update, delete') as authenticated,
+             has_table_privilege('anon', 'private.ai_credit_events', 'select, insert, update, delete') as anon,
+             (select relrowsecurity from pg_class where oid = 'private.ai_credit_events'::regclass) as rls,
+             (select attnotnull from pg_attribute where attrelid = 'private.ai_credit_events'::regclass and attname = 'user_id') as user_id_not_null`;
     expect({ ...grants }).toEqual({ authenticated: false, anon: false, rls: true, user_id_not_null: true });
   });
 
@@ -255,7 +257,7 @@ describe("one account and another", () => {
     expect(await forJob(b, { user: 0.3 })).toBe("user");
   });
 
-  it("a signed-in user and a visitor cannot write or clear the credit record", async () => {
+  it("a signed-in user and a visitor cannot write the credit record, for themselves or anyone", async () => {
     await credit(true, b);
     for (const client of [a.client, anon]) {
       for (const out of [true, false]) {
@@ -394,18 +396,53 @@ describe("the worker against the real functions", () => {
 });
 
 describe("AI credit that has run out (USE-38)", () => {
-  it("is one bit that every signed-in user sees, recorded and cleared only by the worker's path", async () => {
+  it("is one bit that every signed-in user sees: the latest 'cannot pay' of any user newer than the latest answered call of any user", async () => {
     expect(await forMe(a)).toEqual(own(0));
+    // Bob's job meets "cannot pay": everyone sees it.
     await credit(true, b);
     expect(await forMe(a)).toEqual(own(0, true));
     expect(await forMe(b)).toEqual(own(0, true));
-    // Recorded again by another user's job: still one row, and still one bit.
-    await credit(true, a);
-    const [{ n }] = await sql`select count(*)::int as n from private.ai_credit_out`;
-    expect(n).toBe(1);
-    await credit(false);
+    // Alice's job then has a call answered: the credit is back, for everyone.
+    await credit(false, a);
     expect(await forMe(a)).toEqual(own(0));
     expect(await forMe(b)).toEqual(own(0));
+    // And out again, from Alice's own row this time.
+    await credit(true, a);
+    expect(await forMe(b)).toEqual(own(0, true));
+  });
+
+  it("writes only the job's own user's row, one row per user, keeping the other time", async () => {
+    // Two fresh accounts, so no earlier test's row is in the way.
+    const [c, d] = await Promise.all([1, 2].map(() => createAccount(`budget-credit-${randomUUID()}@example.test`)));
+    try {
+      const record = async (user: string, out: boolean) => expect((await admin.rpc("record_ai_credit", { p_user_id: user, p_out: out })).error).toBeNull();
+      await record(d, true);
+      await record(c, false);
+      await record(c, true);
+      const rows = await sql`select user_id, out_at is not null as has_out, ok_at is not null as has_ok from private.ai_credit_events where user_id in (${c}, ${d}) order by user_id = ${c} desc`;
+      expect(rows.map((row) => ({ ...row }))).toEqual([
+        { user_id: c, has_out: true, has_ok: true },
+        { user_id: d, has_out: true, has_ok: false },
+      ]);
+      // D's row is not touched by C's writes.
+      const [before] = await sql`select out_at, ok_at from private.ai_credit_events where user_id = ${d}`;
+      await record(c, false);
+      const [after] = await sql`select out_at, ok_at from private.ai_credit_events where user_id = ${d}`;
+      expect({ ...after }).toEqual({ ...before });
+    } finally {
+      await Promise.all([c, d].map((id) => admin.auth.admin.deleteUser(id)));
+    }
+  });
+
+  it("goes with its account", async () => {
+    const email = `budget-credit-${randomUUID()}@example.test`;
+    const id = await createAccount(email);
+    const { error } = await admin.rpc("record_ai_credit", { p_user_id: id, p_out: true });
+    expect(error).toBeNull();
+    expect((await forMe(a))[0].credit_out).toBe(true);
+    await admin.auth.admin.deleteUser(id);
+    const [{ n }] = await sql`select count(*)::int as n from private.ai_credit_events where user_id = ${id}`;
+    expect(n).toBe(0);
   });
 
   it("refuses an unset choice, and a record with no user", async () => {

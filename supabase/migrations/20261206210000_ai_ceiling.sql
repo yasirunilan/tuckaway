@@ -8,8 +8,9 @@
 -- ceiling for the whole deployment, so one user's spending never blocks
 -- another's (the owner's decision of 6 December 2026).
 --
--- One table is created, in `private`: the record that the AI provider said
--- the deployment's account is out of credit (private.ai_credit_out, below).
+-- One table is created, in `private`: for each user, when a job of theirs
+-- last met "the account cannot pay" and last had a call answered
+-- (private.ai_credit_events, below).
 -- Signed-in users keep exactly the privileges on usage they had: they read
 -- their own row and write nothing.
 
@@ -236,41 +237,36 @@ grant execute on function public.ai_budget_for_job(uuid, bigint, bigint, bigint,
   to service_role;
 
 -- ---------------------------------------------------------------------------
--- private.ai_credit_out: the AI provider said the deployment's account is out
--- of credit or unpaid.
+-- private.ai_credit_events: when each user's job last met "the account
+-- cannot pay", and when it last had a describe call answered.
 --
--- At most one row (the primary key can only be true). The worker writes it
--- when a describe or embed call is answered "the account cannot pay"
--- (USE-37's `account` kind), and removes it after a run in which a describe
--- call succeeded. `since` is when it was first recorded; `user_id` is the
--- account whose job met the answer, which is never shown and goes with that
--- account. Nobody but the worker's path (record_ai_credit) and
+-- One row per user, kept by the worker for that user only: `out_at` is set
+-- when a job of theirs is answered "the account cannot pay" (USE-37's
+-- `account` kind), `ok_at` when a describe call for a job of theirs is
+-- answered. The AI credit has run out when the latest `out_at` of any row is
+-- newer than the latest `ok_at` of any row; that is worked out only in
+-- ai_budget_for_me, below, never in worker or service-key code. Rows go with
+-- their account. Nobody but the worker's path (record_ai_credit) and
 -- ai_budget_for_me reaches the table: it is in `private`, which the database
--- API does not serve, row-level security is on with no policy, and
--- signed-in users and visitors have no privilege on it (rule 1;
+-- API does not serve, row-level security is on with no policy, and signed-in
+-- users and visitors have no privilege on it (rule 1;
 -- tests/db/budget.test.ts).
 -- ---------------------------------------------------------------------------
-create table private.ai_credit_out (
-  singleton boolean primary key default true check (singleton),
-  user_id   uuid not null references auth.users (id) on delete cascade,
-  since     timestamptz not null default pg_catalog.now()
+create table private.ai_credit_events (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  out_at  timestamptz,
+  ok_at   timestamptz
 );
 
-alter table private.ai_credit_out enable row level security;
+alter table private.ai_credit_events enable row level security;
 
-revoke all on private.ai_credit_out from public, anon, authenticated;
-grant select, insert, delete on private.ai_credit_out to service_role;
+revoke all on private.ai_credit_events from public, anon, authenticated;
+grant select, insert, update on private.ai_credit_events to service_role;
 
 -- ---------------------------------------------------------------------------
--- record_ai_credit: the worker's one way to write that fact.
---
--- p_out true: the provider said the account cannot pay. The row is written
--- with the user whose job met the answer; a row already there keeps its
--- `since`. p_out false: a describe call succeeded, so the account can pay
--- again, and the row is removed whoever's job wrote it. That delete is the
--- one statement of the worker's that does not filter by user_id: the fact is
--- about the deployment's AI account, not about any user's data, and holds
--- none (awaiting the owner's decision on whether it fits rule 2 as written).
+-- record_ai_credit: the worker's one way to write that row, for the job's own
+-- user only (rule 2). p_out true sets `out_at`, false sets `ok_at`; the other
+-- column keeps its value.
 -- ---------------------------------------------------------------------------
 create function public.record_ai_credit(p_user_id uuid, p_out boolean)
 returns void
@@ -279,16 +275,17 @@ security invoker
 set search_path = ''
 as $$
 begin
-  if p_out is null or (p_out and p_user_id is null) then
+  if p_user_id is null or p_out is null then
     raise exception 'record_ai_credit: invalid arguments' using errcode = '22023';
   end if;
-  if p_out then
-    insert into private.ai_credit_out (singleton, user_id)
-    values (true, p_user_id)
-    on conflict (singleton) do nothing;
-  else
-    delete from private.ai_credit_out c where c.singleton;
-  end if;
+  insert into private.ai_credit_events as e (user_id, out_at, ok_at)
+  values (p_user_id,
+          case when p_out then pg_catalog.clock_timestamp() end,
+          case when p_out then null else pg_catalog.clock_timestamp() end)
+  on conflict (user_id) do update
+    set out_at = case when p_out then excluded.out_at else e.out_at end,
+        ok_at  = case when p_out then e.ok_at else excluded.ok_at end
+    where e.user_id = p_user_id;
 end;
 $$;
 
@@ -305,10 +302,11 @@ grant execute on function public.record_ai_credit(uuid, boolean)
 -- reveals. The user is auth.uid() and nothing else; with no user it returns
 -- no row. It returns the caller's own three token counts for the UTC day,
 -- which they can read from their own usage row anyway, and one bit: whether
--- the worker recorded that the AI provider said the account cannot pay. The
--- app turns the counts into dollars against the user's ceiling with its own
--- settings (src/lib/budget/status.ts). It runs with its owner's rights only
--- to read that bit.
+-- the latest "the account cannot pay" of any user is newer than the latest
+-- answered describe call of any user. Only the two latest times are read,
+-- and only the bit leaves. The app turns the counts into dollars against the
+-- user's ceiling with its own settings (src/lib/budget/status.ts). It runs
+-- with its owner's rights only to read that bit.
 -- ---------------------------------------------------------------------------
 create function public.ai_budget_for_me()
 returns table (input_tokens bigint, output_tokens bigint, embedding_tokens bigint, credit_out boolean)
@@ -320,15 +318,19 @@ as $$
 declare
   v_uid uuid := auth.uid();
   v_day date := (pg_catalog.now() at time zone 'utc')::date;
+  v_out boolean;
 begin
   if v_uid is null then
     return;
   end if;
+  select coalesce(max(e.out_at) > coalesce(max(e.ok_at), '-infinity'::timestamptz), false)
+    into v_out
+    from private.ai_credit_events e;
   return query
     select coalesce(sum(u.ai_input_tokens), 0)::bigint,
            coalesce(sum(u.ai_output_tokens), 0)::bigint,
            coalesce(sum(u.embedding_tokens), 0)::bigint,
-           exists (select 1 from private.ai_credit_out c)
+           v_out
       from public.usage u
      where u.user_id = v_uid and u.day = v_day;
 end;

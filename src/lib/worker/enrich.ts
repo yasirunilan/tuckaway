@@ -49,11 +49,11 @@ export type RunState = {
    * run out. Null when no call met it.
    */
   creditOut: ClaimedJob | null;
-  /** A describe call was answered by the provider: the account can pay, and a record that credit ran out is removed. */
-  answered: boolean;
+  /** The first job whose describe call the provider answered: the account can pay, recorded for that job's user. */
+  answered: ClaimedJob | null;
 };
 
-export const createRunState = (): RunState => ({ describeSetting: null, embedSetting: null, busy: false, ceilingUsers: new Set(), creditOut: null, answered: false });
+export const createRunState = (): RunState => ({ describeSetting: null, embedSetting: null, busy: false, ceilingUsers: new Set(), creditOut: null, answered: null });
 
 export type EnrichDeps = {
   queue: Queue;
@@ -216,7 +216,7 @@ async function buildResult(
 
   const described = await describeItem();
   // The provider answered, so the account can pay.
-  deps.run.answered = true;
+  deps.run.answered ??= job;
   // What the enricher read wins, even when it read nothing: text a model
   // returns for a page is not the page's text.
   const ownText = enriched.extractedText;

@@ -143,11 +143,11 @@ export type Queue = {
    */
   checkBudget(job: ClaimedJob, pending: TokenUsage, budget: BudgetSettings): Promise<BudgetVerdict>;
   /**
-   * Record that the AI provider said the deployment's account cannot pay
-   * (`out`, with the job whose call met it), or that a call has since
-   * succeeded. Throws `QueueError` when it cannot be written.
+   * Record, for the job's own user only, that a call of theirs was answered
+   * "the account cannot pay" (`out`) or that a describe call of theirs was
+   * answered (`!out`). Throws `QueueError` when it cannot be written.
    */
-  recordCredit(state: { out: true; job: ClaimedJob } | { out: false }): Promise<void>;
+  recordCredit(state: { out: boolean; job: ClaimedJob }): Promise<void>;
 };
 
 /** The one bucket that holds saved images. */
@@ -318,7 +318,7 @@ export function createQueue(
 
     async recordCredit(state) {
       const { error } = await bounded("credit", timeoutMs, (signal) => client.rpc("record_ai_credit", {
-        p_user_id: state.out ? state.job.userId : null,
+        p_user_id: state.job.userId,
         p_out: state.out,
       }).abortSignal(signal));
       if (error) throw new QueueError("credit");
