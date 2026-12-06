@@ -35,6 +35,20 @@ describe("every table, including ones added in future", () => {
     expect([...tables, ...columns]).toEqual([]);
   });
 
+  it("gives signed-in users no privilege on the job queue or on when an account was last served", async () => {
+    // Either would let a user forge their place in the queue (threats 10 and 91).
+    const tables = await sql`
+      select table_name, privilege_type from information_schema.role_table_grants
+      where table_schema = 'public' and table_name in ('jobs', 'queue_served') and grantee = 'authenticated'`;
+    const columns = await sql`
+      select table_name, column_name from information_schema.role_column_grants
+      where table_schema = 'public' and table_name in ('jobs', 'queue_served') and grantee = 'authenticated'`;
+    expect([...tables, ...columns]).toEqual([]);
+    // Both tables exist, so the empty lists above are about privileges.
+    const [{ n }] = await sql`select count(*)::int as n from pg_class where oid in ('public.jobs'::regclass, 'public.queue_served'::regclass)`;
+    expect(n).toBe(2);
+  });
+
   it("only has policies that compare user_id with the signed-in user", async () => {
     const policies = await sql`
       select tablename, policyname, roles::text[] as roles, coalesce(qual, with_check) as rule

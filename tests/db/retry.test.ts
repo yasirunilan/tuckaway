@@ -562,15 +562,19 @@ describe("a retried item and the queue", () => {
   it("does not move the account ahead of another that waits: the retried job has no claim time", async () => {
     // A was served a minute ago, C an hour ago. Both have one job due.
     const itemId = await failedItem(a);
-    await admin.from("jobs").update({ claimed_at: new Date(Date.now() - 60_000).toISOString() }).eq("item_id", itemId);
     const waiting = await failedItem(c);
-    await admin.from("jobs").update({ claimed_at: new Date(Date.now() - 3_600_000).toISOString() }).eq("item_id", waiting);
+    // "Last served" is the account's row in queue_served (USE-30), which only claim_jobs writes.
+    await sql`
+      insert into public.queue_served (user_id, last_served_at)
+      values (${a.id}, now() - interval '1 minute'), (${c.id}, now() - interval '1 hour')
+      on conflict (user_id) do update set last_served_at = excluded.last_served_at`;
     const order = await heldQueue(async () => {
       expect(await retry(a, itemId)).toBe("queued");
       // C's job is queued after A's retry, so only "last served" can put it first.
       await sql`insert into public.jobs (user_id, item_id, kind, status, run_after) values (${c.id}, ${waiting}, 'enrich', 'queued', now())`;
       await setStatus(c, waiting, "pending");
-      const [served] = await sql`select max(claimed_at) as at from public.jobs where user_id = ${a.id}`;
+      // The retry did not touch A's row.
+      const [served] = await sql`select last_served_at as at from public.queue_served where user_id = ${a.id}`;
       expect(Date.now() - new Date(served.at).getTime()).toBeGreaterThan(30_000);
       // A claim in a transaction that is rolled back, with every other due
       // job set aside inside it: this run's own jobs decide the order, and
@@ -890,9 +894,19 @@ describe("races", () => {
         ]);
         return [...answers, running.itemId] as const;
       });
-      tally(outcomes, `${retried}/${claimed}`);
-      expect(claimed).toBe("claimed:0");
       const jobs = await jobsOf(itemId);
+      tally(outcomes, `${retried}/${claimed}/${jobs[0].status}`);
+      expect(claimed).toBe("claimed:0");
+      if (jobs[0].status === "running") {
+        // The retry held the item when the claim came. A claim waits for no
+        // row lock (USE-30), so it left the job to the next claim.
+        expect(retried).toBe("already_pending");
+        expect(await statusOf(itemId)).toBe("pending");
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0].lock_token).not.toBeNull();
+        await removeItem(a, itemId);
+        continue;
+      }
       expect(jobs[0]).toMatchObject({ status: "failed", last_error: "timed_out" });
       if (retried === "queued") {
         expect(await statusOf(itemId)).toBe("pending");

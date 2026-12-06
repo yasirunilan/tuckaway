@@ -1,0 +1,318 @@
+import { randomUUID } from "node:crypto";
+
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+
+import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+
+// USE-30: the queue functions and the owner's delete never deadlock.
+//
+// Every writer of a job takes the item, then the job: complete_enrich_job,
+// fail_job, release_job, retry_item, and deleting an item, which reaches its
+// jobs through the foreign key. claim_jobs used to take an expired job, then
+// its item, and QA saw Postgres abort one side with 40P01 in about a third of
+// rounds. Now a claim waits for no row at all: it takes expired jobs' items
+// and jobs with SKIP LOCKED and leaves a busy one for the next claim.
+//
+// The local stack is shared with other test runs, whose workers claim any due
+// job. Every claim here runs on `sql`'s one connection while that connection
+// holds the claim lock (`heldQueue`), so no other claim runs in between, and
+// whatever a round leaves queued is parked before the lock is let go. Our
+// jobs are locked at the start of 2000 and a claim here is given a timeout
+// that reaches back only to the start of 2001, so it takes no other run's
+// expired job. It is given no room (limit 0), so it hands out nothing.
+
+const local = inject("supabase");
+const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+// A second connection that holds row locks open while a claim runs.
+const other = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+
+const RACES = 50;
+const LOCKED_AT = new Date(Date.UTC(2000, 0, 1)).toISOString();
+const visibility = () => Math.floor((Date.now() - Date.UTC(2001, 0, 1)) / 1000);
+
+let a: TestUser;
+
+beforeAll(async () => {
+  a = await createUserWithData("lock-order-alice");
+  await parkQueuedJobs(a);
+});
+
+afterAll(async () => {
+  await deleteUser(a);
+  await Promise.all([sql.end(), other.end()]);
+});
+
+type Outcomes = Record<string, number>;
+const tally = (outcomes: Outcomes, key: string) => void (outcomes[key] = (outcomes[key] ?? 0) + 1);
+
+/** Run with `claim_jobs` held off for every other session, then park what the run left queued for our user. */
+async function heldQueue<T>(run: () => Promise<T>): Promise<T> {
+  await sql`select pg_advisory_lock(hashtext('tuckaway.claim_jobs'))`;
+  try {
+    return await run();
+  } finally {
+    if (a) await sql`update public.jobs set run_after = now() + interval '1 year' where user_id = ${a.id} and status = 'queued'`;
+    await sql`select pg_advisory_unlock(hashtext('tuckaway.claim_jobs'))`;
+  }
+}
+
+/** The expired-lock step of a claim, with no room to hand anything out. Never throws, so a deadlock is seen. */
+function reclaim(lockTimeout?: string): Promise<string> {
+  return sql
+    .begin(async (tx) => {
+      if (lockTimeout) await tx`select set_config('lock_timeout', ${lockTimeout}, true)`;
+      const [row] = await tx`select count(*)::int as n from public.claim_jobs(0, 0, 0, ${visibility()}, array['link', 'image', 'note'])`;
+      return `claimed:${row.n}`;
+    })
+    .catch((error: { code?: string }) => `error:${error.code}`);
+}
+
+type Running = { itemId: string; jobId: string; lockToken: string };
+
+/** A pending note whose job a worker that died in 2000 still holds. Nothing else can claim it. */
+async function expiredItem(maxAttempts: number): Promise<Running> {
+  // "Don't analyze" at insert queues no job; it is switched back off at once.
+  const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "lock order note", skip_ai: true }).select("id").single();
+  if (item.error) throw new Error(`item: ${item.error.message}`);
+  const pending = await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", item.data.id).eq("user_id", a.id);
+  if (pending.error) throw new Error(`pending: ${pending.error.message}`);
+  const lockToken = randomUUID();
+  const job = await admin
+    .from("jobs")
+    .insert({ user_id: a.id, item_id: item.data.id, kind: "enrich", status: "running", attempts: 1, max_attempts: maxAttempts, locked_at: LOCKED_AT, claimed_at: LOCKED_AT, lock_token: lockToken })
+    .select("id")
+    .single();
+  if (job.error) throw new Error(`job: ${job.error.message}`);
+  return { itemId: item.data.id, jobId: job.data.id, lockToken };
+}
+
+type State = { item: string | null; jobs: { status: string; lock_token: string | null }[]; content: number };
+
+async function stateOf(running: Running): Promise<State> {
+  const [item] = await sql`select status from public.items where id = ${running.itemId}`;
+  const jobs = await sql`select status, lock_token from public.jobs where item_id = ${running.itemId} order by created_at, id`;
+  const [content] = await sql`select count(*)::int as n from public.item_content where item_id = ${running.itemId}`;
+  return { item: item?.status ?? null, jobs: jobs.map((job) => ({ status: job.status, lock_token: job.lock_token })), content: content.n };
+}
+
+async function removeItem(itemId: string) {
+  await sql`delete from public.items where id = ${itemId} and user_id = ${a.id}`;
+}
+
+/**
+ * Open a transaction on the other connection, run `lock` in it, and keep it
+ * open until `commit` is called. Resolves once `lock` has run.
+ */
+async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
+  let commit!: () => void;
+  const gate = new Promise<void>((resolve) => (commit = resolve));
+  let held!: (value: T) => void;
+  const ready = new Promise<T>((resolve) => (held = resolve));
+  const done = other.begin(async (tx) => {
+    const value = await lock(tx);
+    held(value);
+    await gate;
+    return value;
+  });
+  const value = await ready;
+  return {
+    value,
+    commit: async () => {
+      commit();
+      return done;
+    },
+  };
+}
+
+/** Call and keep the error code instead of throwing. */
+async function rpcOutcome(call: PromiseLike<{ data: unknown; error: { code?: string } | null }>): Promise<string> {
+  const { data, error } = await call;
+  return error ? `error:${error.code}` : String(data);
+}
+
+const completeArgs = (running: Running) => ({
+  p_job_id: running.jobId,
+  p_user_id: a.id,
+  p_lock_token: running.lockToken,
+  p_store_content: true,
+  p_title: "t",
+  p_summary: "s",
+  p_item_type: "note",
+  p_tags: [],
+  p_extracted_text: null,
+  p_model: "test/describe",
+  p_embedding: null,
+  p_embedding_model: null,
+  p_ai_input_tokens: 1,
+  p_ai_output_tokens: 1,
+  p_embedding_tokens: 0,
+});
+
+const failArgs = (running: Running, retryable: boolean) => ({
+  p_job_id: running.jobId,
+  p_user_id: a.id,
+  p_lock_token: running.lockToken,
+  p_error_code: "ai_error",
+  p_retryable: retryable,
+  p_ai_input_tokens: 0,
+  p_ai_output_tokens: 0,
+  p_embedding_tokens: 0,
+});
+
+const releaseArgs = (running: Running, giveBack: boolean) => ({
+  p_job_id: running.jobId,
+  p_user_id: a.id,
+  p_lock_token: running.lockToken,
+  p_error_code: "ai_config",
+  p_give_back_attempt: giveBack,
+  p_not_before_seconds: 0,
+  p_ai_input_tokens: 0,
+  p_ai_output_tokens: 0,
+  p_embedding_tokens: 0,
+});
+
+// ---------------------------------------------------------------------------
+
+describe("a claim never waits for a row lock", () => {
+  // With a lock timeout of 1 second, a claim that waited for the held row
+  // would end in 55P03. The old claim did, for a job out of attempts, whose
+  // item it went on to fail.
+  const KINDS = [
+    ["with attempts left", 5, "queued"],
+    ["out of attempts", 1, "failed"],
+  ] as const;
+
+  it.each(KINDS)("leaves an expired job %s alone while another transaction holds its item", async (_name, maxAttempts, after) => {
+    const running = await expiredItem(maxAttempts);
+    await heldQueue(async () => {
+      const blocker = await holdOpen((tx) => tx`select id from public.items where id = ${running.itemId} for update`);
+      expect(await reclaim("1s")).toBe("claimed:0");
+      expect((await stateOf(running)).jobs).toEqual([{ status: "running", lock_token: running.lockToken }]);
+      await blocker.commit();
+      // The next claim, with the item free, takes it.
+      expect(await reclaim("1s")).toBe("claimed:0");
+    });
+    expect((await stateOf(running)).jobs).toEqual([{ status: after, lock_token: null }]);
+    await removeItem(running.itemId);
+  });
+
+  it.each(KINDS)("leaves an expired job %s alone while another transaction holds the job row", async (_name, maxAttempts, after) => {
+    const running = await expiredItem(maxAttempts);
+    await heldQueue(async () => {
+      const blocker = await holdOpen((tx) => tx`select id from public.jobs where id = ${running.jobId} for update`);
+      expect(await reclaim("1s")).toBe("claimed:0");
+      expect((await stateOf(running)).jobs).toEqual([{ status: "running", lock_token: running.lockToken }]);
+      // The claim took the item and let it go when it ended: it is free now.
+      const free = await sql.begin((tx) => tx`select id from public.items where id = ${running.itemId} for update nowait`);
+      expect(free).toHaveLength(1);
+      await blocker.commit();
+      expect(await reclaim("1s")).toBe("claimed:0");
+    });
+    expect((await stateOf(running)).jobs).toEqual([{ status: after, lock_token: null }]);
+    await removeItem(running.itemId);
+  });
+
+  it("leaves an expired job alone while its worker is storing the result, and the result is stored", async () => {
+    const running = await expiredItem(5);
+    const stored = await heldQueue(async () => {
+      // The worker came back just in time: complete_enrich_job has run and not yet committed.
+      const worker = await holdOpen(
+        (tx) => tx`select public.complete_enrich_job(
+          ${running.jobId}, ${a.id}, ${running.lockToken}, true, 't', 's', 'note', '{}'::text[], null, 'test/describe',
+          null, null, 1, 1, 0) as ok`,
+      );
+      expect(await reclaim("1s")).toBe("claimed:0");
+      const [row] = await worker.commit();
+      return row.ok;
+    });
+    expect(stored).toBe(true);
+    expect(await stateOf(running)).toEqual({ item: "ready", jobs: [{ status: "done", lock_token: null }], content: 1 });
+    await removeItem(running.itemId);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+type Op = { name: string; maxAttempts: number; call: (running: Running) => Promise<string>; results: string[] };
+
+// Each worker call, with the job either out of attempts (the claim fails it)
+// or with attempts left (the claim puts it back). The results each call may
+// give: its own, or "the lock is no longer mine".
+const OPS: Op[] = [1, 5].flatMap((maxAttempts) => [
+  { name: `complete_enrich_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(r))), results: ["true", "false"] },
+  { name: `final fail_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("fail_job", failArgs(r, false))), results: ["failed", "stale"] },
+  { name: `retryable fail_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("fail_job", failArgs(r, true))), results: ["retry", "failed", "stale"] },
+  { name: `release_job giving the attempt back (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, true))), results: ["released", "stale"] },
+  { name: `release_job keeping the attempt (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, false))), results: ["retry", "failed", "stale"] },
+]);
+
+/** The owner deletes the item through their own session, as the app does. */
+const ownerDelete = (itemId: string) =>
+  a.client
+    .from("items")
+    .delete()
+    .eq("id", itemId)
+    .select("id")
+    .then(({ data, error }) => (error ? `error:${error.code}` : `deleted:${data?.length}`));
+
+// The consistent pairs of item and job a race can end in.
+const PAIRS = ["ready/done", "pending/queued", "failed/failed"];
+
+describe("races between a claim, the owner's delete and the worker", () => {
+  // Half the rounds of each call have the job out of attempts, so the claim
+  // takes the path that fails the item as well as the one that requeues.
+  it.each(OPS)(`claim, the owner's delete and $name together, ${RACES / 2} times: no deadlock, nothing left`, async (op) => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < RACES / 2; round++) {
+      const running = await expiredItem(op.maxAttempts);
+      const [claimed, deleted, worker] = await heldQueue(() => Promise.all([reclaim(), ownerDelete(running.itemId), op.call(running)]));
+      tally(outcomes, `${claimed}/${deleted}/${worker}`);
+      expect(claimed).toBe("claimed:0");
+      expect(deleted).toBe("deleted:1");
+      expect(op.results).toContain(worker);
+      // The delete always ends last or first; either way nothing of the item is left.
+      expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });
+    }
+    console.info(`[race] claim + delete + ${op.name}: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it.each(OPS)(`claim and $name together, ${RACES / 2} times: one consistent pair`, async (op) => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < RACES / 2; round++) {
+      const running = await expiredItem(op.maxAttempts);
+      const [claimed, worker] = await heldQueue(() => Promise.all([reclaim(), op.call(running)]));
+      const state = await stateOf(running);
+      const pair = `${state.item}/${state.jobs.map((job) => job.status).join(",")}`;
+      tally(outcomes, `${claimed}/${worker} -> ${pair}`);
+      expect(claimed).toBe("claimed:0");
+      expect(op.results).toContain(worker);
+      expect(PAIRS).toContain(pair);
+      expect(state.jobs[0].lock_token).toBeNull();
+      // A stored result is a ready item, and only a stored result is.
+      expect(worker === "true").toBe(pair === "ready/done");
+      expect(state.content).toBe(worker === "true" ? 1 : 0);
+      await removeItem(running.itemId);
+    }
+    console.info(`[race] claim + ${op.name}: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it(`claim failing an expired job, the owner's delete and a retry together, ${RACES} times`, async () => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < RACES; round++) {
+      // The day's retries start unused, so the account limit is not what answers.
+      await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
+      const running = await expiredItem(1);
+      const [claimed, deleted, retried] = await heldQueue(() =>
+        Promise.all([reclaim(), ownerDelete(running.itemId), rpcOutcome(a.client.rpc("retry_item", { p_item_id: running.itemId }))]),
+      );
+      tally(outcomes, `${claimed}/${deleted}/${retried}`);
+      expect(claimed).toBe("claimed:0");
+      expect(deleted).toBe("deleted:1");
+      // Before the claim failed it: pending. After: queued again. After the delete: gone.
+      expect(["already_pending", "queued", "not_found"]).toContain(retried);
+      expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });
+    }
+    console.info(`[race] claim + delete + retry: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+});

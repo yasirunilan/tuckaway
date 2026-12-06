@@ -1,12 +1,18 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
 import { addNote, claim, completeArgs, deleteNotes, type Claimed } from "./queue-helpers";
 
 // claim_jobs must be fair between users across claims, not only inside one
 // batch. The rule: at the same position in each user's own queue, the user
-// whose most recent claim is oldest goes first, and a user who has never been
-// served goes before everyone.
+// who was served longest ago goes first, and a user who has never been served
+// goes before everyone. "Served" is the account's row in queue_served, which
+// claim_jobs writes and nothing else changes: deleting items does not reset it
+// (USE-30, threat 91).
+const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 let a: TestUser;
 let b: TestUser;
 let c: TestUser;
@@ -19,12 +25,18 @@ beforeAll(async () => {
   ]);
 });
 
-// Deleting the notes deletes their jobs, and with them each user's history
-// of being served, so every test starts with three users never served.
-afterEach(() => deleteNotes(a, b, c));
+// Deleting the notes deletes their jobs but not the users' history of being
+// served, so that is removed as well, and every test starts with three users
+// never served.
+afterEach(async () => {
+  await deleteNotes(a, b, c);
+  // The service role may not delete these rows; only the account's deletion does.
+  await sql`delete from public.queue_served where user_id in (${a.id}, ${b.id}, ${c.id})`;
+});
 
 afterAll(async () => {
   await Promise.all([deleteUser(a), deleteUser(b), deleteUser(c)]);
+  await sql.end();
 });
 
 /** Add notes whose jobs became due `secondsAgo` seconds ago. */
@@ -153,5 +165,166 @@ describe("claiming is fair between users across claims", () => {
     const row = await admin.from("jobs").select("status, claimed_at, locked_at").eq("id", job.job_id).single();
     expect(row.data).toMatchObject({ status: "done", locked_at: null });
     expect(Date.parse(row.data!.claimed_at)).toBeGreaterThanOrEqual(before - 5000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Deleting items does not reset "last served" (USE-30)
+//
+// Most of these run inside one transaction that is rolled back, on a
+// connection that holds the claim lock, with every other run's due job set
+// aside inside it: the claims see only this file's users, and nothing is
+// claimed for real. The owner's deletes and saves are made there as plain
+// statements; that they are the owner's own to make is tested in
+// isolation.test.ts.
+// ---------------------------------------------------------------------------
+
+type Tx = postgres.TransactionSql;
+
+async function rolledBack(run: (tx: Tx) => Promise<void>) {
+  await sql`select pg_advisory_lock(hashtext('tuckaway.claim_jobs'))`;
+  try {
+    await sql
+      .begin(async (tx) => {
+        await tx`update public.jobs set run_after = now() + interval '1 year'
+                  where status = 'queued' and run_after <= now() and user_id not in (${a.id}, ${b.id}, ${c.id})`;
+        await run(tx);
+        throw new Error("rollback");
+      })
+      .catch((error: Error) => {
+        if (error.message !== "rollback") throw error;
+      });
+  } finally {
+    await sql`select pg_advisory_unlock(hashtext('tuckaway.claim_jobs'))`;
+  }
+}
+
+async function txNote(tx: Tx, user: TestUser, secondsAgo = 0) {
+  const [item] = await tx`insert into public.items (user_id, kind, user_note) values (${user.id}, 'note', 'fair note') returning id`;
+  await tx`update public.jobs set run_after = now() - make_interval(secs => ${secondsAgo}) where item_id = ${item.id}`;
+}
+
+/** One claim of one job, finished at once. Returns who was served, or "" for nobody. */
+async function txServe(tx: Tx): Promise<string> {
+  const jobs = await tx`select * from public.claim_jobs(1, 1000000, 1000, 300, array['note'])`;
+  for (const job of jobs) {
+    await tx`select public.complete_enrich_job(${job.job_id}, ${job.user_id}, ${job.lock_token}, false, null, null, null, null, null, null, null, null, 0, 0, 0)`;
+  }
+  return jobs.map((job) => name(job.user_id)).join("");
+}
+
+async function txServed(tx: Tx, user: TestUser): Promise<Date | null> {
+  const [row] = await tx`select last_served_at from public.queue_served where user_id = ${user.id}`;
+  return row ? new Date(row.last_served_at) : null;
+}
+
+describe("an account that deletes its items keeps its place", () => {
+  it("does not let A jump ahead of B by deleting everything and saving again before every claim", async () => {
+    const served: string[] = [];
+    await rolledBack(async (tx) => {
+      await txNote(tx, b, 600);
+      await txNote(tx, b, 600);
+      await txNote(tx, a, 60);
+      // B is served once, then A once. B has one job left waiting.
+      served.push(await txServe(tx), await txServe(tx));
+      for (let round = 0; round < 10; round++) {
+        await tx`delete from public.items where user_id = ${a.id}`;
+        await txNote(tx, a);
+        served.push(await txServe(tx));
+      }
+    });
+    expect(served.slice(0, 2)).toEqual(["B", "A"]);
+    // B, served longer ago than A, is served at the first claim, and A only after.
+    // Before USE-30 the delete made A look never served: A every time, and B waited.
+    expect(served.slice(2)).toEqual(["B", ...Array<string>(9).fill("A")]);
+  });
+
+  it("keeps A's row, with the same time, after A deletes every item", async () => {
+    await rolledBack(async (tx) => {
+      await txNote(tx, a);
+      expect(await txServe(tx)).toBe("A");
+      const before = await txServed(tx, a);
+      expect(before).not.toBeNull();
+      await tx`delete from public.items where user_id = ${a.id}`;
+      expect(await tx`select id from public.jobs where user_id = ${a.id}`).toHaveLength(0);
+      expect(await txServed(tx, a)).toEqual(before);
+    });
+  });
+
+  it("writes the row at claim time and never moves it backwards", async () => {
+    await rolledBack(async (tx) => {
+      expect(await txServed(tx, a)).toBeNull();
+      await txNote(tx, a);
+      const [{ now }] = await tx`select clock_timestamp() as now`;
+      expect(await txServe(tx)).toBe("A");
+      const first = (await txServed(tx, a))!;
+      expect(first.getTime()).toBeGreaterThanOrEqual(new Date(now).getTime());
+      // A later claim moves it forward.
+      await txNote(tx, a);
+      expect(await txServe(tx)).toBe("A");
+      const second = (await txServed(tx, a))!;
+      expect(second.getTime()).toBeGreaterThan(first.getTime());
+      // A row already later than the claim, as after the clock was stepped back, stays where it is.
+      await tx`update public.queue_served set last_served_at = '2999-01-01T00:00:00Z' where user_id = ${a.id}`;
+      await txNote(tx, a);
+      expect(await txServe(tx)).toBe("A");
+      expect((await txServed(tx, a))!.toISOString()).toBe("2999-01-01T00:00:00.000Z");
+    });
+  });
+
+  it("is not changed by release_job or retry_item", async () => {
+    const written = await admin.from("queue_served").insert({ user_id: a.id, last_served_at: "2026-01-01T00:00:00Z" });
+    expect(written.error).toBeNull();
+    const servedAt = async () => (await admin.from("queue_served").select("last_served_at").eq("user_id", a.id).single()).data?.last_served_at;
+    const before = await servedAt();
+    expect(before).toBeTruthy();
+
+    // A running job, as a claim leaves it, that the worker hands back.
+    const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "fair note", skip_ai: true }).select("id").single();
+    if (item.error) throw new Error(`item: ${item.error.message}`);
+    await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", item.data.id);
+    const lockToken = randomUUID();
+    const now = new Date().toISOString();
+    const job = await admin
+      .from("jobs")
+      .insert({ user_id: a.id, item_id: item.data.id, kind: "enrich", status: "running", attempts: 1, max_attempts: 1, locked_at: now, claimed_at: now, lock_token: lockToken })
+      .select("id")
+      .single();
+    if (job.error) throw new Error(`job: ${job.error.message}`);
+    // Held, so the job the retry queues is parked before anyone can claim it.
+    await sql`select pg_advisory_lock(hashtext('tuckaway.claim_jobs'))`;
+    try {
+      const released = await admin.rpc("release_job", {
+        p_job_id: job.data.id,
+        p_user_id: a.id,
+        p_lock_token: lockToken,
+        p_error_code: "ai_error",
+        p_give_back_attempt: false,
+        p_not_before_seconds: 0,
+        p_ai_input_tokens: 0,
+        p_ai_output_tokens: 0,
+        p_embedding_tokens: 0,
+      });
+      // One attempt of one: the release fails the item, which is what a retry needs.
+      expect(released.data).toBe("failed");
+      expect(await servedAt()).toBe(before);
+      const retried = await a.client.rpc("retry_item", { p_item_id: item.data.id });
+      expect(retried.data).toBe("queued");
+      expect(await servedAt()).toBe(before);
+    } finally {
+      await sql`update public.jobs set run_after = now() + interval '1 year' where user_id = ${a.id} and status = 'queued'`;
+      await sql`select pg_advisory_unlock(hashtext('tuckaway.claim_jobs'))`;
+    }
+    await admin.from("items").delete().eq("id", item.data.id);
+    await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
+  });
+
+  it("goes with the account when the account is deleted", async () => {
+    const temp = await createUserWithData("fair-dave");
+    const written = await admin.from("queue_served").insert({ user_id: temp.id, last_served_at: new Date().toISOString() });
+    expect(written.error).toBeNull();
+    expect((await admin.from("queue_served").select("user_id").eq("user_id", temp.id)).data).toHaveLength(1);
+    await deleteUser(temp);
+    expect((await admin.from("queue_served").select("user_id").eq("user_id", temp.id)).data).toEqual([]);
   });
 });

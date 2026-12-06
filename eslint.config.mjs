@@ -65,11 +65,12 @@ const eslintConfig = defineConfig([
   {
     // The safe page fetcher is the only code allowed to call an address that
     // a user or a page chose (threat 16 in docs/THREAT_MODEL.md). These rules
-    // catch a module named in the source as one whole string. They cannot
-    // catch a name built at run time (joined, concatenated or held in a
-    // variable), require under another name (const r = require; r("node:http")
-    // or module.require("node:http")), getBuiltinModule reached by a computed
-    // name, or a call to the global fetch: those are review rules.
+    // catch a module named in the source as one whole string, and the name
+    // getBuiltinModule written anywhere. They cannot catch a name built at run
+    // time (joined, concatenated or held in a variable, including
+    // "getBuiltin" + "Module"), require under another name
+    // (const r = require; r("node:http") or module.require("node:http")), or a
+    // call to the global fetch: those are review rules.
     files: ["src/**"],
     ignores: ["src/lib/fetcher/**"],
     rules: {
@@ -81,13 +82,16 @@ const eslintConfig = defineConfig([
         // whole module, createRequire included, so they are refused outright.
         ...loadedByName(MODULE_SOURCE, MODULE_MESSAGE),
         {
-          // process.getBuiltinModule("node:http") loads a module with no import at all.
-          selector: "CallExpression[callee.property.name='getBuiltinModule']",
+          // process.getBuiltinModule("node:http") loads a module with no
+          // import at all. The name is refused wherever it is written, so the
+          // function cannot be taken first and called later: destructured,
+          // bound, assigned or read in brackets.
+          selector: "Identifier[name='getBuiltinModule']",
           message: NETWORK_MESSAGE,
         },
         {
-          // The same call written as process["getBuiltinModule"](...).
-          selector: "CallExpression[callee.property.value='getBuiltinModule']",
+          // The same name as a string: process["getBuiltinModule"].
+          selector: "Literal[value='getBuiltinModule']",
           message: NETWORK_MESSAGE,
         },
       ],
