@@ -1,0 +1,925 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+
+import { BUTTON_LINK, Button } from "@/components/button";
+import {
+  BookmarkIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  CloudOffIcon,
+  DownloadIcon,
+  ErrorIcon,
+  ImageIcon,
+  ListIcon,
+  PadlockIcon,
+  PauseCircleIcon,
+  PhoneIcon,
+  SpinnerIcon,
+  WarningIcon,
+  WindowIcon,
+} from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
+import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
+import { aboutSize, cancelText, images, items, leaveText, n, partOf, savedSentence, shortDay, size, sizeOf } from "@/lib/export/copy";
+import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/export/limits";
+import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
+
+import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "../import/parts";
+import { useSave } from "../save-provider";
+
+// The export page below the top bar (USE-46). Wording, measurements and the
+// order of things are in docs/DESIGN.md, "Export (USE-46)". The run itself is
+// src/lib/export/run.ts. Nothing on this page names an item: no id, title,
+// address or file name of saved content is drawn, announced or put in an
+// attribute. The only file names shown are the export's own.
+
+const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+const fetcher = (input: string, init: RequestInit) => fetch(input, init);
+
+/** Counts are redrawn at most this often while a part builds; a change of phase is drawn at once. */
+const REDRAW_MS = 250;
+
+/** Phases in which leaving with the app's own controls asks first. */
+const HOLDING: readonly Phase[] = ["building", "part_ready", "part_saved"];
+
+function newRun(owner: string): ExportRun {
+  return createExportRun({
+    plan: (signal) => fetchPlan(fetcher, owner, signal),
+    items: (asOf, cursor, signal) => fetchItems(fetcher, owner, asOf, cursor, signal),
+    links: (ids, signal) => fetchLinks(fetcher, owner, ids, signal),
+    download: (link, bytes, signal) => downloadImage(fetcher, link, bytes, STORAGE_BASE, signal),
+    session: () => checkExportSession(fetcher, owner),
+    sleep: (ms, signal) =>
+      new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      }),
+    now: Date.now,
+    createUrl: (blob) => URL.createObjectURL(blob),
+    revokeUrl: (url) => URL.revokeObjectURL(url),
+  });
+}
+
+/** The run's state, redrawn at most every 250ms except when its phase changes. */
+function useRunState(run: ExportRun): ExportState {
+  const [shown, setShown] = useState(run.get);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let phase = run.get().phase;
+    let offline = false;
+    const draw = () => {
+      timer = null;
+      setShown(run.get());
+    };
+    draw();
+    const stop = run.subscribe(() => {
+      const next = run.get();
+      const nextOffline = next.phase === "building" && next.offline;
+      // A change of phase, or the connection going or coming back, is drawn at once.
+      if (next.phase !== phase || nextOffline !== offline) {
+        phase = next.phase;
+        offline = nextOffline;
+        if (timer) clearTimeout(timer);
+        draw();
+      } else if (!timer) {
+        timer = setTimeout(draw, REDRAW_MS);
+      }
+    });
+    return () => {
+      stop();
+      if (timer) clearTimeout(timer);
+    };
+  }, [run]);
+  return shown;
+}
+
+/** One live region, as on the import page: each text stays 1.5 s, and the same words twice are read twice. */
+function useRegion(): [string, (text: string) => void, () => void] {
+  const [text, setText] = useState("");
+  const queue = useRef<string[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  const next = () => {
+    const head = queue.current.shift();
+    if (head === undefined) {
+      timer.current = null;
+      return;
+    }
+    setText("");
+    timer.current = setTimeout(() => {
+      setText(head);
+      timer.current = setTimeout(next, 1500);
+    }, 50);
+  };
+  return [
+    text,
+    (value) => {
+      queue.current.push(value);
+      if (!timer.current) next();
+    },
+    () => {
+      queue.current = [];
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      setText("");
+    },
+  ];
+}
+
+/** Below 768px, by the same breakpoint as the notes. Not used for the first render. */
+const desktop = () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
+const subscribeNothing = () => () => {};
+
+function partsOf(state: ExportState): number {
+  if (!("plan" in state)) return 1;
+  return "withImages" in state && !state.withImages ? 1 : state.plan.parts.length;
+}
+
+export function ExportScreen({ owner }: { owner: string }) {
+  const router = useRouter();
+  const { dispatch } = useSave();
+  const [run] = useState(() => newRun(owner));
+  const state = useRunState(run);
+  const [status, announce] = useRegion();
+  const [alert, alarm, clearAlert] = useRegion();
+  const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const buildButton = useRef<HTMLButtonElement>(null);
+  const anchor = useRef<HTMLAnchorElement>(null);
+  // A Save waiting for the session check: a second press does nothing meanwhile.
+  const saving = useRef(false);
+  // Set when the owner chose the app's own "Leave".
+  const leaving = useRef(false);
+  // Hydration-safe: the server never knows the width.
+  const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
+
+  // --- counting starts when the page opens; everything held goes with it ----
+  useEffect(() => {
+    run.count();
+    heading.current?.focus({ preventScroll: true });
+    // The page going drops everything held. If the browser keeps it for a
+    // return by Back, it counts afresh when shown again.
+    const hidden = () => run.release();
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) run.count();
+    };
+    window.addEventListener("pagehide", hidden);
+    window.addEventListener("pageshow", shown);
+    return () => {
+      window.removeEventListener("pagehide", hidden);
+      window.removeEventListener("pageshow", shown);
+      run.release();
+    };
+  }, [run]);
+
+  // --- the session: asked again when another tab says it changed, and when
+  // this tab comes back to the front. A change drops every part held.
+  useEffect(() => {
+    const verify = () => void run.verifySession();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") verify();
+    };
+    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SESSION_CHANNEL);
+    if (channel) {
+      channel.onmessage = (event) => {
+        if (event.data === SESSION_CHANGED) verify();
+      };
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", verify);
+    return () => {
+      channel?.close();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", verify);
+    };
+  }, [run]);
+
+  // --- the connection --------------------------------------------------------
+  useEffect(() => {
+    const offline = () => run.setOnline(false);
+    const online = () => run.setOnline(true);
+    if (navigator.onLine === false) offline();
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
+    };
+  }, [run]);
+
+  // --- what is said, and where focus goes, when the state changes ------------
+  const phase = state.phase;
+  const offline = state.phase === "building" && state.offline;
+  const previous = useRef<{ phase: Phase; offline: boolean }>({ phase: "counting", offline: false });
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = { phase, offline };
+    if (before.phase === phase && before.offline === offline) return;
+    const current = run.get();
+    const parts = partsOf(current);
+    const focusHeading = () => requestAnimationFrame(() => heading.current?.focus());
+    if (!HOLDING.includes(phase)) requestAnimationFrame(() => setConfirm(null));
+    if (before.offline && !offline) {
+      clearAlert();
+      announce("Export resumed.");
+    }
+    if (offline && !before.offline) alarm("Connection lost. The export carries on when you're back online.");
+    if (before.phase === phase) return;
+    switch (current.phase) {
+      case "ready":
+        // At the weekly limit the images are not on offer, so they are not announced either.
+        announce(
+          current.plan.images > current.plan.imageAllowance.left
+            ? `Ready to export: ${items(current.plan.items)}. ${limitLine(current.plan)}.`
+            : `Ready to export: ${items(current.plan.items)} and ${images(current.plan.images)}, ${current.plan.parts.length === 1 ? "in one file" : `in ${n(current.plan.parts.length)} parts`}.`,
+        );
+        break;
+      case "empty":
+        focusHeading();
+        break;
+      case "building":
+        if (before.phase === "ready") announce("Export started.");
+        if (before.phase !== "building") focusHeading();
+        break;
+      case "part_ready":
+        announce(parts === 1 ? "Your export is ready to save." : `${partOf(current.part, parts)} is ready to save.`);
+        requestAnimationFrame(() => saveButton.current?.focus());
+        break;
+      case "part_saved":
+        announce(`${partOf(current.part, parts)} sent to your downloads.`);
+        requestAnimationFrame(() => buildButton.current?.focus());
+        break;
+      case "done": {
+        const missing = current.plan.missingIds.length + current.sent.failed;
+        announce(missing > 0 ? `Export finished. ${images(missing)} couldn't be included.` : "Export finished.");
+        focusHeading();
+        break;
+      }
+      case "limit":
+        alarm(`Weekly image limit reached. ${savedSentence(current.sent.parts)}`);
+        focusHeading();
+        break;
+      case "stopped":
+        alarm("Export stopped. Something went wrong on our side.");
+        focusHeading();
+        break;
+      case "signed_out":
+        alarm("You've been signed out. The export stopped.");
+        focusHeading();
+        break;
+      case "account_changed":
+        // The top bar goes to the wordmark alone, as on every page that is out of date.
+        dispatch({ type: "account_changed" });
+        alarm("Export stopped. This tab is signed in to a different account now.");
+        focusHeading();
+        break;
+      case "count_failed":
+        alarm(current.reason === "server" ? "Couldn't count what you've saved. Something went wrong on our side. Try again." : "Couldn't count what you've saved. Check your connection and try again.");
+        break;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, offline]);
+
+  // --- the screen stays on while a part builds --------------------------------
+  const building = phase === "building";
+  useEffect(() => {
+    if (!building || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let live = true;
+    const request = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.wakeLock
+        .request("screen")
+        .then((sentinel) => {
+          if (live) lock = sentinel;
+          else void sentinel.release();
+        })
+        // Nothing is shown if the browser refuses.
+        .catch(() => {});
+    };
+    request();
+    document.addEventListener("visibilitychange", request);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", request);
+      void lock?.release().catch(() => {});
+    };
+  }, [building]);
+
+  // --- leaving ----------------------------------------------------------------
+  const holding = HOLDING.includes(phase);
+  // The browser's own prompt while a part builds or a built part has not been
+  // sent. Not after the app's own "Leave": the owner has already said yes.
+  const unsent = phase === "building" || phase === "part_ready";
+  useEffect(() => {
+    if (!unsent) return;
+    const prompt = (event: BeforeUnloadEvent) => {
+      if (leaving.current) return;
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", prompt);
+    return () => window.removeEventListener("beforeunload", prompt);
+  }, [unsent]);
+
+  useEffect(() => {
+    if (!holding) return;
+    const onClick = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest("header a") : null;
+      if (!link) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setConfirm({ kind: "leave", href: link.getAttribute("href") ?? "/settings" });
+    };
+    // Before the app's own handlers, which follow the link.
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [holding]);
+
+  // --- actions ----------------------------------------------------------------
+  async function save() {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      const wasReady = run.get().phase === "part_ready";
+      // The session is asked first: another tab may have signed out or in
+      // as someone else while the part waited (threat 119).
+      const file = await run.save();
+      const link = anchor.current;
+      if (!file || !link) return;
+      // A plain download of the built file, from a blob: address that works only in this document.
+      link.href = file.url;
+      link.download = file.name;
+      link.click();
+      link.removeAttribute("href");
+      if (wasReady) run.sent();
+    } finally {
+      saving.current = false;
+    }
+  }
+
+  function startBuild(action: () => void) {
+    action();
+    requestAnimationFrame(() => heading.current?.focus());
+  }
+
+  const parts = partsOf(state);
+  const savedParts = "sent" in state && state.sent ? state.sent.parts : 0;
+
+  return (
+    <Page>
+      {/* Never drawn with an address: the built file's is set only for the moment of the press. */}
+      <a ref={anchor} className="hidden" aria-hidden="true" tabIndex={-1} />
+      <Body state={state} parts={parts} wide={wide} headingRef={heading} saveRef={saveButton} buildRef={buildButton} run={run} onSave={() => void save()} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
+        run.release();
+        router.push("/settings");
+      }} />
+
+      {/* The only live parts of the page. Never a count as it changes, and never a file name. */}
+      <p role="status" className="sr-only">
+        {status}
+      </p>
+      <p role="alert" className="sr-only">
+        {alert}
+      </p>
+
+      <Confirm
+        open={confirm?.kind === "cancel" && holding}
+        heading="Stop this export?"
+        text={cancelText(savedParts)}
+        primary="Stop export"
+        secondary="Keep exporting"
+        safe="secondary"
+        onPrimary={() => {
+          setConfirm(null);
+          run.cancel();
+        }}
+        onSecondary={() => setConfirm(null)}
+        onDismiss={() => setConfirm(null)}
+      />
+      <Confirm
+        open={confirm?.kind === "leave" && holding}
+        heading="Leave the export?"
+        text={leaveText(savedParts, parts)}
+        primary="Keep exporting"
+        secondary="Leave"
+        safe="primary"
+        onPrimary={() => setConfirm(null)}
+        onSecondary={() => {
+          const href = confirm?.kind === "leave" ? confirm.href : "/settings";
+          setConfirm(null);
+          // If the router falls back to a full page load, the browser does not ask again.
+          leaving.current = true;
+          run.release();
+          router.push(href);
+        }}
+        onDismiss={() => setConfirm(null)}
+      />
+    </Page>
+  );
+}
+
+type BodyProps = {
+  state: ExportState;
+  parts: number;
+  wide: boolean;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  saveRef: RefObject<HTMLButtonElement | null>;
+  buildRef: RefObject<HTMLButtonElement | null>;
+  run: ExportRun;
+  onSave(): void;
+  onBuild(action: () => void): void;
+  onCancel(): void;
+  onDone(): void;
+};
+
+function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, onBuild, onCancel, onDone }: BodyProps) {
+  switch (state.phase) {
+    case "counting":
+      return <ExportIntro counting headingRef={headingRef} />;
+    case "count_failed":
+      return (
+        <ExportIntro headingRef={headingRef}>
+          <ErrorLine>{state.reason === "server" ? "Couldn't count what you've saved. Something went wrong on our side. Try again." : "Couldn't count what you've saved. Check your connection and try again."}</ErrorLine>
+          <Button variant="outlined" onClick={() => run.count()} className={`mt-3 ${BUTTON_WIDTH}`}>
+            Try again
+          </Button>
+        </ExportIntro>
+      );
+    case "too_large":
+      return (
+        <ExportIntro headingRef={headingRef}>
+          <ErrorLine>
+            Your library is too large to export here: more than {n(MAX_EXPORT_ITEMS)} items or {n(MAX_EXPORT_FILES)} images. Nothing was downloaded.
+          </ErrorLine>
+        </ExportIntro>
+      );
+    case "empty":
+      return (
+        <>
+          <Heading headingRef={headingRef} afterStatus={false}>
+            Download everything
+          </Heading>
+          <p className="mt-6 text-body font-medium">Nothing to export yet</p>
+          <p className="mt-1 text-body-sm text-muted">Once you&apos;ve saved something, you can download it here.</p>
+        </>
+      );
+    case "ready":
+      return (
+        <ExportIntro headingRef={headingRef}>
+          <PlanReady plan={state.plan} onStart={(withImages) => onBuild(() => run.start(withImages))} />
+        </ExportIntro>
+      );
+    case "building": {
+      // One tree for building and for a lost connection, each part in a fixed
+      // place, so the first button stays the same element and keeps focus
+      // when the connection goes and comes back (as import-first does).
+      const off = state.offline;
+      return (
+        <>
+          {off ? (
+            <StatusLine icon={<CloudOffIcon size={20} />}>Paused</StatusLine>
+          ) : (
+            <StatusLine icon={<Spinner />} tone="pending">
+              Exporting…
+            </StatusLine>
+          )}
+          <Heading headingRef={headingRef} afterStatus>
+            {off ? "Connection lost" : parts === 1 ? "Building your export" : `Building part ${state.part} of ${parts}`}
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">
+            {off
+              ? `${parts === 1 ? "Your export is waiting." : `${partOf(state.part, parts)} is waiting.`} It carries on by itself when you're back online.`
+              : state.part === 1
+                ? state.gathered !== null
+                  ? `Gathering your items: ${n(state.gathered)} of ${n(state.plan.items)}.`
+                  : "Your items are gathered. Now the images."
+                : `${savedSentence(state.sent.parts)} When this part is built, you'll save it with a button here.`}
+          </p>
+          <ProgressBar done={shareDone(state)} total={1} paused={off} />
+          <PartColumns state={state} />
+          {off ? null : (
+            <div className="mt-4 flex flex-col gap-2">
+              <Note icon={<PhoneIcon />} className="md:hidden">
+                Keep this screen open. If you switch apps or lock the phone, the export waits until you come back.
+              </Note>
+              <Note icon={<WindowIcon />} className="max-md:hidden">
+                Keep this tab open. You can use other tabs meanwhile.
+              </Note>
+              <Note icon={<WarningIcon />}>These files aren&apos;t encrypted.</Note>
+            </div>
+          )}
+          <div className={BUTTONS}>
+            <Button id="export-first" variant={off && !wide ? "primary" : "outlined"} onClick={off ? () => run.setOnline(true) : onCancel} className={BUTTON_WIDTH}>
+              {off ? "Try now" : "Cancel export"}
+            </Button>
+            {off ? (
+              <Button variant="outlined" onClick={onCancel} className={BUTTON_WIDTH}>
+                Cancel export
+              </Button>
+            ) : null}
+          </div>
+        </>
+      );
+    }
+    case "part_ready": {
+      const last = state.part >= parts;
+      const failed = state.failedIds.length;
+      const fileName = state.file.name;
+      return (
+        <>
+          <StatusLine icon={<CheckCircleIcon size={20} />}>{parts === 1 ? "Ready" : `Part ${state.part} ready`}</StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            {parts === 1 ? "Your export is ready" : `${partOf(state.part, parts)} is ready`}
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">{parts === 1 ? "Save it now." : last ? "Save it now. It's the last part." : "Save it now. The next part is built after this one is saved."}</p>
+          <ProgressBar done={shareDone(state)} total={1} paused={false} />
+          <Rows
+            rows={[
+              ...(state.part === 1 ? [{ label: "Items", value: n(state.plan.items) }] : []),
+              { label: "This part", value: size(state.file.bytes) },
+              { label: "Images in it", value: n(state.counts.images) },
+              { label: "Couldn't download", value: n(failed), danger: failed > 0 },
+            ]}
+          />
+          {failed > 0 ? (
+            <Note icon={<ErrorIcon />} className="mt-3">
+              {failed === 1 ? "1 image couldn't be downloaded. Save the part as it is, or try it again first." : `${images(failed)} couldn't be downloaded. Save the part as it is, or try them again first.`}
+            </Note>
+          ) : null}
+          <div className={`${BUTTONS} md:items-start`}>
+            {/* The file name sits under the button it belongs to: the export's own name, nothing saved. */}
+            <div className="md:max-w-full">
+              <Button ref={saveRef} variant="primary" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+                <DownloadIcon size={20} />
+                {parts === 1 ? "Save export" : `Save part ${state.part} of ${parts}`}
+              </Button>
+              <p className="mt-2 text-meta wrap-anywhere text-muted">{fileName}</p>
+            </div>
+            {failed > 0 ? (
+              <Button variant="outlined" onClick={() => onBuild(() => run.retryMissing())} className={BUTTON_WIDTH}>
+                {failed === 1 ? "Try it again" : `Try the ${n(failed)} again`}
+              </Button>
+            ) : null}
+            <Button variant="outlined" onClick={onCancel} className={BUTTON_WIDTH}>
+              Cancel export
+            </Button>
+          </div>
+        </>
+      );
+    }
+    case "part_saved":
+      return (
+        <>
+          <StatusLine icon={<DownloadIcon size={20} />}>{partOf(state.part, parts)} sent to your downloads</StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            Ready for part {state.part + 1} of {parts}
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">
+            If your browser asked where to save part {state.part}, finish that first. Part {state.part} is let go when part {state.part + 1} starts, so this device doesn&apos;t hold both.
+          </p>
+          <ProgressBar done={shareDone(state)} total={1} paused={false} />
+          <Rows
+            rows={[
+              { label: "Parts saved", value: `${n(state.sent.parts)} of ${n(parts)}` },
+              { label: "Images exported", value: `${n(state.sent.images)} of ${n(state.plan.images)}` },
+              { label: "Couldn't download", value: n(state.sent.failed), danger: state.sent.failed > 0 },
+            ]}
+          />
+          <div className={BUTTONS}>
+            <Button ref={buildRef} variant="primary" onClick={() => onBuild(() => run.next())} className={BUTTON_WIDTH}>
+              Build part {state.part + 1} of {parts}
+            </Button>
+            <Button variant="outlined" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+              <DownloadIcon size={20} />
+              Save part {state.part} again
+            </Button>
+            <Button variant="outlined" onClick={onCancel} className={BUTTON_WIDTH}>
+              Cancel export
+            </Button>
+          </div>
+        </>
+      );
+    case "done": {
+      const missing = state.plan.missingIds.length + state.sent.failed;
+      // The first part's name: the export's own, from the date it was started.
+      const first = state.file.name.replace(/-part-\d+-of-/, "-part-1-of-");
+      return (
+        <>
+          <StatusLine icon={<CheckCircleIcon size={20} />}>Done</StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            Export finished
+          </Heading>
+          <p className="mt-3 text-body-sm wrap-anywhere text-muted">
+            {!state.withImages
+              ? `${items(state.plan.items)} in ${state.file.name}. Images aren't included.`
+              : parts === 1
+              ? `${items(state.plan.items)} and ${images(state.sent.images)} in ${state.file.name}.`
+              : `${items(state.plan.items)} and ${images(state.sent.images)} in ${n(parts)} files, named ${first} and so on.`}
+          </p>
+          <Rows
+            rows={[
+              { label: "Items", value: n(state.plan.items) },
+              ...(state.withImages ? [{ label: "Images", value: n(state.sent.images) }] : []),
+              { label: "Files", value: n(parts) },
+              ...(missing > 0 ? [{ label: "Images missing", value: n(missing), danger: true }] : []),
+            ]}
+          />
+          {missing > 0 ? (
+            <Note icon={<ErrorIcon />} className="mt-3">
+              {missing === 1
+                ? "1 image couldn't be included: its file was missing or didn't download completely. Its item is in the export, marked as missing an image."
+                : `${images(missing)} couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image.`}
+            </Note>
+          ) : null}
+          <NotEncrypted>These files aren&apos;t encrypted. Keep them somewhere only you can open, and delete copies you don&apos;t need.</NotEncrypted>
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
+              Done
+            </Button>
+            <Button variant="outlined" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+              <DownloadIcon size={20} />
+              {parts === 1 ? "Save again" : `Save part ${parts} again`}
+            </Button>
+          </div>
+        </>
+      );
+    }
+    case "stopped":
+      return (
+        <>
+          <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
+            Stopped
+          </StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            Export stopped
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">
+            Something went wrong on our side while building {parts === 1 ? "your export" : `part ${state.part}`}.{state.sent.parts > 0 ? ` ${savedSentence(state.sent.parts)}` : ""}
+          </p>
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={() => onBuild(() => run.retryPart())} className={BUTTON_WIDTH}>
+              {parts === 1 ? "Try again" : `Try part ${state.part} again`}
+            </Button>
+            <Button variant="outlined" onClick={() => run.cancel()} className={BUTTON_WIDTH}>
+              Cancel export
+            </Button>
+          </div>
+        </>
+      );
+    case "limit":
+      return (
+        <>
+          <StatusLine icon={<PauseCircleIcon size={20} />} tone="pending">
+            Stopped
+          </StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            Weekly image limit reached
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">
+            {savedSentence(state.sent.parts)}{" "}
+            {state.sent.parts === 0
+              ? state.from
+                ? `Images can be exported again from ${shortDay(state.from, state.plan.imageAllowance.today)}.`
+                : "The images can't all be exported within one week."
+              : state.from
+                ? `The rest can be exported from ${shortDay(state.from, state.plan.imageAllowance.today)}.`
+                : "The rest can't be exported within one week."}{" "}
+            Then start the export again; it begins from part 1.
+          </p>
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
+              Done
+            </Button>
+          </div>
+        </>
+      );
+    case "signed_out":
+      return (
+        <>
+          <StatusLine icon={<PadlockIcon size={20} />}>Stopped</StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            You&apos;ve been signed out
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">
+            {state.sent && state.sent.parts > 0 ? `${savedSentence(state.sent.parts)} Sign in again, then start the export again from the beginning.` : "Nothing was saved. Sign in again, then start the export again."}
+          </p>
+          <div className={BUTTONS}>
+            {/* A plain link, so the sign-in page loads as a new document. */}
+            <a href={SIGN_IN_PATH} className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}>
+              Sign in again
+            </a>
+          </div>
+        </>
+      );
+    case "account_changed":
+      return (
+        <>
+          <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
+            Stopped
+          </StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            Export stopped
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">This tab is signed in to a different account now. Nothing more was downloaded, and the part being built was dropped. Reload to continue as that account.</p>
+          <div className={BUTTONS}>
+            <Button variant="outlined" onClick={() => window.location.reload()} className={BUTTON_WIDTH}>
+              Reload
+            </Button>
+          </div>
+        </>
+      );
+  }
+}
+
+function Spinner({ size: iconSize = 20 }: { size?: 16 | 20 }) {
+  return (
+    <>
+      <SpinnerIcon size={iconSize} className="animate-spin motion-reduce:hidden" />
+      <ClockIcon size={iconSize} className="hidden motion-reduce:block" />
+    </>
+  );
+}
+
+function NotEncrypted({ children }: { children: ReactNode }) {
+  return (
+    <p className="mt-5 flex items-start gap-2 text-body-sm font-medium text-foreground">
+      <WarningIcon size={20} className="mt-px" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * The heading and the explanation, shown before the export starts: counting,
+ * plan ready, could not count, too large and the weekly limit. Also the
+ * page's loading state, so the words are there before the session is read.
+ */
+export function ExportIntro({ counting = false, headingRef, children }: { counting?: boolean; headingRef?: RefObject<HTMLHeadingElement | null>; children?: ReactNode }) {
+  const fallback = useRef<HTMLHeadingElement>(null);
+  return (
+    <div className={headingRef ? "" : "px-4 md:px-0"}>
+      <Heading headingRef={headingRef ?? fallback} afterStatus={false}>
+        Download everything
+      </Heading>
+      <p className="mt-3 text-body-sm text-muted">Everything you&apos;ve saved, as files other apps can open. Your browser saves them where it saves downloads.</p>
+      <div className="mt-4 flex flex-col gap-2">
+        <Note icon={<ListIcon />}>Your items, with links, notes, titles, summaries, tags, read text and dates</Note>
+        <Note icon={<BookmarkIcon />}>Your links as a bookmarks file most browsers can import</Note>
+        <Note icon={<ImageIcon />}>Every image, as it was saved</Note>
+      </div>
+      <NotEncrypted>These files aren&apos;t encrypted. Anyone who opens them can read everything you&apos;ve saved, including your notes and images.</NotEncrypted>
+      <p className={`mt-8 ${SECTION_LABEL}`}>Your export</p>
+      <div className="mt-4">
+        {counting ? (
+          <>
+            <p className="flex items-start gap-2 text-label text-pending">
+              <span className="mt-px">
+                <Spinner size={16} />
+              </span>
+              <span>Counting what you&apos;ve saved…</span>
+            </p>
+            <div aria-hidden="true" className="mt-6 h-[52px] rounded-control bg-sunken md:w-48" />
+          </>
+        ) : (
+          children
+        )}
+      </div>
+    </div>
+  );
+}
+
+type Row = { label: string; value: string; danger?: boolean };
+
+/** Summary rows: a `dl`, label left and value right, the value dropping under the label when the two do not fit. */
+function Rows({ rows, className = "mt-4" }: { rows: Row[]; className?: string }) {
+  return (
+    <dl className={`divide-y divide-border border-b border-border ${className}`}>
+      {rows.map((row) => (
+        <div key={row.label} className="flex min-h-12 flex-wrap items-baseline justify-between gap-x-3 py-3.5">
+          <dt className="text-body-sm text-foreground">{row.label}</dt>
+          <dd className={`flex items-center gap-1.5 text-body font-medium tabular-nums ${row.danger ? "text-danger" : "text-foreground"}`}>
+            {row.value}
+            {row.danger ? <ErrorIcon /> : null}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** This part, while it builds: three columns, or rows when a column would be narrower than 88px. Plain text, never live. */
+function PartColumns({ state }: { state: Extract<ExportState, { phase: "building" }> }) {
+  const { counts } = state;
+  const columns: Row[] = [
+    { label: "Images", value: `${n(counts.images)} of ${n(counts.imagesTotal)}` },
+    { label: "Size", value: sizeOf(counts.bytes, counts.bytesTotal) },
+    { label: "Couldn't download", value: n(counts.failed), danger: counts.failed > 0 },
+  ];
+  return (
+    <div className="@container mt-3">
+      <dl className="grid divide-y divide-border @min-[18rem]:grid-cols-3 @min-[18rem]:gap-x-4 @min-[18rem]:divide-y-0">
+        {columns.map((column) => (
+          <div key={column.label} className="flex min-w-0 items-baseline justify-between gap-3 py-2 @min-[18rem]:flex-col-reverse @min-[18rem]:items-start @min-[18rem]:justify-end @min-[18rem]:gap-1 @min-[18rem]:py-0">
+            <dt className="text-body-sm text-muted @min-[18rem]:text-meta">{column.label}</dt>
+            <dd className={`flex items-center gap-1.5 text-body font-medium tabular-nums @min-[18rem]:text-[1.375rem] @min-[18rem]:leading-tight ${column.danger ? "text-danger" : "text-foreground"}`}>
+              {column.value}
+              {column.danger ? <ErrorIcon /> : null}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+/** Line 1 of the weekly limit notice, without a full stop: also what the ready announcement says at the limit. */
+function limitLine(plan: ExportPlan): string {
+  const { cap, fullExportFrom, today } = plan.imageAllowance;
+  if (cap === 0) return "Images can't be exported here";
+  if (fullExportFrom) return `Images can be exported again from ${shortDay(fullExportFrom, today)}`;
+  return "Your library has more images than can be exported in 7 days";
+}
+
+/** Plan ready, and the weekly limit before starting. */
+function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: boolean): void }) {
+  const parts = plan.parts.length;
+  const missing = plan.missingIds.length;
+  const { left, cap } = plan.imageAllowance;
+  const fits = plan.images <= left;
+  return (
+    <>
+      <Rows
+        className=""
+        rows={[
+          { label: "Items", value: n(plan.items) },
+          { label: "Images", value: n(plan.images) },
+          { label: "Size", value: aboutSize(plan.bytes) },
+          ...(parts > 1 ? [{ label: "Parts", value: n(parts) }] : []),
+          ...(missing > 0 ? [{ label: "Images missing", value: n(missing), danger: true }] : []),
+        ]}
+      />
+      {missing > 0 ? (
+        <Note icon={<ErrorIcon />} className="mt-3">
+          {missing === 1 ? "1 image's file wasn't found." : `${n(missing)} images' files weren't found.`} Their items are still exported, marked as missing an image.
+        </Note>
+      ) : null}
+      {fits ? (
+        <>
+          {parts > 1 ? (
+            <>
+              <p className="mt-4 text-body font-medium">Your export comes in {n(parts)} parts</p>
+              <p className="mt-1 text-body-sm text-muted">
+                Each part is up to {size(EXPORT_PART_BYTES)}, so your browser can hold it while it&apos;s built. Part 1 has all your items and links and the first images. The other parts hold images. You save each part with its own button.
+              </p>
+            </>
+          ) : null}
+          <div className="mt-4">
+            <Note icon={<PhoneIcon />} className="md:hidden">
+              {parts > 1 ? "Keep this screen open until the last part is saved." : "Keep this screen open until the file is saved."} If you leave, the export stops and starts again from the beginning.
+            </Note>
+            <Note icon={<WindowIcon />} className="max-md:hidden">
+              {parts > 1 ? "Keep this tab open until the last part is saved." : "Keep this tab open until the file is saved."} You can use other tabs meanwhile.
+            </Note>
+          </div>
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={() => onStart(true)} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+              <DownloadIcon size={20} />
+              Start export
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="mt-4 flex items-start gap-2">
+            <PauseCircleIcon size={20} className="mt-px text-pending" />
+            <div>
+              <p className="text-label font-medium text-pending">
+                {limitLine(plan)}
+              </p>
+              <p className="mt-1 text-meta text-muted">
+                {cap === 0
+                  ? "This Tuckaway is set not to export images."
+                  : `You can export up to ${n(cap)} images in 7 days, so pictures keep loading in the app for the rest of the month. ${n(left)} ${left === 1 ? "is" : "are"} left this week, and your library has ${n(plan.images)}.`}
+              </p>
+            </div>
+          </div>
+          {/* Awaiting the owner's decision: the export without images. */}
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={() => onStart(false)} className={BUTTON_WIDTH}>
+              Export without images
+            </Button>
+          </div>
+          <p className="mt-2 text-meta text-muted">Your items, notes and links, in one file. Images aren&apos;t included, and this doesn&apos;t count toward the limit.</p>
+        </>
+      )}
+    </>
+  );
+}

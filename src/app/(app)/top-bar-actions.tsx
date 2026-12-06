@@ -17,17 +17,17 @@ export function WhenCurrent({ children }: { children: ReactNode }) {
 }
 
 /**
- * "Back" for a page that may be reached from several places (import): one
- * step back in history when this visit has one, otherwise home.
+ * "Back" for a page that may be reached from several places (import, export):
+ * one step back in history when this visit has one, otherwise `fallback`.
  */
-export function HistoryBack() {
+export function HistoryBack({ fallback = "/" }: { fallback?: string }) {
   const router = useRouter();
 
   function back(event: MouseEvent<HTMLAnchorElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     // The Navigation API counts only this site's entries, so a step back
     // stays in the app. Where the browser has no such API, the link goes
-    // home, which is never wrong.
+    // to `fallback`, which is never wrong.
     const navigation = (window as { navigation?: { canGoBack?: unknown } }).navigation;
     if (navigation?.canGoBack !== true) return;
     event.preventDefault();
@@ -35,7 +35,7 @@ export function HistoryBack() {
   }
 
   return (
-    <Link href="/" prefetch={false} onClick={back} className={`inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`}>
+    <Link href={fallback} prefetch={false} onClick={back} className={`inline-flex min-h-11 items-center gap-1.5 text-label font-medium text-muted ${FOCUS}`}>
       <ArrowLeftIcon />
       Back
     </Link>

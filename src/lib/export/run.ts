@@ -1,0 +1,488 @@
+import { allowanceFor } from "./allowance";
+import { bookmarksFile } from "./bookmarks";
+import type { CallError, Downloaded, DownloadFailure, ExportPlan, LinksResult, Result, SessionVerdict } from "./client";
+import { imageEntryName, imagesJson, itemsJson, localDate, missingJson, partFileName, readmeText } from "./format";
+import { LINK_BATCH } from "./limits";
+import { toExportRecord, type ExportRecord, type ExportRow, type ImagePlace } from "./record";
+import { createZipWriter } from "./zip";
+
+// The export, run in the browser (USE-46). The plan comes first; then part
+// by part, each built only when the owner asks for it, saved only when the
+// owner presses for it, and let go when the next part starts, Done is
+// pressed, the export is cancelled or the page goes (docs/DESIGN.md,
+// "Export"). One part is held at a time. Nothing is written to any browser
+// store: closing the tab loses the export, and starting again begins from
+// the plan.
+//
+// Part 1 holds README.txt, items.json and bookmarks.html, built from every
+// item page, and the first images. Each image is downloaded straight from
+// storage with a link that works for a minute; one that fails is tried twice
+// more, after 2 and 10 seconds, with a new link, and is then left out and
+// named in the part's missing.json.
+//
+// A reply for another account, or a refusal saying the session belongs to
+// another account, stops everything at once and drops every part held
+// (threat 119). A built part makes no request while it waits, so the session
+// is asked again before each Save, and whenever the page hears that the
+// session may have changed: a part built for one account is never handed to
+// the downloads once the tab belongs to another, or to nobody.
+
+export const RETRY_WAITS_MS = [2000, 10_000] as const;
+export const LANES = 2;
+
+export type RunDeps = {
+  plan(signal: AbortSignal): Promise<Result<ExportPlan>>;
+  items(asOf: string, cursor: string | null, signal: AbortSignal): Promise<Result<{ items: ExportRow[]; nextCursor: string | null }>>;
+  links(ids: readonly string[], signal: AbortSignal): Promise<LinksResult>;
+  download(link: string, bytes: number, signal: AbortSignal): Promise<Downloaded | DownloadFailure>;
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /** Is the tab still signed in as the page's account? */
+  session(): Promise<SessionVerdict>;
+  now(): number;
+  createUrl(blob: Blob): string;
+  revokeUrl(url: string): void;
+};
+
+/** What has been handed to the browser's downloads so far. */
+export type Sent = { parts: number; images: number; failed: number; bytes: number };
+/** This part, while it is built. */
+export type PartCounts = { images: number; imagesTotal: number; bytes: number; bytesTotal: number; failed: number };
+/** A built part, held until it is let go. `name` is the export's own file name, nothing more. */
+export type HeldFile = { url: string; name: string; bytes: number };
+
+type Running = { plan: ExportPlan; withImages: boolean; part: number; sent: Sent };
+
+export type ExportState =
+  | { phase: "counting" }
+  | { phase: "count_failed"; reason: "server" | "network" }
+  | { phase: "empty" }
+  | { phase: "too_large" }
+  | { phase: "ready"; plan: ExportPlan }
+  | (Running & { phase: "building"; gathered: number | null; counts: PartCounts; offline: boolean })
+  | (Running & { phase: "part_ready"; file: HeldFile; counts: PartCounts; failedIds: string[] })
+  | (Running & { phase: "part_saved"; file: HeldFile })
+  | (Running & { phase: "done"; file: HeldFile })
+  | (Running & { phase: "stopped" })
+  | (Running & { phase: "limit"; from: string | null })
+  | { phase: "signed_out"; sent: Sent | null }
+  | { phase: "account_changed" };
+
+export type Phase = ExportState["phase"];
+
+class Stop extends Error {
+  constructor(
+    readonly reason: "signed_out" | "account_changed" | "server" | "limit" | "aborted",
+    readonly from: string | null = null,
+  ) {
+    super(reason);
+  }
+}
+
+const NO_SENT: Sent = { parts: 0, images: 0, failed: 0, bytes: 0 };
+
+export type ExportRun = {
+  get(): ExportState;
+  subscribe(listener: () => void): () => void;
+  /** Ask for the plan. Also what Cancel and "Try again" lead to. */
+  count(): void;
+  /** Build part 1. `withImages` false is the export without images. */
+  start(withImages: boolean): void;
+  /**
+   * The owner pressed Save. Asks the session first: the file to hand to the
+   * downloads when it is still the page's account (or there is no answer, as
+   * offline), otherwise null, with everything held dropped and the page
+   * showing "signed out" or "account changed".
+   */
+  save(): Promise<HeldFile | null>;
+  /** The part is in the browser's hands. */
+  sent(): void;
+  /** Ask the session now, as when another tab says it changed; drop everything if it has. */
+  verifySession(): Promise<void>;
+  /** Build the next part, letting go of the one held. */
+  next(): void;
+  /** Download again only the images of this part that failed, and build it again. */
+  retryMissing(): void;
+  /** Build the part that stopped again, from the plan already held. */
+  retryPart(): void;
+  /** Stop, drop everything held, and count again. */
+  cancel(): void;
+  /** Drop everything held and stop: the page is going, or Done was pressed. */
+  release(): void;
+  /** The connection is gone, or back. Back resumes a paused build. */
+  setOnline(online: boolean): void;
+};
+
+export function createExportRun(deps: RunDeps): ExportRun {
+  let state: ExportState = { phase: "counting" };
+  const listeners = new Set<() => void>();
+  let controller: AbortController | null = null;
+  let held: HeldFile | null = null;
+  // The items, gathered for part 1, kept until part 1 is sent.
+  let records: ExportRow[] | null = null;
+  // The images of the part being built or held, so a retry fetches only the failed ones.
+  let partImages = new Map<string, Downloaded>();
+  let online = true;
+  let wake: (() => void) | null = null;
+  let startedAt = 0;
+
+  function set(next: ExportState) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+
+  function letGo() {
+    if (held) deps.revokeUrl(held.url);
+    held = null;
+    partImages = new Map();
+  }
+
+  function abort() {
+    controller?.abort();
+    controller = null;
+    wake?.();
+    wake = null;
+  }
+
+  function dropEverything() {
+    abort();
+    letGo();
+    records = null;
+  }
+
+  /** Wait until the owner is back online, or the run is stopped. */
+  async function untilOnline(signal: AbortSignal) {
+    if (state.phase === "building" && !state.offline) set({ ...state, offline: true });
+    while (!online && !signal.aborted) await new Promise<void>((resolve) => (wake = resolve));
+    if (signal.aborted) throw new Stop("aborted");
+    if (state.phase === "building" && state.offline) set({ ...state, offline: false });
+  }
+
+  /**
+   * One call to the app with the plan's retries. Without a connection it
+   * waits rather than spending a try. A refusal that is not about the
+   * request ends the run.
+   */
+  async function withRetries<T>(signal: AbortSignal, work: () => Promise<Result<T>>): Promise<T> {
+    for (let attempt = 0; ; ) {
+      const result = await work();
+      if (signal.aborted) throw new Stop("aborted");
+      if (result.ok) return result.value;
+      const error: CallError = result.error;
+      if (error === "signed_out" || error === "account_changed") throw new Stop(error);
+      if (error === "network" && !online) {
+        await untilOnline(signal);
+        continue;
+      }
+      const wait = RETRY_WAITS_MS[attempt];
+      if (wait === undefined) throw new Stop("server");
+      attempt += 1;
+      await deps.sleep(wait, signal);
+      if (signal.aborted) throw new Stop("aborted");
+    }
+  }
+
+  function remainingImages(run: Running): number {
+    let left = 0;
+    for (const part of run.plan.parts) if (part.number >= run.part) left += part.images.length;
+    return Math.max(0, left - partImages.size);
+  }
+
+  /** Links for `ids`, from the app, a batch at a time. Absent ids are not the owner's images any more. */
+  async function linksFor(run: Running, ids: readonly string[], signal: AbortSignal): Promise<Map<string, string>> {
+    const links = new Map<string, string>();
+    for (let start = 0; start < ids.length; start += LINK_BATCH) {
+      const batch = ids.slice(start, start + LINK_BATCH);
+      const result = await withRetries(signal, async () => {
+        const answer = await deps.links(batch, signal);
+        if (!answer.ok && answer.error === "export_limit") {
+          const from = allowanceFor(answer.allowance.week, answer.allowance.cap, remainingImages(run), answer.allowance.today).fullExportFrom;
+          throw new Stop("limit", from);
+        }
+        return answer as Result<{ links: { id: string; link: string }[] }>;
+      });
+      for (const { id, link } of result.links) if (batch.includes(id)) links.set(id, link);
+    }
+    return links;
+  }
+
+  function counts(): PartCounts {
+    return state.phase === "building" ? state.counts : { images: 0, imagesTotal: 0, bytes: 0, bytesTotal: 0, failed: 0 };
+  }
+
+  function bump(change: Partial<PartCounts>) {
+    if (state.phase !== "building") return;
+    const now = state.counts;
+    set({ ...state, counts: { ...now, images: now.images + (change.images ?? 0), bytes: now.bytes + (change.bytes ?? 0), failed: now.failed + (change.failed ?? 0) } });
+  }
+
+  /** Download `wanted` two at a time. Returns the ids that could not be downloaded. */
+  async function downloadAll(run: Running, wanted: readonly { id: string; bytes: number }[], signal: AbortSignal): Promise<string[]> {
+    const lost: string[] = [];
+    let pending: { id: string; bytes: number }[] = [...wanted];
+    let round = 0;
+    while (pending.length > 0) {
+      const failed: { id: string; bytes: number }[] = [];
+      // Cut off by a lost connection: tried again once it is back, without spending a try.
+      const deferred: { id: string; bytes: number }[] = [];
+      // Links are asked for one batch at a time, just before their downloads, since each works for a minute.
+      for (let start = 0; start < pending.length; start += LINK_BATCH) {
+        const batch = pending.slice(start, start + LINK_BATCH);
+        const links = await linksFor(run, batch.map((image) => image.id), signal);
+        let index = 0;
+        const lane = async () => {
+          for (;;) {
+            const image = batch[index++];
+            if (!image) return;
+            const link = links.get(image.id);
+            // An id with no link is no longer one of the owner's images, or its file is gone.
+            const got: Downloaded | DownloadFailure = link ? await deps.download(link, image.bytes, signal) : "failed";
+            if (signal.aborted) throw new Stop("aborted");
+            if (got === "network" && !online) deferred.push(image);
+            else if (typeof got === "string") failed.push(image);
+            else {
+              partImages.set(image.id, got);
+              bump({ images: 1, bytes: got.bytes });
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: LANES }, lane));
+      }
+      if (deferred.length > 0) await untilOnline(signal);
+      if (failed.length > 0) {
+        const wait = RETRY_WAITS_MS[round];
+        if (wait === undefined) {
+          lost.push(...failed.map((image) => image.id));
+          failed.length = 0;
+        } else {
+          round += 1;
+          await deps.sleep(wait, signal);
+          if (signal.aborted) throw new Stop("aborted");
+        }
+      }
+      pending = [...deferred, ...failed];
+    }
+    return lost;
+  }
+
+  /** Every item page, so items.json and the bookmarks are whole before part 1 is written. */
+  async function gather(run: Running, signal: AbortSignal): Promise<ExportRow[]> {
+    const rows: ExportRow[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const page = await withRetries(signal, () => deps.items(run.plan.asOf, cursor, signal));
+      rows.push(...page.items);
+      if (state.phase === "building") set({ ...state, gathered: rows.length });
+      if (!page.nextCursor) return rows;
+      cursor = page.nextCursor;
+    }
+  }
+
+  function placeOf(plan: ExportPlan, withImages: boolean): (row: ExportRow) => ImagePlace | null {
+    const where = new Map<string, { part: number; bytes: number }>();
+    for (const part of plan.parts) for (const image of part.images) where.set(image.id, { part: part.number, bytes: image.bytes });
+    const missing = new Set(plan.missingIds);
+    return (row) => {
+      if (row.kind !== "image") return null;
+      if (!withImages) return { part: null, bytes: null, missing: false, leftOut: true };
+      const found = where.get(row.id);
+      if (found && !missing.has(row.id)) return { part: found.part, bytes: found.bytes, missing: false, leftOut: false };
+      return { part: null, bytes: null, missing: true, leftOut: false };
+    };
+  }
+
+  function writePart(run: Running, failedIds: readonly string[]): HeldFile {
+    const { plan, part } = run;
+    const zip = createZipWriter(new Date(startedAt));
+    const parts = run.withImages ? plan.parts.length : 1;
+    if (part === 1 && records) {
+      const place = placeOf(plan, run.withImages);
+      const list: ExportRecord[] = records.map((row) => toExportRecord(row, place(row)));
+      zip.addText("README.txt", readmeText());
+      zip.addText("items.json", itemsJson({ exportedAt: new Date(startedAt).toISOString(), parts, imagesIncluded: run.withImages }, list));
+      zip.addText("bookmarks.html", bookmarksFile(list));
+    }
+    const inPart = run.withImages ? plan.parts[part - 1].images : [];
+    const written = inPart.flatMap((image) => {
+      const got = partImages.get(image.id);
+      return got ? [{ id: image.id, got }] : [];
+    });
+    for (const { id, got } of written) zip.addStored(imageEntryName(id, got.sniffed), { crc: got.crc, length: got.bytes, data: [got.blob] });
+    if (written.length > 0) zip.addText("images.json", imagesJson(part, written.map(({ id, got }) => ({ id, sniffed: got.sniffed, bytes: got.bytes }))));
+    if (failedIds.length > 0) zip.addText("missing.json", missingJson(part, failedIds));
+    const blob = zip.finish();
+    return { url: deps.createUrl(blob), name: partFileName(localDate(startedAt), part, parts), bytes: blob.size };
+  }
+
+  function stopWith(run: Running, stop: Stop) {
+    switch (stop.reason) {
+      case "aborted":
+        return;
+      case "signed_out":
+        dropEverything();
+        return set({ phase: "signed_out", sent: run.sent });
+      case "account_changed":
+        dropEverything();
+        return set({ phase: "account_changed" });
+      case "limit":
+        dropEverything();
+        return set({ ...run, phase: "limit", from: stop.from });
+      case "server":
+        // The part is dropped; the plan and what was sent stay, so "Try part n again" can carry on.
+        abort();
+        letGo();
+        return set({ ...run, phase: "stopped" });
+    }
+  }
+
+  /** Build `run.part`. `only`: the image ids to fetch again, keeping the rest already held. */
+  async function build(run: Running, only: readonly string[] | null) {
+    abort();
+    const own = new AbortController();
+    controller = own;
+    const signal = own.signal;
+    if (held) deps.revokeUrl(held.url);
+    held = null;
+    if (!only) partImages = new Map();
+    const inPart = run.withImages ? run.plan.parts[run.part - 1].images : [];
+    const wanted = only ? inPart.filter((image) => only.includes(image.id)) : inPart;
+    const already = inPart.filter((image) => partImages.has(image.id));
+    set({
+      ...run,
+      phase: "building",
+      gathered: run.part === 1 && !records ? 0 : null,
+      offline: !online,
+      counts: {
+        images: already.length,
+        imagesTotal: inPart.length,
+        bytes: already.reduce((sum, image) => sum + image.bytes, 0),
+        bytesTotal: run.plan.parts[run.part - 1]?.bytes ?? 0,
+        failed: 0,
+      },
+    });
+    try {
+      if (run.part === 1 && !records) records = await gather(run, signal);
+      if (state.phase === "building") set({ ...state, gathered: null });
+      const failedIds = await downloadAll(run, wanted, signal);
+      if (signal.aborted) return;
+      const file = writePart(run, failedIds);
+      held = file;
+      set({ ...run, phase: "part_ready", file, counts: { ...counts(), failed: failedIds.length }, failedIds });
+    } catch (error) {
+      if (signal.aborted && !(error instanceof Stop && error.reason !== "aborted")) return;
+      stopWith(run, error instanceof Stop ? error : new Stop("server"));
+    } finally {
+      if (controller === own) controller = null;
+    }
+  }
+
+  function runOf(current: ExportState): Running | null {
+    return "plan" in current && "part" in current ? { plan: current.plan, withImages: current.withImages, part: current.part, sent: current.sent } : null;
+  }
+
+  function count() {
+    dropEverything();
+    const own = new AbortController();
+    controller = own;
+    set({ phase: "counting" });
+    void deps.plan(own.signal).then((result) => {
+      if (own.signal.aborted) return;
+      controller = null;
+      if (!result.ok) {
+        if (result.error === "signed_out") return set({ phase: "signed_out", sent: null });
+        if (result.error === "account_changed") return set({ phase: "account_changed" });
+        if (result.error === "too_large") return set({ phase: "too_large" });
+        return set({ phase: "count_failed", reason: result.error === "network" ? "network" : "server" });
+      }
+      set(result.value.items === 0 ? { phase: "empty" } : { phase: "ready", plan: result.value });
+    });
+  }
+
+  /**
+   * Ask the session. When it is no longer the page's account, everything
+   * held is dropped and the page says why. True when the page may go on:
+   * the same account, or no answer (offline), when nothing can be sent
+   * anywhere and the server refuses anything the page asks for the wrong
+   * account anyway.
+   */
+  async function sessionStillOurs(): Promise<boolean> {
+    if (state.phase === "signed_out" || state.phase === "account_changed") return false;
+    const verdict = await deps.session();
+    // Read again: the state may have moved on while the session was asked.
+    const now: ExportState = state as ExportState;
+    if (now.phase === "signed_out" || now.phase === "account_changed") return false;
+    if (verdict === "same" || verdict === "unknown") return true;
+    const sent = "sent" in state ? state.sent : null;
+    dropEverything();
+    set(verdict === "signed_out" ? { phase: "signed_out", sent } : { phase: "account_changed" });
+    return false;
+  }
+
+  return {
+    get: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    count,
+    start(withImages) {
+      if (state.phase !== "ready") return;
+      startedAt = deps.now();
+      records = null;
+      void build({ plan: state.plan, withImages, part: 1, sent: NO_SENT }, null);
+    },
+    async save() {
+      const before = state;
+      if (before.phase !== "part_ready" && before.phase !== "part_saved" && before.phase !== "done") return null;
+      if (!(await sessionStillOurs())) return null;
+      // Anything else that happened meanwhile (Cancel, Done, the next part) wins.
+      if (state !== before || held === null) return null;
+      return before.file;
+    },
+    async verifySession() {
+      await sessionStillOurs();
+    },
+    sent() {
+      if (state.phase !== "part_ready") return;
+      const { file, counts: built, failedIds } = state;
+      const run = runOf(state)!;
+      const sent: Sent = { parts: run.part, images: run.sent.images + built.images, failed: run.sent.failed + failedIds.length, bytes: run.sent.bytes + built.bytesTotal };
+      if (run.part === 1) records = null;
+      const last = !run.withImages || run.part >= run.plan.parts.length;
+      set({ ...run, sent, phase: last ? "done" : "part_saved", file });
+    },
+    next() {
+      if (state.phase !== "part_saved") return;
+      const run = runOf(state)!;
+      letGo();
+      void build({ ...run, part: run.part + 1 }, null);
+    },
+    retryMissing() {
+      if (state.phase !== "part_ready" || state.failedIds.length === 0) return;
+      void build(runOf(state)!, state.failedIds);
+    },
+    retryPart() {
+      if (state.phase !== "stopped") return;
+      void build(runOf(state)!, null);
+    },
+    cancel: count,
+    release() {
+      dropEverything();
+    },
+    setOnline(value) {
+      online = value;
+      if (state.phase === "building" && state.offline === value) set({ ...state, offline: !value });
+      if (value) {
+        wake?.();
+        wake = null;
+      }
+    },
+  };
+}
+
+/** The whole export's share done, by image bytes, for the bar. */
+export function shareDone(state: ExportState): number {
+  if (!("plan" in state) || state.plan.bytes === 0 || !("sent" in state) || !state.sent) return 0;
+  const sent = state.sent.bytes;
+  const now = state.phase === "building" ? state.counts.bytes : state.phase === "part_ready" ? state.counts.bytesTotal : 0;
+  return Math.min(1, (sent + now) / state.plan.bytes);
+}

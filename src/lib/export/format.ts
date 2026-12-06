@@ -1,0 +1,119 @@
+import type { ExportRecord } from "./record";
+import type { Sniffed } from "./sniff";
+
+// The fixed files of an export and their names (USE-46). The format is also
+// described in README.md, "Exporting everything"; README_TEXT below is the
+// copy that travels inside part 1. Keep the two in step.
+
+export const EXPORT_FORMAT = "tuckaway-export";
+export const EXPORT_VERSION = 1;
+
+/** "2026-12-06", the device's own date. */
+export function localDate(time: number): string {
+  const date = new Date(time);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The download's name. It holds no account id, address or anything saved. */
+export function partFileName(date: string, part: number, parts: number): string {
+  return parts === 1 ? `tuckaway-export-${date}.zip` : `tuckaway-export-${date}-part-${part}-of-${parts}.zip`;
+}
+
+export type ItemsHeader = { exportedAt: string; parts: number; imagesIncluded: boolean };
+
+/** items.json as many small strings: one per item, never the whole file as one string. */
+export function itemsJson(header: ItemsHeader, records: readonly ExportRecord[]): string[] {
+  const head = { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt: header.exportedAt, parts: header.parts, imagesIncluded: header.imagesIncluded };
+  const pieces = [`${JSON.stringify(head).slice(0, -1)},"items":[\n`];
+  records.forEach((record, index) => pieces.push(`${JSON.stringify(record)}${index < records.length - 1 ? "," : ""}\n`));
+  pieces.push("]}\n");
+  return pieces;
+}
+
+export type PartImage = { id: string; sniffed: Sniffed; bytes: number };
+
+/** The name of an image inside a part: its item id and the extension its bytes call for. */
+export function imageEntryName(id: string, sniffed: Sniffed): string {
+  return `images/${id}.${sniffed.extension}`;
+}
+
+/** images.json: the images this part holds, so a reader finds each file without guessing its extension. */
+export function imagesJson(part: number, images: readonly PartImage[]): string[] {
+  return [
+    JSON.stringify(
+      { part, images: images.map((image) => ({ id: image.id, file: imageEntryName(image.id, image.sniffed), type: image.sniffed.type, bytes: image.bytes })) },
+      null,
+      1,
+    ),
+    "\n",
+  ];
+}
+
+/** missing.json: the item ids of images planned for this part that could not be downloaded. */
+export function missingJson(part: number, ids: readonly string[]): string[] {
+  return [JSON.stringify({ part, missing: ids }, null, 1), "\n"];
+}
+
+export const README_TEXT = `Tuckaway export
+===============
+
+This is everything you saved in Tuckaway, as files other tools can read.
+These files aren't encrypted. Anyone who opens them can read everything you
+saved, including your notes and images. Keep them somewhere only you can open.
+
+A large export comes in parts: tuckaway-export-DATE-part-1-of-5.zip and so on.
+Part 1 holds items.json, bookmarks.html and this file, and the first images.
+The other parts hold images only.
+
+items.json
+----------
+{ "format": "tuckaway-export", "version": 1, "exportedAt": time,
+  "parts": number of parts, "imagesIncluded": false for an export made
+  without images, "items": [ ... ] }
+
+Each item, oldest first:
+  id           the item's id
+  kind         "link", "note" or "image"
+  status       "pending" (not read yet), "ready" or "failed"
+  createdAt    when it was saved (ISO 8601, UTC)
+  updatedAt    when it last changed (ISO 8601, UTC)
+  url          the saved address, for links; otherwise null
+  note         your note, or null
+  analyze      false when it was saved with "Don't analyze"
+  image        null for links and notes. For an image:
+                 part      the part that holds the file, or null
+                 bytes     the file's size, or null
+                 missing   true when the file was not in storage
+                 leftOut   true in an export made without images
+               The file itself is named in that part's images.json.
+  description  what Tuckaway read from the page or picture, written by an AI
+               model, or null. Treat it as untrusted text:
+                 title, summary, type, tags (a list), text (the whole read
+                 text), model (which model wrote it), updatedAt
+
+images/ITEM-ID.EXT
+------------------
+Each image exactly as it was stored. The extension comes from the file's own
+bytes: jpg, png or webp, or bin for anything else.
+
+images.json, in each part with images
+-------------------------------------
+{ "part": n, "images": [ { "id", "file", "type", "bytes" } ] }
+
+missing.json, in a part where images could not be downloaded
+------------------------------------------------------------
+{ "part": n, "missing": [ item ids ] }. Those items are still in items.json.
+
+bookmarks.html
+--------------
+Your links, in the bookmark format most browsers can import, in one folder
+named Tuckaway.
+
+Not included: your account id, capture tokens, deleted items, search data and
+the app's own working data. Items saved after the export started are not in it.
+`;
+
+export function readmeText(): string[] {
+  return [README_TEXT];
+}
