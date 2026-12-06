@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
+import { deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -133,6 +133,56 @@ describe("fetchText", () => {
   it("fails on a reply with no text", async () => {
     expect(await fetchText(reply({ text: null, owner: USER }), ID, USER)).toBe("failed");
     expect(await fetchText(reply({ owner: USER }), ID, USER)).toBe("failed");
+  });
+});
+
+describe("deleteItem", () => {
+  it("is one DELETE of an empty object to the item's own address, naming the page's account", async () => {
+    const seen: Seen = [];
+    expect(await deleteItem(reply({ result: "deleted", owner: USER }, 200, seen), ID, USER)).toBe("deleted");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].input).toBe(`/api/items/${ID}`);
+    expect(seen[0].init.method).toBe("DELETE");
+    expect(seen[0].init.body).toBe("{}");
+    expect(seen[0].init.cache).toBe("no-store");
+    expect(new Headers(seen[0].init.headers).get("x-tuckaway-account")).toBe(USER);
+    expect(new Headers(seen[0].init.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("reads an item already gone as deleted: the page carries its account, so not found is never another account's", async () => {
+    expect(await deleteItem(reply({ error: "not_found" }, 404), ID, USER)).toBe("deleted");
+  });
+
+  it("tells an account change, a signed-out session, a server error and no usable answer apart", async () => {
+    expect(await deleteItem(reply({ error: "account_changed" }, 409), ID, USER)).toBe("account_changed");
+    expect(await deleteItem(reply({ error: "unauthorized" }, 401), ID, USER)).toBe("signed_out");
+    expect(await deleteItem(reply({ error: "server_error" }, 500), ID, USER)).toBe("server_error");
+    expect(await deleteItem(reply("<html>bad gateway</html>", 502), ID, USER)).toBe("server_error");
+    expect(await deleteItem(reply({ error: "forbidden_origin" }, 403), ID, USER)).toBe("failed");
+    expect(await deleteItem(reply({ error: "something" }, 409), ID, USER)).toBe("failed");
+    expect(
+      await deleteItem(
+        async () => {
+          throw new TypeError("offline");
+        },
+        ID,
+        USER,
+      ),
+    ).toBe("failed");
+  });
+
+  it.each([{ result: "gone" }, { result: null }, {}])("fails on a reply that is not deleted: %j", async (body) => {
+    expect(await deleteItem(reply({ ...body, owner: USER }), ID, USER)).toBe("failed");
+  });
+
+  it("keeps nothing of a reply for another account", async () => {
+    expect(await deleteItem(reply({ result: "deleted", owner: OTHER }), ID, USER)).toBe("account_changed");
+  });
+
+  it.each(["", "NOT-AN-ID", `${ID}/../x`])("never builds an address from an id that is not a UUID, and sends nothing: %s", async (id) => {
+    const seen: Seen = [];
+    await deleteItem(reply({ result: "deleted", owner: USER }, 200, seen), id, USER);
+    expect(seen).toHaveLength(0);
   });
 });
 

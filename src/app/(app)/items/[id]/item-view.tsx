@@ -21,12 +21,13 @@ import {
   savedAt,
   shortAddress,
 } from "@/lib/items/detail-view";
-import { noteSeen } from "@/lib/items/opened";
+import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { rowView, toListItem } from "@/lib/items/summary";
 
 import { StaleNotice } from "../../item-list";
-import { MetaPart } from "../../item-row";
+import { MetaPart, useDeleted } from "../../item-row";
 import { useSave } from "../../save-provider";
+import { DeleteItem } from "./delete-item";
 
 // The item page. Everything saved is untrusted, whoever wrote it: a person, a
 // fetched page or a model (threats 17 and 19). The rules, which the render
@@ -120,8 +121,31 @@ type ItemScreenProps = {
 /** One saved item, or the out-of-date notice in its place. */
 export function ItemScreen({ owner, initial }: ItemScreenProps) {
   const { state, dispatch } = useSave();
+  const router = useRouter();
   const [item, setItem] = useState(initial);
   const [gone, setGone] = useState(false);
+  // The account changed when a delete was asked for: the notice says nothing was deleted.
+  const [deleteRefused, setDeleteRefused] = useState(false);
+
+  // The router keeps this page, hidden, after it is left. Shown again (by
+  // Forward, say) after its item was deleted, it is a missing item. While
+  // this page is on its way out after deleting, it is drawn as it was, so the
+  // owner never sees "Page not found" for what they just deleted; hiding the
+  // page ends that.
+  const deleted = useDeleted(owner).has(initial.id);
+  const [leaving, setLeaving] = useState(false);
+  useLayoutEffect(() => () => setLeaving(false), []);
+
+  // Deleted, or already gone. Came from home or search in this visit: one
+  // step back, exactly as "Back" does. Opened directly: home takes this
+  // entry's place, so the browser's Back does not land on the deleted address.
+  function leaveDeleted() {
+    setLeaving(true);
+    const back = openedFromList(window.location.pathname);
+    noteDeleted(owner, item.id, back ? "announce" : "focus");
+    if (back) router.back();
+    else router.replace("/");
+  }
   // When an answer removes the control that had focus, where focus goes. A new
   // object each time, so asking twice for the same place still moves it.
   const [focusTo, setFocusTo] = useState<{ target: FocusTarget } | null>(null);
@@ -151,8 +175,8 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
   };
 
   // The item is not there any more: the same screen as for any other missing item.
-  if (gone) notFound();
-  if (state.stale) return <StaleNotice />;
+  if (gone || (deleted && !leaving)) notFound();
+  if (state.stale) return <StaleNotice notDeleted={deleteRefused} />;
 
   const waiting = item.status === "pending" || item.status === "failed";
   return (
@@ -177,6 +201,16 @@ export function ItemScreen({ owner, initial }: ItemScreenProps) {
       ) : waiting ? null : (
         <Described item={item} owner={owner} settle={settle} />
       )}
+      {/* Last on the page, in every status. */}
+      <DeleteItem
+        item={item}
+        owner={owner}
+        onDeleted={leaveDeleted}
+        onAccountChanged={() => {
+          setDeleteRefused(true);
+          dispatch({ type: "account_changed" });
+        }}
+      />
     </article>
   );
 }

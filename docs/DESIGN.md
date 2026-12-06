@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Deleting an item (USE-45) is designed and not yet built. Built so far: the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -2011,6 +2011,19 @@ None of these says the item was deleted: the same answer is given for an id used
 - **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. Whether the confirmation should then say so is awaiting the owner's decision; today it says nothing, because there are no backups.
 - **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; awaiting the owner's decision only if they see it differently.
 - **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
+
+### Built in USE-45
+
+Built as specified above, with these notes for review:
+
+- **Components.** "Delete item" is the Button component's new `outlined-danger` variant, and the confirming button its new `danger` variant (`src/components/button.tsx`); the revoke sheet keeps its own copy of the danger style for now. The trash icon is new in `src/components/icons.tsx`. The sheet is in `src/app/(app)/items/[id]/delete-item.tsx`, a native `<dialog>` with `role="alertdialog"`, like the revoke sheet, with ids from `useId` because the router keeps left pages in the document.
+- **What is described.** The dialog is described by the paragraph, then the pending line and the provider line when they show. The title is a `<bdi>` in a paragraph with no id.
+- **Bottom space.** The item page's column keeps its existing 64px bottom padding below "Delete item" instead of 40px plus the safe area.
+- **Deleted rows** are left out when home and search draw their rows; the rows held in memory keep the deleted one, with its expired picture link, until home reloads, because its place is what focus goes back to. The count line counts what is drawn; results whose only match was deleted show "No matches", whose heading takes the focus.
+- **"Item deleted."** is one component for home's list, search results and the empty state. On the empty state it sits above the empty state's own 120px top space, not in place of it.
+- **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.
+- **Not checked in a browser by the developer.** The states were checked by render tests only (`delete-item.test.ts`), including hostile titles; the focus moves and announcements need QA in a browser.
+- **Awaiting the owner's decision** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
 
 ## Accessibility checks
 

@@ -71,6 +71,8 @@ const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "aria-hidden", "focusable", "dateTime"],
   ...["src", "alt", "loading", "decoding", "referrerPolicy"],
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
+  // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
+  ...["data-return-focus", "tabindex"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
 

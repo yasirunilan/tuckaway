@@ -213,7 +213,8 @@ describe("the data model", () => {
     const { data: item } = await a.client.from("items").insert({ kind: "note", user_note: "temporary" }).select("id").single();
     await admin.from("item_content").insert({ item_id: item!.id, user_id: a.id, title: "t" });
     await admin.from("item_embeddings").insert({ item_id: item!.id, user_id: a.id, model: "m", dimensions: 1, embedding: "[1]" });
-    expect((await a.client.from("items").delete().eq("id", item!.id)).error).toBeNull();
+    // Through delete_item, the only way a signed-in user deletes an item (USE-45).
+    expect(await a.client.rpc("delete_item", { p_item_id: item!.id })).toMatchObject({ data: "deleted", error: null });
     for (const table of ["item_content", "item_embeddings", "jobs"]) {
       expect((await admin.from(table).select("item_id").eq("item_id", item!.id)).data).toEqual([]);
     }

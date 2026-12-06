@@ -1,26 +1,42 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
-import { itemPath, noteOpened, seenFor, takeReturnFocus, watchSeen, withSeen } from "@/lib/items/opened";
+import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
+import {
+  clearDeletedNotice,
+  deletedFor,
+  deletedNoticeFor,
+  itemPath,
+  noteOpened,
+  noticeShown,
+  replacementPath,
+  seenFor,
+  takeReturnFocus,
+  watchSeen,
+  withoutDeleted,
+  withSeen,
+} from "@/lib/items/opened";
 import { rowView, type ListItem } from "@/lib/items/summary";
 import { relativeTime } from "@/lib/items/time";
 
 // One row of saved items, as the home list and the search results both draw
 // it, and the label above a group of rows.
 
-/**
- * Coming back from an item puts the focus on the row that was opened, in the
- * list or in search results alike. Runs when the rows are drawn and again
- * each time home is shown after being left. It waits a moment, because the
- * router shows home again from inside the very history event that says the
- * person came back.
- */
+/** The ids of `owner`'s items deleted in this visit. */
+export function useDeleted(owner: string): ReadonlySet<string> {
+  return useSyncExternalStore(
+    watchSeen,
+    () => deletedFor(owner),
+    () => deletedFor(owner),
+  );
+}
+
 /**
  * The rows with what the item page has since seen of them (one became ready,
- * say) laid over what they were loaded with. Only ever `owner`'s.
+ * say) laid over what they were loaded with, and without those it deleted.
+ * Only ever `owner`'s.
  */
 export function useSeen<Row extends ListItem>(owner: string, rows: Row[]): Row[] {
   const seen = useSyncExternalStore(
@@ -28,20 +44,97 @@ export function useSeen<Row extends ListItem>(owner: string, rows: Row[]): Row[]
     () => seenFor(owner),
     () => seenFor(owner),
   );
-  return withSeen(rows, seen);
+  const deleted = useDeleted(owner);
+  return withoutDeleted(withSeen(rows, seen), deleted);
 }
 
-export function useReturnFocus() {
+/** Marks what takes the focus when a deleted row leaves nothing to focus: the empty state's heading or "No matches". */
+export const RETURN_FOCUS_FALLBACK = "data-return-focus";
+
+/**
+ * Coming back from an item puts the focus on the row that was opened, in the
+ * list or in search results alike. Runs when the rows are drawn and again
+ * each time home is shown after being left. It waits a moment, because the
+ * router shows home again from inside the very history event that says the
+ * person came back.
+ *
+ * When the item was deleted its row is gone, and focus goes to the row that
+ * took its place, else the row above, else the fallback. `rows` are the rows
+ * as loaded, deleted ones included, so the place can still be found.
+ */
+export function useReturnFocus(owner?: string, rows: readonly ListItem[] = []) {
+  const latest = useRef({ owner, rows });
+  useEffect(() => {
+    latest.current = { owner, rows };
+  });
   useEffect(() => {
     const timer = setTimeout(() => {
       const path = takeReturnFocus();
       if (!path) return;
-      for (const link of document.querySelectorAll("main li a")) {
-        if (link.getAttribute("href") === path) (link as HTMLElement).focus({ preventScroll: true });
-      }
+      // A kept page is hidden, not removed: only what can be seen is focused.
+      const shown = (element: Element) => (element as HTMLElement).checkVisibility?.() ?? true;
+      const focusRow = (href: string) => {
+        const link = [...document.querySelectorAll("main li a")].find((element) => element.getAttribute("href") === href && shown(element));
+        (link as HTMLElement | undefined)?.focus({ preventScroll: true });
+        return link !== undefined;
+      };
+      if (focusRow(path)) return;
+      const { owner: who, rows: before } = latest.current;
+      if (!who || !deletedFor(who).has(path.slice(path.lastIndexOf("/") + 1))) return;
+      const next = replacementPath(before, path, deletedFor(who));
+      if (next && focusRow(next)) return;
+      const fallback = [...document.querySelectorAll(`main [${RETURN_FOCUS_FALLBACK}]`)].find(shown);
+      (fallback as HTMLElement | undefined)?.focus({ preventScroll: true });
     }, 0);
     return () => clearTimeout(timer);
   }, []);
+}
+
+/**
+ * "Item deleted.", under the search box or at the top of the empty state,
+ * after the item page deleted an item. Not a toast: it stays until the owner
+ * types a search, saves, asks for more, or leaves home. Read out once from a
+ * polite status region when the owner came back through history (focus then
+ * goes to a row); focused instead when home was opened in the item's place,
+ * so it is heard once either way. Fixed words only.
+ */
+export function DeletedLine({ owner, className }: { owner: string; className: string }) {
+  const notice = useSyncExternalStore(
+    watchSeen,
+    () => deletedNoticeFor(owner),
+    () => null,
+  );
+  const line = useRef<HTMLParagraphElement>(null);
+
+  // Leaving home takes the line away.
+  useLayoutEffect(() => () => clearDeletedNotice(), []);
+
+  const mode = notice?.mode ?? null;
+  useEffect(() => {
+    if (mode === "focus") {
+      line.current?.focus({ preventScroll: true });
+      noticeShown(owner);
+      return;
+    }
+    if (mode !== "announce") return;
+    // Filled a moment after the region is in the page, so it is read out.
+    const timer = setTimeout(() => noticeShown(owner), 100);
+    return () => clearTimeout(timer);
+  }, [mode, owner]);
+
+  return (
+    <>
+      <p role="status" className="sr-only">
+        {mode === "announced" ? "Item deleted." : ""}
+      </p>
+      {notice ? (
+        <p ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${className}`}>
+          <CheckCircleIcon className="mt-0.5" />
+          <span>Item deleted.</span>
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;

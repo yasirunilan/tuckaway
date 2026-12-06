@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 
-// The three buttons of docs/DESIGN.md. Heights are minimums in rem, so a
+// The buttons of docs/DESIGN.md. Heights are minimums in rem, so a
 // button grows with the person's text size, and a label that wraps makes it
 // taller instead of being cut off.
 export const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
@@ -12,6 +12,12 @@ const VARIANTS = {
     "min-h-12 w-full rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted",
   text: "min-h-11 text-label font-medium text-accent",
   "text-muted": "min-h-11 text-label font-medium text-muted",
+  // The confirming button of an action that cannot be undone. Only ever inside a confirmation.
+  danger:
+    "min-h-[3.25rem] w-full rounded-control bg-danger px-4 text-body font-medium text-background hover:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))] active:bg-[color-mix(in_srgb,var(--danger)_88%,var(--foreground))]",
+  // Opens that confirmation: "Delete item" at the end of the item page, and nowhere else.
+  "outlined-danger":
+    "inline-flex min-h-12 items-center gap-2 rounded-control border border-border-strong px-4 text-body-sm font-medium text-danger hover:bg-sunken active:bg-sunken",
 } as const;
 
 /** For a link that must look like the text button, such as "Sign in again". */

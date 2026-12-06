@@ -1,0 +1,215 @@
+"use client";
+
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import type { ItemDetail } from "@/lib/items/detail";
+import { deleteItem, type Fetcher } from "@/lib/items/detail-client";
+import { detailTitle } from "@/lib/items/detail-view";
+
+// "Delete item" at the end of the item page, and its one confirmation
+// (USE-45, docs/DESIGN.md "Delete an item"). No undo and no toast.
+//
+// Nothing saved is placed in an attribute, a live region or the dialog's
+// description: the item's title in the sheet is a text node of its own, so it
+// is not read out when the sheet opens.
+
+const browserFetch: Fetcher = (input, init) => fetch(input, init);
+
+/** What the paragraph says goes, by kind. Fixed words. */
+export const DELETE_PARAGRAPH: Record<ItemDetail["kind"], string> = {
+  link: "The link, your note, and any summary, tags and page text are deleted from Tuckaway. This can't be undone.",
+  image: "The image file, your note, and any summary, tags and text read from it are deleted from Tuckaway. This can't be undone.",
+  note: "The note and any summary and tags are deleted from Tuckaway. This can't be undone.",
+};
+export const DELETE_PENDING_LINE = "It's still being read. Reading stops, and nothing from it is kept.";
+// The designer's recommendation, awaiting the owner's decision (USE-45).
+export const DELETE_PROVIDER_LINE = "If it was sent to an AI provider to be read, that provider's copy isn't deleted.";
+
+type Problem = "failed" | "server_error" | "signed_out" | null;
+
+const PROBLEM_TEXT: Record<"failed" | "server_error", string> = {
+  failed: "Couldn't delete this item. It is still saved. Check your connection and try again.",
+  server_error: "Couldn't delete this item. It is still saved. Something went wrong on our side. Try again.",
+};
+
+/** A busy button keeps focus: it is marked aria-disabled, never disabled. */
+const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
+
+function ErrorLine({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 text-label text-danger">
+      <ErrorIcon className="mt-0.5" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+type DeleteItemProps = {
+  item: ItemDetail;
+  owner: string;
+  /** The item is gone (or was already). The page is left. */
+  onDeleted(): void;
+  /** The session is another account's now. Nothing was deleted. */
+  onAccountChanged(): void;
+  /** For tests: the sheet as it is drawn at a given moment. */
+  initial?: { open: boolean; busy?: boolean; problem?: Problem };
+};
+
+export function DeleteItem({ item, owner, onDeleted, onAccountChanged, initial }: DeleteItemProps) {
+  const [open, setOpen] = useState(initial?.open ?? false);
+  const [busy, setBusy] = useState(initial?.busy ?? false);
+  const [problem, setProblem] = useState<Problem>(initial?.problem ?? null);
+  const working = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  // Hidden pages stay in the document, so every id is this sheet's own.
+  const ids = { heading: useId(), text: useId(), pending: useId(), provider: useId() };
+  const describedBy = [ids.text, item.status === "pending" ? ids.pending : null, item.skipAi ? null : ids.provider].filter(Boolean).join(" ");
+
+  // Whether the sheet is open follows the state and nothing else. Focus
+  // starts on "Cancel", and goes back to "Delete item" when the sheet closes
+  // without deleting.
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) {
+      element.showModal();
+      cancel.current?.focus();
+    } else if (!open && element.open) {
+      element.close();
+      opener.current?.focus();
+    }
+  }, [open]);
+
+  // Leaving the page (it is kept, hidden, by the router) closes the sheet.
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    return () => {
+      setOpen(false);
+      setProblem(null);
+      element?.close();
+    };
+  }, []);
+
+  function close() {
+    // Nothing closes the sheet while "Deleting…" shows.
+    if (working.current) return;
+    setProblem(null);
+    setOpen(false);
+  }
+
+  async function confirm() {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setProblem(null);
+    const result = await deleteItem(browserFetch, item.id, owner);
+    working.current = false;
+    setBusy(false);
+    if (result === "deleted") {
+      setOpen(false);
+      onDeleted();
+      return;
+    }
+    if (result === "account_changed") {
+      onAccountChanged();
+      return;
+    }
+    // Focus stays on the danger button, which reads "Delete" again.
+    setProblem(result);
+  }
+
+  return (
+    <section className="mt-5 border-t border-border pt-5">
+      <Button ref={opener} variant="outlined-danger" onClick={() => setOpen(true)}>
+        <TrashIcon size={20} />
+        Delete item
+      </Button>
+
+      <dialog
+        ref={dialog}
+        role="alertdialog"
+        aria-labelledby={ids.heading}
+        aria-describedby={describedBy}
+        onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
+          if (event.key !== "Escape") return;
+          // Handled here, so the browser does not close the dialog on its own.
+          event.preventDefault();
+          close();
+        }}
+        onCancel={(event) => {
+          event.preventDefault();
+          close();
+        }}
+        onClose={(event) => {
+          // The browser closed it while it may not be closed: it comes back.
+          if (open && working.current) event.currentTarget.showModal();
+          else if (open) close();
+        }}
+        // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
+        onClick={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+      >
+        {open ? (
+          <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+            <div className="flex items-center justify-between gap-3">
+              <h2 id={ids.heading} className="font-serif text-heading font-medium">
+                Delete this item?
+              </h2>
+              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+                <CloseIcon size={20} />
+              </button>
+            </div>
+            {/* Which item: a text node, with its own reading direction, and not part of the description. */}
+            <p className="mt-3 line-clamp-2 font-serif text-title font-medium wrap-anywhere">
+              <bdi>{detailTitle(item)}</bdi>
+            </p>
+            <p id={ids.text} className="mt-2 text-body-sm text-muted">
+              {DELETE_PARAGRAPH[item.kind]}
+            </p>
+            {item.status === "pending" ? (
+              <p id={ids.pending} className="mt-2 flex items-start gap-2 text-meta text-muted">
+                <ClockIcon className="mt-px" />
+                <span>{DELETE_PENDING_LINE}</span>
+              </p>
+            ) : null}
+            {item.skipAi ? null : (
+              <p id={ids.provider} className="mt-2 flex items-start gap-2 text-meta text-muted">
+                <InfoIcon className="mt-px" />
+                <span>{DELETE_PROVIDER_LINE}</span>
+              </p>
+            )}
+            <div className="mt-6">
+              {/* Always present, so a screen reader announces a problem when it appears. */}
+              <div role="alert" className="mb-3 empty:hidden">
+                {problem === "signed_out" ? (
+                  <>
+                    <ErrorLine>You&apos;ve been signed out, so this item wasn&apos;t deleted. Sign in again to continue.</ErrorLine>
+                    {/* A plain link, so the sign-in page loads as a new document. */}
+                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+                      Sign in again
+                    </a>
+                  </>
+                ) : problem ? (
+                  <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>
+                ) : null}
+              </div>
+              <Button variant="danger" onClick={() => void confirm()} aria-disabled={busy || undefined} className={BUSY}>
+                {busy ? "Deleting…" : "Delete"}
+              </Button>
+            </div>
+            <Button ref={cancel} variant="outlined" onClick={close} aria-disabled={busy || undefined} className="mt-3 aria-disabled:text-muted">
+              Cancel
+            </Button>
+          </div>
+        ) : null}
+      </dialog>
+    </section>
+  );
+}

@@ -10,13 +10,14 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { fetchMore } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, type ListState } from "@/lib/items/list-state";
+import { clearDeletedNotice } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
 import { ImportRow } from "./import-row";
 import { InstallHint } from "./install-guidance";
-import { ItemRow, SectionLabel, useReturnFocus, useSeen } from "./item-row";
+import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useReturnFocus, useSeen } from "./item-row";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 
@@ -63,11 +64,15 @@ function useAdded(owner: string): ListItem[] {
  * either account is drawn beside it. The button loads the page again, as a
  * new document, for whoever is signed in now.
  */
-export function StaleNotice() {
+export function StaleNotice({ notDeleted = false }: { notDeleted?: boolean }) {
   return (
     <section className="px-6 pt-[120px] md:px-0" role="alert">
       <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
-      <p className="mt-3 text-body-sm text-muted">You&apos;re signed in to a different account now. Reload to see that account&apos;s items.</p>
+      <p className="mt-3 text-body-sm text-muted">
+        You&apos;re signed in to a different account now. Reload to see that account&apos;s items.
+        {/* When a delete was what found out: it must never look like it worked. */}
+        {notDeleted ? " This item wasn't deleted." : null}
+      </p>
       <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
         Reload
       </Button>
@@ -75,10 +80,23 @@ export function StaleNotice() {
   );
 }
 
-function EmptyState() {
+function EmptyState({ owner }: { owner: string }) {
+  return (
+    <>
+      {/* When the last item was just deleted. */}
+      <DeletedLine owner={owner} className="px-6 pt-6 md:px-0" />
+      <EmptyStateBody />
+    </>
+  );
+}
+
+function EmptyStateBody() {
   return (
     <section className="px-6 pt-[120px] md:px-0">
-      <h2 className="font-serif text-heading font-medium">Nothing saved yet</h2>
+      {/* Focused, without an outline, when the last row was deleted and nothing else is left to focus. */}
+      <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
+        Nothing saved yet
+      </h2>
       <p className="mt-3 text-body-sm text-muted">
         <span className="md:hidden">Tap Save</span>
         <span className="hidden md:inline">Use Save</span> to keep a link, a note or an image. It will be here when you need it.
@@ -131,11 +149,14 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, search }:
   const [held, setHeld] = useState(() => startList(owner, initial));
   // Not `held` as it is: if it was filled for another account, it is not drawn.
   const list = listFor(held, owner, initial);
-  const items = useSeen(owner, rowsOf(list, added));
-  useReturnFocus();
+  const loaded = rowsOf(list, added);
+  // Without the rows of items deleted in this visit.
+  const items = useSeen(owner, loaded);
+  useReturnFocus(owner, loaded);
 
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;
+    clearDeletedNotice();
     setHeld((current) => setMore(listFor(current, owner, initial), owner, "loading"));
     const page = await fetchMore((input, init) => fetch(input, init), list.nextCursor, STORAGE_BASE, owner);
     if (page === "account_changed") {
@@ -151,7 +172,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, search }:
 
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  if (items.length === 0 && !importBacklog) return <EmptyState />;
+  if (items.length === 0 && !importBacklog) return <EmptyState owner={owner} />;
 
   return (
     <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search}>
@@ -224,8 +245,9 @@ export function LoadError(props: LoadErrorProps) {
 }
 
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
-  const added = useAdded(owner);
-  useReturnFocus();
+  const saved = useAdded(owner);
+  const added = useSeen(owner, saved);
+  useReturnFocus(owner, saved);
   const { now, timeZone } = useClock(serverNow);
   return (
     // The search box stays above all of it: a search may work when the list did not.

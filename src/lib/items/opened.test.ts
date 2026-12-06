@@ -1,6 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { itemPath, noteOpened, noteSeen, openedFromList, resetOpened, seenFor, takeReturnFocus, watchSeen, withSeen, type SeenRow } from "./opened";
+import {
+  clearDeletedNotice,
+  deletedFor,
+  deletedNoticeFor,
+  itemPath,
+  noteDeleted,
+  noteOpened,
+  noteSeen,
+  noticeShown,
+  openedFromList,
+  replacementPath,
+  resetOpened,
+  seenFor,
+  takeReturnFocus,
+  watchSeen,
+  withoutDeleted,
+  withSeen,
+  type SeenRow,
+} from "./opened";
 import type { ListItem } from "./summary";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
@@ -124,5 +142,80 @@ describe("what the item page saw", () => {
   it("holds no picture link, note or address", () => {
     noteSeen(ALICE, ID, ready);
     expect(Object.keys(seenFor(ALICE).get(ID) ?? {}).sort()).toEqual(["notAnalyzed", "site", "status", "title"]);
+  });
+});
+
+describe("items deleted in this visit (USE-45)", () => {
+  const ID3 = "00000000-0000-4000-8000-000000000003";
+
+  it("are kept per account, and never handed to another", () => {
+    noteDeleted(ALICE, ID, "announce");
+    expect([...deletedFor(ALICE)]).toEqual([ID]);
+    expect(deletedFor(BOB).size).toBe(0);
+    noteDeleted(ALICE, ID2, "announce");
+    expect([...deletedFor(ALICE)].sort()).toEqual([ID2, ID].sort());
+    // Another account's delete drops everything noted for the first.
+    noteDeleted(BOB, ID3, "focus");
+    expect(deletedFor(ALICE).size).toBe(0);
+    expect([...deletedFor(BOB)]).toEqual([ID3]);
+  });
+
+  it("note nothing for an id that is not a UUID", () => {
+    noteDeleted(ALICE, "not-a-uuid", "announce");
+    expect(deletedFor(ALICE).size).toBe(0);
+    expect(deletedNoticeFor(ALICE)).toBeNull();
+  });
+
+  it("tell the watchers, so the list and the results drop the row at once", () => {
+    const told = vi.fn();
+    const stop = watchSeen(told);
+    noteDeleted(ALICE, ID, "announce");
+    expect(told).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("are left out of rows, wherever the rows came from", () => {
+    noteDeleted(ALICE, ID2, "announce");
+    const rows = [row(ID), row(ID2), row(ID3)];
+    expect(withoutDeleted(rows, deletedFor(ALICE)).map((each) => each.id)).toEqual([ID, ID3]);
+    expect(withoutDeleted(rows, deletedFor(BOB))).toBe(rows);
+  });
+
+  it("leave a line on home that is read out or focused once, then only shown, and goes when cleared", () => {
+    noteDeleted(ALICE, ID, "announce");
+    expect(deletedNoticeFor(BOB)).toBeNull();
+    expect(deletedNoticeFor(ALICE)?.mode).toBe("announce");
+    noticeShown(ALICE);
+    expect(deletedNoticeFor(ALICE)?.mode).toBe("announced");
+    noticeShown(ALICE);
+    expect(deletedNoticeFor(ALICE)?.mode).toBe("announced");
+    noteDeleted(ALICE, ID2, "focus");
+    expect(deletedNoticeFor(ALICE)?.mode).toBe("focus");
+    noticeShown(BOB);
+    expect(deletedNoticeFor(ALICE)?.mode).toBe("focus");
+    noticeShown(ALICE);
+    expect(deletedNoticeFor(ALICE)?.mode).toBe("focused");
+    clearDeletedNotice();
+    expect(deletedNoticeFor(ALICE)).toBeNull();
+    // The rows stay gone after the line has gone.
+    expect(deletedFor(ALICE).has(ID2)).toBe(true);
+  });
+
+  it("send focus to the row that took the deleted row's place, else the row above, else nowhere", () => {
+    const rows = [row(ID), row(ID2), row(ID3)];
+    noteDeleted(ALICE, ID2, "announce");
+    expect(replacementPath(rows, `/items/${ID2}`, deletedFor(ALICE))).toBe(`/items/${ID3}`);
+    noteDeleted(ALICE, ID3, "announce");
+    expect(replacementPath(rows, `/items/${ID3}`, deletedFor(ALICE))).toBe(`/items/${ID}`);
+    noteDeleted(ALICE, ID, "announce");
+    expect(replacementPath(rows, `/items/${ID}`, deletedFor(ALICE))).toBeNull();
+    expect(replacementPath(rows, "/items/unknown", deletedFor(ALICE))).toBeNull();
+  });
+
+  it("are forgotten with everything else", () => {
+    noteDeleted(ALICE, ID, "announce");
+    resetOpened();
+    expect(deletedFor(ALICE).size).toBe(0);
+    expect(deletedNoticeFor(ALICE)).toBeNull();
   });
 });

@@ -26,8 +26,10 @@ import {
   type SearchState,
 } from "@/lib/search/state";
 
-import { ItemRow, SectionLabel, useSeen } from "./item-row";
+import { clearDeletedNotice } from "@/lib/items/opened";
 import type { SearchItem } from "@/lib/search/types";
+
+import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useReturnFocus, useSeen } from "./item-row";
 
 import { useSave } from "./save-provider";
 
@@ -211,7 +213,10 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
             id={BOX_ID}
             type="text"
             value={state.text}
-            onChange={(event) => search.type(event.target.value)}
+            onChange={(event) => {
+              clearDeletedNotice();
+              search.type(event.target.value);
+            }}
             onKeyDown={onKeyDown}
             placeholder={LABEL}
             maxLength={MAX_QUERY_LENGTH}
@@ -237,6 +242,8 @@ export function SearchArea({ owner, now, timeZone, children, initial }: SearchAr
         </div>
       </div>
 
+      <DeletedLine owner={owner} className="px-4 pt-3 md:px-0" />
+
       {/* Written once each time a search settles. Never the query, never while typing. */}
       <p role="status" className="sr-only">
         {state.announcement}
@@ -254,15 +261,18 @@ type SearchViewProps = { owner: string; search: Search; slow: boolean; now: numb
 /** What shows in place of the home list while a search is on screen. */
 function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: SearchViewProps) {
   const { view, pending } = search.state;
-  // A result is a row of home: what the item page has since seen of it shows here too.
-  const found = useSeen(owner, view.kind === "results" ? view.items : NO_ITEMS);
+  const results = view.kind === "results" ? view.items : NO_ITEMS;
+  // A result is a row of home: what the item page has since seen of it shows
+  // here too, and a row it deleted is gone, without searching again.
+  const found = useSeen(owner, results);
+  useReturnFocus(owner, results);
   if (view.kind === "recent") return null;
 
-  if (view.kind === "results") {
+  if (view.kind === "results" && found.length > 0) {
     return (
       // The bottom space keeps the floating Save button off the last row.
       <section className="pb-24 md:pb-10">
-        <SectionLabel>{slow ? SEARCHING_LABEL : (resultsLabel(view) ?? "")}</SectionLabel>
+        <SectionLabel>{slow ? SEARCHING_LABEL : (resultsLabel({ ...view, items: found }) ?? "")}</SectionLabel>
         {/* The server's order, best first. Not sorted again here. */}
         <ul>
           {found.map((item) => (
@@ -278,9 +288,13 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
     <>
       {slow ? <SectionLabel>{SEARCHING_LABEL}</SectionLabel> : null}
       <section className="px-4 pt-8 pb-24 md:px-0 md:pb-10">
-        {view.kind === "none" ? (
+        {/* Results whose only match was deleted in this visit are "No matches" too. */}
+        {view.kind === "none" || view.kind === "results" ? (
           <>
-            <h2 className="font-serif text-heading font-medium">No matches</h2>
+            {/* Focused, without an outline, when the only match was deleted. */}
+            <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
+              No matches
+            </h2>
             <p className="mt-3 text-body-sm text-muted">Try fewer words or a different spelling. Search doesn&apos;t fix typing mistakes.</p>
             <p className="mt-3 text-body-sm text-muted">
               Pictures saved without a note can only be found once they&apos;ve been described. A picture marked &quot;Not analyzed&quot; is never described, so add a note when you

@@ -8,8 +8,8 @@ import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } 
 // USE-30: the queue functions and the owner's delete never deadlock.
 //
 // Every writer of a job takes the item, then the job: complete_enrich_job,
-// fail_job, release_job, retry_item, and deleting an item, which reaches its
-// jobs through the foreign key. claim_jobs used to take an expired job, then
+// fail_job, release_job, retry_item, and delete_item (USE-45), which locks
+// the item and reaches its jobs through the foreign key. claim_jobs used to take an expired job, then
 // its item, and QA saw Postgres abort one side with 40P01 in about a third of
 // rounds. Now a claim waits for no row at all: it takes expired jobs' items
 // and jobs with SKIP LOCKED and leaves a busy one for the next claim.
@@ -247,14 +247,52 @@ const OPS: Op[] = [1, 5].flatMap((maxAttempts) => [
   { name: `release_job keeping the attempt (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, false))), results: ["retry", "failed", "stale"] },
 ]);
 
-/** The owner deletes the item through their own session, as the app does. */
+/** The owner deletes the item through their own session, as the app does: with delete_item (USE-45). */
 const ownerDelete = (itemId: string) =>
-  a.client
-    .from("items")
-    .delete()
-    .eq("id", itemId)
-    .select("id")
-    .then(({ data, error }) => (error ? `error:${error.code}` : `deleted:${data?.length}`));
+  a.client.rpc("delete_item", { p_item_id: itemId }).then(({ data, error }) => (error ? `error:${error.code}` : data === "deleted" ? "deleted:1" : `answer:${String(data)}`));
+
+describe("the owner's delete and a worker storing its result, one held open", () => {
+  /** delete_item as the owner's session runs it, on the other connection, kept open until `commit`. */
+  const heldDelete = (itemId: string) =>
+    holdOpen(async (tx) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: a.id, role: "authenticated" })}, true)`;
+      const [row] = await tx`select public.delete_item(${itemId}) as answer`;
+      return row.answer as string;
+    });
+
+  it("a delete that waits for complete_enrich_job removes what it stored", async () => {
+    const running = await expiredItem(5);
+    const result = await heldQueue(async () => {
+      const worker = await holdOpen(
+        (tx) => tx`select public.complete_enrich_job(
+          ${running.jobId}, ${a.id}, ${running.lockToken}, true, 't', 's', 'note', '{}'::text[], null, 'test/describe',
+          '{0.1,0.2,0.3}'::double precision[], 'fake/embed', 1, 1, 0) as ok`,
+      );
+      const deleting = ownerDelete(running.itemId);
+      // The delete is waiting on the item now.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const [row] = await worker.commit();
+      return { stored: row.ok, deleted: await deleting };
+    });
+    expect(result).toEqual({ stored: true, deleted: "deleted:1" });
+    expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });
+    const [vectors] = await sql`select count(*)::int as n from public.item_embeddings where item_id = ${running.itemId}`;
+    expect(vectors.n).toBe(0);
+  });
+
+  it("complete_enrich_job that waits for a delete stores nothing", async () => {
+    const running = await expiredItem(5);
+    const result = await heldQueue(async () => {
+      const deleting = await heldDelete(running.itemId);
+      const storing = rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(running)));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await deleting.commit();
+      return { deleted: deleting.value, stored: await storing };
+    });
+    expect(result).toEqual({ deleted: "deleted", stored: "false" });
+    expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });
+  });
+});
 
 // The consistent pairs of item and job a race can end in.
 const PAIRS = ["ready/done", "pending/queued", "failed/failed"];

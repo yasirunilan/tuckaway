@@ -241,8 +241,8 @@ describe("a link deleted while its page is being fetched", () => {
     const { ai } = recordingAi();
     const { result } = run({ [url]: page("GONE") }, ai, {
       afterFetch: async () => {
-        const removed = await a.client.from("items").delete().eq("id", link.itemId).select("id");
-        expect(removed.data).toHaveLength(1);
+        const removed = await a.client.rpc("delete_item", { p_item_id: link.itemId });
+        expect(removed.data).toBe("deleted");
       },
     });
     expect(await result).toMatchObject({ claimed: 1, done: 0 });
