@@ -1697,7 +1697,7 @@ The setting keeps items away from the AI provider, not searches. So an owner nev
 |---|---|
 | Line about searching | This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning. |
 
-- **Shown only when the deployment has an embedding model set**, which is when search sends what is typed. With no embedding model, or one set wrongly so that search runs by keyword alone, the line is not shown: nothing typed leaves the app's own server then.
+- **Shown only when the deployment has an embedding model set**, which is when search sends what is typed. With no embedding model, one set wrongly, `SEARCH_DAILY_EMBED_CAP=0` or `AI_DAILY_CEILING_PER_USER_USD=0`, search runs by keyword alone and the line is not shown: nothing typed leaves the app's own server then. The line stays while one user is held back for the day (their count cap or ceiling reached, or the account out of credit): it says how search normally works.
 - **Place:** a paragraph in the "New items" section, 8px below the row (below the could-not-save error when one shows), aligned with the row's text: 16px side margins on a phone, the column's edge from 768px. `meta`, `muted`, as the helper lines.
 - **Shown whatever the setting is:** on, off, while saving, and when the setting could not be read, because it is about search and not about the setting. It is not drawn while the page itself is still being read.
 - **Screen readers** reach it in reading order, after the row, as part of the section. It is not added to the switch's description and is not announced: it never changes while the page is open.

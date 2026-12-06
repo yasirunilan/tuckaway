@@ -177,7 +177,7 @@ type SettingsScreenProps = {
   initial: TokenSummary[] | null;
   /** "Don't analyze new items", or null when it could not be read. */
   skipAiByDefault: boolean | null;
-  /** Whether search sends what is typed to the AI provider, which is so when an embedding model is set. */
+  /** Whether search sends what is typed to the AI provider (`searchSendsQueries`). */
   searchSendsQueries: boolean;
   serverNow: number;
   /** For tests: the state to start from. In the app it always starts from `initial`. */

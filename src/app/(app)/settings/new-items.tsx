@@ -45,7 +45,7 @@ type NewItemsProps = {
   owner: string;
   /** What the server held when the page was drawn, or null when it could not be read. */
   initial: boolean | null;
-  /** Whether search sends what is typed to the AI provider: true when an embedding model is set. */
+  /** Whether search sends what is typed to the AI provider (`searchSendsQueries`). */
   searchSendsQueries: boolean;
   headingClassName: string;
   /** For tests: the state to start from. */

@@ -4,6 +4,8 @@ import { DEFAULT_SEARCH_SETTINGS, readSearchSettings, SearchConfigError } from "
 import { createSearchLogger, safeSearchLogFields } from "./log";
 import { meaningFromEnv, searchSendsQueries } from "./meaning";
 import { cleanQuery, MAX_QUERY_LENGTH, parseSearch } from "./query";
+import { searchItems, type Meaning } from "./search";
+import { stubClient } from "./testing";
 
 describe("search settings", () => {
   it("uses the defaults when nothing is set or the values are blank", () => {
@@ -77,6 +79,46 @@ describe("the meaning half, from settings", () => {
     expect(searchSendsQueries({ AI_DESCRIBE_PROVIDER: "openai" })).toBe(false);
     // Wrong settings: keyword only, so nothing is sent either.
     expect(searchSendsQueries({ AI_EMBED_PROVIDER: "openai", AI_EMBED_MODEL: "text-embedding-3-small" })).toBe(false);
+  });
+
+  it("sends none when the daily embed cap is 0", () => {
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "0" })).toBe(false);
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "1" })).toBe(true);
+  });
+
+  it("sends none when the per-user daily AI ceiling is 0", () => {
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_PER_USER_USD: "0" })).toBe(false);
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_PER_USER_USD: "0.01" })).toBe(true);
+  });
+
+  // The Settings line and search itself must agree: run a real search for each
+  // setting, nothing spent and nothing counted, and see whether the embedder is asked.
+  it.each([
+    ["the fake model", { AI_EMBED_PROVIDER: "fake" }],
+    ["no model", {}],
+    ["wrong settings", { AI_EMBED_PROVIDER: "fake", SEARCH_EMBED_TIMEOUT_MS: "5" }],
+    ["a cap of 0", { AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "0" }],
+    ["a ceiling of 0", { AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_PER_USER_USD: "0" }],
+    ["a cap of 0 and a ceiling of 0", { AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "0", AI_DAILY_CEILING_PER_USER_USD: "0" }],
+  ])("agrees with search itself, with %s", async (_, env: Record<string, string>) => {
+    const meaning = meaningFromEnv(env);
+    let asked = 0;
+    const counted: Meaning =
+      meaning.state === "on"
+        ? {
+            ...meaning,
+            embedder: {
+              ...meaning.embedder,
+              embed: (...args) => {
+                asked += 1;
+                return meaning.embedder.embed(...args);
+              },
+            },
+          }
+        : meaning;
+    const { client } = stubClient({ usage: { data: [], error: null } });
+    await searchItems(client, "11111111-1111-4111-8111-111111111111", "car", { meaning: counted, storageBase: "http://storage.test", today: "2026-12-06", defer() {} });
+    expect(asked > 0).toBe(searchSendsQueries(env));
   });
 });
 
