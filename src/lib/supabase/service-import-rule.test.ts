@@ -44,6 +44,13 @@ const SPELLINGS: [name: string, file: string, source: string][] = [
   ["require()", "src/lib/supabase/sibling.js", `const { createServiceClient } = require("./service");\nmodule.exports = createServiceClient;`],
   ["require() of the alias", "src/lib/auth/session.js", `const service = require("@/lib/supabase/service");\nmodule.exports = service;`],
   ["an import type expression", "src/lib/supabase/sibling.ts", `export type Make = typeof import("./service").createServiceClient;`],
+  // macOS and Windows open these as the same file.
+  ["the alias in another case", "src/app/page.tsx", `import { createServiceClient } from "@/lib/supabase/Service";\nexport default createServiceClient;`],
+  ["a sibling file in upper case, with an extension", "src/lib/supabase/sibling.ts", `import { createServiceClient } from "./SERVICE.ts";\nexport const client = createServiceClient();`],
+  ["a directory in another case", "src/lib/auth/session.ts", `import { createServiceClient } from "../Supabase/service";\nexport const client = createServiceClient();`],
+  // require() reached as a method loads a module just the same.
+  ["module.require()", "src/lib/supabase/sibling.js", `module.exports = module.require("./service");`],
+  ["module.require() in brackets", "src/lib/supabase/sibling.js", `module.exports = module["require"]("./service");`],
 ];
 
 describe("the service-key client", () => {
@@ -66,8 +73,55 @@ describe("the service-key client", () => {
     ["import() of a joined string", "src/app/page.tsx", `export const load = () => import("@/lib/supabase/" + "service");`],
     ["import() of a template with a hole", "src/lib/auth/session.ts", "const name = 'service';\nexport const load = () => import(`../supabase/${name}`);"],
     ["require() of a variable", "src/lib/auth/session.js", `const name = "../supabase/service";\nmodule.exports = require(name);`],
+    ["module.require() of a variable", "src/lib/auth/session.js", `const name = "../supabase/service";\nmodule.exports = module.require(name);`],
+    // require used as a value: the call it leads to cannot be followed.
+    ["require under another name", "src/lib/auth/session.js", `const r = require;\nmodule.exports = r("../supabase/service");`],
+    ["require.call()", "src/lib/auth/session.js", `module.exports = require.call(null, "../supabase/service");`],
+    ["require.apply()", "src/lib/auth/session.js", `module.exports = require.apply(null, ["../supabase/service"]);`],
+    ["require in an array", "src/lib/auth/session.js", `const [load] = [require];\nmodule.exports = load("../supabase/service");`],
+    ["require passed to a function", "src/lib/auth/session.ts", `const use = (load: (name: string) => unknown) => load("../supabase/service");\nexport const client = use(require);`],
+    // module.require used as a value, found by QA on the first version of this rule.
+    ["module.require taken as a value", "src/lib/auth/session.js", `const r = module.require;\nmodule.exports = r.call(module, "../supabase/service");`],
+    ["module.require destructured", "src/lib/auth/session.js", `const { require: r } = module;\nmodule.exports = r.call(module, "../supabase/service");`],
+    ["module.require destructured with a string key", "src/lib/auth/session.js", `const { "require": r } = module;\nmodule.exports = r("../supabase/service");`],
+    ["module.require bound", "src/lib/auth/session.js", `const r = module.require.bind(module);\nmodule.exports = r("../supabase/service");`],
+    ["module.require.call()", "src/lib/auth/session.js", `module.exports = module.require.call(module, "../supabase/service");`],
+    ["Reflect.apply on module.require", "src/lib/auth/session.js", `module.exports = Reflect.apply(module.require, module, ["../supabase/service"]);`],
+    ["module.require in brackets, taken as a value", "src/lib/auth/session.js", `const r = module["require"];\nmodule.exports = r.call(module, "../supabase/service");`],
+    ["module.require in a template, taken as a value", "src/lib/auth/session.js", "const r = module[`require`];\nmodule.exports = r.call(module, \"../supabase/service\");"],
   ])("cannot be reached through %s, which the rule could not resolve", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual(["computed"]);
+  });
+
+  it("cannot be reached through module.require destructured by its own name", async () => {
+    // The destructuring is refused, and the call that follows names the module, so it is refused as well.
+    const source = `const { require } = module;\nmodule.exports = require("../supabase/service");`;
+    expect(await violations("src/lib/auth/session.js", source)).toEqual(["computed", "restricted"]);
+  });
+
+  it("is still loaded with module.require() called by its plain name", async () => {
+    // The call itself is resolved like require(), so the static name is judged.
+    expect(await violations("src/lib/auth/session.js", "module.exports = module[`require`](\"../supabase/service\");")).toEqual(["restricted"]);
+    expect(await violations("src/lib/worker/x.js", `module.exports = module.require("../supabase/service");`)).toEqual([]);
+  });
+
+  // Stated so nobody reads the rule as more than it is: these get through and
+  // are caught by review, as docs/THREAT_MODEL.md says.
+  it("does not catch a key or a name built at run time, or code run from a string", async () => {
+    for (const source of [
+      `const k = "req" + "uire";\nmodule.exports = module[k]("../supabase/service");`,
+      `module.exports = globalThis["req" + "uire"]("../supabase/service");`,
+      `module.exports = eval("require")("../supabase/service");`,
+      `module.exports = new Function("return require")()("../supabase/service");`,
+    ]) {
+      expect(await violations("src/lib/auth/session.js", source)).toEqual([]);
+    }
+  });
+
+  it("leaves a local function named require alone", async () => {
+    // Someone else's function, not Node's: it loads nothing.
+    const source = `function require(name: string) { return name; }\nconst r = require;\nexport const value = r("x");`;
+    expect(await violations("src/lib/auth/session.ts", source)).toEqual([]);
   });
 
   // Without these, a rule that rejected everything would pass every test above.
@@ -99,6 +153,15 @@ describe("the service-key client", () => {
     ["a token context somewhere else", "src/lib/auth/token-context.ts"],
     ["a capture route", "src/app/api/capture/route.ts"],
     ["the settings page", "src/app/(app)/settings/page.tsx"],
+    // The module's own test is one file. Look-alikes of it are not.
+    ["a look-alike of the module's test", "src/lib/supabase/service.evil.ts"],
+    ["the module's stories", "src/lib/supabase/service.stories.ts"],
+    ["a test of the module in another language", "src/lib/supabase/service.test.tsx"],
+    ["a test of the module in JavaScript", "src/lib/supabase/service.test.js"],
+    ["a test of the module in upper case", "src/lib/supabase/Service.test.ts"],
+    // The allowed files and directory are matched exactly, case included.
+    ["a worker directory in another case", "src/lib/Worker/queue.ts"],
+    ["a token module in another case", "src/lib/tokens/Manage.ts"],
   ])("cannot be loaded from %s", async (_name, file) => {
     const source = `import { createServiceClient } from "@/lib/supabase/service";\nexport const client = createServiceClient();`;
     expect(await violations(file, source)).toEqual(["restricted"]);

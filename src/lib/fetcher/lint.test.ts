@@ -45,6 +45,14 @@ describe("the network module rules", () => {
     ["the module default export, which carries createRequire", 'import module from "node:module";\nexport default module;\n'],
     ["process.getBuiltinModule", 'export const lib = process.getBuiltinModule("node:http");\n'],
     ["process.getBuiltinModule in brackets", 'export const lib = process["getBuiltinModule"]("node:http");\n'],
+    // The function taken first and called later.
+    ["getBuiltinModule bound to process", 'const load = process.getBuiltinModule.bind(process);\nexport const lib = load("node:http");\n'],
+    ["getBuiltinModule assigned to a variable", 'const load = process.getBuiltinModule;\nexport const lib = load.call(process, "node:http");\n'],
+    // Written as a template without holes, found by QA on the first version of this rule.
+    ["getBuiltinModule in a template", "export const lib = (process as unknown as Record<string, (id: string) => unknown>)[`getBuiltinModule`](\"node:http\");\n"],
+    ["getBuiltinModule through Reflect.get and a template", "export const lib = Reflect.get(process, `getBuiltinModule`)(\"node:http\");\n"],
+    ["getBuiltinModule through String.raw", "export const lib = (process as unknown as Record<string, (id: string) => unknown>)[String.raw`getBuiltinModule`](\"node:http\");\n"],
+    ["getBuiltinModule named in a string",'const method = "getBuiltinModule" as const;\nexport const lib = process[method]("node:http");\n'],
     ["a re-export", 'export { request } from "node:https";\n'],
     ["a type-only import", 'import type { Socket } from "node:net";\nexport type S = Socket;\n'],
     // A cast hides the name from a rule that looks only at the argument itself.
@@ -58,6 +66,14 @@ describe("the network module rules", () => {
     ["createRequire reached through a namespace import", 'import * as mod from "node:module";\nexport default mod;\n'],
   ])("refuses %s outside the fetcher", async (_name, source) => {
     for (const file of OUTSIDE) expect(await refusals(source, file)).toHaveLength(1);
+  }, 60_000);
+
+  it("refuses getBuiltinModule taken out of process by destructuring", async () => {
+    // The key and the local name are both the identifier, so it is reported for each.
+    const source = 'const { getBuiltinModule } = process;\nexport const lib = getBuiltinModule("node:http");\n';
+    for (const file of OUTSIDE) expect((await refusals(source, file)).length).toBeGreaterThan(0);
+    const renamed = 'const { getBuiltinModule: load } = process;\nexport const lib = load("node:http");\n';
+    for (const file of OUTSIDE) expect((await refusals(renamed, file)).length).toBeGreaterThan(0);
   }, 60_000);
 
   it("allows all of these inside the fetcher", async () => {
@@ -89,15 +105,17 @@ describe("the network module rules", () => {
 
   // Stated so nobody reads the rules as more than they are: these get through
   // and are caught by review, as docs/ARCHITECTURE.md says.
-  it("does not catch a module name built at run time, require under another name, or the global fetch", async () => {
+  it("does not catch a module name built at run time, require under another name, code run from a string, or the global fetch", async () => {
     const source = [
       'const name = ["node", "http"].join(":");',
       "export const load = () => import(name);",
       "const r = require;",
       'export const aliased = r("node:http");',
       'export const viaModule = module.require("node:http");',
-      'const method = "getBuiltinModule" as const;',
-      'export const computed = process[method]("node:http");',
+      'const method = "getBuiltin" + "Module";',
+      'export const computed = (process as unknown as Record<string, (id: string) => unknown>)[method]("node:http");',
+      'export const holed = (process as unknown as Record<string, (id: string) => unknown>)[`getBuiltin${"Module"}`]("node:http");',
+      'export const evaluated = eval("process.getBuiltinModule")("node:http");',
       'export const call = () => fetch("https://example.com/");',
       "",
     ].join("\n");

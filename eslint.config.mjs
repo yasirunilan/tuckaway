@@ -65,11 +65,17 @@ const eslintConfig = defineConfig([
   {
     // The safe page fetcher is the only code allowed to call an address that
     // a user or a page chose (threat 16 in docs/THREAT_MODEL.md). These rules
-    // catch a module named in the source as one whole string. They cannot
-    // catch a name built at run time (joined, concatenated or held in a
-    // variable), require under another name (const r = require; r("node:http")
-    // or module.require("node:http")), getBuiltinModule reached by a computed
-    // name, or a call to the global fetch: those are review rules.
+    // catch a module named in the source as one whole string, and the name
+    // getBuiltinModule written anywhere as a name, a string or a template
+    // without holes (String.raw included). They see only names written out in
+    // the source, so they cannot catch, as whole classes: any other route to a
+    // module loader (require under another name, as in const r = require or
+    // module.require("node:http"), __non_webpack_require__, Node's Module
+    // through module.constructor with _load and createRequire, a function read
+    // by reflection with a string); code or names built at run time (eval,
+    // new Function, computed keys, "getBuiltin" + "Module", a template with
+    // holes); Node's internals such as process.binding; and the network
+    // globals fetch and WebSocket. Those are review rules.
     files: ["src/**"],
     ignores: ["src/lib/fetcher/**"],
     rules: {
@@ -81,13 +87,22 @@ const eslintConfig = defineConfig([
         // whole module, createRequire included, so they are refused outright.
         ...loadedByName(MODULE_SOURCE, MODULE_MESSAGE),
         {
-          // process.getBuiltinModule("node:http") loads a module with no import at all.
-          selector: "CallExpression[callee.property.name='getBuiltinModule']",
+          // process.getBuiltinModule("node:http") loads a module with no
+          // import at all. The name is refused wherever it is written, so the
+          // function cannot be taken first and called later: destructured,
+          // bound, assigned or read in brackets.
+          selector: "Identifier[name='getBuiltinModule']",
           message: NETWORK_MESSAGE,
         },
         {
-          // The same call written as process["getBuiltinModule"](...).
-          selector: "CallExpression[callee.property.value='getBuiltinModule']",
+          // The same name as a string: process["getBuiltinModule"].
+          selector: "Literal[value='getBuiltinModule']",
+          message: NETWORK_MESSAGE,
+        },
+        {
+          // And as a template: process[`getBuiltinModule`], String.raw`getBuiltinModule`.
+          // A template with holes is a name built at run time, which this cannot see.
+          selector: "TemplateElement[value.cooked='getBuiltinModule']",
           message: NETWORK_MESSAGE,
         },
       ],

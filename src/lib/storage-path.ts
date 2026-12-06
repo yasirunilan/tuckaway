@@ -1,3 +1,6 @@
+// Counted in UTF-16 units. The database counts the same limit in code points,
+// so a path holding an emoji can pass there and fail here; the app's own
+// paths are ASCII, where the two agree.
 const MAX_PATH_CHARS = 512;
 
 /**
@@ -15,8 +18,10 @@ const MAX_PATH_CHARS = 512;
  *     with the signed-in user. That call is made with the user's own rights,
  *     so storage's rule applies as well.
  *
- * The database check on `items.file_path` is weaker and is not the defence:
- * it looks only for a literal "..".
+ * The database check on `items.file_path` refuses the same paths since
+ * USE-30 (`tests/db/file-path.test.ts`). It guards what is stored; this
+ * function stays the defence where storage is reached, because a caller may
+ * hold a path that did not come from that column.
  */
 export function isInOwnFolder(userId: string, path: string): boolean {
   if (!userId || path.length > MAX_PATH_CHARS) return false;

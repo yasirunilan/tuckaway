@@ -1,7 +1,8 @@
 // Paths that are not a file in user A's own folder, however they are
-// spelled. Used by the test of the rule itself (`src/lib/storage-path.ts`)
-// and by the tests of each caller that reaches storage with the service
-// key, so that a caller cannot quietly apply a weaker rule of its own.
+// spelled. Used by the test of the rule itself (`src/lib/storage-path.ts`),
+// by the tests of each caller that reaches storage with the service key, so
+// that a caller cannot quietly apply a weaker rule of its own, and by the
+// test of the database check on items.file_path (`tests/db/file-path.test.ts`).
 
 export const A = "11111111-1111-4111-8111-111111111111";
 export const B = "22222222-2222-4222-8222-222222222222";
@@ -14,13 +15,11 @@ export const REFUSED_PATHS: [name: string, path: string][] = [
   ["a climb out of the folder", `${A}/../${B}/${FILE}`],
   ["a climb written with a dot", `${A}/./../${B}/${FILE}`],
   ["a climb written with a percent escape", `${A}/%2e%2e/${B}/${FILE}`],
-  // The database check on items.file_path lets the next five through (it
-  // looks only for a literal ".."), and a signed-in user can insert such a
-  // row through the database API. A URL parser turns the first, fourth and
-  // fifth into "..": it reads %2e as a dot in either case and drops tabs
-  // and line breaks. The other two reach the server still escaped, where a
-  // decoding step could do the same. This function is therefore the only
-  // thing between them and storage.
+  // Until USE-30 the database check on items.file_path let the next five
+  // through (it looked only for a literal ".."). A URL parser turns the
+  // first, fourth and fifth into "..": it reads %2e as a dot in either case
+  // and drops tabs and line breaks. The other two reach the server still
+  // escaped, where a decoding step could do the same.
   ["a climb with one dot escaped", `${A}/.%2E/${B}/${FILE}`],
   ["a climb escaped in upper case, slash included", `${A}/%2E%2E%2F${B}/${FILE}`],
   ["a climb escaped twice", `${A}/%252e%252e/${B}/${FILE}`],
