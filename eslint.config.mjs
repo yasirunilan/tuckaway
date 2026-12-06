@@ -67,12 +67,15 @@ const eslintConfig = defineConfig([
     // a user or a page chose (threat 16 in docs/THREAT_MODEL.md). These rules
     // catch a module named in the source as one whole string, and the name
     // getBuiltinModule written anywhere as a name, a string or a template
-    // without holes (String.raw included). They cannot catch a name built at
-    // run time (joined, concatenated or held in a variable, including
-    // "getBuiltin" + "Module"), code run from a string (eval, new Function),
-    // require under another name (const r = require; r("node:http") or
-    // module.require("node:http")), or a call to the global fetch: those are
-    // review rules.
+    // without holes (String.raw included). They see only names written out in
+    // the source, so they cannot catch, as whole classes: any other route to a
+    // module loader (require under another name, as in const r = require or
+    // module.require("node:http"), __non_webpack_require__, Node's Module
+    // through module.constructor with _load and createRequire, a function read
+    // by reflection with a string); code or names built at run time (eval,
+    // new Function, computed keys, "getBuiltin" + "Module", a template with
+    // holes); Node's internals such as process.binding; and the network
+    // globals fetch and WebSocket. Those are review rules.
     files: ["src/**"],
     ignores: ["src/lib/fetcher/**"],
     rules: {

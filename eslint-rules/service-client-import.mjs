@@ -23,14 +23,21 @@ import path from "node:path";
 // `const r = module.require`), destructured (`const { require: r } = module`),
 // bound or called through `.call` or `.apply`, or handed to a function such
 // as `Reflect.apply`. The key may be written as a name, a string or a
-// template without holes.
+// template without holes. This fails closed: any `.require` property under
+// src/ that is not called on the spot is refused, whatever object it is read
+// from.
 //
-// It cannot see: a key or a name built at run time (`module[k]` with
-// `k = "req" + "uire"`, `globalThis["req" + "uire"]`), code run from a string
-// (`eval("require")`, `new Function("return require")`), an allowed module
-// that imports the client and hands it on through its own exports, or code
-// that builds a client from the key without this module. Those are for
-// review.
+// It sees only the global `require` and a property named `require` written
+// out in the source, so it cannot see, as whole classes: any other route to a
+// module loader (a loader under another name, such as
+// `__non_webpack_require__` or a CommonJS file's `arguments`; Node's `Module`
+// through `module.constructor`, with `_load` and `createRequire`; a property
+// read by reflection with a string, such as `Reflect.get(module, "require")`
+// or `Object.getOwnPropertyDescriptor`); code or names built at run time
+// (`eval`, `new Function`, computed keys, a specifier that is not one whole
+// string); an allowed module that hands the client on through its own
+// exports; and code that builds a client from the key without this module.
+// Those are for review.
 
 const SERVICE_MODULE = "src/lib/supabase/service";
 const SOURCE_DIRECTORY = "src/";
