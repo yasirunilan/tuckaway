@@ -1,7 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import { budgetArgs, nextUtcMidnight, readBudgetSettings, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
+import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
+
+import { budgetArgs, nextUtcMidnight } from "./args";
 
 // The signed-in user's side of the daily AI ceiling (USE-38): their own spend
 // today and the verdict, read through `ai_budget_for_me` with their own
@@ -55,13 +57,13 @@ export type BudgetStatus = {
  */
 export async function readBudgetStatus(
   supabase: SupabaseClient,
-  settings: () => BudgetSettings,
+  settings: () => BudgetSettings | Promise<BudgetSettings>,
   now: number,
   timeoutMs = 5000,
 ): Promise<BudgetStatus | null> {
   let budget: BudgetSettings;
   try {
-    budget = settings();
+    budget = await settings();
   } catch {
     return null;
   }
@@ -69,9 +71,13 @@ export async function readBudgetStatus(
   return own ? toBudgetStatus(own, budget, now) : null;
 }
 
-/** `readBudgetStatus` with the deployment's own settings, for pages and routes that hold no AI code of their own. */
+/**
+ * `readBudgetStatus` with the deployment's own settings, for pages and routes
+ * that hold no AI code of their own. The settings code is loaded only when
+ * this runs, so those routes do not load it before they answer.
+ */
 export function readOwnBudgetStatus(supabase: SupabaseClient, now: number): Promise<BudgetStatus | null> {
-  return readBudgetStatus(supabase, () => readBudgetSettings(), now);
+  return readBudgetStatus(supabase, async () => (await import("@/lib/ai/budget")).readBudgetSettings(), now);
 }
 
 export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: number): BudgetStatus {

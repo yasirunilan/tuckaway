@@ -23,8 +23,8 @@ export type ImportDeps = {
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
   log(line: string): void;
   now(): number;
-  /** The daily AI ceilings and prices. Throws when a setting is wrong. */
-  budget(): BudgetSettings;
+  /** The daily AI ceilings and prices. Rejects when a setting is wrong. */
+  budget(): BudgetSettings | Promise<BudgetSettings>;
 };
 
 /** The reply, and whether the route should start one worker run after it. */
@@ -229,7 +229,7 @@ export async function handleCheckImport(request: Request, id: unknown, deps: Imp
     if (row.pending > 0) {
       let settings: BudgetSettings | null = null;
       try {
-        settings = deps.budget();
+        settings = await deps.budget();
       } catch {
         // Wrong settings stop paid calls; a run would claim nothing.
         paused = true;

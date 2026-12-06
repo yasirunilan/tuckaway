@@ -112,19 +112,6 @@ export function readBudgetSettings(env: Record<string, string | undefined> = pro
   };
 }
 
-/** The prices and ceilings as the database functions take them. */
-export function budgetArgs(budget: BudgetSettings) {
-  return {
-    p_price_input: budget.prices.describeInput,
-    p_price_output: budget.prices.describeOutput,
-    p_price_embed: budget.prices.embed,
-    p_user_ceiling: budget.userCeilingUsd,
-    p_deployment_ceiling: budget.deploymentCeilingUsd,
-  };
-}
-
-/** The next UTC midnight after `now`: when a ceiling lifts and held jobs are due again. */
-export function nextUtcMidnight(now: number): Date {
-  const day = new Date(now);
-  return new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1));
-}
+// Not provider code, so they live outside src/lib/ai/: the routes that read
+// a user's own status load them without loading this file.
+export { budgetArgs, nextUtcMidnight } from "@/lib/budget/args";

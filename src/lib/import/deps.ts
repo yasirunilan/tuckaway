@@ -1,6 +1,5 @@
 import "server-only";
 
-import { readBudgetSettings } from "@/lib/ai/budget";
 import { getUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
@@ -15,5 +14,6 @@ export const importDeps: ImportDeps = {
   },
   log: (line) => console.log(line),
   now: Date.now,
-  budget: () => readBudgetSettings(),
+  // Loaded when a check needs it, so the route does not load the AI settings code before it answers.
+  budget: async () => (await import("@/lib/ai/budget")).readBudgetSettings(),
 };
