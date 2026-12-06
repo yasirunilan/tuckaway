@@ -119,9 +119,11 @@ function recordingAi(describeStep?: (input: DescribeInput) => ReturnType<AiAdapt
   const sent = new Map<string, string>();
   let embeds = 0;
   const ai: AiAdapter = {
-    async describe(input) {
+    async describe(input, options) {
       if (input.kind === "image") sent.set(base64(input.data), input.mediaType);
       if (describeStep) return describeStep(input);
+      // As the adapter does: the worker counts what is reported when a reply is in.
+      options?.onUsage?.({ inputTokens: 11, outputTokens: 3, embeddingTokens: 0 });
       return {
         status: "ok",
         model: "test/describe",
@@ -130,8 +132,9 @@ function recordingAi(describeStep?: (input: DescribeInput) => ReturnType<AiAdapt
         description: { title: "A title", summary: "A summary", itemType: "image", tags: ["t"], extractedText: "words in the picture" },
       };
     },
-    async embed() {
+    async embed(_text, options) {
       embeds++;
+      options?.onUsage?.({ inputTokens: 0, outputTokens: 0, embeddingTokens: 4 });
       return { embedding: [1, 0], dimensions: 2, model: "test/embed", tokens: 4 };
     },
   };

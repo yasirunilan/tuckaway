@@ -1,5 +1,7 @@
-import type { EmbeddingModel, LanguageModel } from "ai";
+import { APICallError, type EmbeddingModel, type LanguageModel } from "ai";
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
+
+import { utf8Length } from "@/lib/text";
 
 import type { Description } from "./schema";
 
@@ -61,15 +63,27 @@ export const fakeImageText = (image: FakeImage) =>
   `Placeholder for the text in this image. The built-in fake model does not read images. ` +
   `Type ${image.mediaType}, ${image.bytes} bytes, fingerprint ${image.fingerprint}.`;
 
-/** The description the fake model gives for a piece of text or an image. */
-export function fakeDescription(input: { text: string; image?: FakeImage }): Description {
+const firstWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 120);
+
+/**
+ * The description the fake model gives for a piece of text or an image.
+ * `imageText` is what a test says the image holds; the model then titles the
+ * image by its first words, as it titles a note.
+ */
+export function fakeDescription(input: { text: string; image?: FakeImage; imageText?: string }): Description {
   if (input.image) {
-    return { title: "Saved image", summary: SUMMARY, itemType: "image", tags: TAGS, extractedText: fakeImageText(input.image) };
+    const read = input.imageText;
+    return {
+      title: (read !== undefined && firstWords(read)) || "Saved image",
+      summary: SUMMARY,
+      itemType: "image",
+      tags: TAGS,
+      extractedText: read ?? fakeImageText(input.image),
+    };
   }
   // The adapter wraps page text in markers; describe only what is inside.
   const inside = input.text.match(/<item>\n([\s\S]*)\n<\/item>/)?.[1] ?? input.text;
-  const title = inside.trim().split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 120);
-  return { title: title || "Untitled", summary: SUMMARY, itemType: "note", tags: TAGS, extractedText: "" };
+  return { title: firstWords(inside) || "Untitled", summary: SUMMARY, itemType: "note", tags: TAGS, extractedText: "" };
 }
 
 /**
@@ -91,13 +105,106 @@ export function fakeEmbedding(text: string): number[] {
   return vector.map((value) => value / length);
 }
 
-const tokens = (text: string) => Math.ceil(text.length / 4);
+/**
+ * How the fake models count tokens. A real tokenizer is not a fixed number of
+ * characters per token: plain English runs at about four characters to a
+ * token, while a script outside ASCII can cost a token for every byte of its
+ * UTF-8 form. The fake counts that worst case, so 8,000 Sinhala characters
+ * are 24,000 tokens here. A limit that holds against this count holds
+ * against any tokenizer that never spends more than one token on a byte.
+ */
+const charCost = (codePoint: number) => (codePoint < 0x80 ? 0.25 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4);
 
-export function createFakeLanguageModel(): LanguageModel {
+export function fakeTokenCount(text: string): number {
+  let cost = 0;
+  for (const character of text) cost += charCost(character.codePointAt(0)!);
+  return Math.ceil(cost);
+}
+
+/** The longest start of `text` that costs at most `budget` tokens. */
+function cutToTokens(text: string, budget: number): string {
+  let cost = 0;
+  let end = 0;
+  for (const character of text) {
+    cost += charCost(character.codePointAt(0)!);
+    if (cost > budget) break;
+    end += character.length;
+  }
+  return text.slice(0, end);
+}
+
+/** One call a fake describe model answered. Numbers only: no content. */
+export type FakeDescribeCall = {
+  /** `short`: the request did not ask for the text read out of the item. */
+  form: "full" | "short";
+  /** `length`: the reply reached the output limit and was cut there. */
+  finish: "stop" | "length";
+  maxOutputTokens: number | undefined;
+  inputTokens: number;
+  /** All output the provider bills: the reply and the hidden reasoning. */
+  outputTokens: number;
+  reasoningTokens: number;
+};
+
+/** One call a fake embedding model received. Numbers only: no content. */
+export type FakeEmbedCall = {
+  /** The input's length in UTF-8 bytes. */
+  bytes: number;
+  /** What the input costs. Billed only when the call was not refused. */
+  tokens: number;
+  /** The input was over the model's limit: answered 400, nothing billed. */
+  refused: boolean;
+};
+
+/**
+ * The provider's own books: every call a fake model answered. A test hands
+ * one in and compares it with what the app counted.
+ */
+export type FakeMeter = { describe: FakeDescribeCall[]; embed: FakeEmbedCall[] };
+
+export const createFakeMeter = (): FakeMeter => ({ describe: [], embed: [] });
+
+/** What a meter says the provider billed in total. A refused call costs nothing. */
+export function fakeBilled(meter: FakeMeter) {
+  return {
+    input: meter.describe.reduce((sum, call) => sum + call.inputTokens, 0),
+    output: meter.describe.reduce((sum, call) => sum + call.outputTokens, 0),
+    embedding: meter.embed.reduce((sum, call) => sum + (call.refused ? 0 : call.tokens), 0),
+  };
+}
+
+/**
+ * Ways to make the fake describe model behave like the awkward cases seen
+ * with a live model (USE-36). None of them can be set from the environment:
+ * the fake model of a running deployment always behaves the plain way.
+ */
+export type FakeLanguageOptions = {
+  /** The text every image "holds", in place of the placeholder. Made-up text only. */
+  imageText?: string;
+  /** Hidden reasoning tokens spent on every call, unless the call asks for no reasoning. */
+  reasoningTokens?: number;
+  /**
+   * Hidden reasoning tokens spent even when the call asks for none: a model
+   * that cannot switch it off. A list gives the number for each call in
+   * turn, and its last entry for every call after that.
+   */
+  minReasoningTokens?: number | number[];
+  /** This many calls, from the first, are answered with text that is not JSON. Their tokens are billed as usual. */
+  invalidReplies?: number;
+  meter?: FakeMeter;
+};
+
+export function createFakeLanguageModel(options: FakeLanguageOptions = {}): LanguageModel {
+  let invalidLeft = options.invalidReplies ?? 0;
+  let call = 0;
+  const minReasoning = () => {
+    const min = options.minReasoningTokens ?? 0;
+    return typeof min === "number" ? min : (min[Math.min(call, min.length - 1)] ?? 0);
+  };
   const model = new MockLanguageModelV4({
     provider: "fake",
     modelId: "describe-v1",
-    doGenerate: async ({ prompt }) => {
+    doGenerate: async ({ prompt, maxOutputTokens, reasoning, responseFormat }) => {
       // The mock keeps every call it receives. Drop them, so item content
       // does not pile up in memory.
       model.doGenerateCalls.length = 0;
@@ -116,15 +223,36 @@ export function createFakeLanguageModel(): LanguageModel {
           }
         }
       }
-      const reply = JSON.stringify(fakeDescription({ text, image }));
+
+      // Answer with the fields that were asked for, in the order they were
+      // asked for, as a model with structured output does.
+      const schema = responseFormat?.type === "json" ? responseFormat.schema : undefined;
+      const asked = schema && typeof schema === "object" && "properties" in schema ? Object.keys(schema.properties as object) : null;
+      const description: Record<string, unknown> = fakeDescription({ text, image, imageText: options.imageText });
+      const form = asked && !asked.includes("extractedText") ? "short" : "full";
+      const fields = asked ? Object.fromEntries(asked.filter((key) => key in description).map((key) => [key, description[key]])) : description;
+      const whole = invalidLeft-- > 0 ? "This reply is not JSON. The built-in fake model was asked to answer badly." : JSON.stringify(fields);
+
+      // Reasoning is spent first and comes out of the same output limit as
+      // the reply, as with a real model. What is left may not fit the reply.
+      const wanted = Math.max(reasoning === "none" ? 0 : (options.reasoningTokens ?? 0), minReasoning());
+      call++;
+      const limit = maxOutputTokens ?? Infinity;
+      const reasoned = Math.min(wanted, limit);
+      const cut = fakeTokenCount(whole) > limit - reasoned;
+      const reply = cut ? cutToTokens(whole, limit - reasoned) : whole;
+      const written = fakeTokenCount(reply);
+
       // An image costs tokens by its size, so usage tests have something to count.
-      const input = tokens(text) + (image ? Math.ceil(image.bytes / 1024) : 0);
+      const input = fakeTokenCount(text) + (image ? Math.ceil(image.bytes / 1024) : 0);
+      const finish = cut ? ("length" as const) : ("stop" as const);
+      options.meter?.describe.push({ form, finish, maxOutputTokens, inputTokens: input, outputTokens: reasoned + written, reasoningTokens: reasoned });
       return {
-        content: [{ type: "text" as const, text: reply }],
-        finishReason: { unified: "stop" as const, raw: undefined },
+        content: reply ? [{ type: "text" as const, text: reply }] : [],
+        finishReason: { unified: finish, raw: cut ? "max_tokens" : undefined },
         usage: {
           inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
-          outputTokens: { total: tokens(reply), text: tokens(reply), reasoning: undefined },
+          outputTokens: { total: reasoned + written, text: written, reasoning: reasoned || undefined },
         },
         warnings: [],
       };
@@ -133,15 +261,38 @@ export function createFakeLanguageModel(): LanguageModel {
   return model;
 }
 
-export function createFakeEmbeddingModel(): EmbeddingModel {
+/** The longest input the fake embedding model takes, in its own tokens. The same number as a common real model. */
+export const FAKE_EMBED_MAX_TOKENS = 8192;
+
+export type FakeEmbeddingOptions = {
+  /** A longer input is refused with status 400, as a provider refuses one. Default `FAKE_EMBED_MAX_TOKENS`. */
+  maxInputTokens?: number;
+  meter?: FakeMeter;
+};
+
+export function createFakeEmbeddingModel(options: FakeEmbeddingOptions = {}): EmbeddingModel {
+  const maxInputTokens = options.maxInputTokens ?? FAKE_EMBED_MAX_TOKENS;
   const model = new MockEmbeddingModelV4({
     provider: "fake",
     modelId: "embed-v2",
     doEmbed: async ({ values }) => {
       model.doEmbedCalls.length = 0;
+      const counts = values.map(fakeTokenCount);
+      const refused = counts.some((count) => count > maxInputTokens);
+      values.forEach((value, index) => options.meter?.embed.push({ bytes: utf8Length(value), tokens: counts[index], refused }));
+      if (refused) {
+        // The message and the request body carry nothing of the input.
+        throw new APICallError({
+          message: `maximum input length is ${maxInputTokens} tokens`,
+          url: "fake://embed",
+          requestBodyValues: {},
+          statusCode: 400,
+          isRetryable: false,
+        });
+      }
       return {
         embeddings: values.map(fakeEmbedding),
-        usage: { tokens: values.reduce((sum, value) => sum + tokens(value), 0) },
+        usage: { tokens: counts.reduce((sum, count) => sum + count, 0) },
         warnings: [],
       };
     },

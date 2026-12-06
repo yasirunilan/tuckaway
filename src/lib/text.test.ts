@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cutText, hasVisibleCharacter } from "./text";
+import { cutText, cutToBytes, hasVisibleCharacter, utf8Length } from "./text";
 
 describe("cutText", () => {
   it("returns short text unchanged", () => {
@@ -28,6 +28,39 @@ describe("cutText", () => {
   it("does not repair text that was already broken before the cut", () => {
     // Only the cut is this function's business.
     expect(cutText("a\ud83d", 5)).toBe("a\ud83d");
+  });
+});
+
+describe("utf8Length and cutToBytes", () => {
+  it("measure text as an encoder would", () => {
+    for (const text of ["", "plain", "naïve café", "පැරණි නගරය", "古い城", "مدينة", "a\u{1F600}b", "half \ud83d", "\ude00 half"]) {
+      expect(utf8Length(text)).toBe(new TextEncoder().encode(text).length);
+    }
+  });
+
+  it("return text that already fits unchanged", () => {
+    expect(cutToBytes("abc", 3)).toBe("abc");
+    expect(cutToBytes("නගරය", 15)).toBe("නගරය");
+    expect(cutToBytes("", 0)).toBe("");
+  });
+
+  it("cut between characters, never inside one, and never over the limit", () => {
+    for (const text of ["plain text here", "පැරණි නගරය කන්ද", "古い城山庭水", "مدينة قديمة", `a\u{1F600}b\u{1F600}c`]) {
+      for (let max = 0; max <= utf8Length(text) + 1; max++) {
+        const cut = cutToBytes(text, max);
+        expect(text.startsWith(cut)).toBe(true);
+        expect(cut.isWellFormed()).toBe(true);
+        expect(utf8Length(cut)).toBeLessThanOrEqual(max);
+        // The next character would not have fitted.
+        const next = Array.from(text.slice(cut.length))[0];
+        if (next !== undefined) expect(utf8Length(cut + next)).toBeGreaterThan(max);
+      }
+    }
+  });
+
+  it("keep a third as many characters of a three-byte script as of English", () => {
+    expect(cutToBytes("a".repeat(9000), 8000)).toHaveLength(8000);
+    expect(cutToBytes("ක".repeat(9000), 8000)).toHaveLength(2666);
   });
 });
 
