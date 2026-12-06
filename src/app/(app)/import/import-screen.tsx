@@ -355,7 +355,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
             {backlogWaiting ? (
               budget && paused ? (
                 // While the daily AI ceiling or run-out AI credit holds reading back: no spinner, and why (USE-38).
-                <Note tone="pending" icon={paused === "off" ? <EyeOffIcon className="text-muted" /> : <PauseCircleIcon />}>
+                <Note tone={paused === "off" ? "muted" : "pending"} icon={paused === "off" ? <EyeOffIcon /> : <PauseCircleIcon />}>
                   {backlogNote(backlogWaiting, budget, paused, clock.now, clock.inBrowser)}
                 </Note>
               ) : (

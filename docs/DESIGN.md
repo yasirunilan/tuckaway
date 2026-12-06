@@ -2143,7 +2143,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - When a later check says reading can go on, the old line comes back.
 - The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
 
-**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye in `muted`, as on home (the owner's decision of 6 December 2026).
+**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
 
 **Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
 

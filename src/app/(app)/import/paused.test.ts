@@ -29,8 +29,11 @@ describe("the import start page's note about earlier imports", () => {
   it("says so when the AI credit has run out, and when reading is off, with the crossed eye for off", () => {
     expect(draw({ ...user, paused: "credit", resumesAt: null })).toContain("292 imported images are waiting. Reading is paused: this Tuckaway&#x27;s AI credit has run out.");
     const offHtml = draw({ spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null });
-    // The crossed eye, in muted, as on home: its slash is the path "m4 16 12-12".
-    expect(offHtml).toMatch(/text-muted[^>]*>(?:(?!<\/svg>).)*m4 16 12-12/);
+    // The crossed eye (its slash is the path "m4 16 12-12"), with the icon and the words both in muted, not pending.
+    const offNote = offHtml.slice(offHtml.lastIndexOf("<p ", offHtml.indexOf("Reading is turned off")), offHtml.indexOf("Reading is turned off"));
+    expect(offNote).toContain("m4 16 12-12");
+    expect(offNote).toContain("text-muted");
+    expect(offNote).not.toContain("text-pending");
     expect(draw({ spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null })).toContain("292 imported images are waiting. Reading is turned off.");
   });
 
