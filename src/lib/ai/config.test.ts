@@ -163,6 +163,12 @@ describe("the gateway settings (USE-39)", () => {
     expect(readGatewayTerms({ AI_GATEWAY_ONLY_PROVIDERS: "anthropic,bedrock,vertex,azure,openai" })?.only).toEqual(["anthropic", "bedrock", "vertex", "azure", "openai"]);
   });
 
+  it("accepts every company the gateway named for the default describe model in the USE-39 live check, spelt as it named them", () => {
+    const named = ["anthropic", "bedrock", "claudeaws", "vertexAnthropic"];
+    expect(readGatewayTerms({ AI_GATEWAY_ONLY_PROVIDERS: named.join(",") })?.only).toEqual(named);
+    expect(() => readGatewayTerms({ AI_GATEWAY_ONLY_PROVIDERS: "vertexanthropic" })).toThrow("AI_GATEWAY_ONLY_PROVIDERS");
+  });
+
   it("are not read when no job uses the gateway, so a wrong value there does not stop other providers", () => {
     const own = {
       AI_DESCRIBE_PROVIDER: "anthropic",

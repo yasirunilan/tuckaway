@@ -34,6 +34,7 @@ describe("describe, when the provider answers with an error", () => {
     ["account", { kind: "config", setting: "account" }],
     ["google_key", { kind: "config", setting: "key" }],
     ["gateway_key", { kind: "config", setting: "key" }],
+    ["gateway_only_filter", { kind: "config", setting: "terms" }],
     ["refused", { kind: "refused" }],
   ])("throws %s as %j after one request, which the SDK does not repeat", async (failure, expected) => {
     // The same answer for every request: if anything sent it again, the meter would show it.
@@ -98,6 +99,9 @@ describe("embed, when the provider answers with an error", () => {
     // A wrong key answered with 400 must not read as a refusal of the input.
     ["google_key", { kind: "config", setting: "key" }],
     ["gateway_key", { kind: "config", setting: "key" }],
+    // The gateway's settings leave no company for the model: a shorter text would fail the same way.
+    ["gateway_no_zdr", { kind: "config", setting: "terms" }],
+    ["gateway_only_filter", { kind: "config", setting: "terms" }],
     ["rate_limit", { kind: "busy" }],
     ["server", { kind: "transient" }],
   ])("does not answer %s with a shorter request", async (failure, expected) => {
