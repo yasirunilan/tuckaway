@@ -35,7 +35,8 @@ import path from "node:path";
 // read by reflection with a string, such as `Reflect.get(module, "require")`
 // or `Object.getOwnPropertyDescriptor`); code or names built at run time
 // (`eval`, `new Function`, computed keys, a specifier that is not one whole
-// string); an allowed module that hands the client on through its own
+// string); a specifier the rule cannot resolve to a file, such as a `file:`
+// URL; an allowed module that hands the client on through its own
 // exports; and code that builds a client from the key without this module.
 // Those are for review.
 
