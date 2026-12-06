@@ -239,7 +239,8 @@ describe("signImageLink", () => {
 
 // The item path reads with the owner's own session and nothing else. Lint
 // already refuses the service client outside the worker; this also keeps the
-// worker, the fetcher and the AI adapter out of everything the page loads.
+// worker (but for the retry route's one import that starts a run after its
+// reply), the fetcher and the AI adapter out of everything the page loads.
 describe("the item code", () => {
   const root = fileURLToPath(new URL("../../..", import.meta.url));
   const under = (directory: string) =>
@@ -247,6 +248,18 @@ describe("the item code", () => {
       .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name))
       .map((entry) => join(entry.parentPath, entry.name));
   const files = [...under("src/lib/items"), ...under("src/app/api/items"), ...under("src/app/(app)"), join(root, "src/lib/storage-path.ts")];
+  const codeOf = (file: string) =>
+    readFileSync(file, "utf8")
+      .split("\n")
+      .filter((line) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line))
+      .join("\n");
+  // The one exception (USE-26): an accepted retry starts a worker run once its
+  // reply is on its way. The retry route may name the worker in this one
+  // import and nowhere else; the module it names loads the worker only after
+  // the reply (src/lib/worker/after-reply.test.ts).
+  const RETRY_ROUTE = "src/app/api/items/[id]/retry/route.ts";
+  const RUN_AFTER_REPLY = 'import { startRunAfterReply } from "@/lib/worker/after-reply";';
+  const withoutRunAfterReply = (name: string, code: string) => (name === RETRY_ROUTE ? code.replace(RUN_AFTER_REPLY, "") : code);
 
   it("is found by this test", () => {
     const names = files.map((file) => file.slice(root.length));
@@ -275,11 +288,14 @@ describe("the item code", () => {
     ["a new window opened by script", /window\.open/],
   ] as [string, RegExp][])("does not use %s", (_what, pattern) => {
     for (const file of files) {
-      const code = readFileSync(file, "utf8")
-        .split("\n")
-        .filter((line) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line))
-        .join("\n");
-      expect(pattern.test(code), file.slice(root.length)).toBe(false);
+      const name = file.slice(root.length);
+      expect(pattern.test(withoutRunAfterReply(name, codeOf(file))), name).toBe(false);
     }
+  });
+
+  it("starts a worker run from the retry route only, through the one after-reply import", () => {
+    const users = files.filter((file) => /lib\/worker/.test(codeOf(file))).map((file) => file.slice(root.length));
+    expect(users).toEqual([RETRY_ROUTE]);
+    expect(codeOf(join(root, RETRY_ROUTE))).toContain(RUN_AFTER_REPLY);
   });
 });
