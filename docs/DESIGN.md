@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) and the states for turning "Don't analyze new items" on over waiting items (USE-54) are designed but not built. Built so far: sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -84,6 +84,9 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Export - Stopped, account changed | `86ea60bc57b74c62a86426fc4366b457` | USE-46 |
 | Export - Building part 2 of 5, dark | `71dd00a0e23a4c649b6a61f1bbd331c2` | USE-46 (dark theme) |
 | Export - Ready, one part, desktop | `75523d08d5c6403dbe09829c21ddaa5d` | USE-46 (desktop, 1280px) |
+| Settings - New items, covers waiting items | `63ed902e811549c6b8dd5e6969d1a3ee` | USE-54 |
+| Item - Image, not analyzed | `21dce4e8579f4439b39bbc230e87d24b` | USE-54 |
+| Import - Running, analysis stopped | `d37fee154549472586609852d8e813aa` | USE-54 |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -93,6 +96,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - The first generation of "Item - Link, ready" timed out on 5 December 2026; a copy may appear later and can be deleted. "Item - Image, ready" also left a stand-alone picture screen (`892994f3a4934915826adb84f6dc6a7d`) that is not a design.
 - Two earlier generations of "Settings - Create token sheet" timed out on 5 December 2026 before a third succeeded. One or two extra copies may appear in the project later and can be deleted.
 - The first generation of the import paused screen, titled "Import - Finished, reading paused", timed out on 6 December 2026. If it appears later it can be deleted; "Import - Reading paused" is the one to use.
+- Two generations of "Item - Link, failed, trying again paused" (USE-54) timed out on 6 December 2026 and returned no id. If one or both appear later, keep one and add it to the table above; the state is specified in words under [USE-54](#turning-dont-analyze-on-stops-waiting-items-use-54) either way. "Item - Image, not analyzed" also left a stand-alone picture screen (`7ea8ff9fecdc49d5b1c50bb19d6fa243`) that is not a design.
 
 ## Design system
 
@@ -1139,9 +1143,9 @@ Every block of saved text sets its own reading direction from its content, and l
 | Under the summary | Written automatically. It may be wrong. |
 | Long text | Show all / Show less / Loading… |
 | Long text, rest did not load | Couldn't load the rest. Try again. |
-| Not analyzed, link | Not analyzed, as you chose when saving. There is no summary, tags or page text, and search finds this only by its link and your note. |
-| Not analyzed, image | Not analyzed, as you chose when saving. There is no summary, tags or text from the image, and search finds this only by your note. |
-| Not analyzed, note | Not analyzed, as you chose when saving. There is no summary or tags. |
+| Not analyzed, link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. (USE-54; was "Not analyzed, as you chose when saving. …") |
+| Not analyzed, image | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. (USE-54) |
+| Not analyzed, note | Not analyzed. There is no summary or tags. (USE-54) |
 | Could not load, heading | Couldn't load this item |
 | Could not load, paragraph | Check your connection and try again. |
 | Could not load, button | Try again |
@@ -1671,7 +1675,7 @@ The Switch component (Components) as a settings row: the whole row is the touch 
 | Section label | New items |
 | Switch label | Don't analyze new items |
 | Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. |
-| Helper, line 2 (4px below) | This changes only items you save from now on. |
+| Helper, line 2 (4px below) | Replaced in USE-54: see [Turning "Don't analyze" on stops waiting items](#turning-dont-analyze-on-stops-waiting-items-use-54). Was "This changes only items you save from now on." |
 | While saving the change | Line 2 reads "Saving…" |
 | Announced after it is saved | Setting saved. |
 | Could not save | Couldn't change this setting. It is still off. Check your connection and try again. (or "It is still on.") |
@@ -1706,7 +1710,7 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 - **Android share:** the saved item shows "Not analyzed" and the crossed-eye privacy line (see [Android share and install](#android-share-and-install-use-22)). With the setting off, the info line gets back its second sentence, "To stop this for new items, use Settings.", with "Settings" as the underlined link; USE-22 left it out because the switch did not exist yet. "Check before saving" reads the setting for its "before" line ("It won't be analyzed, as set in Settings." when on).
 - **Capture token:** no screen. The item appears on home as ready with "Not analyzed".
-- **The item page** already says "Not analyzed, as you chose when saving." That stays true: the owner chose it, in settings. No new wording.
+- **The item page** said "Not analyzed, as you chose when saving." USE-54 makes that untrue for items the setting stopped while they waited, so the paragraph is now neutral: see [Turning "Don't analyze" on stops waiting items](#turning-dont-analyze-on-stops-waiting-items-use-54).
 
 ### Phone, desktop, 320px and 200% text
 
@@ -1922,7 +1926,7 @@ Written by the team for the 1,000-file limit (threat 109), for the designer's re
 
 - **Discard this import** asks first: heading "Discard this import?", paragraph "The 143 images already saved stay in Tuckaway. The other 257 won't be imported.", primary "Discard", outlined "Keep it" (focus starts here).
 - Only the signed-in account's record is ever read or shown. The record expires after 7 days (architect's plan); after that, Import shows Start.
-- The batch's "don't analyze" cannot be changed here; it was fixed when the import started.
+- The batch's "don't analyze" cannot be changed here. It is set when the import starts, and since USE-54 turning on "Don't analyze new items" also turns it on for the rest of the import (see [Turning "Don't analyze" on stops waiting items](#turning-dont-analyze-on-stops-waiting-items-use-54)).
 
 ### Failure reasons
 
@@ -2659,6 +2663,169 @@ Two places where this design asks for something the plan does not yet say:
 - **The token label per item** ("saved with") is not exported, as the plan proposes; decided by the owner on 6 December 2026. Nothing on the screen depends on it.
 - **Build the next part by a press** (variant B) is the designer's recommendation, decided by the owner on 6 December 2026; variant A is listed above.
 
+## Turning "Don't analyze" on stops waiting items (USE-54)
+
+Turning on "Don't analyze new items" now also covers items still waiting to be read: each becomes "Not analyzed" at once, and the rest of an import already in progress is not analyzed either. While the setting is on, "Try again" on a failed item is paused. Turning the setting off later changes nothing already saved: items stopped this way stay "Not analyzed". The architect's plan is in USE-54 ("Agent notes: architect's plan"); its section 8 lists the nine states covered here.
+
+The owner decided on 6 December 2026 that turning the setting on also stops the rest of an import in progress, and that items stopped this way stay "Not analyzed" after the setting is turned off, with a warning in Settings. A later issue, USE-61 ("Analyze this" on a single item), will add a way back. Nothing in the app mentions it until it exists.
+
+Stitch: Settings - New items, covers waiting items; Item - Image, not analyzed; Import - Running, analysis stopped. All phone width, light theme. "Item - Link, failed, trying again paused" timed out twice in Stitch (see the housekeeping list under [Stitch project](#stitch-project)); it changes one block of the existing "Item - Link, failed" screen and is specified here in words. The other states are in the tables below, in words.
+
+Copy in the tables is exact. The setting's name inside a sentence is in curly double quotes (“Don't analyze new items”), as is "Try again" in Settings line 2.
+
+### Decisions
+
+- **"Try again" is replaced while the setting is on, not disabled and not left to fail.** In its place goes one sentence that says which setting pauses it and why, and a link to Settings. A disabled button cannot be focused and reads as broken. A live button that is known to be refused offers an action that cannot work.
+- **The paused sentence never promises that the read will work.** It says what is paused and why, not what turning the setting off would do. Some failed items can never be read, and the page does not know which until it asks.
+- **"Setting saved." stays the only confirmation.** No count of stopped items is available without extra work, and a sentence about stopped items would also be said when nothing was waiting. Line 2 under the switch says what turning it on does, before the switch is pressed.
+- **The "Not analyzed" paragraph says what is missing, not why.** No reason is stored, so the same words must be true for an item marked "don't analyze" when it was saved and for one the setting stopped while it waited.
+- **An import the setting stopped says so, and stops counting.** The page cannot tell items read before the change from items stopped by it, so the Read, Waiting and Couldn't read counts are replaced by one note.
+- **Home draws nothing new.**
+
+| Variant for the item page | Verdict |
+|---|---|
+| A. Sentence and "Open Settings" in place of the button | **Taken** (designer's recommendation) |
+| B. The button shown disabled, with the sentence under it | Not taken. A disabled control cannot be focused or explained, and looks like a fault |
+| C. The button as today; pressing it shows the refusal | Not taken. It offers a press that is known to fail. Used only when the setting could not be read (state 5) |
+
+### 1. Settings, the "New items" note
+
+Stitch: Settings - New items, covers waiting items. Layout, sizes and behaviour as [The setting](#the-setting) under USE-25; only helper line 2 changes.
+
+| Element | Text |
+|---|---|
+| Section label | New items (unchanged) |
+| Switch label | Don't analyze new items (unchanged) |
+| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. (unchanged) |
+| Helper, line 2 (`meta`, `muted`, 4px below) | Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them. While it's on, “Try again” is paused for items that couldn't be read. |
+
+- The same line 2 shows whether the switch is on or off, so the owner reads what turning it on does before pressing it.
+- While saving, line 2 reads "Saving…", as today.
+- Line 2 wraps to as many lines as it needs. At 320px and 200% text the switch keeps its size and stays top-aligned with the label, as today.
+- The switch's accessible description stays helper line 1. Line 2 is ordinary text after it in reading order.
+
+### 2. Settings, just turned on
+
+| Moment | What shows and is said |
+|---|---|
+| Saved, either way | Line 2 returns, and "Setting saved." is announced politely. No change from USE-25 |
+| Could not save | "Couldn't change this setting. It is still off. Check your connection and try again." No change. Nothing was stopped: the change and the stopping are one step on the server |
+
+### 3. Item page, failed item, setting on when the page is drawn
+
+Drawn when the page reads the owner's setting as on (`retryPaused` true) and the item is failed and not itself marked "don't analyze". The failed block keeps its status words and paragraph. 16px below the paragraph, where "Try again" would be:
+
+| Part | Spec |
+|---|---|
+| Wrapper | A `div` with `tabIndex={-1}` and no outline, so script can move focus to it (state 4). Not reachable by Tab |
+| Sentence | 16px crossed-eye icon (the one beside "Not analyzed"), `muted`, top-aligned with the first line; 8px gap; text `body-sm`, `muted`. Not `danger`: nothing has gone wrong |
+| Link | 4px below the sentence, aligned with its text. "Open Settings": a link element to `/settings`, styled as the text button ("Check now"), `accent`, underlined, at least 44px tall, visible focus ring. Same tab |
+
+| Element | Text |
+|---|---|
+| Sentence | Trying again is paused while “Don't analyze new items” is on: it would send this item to an AI provider. |
+| Link | Open Settings |
+
+- Tab order: "Back", then "Open Settings" (where "Try again" was), then the rest of the page as today.
+- A failed item that is itself marked "don't analyze" is unchanged: no button and no paused sentence.
+- The page reads the setting each time it loads. If the browser's Back shows a cached copy after the setting was turned off, the paused sentence can stay until the page loads again. That is acceptable: it offers nothing that fails.
+- With the setting off, the page shows "Try again" as today. If the item can never be read, a press gives the existing "This can't be read, and trying again won't help. What you saved is still here."
+
+### 4. Item page, "Try again" pressed, answered `setting_on`
+
+For a page drawn before the setting was turned on (in another tab or on another device), or drawn in state 5.
+
+- The button reads "Starting…" for at least 600ms, as today.
+- Then the button is replaced by the block of state 3, with "Not started." at the start of the sentence.
+- Focus moves to the wrapper in the same task as the button is removed, before anything is painted, as for `not_retryable`. Its text is read out because it has focus. Nothing goes in the alert region, so it is not read twice.
+- The item stays failed and the page does not reload.
+
+| Element | Text |
+|---|---|
+| Sentence after the refusal | Not started. Trying again is paused while “Don't analyze new items” is on: it would send this item to an AI provider. |
+| Link | Open Settings |
+| The route's fixed `message` with 409 `setting_on` (for other callers; the page uses its own words above) | Trying again is paused while “Don't analyze new items” is on. |
+
+### 5. Item page, setting could not be read
+
+`retryPaused` is null. "Try again" is drawn as today. A press answered `setting_on` goes to state 4. The page shows no sign that the setting could not be read.
+
+### 6. Item page, the "Not analyzed" paragraph
+
+Stitch: Item - Image, not analyzed. Same place and style as today (`body-sm`, `muted`, no label, no icon). Only the words change: "as you chose when saving" is removed, because it is untrue for an item the setting stopped while it waited.
+
+| Kind | Text |
+|---|---|
+| Link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. |
+| Image | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. |
+| Note | Not analyzed. There is no summary or tags. |
+
+The crossed-eye "Not analyzed" in the metadata line is unchanged. The paragraph never says that nothing was sent to an AI provider: a call already under way when the setting was turned on cannot be recalled (threat 27).
+
+### 7. Item page open on a waiting item when the setting is turned on elsewhere
+
+The pending block stays until the page checks again, as today.
+
+| How the check happens | What changes | Said | Focus |
+|---|---|---|---|
+| "Check now" pressed, and the answer is ready and marked "don't analyze" | The pending block goes; the metadata line gains "Not analyzed"; the paragraph of state 6 shows | Not analyzed (in place of "Ready") | The title, as for "Ready" |
+| The tab comes back to the front | The same | Nothing, as today | Unchanged, unless "Check now" had it: then the title |
+
+### 8. Import page, open batch after the setting is turned on
+
+Stitch: Import - Running, analysis stopped.
+
+**What the page needs.** Today the page learns the batch's choice only when the import starts or is continued; the 30-second check returns counts only. To show this state, the check's reply must also carry the batch's current "don't analyze". That is a small addition outside the architect's file list (the check route in `src/lib/import/handlers.ts` reading `imports.skip_ai` with the session client, or the check function). For the developer to confirm with the architect. Without it, an open page shows this state only after "Continue import".
+
+**When it applies.** The batch started as analyzed (as the device's record says) and the server now says "don't analyze". A batch that started as "don't analyze" keeps its existing notes.
+
+| Where | What shows |
+|---|---|
+| Running, Paused (under the progress line, where the analyze note was) | The stopped note |
+| Finished, Cancelled (in place of the Reading section and its counts) | The stopped note, 16px below the paragraph, where a not-analyzed batch's note goes |
+| Interrupted import found, Continue last import | The stopped note, in place of "This import is analyzed: …" |
+| Switch "Also import the 12 that weren't in it" | Helper: "They join this import and follow its choice: not analyzed." |
+
+| Element | Text |
+|---|---|
+| Stopped note (16px crossed-eye icon, `meta`, `muted`) | Analysis stopped: “Don't analyze new items” was turned on. Images already read keep their descriptions. The rest won't be analyzed, and search won't find them. |
+| Announced once, politely, through the page's one status region, when a check first finds the change | Analysis stopped for this import. |
+
+- Once the change is found, the page stops checking (as for a batch that started not analyzed) and updates the device's record, so the interrupted and continue screens show the stopped note later.
+- Nothing is announced when the page opens on a batch already known to be stopped, or when "Continue import" reveals it. The note is on screen.
+- The 1,000-image limit, upload failures and the other notes are unchanged.
+
+### 9. Home
+
+Nothing new to draw.
+
+- Waiting rows show as ready with "Not analyzed" on the next load, as any item saved "don't analyze" does.
+- The import row disappears on the next load, because nothing of that import waits.
+- The "Reading paused" notice (USE-38) disappears when nothing waits, as today.
+- Home does not update by itself (unchanged).
+
+### Phone, desktop, dark, 320px and 200% text
+
+- **Desktop:** from 768px the 640px column, as the rest of each page.
+- **Dark:** tokens only. `muted` on `background` is 6.9 to 1, `accent` on `background` 9.4 to 1.
+- **320px and 200% text:** the paused sentence, the stopped note and Settings line 2 wrap. Icons stay 16px and top-aligned with the first line. "Open Settings" stays at least 44px tall, on its own line.
+
+### Accessibility
+
+- `muted` text on `background`: 5.6 to 1 light, 6.9 dark. The `accent` link: 7.0 and 9.4.
+- "Open Settings" is at least 44px tall, has the visible focus ring, and its name is its visible words.
+- Nothing is said by colour alone: the paused sentence and the stopped note carry the crossed-eye icon and words.
+- Focus never falls to the top of the page when "Try again" goes (state 4), and each announcement is said once.
+
+### Do not approximate
+
+- Settings line 2 word for word: waiting items and the rest of an import are stopped, turning it off later doesn't analyze them, and "Try again" is paused.
+- No words that promise turning the setting off will make a failed read work, and no mention of analyzing a single item until USE-61 is built.
+- The paused state replaces the button. It is never a disabled "Try again".
+- "Not started." only after a press.
+- The "Not analyzed" paragraphs without "as you chose when saving", and without a claim that nothing was sent.
+- An import the setting stopped shows no Read, Waiting or Couldn't read counts.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -2686,6 +2853,7 @@ Two places where this design asks for something the plan does not yet say:
 - A pause nobody can act on is said once, in words, with when it ends. It is not a live region on home, and spinners stop while nothing is happening.
 - A file that holds the owner's data unencrypted says so in plain words before it is made, while it is made, and after.
 - The app never says a file was saved when it only handed it to the browser.
+- A control that a setting pauses is replaced by a sentence that names the setting and links to it. It is never shown disabled, and the sentence never promises what changing the setting would do.
 
 ## Stitch drift
 
@@ -2727,6 +2895,8 @@ Differences between the renders and this specification. Build to the specificati
 - The USE-46 renders were checked by eye for "Export - Ready, 5 parts" and "Export - Part 2 of 5 ready to save" (the connector's `download_file` returns the picture); the others against Stitch's own description. Background renders `#FCF9F4` as everywhere. In "Part 2 of 5 ready to save" the file name under the button is centred; it is left aligned. Summary rows render taller than 48px; 14px padding is the spec. The page behind "Export - Leave confirm" is invented. The weekly-limit render shows "Export without images", which the owner decided on 6 December 2026 to offer.
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
+- "Import - Running, analysis stopped" (USE-54), checked by eye: it draws a bookmark icon before the wordmark and "Back" at the right of the top bar; neither is there. The line "Keep this screen open until it finishes." is invented; Running's own lines are the text. "Settings - New items, covers waiting items", checked by eye, matches apart from the usual `#FCF9F4` background. "Item - Image, not analyzed" was checked against Stitch's own description, not by eye.
+
 ## Directions considered
 
 Three looks were shown on the same home screen before Quiet Paper was taken.
@@ -2742,6 +2912,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
+- "Analyze this" on a single "Not analyzed" item (USE-61), the way back for items the setting stopped.
 - On an item: editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.
