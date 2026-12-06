@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getUser } from "@/lib/auth/session";
+import { cookieSessionEnded } from "@/lib/auth/session-live";
 import { createClient } from "@/lib/supabase/server";
 
 import { authenticate } from "./authenticate";
@@ -26,4 +27,6 @@ export const captureDeps: CaptureDeps = {
   authenticate: (request) => authenticate(request, { session, token: (tokenHash) => openTokenContext(tokenHash) }),
   log: createCaptureLogger(),
   now: Date.now,
+  // A session save that failed because the session ended answers "signed out", not 500.
+  sessionEnded: cookieSessionEnded,
 };

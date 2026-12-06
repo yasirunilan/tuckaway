@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { importLogLine, type ImportLogFields } from "./log";
@@ -21,6 +22,11 @@ export type ImportDeps = {
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
   log(line: string): void;
   now(): number;
+  /**
+   * Whether the session has ended, asked only before a server error is sent:
+   * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
+   */
+  sessionEnded?(): Promise<boolean>;
 };
 
 /** The reply, and whether the route should start one worker run after it. */
@@ -134,6 +140,10 @@ function storedSkipAi(row: unknown): boolean | null {
  * answers 409 and nothing else.
  */
 export async function handleCreateImport(request: Request, deps: ImportDeps): Promise<Response> {
+  return signedOutIfEnded(await createImport(request, deps), deps.sessionEnded);
+}
+
+async function createImport(request: Request, deps: ImportDeps): Promise<Response> {
   const started = deps.now();
   const log = (fields: Omit<ImportLogFields, "event" | "ms">) => deps.log(importLogLine({ event: "import_create", ...fields, ms: Math.max(0, deps.now() - started) }));
   try {
@@ -188,6 +198,11 @@ const checkRow = z.object({
  * after the reply. Whether it did is not in the reply.
  */
 export async function handleCheckImport(request: Request, id: unknown, deps: ImportDeps): Promise<ImportReply> {
+  const reply = await checkImport(request, id, deps);
+  return { ...reply, response: await signedOutIfEnded(reply.response, deps.sessionEnded) };
+}
+
+async function checkImport(request: Request, id: unknown, deps: ImportDeps): Promise<ImportReply> {
   const started = deps.now();
   const log = (fields: Omit<ImportLogFields, "event" | "ms">) => deps.log(importLogLine({ event: "import_check", ...fields, ms: Math.max(0, deps.now() - started) }));
   const answer = (response: Response, startsRun = false): ImportReply => ({ response, startsRun });

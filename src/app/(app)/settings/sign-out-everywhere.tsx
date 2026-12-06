@@ -1,0 +1,235 @@
+"use client";
+
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { ClockIcon, CloseIcon, KeyIcon, UploadIcon } from "@/components/icons";
+import { signOutEverywhere } from "@/lib/auth/actions";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { IMPORT_LINE, PROBLEM_TEXT, runSignOutEverywhere, SHEET_PARAGRAPH, SIGNED_OUT_TEXT, tokenLine, WHEN_LINE, type Problem } from "@/lib/auth/sign-out-everywhere";
+import { clearAllImportRecords } from "@/lib/import/manifest";
+import { markSignedOut } from "@/lib/import/writer";
+import { explainFailure } from "@/lib/tokens/call";
+
+import { ErrorLine } from "./messages";
+
+// "Sign out everywhere", in the settings page's Account section, and its one
+// confirmation (USE-48, docs/DESIGN.md "Sign out everywhere (USE-48)"). What
+// each answer leads to is in src/lib/auth/sign-out-everywhere.ts.
+//
+// Nothing about the account or a session is put in an attribute or a live
+// region: the sheet says how many tokens there are, never their labels.
+
+const PARAGRAPH = "Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email.";
+const PARAGRAPH_CLASS = "mt-6 px-4 text-body-sm text-muted md:px-0";
+/** A busy button keeps focus: it is marked aria-disabled, never disabled. */
+const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
+
+const fetcher = (input: string, init: RequestInit) => fetch(input, init);
+
+/** While the page is read: the paragraph, and a stand-in where the button will be. "Sign out" above already works. */
+export function SignOutEverywhereLoading() {
+  return (
+    <>
+      <p className={PARAGRAPH_CLASS}>{PARAGRAPH}</p>
+      <div aria-hidden="true" className="mx-4 mt-3 h-12 w-48 rounded-control bg-sunken md:mx-0" />
+    </>
+  );
+}
+
+type SignOutEverywhereProps = {
+  owner: string;
+  /** Live capture tokens, counted from the list the page already holds; null when it could not be read. */
+  activeTokens: number | null;
+  /** An import is running or paused on this device. */
+  importOnDevice: boolean;
+  /** The session is another account's now. No device was signed out. */
+  onAccountChanged(): void;
+  /** "See your capture tokens": the sheet has closed; show the token section. */
+  onSeeTokens(): void;
+  /** For tests: the sheet as it is drawn at a given moment. */
+  initial?: { open: boolean; busy?: boolean; problem?: Problem };
+};
+
+export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccountChanged, onSeeTokens, initial }: SignOutEverywhereProps) {
+  const [open, setOpen] = useState(initial?.open ?? false);
+  const [busy, setBusy] = useState(initial?.busy ?? false);
+  const [problem, setProblem] = useState<Problem | null>(initial?.problem ?? null);
+  // Set at once, before React draws "Signing out…", so a second press in between sends nothing.
+  const working = useRef(false);
+  // Where focus goes when the sheet closes: back to the button, or to the token section.
+  const after = useRef<"opener" | "tokens">("opener");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const danger = useRef<HTMLButtonElement>(null);
+  // Hidden pages stay in the document, so every id is this sheet's own.
+  const ids = { heading: useId(), text: useId(), when: useId(), tokens: useId(), importing: useId() };
+  const describedBy = [ids.text, ids.when, ids.tokens, importOnDevice ? ids.importing : null].filter(Boolean).join(" ");
+  const tokens = tokenLine(activeTokens);
+
+  // The message pushes the button down: keep the focused button in view.
+  useEffect(() => {
+    if (problem) danger.current?.scrollIntoView({ block: "nearest" });
+  }, [problem]);
+
+  // Whether the sheet is open follows the state and nothing else. Focus
+  // starts on "Cancel".
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) {
+      element.showModal();
+      cancel.current?.focus();
+    } else if (!open && element.open) {
+      element.close();
+      if (after.current === "tokens") onSeeTokens();
+      else opener.current?.focus();
+      after.current = "opener";
+    }
+  }, [open, onSeeTokens]);
+
+  // Leaving the page (it is kept, hidden, by the router) closes the sheet.
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    return () => {
+      setOpen(false);
+      setProblem(null);
+      element?.close();
+    };
+  }, []);
+
+  function close(to: "opener" | "tokens" = "opener") {
+    // Nothing closes the sheet while "Signing out…" shows.
+    if (working.current || busy) return;
+    after.current = to;
+    setProblem(null);
+    setOpen(false);
+  }
+
+  async function confirm() {
+    if (working.current || busy) return;
+    working.current = true;
+    setBusy(true);
+    setProblem(null);
+    const outcome = await runSignOutEverywhere({
+      call: () => signOutEverywhere(owner),
+      check: () => explainFailure(fetcher, owner),
+      markSignedOut,
+      clearImportRecords: clearAllImportRecords,
+      leave: (path) => window.location.replace(path),
+      now: Date.now,
+    });
+    // The page is on its way to sign-in: "Signing out…" stays until it goes.
+    if (outcome === "left") return;
+    working.current = false;
+    setBusy(false);
+    if (outcome === "account_changed") {
+      onAccountChanged();
+      return;
+    }
+    // Focus stays on the danger button, which reads "Sign out everywhere" again and is the retry.
+    setProblem(outcome);
+  }
+
+  return (
+    <>
+      <p className={PARAGRAPH_CLASS}>{PARAGRAPH}</p>
+      <div className="mt-3 px-4 md:px-0">
+        {/* Outlined, not red: a safety control that loses nothing saved. Red is kept for the sheet. */}
+        <Button ref={opener} variant="outlined" onClick={() => setOpen(true)} className="w-auto!">
+          Sign out everywhere
+        </Button>
+      </div>
+
+      <dialog
+        ref={dialog}
+        role={open ? "alertdialog" : undefined}
+        aria-labelledby={open ? ids.heading : undefined}
+        aria-describedby={open ? describedBy : undefined}
+        onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
+          if (event.key !== "Escape") return;
+          // Handled here, so the browser does not close the dialog on its own.
+          event.preventDefault();
+          close();
+        }}
+        onCancel={(event) => {
+          event.preventDefault();
+          close();
+        }}
+        onClose={(event) => {
+          // The browser closed it while it may not be closed: it comes back.
+          if (open && working.current) event.currentTarget.showModal();
+          else if (open) close();
+        }}
+        // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
+        onClick={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+      >
+        {open ? (
+          <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+            <div className="flex items-center justify-between gap-3">
+              <h2 id={ids.heading} className="font-serif text-heading font-medium">
+                Sign out everywhere?
+              </h2>
+              <button type="button" onClick={() => close()} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+                <CloseIcon size={20} />
+              </button>
+            </div>
+            <p id={ids.text} className="mt-3 text-body-sm">
+              {SHEET_PARAGRAPH}
+            </p>
+            <div className="mt-3 space-y-2 text-meta text-muted">
+              <p id={ids.when} className="flex items-start gap-2">
+                <ClockIcon className="mt-px" />
+                <span>{WHEN_LINE}</span>
+              </p>
+              <div className="flex items-start gap-2">
+                <KeyIcon className="mt-px" />
+                <div>
+                  <p id={ids.tokens}>{tokens.text}</p>
+                  {/* A button, not a link: the page behind a modal cannot be reached until the sheet closes. */}
+                  {tokens.link ? (
+                    <button type="button" onClick={() => close("tokens")} aria-disabled={busy || undefined} className={`${TEXT_LINK} underline underline-offset-2`}>
+                      See your capture tokens
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {importOnDevice ? (
+                <p id={ids.importing} className="flex items-start gap-2">
+                  <UploadIcon className="mt-px" />
+                  <span>{IMPORT_LINE}</span>
+                </p>
+              ) : null}
+            </div>
+            <div className="mt-6">
+              {/* Always present, so a screen reader announces a problem when it appears. */}
+              <div role="alert" className="mb-3 empty:hidden">
+                {problem === "signed_out" ? (
+                  <>
+                    <ErrorLine>{SIGNED_OUT_TEXT}</ErrorLine>
+                    {/* A plain link, so the sign-in page loads as a new document. */}
+                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+                      Sign in again
+                    </a>
+                  </>
+                ) : problem ? (
+                  <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>
+                ) : null}
+              </div>
+              <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={busy || undefined} className={BUSY}>
+                {busy ? "Signing out…" : "Sign out everywhere"}
+              </Button>
+            </div>
+            <Button ref={cancel} variant="outlined" onClick={() => close()} aria-disabled={busy || undefined} className="mt-3 aria-disabled:text-muted">
+              Cancel
+            </Button>
+          </div>
+        ) : null}
+      </dialog>
+    </>
+  );
+}

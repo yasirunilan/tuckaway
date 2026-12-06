@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-import { checkSession, SESSION_CHANGED, SESSION_CHANNEL, sessionVerifier } from "@/lib/auth/session-watch";
+import { checkSession, checkWhileVisible, SESSION_CHANGED, SESSION_CHANNEL, sessionVerifier } from "@/lib/auth/session-watch";
 
 /**
  * Keeps a page that shows one account's items from outliving that account's
@@ -12,7 +12,10 @@ import { checkSession, SESSION_CHANGED, SESSION_CHANNEL, sessionVerifier } from 
  * this tab comes back to the front, and when the browser brings the page
  * back from its back/forward cache. If the browser is no longer signed in as
  * `owner`, the document is loaded again: a signed-out browser gets the
- * sign-in page and another account gets its own home. Nothing is polled.
+ * sign-in page and another account gets its own home. While the tab is on
+ * the screen it also asks every five minutes, because "Sign out everywhere"
+ * on another device sends no event here (USE-48, awaiting the owner's
+ * decision).
  *
  * On loading, it also tells the other tabs, because a home page that has just
  * loaded is how signing in ends.
@@ -42,10 +45,17 @@ export function SessionWatch({ owner }: { owner: string }) {
     }
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("pageshow", onShow);
+    // A session ended on another device reaches no event here: ask now and then while the tab is seen.
+    const stopChecking = checkWhileVisible(
+      () => void verify(),
+      () => document.visibilityState === "visible",
+      { setInterval: (run, ms) => window.setInterval(run, ms), clearInterval: (timer) => window.clearInterval(timer as number) },
+    );
     // Sent on the channel this tab listens on, which does not hear itself.
     channel?.postMessage(SESSION_CHANGED);
 
     return () => {
+      stopChecking();
       verifier.stop();
       channel?.close();
       document.removeEventListener("visibilitychange", onVisible);

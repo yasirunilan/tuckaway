@@ -5,6 +5,7 @@ import "server-only";
 import { z } from "zod";
 
 import { checkCaller, type CallerRefusal } from "@/lib/auth/caller";
+import { failedOrSignedOut } from "@/lib/auth/session-live";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -51,6 +52,11 @@ export async function createToken(owner: unknown, label: unknown): Promise<Creat
   if ("refused" in caller) return { ok: false, error: caller.refused };
   const parsed = labelSchema.safeParse(label);
   if (!parsed.success) return { ok: false, error: "invalid_label" };
+  // The service key below does not ask whether the session still exists, so
+  // only a clean yes from the database lets the call past this point: an
+  // ended session must not make a token that outlives "Sign out everywhere"
+  // (threat 123).
+  if (caller.live !== true) return { ok: false, error: "failed" };
 
   const token = generateToken();
   try {
@@ -79,10 +85,10 @@ export async function listTokens(owner: unknown): Promise<ListTokensResult> {
   if ("refused" in caller) return { ok: false, error: caller.refused };
   try {
     const tokens = await readTokens(await createClient(), caller.user.id);
-    return tokens ? { ok: true, tokens } : { ok: false, error: "failed" };
+    return tokens ? { ok: true, tokens } : { ok: false, error: await failedOrSignedOut() };
   } catch (error) {
     logTokenFailure("Capture token list", error);
-    return { ok: false, error: "failed" };
+    return { ok: false, error: await failedOrSignedOut() };
   }
 }
 
@@ -107,12 +113,12 @@ export async function revokeToken(owner: unknown, id: unknown): Promise<RevokeTo
       .select("id");
     if (error) {
       logTokenFailure("Capture token revoke", error);
-      return { ok: false, error: "failed" };
+      return { ok: false, error: await failedOrSignedOut() };
     }
     // No row: no such token, or it is someone else's. The two look the same.
     return data.length === 1 ? { ok: true } : { ok: false, error: "not_found" };
   } catch (error) {
     logTokenFailure("Capture token revoke", error);
-    return { ok: false, error: "failed" };
+    return { ok: false, error: await failedOrSignedOut() };
   }
 }

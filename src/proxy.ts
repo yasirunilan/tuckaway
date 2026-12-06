@@ -1,7 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/ended-marker";
 import { decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { sessionIsLive } from "@/lib/auth/session-ended";
 import { contentSecurityPolicy, CSP_HEADER, storageOrigin } from "@/lib/security/headers";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -42,8 +44,10 @@ export async function proxy(request: NextRequest) {
       getAll: () => request.cookies.getAll(),
       setAll(cookiesToSet, headers) {
         for (const cookie of cookiesToSet) {
-          // The page rendered after this proxy must see the new session too.
-          request.cookies.set(cookie.name, cookie.value);
+          // The page rendered after this proxy must see the new session too,
+          // or that there is none: a cleared cookie is taken off the request.
+          if (cookie.value) request.cookies.set(cookie.name, cookie.value);
+          else request.cookies.delete(cookie.name);
           refreshed.push(cookie);
         }
         Object.assign(cacheHeaders, headers);
@@ -52,13 +56,35 @@ export async function proxy(request: NextRequest) {
   });
 
   let signedIn = false;
+  let ended = false;
   try {
     // getClaims() checks the token's signature and refreshes an expired session.
     const { data, error } = await supabase.auth.getClaims();
     signedIn = !error && typeof data?.claims.sub === "string" && data.claims.sub.length > 0;
+    // The refresh token is gone: the session was ended, here or elsewhere,
+    // and this device is coming back after its access token ran out.
+    ended = !signedIn && error?.code === "refresh_token_not_found";
   } catch {
     // If the session cannot be checked, the visitor is treated as signed out.
     signedIn = false;
+  }
+
+  if (signedIn && (await sessionIsLive(supabase)) === false) {
+    // A good signature on a session the database says has ended ("Sign out
+    // everywhere" on another device, the account deleted). The visitor is
+    // signed out from here on: this browser's session cookies are cleared,
+    // on the reply and on the request, so no page or endpoint behind this
+    // proxy sees them. Any other answer, including none, lets the request
+    // through: the database still refuses its data, and an outage must not
+    // sign everyone out (threat 124).
+    signedIn = false;
+    ended = true;
+    try {
+      // "local": the service has nothing left to end. Never without a scope.
+      await supabase.auth.signOut({ scope: "local" });
+    } catch {
+      // The cookies stay; the next request is turned away the same way.
+    }
   }
 
   const decision = decideRoute(request.nextUrl.pathname, signedIn, request.nextUrl.search);
@@ -91,6 +117,9 @@ export async function proxy(request: NextRequest) {
   // refresh token works once, so dropping the new one would end the session.
   for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
   for (const [name, value] of Object.entries(cacheHeaders)) response.headers.set(name, value);
+  // Tells the sign-in page that this device's session was ended, so it can
+  // say so and clear this device's import records (see session-signal.tsx).
+  if (ended) response.cookies.set(SESSION_ENDED_COOKIE, "1", SESSION_ENDED_COOKIE_OPTIONS);
   // Replaces the fixed policy from next.config.ts on every reply that passes
   // through here, the proxy's own redirects and refusals included. The other
   // security headers come from next.config.ts alone.

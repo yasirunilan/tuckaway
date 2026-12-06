@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getUser } from "@/lib/auth/session";
+import { cookieSessionEnded } from "@/lib/auth/session-live";
 import { createClient } from "@/lib/supabase/server";
 
 import type { ImportDeps } from "./handlers";
@@ -14,4 +15,6 @@ export const importDeps: ImportDeps = {
   },
   log: (line) => console.log(line),
   now: Date.now,
+  // A request that failed because the session ended answers "signed out", not 500.
+  sessionEnded: cookieSessionEnded,
 };

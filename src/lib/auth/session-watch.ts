@@ -86,6 +86,32 @@ export function sessionVerifier(check: () => Promise<"same" | "changed" | "unkno
   };
 }
 
+/**
+ * How often a tab on the screen asks whether it is still signed in. "Sign
+ * out everywhere" on another device cannot reach this one, so without the
+ * question a page left open would show its items until its next request.
+ * About 12 requests an hour per visible tab. The architect's recommendation,
+ * awaiting the owner's decision (USE-48, question 5).
+ */
+export const VISIBLE_CHECK_MS = 5 * 60 * 1000;
+
+export type Timers = {
+  setInterval(run: () => void, ms: number): unknown;
+  clearInterval(timer: unknown): void;
+};
+
+/**
+ * Call `verify` every VISIBLE_CHECK_MS while `isVisible()` says the tab is on
+ * the screen; a hidden tab asks nothing and is asked again when it comes back
+ * to the front (SessionWatch's own check). Returns the function that stops it.
+ */
+export function checkWhileVisible(verify: () => void, isVisible: () => boolean, timers: Timers): () => void {
+  const timer = timers.setInterval(() => {
+    if (isVisible()) verify();
+  }, VISIBLE_CHECK_MS);
+  return () => timers.clearInterval(timer);
+}
+
 /** Tell the other tabs of this browser that the session may have changed. Says nothing else. */
 export function announceSessionChange(): void {
   if (typeof BroadcastChannel === "undefined") return;

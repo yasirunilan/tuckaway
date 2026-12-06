@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 
 import type { SearchLogger } from "./log";
 import { parseSearch, QUERY_MESSAGES, type QueryCode } from "./query";
@@ -25,6 +26,11 @@ export type SearchDeps = {
   now(): number;
   /** Keeps `task` running after the reply is sent. In the app this is Next.js `after`. */
   defer(task: Promise<unknown>): void;
+  /**
+   * Whether the session has ended, asked only before a server error is sent:
+   * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
+   */
+  sessionEnded?(): Promise<boolean>;
 };
 
 const HTTP_MESSAGES = {
@@ -109,6 +115,10 @@ function utcDay(now: number): string {
  * content (400). The reply never says whether the meaning half ran.
  */
 export async function handleSearch(request: Request, deps: SearchDeps): Promise<Response> {
+  return signedOutIfEnded(await search(request, deps), deps.sessionEnded);
+}
+
+async function search(request: Request, deps: SearchDeps): Promise<Response> {
   const started = deps.now();
   const ms = () => Math.max(0, deps.now() - started);
   const refused = (status: number, code: ErrorCode) => {

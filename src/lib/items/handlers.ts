@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 
 import { decodeCursor } from "./cursor";
 import { ItemsCursorError, listItems } from "./list";
@@ -11,6 +12,11 @@ export type ItemsDeps = {
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
   storageBase(): string;
   log(line: string): void;
+  /**
+   * Whether the session has ended, asked only before a server error is sent:
+   * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
+   */
+  sessionEnded?(): Promise<boolean>;
 };
 
 const NO_STORE = { "cache-control": "private, no-store" };
@@ -33,6 +39,10 @@ function refuse(status: number, code: keyof typeof MESSAGES): Response {
  * being ignored, so a later mistake cannot turn one into a filter.
  */
 export async function handleList(request: Request, deps: ItemsDeps): Promise<Response> {
+  return signedOutIfEnded(await list(request, deps), deps.sessionEnded);
+}
+
+async function list(request: Request, deps: ItemsDeps): Promise<Response> {
   try {
     const who = await deps.authenticate();
     if (!who) return Response.json(UNAUTHORIZED_BODY, { status: 401, headers: NO_STORE });

@@ -18,7 +18,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {} 
 // Server functions: never called while drawing.
 vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
 vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));
-vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn() }));
+vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn(), signOutEverywhere: vi.fn() }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const NOW = Date.parse("2026-12-05T12:00:00Z");
@@ -33,10 +33,22 @@ const USED = token(1, { label: "iPhone Shortcut", createdAt: "2026-12-05T08:00:0
 const NEVER = token(2, { label: "iPad", createdAt: "2026-11-28T09:00:00Z" });
 const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z", lastUsedAt: "2026-11-30T09:00:00Z", revokedAt: "2026-12-01T09:00:00Z" });
 
-function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection } = {}): string {
+type Everywhere = { open: boolean; busy?: boolean; problem?: "offline" | "server_error" | "signed_out" };
+
+function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection; everywhere?: Everywhere; importOnDevice?: boolean } = {}): string {
   const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
   const skipAiState = options.skipAi ?? initialSkipAiSection(false);
-  const props = { owner: OWNER, email: options.email === undefined ? "owner@example.com" : options.email, initial: state.tokens, skipAiByDefault: skipAiState.held, serverNow: NOW, state, skipAiState };
+  const props = {
+    owner: OWNER,
+    email: options.email === undefined ? "owner@example.com" : options.email,
+    initial: state.tokens,
+    skipAiByDefault: skipAiState.held,
+    serverNow: NOW,
+    state,
+    skipAiState,
+    everywhereState: options.everywhere,
+    importOnDevice: options.importOnDevice,
+  };
   return withoutFormScript(renderToStaticMarkup(createElement(SaveProvider, { initial: shared }, createElement(SettingsScreen, props))));
 }
 
@@ -396,7 +408,8 @@ describe("the New items section", () => {
       expect([...order].sort((x, y) => x - y)).toEqual(order);
       expect(section(html)).toMatch(/^<section aria-labelledby="new-items-heading"[^>]* class="mt-6">/);
       expect(html).toMatch(/<section id="save-from-other-apps" aria-labelledby="install-heading" class="mt-10 /);
-      expect(html).toContain('<h2 id="tokens-heading" class="mt-10 ');
+      // tabindex -1: "See your capture tokens" in the sign-out-everywhere sheet moves focus here.
+      expect(html).toContain('<h2 id="tokens-heading" tabindex="-1" class="mt-10 ');
     }
   });
 
@@ -490,5 +503,117 @@ describe("the New items section", () => {
 
   it("is gone with the rest when the tab is out of date", () => {
     expect(render(initialTokenScreen([]), { stale: true, skipAi: initialSkipAiSection(true) })).not.toContain("New items");
+  });
+});
+
+describe("sign out everywhere", () => {
+  const PARAGRAPH = "Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email.";
+  const NOTHING_CHANGED = "Nothing changed: you&#x27;re still signed in on every device.";
+  const account = (html: string) => html.match(/<section aria-labelledby="account-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
+  /** The sheet's own content, between its dialog tags. */
+  const sheet = (html: string) => html.match(/<dialog role="alertdialog"[\s\S]*?<\/dialog>/)?.[0] ?? "";
+  const open = (options: { tokens?: TokenSummary[] | null; busy?: boolean; problem?: Everywhere["problem"]; importOnDevice?: boolean } = {}) =>
+    sheet(render(initialTokenScreen(options.tokens === undefined ? [USED, NEVER, REVOKED] : options.tokens), { everywhere: { open: true, busy: options.busy, problem: options.problem }, importOnDevice: options.importOnDevice }));
+
+  it("sits under the unchanged account row: the paragraph, then an outlined button as wide as its label, not red", () => {
+    const html = account(render(initialTokenScreen([USED])));
+    const signOut = html.indexOf(">Sign out</button>");
+    const paragraph = html.indexOf(PARAGRAPH);
+    const button = html.indexOf(">Sign out everywhere</button>");
+    expect(signOut).toBeGreaterThan(0);
+    expect(paragraph).toBeGreaterThan(signOut);
+    expect(button).toBeGreaterThan(paragraph);
+    expect(html).toContain(`<p class="mt-6 px-4 text-body-sm text-muted md:px-0">${PARAGRAPH}</p>`);
+    const tag = html.match(/<button[^>]*>Sign out everywhere<\/button>/)?.[0] ?? "";
+    expect(tag).toContain("border-border-strong");
+    expect(tag).toContain("text-accent");
+    expect(tag).toContain("w-auto!");
+    expect(tag).not.toContain("danger");
+    // Closed: the dialog is drawn empty, with no role and no name.
+    expect(html).toMatch(/<dialog class="[^"]*"><\/dialog>/);
+  });
+
+  it("confirms once: heading, paragraph, the three lines with the live token count, the token link, danger button and Cancel", () => {
+    const html = open({ importOnDevice: true });
+    expect(html).toContain(">Sign out everywhere?</h2>");
+    expect(html).toContain("Every browser and the installed app, this one included, will need a new code from your email to get back in.");
+    expect(html).toContain("Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes.");
+    // Two live tokens; the revoked one is not counted.
+    expect(html).toContain("Your 2 active capture tokens keep working. Revoke any you don&#x27;t recognize.");
+    expect(html).toContain("See your capture tokens</button>");
+    expect(html).toContain("The import running on this device stops. Items it already saved stay.");
+    expect(html).toMatch(/<button type="button" class="min-h-\[3\.25rem\][^"]*bg-danger[^"]*">Sign out everywhere<\/button>/);
+    expect(html).toContain(">Cancel</button>");
+    expect(html).toContain('aria-label="Close"');
+    // No token label anywhere in the sheet.
+    for (const label of ["iPhone Shortcut", "iPad", "Old phone"]) expect(html).not.toContain(label);
+  });
+
+  it("is described by the paragraph and the lines that show, not by the token link", () => {
+    const html = open({ importOnDevice: true });
+    const ids = html.match(/aria-describedby="([^"]+)"/)?.[1].split(" ") ?? [];
+    expect(ids).toHaveLength(4);
+    const described = ids.map((id) => html.match(new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</p>`))?.[1] ?? "").join(" ");
+    expect(described).toContain("this one included");
+    expect(described).toContain("the next time they load anything");
+    expect(described).toContain("active capture tokens keep working");
+    expect(described).toContain("The import running on this device stops");
+    expect(described).not.toContain("See your capture tokens");
+    expect(open().match(/aria-describedby="([^"]+)"/)?.[1].split(" ")).toHaveLength(3);
+  });
+
+  it("words the token line for one token, none, and a list that could not be read", () => {
+    expect(open({ tokens: [USED] })).toContain("Your 1 active capture token keeps working. Revoke it if you don&#x27;t recognize it.");
+    const none = open({ tokens: [REVOKED] });
+    expect(none).toContain("You have no active capture tokens.");
+    expect(none).not.toContain("See your capture tokens");
+    const unread = open({ tokens: null });
+    expect(unread).toContain("Capture tokens keep working. Revoke any you don&#x27;t recognize.");
+    expect(unread).toContain("See your capture tokens</button>");
+  });
+
+  it("leaves out the import line when no import is on this device", () => {
+    expect(open({ importOnDevice: false })).not.toContain("The import running on this device stops");
+  });
+
+  it("while working: Signing out…, and nothing in the sheet can be pressed", () => {
+    const html = open({ busy: true });
+    expect(html).toContain(">Signing out…</button>");
+    expect(html).not.toContain(">Sign out everywhere</button>");
+    const disabled = [...html.matchAll(/<button[^>]*aria-disabled="true"[^>]*>/g)];
+    // Close, the token link, the danger button and Cancel.
+    expect(disabled).toHaveLength(4);
+    expect(html).not.toMatch(/<button[^>]* disabled=""/);
+  });
+
+  it.each([
+    ["offline", "Check your connection and try again."],
+    ["server_error", "Something went wrong on our side. Try again."],
+  ] as const)("on a failure (%s) says nothing changed, in the alert, and the button is the retry", (problem, ending) => {
+    const html = open({ problem });
+    const alert = html.match(/<div role="alert"[^>]*>([\s\S]*?)<\/div><button/)?.[1] ?? "";
+    expect(alert).toContain(`Couldn&#x27;t sign out everywhere. ${NOTHING_CHANGED} ${ending}`);
+    expect(alert).toMatch(/<svg/);
+    expect(html).toContain(">Sign out everywhere</button>");
+  });
+
+  it("when this browser was already signed out: says no other device was, with Sign in again, and the sheet stays", () => {
+    const html = open({ problem: "signed_out" });
+    expect(html).toContain("You&#x27;ve been signed out here, so no other device was signed out. Sign in again, then sign out everywhere.");
+    expect(html).toContain('<a href="/sign-in"');
+    expect(html).toContain(">Sign in again</a>");
+    expect(html).not.toContain("Signed out on every device");
+  });
+
+  it("is gone with the rest when the tab is out of date", () => {
+    expect(render(initialTokenScreen([USED]), { stale: true, everywhere: { open: true } })).not.toContain("Sign out everywhere");
+  });
+
+  it("loading the page: the paragraph, and a sunken 48 by 192px stand-in instead of a button that cannot work yet", () => {
+    const html = account(withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading))));
+    expect(html).toContain(PARAGRAPH);
+    expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-3 h-12 w-48 rounded-control bg-sunken md:mx-0"></div>');
+    expect(html).not.toContain(">Sign out everywhere</button>");
+    expect(html).toContain(">Sign out</button>");
   });
 });
