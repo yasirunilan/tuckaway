@@ -168,7 +168,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
   // The spacing of the design: 16px under the search box, 20px above "Recent".
   const notice =
     budget && paused ? (
-      <PausedNotice budget={budget} paused={paused} now={now} inBrowser={timeZone === undefined} where={{ place: "home" }} className="mt-4 mb-1 px-4 md:px-3" />
+      <PausedNotice budget={budget} paused={paused} now={now} inBrowser={timeZone === undefined} where={{ place: "home" }} className="mt-4 mb-5 px-4 md:px-3" />
     ) : null;
 
   return (

@@ -93,7 +93,7 @@ export function noticeText(
       line2:
         where.place === "home"
           ? "This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note."
-          : `This Tuckaway's daily AI limit is $0, so the ${n(where.waiting)} waiting won't be described. They're in your list.`,
+          : `This Tuckaway's daily AI limit is $0, so the ${n(where.waiting)} waiting won't be described. ${where.waiting === 1 ? "It's" : "They're"} in your list.`,
     };
   }
   if (paused === "deployment") {

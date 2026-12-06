@@ -52,7 +52,7 @@ describe("home's paused notice", () => {
     expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("Reading is paused"));
     expect(html.indexOf("Reading is paused")).toBeLessThan(html.indexOf(">Recent<"));
     // Never in UTC and never "midnight": the server's render has no time at all.
-    expect(html.slice(html.indexOf("mt-4 mb-1"), html.indexOf(">Recent<"))).not.toMatch(/midnight|UTC|\d:\d\d/);
+    expect(html.slice(html.indexOf("mt-4 mb-5"), html.indexOf(">Recent<"))).not.toMatch(/midnight|UTC|\d:\d\d/);
   });
 
   it("stops every spinner while paused, the import row's too", () => {
@@ -62,7 +62,7 @@ describe("home's paused notice", () => {
 
   it("is not a live region and has nothing to press", () => {
     const html = draw([pending()], user);
-    const notice = html.slice(html.indexOf("mt-4 mb-1"), html.indexOf("<p role=\"status\""));
+    const notice = html.slice(html.indexOf("mt-4 mb-5"), html.indexOf("<p role=\"status\""));
     expect(notice).toContain("Reading is paused");
     expect(notice).not.toMatch(/role="(status|alert)"|aria-live|<button|<a /);
   });

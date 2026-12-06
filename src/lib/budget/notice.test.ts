@@ -102,6 +102,7 @@ describe("noticeText", () => {
       "This Tuckaway has reached its daily AI limit. The 1 waiting is read after that by itself. You can close this screen.",
     );
     expect(noticeText(off, "off", { place: "import", waiting: 1200 }, NOW, false).line2).toBe("This Tuckaway's daily AI limit is $0, so the 1,200 waiting won't be described. They're in your list.");
+    expect(noticeText(off, "off", { place: "import", waiting: 1 }, NOW, false).line2).toBe("This Tuckaway's daily AI limit is $0, so the 1 waiting won't be described. It's in your list.");
   });
 });
 

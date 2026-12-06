@@ -1954,7 +1954,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 | Everyone | Reading is paused for everyone until 01:00 tomorrow | This Tuckaway has reached its daily AI limit. The 292 waiting are read after that by themselves. You can close this screen. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so the 292 waiting won't be described. They're in your list. |
 
-- "292" is the Waiting count and changes with it. With one waiting: "The 1 waiting is read after that by itself."
+- "292" is the Waiting count and changes with it. With one waiting: "The 1 waiting is read after that by itself." (user and everyone) and "… so the 1 waiting won't be described. It's in your list." (off).
 - "You can close this screen" replaces the old line's advice to keep it open, which is wrong while paused: keeping it open reads nothing faster.
 - When a later check says reading can go on, the old line comes back.
 - The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
