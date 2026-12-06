@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { requireUser } from "@/lib/auth/session";
 import { signInIfEnded } from "@/lib/auth/session-live";
+import { readOwnBudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog } from "@/lib/import/backlog";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
@@ -48,12 +49,29 @@ async function Import() {
   if (namesBearerScheme((await headers()).get("authorization"))) redirect(SIGN_IN_PATH);
   // Checks the session itself before it reads anything.
   const user = await requireUser();
-  const supabase = await createClient();
-  const [setting, backlog] = await Promise.all([readSkipAiByDefault(supabase, user.id), readImportBacklog(supabase)]);
+  const { setting, backlog, budget, loadedAt } = await readImportState(await createClient(), user.id);
   // A read that failed because the session ended goes to sign-in, not to a page that cannot save.
   if (setting === null) await signInIfEnded();
   return (
     // Keyed by the account: another account's import is a new screen, never this one updated.
-    <ImportScreen key={user.id} owner={user.id} skipAiByDefault={setting?.skipAiByDefault ?? null} backlogWaiting={backlog?.waiting ?? null} />
+    <ImportScreen
+      key={user.id}
+      owner={user.id}
+      skipAiByDefault={setting?.skipAiByDefault ?? null}
+      backlogWaiting={backlog?.waiting ?? null}
+      budget={budget}
+      serverNow={loadedAt}
+    />
   );
+}
+
+/** What the page starts from, read with the owner's own client, and when (the paused notice's first render needs the time). */
+async function readImportState(supabase: Awaited<ReturnType<typeof createClient>>, userId: string) {
+  const [setting, backlog, budget] = await Promise.all([
+    readSkipAiByDefault(supabase, userId),
+    readImportBacklog(supabase),
+    // The daily AI ceiling (USE-38): the owner's own use and whether reading is paused.
+    readOwnBudgetStatus(supabase, Date.now()),
+  ]);
+  return { setting, backlog, budget, loadedAt: Date.now() };
 }

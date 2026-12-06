@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AiAdapter } from "@/lib/ai/adapter";
+import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
 
 import { createRunState, enrichers as defaultEnrichers, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
@@ -104,6 +105,11 @@ export type WorkerDeps = {
   queue: Queue;
   /** Called once per run, before any job is claimed. May throw on bad settings. */
   createAi: () => AiAdapter;
+  /**
+   * The daily AI ceilings and prices. Called once per run, before any job is
+   * claimed. Throws `BudgetConfigError` on a wrong or missing setting.
+   */
+  readBudget: () => BudgetSettings;
   now: () => number;
   log: WorkerLogger;
   /**
@@ -113,7 +119,10 @@ export type WorkerDeps = {
   enrichers?: EnricherRegistry;
 };
 
-/** `released`: jobs handed back with their attempt, because the AI settings are wrong. */
+/**
+ * `released`: jobs handed back with their attempt, because the AI settings
+ * are wrong or a daily AI ceiling is reached (or could not be checked).
+ */
 export type WorkerCounts = { claimed: number; done: number; retried: number; failed: number; stale: number; released: number; errors: number };
 
 export type WorkerResult = WorkerCounts & {
@@ -160,6 +169,15 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   } catch {
     return finish("ai_config");
   }
+  // The same rule for the ceiling's settings: a wrong one stops paid calls,
+  // and never lifts the ceiling. Said once, by name and never by value.
+  let budget: BudgetSettings;
+  try {
+    budget = deps.readBudget();
+  } catch (error) {
+    deps.log({ event: "ai_settings_wrong", step: "budget", setting: error instanceof BudgetConfigError ? error.setting : "unknown" });
+    return finish("ai_config");
+  }
 
   const enrichers = deps.enrichers ?? defaultEnrichers;
   const itemKinds = supportedItemKinds(enrichers);
@@ -167,6 +185,26 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   // by one job stops the run from claiming more: each claim counts an
   // attempt, and the next call would meet the same answer.
   const run = createRunState();
+  // Before the run ends: what this run learned about the AI credit (USE-38),
+  // written for the job's own user only. A call answered "the account cannot
+  // pay" records `out` for that job's user; otherwise a job that went
+  // through fully (describe answered, and embed too when made) records `ok`
+  // for its user. Whether the credit has
+  // run out is worked out from all users' latest times, in the database
+  // function signed-in users call, never here. A write that fails is said in
+  // the log and changes nothing else: the next run tries again.
+  const settle = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
+    const state = run.creditOut ? { out: true, job: run.creditOut } : run.answered ? { out: false, job: run.answered } : null;
+    if (state) {
+      try {
+        await deps.queue.recordCredit(state);
+        if (state.out) deps.log({ event: "ai_credit", outcome: "out" });
+      } catch {
+        deps.log({ event: "ai_credit", outcome: "write_failed" });
+      }
+    }
+    return finish(status);
+  };
   while (settings.runBudgetMs - (deps.now() - started) >= settings.minRemainingMs) {
     let jobs;
     try {
@@ -178,18 +216,18 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
         itemKinds,
       });
     } catch {
-      return finish("queue_error");
+      return settle("queue_error");
     }
     if (jobs.length === 0) break;
     counts.claimed += jobs.length;
 
     const outcomes = await Promise.all(
-      jobs.map((job) => processJob(job, { queue: deps.queue, ai, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
+      jobs.map((job) => processJob(job, { queue: deps.queue, ai, budget, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
     );
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
-    if (run.describeSetting) return finish("ai_config");
-    if (run.busy) return finish("ai_busy");
+    if (run.describeSetting) return settle("ai_config");
+    if (run.busy) return settle("ai_busy");
   }
 
-  return finish("ok");
+  return settle("ok");
 }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { budgetArgs, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -86,8 +87,10 @@ export type FailOutcome = "retry" | "failed" | "stale";
  * the attempt its claim counted is returned and the job always goes back;
  * without, it is a failed attempt like any other, held back at least
  * `notBeforeSeconds` (at most an hour), and fails when no attempt is left.
+ * With `nextUtcDay` (which needs `giveBackAttempt`) the database holds the
+ * job until the next UTC midnight and ignores `notBeforeSeconds`.
  */
-export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number };
+export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean };
 
 /** `released`: back in the queue with its attempt given back. */
 export type ReleaseOutcome = "released" | "retry" | "failed" | "stale";
@@ -108,7 +111,7 @@ export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
  * details, so the original error is never kept, rethrown or logged.
  */
 export class QueueError extends Error {
-  constructor(operation: "claim" | "load" | "complete" | "fail" | "release" | "read_file") {
+  constructor(operation: "claim" | "load" | "complete" | "fail" | "release" | "read_file" | "budget" | "credit") {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
   }
@@ -132,6 +135,19 @@ export type Queue = {
    * when storage fails or takes too long.
    */
   readFile(job: ClaimedJob, path: string, options: ReadFileOptions): Promise<FileRead>;
+  /**
+   * Whether the job's user, and the deployment, are under today's ceilings,
+   * counting `pending` tokens this job has spent but not written yet. Throws
+   * `QueueError` when the check cannot be made; the caller then makes no
+   * paid call.
+   */
+  checkBudget(job: ClaimedJob, pending: TokenUsage, budget: BudgetSettings): Promise<BudgetVerdict>;
+  /**
+   * Record, for the job's own user only, that a call of theirs was answered
+   * "the account cannot pay" (`out`) or that a describe call of theirs was
+   * answered (`!out`). Throws `QueueError` when it cannot be written.
+   */
+  recordCredit(state: { out: boolean; job: ClaimedJob }): Promise<void>;
 };
 
 /** The one bucket that holds saved images. */
@@ -279,10 +295,33 @@ export function createQueue(
         p_ai_input_tokens: release.aiInputTokens,
         p_ai_output_tokens: release.aiOutputTokens,
         p_embedding_tokens: release.embeddingTokens,
+        p_next_utc_day: release.nextUtcDay === true,
       }).abortSignal(signal));
       const outcome = z.enum(["released", "retry", "failed", "stale"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("release");
       return outcome.data;
+    },
+
+    async checkBudget(job, pending, budget) {
+      // The job's own user's row for the UTC day, and no other.
+      const { data, error } = await bounded("budget", timeoutMs, (signal) => client.rpc("ai_budget_for_job", {
+        p_user_id: job.userId,
+        p_pending_input: pending.aiInputTokens,
+        p_pending_output: pending.aiOutputTokens,
+        p_pending_embed: pending.embeddingTokens,
+        ...budgetArgs(budget),
+      }).abortSignal(signal));
+      const verdict = z.enum(["open", "user"]).safeParse(data);
+      if (error || !verdict.success) throw new QueueError("budget");
+      return verdict.data;
+    },
+
+    async recordCredit(state) {
+      const { error } = await bounded("credit", timeoutMs, (signal) => client.rpc("record_ai_credit", {
+        p_user_id: state.job.userId,
+        p_out: state.out,
+      }).abortSignal(signal));
+      if (error) throw new QueueError("credit");
     },
 
     async readFile(job, path, { maxBytes, signal }) {

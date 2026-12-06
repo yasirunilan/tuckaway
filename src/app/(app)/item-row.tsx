@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
+import { CheckCircleIcon, ErrorIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon } from "@/components/icons";
 import {
   clearDeletedNotice,
   deletedFor,
@@ -20,6 +20,8 @@ import {
 } from "@/lib/items/opened";
 import { rowView, type ListItem } from "@/lib/items/summary";
 import { relativeTime } from "@/lib/items/time";
+
+import { WaitingIcon } from "./budget-notice";
 
 // One row of saved items, as the home list and the search results both draw
 // it, and the label above a group of rows.
@@ -247,10 +249,7 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
                 {view.status.tone === "danger" ? (
                   <ErrorIcon />
                 ) : (
-                  <>
-                    <SpinnerIcon className="animate-spin motion-reduce:hidden" />
-                    <ClockIcon className="hidden motion-reduce:block" />
-                  </>
+                  <WaitingIcon />
                 )}
                 {view.status.text}
               </MetaPart>

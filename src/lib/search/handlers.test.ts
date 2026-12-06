@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
@@ -64,7 +65,7 @@ function embedder(answer: (text: string) => Promise<EmbedResult | null>): { embe
 const vector = (embedding: number[] = VECTOR, tokens = 9): EmbedResult => ({ embedding, dimensions: embedding.length, model: "test/embed", tokens });
 
 function on(model: Embedder, settings: Partial<SearchSettings> = {}): () => Meaning {
-  return () => ({ state: "on", embedder: model, settings: { ...DEFAULT_SEARCH_SETTINGS, ...settings } });
+  return () => ({ state: "on", embedder: model, settings: { ...DEFAULT_SEARCH_SETTINGS, ...settings }, budget: FAR_CEILINGS });
 }
 
 beforeEach(() => {
@@ -98,6 +99,7 @@ async function expectRefused(response: Response, status: number, code: string) {
   expect(calls.search).toEqual([]);
   expect(calls.usage).toEqual([]);
   expect(calls.record).toEqual([]);
+  expect(calls.budget).toEqual([]);
 }
 
 function expectNoLeak() {
@@ -350,6 +352,48 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     await searchFor({ q: QUERY });
     expect(model.asked).toHaveLength(1);
     expect(embedOf()).toBe("ok");
+  });
+
+  it.each([
+    ["user", "ceiling", "at the user's daily AI ceiling"],
+    ["credit", "credit_out", "while the AI credit has run out"],
+  ])("%s: %s: calls no provider, searches by keyword, and replies in the same shape", async (verdict, outcome) => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
+    // Far ceilings and prices of 0 in these tests: the user's case sets their own ceiling to 0, the credit case sends its bit.
+    if (verdict === "user") meaning = () => ({ state: "on", embedder: model.embedder, settings: DEFAULT_SEARCH_SETTINGS, budget: { ...FAR_CEILINGS, userCeilingUsd: 0 } });
+    use({ budget: { data: [{ input_tokens: 5, output_tokens: 5, embedding_tokens: 5, credit_out: verdict === "credit" }], error: null }, search: [{ data: [row()], error: null }] });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(Object.keys(body).sort()).toEqual(["items", "more", "owner"]);
+    expect(body.items).toHaveLength(1);
+    expect(model.asked).toEqual([]);
+    expect(calls.record).toEqual([]);
+    expect(calls.search[0].args.p_embedding).toBeNull();
+    // Read with the caller's own session, which names no user.
+    // Asked with no argument: nothing the app sends can change what it reveals.
+    expect(calls.budget).toEqual([{ args: undefined }]);
+    expect(embedOf()).toBe(outcome);
+  });
+
+  it("when the ceiling cannot be read: calls no provider", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
+    use({ budget: { data: null, error: { code: "XX000", message: "SENTINEL" } }, search: [{ data: [row()], error: null }] });
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(model.asked).toEqual([]);
+    expect(embedOf()).toBe("skipped");
+    expectNoLeak();
+  });
+
+  it("when the ceiling's answer cannot be used: calls no provider", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
+    use({ budget: { data: [{ input_tokens: -1, output_tokens: 0, embedding_tokens: 0, credit_out: "maybe" }], error: null }, search: [{ data: [], error: null }] });
+    await searchFor({ q: QUERY });
+    expect(model.asked).toEqual([]);
+    expect(embedOf()).toBe("skipped");
   });
 
   it("with the cap set to 0: the same as no model, and no counter read", async () => {

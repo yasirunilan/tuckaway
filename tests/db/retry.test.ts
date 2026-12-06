@@ -6,6 +6,7 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapterFromConfig } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
@@ -548,7 +549,7 @@ describe("a retried item and the queue", () => {
           return [{ jobId: job.id, userId: job.user_id, itemId: job.item_id, kind: job.kind, attempts: job.attempts, maxAttempts: job.max_attempts, lockToken: job.lock_token }];
         },
       };
-      const result = await runWorker({ queue: ours, createAi: () => createAiAdapterFromConfig(readAiConfig({ AI_DESCRIBE_PROVIDER: "fake" })), now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY });
+      const result = await runWorker({ queue: ours, createAi: () => createAiAdapterFromConfig(readAiConfig({ AI_DESCRIBE_PROVIDER: "fake" })), readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY });
       expect(result).toMatchObject({ status: "ok", claimed: 1, done: 1, failed: 0, errors: 0 });
     });
     expect(await statusOf(itemId)).toBe("ready");

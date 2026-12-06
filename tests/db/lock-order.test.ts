@@ -170,6 +170,7 @@ const releaseArgs = (running: Running, giveBack: boolean) => ({
   p_ai_input_tokens: 0,
   p_ai_output_tokens: 0,
   p_embedding_tokens: 0,
+  p_next_utc_day: false,
 });
 
 // ---------------------------------------------------------------------------

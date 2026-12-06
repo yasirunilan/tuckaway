@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 
-import { ClockIcon, ImagesIcon, SpinnerIcon } from "@/components/icons";
+import { ImagesIcon } from "@/components/icons";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { relativeTime } from "@/lib/items/time";
+
+import { WaitingIcon } from "./budget-notice";
 
 // Home's import row (docs/DESIGN.md, "Home during an import", variant B):
 // imported images still waiting to be read, folded into one row that is
@@ -38,8 +40,7 @@ export function ImportRow({ backlog, now, timeZone }: { backlog: ImportBacklog; 
         <p className="mt-1 flex items-start gap-1.5 text-meta text-pending">
           {/* Icons keep their size and sit on the first line, however the words wrap. */}
           <span className="mt-px shrink-0">
-            <SpinnerIcon className="animate-spin motion-reduce:hidden" />
-            <ClockIcon className="hidden motion-reduce:block" />
+            <WaitingIcon />
           </span>
           <span>
             {n(read)} of {n(backlog.total)} read · {importedWhen(backlog.latest, now, timeZone)}

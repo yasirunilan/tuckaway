@@ -7,6 +7,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ErrorIcon, ImagesIcon, PadlockIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { pausedNow } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { fetchMore } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, type ListState } from "@/lib/items/list-state";
@@ -15,6 +17,7 @@ import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
+import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { InstallHint } from "./install-guidance";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
@@ -129,6 +132,8 @@ type ItemListProps = {
   serverNow: number;
   /** Imported images waiting to be read, drawn as one row first under "Recent" (USE-24). */
   importBacklog?: ImportBacklog | null;
+  /** The daily AI ceiling as the server last saw it (USE-38). Null when it could not be read. */
+  budget?: BudgetStatus | null;
   /** For tests: the search to start from. In the app a search always starts empty. */
   search?: SearchState;
 };
@@ -144,7 +149,7 @@ export function ItemList(props: ItemListProps) {
 }
 
 /** What was saved in this visit, then what the server sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog = null, search }: ItemListProps) {
+function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: firstBudget = null, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
@@ -156,6 +161,15 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, search }:
   const items = useSeen(owner, loaded);
   useReturnFocus(owner, loaded);
   useClearDeletedOnLeave();
+  // Kept up to date by "Show more", whose reply carries it while a row waits.
+  const [budget, setBudget] = useState(firstBudget);
+  // The user's own pause and "off" only while something waits: with nothing
+  // pending there is nothing paused to explain. AI credit that has run out is
+  // shown to every signed-in user, waiting or not, since it also turns search
+  // to keywords. A pause ends at its time even if no reply says so.
+  const waiting = importBacklog !== null || items.some((item) => item.status === "pending");
+  const current = pausedNow(budget, now);
+  const paused = current === "credit" || waiting ? current : null;
 
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;
@@ -167,6 +181,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, search }:
       dispatch({ type: "account_changed" });
       return;
     }
+    if (page && typeof page === "object" && page.budget) setBudget(page.budget);
     setHeld((current) => {
       if (page === "signed_out") return setMore(current, owner, "signed_out");
       return page ? appendPage(current, owner, page) : setMore(current, owner, "failed");
@@ -177,10 +192,18 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, search }:
   // images still waiting to be read are not nothing: they have their row.
   if (items.length === 0 && !importBacklog) return <EmptyState owner={owner} />;
 
+  // The spacing of the design: 16px under the search box, 20px above "Recent".
+  const notice =
+    budget && paused ? (
+      <PausedNotice budget={budget} paused={paused} now={now} inBrowser={timeZone === undefined} where={{ place: "home" }} className="mt-4 mb-5 px-4 md:px-3" />
+    ) : null;
+
   return (
-    <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search}>
-      {(searching) => <RecentList list={list} items={items} importBacklog={importBacklog} now={now} timeZone={timeZone} searching={searching} onShowMore={showMore} />}
-    </SearchArea>
+    <ReadingPaused value={paused !== null}>
+      <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search} notice={notice}>
+        {(searching) => <RecentList list={list} items={items} importBacklog={importBacklog} now={now} timeZone={timeZone} searching={searching} onShowMore={showMore} />}
+      </SearchArea>
+    </ReadingPaused>
   );
 }
 

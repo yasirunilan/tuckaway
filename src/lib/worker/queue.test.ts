@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
 import type { AiAdapter } from "@/lib/ai/adapter";
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 
 import { createQueue, DEFAULT_DB_TIMEOUT_MS, QueueError, type ClaimedJob, type Queue } from "./queue";
 import { runWorker } from "./run";
@@ -46,6 +47,7 @@ const CALLS: [name: string, call: (queue: Queue) => Promise<unknown>][] = [
   ["loadItem", (queue) => queue.loadItem(job)],
   ["completeJob", (queue) => queue.completeJob(job, { content: null, embedding: null, ...usage })],
   ["failJob", (queue) => queue.failJob(job, { code: "internal", retryable: true, ...usage })],
+  ["checkBudget", (queue) => queue.checkBudget(job, usage, FAR_CEILINGS)],
 ];
 
 describe.each([
@@ -74,7 +76,7 @@ describe.each([
       },
     };
     const started = Date.now();
-    const result = await runWorker({ queue, createAi: () => ai, now: Date.now, log: () => {} });
+    const result = await runWorker({ queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {} });
     expect(Date.now() - started).toBeLessThan(1000);
     expect(result).toMatchObject({ status: "queue_error", claimed: 0 });
   });
@@ -99,7 +101,7 @@ describe("a database that stops answering after the claim", () => {
       },
     };
     const started = Date.now();
-    const result = await runWorker({ queue, createAi: () => ai, now: Date.now, log: () => {} });
+    const result = await runWorker({ queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {} });
     // One load and one failJob, each bounded.
     expect(Date.now() - started).toBeLessThan(1500);
     expect(result).toMatchObject({ status: "ok", claimed: 1, done: 0, errors: 1 });

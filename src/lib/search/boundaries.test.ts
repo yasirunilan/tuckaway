@@ -60,7 +60,8 @@ describe("search code", () => {
 
   it("reaches the AI provider only through the adapter", () => {
     const imports = server.flatMap((file) => [...code(file).matchAll(/from "(@\/lib\/ai\/[^"]+)"/g)].map((match) => match[1]));
-    expect(new Set(imports)).toEqual(new Set(["@/lib/ai/adapter", "@/lib/ai/config"]));
+    // budget.ts holds the ceiling's settings and prices; it calls no provider.
+    expect(new Set(imports)).toEqual(new Set(["@/lib/ai/adapter", "@/lib/ai/budget", "@/lib/ai/config"]));
   });
 
   it("offers POST only, so a query can never arrive in an address", () => {

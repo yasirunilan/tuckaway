@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { parseBudgetStatus } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
 import type { Fetcher } from "@/lib/save/client";
 
 // The import screen's calls to the app (USE-24). Each names the account the
@@ -58,12 +60,19 @@ const counts = z.object({ pending: z.number().int().nonnegative(), ready: z.numb
 export type ReadCounts = z.infer<typeof counts>;
 
 /** The import's items by status. While any are pending, the server may start reading them. Never throws. */
-export async function checkImport(fetcher: Fetcher, id: string, owner: string): Promise<{ ok: true; counts: ReadCounts } | { ok: false; error: CallError }> {
+export async function checkImport(
+  fetcher: Fetcher,
+  id: string,
+  owner: string,
+): Promise<{ ok: true; counts: ReadCounts; budget: BudgetStatus | null } | { ok: false; error: CallError }> {
   try {
     const response = await post(fetcher, `/api/imports/${encodeURIComponent(id)}/check`, {}, owner);
     if (response.status !== 200) return { ok: false, error: await errorOf(response) };
-    const parsed = counts.safeParse(await response.json());
-    return parsed.success ? { ok: true, counts: parsed.data } : { ok: false, error: "failed" };
+    const body: unknown = await response.json();
+    const parsed = counts.safeParse(body);
+    // The daily AI ceiling, while images wait (USE-38). A field that cannot be read is no news.
+    const budget = parseBudgetStatus((body as { budget?: unknown } | null)?.budget);
+    return parsed.success ? { ok: true, counts: parsed.data, budget } : { ok: false, error: "failed" };
   } catch {
     return { ok: false, error: "failed" };
   }

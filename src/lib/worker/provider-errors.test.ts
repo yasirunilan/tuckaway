@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
 import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, type FakeFailure, type FakeMeter } from "@/lib/ai/fake";
 
@@ -109,6 +110,10 @@ function memoryQueue(count: number) {
     async readFile() {
       return { status: "missing" };
     },
+    async checkBudget() {
+      return "open";
+    },
+    async recordCredit() {},
   };
   return {
     queue,
@@ -147,7 +152,7 @@ function run(memory: ReturnType<typeof memoryQueue>, ai: AiAdapter, options: { r
     lines.push(fields);
     write(fields);
   };
-  const result = runWorker({ queue: memory.queue, createAi: () => ai, now: Date.now, log, enrichers: options.enrichers }, { runConcurrency: options.runConcurrency ?? 1 });
+  const result = runWorker({ queue: memory.queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log, enrichers: options.enrichers }, { runConcurrency: options.runConcurrency ?? 1 });
   return { result, lines, written };
 }
 
