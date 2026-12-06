@@ -51,22 +51,50 @@ drop policy items_delete_own on public.items;
 revoke delete on public.items from authenticated;
 
 -- ---------------------------------------------------------------------------
--- private.item_id_deleted: whether an id has been deleted. For
--- capture_with_token, which runs as the service role, and the service role has
--- no privilege on item_deletions. Answers a yes or a no and nothing else.
+-- private.item_id_deleted: whether `p_id` is one of `p_user_id`'s deleted
+-- items. For capture_with_token, which runs as the service role, and the
+-- service role has no privilege on item_deletions. Only that owner's ids: an
+-- answer about another account's would let a token at its ceiling tell a
+-- deleted id from an unused one. Answers a yes or a no and nothing else.
 -- ---------------------------------------------------------------------------
-create function private.item_id_deleted(p_id uuid)
+create function private.item_id_deleted(p_user_id uuid, p_id uuid)
 returns boolean
 language sql
 stable
 security definer
 set search_path = ''
 as $$
-  select exists (select 1 from public.item_deletions d where d.item_id = p_id);
+  select exists (select 1 from public.item_deletions d where d.item_id = p_id and d.user_id = p_user_id);
 $$;
 
-revoke execute on function private.item_id_deleted(uuid) from public, anon, authenticated;
-grant execute on function private.item_id_deleted(uuid) to service_role;
+revoke execute on function private.item_id_deleted(uuid, uuid) from public, anon, authenticated;
+grant execute on function private.item_id_deleted(uuid, uuid) to service_role;
+
+-- ---------------------------------------------------------------------------
+-- capture_id_deleted: whether `p_id` is a deleted item of the live token's
+-- owner. Asked before an upload link is signed on the token path, so a
+-- replayed image upload cannot put a deleted image's file back in storage
+-- (threats 46 and 115). The owner comes from the token, never from a
+-- parameter, and the answer is a yes or a no about that owner's ids only.
+-- For the service role only; a signed-in session reads its own tombstones.
+-- ---------------------------------------------------------------------------
+create function public.capture_id_deleted(p_token_hash text, p_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+      from public.capture_tokens t
+      join public.item_deletions d on d.user_id = t.user_id
+     where t.token_hash = p_token_hash and t.revoked_at is null and d.item_id = p_id
+  );
+$$;
+
+revoke execute on function public.capture_id_deleted(text, uuid) from public, anon, authenticated;
+grant execute on function public.capture_id_deleted(text, uuid) to service_role;
 
 -- ---------------------------------------------------------------------------
 -- items_after_insert: refuse a deleted id first
@@ -119,8 +147,8 @@ revoke all on function private.items_after_insert() from public, anon, authentic
 -- capture_with_token: a deleted id is a conflict
 --
 -- The function as in 20261206170000_skip_ai_by_default.sql, with two steps
--- added. A deleted id is answered 'conflict' before the ceiling is looked at,
--- as an id in another account is. And `on conflict (id) do nothing` does not
+-- added. One of the owner's own deleted ids is answered 'conflict' before the
+-- ceiling is looked at. And `on conflict (id) do nothing` does not
 -- catch an error raised by a trigger, so a delete that commits while this
 -- insert waits on the id is caught around the insert and answered the same.
 --
@@ -173,8 +201,12 @@ begin
     return 'duplicate';
   end if;
 
-  -- Deleted, by this owner or another: refused, whoever asks (threat 115).
-  if private.item_id_deleted(p_id) then
+  -- One of this owner's deleted items: refused, before the ceiling, so a
+  -- replay at the ceiling is not told to try again tomorrow (threat 115).
+  -- Another account's deleted id is not looked at here: at the ceiling it is
+  -- answered like an unused id, and below it the insert trigger refuses it
+  -- like any taken id.
+  if private.item_id_deleted(v_user_id, p_id) then
     return 'conflict';
   end if;
 

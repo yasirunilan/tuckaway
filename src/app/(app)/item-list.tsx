@@ -17,7 +17,7 @@ import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
 import { ImportRow } from "./import-row";
 import { InstallHint } from "./install-guidance";
-import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useReturnFocus, useSeen } from "./item-row";
+import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 
@@ -153,6 +153,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, search }:
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded);
   useReturnFocus(owner, loaded);
+  useClearDeletedOnLeave();
 
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;
@@ -248,6 +249,7 @@ function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
   useReturnFocus(owner, saved);
+  useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
   return (
     // The search box stays above all of it: a search may work when the list did not.

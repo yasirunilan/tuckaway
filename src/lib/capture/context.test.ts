@@ -26,7 +26,9 @@ function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknow
   const selected: string[] = [];
   const client = {
     storage: { from: () => storage },
-    from: () => ({
+    from: (table: string) => ({
+      // The caller's own tombstones (USE-45): none here.
+      select: () => ({ eq: () => ({ abortSignal: () => ({ maybeSingle: async () => (table === "item_deletions" ? { data: null, error: null } : { data: null, error: { message: "no" } }) }) }) }),
       insert: (row: { skip_ai?: boolean }) => ({
         select: (columns: string) => ({
           abortSignal: () => ({

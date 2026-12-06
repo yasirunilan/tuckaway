@@ -91,6 +91,16 @@ export function useReturnFocus(owner?: string, rows: readonly ListItem[] = []) {
 }
 
 /**
+ * Leaving home takes "Item deleted." away. For the component that stays
+ * mounted for as long as home is shown, whatever it draws: a layout effect's
+ * cleanup runs when the router hides home, not when the list inside swaps
+ * for the empty state.
+ */
+export function useClearDeletedOnLeave() {
+  useLayoutEffect(() => () => clearDeletedNotice(), []);
+}
+
+/**
  * "Item deleted.", under the search box or at the top of the empty state,
  * after the item page deleted an item. Not a toast: it stays until the owner
  * types a search, saves, asks for more, or leaves home. Read out once from a
@@ -99,15 +109,18 @@ export function useReturnFocus(owner?: string, rows: readonly ListItem[] = []) {
  * so it is heard once either way. Fixed words only.
  */
 export function DeletedLine({ owner, className }: { owner: string; className: string }) {
+  // The same on the server, where nothing is ever noted: only the item page,
+  // in the browser, notes a delete.
   const notice = useSyncExternalStore(
     watchSeen,
     () => deletedNoticeFor(owner),
-    () => null,
+    () => deletedNoticeFor(owner),
   );
   const line = useRef<HTMLParagraphElement>(null);
 
-  // Leaving home takes the line away.
-  useLayoutEffect(() => () => clearDeletedNotice(), []);
+  // Not cleared when this unmounts: deleting the last item swaps the list for
+  // the empty state as home is shown again, and the line must survive that.
+  // Leaving home clears it (`useClearDeletedOnLeave`).
 
   const mode = notice?.mode ?? null;
   useEffect(() => {

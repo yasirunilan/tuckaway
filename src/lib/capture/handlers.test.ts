@@ -24,6 +24,8 @@ function fakeBackend() {
   const imports = new Map<string, string>();
   /** Imports that already hold 1,000 images. */
   const fullImports = new Set<string>();
+  /** Deleted item id to its owner: the tombstones (USE-45). */
+  const deleted = new Map<string, string>();
   let failing = false;
   // The owners whose "Don't analyze new items" is on. The database fills a
   // missing skip_ai from it; the fake does the same in what it answers.
@@ -50,12 +52,16 @@ function fakeBackend() {
       signed.push(path);
       return { url: `https://storage.invalid/upload/${path}?token=t` };
     },
+    async idDeleted(id) {
+      if (failing) throw new CaptureBackendError("lookup");
+      return deleted.get(id) === userId;
+    },
     async fileInfo(path) {
       return files.get(path) ?? null;
     },
   });
 
-  return { items, files, signed, imports, fullImports, settingOn, context, fail: () => (failing = true) };
+  return { items, files, signed, imports, fullImports, settingOn, deleted, context, fail: () => (failing = true) };
 }
 
 let backend: ReturnType<typeof fakeBackend>;
@@ -365,6 +371,22 @@ describe("images", () => {
   it("answers 409 when a file is already there", async () => {
     backend.files.set(path, { size: 10, contentType: "image/png" });
     await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+  });
+
+  it("gives no link for one of the caller's deleted items: the save's own 409, and nothing is signed (USE-45)", async () => {
+    backend.deleted.set(ID, USER);
+    await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "id_conflict");
+    expect(backend.signed).toEqual([]);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ event: "upload_reserve", outcome: "conflict" });
+    // Another account's tombstone is not the caller's to know about.
+    backend.deleted.set(OTHER_ID, OTHER);
+    expect((await upload({ contentType: "image/png", size: 10, id: OTHER_ID })).status).toBe(200);
+  });
+
+  it("answers 500 when the tombstone cannot be read, and signs nothing", async () => {
+    backend.fail();
+    await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 500, "server_error");
+    expect(backend.signed).toEqual([]);
   });
 
   it("confirms an uploaded image and points the item at the rebuilt path", async () => {

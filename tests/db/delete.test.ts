@@ -29,6 +29,8 @@ delete process.env.SUPABASE_SECRET_KEY;
 
 const { DELETE: deleteRoute } = await import("@/app/api/items/[id]/route");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
+const { POST: imageLinkRoute } = await import("@/app/api/items/[id]/image-link/route");
+const { loadItemPage } = await import("@/lib/items/deps");
 
 // The database's owner, for what neither signed-in users nor the service role may read.
 const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
@@ -224,6 +226,25 @@ describe("the owner deletes an item through the app", () => {
     const { id, path } = await image(a);
     expect((await admin.storage.from("items").remove([path])).error).toBeNull();
     expect((await traces(id, path)).files).toBe(0);
+    expect((await ask(a, id)).status).toBe(200);
+    expect(await traces(id, path)).toEqual(GONE);
+  });
+
+  it("an image left without its file, by a delete whose storage call finished after the 500: the page shows no picture, and deleting again finishes it", async () => {
+    const { id, path } = await image(a);
+    // The half-finished state: storage removed the file late, the row stayed.
+    expect((await admin.storage.from("items").remove([path])).error).toBeNull();
+    // The item page loads it with no picture link, the existing "Couldn't show this image." state.
+    const loaded = await withJar(a.jar, () => loadItemPage(id));
+    expect(loaded.result).toMatchObject({ id, kind: "image", image: { url: null } });
+    // Asking for a new link is "not found", which the page shows as that same state, not a missing page.
+    const link = await withJar(a.jar, () =>
+      imageLinkRoute(
+        new Request(`http://localhost:3000/api/items/${id}/image-link`, { method: "POST", headers: { ...PAGE_HEADERS, "content-type": "application/json", "x-tuckaway-account": a.id }, body: "{}" }),
+        { params: Promise.resolve({ id }) },
+      ),
+    );
+    expect(link.status).toBe(404);
     expect((await ask(a, id)).status).toBe(200);
     expect(await traces(id, path)).toEqual(GONE);
   });

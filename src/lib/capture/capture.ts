@@ -8,7 +8,8 @@ export type CaptureResult =
 
 export type ReserveResult =
   | { outcome: "reserved"; id: string; upload: { url: string; method: "PUT"; contentType: ImageType } }
-  | { outcome: "upload_exists" };
+  | { outcome: "upload_exists" }
+  | { outcome: "conflict" };
 
 /**
  * Where an image lives. Every part comes from the server: the folder is the
@@ -69,6 +70,10 @@ export async function reserveUpload(
   newId: () => string = () => crypto.randomUUID(),
 ): Promise<ReserveResult> {
   const id = input.id ?? newId();
+  // A deleted item's id gets no link: the save would be refused, and the file
+  // would be left in storage with no item (threats 46 and 115). Only an id
+  // the client chose can be one.
+  if (input.id !== undefined && (await ctx.idDeleted(id))) return { outcome: "conflict" };
   const signed = await ctx.createUploadUrl(imagePath(ctx.userId, id, input.contentType));
   if (signed === "exists") return { outcome: "upload_exists" };
   return { outcome: "reserved", id, upload: { url: signed.url, method: "PUT", contentType: input.contentType } };

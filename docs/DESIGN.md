@@ -2167,9 +2167,10 @@ Built as specified above, with these notes for review:
 - **What is described.** The dialog is described by the paragraph, then the pending line and the provider line when they show. The title is a `<bdi>` in a paragraph with no id.
 - **Bottom space.** The item page's column keeps its existing 64px bottom padding below "Delete item" instead of 40px plus the safe area.
 - **Deleted rows** are left out when home and search draw their rows; the rows held in memory keep the deleted one, with its expired picture link, until home reloads, because its place is what focus goes back to. The count line counts what is drawn; results whose only match was deleted show "No matches", whose heading takes the focus.
-- **"Item deleted."** is one component for home's list, search results and the empty state. On the empty state it sits above the empty state's own 120px top space, not in place of it.
+- **"Item deleted."** is one component for home's list, search results and the empty state. On the empty state it sits above the empty state's own 120px top space, not in place of it. It is cleared when home is left, by the list component that stays mounted, not when the line itself unmounts: QA found that deleting the last item swapped the list for the empty state as home was shown again and the line was lost (fixed in round 1).
+- **A delete that half finished.** If storage removes an image's file after the route has stopped waiting, the page has already said "Couldn't delete this item. It is still saved. Something went wrong on our side. Try again." The item is still there, without its picture: its page shows the existing "Couldn't show this image." state, and "Delete item" finishes the delete. "It is still saved." stays true of the item; it is not true of the picture. No new state was designed for this.
 - **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.
-- **Not checked in a browser by the developer.** The states were checked by render tests only (`delete-item.test.ts`), including hostile titles; the focus moves and announcements need QA in a browser.
+- **Checked by render tests** (`delete-item.test.ts`, `item-list.test.ts`), including hostile titles; the focus moves and announcements are checked in a browser by QA.
 - **Awaiting the owner's decision** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
 
 ## Accessibility checks

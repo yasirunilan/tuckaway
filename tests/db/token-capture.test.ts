@@ -9,7 +9,7 @@ import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 
 // Saving with a capture token: the real route handlers, behind the real
 // proxy, against the local database and storage. A token request carries an
@@ -782,6 +782,80 @@ describe("the daily ceiling", () => {
     expect(await added(a)).toEqual([]);
     // A signed-in capture does not depend on the setting.
     expect((await capture({ kind: "note", note: "by hand" }, { session: a })).status).toBe(201);
+  });
+});
+
+describe("a deleted item's id (USE-45)", () => {
+  /** A note of `user`'s, deleted by its owner as the app does. */
+  async function deletedNote(user: SessionUser): Promise<string> {
+    const id = randomUUID();
+    const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note: "gone", skip_ai: true });
+    if (inserted.error) throw new Error(`note: ${inserted.error.message}`);
+    expect((await user.client.rpc("delete_item", { p_item_id: id })).data).toBe("deleted");
+    return id;
+  }
+
+  it("gets no upload link, by token or by session: the save's own 409, and no file appears", async () => {
+    const id = await deletedNote(a);
+    const filesBefore = await filesOf(a);
+    const byToken = await reserve({ contentType: "image/png", size: 68, id }, { token: tokenA.token });
+    expect(byToken.status).toBe(409);
+    expect((await byToken.json()).error).toBe("id_conflict");
+    const bySession = await reserve({ contentType: "image/png", size: 68, id }, { session: a, headers: { "x-tuckaway-account": a.id } });
+    expect(bySession.status).toBe(409);
+    expect((await bySession.json()).error).toBe("id_conflict");
+    expect(await filesOf(a)).toEqual(filesBefore);
+    expect(await itemById(id)).toBeNull();
+    // A fresh id still gets a link, so the refusals are about the deleted id.
+    expect((await reserve({ contentType: "image/png", size: 68, id: randomUUID() }, { token: tokenA.token })).status).toBe(200);
+  });
+
+  it("is answered conflict at the token ceiling, not over_limit", async () => {
+    const id = await deletedNote(a);
+    process.env.CAPTURE_TOKEN_DAILY_CAP = String(await capturesToday(a));
+    const replayed = await capture({ kind: "note", note: "back", id }, { token: tokenA.token });
+    expect(replayed.status).toBe(409);
+    expect((await replayed.json()).error).toBe("id_conflict");
+    // The database function itself, which the route calls.
+    const answer = await admin.rpc("capture_with_token", {
+      p_token_hash: sha256(tokenA.token), p_id: id, p_kind: "note", p_source_url: null, p_file_path: null, p_user_note: "back", p_skip_ai: false, p_daily_cap: 0,
+    });
+    expect(answer).toMatchObject({ data: "conflict", error: null });
+    expect(await itemById(id)).toBeNull();
+  });
+
+  it("of another account says nothing at the ceiling: answered like an unused id", async () => {
+    const theirs = await deletedNote(b);
+    process.env.CAPTURE_TOKEN_DAILY_CAP = String(await capturesToday(a));
+    const deleted = await capture({ kind: "note", note: "x", id: theirs }, { token: tokenA.token });
+    const unused = await capture({ kind: "note", note: "x", id: randomUUID() }, { token: tokenA.token });
+    expect(await show(deleted)).toBe(await show(unused));
+    expect(deleted.status).toBe(429);
+  });
+
+  it("of another account is refused below the ceiling, like any id that is taken", async () => {
+    const theirs = await deletedNote(b);
+    const replayed = await capture({ kind: "note", note: "x", id: theirs }, { token: tokenA.token });
+    const taken = await capture({ kind: "note", note: "x", id: b.itemId }, { token: tokenA.token });
+    expect(await show(replayed)).toBe(await show(taken));
+    expect(replayed.status).toBe(409);
+    expect(await itemById(theirs)).toBeNull();
+  });
+
+  it("capture_id_deleted answers only for the live token's owner", async () => {
+    const mine = await deletedNote(a);
+    const theirs = await deletedNote(b);
+    const ask = (hash: string, id: string) => admin.rpc("capture_id_deleted", { p_token_hash: hash, p_id: id });
+    expect((await ask(sha256(tokenA.token), mine)).data).toBe(true);
+    expect((await ask(sha256(tokenA.token), theirs)).data).toBe(false);
+    expect((await ask(sha256(tokenA.token), randomUUID())).data).toBe(false);
+    expect((await ask(sha256("not a token"), mine)).data).toBe(false);
+    const lost = await issue(a, "to be revoked");
+    await revoke(a, lost.id);
+    expect((await ask(sha256(lost.token), mine)).data).toBe(false);
+    // Signed-in users and visitors cannot ask at all.
+    expect((await a.client.rpc("capture_id_deleted", { p_token_hash: sha256(tokenA.token), p_id: mine })).error?.code).toBe("42501");
+    expect((await anon.rpc("capture_id_deleted", { p_token_hash: sha256(tokenA.token), p_id: mine })).error?.code).toBe("42501");
   });
 });
 

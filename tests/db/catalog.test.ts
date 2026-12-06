@@ -131,6 +131,7 @@ describe("the rest of the schema", () => {
   // cross-account tests for the function. One entry per line, in
   // alphabetical order.
   const SERVICE_FUNCTIONS = [
+    "capture_id_deleted",
     "capture_with_token",
     "claim_jobs",
     "complete_enrich_job",
