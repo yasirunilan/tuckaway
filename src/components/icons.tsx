@@ -131,6 +131,19 @@ export function CheckCircleIcon(props: IconProps) {
   );
 }
 
+/** A bin with a lid. Only on "Delete item" (USE-45). */
+export function TrashIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3.75 5.5h12.5" />
+      <path d="M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5" />
+      <path d="m5.25 5.5.75 10.25a1.5 1.5 0 0 0 1.5 1.25h5a1.5 1.5 0 0 0 1.5-1.25l.75-10.25" />
+      <path d="M8.5 8.75v5" />
+      <path d="M11.5 8.75v5" />
+    </Icon>
+  );
+}
+
 /** Android's share symbol: three dots joined by two lines. */
 export function ShareIcon(props: IconProps) {
   return (

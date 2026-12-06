@@ -626,8 +626,10 @@ describe("an image marked \"don't analyze\"", () => {
     const image = await addImage(a, uniquePng());
     const { ai, wasSent } = recordingAi();
     const { queue, reads } = changedMidRead(image.path, async () => {
-      const deleted = await a.client.from("items").delete().eq("id", image.itemId).select("id");
-      expect(deleted.data).toHaveLength(1);
+      // As the app deletes (USE-45): the file with the owner's session, then the item.
+      expect((await a.client.storage.from("items").remove([image.path])).error).toBeNull();
+      const deleted = await a.client.rpc("delete_item", { p_item_id: image.itemId });
+      expect(deleted.data).toBe("deleted");
     });
     const { result, lines } = run(ai, { queue });
     await result;

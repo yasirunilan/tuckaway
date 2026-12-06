@@ -854,12 +854,8 @@ describe("races", () => {
       const [retried, deleted] = await heldQueue(() =>
         Promise.all([
           rpcOutcome(a.client.rpc("retry_item", { p_item_id: itemId })),
-          a.client
-            .from("items")
-            .delete()
-            .eq("id", itemId)
-            .select("id")
-            .then(({ data, error }) => (error ? `error:${error.code}` : `deleted:${data?.length}`)),
+          // The owner's delete, as the app makes it since USE-45.
+          a.client.rpc("delete_item", { p_item_id: itemId }).then(({ data, error }) => (error ? `error:${error.code}` : data === "deleted" ? "deleted:1" : `answer:${String(data)}`)),
         ]),
       );
       tally(outcomes, `${retried}/${deleted}`);

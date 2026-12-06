@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Deleting an item (USE-45) is designed and not yet built. Built so far: the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -2092,7 +2092,7 @@ Contents, top to bottom:
 ### After deleting
 
 - **Leaving the item page.** When the owner came from home or from search in this visit, the page goes one step back in history, exactly as "Back" does, and home shows what it showed before, without the deleted row: the same loaded pages, query and scroll position, with nothing fetched again. When the page was opened directly (a new tab, a reload, a link), it replaces its own history entry with home, so the browser's Back does not land on the deleted address. In the first case the deleted address stays as a Forward step, and going Forward shows "Page not found", as the issue asks.
-- **The deleted line on home.** Stitch: Home - After delete. 12px below the search box and 12px above the section label: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above "Nothing saved yet", with the empty state's 24px side margins.
+- **The deleted line on home.** Stitch: Home - After delete. 12px below the search box; the section label keeps its own 16px top space below it: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above "Nothing saved yet", with the empty state's 24px side margins.
 - **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. The deleted line sits under the search box as above.
 - **Home's import row** is not refreshed by a delete, as it is not refreshed by anything else; its count is right at the next load.
 - **Other tabs** that show the item keep showing it until they are reloaded or a press reaches the server; a press there that is answered "not found" shows "Page not found". A row for it on another tab's home opens "Page not found". Live updates are not designed.
@@ -2128,7 +2128,7 @@ None of these says the item was deleted: the same answer is given for an id used
 - **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description.
 - **Closing without deleting.** Focus returns to "Delete item".
 - **Deleting.** Focus stays on the danger button, which reads "Deleting…" and is `aria-disabled`.
-- **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again.
+- **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again. If the message pushes the button out of view (large text), the sheet scrolls so the button is in view.
 - **Deleted, back to home or search in this visit.** Focus goes to the row that took the deleted row's place; if it was the last row, to the row above; if none is left, to the empty state's heading or the "No matches" line (tabindex -1, no visible outline). "Item deleted." is announced once from a polite status region.
 - **Deleted, page opened directly.** Home loads fresh and focus goes to the deleted line (tabindex -1, no visible outline), which is read. It is not also announced, so it is heard once.
 - **Never in an announcement or an attribute:** the item's title, its address, its note or anything else saved.
@@ -2138,7 +2138,7 @@ None of these says the item was deleted: the same answer is given for an id used
 - **Phone.** "Delete item" is reached by scrolling to the end of the page; with long text collapsed at 1,200 characters, the page stays a few screens long. The confirmation's buttons are in the lower half of the screen, in thumb reach.
 - **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, buttons full width inside it, appearing at once with a 1px `border` on all sides, as the other dialogs are built.
 - **320px.** The title in the sheet wraps to two lines then ends with an ellipsis; long words break. Nothing scrolls sideways.
-- **200% text.** The button and every line of the sheet grow; icons keep their size and align with the first line. When the sheet is taller than the screen less 24px, its body scrolls inside it under the fixed header row, and focus on "Cancel" scrolls it into view. Buttons never clip their labels.
+- **200% text.** The button and every line of the sheet grow; icons keep their size and align with the first line. When the sheet is taller than the screen less 24px, the whole sheet scrolls inside its frame, header row included, as every other sheet does, and focus on "Cancel" scrolls it into view. Buttons never clip their labels.
 - **Dark theme.** Tokens only. Stitch: Item - Delete confirm, pending, dark (the first dark render in the project). The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1. "Delete item" is `#F2A69E` on `#1A1714`, 9.1 to 1. Its border `#8C8275` is 4.7 to 1.
 - **Not by colour alone.** "Delete item" has a trash icon and the word; failures have an error icon and words; the deleted line has a check icon and words.
 
@@ -2158,6 +2158,20 @@ None of these says the item was deleted: the same answer is given for an id used
 - **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. Whether the confirmation should then say so is awaiting the owner's decision; today it says nothing, because there are no backups.
 - **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; awaiting the owner's decision only if they see it differently.
 - **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
+
+### Built in USE-45
+
+Built as specified above, with these notes for review:
+
+- **Components.** "Delete item" is the Button component's new `outlined-danger` variant, and the confirming button its new `danger` variant (`src/components/button.tsx`); the revoke sheet keeps its own copy of the danger style for now. The trash icon is new in `src/components/icons.tsx`. The sheet is in `src/app/(app)/items/[id]/delete-item.tsx`, a native `<dialog>` with `role="alertdialog"`, like the revoke sheet, with ids from `useId` because the router keeps left pages in the document.
+- **What is described.** The dialog is described by the paragraph, then the pending line and the provider line when they show. The title is a `<bdi>` in a paragraph with no id.
+- **Bottom space.** The item page's column keeps its existing 64px bottom padding below "Delete item" instead of 40px plus the safe area.
+- **Deleted rows** are left out when home and search draw their rows; the rows held in memory keep the deleted one, with its expired picture link, until home reloads, because its place is what focus goes back to. The count line counts what is drawn; results whose only match was deleted show "No matches", whose heading takes the focus.
+- **"Item deleted."** is one component for home's list, search results and the empty state. On the empty state it sits above the empty state's own 120px top space, not in place of it. It is cleared when home is left, by the list component that stays mounted, not when the line itself unmounts: QA found that deleting the last item swapped the list for the empty state as home was shown again and the line was lost (fixed in round 1).
+- **A delete that half finished.** If storage removes an image's file after the route has stopped waiting, the page has already said "Couldn't delete this item. It is still saved. Something went wrong on our side. Try again." The item is still there, without its picture: its page shows the existing "Couldn't show this image." state, and "Delete item" finishes the delete. "It is still saved." stays true of the item; it is not true of the picture. No new state was designed for this.
+- **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.
+- **Checked in a browser** in QA and in design review (PR 44, head e2b5228): every status, every kind of sheet, every answer, and home after a delete from home, from search and opened directly, at 375px, 320px, 200% text and 1280px, in light and dark, by keyboard.
+- **Awaiting the owner's decision** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
 
 ## Accessibility checks
 

@@ -7,6 +7,7 @@ import { CloseIcon, ErrorIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { clearDeletedNotice } from "@/lib/items/opened";
 import { toListItem } from "@/lib/items/summary";
 import { saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
@@ -105,6 +106,8 @@ export function AddControl() {
     };
     const row = { id, skipAi: shown, createdAt: new Date().toISOString(), title: null, sourceUrl: null, note: null };
     dispatch({ type: "clear_error", key });
+    // A save is news of its own: home's "Item deleted." line goes.
+    clearDeletedNotice();
 
     if (image) {
       // The row is there before the upload starts, and the sheet is gone.

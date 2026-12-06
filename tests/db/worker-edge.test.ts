@@ -120,8 +120,8 @@ describe("an item deleted by its owner while its job runs", () => {
     const bobBefore = await snapshot(b);
     const ai: AiAdapter = {
       async describe() {
-        const gone = await a.client.from("items").delete().eq("id", note.itemId).select("id");
-        expect(gone.data).toHaveLength(1);
+        const gone = await a.client.rpc("delete_item", { p_item_id: note.itemId });
+        expect(gone.data).toBe("deleted");
         return ok();
       },
       embed: embedOk,

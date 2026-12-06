@@ -79,6 +79,8 @@ const HOSTILE = [
 const TAGS = new Set(["article", "header", "section", "h1", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "a", "dialog", "svg", "path", "rect", "circle"]);
 const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "dir", "id", "dateTime", "aria-hidden", "aria-expanded", "aria-labelledby", "aria-label", "focusable", "tabindex"],
+  // The delete confirmation's description: ids from useId, never saved data (USE-45).
+  "aria-describedby",
   ...["href", "target", "rel", "referrerPolicy", "src", "alt", "loading", "decoding"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);

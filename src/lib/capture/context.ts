@@ -44,6 +44,8 @@ export type CaptureContext = {
   insertItem(row: NewItem): Promise<Inserted>;
   /** A link that can create one file at exactly this path. `exists`: a file is already there. */
   createUploadUrl(path: string): Promise<{ url: string } | "exists">;
+  /** True when `id` is one of the caller's own deleted items (USE-45): no file may be uploaded for it again. */
+  idDeleted(id: string): Promise<boolean>;
   /** What storage holds at this path, or null when there is no file the caller can see. */
   fileInfo(path: string): Promise<StoredFile | null>;
 };
@@ -171,6 +173,13 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
         .maybeSingle();
       if (existing.error) throw new CaptureBackendError("lookup");
       return existing.data ? { outcome: "duplicate", skipAi: storedSkipAi(existing.data) } : { outcome: "conflict" };
+    },
+
+    async idDeleted(id) {
+      // Row-level security shows the caller's own tombstones only.
+      const { data, error } = await supabase.from("item_deletions").select("item_id").eq("item_id", id).abortSignal(AbortSignal.timeout(timeoutMs)).maybeSingle();
+      if (error) throw new CaptureBackendError("lookup");
+      return data !== null;
     },
 
     // Signed and looked up with the user's own rights: storage applies the

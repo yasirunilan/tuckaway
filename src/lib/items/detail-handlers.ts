@@ -79,7 +79,7 @@ async function checkEmptyBody(request: Request): Promise<Code | null> {
  * who is asking, where the request came from, whether the page that sent it
  * was drawn for this account, and that it carries nothing it should not.
  */
-export async function check(request: Request, deps: ItemDetailDeps, method: "GET" | "POST"): Promise<{ who: Who } | Refused | { response: Response; outcome: string }> {
+export async function check(request: Request, deps: ItemDetailDeps, method: "GET" | "POST" | "DELETE"): Promise<{ who: Who } | Refused | { response: Response; outcome: string }> {
   const who = await deps.authenticate();
   // The same body the proxy sends, so a signed-out caller sees one reply
   // whichever of the two turned it away.
@@ -90,7 +90,7 @@ export async function check(request: Request, deps: ItemDetailDeps, method: "GET
     const site = request.headers.get("sec-fetch-site");
     if (site !== null && site !== "same-origin") return { status: 403, code: "forbidden_origin" };
   } else if (!isSameOrigin(request)) {
-    // A POST with the session cookie must prove it came from the app's own pages.
+    // A POST or a DELETE with the session cookie must prove it came from the app's own pages.
     return { status: 403, code: "forbidden_origin" };
   }
 
@@ -102,7 +102,7 @@ export async function check(request: Request, deps: ItemDetailDeps, method: "GET
   // No parameter is accepted, so none can come to name a user, a path or a size.
   if (new URL(request.url).search !== "") return { status: 400, code: "unknown_parameter" };
 
-  if (method === "POST") {
+  if (method !== "GET") {
     if (!isJson(request)) return { status: 415, code: "unsupported_media_type" };
     const problem = await checkEmptyBody(request);
     if (problem) return { status: problem === "body_too_large" ? 413 : 400, code: problem };

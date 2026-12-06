@@ -62,7 +62,9 @@ describe("home's paused notice", () => {
 
   it("is not a live region and has nothing to press", () => {
     const html = draw([pending()], user);
-    const notice = html.slice(html.indexOf("mt-4 mb-5"), html.indexOf("<p role=\"status\""));
+    const start = html.indexOf("mt-4 mb-5");
+    // The search status region that follows it; the deleted line (USE-45) has its own before it.
+    const notice = html.slice(start, html.indexOf("<p role=\"status\"", start));
     expect(notice).toContain("Reading is paused");
     expect(notice).not.toMatch(/role="(status|alert)"|aria-live|<button|<a /);
   });

@@ -85,9 +85,30 @@ describe("openTokenContext", () => {
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
   });
 
-  it("offers insert, upload link and file lookup, and nothing else", async () => {
+  it("offers insert, upload link, file lookup and the deleted-id check, and nothing else", async () => {
     const ctx = await open();
-    expect(Object.keys(ctx!).sort()).toEqual(["auth", "createUploadUrl", "fileInfo", "insertItem", "userId"]);
+    expect(Object.keys(ctx!).sort()).toEqual(["auth", "createUploadUrl", "fileInfo", "idDeleted", "insertItem", "userId"]);
+  });
+
+  it("asks whether an id was deleted with the hash and the id only, never a user (USE-45)", async () => {
+    const ctx = await open();
+    calls = [];
+    replies.capture_id_deleted = { data: true, error: null };
+    expect(await ctx!.idDeleted(ID)).toBe(true);
+    expect(calls).toEqual([{ name: "capture_id_deleted", args: { p_token_hash: HASH, p_id: ID } }]);
+    replies.capture_id_deleted = { data: false, error: null };
+    expect(await ctx!.idDeleted(ID)).toBe(false);
+  });
+
+  it.each([
+    ["an error", { data: null, error: { message: SENTINEL } }],
+    ["an answer that is not a yes or no", { data: "true", error: null }],
+  ])("fails with a fixed error on %s from the deleted-id check", async (_name, reply) => {
+    const ctx = await open();
+    replies.capture_id_deleted = reply;
+    const failure = await ctx!.idDeleted(ID).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(CaptureBackendError);
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
   });
 });
 
