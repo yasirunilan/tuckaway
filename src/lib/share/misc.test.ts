@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { config } from "@/proxy";
 
 import { missedShare, MISSED_SHARE_PATH } from "./fallback";
-import { savedRow, skipAiOfReply } from "./saved";
+import { savedRow } from "./saved";
 import { leadsToShare } from "./sign-in";
 
 const ROOT = process.cwd();
@@ -103,12 +103,6 @@ describe("the sign-in page on the way to a share", () => {
 });
 
 describe("the saved row", () => {
-  it("takes skipAi from the reply only when it is true or false", () => {
-    expect(skipAiOfReply({ id: ID, status: "saved", skipAi: true })).toBe(true);
-    expect(skipAiOfReply({ id: ID, status: "saved", skipAi: false })).toBe(false);
-    for (const reply of [{ id: ID, status: "saved" }, { skipAi: "yes" }, null, "x"]) expect(skipAiOfReply(reply)).toBeNull();
-  });
-
   it("is pending, titled by the address without https://, until the server says it is not analyzed", () => {
     const at = "2026-12-06T10:00:00.000Z";
     expect(savedRow({ kind: "link", url: "https://example.com/a" }, ID, at, null, null)).toEqual({

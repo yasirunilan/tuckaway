@@ -10,8 +10,9 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { toListItem } from "@/lib/items/summary";
 import { saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
+import type { SkipAiValue } from "@/lib/settings/version";
 import { shrinkImage } from "@/lib/save/shrink";
-import { EMPTY_DRAFT, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
+import { EMPTY_DRAFT, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
 
 import { useSave } from "./save-provider";
 
@@ -50,6 +51,21 @@ export function TopBarSave() {
 type SubmittedDraft = Draft & { id: string };
 
 /**
+ * Tells the add sheet the owner's "Don't analyze new items" setting, as the
+ * page that holds it was drawn. Draws nothing. Placed after the list, so the
+ * list has claimed the shared state for this account first. Back can show
+ * this page again with these props after the setting was changed; the value
+ * then arrives older than the one the state holds, and is dropped there.
+ */
+export function SkipAiSetting({ owner, value }: { owner: string; value: SkipAiValue | null }) {
+  const { dispatch } = useSave();
+  const skipAiByDefault = value?.skipAiByDefault ?? null;
+  const updatedAt = value?.updatedAt ?? null;
+  useEffect(() => dispatch({ type: "setting", owner, skipAiByDefault, updatedAt }), [dispatch, owner, skipAiByDefault, updatedAt]);
+  return null;
+}
+
+/**
  * The floating Save button and the sheet it opens. Saving runs here and not
  * in the form, because an image keeps uploading after the sheet has closed
  * and a failure has to bring the sheet back with everything still in it.
@@ -62,6 +78,7 @@ export function AddControl() {
   const close = () => dispatch({ type: "close", draft: current.current });
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
+  const setting = skipAiSetting(sheet);
 
   // The native dialog gives the focus trap, Escape, and focus going back to
   // the button that opened it.
@@ -77,21 +94,29 @@ export function AddControl() {
 
   /** `key` names the draft as the sheet opened it, so a late result finds its way back to the right one. */
   async function submit(draft: SubmittedDraft, key: number) {
-    const { id, skipAi, image } = draft;
-    const settled = skipAi ? "ready" : "pending";
-    const row = { id, skipAi, createdAt: new Date().toISOString(), title: null, sourceUrl: null, note: null };
+    const { id, image } = draft;
+    const shown = sheetSkipAi(draft.skipAiChoice, setting);
+    // Left out unless the owner chose for this item, so the server applies the setting as it is now.
+    const skipAi = wireSkipAi(draft.skipAiChoice, setting);
+    // The row is drawn as the server stored it, which may differ from the switch when the setting changed elsewhere.
+    const settled = (stored: boolean | null) => {
+      const quiet = stored ?? shown;
+      return { status: quiet ? ("ready" as const) : ("pending" as const), skipAi: quiet };
+    };
+    const row = { id, skipAi: shown, createdAt: new Date().toISOString(), title: null, sourceUrl: null, note: null };
     dispatch({ type: "clear_error", key });
 
     if (image) {
       // The row is there before the upload starts, and the sheet is gone.
       dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
       dispatch({ type: "close_if", key });
-      const outcome = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE, sheet.owner);
-      if (outcome === "saved") {
-        dispatch({ type: "update", key, id, change: { status: settled, notAnalyzed: skipAi }, announce: "Saved." });
+      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE, sheet.owner);
+      if (result.outcome === "saved") {
+        const done = settled(result.skipAi);
+        dispatch({ type: "update", key, id, change: { status: done.status, notAnalyzed: done.skipAi }, announce: "Saved." });
       } else {
         dispatch({ type: "remove", id });
-        dispatch({ type: "fail", key, draft, error: outcome });
+        dispatch({ type: "fail", key, draft, error: result.outcome });
       }
       return;
     }
@@ -99,13 +124,13 @@ export function AddControl() {
     const text = classifyText(draft.text);
     if (text.kind === "empty") return;
     setBusy(true);
-    const outcome = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi }, sheet.owner);
+    const result = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi }, sheet.owner);
     setBusy(false);
-    if (outcome !== "saved") {
-      dispatch({ type: "fail", key, draft, error: outcome });
+    if (result.outcome !== "saved") {
+      dispatch({ type: "fail", key, draft, error: result.outcome });
       return;
     }
-    const item = toListItem({ ...row, kind: text.kind, status: settled, sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
+    const item = toListItem({ ...row, kind: text.kind, ...settled(result.skipAi), sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
     dispatch({ type: "add", key, item, announce: "Saved." });
     dispatch({ type: "close_if", key });
   }
@@ -134,7 +159,7 @@ export function AddControl() {
         }}
         className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        <AddForm key={sheet.key} initial={sheet.draft} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)}
+        <AddForm key={sheet.key} initial={sheet.draft} setting={setting} error={sheet.error} busy={busy} onSubmit={(draft) => void submit(draft, sheet.key)}
           onDraft={(draft) => {
             current.current = draft;
           }}
@@ -151,6 +176,8 @@ export function AddControl() {
 
 type AddFormProps = {
   initial: Draft;
+  /** The owner's "Don't analyze new items", or null when not known. */
+  setting: boolean | null;
   error: SaveError | null;
   busy: boolean;
   onSubmit(draft: SubmittedDraft): void;
@@ -159,10 +186,11 @@ type AddFormProps = {
   onClose(): void;
 };
 
-function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormProps) {
+function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: AddFormProps) {
   const [text, setText] = useState(initial.text);
   const [image, setImage] = useState<ChosenImage | null>(initial.image);
-  const [skipAi, setSkipAi] = useState(initial.skipAi);
+  // Null until the owner touches the switch: it then follows the setting.
+  const [skipAiChoice, setSkipAiChoice] = useState(initial.skipAiChoice);
   // Kept while the draft is unchanged, so trying again repeats the same save
   // instead of making a second item. Any edit makes it a new one.
   const [attemptId, setAttemptId] = useState(initial.id);
@@ -177,10 +205,10 @@ function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormPr
   const way = imageError ? null : error;
 
   useEffect(() => {
-    onDraft({ id: attemptId, text, image, skipAi });
+    onDraft({ id: attemptId, text, image, skipAiChoice });
     // `onDraft` is a new function on every render of the parent and does the same each time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attemptId, text, image, skipAi]);
+  }, [attemptId, text, image, skipAiChoice]);
 
   async function choose(file: File | undefined) {
     if (!file) return;
@@ -209,7 +237,7 @@ function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormPr
     if (busy || reading || (typed.kind === "empty" && !image)) return;
     const id = attemptId ?? crypto.randomUUID();
     setAttemptId(id);
-    onSubmit({ id, text, image, skipAi });
+    onSubmit({ id, text, image, skipAiChoice });
   }
 
   return (
@@ -282,9 +310,12 @@ function AddForm({ initial, error, busy, onSubmit, onDraft, onClose }: AddFormPr
           id="save-skip-ai"
           label="Don't analyze"
           helper="Never sent to AI. Search will only match what you typed."
-          checked={skipAi}
+          note={sheetSkipAiNote(skipAiChoice, setting)}
+          noteDescribes
+          checked={sheetSkipAi(skipAiChoice, setting)}
           onChange={(checked) => {
-            setSkipAi(checked);
+            // Only this item: the setting is never changed from here.
+            setSkipAiChoice(checked);
             setAttemptId(null);
           }}
           disabled={busy}

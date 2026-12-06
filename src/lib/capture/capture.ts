@@ -2,7 +2,8 @@ import type { CaptureContext, NewItem } from "./context";
 import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type UploadInput } from "./schema";
 
 export type CaptureResult =
-  | { outcome: "created" | "duplicate"; id: string }
+  /** `skipAi`: what the database stored, or null when the caller is not told. */
+  | { outcome: "created" | "duplicate"; id: string; skipAi: boolean | null }
   | { outcome: "conflict" | "upload_missing" | "upload_invalid" };
 
 export type ReserveResult =
@@ -31,7 +32,10 @@ export async function captureItem(
   newId: () => string = () => crypto.randomUUID(),
 ): Promise<CaptureResult> {
   const id = input.id ?? newId();
-  const row: NewItem = { id, kind: input.kind, skip_ai: input.skipAi ?? false };
+  const row: NewItem = { id, kind: input.kind };
+  // Left out when the request leaves it out, so that the database follows the
+  // owner's "Don't analyze new items" setting. Never defaulted here.
+  if (input.skipAi !== undefined) row.skip_ai = input.skipAi;
   if (input.note !== undefined) row.user_note = input.note;
 
   if (input.kind === "link") {
@@ -48,8 +52,8 @@ export async function captureItem(
     row.file_path = path;
   }
 
-  const outcome = await ctx.insertItem(row);
-  return outcome === "conflict" ? { outcome } : { outcome, id };
+  const inserted = await ctx.insertItem(row);
+  return inserted.outcome === "conflict" ? { outcome: "conflict" } : { outcome: inserted.outcome, id, skipAi: inserted.skipAi };
 }
 
 /**

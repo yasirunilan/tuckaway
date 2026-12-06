@@ -3,7 +3,6 @@ import type { ShrunkImage } from "@/lib/save/shrink";
 import { checkImage } from "@/lib/worker/enrichers/image-bytes";
 
 import type { Interpretation } from "./interpret";
-import { skipAiOfReply } from "./saved";
 
 // One save of a share, as the share page makes it. Kept apart from the page
 // so that what is sent can be tested: the share's id is the item id, so a
@@ -12,7 +11,6 @@ import { skipAiOfReply } from "./saved";
 
 export type Saveable = Extract<Interpretation, { kind: "link" | "note" | "image" }>;
 
-const CAPTURE_PATH = "/api/capture";
 // The most shrinkImage will try to decode.
 const MAX_DECODE_BYTES = 50 * 1024 * 1024;
 
@@ -52,23 +50,13 @@ export type ShareSaveInput = {
   image(): Promise<PreparedImage>;
 };
 
+/** `skipAi` once saved: whether the server stored the item as "don't analyze", from its reply; null when the reply did not say. */
 export async function saveShare({ what, id, owner, fetcher, storageBase, image }: ShareSaveInput): Promise<ShareSaveResult> {
-  // Only the reply to the last step is read here, for whether the item will be analyzed.
-  let confirmed: unknown = null;
-  const watching: Fetcher = async (input, init) => {
-    const response = await fetcher(input, init);
-    if (input === CAPTURE_PATH && (response.status === 200 || response.status === 201)) confirmed = await response.clone().json().catch(() => null);
-    return response;
-  };
-
-  let outcome: SaveOutcome;
   if (what.kind === "image") {
     const prepared = await image();
     if (!prepared.ok) return { outcome: "unusable_image", cause: prepared.cause };
     const { blob, contentType } = prepared.image;
-    outcome = await saveImage(watching, { id, blob, contentType, note: "" }, storageBase, owner);
-  } else {
-    outcome = await saveText(watching, what.kind === "link" ? { kind: "link", id, url: what.url } : { kind: "note", id, note: what.note }, owner);
+    return saveImage(fetcher, { id, blob, contentType, note: "" }, storageBase, owner);
   }
-  return outcome === "saved" ? { outcome, skipAi: skipAiOfReply(confirmed) } : { outcome };
+  return saveText(fetcher, what.kind === "link" ? { kind: "link", id, url: what.url } : { kind: "note", id, note: what.note }, owner);
 }

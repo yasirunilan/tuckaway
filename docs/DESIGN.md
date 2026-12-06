@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Android share and install (USE-22) and "don't analyze" by default (USE-25) are designed and not yet built. Built so far: the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -1432,7 +1432,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
 - **Words beside a link are dropped**, as recommended here; still awaiting the owner's decision. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
 - **The icon is candidate 1, as a placeholder** awaiting the owner's choice, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made, and the favicon is not yet replaced: it is still the old one.
-- **The privacy line under a saved item** reads only "It will be sent to an AI provider to describe it for search." until USE-25 adds the setting; "To stop this for new items, use Settings." would point at a switch that does not exist yet. The "Not analyzed, as set in Settings" line is drawn when the server's reply says the item is not analyzed.
+- **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
 - **The worker's offline page** has no "What you shared" block.
@@ -1476,7 +1476,7 @@ The Switch component (Components) as a settings row: the whole row is the touch 
 - **The change is saved the moment the switch is pressed.** There is no Save button.
 - **The switch shows what the server holds, never a hope.** On press the thumb moves and the row is busy (`aria-busy`, line 2 reads "Saving…", further presses ignored). When the server confirms, line 2 returns and "Setting saved." is announced politely. If it fails, the thumb moves back, and the error shows 8px below the row with an error icon in `label` size, `danger`, announced as an alert. The error says which way the setting still is, so nobody believes their saves are private when they are not.
 - **Loading.** The page arrives with the setting known. If it could not be read, a `sunken` bar 56px tall stands in for the row while loading, and the could-not-load line with an outlined "Try again" replaces it on failure. The add sheet and the share page do not depend on this page: the server applies the stored setting to every save.
-- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1.
+- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1. When "Try again" after "Couldn't load this setting." succeeds, focus moves to the switch that replaces it.
 - Turning it off shows nothing extra: line 2 already says only new items change.
 
 ### The add sheet's default
@@ -1497,7 +1497,7 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 ### Other routes
 
-- **Android share:** the saved item shows "Not analyzed" and the crossed-eye privacy line (see [Android share and install](#android-share-and-install-use-22)).
+- **Android share:** the saved item shows "Not analyzed" and the crossed-eye privacy line (see [Android share and install](#android-share-and-install-use-22)). With the setting off, the info line gets back its second sentence, "To stop this for new items, use Settings.", with "Settings" as the underlined link; USE-22 left it out because the switch did not exist yet. "Check before saving" reads the setting for its "before" line ("It won't be analyzed, as set in Settings." when on).
 - **Capture token:** no screen. The item appears on home as ready with "Not analyzed".
 - **The item page** already says "Not analyzed, as you chose when saving." That stays true: the owner chose it, in settings. No new wording.
 

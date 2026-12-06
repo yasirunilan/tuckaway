@@ -210,7 +210,8 @@ describe("saving a link or a note", () => {
     const response = await capture(a, { kind: "link", url: "https://example.com/an-article?x=1" });
     expect(response.status).toBe(201);
     const body = await response.json();
-    expect(body).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), status: "saved" });
+    // A session is told what was stored; the owner's setting is off here.
+    expect(body).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), status: "saved", skipAi: false });
 
     expect(await added(a)).toEqual([
       { id: body.id, user_id: a.id, kind: "link", status: "pending", source_url: "https://example.com/an-article?x=1", file_path: null, user_note: null, skip_ai: false },
@@ -296,7 +297,7 @@ describe("saving the same request twice", () => {
     const first = await capture(a, { kind: "note", note: "once", id });
     const second = await capture(a, { kind: "note", note: "once", id });
     expect([first.status, second.status]).toEqual([201, 200]);
-    expect(await second.json()).toEqual({ id, status: "saved" });
+    expect(await second.json()).toEqual({ id, status: "saved", skipAi: false });
 
     expect(await added(a)).toHaveLength(1);
     expect(await jobsFor(id)).toHaveLength(1);
@@ -329,7 +330,7 @@ describe("saving the same request twice", () => {
     await capture(a, { kind: "note", note: "x", id });
     const again = await capture(a, { kind: "note", note: "x", id: id.toUpperCase() });
     expect(again.status).toBe(200);
-    expect(await again.json()).toEqual({ id, status: "saved" });
+    expect(await again.json()).toEqual({ id, status: "saved", skipAi: false });
   });
 });
 
@@ -355,7 +356,7 @@ describe("saving an image", () => {
     const before = await capturesCounted(a);
     const saved = await capture(a, { kind: "image", id, contentType: "image/png", note: "receipt" });
     expect(saved.status).toBe(201);
-    expect(await saved.json()).toEqual({ id, status: "saved" });
+    expect(await saved.json()).toEqual({ id, status: "saved", skipAi: false });
     expect(await added(a)).toEqual([
       { id, user_id: a.id, kind: "image", status: "pending", source_url: null, file_path: path, user_note: "receipt", skip_ai: false },
     ]);
@@ -782,7 +783,7 @@ describe("cross-account", () => {
     expect(await snapshot(b)).toBe(before);
 
     // Positive case: the same call with A's own path is accepted.
-    expect(await mine.insertItem({ id, kind: "image", file_path: `${a.id}/${id}.png`, skip_ai: false })).toBe("created");
+    expect(await mine.insertItem({ id, kind: "image", file_path: `${a.id}/${id}.png`, skip_ai: false })).toEqual({ outcome: "created", skipAi: false });
   });
 });
 

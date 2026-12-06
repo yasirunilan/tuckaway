@@ -16,21 +16,31 @@ const never = () => new Promise<never>(() => {});
 
 type Storage = { createSignedUploadUrl(path: string): Promise<unknown>; info(path: string): Promise<unknown> };
 
-/** A client whose storage is replaced. The database is never reached in these tests. */
-function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknown[] } {
+/**
+ * A client whose storage is replaced. The database is never reached in these
+ * tests: an insert is recorded, and answers the way the database would with no
+ * "Don't analyze new items" setting.
+ */
+function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknown[]; selected: string[] } {
   const inserts: unknown[] = [];
+  const selected: string[] = [];
   const client = {
     storage: { from: () => storage },
     from: () => ({
-      insert: (row: unknown) => ({
-        abortSignal: async () => {
-          inserts.push(row);
-          return { error: null };
-        },
+      insert: (row: { skip_ai?: boolean }) => ({
+        select: (columns: string) => ({
+          abortSignal: () => ({
+            single: async () => {
+              inserts.push(row);
+              selected.push(columns);
+              return { data: { skip_ai: row.skip_ai ?? false }, error: null };
+            },
+          }),
+        }),
       }),
     }),
   } as unknown as SupabaseClient;
-  return { client, inserts };
+  return { client, inserts, selected };
 }
 
 const silent: Storage = { createSignedUploadUrl: never, info: never };
@@ -97,12 +107,15 @@ describe("storage that answers", () => {
 
   it("is used within the time limit", async () => {
     const lines: string[] = [];
-    const { client, inserts } = clientWith(working);
+    const { client, inserts, selected } = clientWith(working);
     const reserved = await handleUpload(post("/api/capture/upload", { contentType: "image/png", size: 70, id: ID }), depsFor(client, lines));
     expect(reserved.status).toBe(200);
     const saved = await handleCapture(post("/api/capture", { kind: "image", id: ID, contentType: "image/png" }), depsFor(client, lines));
     expect(saved.status).toBe(201);
-    expect(inserts).toEqual([{ id: ID, kind: "image", skip_ai: false, file_path: `${USER}/${ID}.png` }]);
+    expect(await saved.json()).toEqual({ id: ID, status: "saved", skipAi: false });
+    // No skip_ai sent, so the database follows the owner's setting; only that flag comes back, no content.
+    expect(inserts).toEqual([{ id: ID, kind: "image", file_path: `${USER}/${ID}.png` }]);
+    expect(selected).toEqual(["skip_ai"]);
   });
 
   it("is still slower than the limit allows when it answers late", async () => {

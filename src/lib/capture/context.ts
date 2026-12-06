@@ -7,8 +7,19 @@ export type NewItem = {
   source_url?: string;
   file_path?: string;
   user_note?: string;
-  skip_ai: boolean;
+  /**
+   * Left out, the database follows the owner's "Don't analyze new items"
+   * setting (the items insert trigger). Only a session may send false.
+   */
+  skip_ai?: boolean;
 };
+
+/**
+ * What one insert did. `skipAi` is the value the database stored, so a page
+ * can draw the saved row as it is; null when the caller is not told, as a
+ * capture token never is.
+ */
+export type Inserted = { outcome: "created" | "duplicate"; skipAi: boolean | null } | { outcome: "conflict" };
 
 export type StoredFile = { size: number; contentType: string };
 
@@ -25,7 +36,7 @@ export type CaptureContext = {
    * id is taken and not the caller's. Throws `CaptureRefused` when the caller
    * may not save at all.
    */
-  insertItem(row: NewItem): Promise<"created" | "duplicate" | "conflict">;
+  insertItem(row: NewItem): Promise<Inserted>;
   /** A link that can create one file at exactly this path. `exists`: a file is already there. */
   createUploadUrl(path: string): Promise<{ url: string } | "exists">;
   /** What storage holds at this path, or null when there is no file the caller can see. */
@@ -113,6 +124,11 @@ export function storageSteps(supabase: SupabaseClient, timeoutMs: number): Pick<
   };
 }
 
+function storedSkipAi(row: unknown): boolean | null {
+  const value = (row as { skip_ai?: unknown } | null)?.skip_ai;
+  return typeof value === "boolean" ? value : null;
+}
+
 /**
  * Capture for a signed-in session. `supabase` must be the caller's own client:
  * every call below runs as that user, so row-level security, the column grants
@@ -127,22 +143,22 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
     userId,
 
     async insertItem(row) {
-      // No `select` on the insert: capture needs no row back, and the reply
-      // must not carry content.
-      const { error } = await supabase.from("items").insert(row).abortSignal(AbortSignal.timeout(timeoutMs));
-      if (!error) return "created";
+      // Only the stored "don't analyze" comes back, because the database may
+      // have filled it from the owner's setting. No content does.
+      const { data, error } = await supabase.from("items").insert(row).select("skip_ai").abortSignal(AbortSignal.timeout(timeoutMs)).single();
+      if (!error) return { outcome: "created", skipAi: storedSkipAi(data) };
       if (error.code !== UNIQUE_VIOLATION) throw new CaptureBackendError("insert");
 
       // The id is taken. Row-level security shows the row only to its owner,
       // so finding it means this is a repeat of the caller's own request.
       const existing = await supabase
         .from("items")
-        .select("id")
+        .select("id, skip_ai")
         .eq("id", row.id)
         .abortSignal(AbortSignal.timeout(timeoutMs))
         .maybeSingle();
       if (existing.error) throw new CaptureBackendError("lookup");
-      return existing.data ? "duplicate" : "conflict";
+      return existing.data ? { outcome: "duplicate", skipAi: storedSkipAi(existing.data) } : { outcome: "conflict" };
     },
 
     // Signed and looked up with the user's own rights: storage applies the

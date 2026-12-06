@@ -2,7 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import { toListItem, type ListItem } from "@/lib/items/summary";
 
-import { addedFor, EMPTY_DRAFT, INITIAL_SAVE_STATE, saveReducer, type Draft, type SaveAction, type SaveState } from "./state";
+import {
+  addedFor,
+  EMPTY_DRAFT,
+  INITIAL_SAVE_STATE,
+  saveReducer,
+  sheetSkipAi,
+  sheetSkipAiNote,
+  skipAiSetting,
+  wireSkipAi,
+  type Draft,
+  type SaveAction,
+  type SaveState,
+} from "./state";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -16,6 +28,11 @@ function run(actions: SaveAction[], from: SaveState = INITIAL_SAVE_STATE): SaveS
 }
 
 const draft = (text: string): Draft => ({ ...EMPTY_DRAFT, id: crypto.randomUUID(), text });
+
+// Two times as Postgres writes `updated_at`, T1 before T2.
+const T1 = "2026-12-06T06:20:26.7111+00:00";
+const T2 = "2026-12-06T06:21:03.5+00:00";
+const setting = (owner: string, skipAiByDefault: boolean | null, updatedAt: string | null): SaveAction => ({ type: "setting", owner, skipAiByDefault, updatedAt });
 
 describe("whose rows the shared state holds (threat 53)", () => {
   it("keeps what was saved before the first list arrived", () => {
@@ -81,19 +98,20 @@ describe("whose rows the shared state holds (threat 53)", () => {
 });
 
 describe("the add sheet", () => {
-  it("opens empty, with the switch off, the first time and after every save", () => {
+  it("opens empty, with the switch untouched, the first time and after every save", () => {
     const first = run([{ type: "open" }]);
     expect(first).toMatchObject({ open: true, key: 1, draft: EMPTY_DRAFT, error: null });
     // The draft was saved: nothing of it is kept, the switch included.
-    const next = run([{ type: "close_if", key: 1 }, { type: "open" }], { ...first, draft: { ...draft("saved"), skipAi: true } });
+    const next = run([{ type: "close_if", key: 1 }, { type: "open" }], { ...first, draft: { ...draft("saved"), skipAiChoice: true } });
     expect(next).toMatchObject({ open: true, key: 2, draft: EMPTY_DRAFT, error: null });
   });
 
   it.each([
     ["text", { ...EMPTY_DRAFT, text: "half a thought" }],
-    ["the switch on", { ...EMPTY_DRAFT, skipAi: true }],
+    ["the switch turned on", { ...EMPTY_DRAFT, skipAiChoice: true }],
     ["an image", { ...EMPTY_DRAFT, image: { blob: new Blob(["x"]), contentType: "image/webp" as const, previewUrl: "blob:x" } as Draft["image"] }],
-    ["an attempt already made", { ...draft("tried once"), skipAi: true }],
+    ["an attempt already made", { ...draft("tried once"), skipAiChoice: true }],
+    ["text and the switch turned off against the setting", { ...draft("analyze this one"), skipAiChoice: false }],
   ])("keeps a draft with %s when the sheet is closed, and opens with it next time", (_what, left) => {
     const closed = run([{ type: "open" }, { type: "close", draft: left }]);
     expect(closed).toMatchObject({ open: false, draft: left, error: null });
@@ -104,6 +122,9 @@ describe("the add sheet", () => {
   it.each([
     ["nothing in it", EMPTY_DRAFT],
     ["only spaces in it", { ...EMPTY_DRAFT, text: "  \n " }],
+    // On only because of the setting, or turned off for an item that has nothing in it.
+    ["only an untouched switch", { ...EMPTY_DRAFT, skipAiChoice: null }],
+    ["only the switch turned off", { ...EMPTY_DRAFT, skipAiChoice: false }],
   ])("keeps nothing when the sheet is closed with %s", (_what, left) => {
     const again = run([{ type: "open" }, { type: "close", draft: left }, { type: "open" }]);
     expect(again.draft).toEqual(EMPTY_DRAFT);
@@ -261,5 +282,112 @@ describe("when the server says the account has changed", () => {
     const stale = saveReducer(withRows(), { type: "account_changed" });
     expect(saveReducer(stale, { type: "claim", owner: ALICE }).stale).toBe(true);
     expect(saveReducer(stale, { type: "account_changed" })).toBe(stale);
+  });
+});
+
+describe("the sheet's switch and the owner's \"Don't analyze new items\"", () => {
+  // choice: null untouched, true turned on, false turned off. setting: null when not known.
+  it.each([
+    // setting off: as before the setting existed, but nothing is sent unless the owner chose on
+    [null, false, false, undefined, null],
+    [true, false, true, true, null],
+    [false, false, false, undefined, null],
+    // setting on: the switch starts on and says why; turning it off is the one way to send false
+    [null, true, true, true, "On because of your setting for new items."],
+    [false, true, false, false, "This item will be analyzed. Your setting stays on."],
+    [true, true, true, true, "On because of your setting for new items."],
+    // not known: drawn off, and nothing sent unless the owner chose
+    [null, null, false, undefined, null],
+    [true, null, true, true, null],
+    [false, null, false, undefined, null],
+  ] as const)("choice %s with setting %s: shows %s, sends %s, notes %j", (choice, setting, shows, sends, said) => {
+    expect(sheetSkipAi(choice, setting)).toBe(shows);
+    expect(wireSkipAi(choice, setting)).toBe(sends);
+    expect(sheetSkipAiNote(choice, setting)).toBe(said);
+  });
+
+  it("never sends false unless the owner turned the switch off while the setting was on (threat 102)", () => {
+    for (const choice of [null, true, false] as const) {
+      for (const setting of [null, true, false] as const) {
+        if (wireSkipAi(choice, setting) === false) expect([choice, setting]).toEqual([false, true]);
+      }
+    }
+  });
+
+  it("a stale tab, drawn before the setting was turned on elsewhere, sends nothing, so the server's setting decides", () => {
+    expect(wireSkipAi(null, false)).toBeUndefined();
+  });
+
+  it("is told the setting for the account whose rows it holds, and keeps it across that account's claim", () => {
+    const told = run([setting(ALICE, true, T1), { type: "claim", owner: ALICE }]);
+    expect(skipAiSetting(told)).toBe(true);
+    expect(skipAiSetting(saveReducer(told, setting(ALICE, false, T2)))).toBe(false);
+  });
+
+  it("never takes in another account's setting, and drops one when another account claims the state", () => {
+    const alice = run([{ type: "claim", owner: ALICE }, setting(ALICE, true, T1)]);
+    expect(saveReducer(alice, setting(BOB, false, T2))).toBe(alice);
+    expect(skipAiSetting(saveReducer(alice, { type: "claim", owner: BOB }))).toBeNull();
+    // Told before any list claimed the state, then Bob's list arrives.
+    expect(skipAiSetting(run([setting(ALICE, true, T1), { type: "claim", owner: BOB }]))).toBeNull();
+  });
+
+  it("is not known until the page has said", () => {
+    expect(skipAiSetting(INITIAL_SAVE_STATE)).toBeNull();
+    expect(skipAiSetting(run([setting(ALICE, null, null)]))).toBeNull();
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])("an older value never replaces a newer one: %s from before, after %s was saved", (older, newer) => {
+    const state = run([{ type: "claim", owner: ALICE }, setting(ALICE, newer, T2), setting(ALICE, older, T1)]);
+    expect(skipAiSetting(state)).toBe(newer);
+    // And a newer one does replace an older one.
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, older, T1), setting(ALICE, newer, T2)]))).toBe(newer);
+  });
+
+  it("orders values a microsecond apart", () => {
+    const state = run([{ type: "claim", owner: ALICE }, setting(ALICE, false, "2026-12-06T06:20:26.711124+00:00"), setting(ALICE, true, "2026-12-06T06:20:26.711123+00:00")]);
+    expect(skipAiSetting(state)).toBe(false);
+  });
+
+  it("an account with no row is older than any value the server has written", () => {
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, true, T1), setting(ALICE, false, null)]))).toBe(true);
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, false, null), setting(ALICE, true, T1)]))).toBe(true);
+  });
+
+  it("a value that could not be read never hides a known one", () => {
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, true, null), setting(ALICE, null, null)]))).toBe(true);
+    expect(skipAiSetting(run([{ type: "claim", owner: ALICE }, setting(ALICE, null, null), setting(ALICE, false, null)]))).toBe(false);
+  });
+
+  it("Back after changing the setting: home shown again with the props it was drawn with keeps the newer value", () => {
+    // Home drawn with the setting on, then Settings turns it off, then Back shows home again and its effect runs once more.
+    for (const [drawnWith, drawnAt, changedTo] of [
+      [true, T1, false],
+      [true, null, false],
+      [false, null, true],
+      [false, T1, true],
+    ] as const) {
+      const home = run([{ type: "claim", owner: ALICE }, setting(ALICE, drawnWith, drawnAt)]);
+      const changed = saveReducer(home, setting(ALICE, changedTo, T2));
+      const back = run([{ type: "claim", owner: ALICE }, setting(ALICE, drawnWith, drawnAt), { type: "open" }], changed);
+      expect(skipAiSetting(back)).toBe(changedTo);
+      expect(sheetSkipAi(back.draft.skipAiChoice, skipAiSetting(back))).toBe(changedTo);
+      expect(wireSkipAi(back.draft.skipAiChoice, skipAiSetting(back))).toBe(changedTo ? true : undefined);
+    }
+  });
+
+  it("a kept draft keeps only a touched switch: an untouched one follows the setting as it is when the sheet opens again", () => {
+    const kept = run([
+      setting(ALICE, false, null),
+      { type: "open" },
+      { type: "close", draft: { ...draft("half a thought"), skipAiChoice: null } },
+      setting(ALICE, true, T1),
+      { type: "open" },
+    ]);
+    expect(kept.draft.skipAiChoice).toBeNull();
+    expect(sheetSkipAi(kept.draft.skipAiChoice, skipAiSetting(kept))).toBe(true);
   });
 });

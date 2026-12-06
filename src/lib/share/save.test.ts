@@ -53,9 +53,22 @@ describe("a share's save", () => {
     expect(calls.at(-1)?.url).toBe("/api/capture");
   });
 
-  it("reads whether the item will be analyzed from the server's reply, when it says", async () => {
-    const { fetcher } = fakeFetch([saved({ id: ID, status: "saved", skipAi: true })]);
-    expect(await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: true });
+  // Moved here from misc.test.ts with the reading itself, which is now the save client's.
+  it.each([
+    [{ id: ID, status: "saved", skipAi: true }, true],
+    [{ id: ID, status: "saved", skipAi: false }, false],
+    [{ id: ID, status: "saved" }, null],
+    [{ skipAi: "yes" }, null],
+    [null, null],
+    ["x", null],
+  ])("reads whether the item will be analyzed from the server's reply %j only when it says true or false", async (reply, stored) => {
+    const { fetcher } = fakeFetch([saved(reply)]);
+    expect(await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: stored });
+  });
+
+  it("reads it from the confirm step of an image", async () => {
+    const { fetcher } = fakeFetch([Response.json({ id: ID, upload: { url: UPLOAD_URL, method: "PUT" } }), new Response(null, { status: 200 }), saved({ id: ID, status: "saved", skipAi: true })]);
+    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: true });
   });
 
   it("passes on a refusal and never reports it as saved", async () => {

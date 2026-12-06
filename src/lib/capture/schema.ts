@@ -69,6 +69,16 @@ const id = z
   .transform((value) => value.toLowerCase())
   .optional();
 
+// "Don't analyze". What it means depends on who sends it:
+//
+//   sent    session (add sheet, share page)   capture token
+//   true    don't analyze                     don't analyze
+//   absent  follow the owner's setting        follow the owner's setting
+//   false   analyze this one                  follow the owner's setting
+//
+// A token cannot ask for analysis: `capture_with_token` turns false into
+// absent, and the items insert trigger fills an absent value from the
+// owner's "Don't analyze new items" setting.
 const skipAi = z.boolean(issue("invalid_skip_ai")).optional();
 
 /** A note saved on its own: it must say something. */
