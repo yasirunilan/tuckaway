@@ -40,6 +40,7 @@ describe.each([
   it.each([
     ["no header", undefined],
     ["a wrong secret", `Bearer ${"x".repeat(40)}`],
+    ["a short secret", `Bearer ${SECRET.slice(0, 16)}`],
     ["the secret without the Bearer scheme", SECRET],
     ["the secret with extra characters", `Bearer ${SECRET}x`],
   ])("refuses %s with an empty 401 and starts nothing", async (_name, authorization) => {

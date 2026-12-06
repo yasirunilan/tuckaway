@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
 // model. A signed-in capture must never hold the service key; the capture
 // token path does, in one file, `token-context.ts`, which lint names as an
 // allowed file. This test keeps the service client out of every other capture
-// file, keeps the fetcher, the AI adapter and the worker out of all of them,
+// file, keeps the fetcher, the AI adapter and the worker out of all of them
+// (but for the capture route's one import that starts a run after its reply),
 // and catches a bare `fetch(` call.
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
@@ -30,6 +31,17 @@ function codeOf(file: string): string {
     .split("\n")
     .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
     .join("\n");
+}
+
+// The second exception (USE-26): the capture route, and not the capture core,
+// starts a worker run once its reply is on its way. It may name the worker in
+// this one import and nowhere else; the module it names loads the worker only
+// after the reply (src/lib/worker/after-reply.test.ts).
+const CAPTURE_ROUTE = "src/app/api/capture/route.ts";
+const RUN_AFTER_REPLY = 'import { startRunAfterReply } from "@/lib/worker/after-reply";';
+
+function withoutRunAfterReply(name: string, code: string): string {
+  return name === CAPTURE_ROUTE ? code.replace(RUN_AFTER_REPLY, "") : code;
 }
 
 const FORBIDDEN: [string, RegExp][] = [
@@ -63,8 +75,14 @@ describe("capture code", () => {
       // token is not a database session, so the token context reaches the
       // database with the service client. Every other rule here applies to it.
       if (what === SERVICE_CLIENT && name === TOKEN_CONTEXT) continue;
-      expect(pattern.test(codeOf(file)), name).toBe(false);
+      expect(pattern.test(withoutRunAfterReply(name, codeOf(file))), name).toBe(false);
     }
+  });
+
+  it("starts a worker run from the capture route only, through the one after-reply import", () => {
+    const users = files.filter((file) => /lib\/worker/.test(codeOf(file))).map((file) => file.slice(root.length));
+    expect(users).toEqual([CAPTURE_ROUTE]);
+    expect(codeOf(join(root, CAPTURE_ROUTE))).toContain(RUN_AFTER_REPLY);
   });
 
   it("loads the service-key client in the token context and in no other capture file", () => {

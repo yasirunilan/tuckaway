@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "worker-backstop": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/worker/run",
+      "requestMethod": "POST"
+    }
+  }
+}

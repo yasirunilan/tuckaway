@@ -1,8 +1,5 @@
-import { createAiAdapterFromConfig } from "@/lib/ai/adapter";
 import { isAuthorizedWorkerRequest } from "@/lib/worker/auth";
-import { createWorkerLogger } from "@/lib/worker/log";
-import { createQueue } from "@/lib/worker/queue";
-import { readWorkerOptions, runWorker } from "@/lib/worker/run";
+import { startWorkerRun } from "@/lib/worker/start";
 
 // Must stay above the worker's run budget and below its visibility timeout.
 // `src/lib/worker/run.test.ts` checks both.
@@ -16,18 +13,9 @@ async function handle(request: Request): Promise<Response> {
     return new Response(null, { status: 401, headers: NO_STORE });
   }
 
-  const log = createWorkerLogger();
-  let result;
-  try {
-    result = await runWorker(
-      { queue: createQueue(), createAi: createAiAdapterFromConfig, now: Date.now, log },
-      readWorkerOptions(),
-    );
-  } catch {
-    // Missing database settings or a bad worker setting. The cause is not
-    // logged or returned: only fixed codes leave the worker.
-    log({ event: "run_finished", outcome: "config_error" });
-    return Response.json({ status: "config_error" }, { status: 500, headers: NO_STORE });
+  const result = await startWorkerRun();
+  if (result.status === "config_error") {
+    return Response.json(result, { status: 500, headers: NO_STORE });
   }
 
   // Counts only: no identifiers and no content. A busy provider is an
@@ -39,6 +27,7 @@ async function handle(request: Request): Promise<Response> {
 }
 
 // GET exists because schedulers such as Vercel's call with GET and send the
-// same bearer header. Both methods run the same check.
+// same bearer header. Both methods run the same check. Vercel's schedule in
+// `vercel.json` sends POST.
 export const GET = handle;
 export const POST = handle;
