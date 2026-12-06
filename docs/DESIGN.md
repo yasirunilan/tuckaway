@@ -1425,9 +1425,12 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 - The content on screen is never dimmed or replaced by skeletons while searching.
 - The reason line is words in `muted`; it is never a chip, a badge or an icon.
 
+### Decided
+
+- Searching while typing when a model is set, although each pause sends the text typed so far to the embedding provider: accepted by the owner on 6 December 2026, as built. Searching only on Enter was the alternative. Settings says that searches are sent (see [The line about searching](#the-line-about-searching-use-55)).
+
 ### Open points for this issue
 
-- Whether searching while typing is acceptable to the owner when a model is set, since each pause sends the text typed so far to the embedding provider. Searching only on Enter is the alternative; the screen is otherwise the same.
 - Whether "Similar in meaning" should be shown at all.
 - The browser's back button does not go from results to the list, because the query is not in the address. Back from an item does return to the results. A history step without the query could be added later.
 
@@ -1690,6 +1693,20 @@ The Switch component (Components) as a settings row: the whole row is the touch 
 - **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1. When "Try again" after "Couldn't load this setting." succeeds, focus moves to the switch that replaces it.
 - Turning it off shows nothing extra: line 2 already says only new items change.
 
+### The line about searching (USE-55)
+
+The setting keeps items away from the AI provider, not searches. So an owner never reads it as covering search too, the section says so. The owner accepted on 6 December 2026 that searches are sent (threat 27) and chose this line.
+
+| Element | Text |
+|---|---|
+| Line about searching | This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning. |
+
+- **Shown only when the deployment has an embedding model set**, which is when search sends what is typed. With no embedding model, one set wrongly, `SEARCH_DAILY_EMBED_CAP=0` or `AI_DAILY_CEILING_PER_USER_USD=0`, search runs by keyword alone and the line is not shown: nothing typed leaves the app's own server then. The line stays while one user is held back for the day (their count cap or ceiling reached, or the account out of credit): it says how search normally works.
+- **Place:** a paragraph in the "New items" section, 8px below the row (below the could-not-save error when one shows), aligned with the row's text: 16px side margins on a phone, the column's edge from 768px. `meta`, `muted`, as the helper lines.
+- **Shown whatever the setting is:** on, off, while saving, and when the setting could not be read, because it is about search and not about the setting. It is not drawn while the page itself is still being read.
+- **Screen readers** reach it in reading order, after the row, as part of the section. It is not added to the switch's description and is not announced: it never changes while the page is open.
+- **320px and 200% text:** it wraps as the helper lines do; nothing beside it.
+
 ### The add sheet's default
 
 Stitch: Home - Add sheet, don't analyze by default.
@@ -1722,12 +1739,9 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 - The label "Don't analyze new items", off by default.
 - Helper line 1 word for word. It must not say or suggest that searches are private: README "Where saved content goes" says a search query is sent whatever is marked.
+- The line about searching word for word, shown when and only when an embedding model is set, whichever way the setting is.
 - The switch never shows "on" unless the server holds "on"; a failed change says which way it still is.
 - The add sheet's switch starts at the setting and can be turned off for one item without touching the setting.
-
-### Awaiting the owner's decision
-
-- **Saying that searches are sent.** Threat 27 records as open whether queries may be sent to the embedding provider at all. Until that is decided, the setting says nothing about search. Proposed line, if the owner wants it, shown only when the deployment has an embedding model set: "This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning."
 
 ## Screenshot import (USE-24)
 

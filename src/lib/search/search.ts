@@ -252,6 +252,24 @@ export type SearchOptions = {
   defer(counting: Promise<"ok" | "failed">): void;
 };
 
+/** The meaning half is on and the daily embed cap is above 0: only then does a search read the counter and the ceiling. */
+function settingsMayEmbed(meaning: Meaning): meaning is Extract<Meaning, { state: "on" }> {
+  return meaning.state === "on" && meaning.settings.dailyEmbedCap > 0;
+}
+
+/**
+ * Whether these settings let any search reach the embedding provider: the
+ * meaning half is on, the daily embed cap is above 0, and so is the per-user
+ * daily AI ceiling. A ceiling of 0 stops every call through `readOwnBudget`,
+ * whose verdict is "user" whatever was spent (`spend >= ceiling`). A user's
+ * own count, spend or credit can still stop a call on a given day; this says
+ * how search works when they do not. Settings shows its line about searching
+ * from this (USE-55).
+ */
+export function queriesReachProvider(meaning: Meaning): boolean {
+  return settingsMayEmbed(meaning) && meaning.budget.userCeilingUsd > 0;
+}
+
 /**
  * Search `userId`'s items for `query`. `supabase` must be the caller's own
  * client: row-level security then decides which rows exist, and the database
@@ -268,7 +286,7 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
   let minSimilarity = 1;
 
   // With the cap at 0 no counter is read and no provider is called.
-  if (meaning.state === "on" && meaning.settings.dailyEmbedCap > 0) {
+  if (settingsMayEmbed(meaning)) {
     minSimilarity = meaning.settings.minSimilarity;
     // The count cap and the money ceiling, read side by side. Either one says
     // no, or cannot be read, and no provider is called.

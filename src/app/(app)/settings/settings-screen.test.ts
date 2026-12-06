@@ -35,7 +35,7 @@ const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z"
 
 type Everywhere = { open: boolean; busy?: boolean; problem?: "offline" | "server_error" | "signed_out" };
 
-function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection; everywhere?: Everywhere; importOnDevice?: boolean } = {}): string {
+function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection; everywhere?: Everywhere; importOnDevice?: boolean; searchSendsQueries?: boolean } = {}): string {
   const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
   const skipAiState = options.skipAi ?? initialSkipAiSection(false);
   const props = {
@@ -43,6 +43,7 @@ function render(state: TokenScreenState, options: { email?: string | null; stale
     email: options.email === undefined ? "owner@example.com" : options.email,
     initial: state.tokens,
     skipAiByDefault: skipAiState.held,
+    searchSendsQueries: options.searchSendsQueries ?? false,
     serverNow: NOW,
     state,
     skipAiState,
@@ -429,6 +430,44 @@ describe("the New items section", () => {
   it("never says or suggests that searches are private", () => {
     const html = section(render(initialTokenScreen([]), { skipAi: initialSkipAiSection(true) }));
     expect(html.replace(/<[^>]+>/g, " ")).not.toMatch(/search(es|ing)? (is|are) (private|never sent)/i);
+  });
+
+  describe("the line about searching", () => {
+    const LINE = "This doesn&#x27;t cover searching: what you type in the search box is sent to the AI provider to find items by meaning.";
+    const PARAGRAPH = `<p class="mt-2 px-4 text-meta text-muted md:px-0">${LINE}</p>`;
+
+    it.each([
+      ["off", skipAi(false)],
+      ["on", skipAi(true)],
+      ["saving", skipAi(false, { type: "change_start", value: true })],
+      ["could not be saved", skipAi(false, { type: "change_start", value: true }, { type: "change_failed", error: "failed" })],
+      ["could not be read", skipAi(null)],
+      ["being read again", skipAi(null, { type: "load_start" })],
+    ])("is shown word for word, in the section below the row, when an embedding model is set and the setting is %s", (_, state) => {
+      const html = section(render(initialTokenScreen([]), { skipAi: state, searchSendsQueries: true }));
+      expect(html).toContain(PARAGRAPH);
+      // Part of the section, read in order after the row: never a live region, never hidden from a screen reader.
+      expect(html.indexOf(PARAGRAPH)).toBeGreaterThan(html.indexOf(">New items</h2>"));
+      expect(html.indexOf(PARAGRAPH)).toBeLessThan(html.indexOf('<p role="status" class="sr-only">'));
+      if (state.held !== null) expect(html.indexOf(PARAGRAPH)).toBeGreaterThan(html.indexOf('<div role="alert" class="mt-2 empty:hidden">'));
+      // Read where it stands, not added to the switch's description: the exact paragraph above has no role and no id.
+      if (toggle(html)) expect(toggle(html)).toContain('aria-describedby="setting-skip-ai-helper"');
+      expect(html.match(/cover searching/g)).toHaveLength(1);
+    });
+
+    it.each([
+      ["off", skipAi(false)],
+      ["on", skipAi(true)],
+      ["could not be read", skipAi(null)],
+    ])("is not shown when no embedding model is set and the setting is %s", (_, state) => {
+      const html = render(initialTokenScreen([]), { skipAi: state, searchSendsQueries: false });
+      expect(html).not.toContain("cover searching");
+      expect(html).not.toContain("search box");
+    });
+
+    it("is not drawn while the page is still being read", () => {
+      expect(renderToStaticMarkup(createElement(SettingsLoading))).not.toContain("cover searching");
+    });
   });
 
   it("is on when the server holds on", () => {

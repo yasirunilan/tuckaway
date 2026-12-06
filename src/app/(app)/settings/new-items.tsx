@@ -24,6 +24,9 @@ const HELPER = "New items are never sent to an AI provider, and search finds the
 // Turning the setting on also stops items still waiting; the database does
 // that in the same step as the change.
 const NOTE = "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them. While it's on, “Try again” is paused for items that couldn't be read.";
+// The switch is about items. Without this an owner could read it as covering
+// search too, which it does not (threat 27).
+const SEARCH_SENT = "This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning.";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
@@ -45,12 +48,14 @@ type NewItemsProps = {
   owner: string;
   /** What the server held when the page was drawn, or null when it could not be read. */
   initial: boolean | null;
+  /** Whether search sends what is typed to the AI provider (`searchSendsQueries`). */
+  searchSendsQueries: boolean;
   headingClassName: string;
   /** For tests: the state to start from. */
   state?: SkipAiSection;
 };
 
-export function NewItems({ owner, initial, headingClassName, state }: NewItemsProps) {
+export function NewItems({ owner, initial, searchSendsQueries, headingClassName, state }: NewItemsProps) {
   const { dispatch: tell } = useSave();
   const [section, act] = useReducer(skipAiReducer, state ?? initialSkipAiSection(initial));
   const shown = shownSkipAi(section);
@@ -136,6 +141,8 @@ export function NewItems({ owner, initial, headingClassName, state }: NewItemsPr
           </div>
         </div>
       )}
+      {/* About search, not the setting: shown however the setting stands, even when it could not be read. */}
+      {searchSendsQueries ? <p className="mt-2 px-4 text-meta text-muted md:px-0">{SEARCH_SENT}</p> : null}
       <p role="status" className="sr-only">
         {section.announcement}
       </p>
