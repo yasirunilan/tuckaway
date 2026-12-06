@@ -16,11 +16,6 @@ const nextConfig: NextConfig = {
   // file's headers() and before the proxy, so it carried no security header.
   // The proxy sends that redirect instead; see src/proxy.ts.
   skipTrailingSlashRedirect: true,
-  experimental: {
-    // The app has two root layouts and none above them (see src/app/document.tsx),
-    // so the page for an address that matches no route cannot come from a layout.
-    globalNotFound: true,
-  },
   // Every reply gets the companion headers and the fixed content security
   // policy, which allows no script. The proxy replaces that policy with one
   // holding a fresh nonce on every reply it handles; this rule is what covers

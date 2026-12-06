@@ -6,9 +6,10 @@ import { TopBar } from "./top-bar";
 
 export const metadata: Metadata = { title: "Page not found · Tuckaway" };
 
-// Shown inside the signed-in area's layout. It reads nothing and shows nothing
-// saved. It is one screen for an address no route answers and for an item
-// that is not there for this account, whatever the reason. So its top bar is
+// Shown inside the signed-in area's layout for an item that is not there for
+// this account, whatever the reason, and on the shared shell by
+// ../global-not-found.tsx for an address no route answers. It reads nothing
+// and shows nothing saved. It is one screen for both. So its top bar is
 // the wordmark alone: a "Back" would tell a missing item from a mistyped
 // address, and a Save would do nothing here.
 export default function NotFound() {

@@ -4,7 +4,7 @@ import { loadFirstPage } from "@/lib/items/deps";
 
 import { AddControl } from "./add-control";
 import { ItemList, LoadError } from "./item-list";
-import { SectionLabel } from "./item-row";
+import { ListSkeleton } from "./list-skeleton";
 import { SessionWatch } from "./session-watch";
 import { HomeTopBar } from "./top-bar";
 
@@ -50,31 +50,5 @@ async function SavedItems() {
         <LoadError key={first.owner} owner={first.owner} serverNow={first.loadedAt} />
       )}
     </>
-  );
-}
-
-function ListSkeleton() {
-  return (
-    <section aria-busy="true">
-      <p role="status" className="sr-only">
-        Loading your items…
-      </p>
-      {/* Stands in for the search box, so the list does not move when the box arrives. Sized in rem, as the box is. */}
-      <div aria-hidden="true" className="px-4 pt-3 md:px-0">
-        <div className="h-[3.25rem] rounded-control bg-sunken" />
-      </div>
-      <SectionLabel />
-      <ul aria-hidden="true">
-        {Array.from({ length: 6 }, (_unused, row) => (
-          <li key={row} className="flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-0">
-            <div className="flex flex-1 flex-col gap-2.5">
-              <span className="h-3.5 w-3/5 bg-sunken" />
-              <span className="h-2.5 w-[35%] bg-sunken" />
-            </div>
-            <span className="size-[56px] shrink-0 rounded-control bg-sunken" />
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
