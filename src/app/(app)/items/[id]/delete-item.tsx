@@ -66,6 +66,11 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, initial }
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const danger = useRef<HTMLButtonElement>(null);
+  // The error pushes the button down: keep the focused button in view.
+  useEffect(() => {
+    if (problem) danger.current?.scrollIntoView({ block: "nearest" });
+  }, [problem]);
   // Hidden pages stay in the document, so every id is this sheet's own.
   const ids = { heading: useId(), text: useId(), pending: useId(), provider: useId() };
   const describedBy = [ids.text, item.status === "pending" ? ids.pending : null, item.skipAi ? null : ids.provider].filter(Boolean).join(" ");
@@ -200,7 +205,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, initial }
                   <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>
                 ) : null}
               </div>
-              <Button variant="danger" onClick={() => void confirm()} aria-disabled={busy || undefined} className={BUSY}>
+              <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={busy || undefined} className={BUSY}>
                 {busy ? "Deleting…" : "Delete"}
               </Button>
             </div>
