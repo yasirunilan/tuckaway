@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -19,7 +19,7 @@ Status: 6 December 2026. The design system is set and the sign-in, home, search,
 | Open | https://stitch.withgoogle.com/projects/8161054487235058509 |
 | Design system asset | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper) |
 
-Screens, all at mobile width, light theme unless marked dark:
+Screens, all at mobile width and light theme unless marked otherwise:
 
 | Screen title in Stitch | Screen id | Issue |
 |---|---|---|
@@ -73,6 +73,17 @@ Screens, all at mobile width, light theme unless marked dark:
 | Item - Delete confirm, pending, dark | `865595a659b641139ade0dd9e775f52e` | USE-45 (dark theme) |
 | Home - After delete | `6deabbcc0ea14828ba6889dfb0cd4058` | USE-45 |
 | Home - Row delete button (variant, not taken) | `272fd076815648c1bce268796fddbe72` | USE-45 (variant, not taken) |
+| Settings - Export section | `8134330d74494daab980d61ff16957cf` | USE-46 |
+| Export - Ready, 5 parts | `2bc85c92c7a04c359e95af2625d38732` | USE-46 |
+| Export - Building part 2 of 5 | `e01e8758881e42cfb86cd7e546f5fb03` | USE-46 |
+| Export - Part 2 of 5 ready to save | `e1a9e01cd2e1429b8f327fe0e1b7a2d6` | USE-46 |
+| Export - Part 2 saved, next part | `ae63f6bcd8c84c238f3a04f6641442fc` | USE-46 |
+| Export - Finished, 4 images missing | `4af91acbd29743d7bcf41d37deab4089` | USE-46 |
+| Export - Weekly image limit | `642a39fda0b04ed48361cc133b5ef2af` | USE-46 |
+| Export - Leave confirm | `43711c5042cf4b649ca39be27fe6d6df` | USE-46 |
+| Export - Stopped, account changed | `86ea60bc57b74c62a86426fc4366b457` | USE-46 |
+| Export - Building part 2 of 5, dark | `71dd00a0e23a4c649b6a61f1bbd331c2` | USE-46 (dark theme) |
+| Export - Ready, one part, desktop | `75523d08d5c6403dbe09829c21ddaa5d` | USE-46 (desktop, 1280px) |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -1639,8 +1650,9 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 | 1 | New items | USE-25 |
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
-| 4 | Capture tokens | USE-17 |
-| 5 | Account | USE-17 |
+| 4 | Export | USE-46, see [Export](#export-use-46) |
+| 5 | Capture tokens | USE-17 |
+| 6 | Account | USE-17 |
 
 40px between sections, as between "Capture tokens" and "Account" today. "New items" sits 24px below the page heading, where "Capture tokens" sat. If USE-25 ships before USE-22, "Save from other apps" is simply absent.
 
@@ -2341,6 +2353,308 @@ Built as specified above, with these notes for review:
 - **Checked in a browser** in QA and in design review (PR 44, head e2b5228): every status, every kind of sheet, every answer, and home after a delete from home, from search and opened directly, at 375px, 320px, 200% text and 1280px, in light and dark, by keyboard.
 - **Awaiting the owner's decision** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
 
+## Export (USE-46)
+
+The owner downloads everything they have saved, as zip files other tools can read. The browser builds each file; nothing of the export is kept on the server. The architect's plan is in USE-46 ("Agent notes: architect's plan"), including the format and its 18 screen states. This section covers what the screens show and say.
+
+Stitch: Settings - Export section; Export - Ready, 5 parts; Export - Building part 2 of 5; Export - Part 2 of 5 ready to save; Export - Part 2 saved, next part; Export - Finished, 4 images missing; Export - Weekly image limit; Export - Leave confirm; Export - Stopped, account changed; Export - Building part 2 of 5, dark; Export - Ready, one part, desktop. The other states are in the tables below, in words.
+
+### Decisions
+
+- **A page, not a sheet.** `/export`, a page of the signed-in app, laid out as the import page is. An export can take many minutes, comes in parts, and must ask before it is left; a sheet suits none of that.
+- **Reached from Settings only**, in a new "Export" section after "Import". Not on home, not in the top bar: it is a rare task, and home is for finding.
+- **Counting starts when the page opens.** The architect's Idle and Planning states share one screen: the explanation shows at once and the counts fill in below it. Counting reads no images and costs nothing against any limit, so a "Count" button would only add a step. The first button the owner meets is "Start export".
+- **One part at a time, and the owner moves on.** After "Save part 2 of 5" the page waits for "Build part 3 of 5" instead of starting part 3 by itself. Variants considered:
+
+| Variant | What happens after "Save part n of M" | Verdict |
+|---|---|---|
+| A. Carry on by itself | Part n+1 starts building at once | Not taken. Part n must be let go when the next part starts (one part in memory at a time), and a browser that asks where to save may still be using it. On a phone that would lose the file the owner thinks they saved |
+| B. The owner presses "Build part n+1 of M" | Part n stays saved-able ("Save part n again") until the next part starts | **Taken** (designer's recommendation). One more press per part, on a task done rarely, in exchange for never losing a part |
+
+- **No pause button.** Cancel only. A lost connection pauses by itself, as import does.
+- **"Not encrypted" is said four times:** in the Settings section, before starting (in full), as a quiet line while building, and when done.
+- **The weekly image limit is known before starting.** See **Weekly image limit** under [States](#states-3) for the one addition to the plan's contract.
+- **No list of missing images.** Counts and a reason in words, never item ids or titles (the plan's state 8).
+
+### Settings section
+
+The settings page order becomes:
+
+| Order | Section | Issue |
+|---|---|---|
+| 1 | New items | USE-25 |
+| 2 | Save from other apps | USE-22 |
+| 3 | Import | USE-24 |
+| 4 | **Export** | USE-46 |
+| 5 | Capture tokens | USE-17 |
+| 6 | Account | USE-17 |
+
+Stitch: Settings - Export section. 40px above, as between every section.
+
+| Element | Spec | Text |
+|---|---|---|
+| Section label (`h2`) | `caps`, `muted`, hairline below | Export |
+| Paragraph | 16px below. `body-sm`, `muted` | Download everything you've saved: your items, your links as bookmarks, and every image, as files other apps can open. |
+| Line | 8px below. 16px warning-triangle icon, `meta`, `muted` | The files aren't encrypted. |
+| Button | 16px below. Outlined, 48px, 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export` | Download everything |
+
+The section shows the same way in every state of the settings page; it reads nothing from the server.
+
+### Page layout
+
+`/export`. Phone, 16px side margins; from 768px, the 640px centred column. The import page's layout table applies ([Page layout](#page-layout-1) under Screenshot import): status line, heading (`h1`), paragraph, progress bar, counts, notes, buttons stacked on a phone and side by side from 768px, 40px plus the safe area at the bottom. Browser tab title: "Export · Tuckaway". Top bar right action: "Back", a step back in history, or Settings when there is no history.
+
+**The explanation** (shown before the export starts: counting, plan ready, empty, too large, could not count, weekly limit). Stitch: Export - Ready, 5 parts.
+
+| Element | Spec | Text |
+|---|---|---|
+| Heading | `heading`, 24px below the top bar | Download everything |
+| Paragraph | 12px below. `body-sm`, `muted` | Everything you've saved, as files other apps can open. Your browser saves them where it saves downloads. |
+| What's in it | 16px below. Three quiet lines: 16px icon, 8px gap, `meta`, `muted`, 8px apart | (list icon) Your items, with links, notes, titles, summaries, tags, read text and dates / (bookmark icon) Your links as a bookmarks file most browsers can import / (image icon) Every image, as it was saved |
+| Not encrypted | 20px below. 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`. No box, no fill, no colour: the icon and the words carry it, as the token warning does | These files aren't encrypted. Anyone who opens them can read everything you've saved, including your notes and images. |
+| Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Your export |
+| Then | The plan block for the state, below | |
+
+**Summary rows** (not a new component: the import page's Counts in their row form, at every width). Label on the left in `body-sm` `foreground`, value on the right in `body` weight 500 with tabular figures, 14px top and bottom padding, at least 48px tall, hairline between rows and below the last. A `dl`. When the label and value do not fit on one line (320px at 200% text), the value drops below the label, left aligned.
+
+**Numbers and sizes.** Counts with thousands separators (3,012). Sizes in decimal units, as phones and computers show file sizes: below 1 MB "under 1 MB"; below 1,000 MB whole megabytes ("246 MB"); from there gigabytes with two decimals ("1.02 GB"). A size the plan does not know exactly (the whole export, whose item text is not yet fetched) is prefixed "About".
+
+### States
+
+The architect's state numbers are in brackets.
+
+**Counting** [1, 2]. The explanation, then under "Your export": 16px spinner (clock icon with reduced motion) in `pending`, 8px gap, "Counting what you've saved…" in `label` `pending`; then, 24px below, a `sunken` block 52px tall in place of "Start export" (192px wide from 768px). No button that cannot work is shown.
+
+**Plan ready** [3]. Stitch: Export - Ready, 5 parts (phone) and Export - Ready, one part, desktop.
+
+| Element | One part | Several parts |
+|---|---|---|
+| Summary rows | Items 214 / Images 38 / Size About 41 MB | Items 3,012 / Images 2,980 / Size About 1.02 GB / Parts 5 |
+| Row, only when the plan marks images missing | Images missing 4, value in `danger` with a 16px error icon after it | same |
+| Line under the rows, only with missing images (16px error icon, `meta`, `muted`) | 4 images' files weren't found. Their items are still exported, marked as missing an image. | same |
+| Parts line, 16px below. `body` weight 500 | None | Your export comes in 5 parts |
+| Parts paragraph, 4px below. `body-sm`, `muted` | None | Each part is up to 250 MB, so your browser can hold it while it's built. Part 1 has all your items and links and the first images. The other parts hold images. You save each part with its own button. |
+| Note, phone (16px phone icon) | Keep this screen open until the file is saved. If you leave, the export stops and starts again from the beginning. | Keep this screen open until the last part is saved. If you leave, the export stops and starts again from the beginning. |
+| Note, desktop (16px window icon) | Keep this tab open until the file is saved. You can use other tabs meanwhile. | Keep this tab open until the last part is saved. You can use other tabs meanwhile. |
+| Primary button, 20px download icon | Start export | Start export |
+
+"Images" counts the images that will be in the export; "Images missing" is not part of it. "250 MB" is the plan's part size (`EXPORT_PART_BYTES`), written from the constant, never typed in the copy. The phone note shows below 768px and the desktop note from 768px.
+
+**Building part n of M** [4, 5]. Stitch: Export - Building part 2 of 5, and its dark render.
+
+| Element | Text |
+|---|---|
+| Status line (spinner, `pending`) | Exporting… |
+| Heading | Building part 2 of 5 (one part: "Building your export") |
+| Paragraph, part 1 while items are gathered [4] | Gathering your items: 1,200 of 3,012. |
+| Paragraph, part 1 after that | Your items are gathered. Now the images. |
+| Paragraph, later parts | Part 1 is saved. When this part is built, you'll save it with a button here. (from part 3: "Parts 1 and 2 are saved." and so on) |
+| Progress bar | The import page's bar. The whole export's share done, by image bytes; it does not move while items are gathered |
+| Counts (three columns) | Images "248 of 610" (this part) / Size "98 of 246 MB" (this part) / Couldn't download "0" (this part; above zero in `danger` with the error icon) |
+| Note, phone (phone icon) | Keep this screen open. If you switch apps or lock the phone, the export waits until you come back. |
+| Note, desktop (window icon) | Keep this tab open. You can use other tabs meanwhile. |
+| Note (warning-triangle icon) | These files aren't encrypted. |
+| Outlined button | Cancel export |
+
+- The paragraph's item count changes as pages arrive; it is not a live region (see Announcements).
+- A screen wake lock is held while a part builds, as during an import, and released when it is ready. Nothing shows if the browser refuses it.
+- **Cancel export** asks first, as an alert dialog: heading "Stop this export?", paragraph "Parts 1 and 2 are saved. The rest of the export won't be built." (nothing saved yet: "Nothing has been saved yet."), primary "Stop export", outlined "Keep exporting" (focus starts here). Stopping drops everything held and returns to Plan ready, counted again.
+
+**Part ready** [6]. Stitch: Export - Part 2 of 5 ready to save.
+
+| Element | Text |
+|---|---|
+| Status line (check-circle, `foreground`) | Part 2 ready (one part: "Ready") |
+| Heading | Part 2 of 5 is ready (one part: "Your export is ready") |
+| Paragraph | Save it now. The next part is built after this one is saved. (last part: "Save it now. It's the last part." One part: "Save it now.") |
+| Progress bar | As while building |
+| Summary rows | This part 246 MB / Images in it 610 / Couldn't download 0 (above zero: `danger` with the error icon). Part 1 adds a first row "Items 3,012" |
+| Primary button, 20px download icon | Save part 2 of 5 (one part: "Save export") |
+| File name, 8px below, `meta`, `muted`, left aligned, wrapping anywhere | tuckaway-export-2026-12-06-part-2-of-5.zip (one part: tuckaway-export-2026-12-06.zip) |
+| Outlined button | Cancel export |
+
+- The press is a plain download of the built file. The file name's date is the device's own date when the export started.
+- Sizes here are exact: the part is built.
+
+**Some images missing in a part** [9]. Part ready, with a count above zero. Under the summary rows, 12px below, a line with a 16px error icon in `meta` `muted`: "3 images couldn't be downloaded. Save the part as it is, or try them again first." Between the primary and the cancel button, an outlined button "Try the 3 again", which fetches only those images and builds the part again (status and heading return to Building). Saving as it is lists them in the part's `missing.json`, as the plan says.
+
+**Part saved** [7]. Stitch: Export - Part 2 saved, next part. Shown after "Save part n of M" for every part but the last.
+
+| Element | Text |
+|---|---|
+| Status line (download icon, `foreground`) | Part 2 of 5 sent to your downloads |
+| Heading | Ready for part 3 of 5 |
+| Paragraph | If your browser asked where to save part 2, finish that first. Part 2 is let go when part 3 starts, so this device doesn't hold both. |
+| Progress bar | The whole export's share done |
+| Summary rows | Parts saved 2 of 5 / Images exported 1,210 of 2,980 / Couldn't download 0 (whole export so far) |
+| Primary button | Build part 3 of 5 |
+| Outlined button, 20px download icon | Save part 2 again |
+| Outlined button | Cancel export |
+
+The page cannot know whether the file reached the disk (a save dialog can be cancelled), so it says "sent to your downloads", never "saved", and keeps "Save part 2 again" until part 3 starts. See [For the architect and developer](#for-the-architect-and-developer).
+
+**Done** [8]. Stitch: Export - Finished, 4 images missing. Shown after the last "Save".
+
+| Element | Text |
+|---|---|
+| Status line (check-circle, `foreground`) | Done |
+| Heading | Export finished |
+| Paragraph | 3,012 items and 2,976 images in 5 files, named tuckaway-export-2026-12-06-part-1-of-5.zip and so on. (one part: "214 items and 38 images in tuckaway-export-2026-12-06.zip.") |
+| Summary rows | Items / Images / Files / Images missing (only above zero, `danger` with the error icon) |
+| Missing line, only above zero (16px error icon, `meta`, `muted`) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. |
+| Not encrypted, 20px below (warning-triangle, `body-sm` weight 500, `foreground`) | These files aren't encrypted. Keep them somewhere only you can open, and delete copies you don't need. |
+| Primary button | Done (goes to Settings and drops everything held) |
+| Outlined button, 20px download icon | Save part 5 again (one part: "Save again") |
+
+"Images missing" adds the plan's missing images and those that could not be downloaded. The reason is said in words; no id, title or list is shown.
+
+**Weekly image limit** [10]. Stitch: Export - Weekly image limit (before starting).
+
+The plan's reply gains one field: `imageAllowance: { left, fullExportFrom }`: how many images this account can still have linked in the current 7 days, and the first UTC day on which the whole export's images fit. The server already reads the 7-day sum for the cap; this sends it before the first image is asked for, so the owner learns of the limit on the first screen, not after part 1. It is the account's own count only.
+
+| Situation | What shows |
+|---|---|
+| The whole export fits (`left` ≥ images) | Plan ready as above. Nothing about the limit |
+| It does not fit, before starting | Plan ready's rows, then, in place of the parts line, paragraph, note and button: a notice with the layout of USE-38's notice (20px pause-circle icon in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`, no box). Then, if the owner offers it, the export without images |
+| Notice line 1 | Images can be exported again from 13 Dec |
+| Notice line 2 | You can export up to 4,000 images in 7 days, so pictures keep loading in the app for the rest of the month. 1,020 are left this week, and your library has 2,980. |
+| Primary button (awaiting the owner's decision) | Export without images |
+| Line under it, `meta` `muted` | Your items, notes and links, in one file. Images aren't included, and this doesn't count toward the limit. |
+| Refused part-way (429 `export_limit`, for example a second tab), status line | pause-circle, "Stopped", `pending` |
+| Heading | Weekly image limit reached |
+| Paragraph | Parts 1 and 2 are saved. The rest can be exported from 13 Dec. Then start the export again; it begins from part 1. |
+| Button | Primary "Done" |
+
+- "13 Dec" is `fullExportFrom`, written as on home (day and short month, the year only when it is not this year). It is a date, not a time, so the time-zone rule of USE-38 does not arise; the day is a UTC day and may be read a few hours early or late, which is acceptable for a weekly allowance.
+- "4,000" is `EXPORT_WEEKLY_IMAGE_CAP`, from the constant.
+- With the cap set to 0 (no image export): line 1 "Images can't be exported here", line 2 "This Tuckaway is set not to export images.", and the without-images button if offered.
+- Without the owner's "yes" to an export without images there is no button, and line 2 is the only way forward: wait.
+- No `danger`, no warning triangle: waiting is not an error, as in USE-38.
+
+**Connection lost** [11]. The import page's rule: the first button is the same element in every running state, so focus is not lost.
+
+| Element | Text |
+|---|---|
+| Status line (cloud-off, `foreground`) | Paused |
+| Heading | Connection lost |
+| Paragraph | Part 3 of 5 is waiting. It carries on by itself when you're back online. (one part: "Your export is waiting. …") |
+| First button | Try now (primary below 768px, outlined from 768px) |
+| Second button | Cancel export |
+
+Counts and the bar stay. A part already built and ready to save can still be saved offline: Part ready does not change when the connection goes.
+
+**Account changed** [12]. Stitch: Export - Stopped, account changed. Status line error icon, "Stopped", `danger`. Heading "Export stopped". Paragraph "This tab is signed in to a different account now. Nothing more was downloaded, and the part being built was dropped. Reload to continue as that account." Outlined "Reload". Everything else goes: counts, bar, file names, notes. The top bar shows the wordmark alone, as on every page that is out of date. Files already saved stay on the device; the page does not mention them, since they are the other account's.
+
+**Signed out** [13]. Status line padlock, "Stopped", `foreground`. Heading "You've been signed out". Paragraph "Parts 1 and 2 are saved. Sign in again, then start the export again from the beginning." (nothing saved: "Nothing was saved. Sign in again, then start the export again.") Primary "Sign in again", a link to `/sign-in`. Held parts are dropped.
+
+**Server error** [14].
+
+| When | What shows |
+|---|---|
+| Counting, server error | In place of the counting line, error icon and "Couldn't count what you've saved. Something went wrong on our side. Try again." in `label` `danger`, then an outlined "Try again" 12px below |
+| Counting, no usable answer | "Couldn't count what you've saved. Check your connection and try again." and "Try again" |
+| Building, after the plan's retries | Status line error icon, "Stopped", `danger`. Heading "Export stopped". Paragraph "Something went wrong on our side while building part 3. Parts 1 and 2 are saved." Primary "Try part 3 again", outlined "Cancel export" |
+
+"Try part 3 again" builds that part again from the plan already held; it does not start over.
+
+**Empty account** [15]. The heading, then in place of everything else: "Nothing to export yet" in `body` weight 500, and 4px below in `body-sm` `muted`: "Once you've saved something, you can download it here." No button, no warning, no counts.
+
+**Too large** [16]. The explanation, then under "Your export", error icon and in `label` `danger`: "Your library is too large to export here: more than 20,000 items or 10,000 images. Nothing was downloaded." No button. The numbers come from the plan's limits.
+
+**Leaving mid-export** [17]. Stitch: Export - Leave confirm.
+
+| Leaving by | What happens |
+|---|---|
+| "Back" or the wordmark while a part builds, is ready, is saved but the next not built, or the export is paused | An alert dialog (the Sheet; the 480px dialog from 768px). Focus starts on "Keep exporting" |
+| The same in Plan ready, Done, stopped states, empty, too large | Leaves at once. Nothing is lost that is not already saved |
+| The browser's Back, a reload, closing the tab | While a part builds or a built part has not been sent: the browser's own "leave this page?" prompt (`beforeunload`), where the browser shows one. Its wording is the browser's. Phones often do not show it |
+| The page hidden by the router (Back, Forward) | The run stops and everything held is dropped, as the plan says. Coming back shows the page fresh, counting again |
+| Switching apps or locking the phone | Not leaving. The export waits and carries on, as the phone note says |
+
+| Element | Text |
+|---|---|
+| Heading | Leave the export? |
+| Paragraph, some parts saved | Parts 1 and 2 are saved. Part 3 isn't finished, and it and the parts after it will be lost. To get them, you'd start the export again from part 1. |
+| Paragraph, nothing saved yet | Nothing has been saved yet. If you leave, the export is lost and you'd start again from the beginning. |
+| Paragraph, one part | Your export isn't saved yet. If you leave, it's lost and you'd start again. |
+| Primary button | Keep exporting |
+| Outlined button | Leave |
+
+The token page does not use `beforeunload` because the token is cheap to replace. Here a lost part costs minutes and counts against the weekly image limit, so the browser's prompt is worth its rough wording on desktop.
+
+**Phone** [18]. The phone notes above are the memory wording: they ask the owner to keep the screen open, not to close other apps. If the phone check lowers the part size for small screens, the copy follows the constant and says nothing more.
+
+### Announcements
+
+One polite status region and one alert region, as on the import page. Nothing else is live.
+
+| Moment | Region | Text |
+|---|---|---|
+| Counting finished | status | Ready to export: 3,012 items and 2,980 images, in 5 parts. (one part: "…, in one file.") |
+| Export starts | status | Export started. |
+| A part is ready to save | status | Part 2 of 5 is ready to save. (one part: "Your export is ready to save.") |
+| Part sent to downloads | status | Part 2 of 5 sent to your downloads. |
+| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero) |
+| Connection lost | alert, once | Connection lost. The export carries on when you're back online. |
+| Back online | status | Export resumed. |
+| Weekly limit reached part-way | alert | Weekly image limit reached. Parts 1 and 2 are saved. |
+| Signed out | alert | You've been signed out. The export stopped. |
+| Account changed | alert | Export stopped. This tab is signed in to a different account now. |
+| Server error while building | alert | Export stopped. Something went wrong on our side. |
+| Could not count | alert | The error text as shown |
+
+- **Never announced:** each image, each items page, the counts or bar as they change, file names, sizes as they grow.
+- Same text twice in a row is announced again by emptying the region first; each announcement stays at least 1.5 seconds before the next replaces it (the import page's rules).
+
+### Focus
+
+- On arrival, focus goes to the `h1` (tabindex -1, no visible outline).
+- Counting finished: focus stays where it is; the status region says so.
+- "Start export", "Build part n", "Try part n again", "Try the 3 again": focus goes to the `h1`, whose text has changed.
+- **A part becomes ready:** focus goes to "Save part n of M". It is the only thing to do, its name says what it does, and the status region has just said why.
+- After "Save part n of M": focus goes to "Build part n+1 of M" (Part saved), or to the `h1` "Export finished" (Done).
+- Connection lost and back: focus stays on the first button, whose label changes.
+- Stopped, Signed out, Account changed, Weekly limit part-way: focus goes to the `h1`.
+- Dialogs (leave, cancel): focus starts on the safe button and returns to the control that opened it when closed without acting.
+- Tab order: wordmark, "Back", then the page's buttons in order.
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** Buttons in the page flow, never pinned. On a 390 by 844 screen "Save part n of M" is in the lower half, in thumb reach. The explanation scrolls; "Start export" is below the fold on a phone, which is accepted: the warning must be passed on the way to it.
+- **Desktop.** The 640px column. Buttons as wide as their labels plus 20px side padding, side by side, left aligned. Stitch: Export - Ready, one part, desktop.
+- **320px.** Summary rows stay rows; long file names wrap anywhere; the counts become rows when a column would be narrower than 88px (the import page's rule). Nothing scrolls sideways.
+- **200% text.** Everything grows and wraps; the bar stays 8px; icons keep their size and align with the first line; summary values drop under their labels when they do not fit beside them.
+- **Dark theme.** Tokens only. Stitch: Export - Building part 2 of 5, dark. Check on the real screen: the bar `#8FC7B4` on `#2E2924`; "Exporting…" in `#E0B565`; missing counts in `#F2A69E`; the warning line in `foreground`.
+- **Not by colour alone.** Every status has an icon and a word; missing images have an error icon and a sentence; the weekly notice has the pause icon and words.
+
+### Do not approximate
+
+- "These files aren't encrypted." appears in Settings, before starting (with "Anyone who opens them can read everything you've saved, including your notes and images."), while building, and when done. Never softened, never hidden behind a link.
+- One part held at a time. "Save part n of M" is pressed by the owner; the next part is built only after "Build part n+1 of M".
+- "Sent to your downloads", never "saved", for a part handed to the browser.
+- No item id, title, address or file name of saved content anywhere on the page, in an announcement or in an attribute. File names shown are only the export's own fixed names.
+- No progress bar role and no live region on the counts.
+- An account change drops every count and number from the page.
+- Leaving with the app's own controls asks first while anything unsaved is held; "Keep exporting" is the default.
+- The weekly limit notice uses `pending` and the pause icon, never `danger`.
+- Sizes in decimal units; part size, weekly cap and the 20,000 / 10,000 limits come from the constants.
+
+### For the architect and developer
+
+Two places where this design asks for something the plan does not yet say:
+
+- **`imageAllowance` in the plan reply** (`left`, `fullExportFrom`), so the limit is shown before starting. Read through the session, own rows only, as the cap check already is.
+- **When a built part is let go.** The plan revokes the `blob:` address 60 seconds after the click. This design keeps "Save part n again" until the next part starts, Done is pressed, the export is cancelled or the page is hidden, because a save dialog can outlast 60 seconds. Only one part is ever held, so memory is unchanged. If the architect keeps the 60-second rule, "Save part n again" must instead build the part again, which costs its images against the weekly limit again; the design prefers keeping it.
+
+### Awaiting the owner's decision (USE-46)
+
+- **Export without images** when the weekly limit is reached (the button and its line). The format of that file (each image item's `image` marking it left out) is for the architect if the owner says yes.
+- **The weekly cap** (proposed 4,000 images in 7 days) and **the part size** (proposed 250 MB). The copy follows the constants.
+- **Encryption.** The design assumes none, and says so plainly, as the plan proposes.
+- **Starting again after a stop** begins from part 1, so images of parts already saved count again against the weekly limit. Starting from a later part is not in the plan; the owner may want it if exports are often interrupted.
+- **The token label per item** ("saved with") is not exported, as the plan proposes. Nothing on the screen depends on it.
+- **Build the next part by a press** (variant B) is the designer's recommendation; variant A is listed above.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -2366,6 +2680,8 @@ Built as specified above, with these notes for review:
 - Long-running progress is announced at a few milestones through one status region, never on every change. Progress bars that change often are decorative, and the same numbers are on screen as text.
 - File names and other text from the device are untrusted like saved content: text nodes only, never in an attribute or an announcement.
 - A pause nobody can act on is said once, in words, with when it ends. It is not a live region on home, and spinners stop while nothing is happening.
+- A file that holds the owner's data unencrypted says so in plain words before it is made, while it is made, and after.
+- The app never says a file was saved when it only handed it to the browser.
 
 ## Stitch drift
 
@@ -2403,6 +2719,7 @@ Differences between the renders and this specification. Build to the specificati
 - On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
 - "Home - Reading paused, daily limit" has an older line 2 ("You've used today's AI limit: …", four lines long). The copy table under [AI spending ceiling](#ai-spending-ceiling-use-38) is the text. The notice's line 1 renders red-brown; it is `pending`.
 - "Import - Reading paused" draws a bookmark icon before the wordmark; there is none. Its notice renders red-brown; it is `pending`.
+- The USE-46 renders were checked by eye for "Export - Ready, 5 parts" and "Export - Part 2 of 5 ready to save" (the connector's `download_file` returns the picture); the others against Stitch's own description. Background renders `#FCF9F4` as everywhere. In "Part 2 of 5 ready to save" the file name under the button is centred; it is left aligned. Summary rows render taller than 48px; 14px padding is the spec. The page behind "Export - Leave confirm" is invented. The weekly-limit render shows "Export without images", which awaits the owner's decision.
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
 ## Directions considered
@@ -2417,9 +2734,10 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
+- Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - On an item: editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.
-- Desktop renders, and dark renders other than "Item - Delete confirm, pending, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
+- Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
