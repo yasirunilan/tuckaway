@@ -519,7 +519,10 @@ describe("claiming: imported images are background work", () => {
     const images = await addImported(a, own, 6);
     await makeDue(images);
     const jobs = await claim({ p_per_user_max: 3, p_item_kinds: kinds });
-    expect(jobs.map((job) => job.item_id)).toEqual(images.slice(0, 2));
+    // Which two, not in which order: claim_jobs hands its jobs back through
+    // `update … returning`, whose row order Postgres does not fix, and this
+    // was seen to come back swapped on a local stack.
+    expect(jobs.map((job) => job.item_id).sort()).toEqual(images.slice(0, 2).sort());
     await finish(jobs);
   });
 

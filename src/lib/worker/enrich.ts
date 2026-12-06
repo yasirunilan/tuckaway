@@ -49,7 +49,12 @@ export type RunState = {
    * run out. Null when no call met it.
    */
   creditOut: ClaimedJob | null;
-  /** The first job whose describe call the provider answered: the account can pay, recorded for that job's user. */
+  /**
+   * The first job that went through fully: its describe call was answered,
+   * and its embed call too when one was made. Both accounts can pay, which is
+   * recorded for that job's user. A job whose embed failed is not one: the
+   * embed model's account may be the one that cannot pay.
+   */
   answered: ClaimedJob | null;
 };
 
@@ -215,8 +220,6 @@ async function buildResult(
   };
 
   const described = await describeItem();
-  // The provider answered, so the account can pay.
-  deps.run.answered ??= job;
   // What the enricher read wins, even when it read nothing: text a model
   // returns for a page is not the page's text.
   const ownText = enriched.extractedText;
@@ -292,6 +295,9 @@ async function buildResult(
     }
     if (embedded) notes.vector = "stored";
   }
+
+  // Describe answered, and embed too when one was made: the AI accounts can pay.
+  if (notes.vector !== "failed") deps.run.answered ??= job;
 
   return {
     content,

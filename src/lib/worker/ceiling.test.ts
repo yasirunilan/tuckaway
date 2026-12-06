@@ -228,10 +228,18 @@ describe("AI credit that has run out", () => {
     expect(memory.releases[0].release).toMatchObject(NO_TOKENS);
   });
 
-  it("is answered by a run whose describe call the provider answered, recorded for that job's own user", async () => {
+  it("is answered by a run with a job that went through fully, recorded for that job's own user", async () => {
     const memory = ceilingQueue([ALICE], () => "open");
     await run(memory);
     expect(memory.credits).toEqual([{ out: false, job: expect.objectContaining({ userId: ALICE }) }]);
+  });
+
+  it("is not answered by a job whose describe succeeded but whose embed failed: the embed model's account may be the one out of credit", async () => {
+    const memory = ceilingQueue([ALICE, BOB], () => "open");
+    const { calls } = await run(memory, { cannotPay: "embed", runConcurrency: 2 });
+    expect(calls.describe).toBe(2);
+    // Only "out" is written, never an answered call, while every embed is refused.
+    expect(memory.credits).toEqual([{ out: true, job: expect.objectContaining({ userId: ALICE }) }]);
   });
 
   it("is neither recorded nor cleared by a run that asked the provider nothing", async () => {

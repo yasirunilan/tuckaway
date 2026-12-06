@@ -238,12 +238,13 @@ grant execute on function public.ai_budget_for_job(uuid, bigint, bigint, bigint,
 
 -- ---------------------------------------------------------------------------
 -- private.ai_credit_events: when each user's job last met "the account
--- cannot pay", and when it last had a describe call answered.
+-- cannot pay", and when a job of theirs last went through fully.
 --
 -- One row per user, kept by the worker for that user only: `out_at` is set
 -- when a job of theirs is answered "the account cannot pay" (USE-37's
--- `account` kind), `ok_at` when a describe call for a job of theirs is
--- answered. The AI credit has run out when the latest `out_at` of any row is
+-- `account` kind), `ok_at` when a job of theirs went through fully: its
+-- describe call answered, and its embed call too when one was made. The AI
+-- credit has run out when the latest `out_at` of any row is
 -- newer than the latest `ok_at` of any row; that is worked out only in
 -- ai_budget_for_me, below, never in worker or service-key code. Rows go with
 -- their account. Nobody but the worker's path (record_ai_credit) and

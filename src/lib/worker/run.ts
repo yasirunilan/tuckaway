@@ -187,8 +187,9 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   const run = createRunState();
   // Before the run ends: what this run learned about the AI credit (USE-38),
   // written for the job's own user only. A call answered "the account cannot
-  // pay" records `out` for that job's user; otherwise a describe call the
-  // provider answered records `ok` for its job's user. Whether the credit has
+  // pay" records `out` for that job's user; otherwise a job that went
+  // through fully (describe answered, and embed too when made) records `ok`
+  // for its user. Whether the credit has
   // run out is worked out from all users' latest times, in the database
   // function signed-in users call, never here. A write that fails is said in
   // the log and changes nothing else: the next run tries again.
