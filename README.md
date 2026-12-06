@@ -163,7 +163,7 @@ pnpm worker:run          # prints the counts of jobs claimed, done, retried and 
 
 ## Installing and sharing on Android
 
-In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved"; anywhere else it shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, and today every shared item is analyzed.
+In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved"; anywhere else it shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, following the owner's "Don't analyze new items" setting.
 
 Installing needs a secure address: `https`, or `localhost` and any `*.localhost` name. To try the share flow without a phone, in desktop Chrome on `pnpm build && pnpm start`:
 
