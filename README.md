@@ -97,13 +97,15 @@ select tgname from pg_trigger where tgrelid = 'auth.users'::regclass and tgname 
 
 If the hosted project refuses the trigger, the length and the hook still close the gap, but the backstop is missing; tell the team (threat 90).
 
+Set the hosted values in the dashboard as above. Do not use `supabase config push`: it would copy `supabase/config.toml` to the hosted project, including the local-only code-verification limit of 1,000 and the localhost addresses. If you ever do, check and change those values first.
+
 Then create your account once. Give the script the hosted project's values in the shell, not in a file, so the secret key is not left on disk:
 
 ```sh
 NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co SUPABASE_SECRET_KEY=<secret key> pnpm owner:create you@example.com
 ```
 
-Values set in the shell take precedence over `.env.local`. Check the project address the script prints before trusting the result. Do not create the account with the dashboard's "create user" form. It stores a password, which the database now refuses, so it fails.
+Values set in the shell take precedence over `.env.local`. Check the project address the script prints before trusting the result. Do not create the account with the dashboard's "create user" form. It stores a password, which the database now refuses, so it fails. The dashboard's "Invite user" button does not work either: accepting the invitation with its link or code fails with `500 "Error storing password"`, because Supabase writes a random password, which the database refuses. Only the script's path, an invitation confirmed with the secret key, works.
 
 Only the sign-in email may contain a code, and none of them may contain a link. The subjects of all these emails are in `supabase/config.toml`. Supabase sends them as HTML; there is no plain-text setting, so the templates are bare paragraphs.
 

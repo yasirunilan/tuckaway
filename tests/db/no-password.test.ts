@@ -71,6 +71,19 @@ async function failsInRolledBackTransaction(run: (tx: postgres.TransactionSql) =
   return failure;
 }
 
+/** The parts of a refusal that say what kind it is. */
+function refusal(result: { error: { status?: number; code?: string; message: string } | null }) {
+  return result.error ? { status: result.error.status, code: result.error.code, message: result.error.message } : null;
+}
+
+// Each refusal as the sign-in service gives it with these settings. A 500
+// from the trigger carries no code.
+const TOO_SHORT = { status: 422, code: "weak_password", message: "Password should be at least 73 characters." };
+const NO_SMS = { status: 422, code: "unknown", message: "Tuckaway accounts do not use phone numbers." };
+const CREATE_REFUSED = { status: 500, code: undefined, message: "Database error creating new user" };
+const UPDATE_REFUSED = { status: 500, code: undefined, message: "Error updating user" };
+const INVITE_REFUSED = { status: 500, code: undefined, message: "Error storing password" };
+
 afterAll(async () => {
   await Promise.all(created.map((id) => admin.auth.admin.deleteUser(id)));
   await sql.end();
@@ -116,16 +129,9 @@ describe("one account's session, trying to set a password or a phone number", ()
     expect((await asAlice.auth.updateUser({ data: { probe: true } })).error).toBeNull();
 
     const password = randomUUID();
-    const attempts = [
-      await asAlice.auth.updateUser({ password }),
-      await asAlice.auth.updateUser({ phone: "+15005550006" }),
-      await asAlice.auth.updateUser({ phone: "+15005550006", password }),
-    ];
-    for (const attempt of attempts) {
-      expect(attempt.error).not.toBeNull();
-      expect(attempt.error?.status).toBeGreaterThanOrEqual(400);
-      expect(attempt.error?.status).toBeLessThan(500);
-    }
+    expect(refusal(await asAlice.auth.updateUser({ password }))).toEqual(TOO_SHORT);
+    expect(refusal(await asAlice.auth.updateUser({ phone: "+15005550006" }))).toEqual(NO_SMS);
+    expect(refusal(await asAlice.auth.updateUser({ phone: "+15005550006", password }))).toEqual(TOO_SHORT);
 
     expect(await rowOf(bob.id)).toBe(bobBefore);
     expect(await storedPassword(alice.id)).toBe("");
@@ -149,7 +155,7 @@ describe("the service key", () => {
     const before = await rowOf(owner.id);
 
     const refused = await admin.auth.admin.updateUserById(owner.id, { password: randomUUID() });
-    expect(refused.error).not.toBeNull();
+    expect(refusal(refused)).toEqual(TOO_SHORT);
     expect(await rowOf(owner.id)).toBe(before);
 
     // Positive case: the same call without a password goes through.
@@ -160,8 +166,10 @@ describe("the service key", () => {
   it("cannot make an account with a password", async () => {
     const email = `withpassword-${randomUUID()}@example.test`;
     const refused = await admin.auth.admin.createUser({ email, password: randomUUID(), email_confirm: true });
-    expect(refused.error).not.toBeNull();
+    // Cleaned up before any check, so that a regression cannot leave the account on a shared stack.
     if (refused.data.user) created.push(refused.data.user.id);
+    // The length is not checked on this call. The trigger refuses it, so the service answers 500.
+    expect(refusal(refused)).toEqual(CREATE_REFUSED);
     const rows = await sql`select count(*)::int as n from auth.users where email = ${email}`;
     expect(rows[0].n).toBe(0);
   });
@@ -172,8 +180,8 @@ describe("the service key", () => {
   it("cannot make an account with the plain create-user call, even without a password", async () => {
     const email = `nopassword-${randomUUID()}@example.test`;
     const refused = await admin.auth.admin.createUser({ email, email_confirm: true });
-    expect(refused.error).not.toBeNull();
     if (refused.data.user) created.push(refused.data.user.id);
+    expect(refusal(refused)).toEqual(CREATE_REFUSED);
     const rows = await sql`select count(*)::int as n from auth.users where email = ${email}`;
     expect(rows[0].n).toBe(0);
   });
@@ -182,8 +190,27 @@ describe("the service key", () => {
     const owner = await account("owner");
     const before = await rowOf(owner.id);
     const refused = await admin.auth.admin.updateUserById(owner.id, { phone: "+15005550006", phone_confirm: true });
-    expect(refused.error).not.toBeNull();
+    expect(refusal(refused)).toEqual(UPDATE_REFUSED);
     expect(await rowOf(owner.id)).toBe(before);
+  });
+
+  // Accepting an invitation through the sign-in service (the link or code of
+  // the dashboard's "Invite user" button) makes the service write a random
+  // password, which the trigger refuses. Only the owner script's path, an
+  // invitation confirmed with the service key, gives a usable account.
+  it("cannot be used to accept an invitation through the sign-in service", async () => {
+    const email = `invited-${randomUUID()}@example.test`;
+    const invited = await admin.auth.admin.generateLink({ type: "invite", email });
+    if (invited.data.user) created.push(invited.data.user.id);
+    const code = invited.data.properties?.email_otp;
+    if (!code) throw new Error(`invite: ${invited.error?.message}`);
+
+    const accepted = await anon.auth.verifyOtp({ email, token: code, type: "invite" });
+    expect(refusal(accepted)).toEqual(INVITE_REFUSED);
+    expect(accepted.data.session).toBeNull();
+    const rows = await sql`select coalesce(encrypted_password, '') as password, email_confirmed_at from auth.users where email = ${email}`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ password: "", email_confirmed_at: null });
   });
 });
 
