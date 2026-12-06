@@ -1240,7 +1240,7 @@ On Android, Tuckaway is installed from Chrome and then appears in the system sha
 
 Stitch: Share - Saved, link; Share - Not saved, offline; Share - Signed out; Settings - Privacy and install. All phone width, light theme. The other states are in the tables below.
 
-These screens do not depend on how the share reaches the app (a service worker, a server route or anything else); that is the architect's plan. They depend only on three facts the page must know: what was shared, whether the save was confirmed by the server, and, if not, which of the failures below happened.
+These screens do not depend on how the share reaches the app; that is the architect's plan (in USE-22: a service worker keeps the share on the phone and the page at `/share` saves it). They depend only on what the page must know: what was shared, whether it may save without asking, whether the server confirmed the save, and, if not, which of the failures below happened.
 
 ### What gets saved
 
@@ -1252,7 +1252,7 @@ These screens do not depend on how the share reaches the app (a service worker, 
 | One image, JPEG, PNG or WebP | An image, made smaller on the phone and with its location removed before upload, as the add sheet does |
 | Anything else | Nothing. See "Wrong type" |
 
-- **The other words beside a shared link are dropped** (designer's decision). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". Reversible later if owners miss them.
+- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. The two disagree; which one is built is awaiting the owner's decision.
 - The "don't analyze" value is the owner's setting (USE-25). There is no switch on this page: a switch would add a step, and the item is saved before anyone could reach it.
 
 ### Layout
@@ -1266,7 +1266,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | Heading | 8px below. `heading` (Newsreader 22px, 500), `foreground`. The page's `h1` |
 | Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
 | Item block (saved) | 24px below. Hairline, one item row, hairline. The row is home's item row, with no side padding |
-| "What you shared" block (every state but saved) | 24px below. Hairline, section label "What you shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
+| "What you shared" block (the states that list it) | 24px below. Hairline, section label "What you shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
 | Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 48px |
@@ -1290,12 +1290,20 @@ There is no Save button, no search box and no list. The page never moves on its 
 | Wrong type | error, "Not saved", `danger` | This can't be saved | Tuckaway saves links, text and images in JPEG, PNG or WebP. What was shared is none of these, so nothing was saved. | None | Outlined "Go to your items" only |
 | Several images | error, "Not saved", `danger` | One image at a time | Nothing was saved. Share each image on its own. | "3 images" with the first preview | Outlined "Go to your items" only |
 | Nothing came through | error, "Not saved", `danger` | Nothing to save | The other app didn't send anything Tuckaway can save. Try sharing it again. | None | Outlined "Go to your items" only |
-| Signed out (on arrival, or the session ended before the save) | padlock, "Not saved", `foreground`. Stitch: Share - Signed out | Sign in to save this | Nothing has been saved. Sign in, then share it again from the other app. | What you shared | Primary "Sign in" |
+| Check before saving | share icon, "Not saved yet", `foreground` | Save this to Tuckaway? | Check that this is what you meant to save. Nothing is saved until you choose Save. | What you shared, then the "before" privacy line | Primary "Save", outlined "Discard" |
+| Discarded | None | Discarded | Nothing was saved. | None | Outlined "Go to your items" |
+| Signed out during the save | padlock, "Not saved", `foreground`. Stitch: Share - Signed out shows the layout; the words are these | This wasn't saved | You've been signed out. Sign in again, then check it before saving. | What you shared | Primary "Sign in again" |
+| Signed in to another account meanwhile | error, "Not saved", `danger` | This wasn't saved | You're signed in to a different account now. Reload, then check it before saving. | None | Primary "Reload" |
+| The share has expired or was handled already | error, "Not saved", `danger` | Nothing to save | This share has expired or was already handled. If you still want it, share it again from the other app. | None | Outlined "Go to your items" |
+| Tuckaway wasn't ready (the share never reached the page) | error, "Not saved", `danger` | This wasn't saved | Tuckaway wasn't ready to receive it. Open Tuckaway once from your home screen, then share it again. | None | Outlined "Go to your items" |
 
 - **"Saved" only after the server confirmed** the item, and for an image only after the upload and the item both succeeded. Never before, never guessed. If the page is left before the answer, nothing on screen has said "Saved".
 - **Which "Not saved" shows** follows the add sheet's rules (Home, "Which error shows"), with offline told apart by the browser's own offline signal before the request is sent.
-- **"Try again"** repeats the same save, so it can never make two items. It shows only when the shared content is still in the page. If it is not (the page was reloaded), the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
-- **Signed out.** Nothing is kept for later and nothing is saved to any account. "Sign in" goes to the sign-in page and returns to home afterwards. What was shared is never put into an address, so it cannot reach history or a server log through the sign-in round trip. If the architect's plan does hold the share through sign-in, this state needs one more design pass; the copy above would be wrong.
+- **"Try again"** repeats the same save with the same id, so it can never make two items. It shows only while the shared content is still held on the phone. If it is gone, the state shows without it and the paragraph ends "Share it again from the other app." instead of its last sentence.
+- **When the page saves without asking, and when it asks.** In the installed app, straight after a share, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, after a sign-in that took a while, after a reload. The rule itself is the architect's (USE-22, threat 94). If the owner decides that every share must be confirmed, "Check before saving" becomes the normal path and capture takes three taps.
+- **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
+- **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
+- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
 - **Too large.** A file the phone cannot decode because of its size, or one still over 10 MB after shrinking. Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
 
@@ -1310,7 +1318,9 @@ The row is exactly home's item row (Components). A just-shared link has no title
 | Off, note | Reading this note… | info icon: same sentence |
 | On, any kind | Ready, then crossed-eye icon and "Not analyzed" | crossed-eye icon: "Not analyzed, as set in Settings. It was not sent to an AI provider." |
 
-"Settings" in both lines is an underlined text link to `/settings` (it sits inside a line of text). Both lines are true to README "Where saved content goes": what is sent is the item, and an item marked "don't analyze" is sent to no provider. Neither line says anything about search queries.
+Before saving, in "Check before saving", the line is in the future: setting off, info icon, "If you save it, it will be sent to an AI provider to describe it for search."; setting on, crossed-eye icon, "It won't be analyzed, as set in Settings."
+
+"Settings" in these lines is an underlined text link to `/settings` (it sits inside a line of text). Both lines are true to README "Where saved content goes": what is sent is the item, and an item marked "don't analyze" is sent to no provider. Neither line says anything about search queries.
 
 ### Copy
 
@@ -1321,7 +1331,8 @@ The row is exactly home's item row (Components). A just-shared link has no title
 | Headings | Saving to Tuckaway / Saved to Tuckaway / This wasn't saved / This can't be saved / This image is too large / This is too long to save / One image at a time / Nothing to save / Sign in to save this |
 | Block label | What you shared |
 | Image line | 1 image / 3 images |
-| Buttons | Try again / Go to your items / Sign in |
+| Buttons | Try again / Go to your items / Save / Discard / Sign in again / Reload |
+| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to save what you shared. Nothing is saved until you do." |
 | Button while trying | The page returns to "Saving"; the button is gone while it saves |
 
 All paragraphs are in the States table, word for word.
@@ -1332,7 +1343,8 @@ All paragraphs are in the States table, word for word.
 - The status line is a polite status region. It announces "Saving…" and then "Saved." once each. It never contains anything that was shared.
 - Every "Not saved" state is announced once through an alert: the heading and the paragraph. Focus stays on the `h1`, whose text has changed. "Try again", when shown, is the next stop.
 - "Try again" returns the page to "Saving"; focus goes to the `h1`.
-- Tab order: wordmark, the item row (saved), the "Settings" link in the privacy line (saved), then the buttons in page order.
+- Tab order: wordmark, the item row (saved), the "Settings" link in the privacy line, then the buttons in page order. In "Check before saving", "Save" comes before "Discard".
+- "Discard" moves focus to the `h1` "Discarded", and "Nothing was saved." is announced politely.
 - The shared text and the item title reach a screen reader as text nodes only, never through an attribute, as everywhere else.
 - Reduced motion: the spinner is the still clock icon.
 
@@ -1401,7 +1413,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 ### Do not approximate
 
 - "Saved" never shows before the server confirmed the save, and the page never shows it for something lost.
-- No typing, no switch and no confirmation step before saving.
+- No typing and no switch before saving, and in the installed app straight after a share, no confirmation step either.
 - No auto-redirect and no auto-close after saving.
 - The "Not saved" paragraph says what happened and what to do, word for word.
 - What was shared is plain text, never rendered, never in an address, a tab title, an attribute or a status message.
@@ -1410,9 +1422,10 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 
 ### Open points
 
-- Holding a share through sign-in: not designed. The signed-out state asks the owner to share again.
 - The icon: awaiting the owner's decision.
-- Whether the words beside a shared link should be kept somewhere: the designer's decision is no; the owner may disagree.
+- The words beside a shared link: the designer recommends dropping them, the architect's plan keeps them as the note. Awaiting the owner's decision.
+- Whether every share must be confirmed (threat 94 in the architect's plan): awaiting the owner's decision. The design supports both.
+- "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
 
 ## Don't analyze by default (USE-25)
 
