@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { requireUser } from "@/lib/auth/session";
+import { signInIfEnded } from "@/lib/auth/session-live";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
 
@@ -36,7 +37,10 @@ async function Share({ searchParams }: Pick<PageProps<"/share">, "searchParams">
   // Checks the session itself; the page names this account in every save.
   const user = await requireUser();
   const [{ id, missed }, setting] = await Promise.all([searchParams, createClient().then((supabase) => readSkipAiByDefault(supabase, user.id))]);
-  // Keyed by the account and the share: either changing is a new screen, never this one updated.
   const shareId = typeof id === "string" ? id : null;
+  // A read that failed because the session ended goes to sign-in on the way
+  // back to this share, as the proxy sends a signed-out share there.
+  if (setting === null) await signInIfEnded(shareId === null ? "/share" : `/share?id=${encodeURIComponent(shareId)}`);
+  // Keyed by the account and the share: either changing is a new screen, never this one updated.
   return <ShareScreen key={`${user.id}:${shareId}`} owner={user.id} shareId={shareId} missed={missed === "1"} skipAiByDefault={setting?.skipAiByDefault ?? null} />;
 }

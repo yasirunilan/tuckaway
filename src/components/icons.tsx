@@ -289,3 +289,24 @@ export function CopyIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function KeyIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="7" cy="13" r="3.25" />
+      <path d="M9.5 10.5 16 4" />
+      <path d="M13.5 6.5 15.5 8.5" />
+      <path d="M11.5 8.5 13 10" />
+    </Icon>
+  );
+}
+
+export function UploadIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M10 13V3.5" />
+      <path d="M6.5 7 10 3.5 13.5 7" />
+      <path d="M3.5 12.5v2A1.5 1.5 0 0 0 5 16h10a1.5 1.5 0 0 0 1.5-1.5v-2" />
+    </Icon>
+  );
+}

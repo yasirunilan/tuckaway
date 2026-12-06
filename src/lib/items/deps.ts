@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getUser, requireUser } from "@/lib/auth/session";
+import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
@@ -22,6 +23,8 @@ export const itemsDeps: ItemsDeps = {
   },
   storageBase: () => supabaseEnv().url,
   log: (line) => console.log(line),
+  // A read that failed because the session ended answers "signed out", not 500.
+  sessionEnded: cookieSessionEnded,
 };
 
 export type FirstPage = {
@@ -56,6 +59,8 @@ export async function loadFirstPage(): Promise<FirstPage> {
     }
   };
   const [page, skipAi, importBacklog] = await Promise.all([list(), readSkipAiByDefault(supabase, user.id), readImportBacklog(supabase)]);
+  // A read that failed because the session ended goes to sign-in, not to the error screen.
+  if (page === null || skipAi === null) await signInIfEnded();
   return { owner: user.id, page, skipAi, importBacklog, loadedAt: Date.now() };
 }
 
@@ -86,6 +91,7 @@ export async function loadItemPage(id: unknown): Promise<ItemPage> {
     // Only a failed read becomes the error screen. The framework's own
     // signals must pass through.
     if (!(error instanceof ItemsBackendError)) throw error;
+    await signInIfEnded();
     return { owner: user.id, result: "failed" };
   }
 }

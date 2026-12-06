@@ -4,6 +4,9 @@ const mocks = vi.hoisted(() => ({
   signInWithOtp: vi.fn(),
   verifyOtp: vi.fn(),
   signOut: vi.fn(),
+  getSession: vi.fn(),
+  adminSignOut: vi.fn(),
+  checkCaller: vi.fn(),
   requireUser: vi.fn(),
   redirect: vi.fn((to: string): never => {
     throw new Error(`REDIRECT:${to}`);
@@ -12,12 +15,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
 vi.mock("./session", () => ({ requireUser: mocks.requireUser }));
+vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
 vi.mock("@/lib/supabase/server", () => ({
   createSignedOutClient: () => ({ auth: { signInWithOtp: mocks.signInWithOtp } }),
-  createClient: async () => ({ auth: { verifyOtp: mocks.verifyOtp, signOut: mocks.signOut } }),
+  createClient: async () => ({
+    auth: { verifyOtp: mocks.verifyOtp, signOut: mocks.signOut, getSession: mocks.getSession, admin: { signOut: mocks.adminSignOut } },
+  }),
 }));
 
-import { requestCode, signOut, verifyCode } from "./actions";
+import { requestCode, signOut, signOutEverywhere, verifyCode } from "./actions";
 import { CODE_FORMAT_MESSAGE, CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
 
 const EMAIL = "owner@example.test";
@@ -190,5 +196,83 @@ describe("signOut", () => {
     mocks.requireUser.mockRejectedValue(new Error("REDIRECT:/sign-in"));
     await expect(signOut()).rejects.toThrow("REDIRECT:/sign-in");
     expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("signOutEverywhere", () => {
+  const OWNER = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+  // Built from parts, so that no secret scanner mistakes it for a token.
+  const ACCESS = ["header", "payload", "signature"].join(".");
+  const authError = (status: number, code: string) => Object.assign(new Error(code), { __isAuthError: true, name: "AuthApiError", status, code });
+
+  beforeEach(() => {
+    mocks.checkCaller.mockResolvedValue({ user: { id: OWNER }, live: true });
+    mocks.getSession.mockResolvedValue({ data: { session: { access_token: ACCESS } }, error: null });
+    mocks.adminSignOut.mockResolvedValue({ data: null, error: null });
+    mocks.signOut.mockResolvedValue({ error: null });
+  });
+
+  it("checks the caller, ends every session with this session's own token, then clears this browser's cookies", async () => {
+    expect(await signOutEverywhere(OWNER)).toEqual({ ok: true });
+    expect(mocks.checkCaller).toHaveBeenCalledExactlyOnceWith(OWNER);
+    expect(mocks.adminSignOut).toHaveBeenCalledExactlyOnceWith(ACCESS, "global");
+    // Never a bare signOut(): the library's default scope is "global".
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+    expect(mocks.adminSignOut.mock.invocationCallOrder[0]).toBeLessThan(mocks.signOut.mock.invocationCallOrder[0]);
+    // It does not leave the page: the page clears its import records first.
+    expect(mocks.redirect).not.toHaveBeenCalled();
+  });
+
+  it.each(["forbidden", "signed_out", "account_changed"] as const)("refuses, and ends nothing, when the caller is refused (%s)", async (refused) => {
+    mocks.checkCaller.mockResolvedValue({ refused });
+    expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: refused });
+    expect(mocks.adminSignOut).not.toHaveBeenCalled();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+
+  // The library's own signOut counts these as success. Here nothing was
+  // ended, so the page must not say it was.
+  it.each([
+    [401, "bad_jwt"],
+    [403, "session_not_found"],
+    [404, "user_not_found"],
+  ])("answers signed_out, not ok, when the service refuses this session (%i %s)", async (status, code) => {
+    mocks.adminSignOut.mockResolvedValue({ data: null, error: authError(status, code) });
+    expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: "signed_out" });
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [500, "unexpected_failure"],
+    [429, "over_request_rate_limit"],
+    [0, "network"],
+  ])("answers failed, and keeps this browser signed in, on any other error (%i %s)", async (status, code) => {
+    mocks.adminSignOut.mockResolvedValue({ data: null, error: authError(status, code) });
+    expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: "failed" });
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+
+  it("answers failed when the call throws", async () => {
+    mocks.adminSignOut.mockRejectedValue(new TypeError("fetch failed"));
+    expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: "failed" });
+  });
+
+  it("answers signed_out when there is no session token to end", async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: "signed_out" });
+    expect(mocks.adminSignOut).not.toHaveBeenCalled();
+  });
+
+  it("is still ok when only clearing this browser's cookies failed: every session is already gone", async () => {
+    mocks.signOut.mockResolvedValue({ error: authError(500, "unexpected_failure") });
+    expect(await signOutEverywhere(OWNER)).toEqual({ ok: true });
+  });
+
+  it("logs the error code only, never the token", async () => {
+    mocks.adminSignOut.mockResolvedValue({ data: null, error: authError(500, "unexpected_failure") });
+    await signOutEverywhere(OWNER);
+    const lines = logged.mock.calls.map((call: unknown[]) => call.join(" "));
+    expect(lines).toEqual(["Sign-out everywhere failed: unexpected_failure"]);
+    expect(lines.join("\n")).not.toContain(ACCESS);
   });
 });

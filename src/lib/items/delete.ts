@@ -1,3 +1,4 @@
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
 
@@ -67,6 +68,10 @@ async function askDatabase(supabase: Who["supabase"], id: string): Promise<strin
 }
 
 export async function handleDelete(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
+  return signedOutIfEnded(await deleteItem(request, id, deps), deps.sessionEnded);
+}
+
+async function deleteItem(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
   const started = deps.now();
   const log = (outcome: string, itemId?: string, kind?: string) => deps.log(itemLogLine({ event: "delete", itemId, kind, outcome, ms: Math.max(0, deps.now() - started) }));
   try {
