@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. The screenshot import (USE-24) is designed and not yet built. Built so far: Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Deleting an item (USE-45) is designed and not yet built. Built so far: the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -19,7 +19,7 @@ Status: 6 December 2026. The design system is set and the sign-in, home, search,
 | Open | https://stitch.withgoogle.com/projects/8161054487235058509 |
 | Design system asset | `assets/fbe5982c3dd2450caaac5a2e03c44165` (Quiet Paper) |
 
-Screens, all at mobile width, light theme:
+Screens, all at mobile width, light theme unless marked dark:
 
 | Screen title in Stitch | Screen id | Issue |
 |---|---|---|
@@ -58,6 +58,14 @@ Screens, all at mobile width, light theme:
 | Import - Continue last import | `60b8e23308b64600968b6ca9a1e3bcf3` | USE-24 |
 | Home - Importing, folded | `750be76106c842d48e383caa3dedb1d3` | USE-24 (taken) |
 | Home - Importing, every row (not taken) | `8355dbf45a3445debcdc3901dfe43341` | USE-24 (variant, not taken) |
+| Home - Reading paused, daily limit | `8477625730cb4e4387a0f5b44a45455a` | USE-38 |
+| Import - Reading paused | `3273f6e66e154ab58ce4c345c89c421c` | USE-38 |
+| Item - Link, ready, Delete at the end | `b183f38824934935a44c492b4bd95ca7` | USE-45 |
+| Item - Delete confirm | `1208bff4c1374f45950efbb47730784c` | USE-45 |
+| Item - Delete failed | `37d9e0d3eded495483d81fc519333401` | USE-45 |
+| Item - Delete confirm, pending, dark | `865595a659b641139ade0dd9e775f52e` | USE-45 (dark theme) |
+| Home - After delete | `6deabbcc0ea14828ba6889dfb0cd4058` | USE-45 |
+| Home - Row delete button (variant, not taken) | `272fd076815648c1bce268796fddbe72` | USE-45 (variant, not taken) |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -66,6 +74,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - One "Home - Empty" generation timed out before a retry succeeded. A second copy may appear in the project later.
 - The first generation of "Item - Link, ready" timed out on 5 December 2026; a copy may appear later and can be deleted. "Item - Image, ready" also left a stand-alone picture screen (`892994f3a4934915826adb84f6dc6a7d`) that is not a design.
 - Two earlier generations of "Settings - Create token sheet" timed out on 5 December 2026 before a third succeeded. One or two extra copies may appear in the project later and can be deleted.
+- The first generation of the import paused screen, titled "Import - Finished, reading paused", timed out on 6 December 2026. If it appears later it can be deleted; "Import - Reading paused" is the one to use.
 
 ## Design system
 
@@ -294,7 +303,9 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
-**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17), the only screen that uses them so far.
+**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45); it still never appears on a page itself, only inside a confirmation.
+
+**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used once: "Delete item" at the end of the item page (USE-45).
 
 ## Sign-in (USE-12)
 
@@ -761,7 +772,7 @@ The settings page is built to this section. These are the places where the build
 
 ## Item detail (USE-21)
 
-One page per saved item, at `/items/<id>`. It is a reading page: everything the app knows about the item, top to bottom in one column, with two actions (open the link, copy the link). Trying a failed item again is a separate issue; its design is under [Trying again](#trying-again-separate-issue). Nothing on it can be edited or deleted.
+One page per saved item, at `/items/<id>`. It is a reading page: everything the app knows about the item, top to bottom in one column, with two actions (open the link, copy the link). Trying a failed item again is a separate issue; its design is under [Trying again](#trying-again-separate-issue). Nothing on it can be edited. "Delete item" at the end of the page is under [Delete an item](#delete-an-item-use-45).
 
 Everything that came from a page, a picture or a model is shown as plain text. That is the title, the summary, the tags, the read text, and also the address. The owner's note and a token label are treated the same way.
 
@@ -790,6 +801,7 @@ Order for every kind:
 7. Tags
 8. Read text: "Text from the page" or "Text in the image"
 9. Not-analyzed line (items saved with "don't analyze"), in place of 6 to 8
+10. "Delete item", after a hairline, in every status (USE-45)
 
 | Kind | Ready | Pending | Failed | Not analyzed |
 |---|---|---|---|---|
@@ -956,7 +968,7 @@ Every block of saved text sets its own reading direction from its content, and l
 ### Headings, names and focus
 
 - Headings: the title is the only `h1`. Each section label is an `h2`. The link block and the image block each start with a visually hidden `h2`, "Link" and "Image".
-- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all".
+- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45).
 
 | Control | Name a screen reader hears |
 |---|---|
@@ -1015,11 +1027,11 @@ Not rendered. From 768px the page sits in the same 640px centred column as home.
 - No control is shown that does nothing on the page it is on. Save shows on home only.
 - No attribute ever carries saved data.
 - The tab title never holds the item's title.
-- No delete, edit, share or "don't analyze" control, and no menu that would hold one.
+- No edit, share or "don't analyze" control, and no menu that would hold one. The one delete control is "Delete item" at the end of the page, as in [Delete an item](#delete-an-item-use-45).
 
 ### Not designed in this issue
 
-Deleting an item; editing the note, title, summary or tags; changing "don't analyze" after saving; sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
+Deleting an item (designed since in [Delete an item](#delete-an-item-use-45)); editing the note, title, summary or tags; changing "don't analyze" after saving; sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
 
 ### Open points for this issue
 
@@ -1847,6 +1859,306 @@ Screen readers must hear progress without being flooded. One polite status regio
 
 Every design question above is decided. Still awaiting the owner: whether the AI spending ceiling (USE-38) must come before a large import with a live model. It changes nothing on these screens.
 
+## AI spending ceiling (USE-38)
+
+Each day the AI spending of each account, and of the whole deployment, stops at a ceiling. At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
+
+Stitch: Home - Reading paused, daily limit, and Import - Reading paused. Both phone width, light theme. The other states are in the tables below, in words.
+
+### Decisions
+
+- **Home: one quiet notice under the search box, not a banner above it.** The search box does not move (home's rule since USE-24's variant C). The notice explains why rows wait, and it disappears when reading can start again.
+- **The word is "reading".** The app already says "Reading this page…" and "Reading 292 imported images". The notice says reading is paused, not "AI budget" or "quota".
+- **The person's own use is shown, as an amount of money against their own limit.** "$0.30 of your $0.30" is what the ceiling is. The deployment's total, prices and other accounts are never shown (threat 111).
+- **Search shows nothing.** This follows Search's existing rule, "Meaning search off, capped or failing: there is no state for this" ([States](#states-1) under Search). Results come back by keyword in the same shape, with no banner, badge or different wording.
+- **Nothing to press.** Waiting is the only action, and it needs nobody. The notice has no button, no link and no close button.
+- **Motion stops while paused.** Pending rows on home show the still clock icon in place of the spinner, as with "reduce motion". The wording is unchanged. A spinner would say that something is happening when nothing is.
+
+Variants considered for home:
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Notice under the search box | Two lines above "Recent" | **Taken** (designer's recommendation). Visible without scrolling, says why every pending row waits, leaves search where it is |
+| B. In each pending row | "Waiting until 01:00 tomorrow" in place of "Reading this page…" | Not taken. The same sentence repeated on every pending row, with no room for the amount, and nothing on rows below the fold |
+| C. Banner above the search box | A full-width line under the top bar | Not taken. Moves the search box, as variant C of USE-24 would have |
+
+### When the notice shows
+
+The server reads the account's verdict with the user's own session (`ai_budget_for_me`) and sends `{ spentUsd, ceilingUsd, paused, resumesAt }` with home and with `GET /api/items`, as the plan says. Home shows the notice when both hold:
+
+- `paused` is not null, and
+- the account has at least one pending item. Folded imported images count.
+
+| `paused` | Meaning | Notice |
+|---|---|---|
+| null | Reading can go on | None |
+| `"user"` | This account reached its own daily limit | User, below |
+| `"deployment"` | The whole deployment reached its daily limit | Everyone, below |
+| `"off"` | The limit that applies is set to 0, so reading never starts | Off, below |
+
+**One addition to the plan's contract:** the value `"off"`. The server sends it when the per-user ceiling is 0 (with verdict `user`) or the deployment ceiling is 0 (with verdict `deployment`). With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. The server knows both settings; sending `"off"` reveals no other account's spend.
+
+Not shown: while home is loading (skeleton), in the empty state (there is nothing pending), in "Couldn't load your items", and in "This tab is out of date". While the search box holds a query, the notice stays where it is, so nothing jumps under the person's thumb as they type.
+
+When `resumesAt` passes while the page is open, the notice goes and the spinners come back, without an announcement. Items still wait for the worker's next run; their rows say "Reading this page…" as usual.
+
+### Notice layout
+
+| Part | Spec |
+|---|---|
+| Position | 16px below the search box. The "Recent" section label follows 20px below the notice |
+| Side margins | Phone 16px. From 768px it lines up with the section label: 12px inside the 640px column |
+| Box | None. No fill, no border, no hairline, no shadow |
+| Icon | 20px outline pause-circle, `pending`, top-aligned with line 1. `aria-hidden` |
+| Gap | 8px between icon and text |
+| Line 1 | `label` (Geist 14px weight 500), `pending` |
+| Line 2 | 4px below line 1. `meta` (Geist 13px), `muted` |
+| Off | The icon is the crossed-eye icon in `muted`; line 1 is in `foreground` |
+
+Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.9. The notice has no controls, so there is no touch target. At 200% text and at 320px, both lines wrap under the text's own indent and the icon stays beside line 1.
+
+### Copy
+
+| Case | Line 1 | Line 2 |
+|---|---|---|
+| User | Reading is paused until 01:00 tomorrow | Today's AI use: $0.30 of your $0.30 daily limit. What you save is kept and read after that, with nothing for you to do. |
+| Everyone | Reading is paused for everyone until 01:00 tomorrow | This Tuckaway has reached its daily AI limit. What you save is kept and read after that, with nothing for you to do. |
+| Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note. |
+
+**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "01:00" in London in summer is "1:00 AM" with a US English browser, and "19:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only in UTC.
+
+**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow" (or "for everyone until …") when it takes over. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
+
+**The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. Round half up. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
+
+**The everyone case has no amount.** Not the deployment's total, not the person's own use. Showing their own small use beside "paused for everyone" would invite the question of who spent the rest.
+
+### Screen readers
+
+- The notice is not a live region. It is present when home loads and is read in page order, after the search box and before "Recent".
+- It is plain text in a `div`: two `p` elements. It is not a heading, so the page's heading outline does not change.
+- The icon is hidden; the words carry the state.
+- The amounts are text: "$0.30" is read as an amount by screen readers in English.
+
+### Import page
+
+The import page learns the verdict from its check reply (the plan's import check), which already runs every 30 seconds while Finished or Cancelled shows the Reading block. The page that first loads `/import` also gets the verdict with the server render, as home does. Uploads are never paused: saving is not an AI call.
+
+Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case).
+
+**Reading block** (Finished and Cancelled, analyzed batch). The counts stay. The line under the counts, "Leave this screen open to read them faster…", is replaced while paused by a notice with the home notice's layout (icon, line 1, line 2), 12px below the counts:
+
+| Case | Line 1 | Line 2 |
+|---|---|---|
+| User | Reading is paused until 01:00 tomorrow | Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves. You can close this screen. |
+| Everyone | Reading is paused for everyone until 01:00 tomorrow | This Tuckaway has reached its daily AI limit. The 292 waiting are read after that by themselves. You can close this screen. |
+| Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so the 292 waiting won't be described. They're in your list. |
+
+- "292" is the Waiting count and changes with it. With one waiting: "The 1 waiting is read after that by itself."
+- "You can close this screen" replaces the old line's advice to keep it open, which is wrong while paused: keeping it open reads nothing faster.
+- When a later check says reading can go on, the old line comes back.
+- The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
+
+**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow." (everyone: "… Reading is paused for everyone until 01:00 tomorrow."; off: "292 imported images are waiting. Reading is turned off.")
+
+**Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
+
+**Home's import row** while paused: the still clock icon in place of the spinner, as for every pending row. Wording unchanged: "96 of 388 read · Imported today".
+
+**Announcements** (the import page's status region, see [Announcements](#announcements)):
+
+| Moment | Region | Text |
+|---|---|---|
+| A check first reports a pause in this visit | status, once | Reading paused until 01:00 tomorrow. (or "Reading paused for everyone until 01:00 tomorrow." or "Reading is turned off.") |
+| A later check reports reading can go on | none | |
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** As above. The notice sits in the top third of a 390 by 844 screen, above the first row.
+- **Desktop.** The 640px column; the notice lines up with "Recent" and the row titles (12px inside the column). The Reading block's notice follows the import page's column.
+- **320px and 200% text.** Lines wrap; the icon stays 20px and top-aligned with line 1; nothing scrolls sideways. Line 2 can reach five lines at 200%; that is accepted, because it is the one place that says why rows wait.
+- **Dark theme.** Tokens only: `pending` `#E0B565` and `muted` `#A99F92` on `#1A1714`. Check on the real screen.
+
+### Do not approximate
+
+- The notice never shows the deployment's total, a price, a token count or another account. The everyone case shows no amount at all.
+- The time is in the browser's time zone, with "today" or "tomorrow" worked out from the browser's calendar. Never "midnight", never UTC, never a time rendered on the server.
+- Search looks the same at the ceiling as off it.
+- No button, link, close control, fill colour, warning triangle or `danger` colour on the notice. Waiting is not an error.
+- The search box does not move.
+- Saving is never blocked or slowed and never warns about the ceiling. "Saved" means what it always meant.
+- Spinners stop while paused; the still clock icon stands in.
+
+### Not designed in this issue
+
+- **The item page** of a pending item while paused. It says "Reading this page…" as now, because the item page does not get the verdict. If the developer can send it cheaply, the item's status block can take line 1 of the notice below its status; otherwise it waits for a later issue.
+- **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
+- **Showing today's use when not paused**, for example in settings. Not asked for.
+- **Warning before a large import** that it will take several days at the ceiling. See the owner's question below.
+- **Messages to the owner** when a ceiling is reached: out of scope in the issue.
+
+### Awaiting the owner's decision
+
+- **The "everyone" wording reveals that a deployment ceiling exists and was reached.** That is less than threat 111's residual (the total can be found through the function), so it adds no new exposure; recorded here so the owner can see it.
+- **A large import and the ceiling.** At $0.30 a day, 1,000 screenshots take several days to be read. The Chosen step could say so before the import starts ("At today's limit this may take a few days to be read."). Not designed until the owner answers the plan's open question 3 (stop imports at 80% of the ceiling).
+- **The wording "limit"** in the copy where the settings and documents say "ceiling". "Limit" is the plainer word for the owner; the developer keeps "ceiling" in code and documents.
+
+## Delete an item (USE-45)
+
+The owner deletes one saved item from its item page, after one confirmation. The item, its stored file, the owner's note, and everything made from it (summary, tags, read text, search data, any waiting job) go. There is no undo and no trash; both are out of scope in USE-45. The architect's plan for the mechanics is in USE-45; this section covers what the screens show and say, and names the places where it depends on that plan.
+
+Stitch: Item - Link, ready, Delete at the end; Item - Delete confirm; Item - Delete failed; Item - Delete confirm, pending, dark; Home - After delete; Home - Row delete button (variant, not taken). All phone width. The other states are in the tables below, in words.
+
+### Where Delete lives
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. End of the item page | One "Delete item" button, the last thing on the page, after a hairline. Stitch: Item - Link, ready, Delete at the end | **Taken** (designer's recommendation). The owner sees what they are deleting before they delete it. Failed and pending items are reached here anyway. It sits far from "Open link", "Try again" and "Check now", so a thumb going for those cannot land on it |
+| B. A button on every home and search row | A 44px trash icon on the right of each row. Stitch: Home - Row delete button (variant, not taken) | Not taken. A row is one link (USE-32); a second target in it breaks that, puts a destructive control next to the thing people tap most, adds a red icon to every row of a calm list, and at 320px or 200% text takes width from the title. It also takes the thumbnail's place |
+| C. Swipe a row | Swipe left to reveal Delete | Not taken. Hidden, easy to trigger while scrolling one-handed, and it needs a second way in for keyboards and screen readers anyway |
+| D. A "more" menu in the item page's top bar | A menu beside "Back" holding Delete | Not taken. A menu with one entry hides its only action, and the top bar's right side is "Back" on every page but home |
+
+Deleting several items at once is out of scope. If it comes, a selection mode on home is the place for it, not a control on every row.
+
+### The Delete control
+
+After the last block of a loaded item page (the read text and its "Show all", the not-analyzed line, or whatever block is last for that kind and status): a 1px `border` hairline with 20px above and below, then the button. 40px plus the safe area below it.
+
+| Part | Spec |
+|---|---|
+| Component | **Button, outlined danger** (new, see [Components](#components)) |
+| Label | "Delete item", with a 20px trash icon before it |
+| Size | 48px tall, as wide as its label plus 16px side padding, left aligned, at every width |
+| Shown | In every state of a loaded item: ready, pending, failed, not analyzed, and an image whose picture could not be shown |
+| Not shown | Loading, Could not load, Not found, Tab out of date. No control that cannot work is shown |
+| Tab order | Last on the page, after each "Show all" |
+
+There is no visible heading over it. Its accessible name is its visible text, "Delete item", which is unique on the page.
+
+### Confirm, not undo
+
+One confirmation, as the issue asks. Undo was not taken: it would keep the item for some seconds after the screen said it was gone, which the issue rules out ("nothing of it is left"), and a private screenshot deleted by mistake is better caught before than after. The confirmation is the revoke confirmation's pattern: the Sheet as an alert dialog, focus starting on "Cancel".
+
+### The confirmation
+
+Stitch: Item - Delete confirm (focus on "Cancel"). From 768px it is the 480px dialog, as every sheet is.
+
+Contents, top to bottom:
+
+| Element | Measurement and style |
+|---|---|
+| Header row | Heading on the left, close button on the right |
+| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (the host for a link, "Note", "Image"). A text node only, with its own reading direction |
+| Paragraph | 8px below. `body-sm`, `muted`. By kind, below |
+| Pending line | Only while the item is pending. 8px below. 16px clock icon (never spinning), `meta`, `muted` |
+| Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Awaiting decisions](#awaiting-decisions-use-45) |
+| Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. Error icon and the message in `label`, `danger`. An alert region |
+| Danger button | 24px below the last line (or 12px below the error). **Button, danger**, full width |
+| Outlined button | 12px below. 48px tall, full width |
+
+| Element | Text |
+|---|---|
+| Heading | Delete this item? |
+| Paragraph, link | The link, your note, and any summary, tags and page text are deleted from Tuckaway. This can't be undone. |
+| Paragraph, image | The image file, your note, and any summary, tags and text read from it are deleted from Tuckaway. This can't be undone. |
+| Paragraph, note | The note and any summary and tags are deleted from Tuckaway. This can't be undone. |
+| Pending line | It's still being read. Reading stops, and nothing from it is kept. |
+| Provider line | If it was sent to an AI provider to be read, that provider's copy isn't deleted. |
+| Danger button | Delete |
+| Danger button while working | Deleting… |
+| Outlined button | Cancel |
+| Close button, accessible name | Close |
+
+- **"any"** keeps one sentence true for every status: a failed or pending item has no summary yet, and a "don't analyze" item never will.
+- **The item's title is in the sheet** because on a phone the sheet covers the page, and the owner should see which item they are about to delete. It is not part of the dialog's description, so it is not read out on opening; a screen reader user reaches it by moving to it.
+- "Cancel", the close button, Escape and a tap on the scrim close the sheet and change nothing.
+- While the button reads "Deleting…", both buttons are `aria-disabled` and the sheet cannot be closed by any means. Stitch: Item - Delete confirm, pending, dark.
+
+### Answers
+
+| Answer | What shows |
+|---|---|
+| Deleted | The sheet closes and the page is left. See [After deleting](#after-deleting) |
+| Not found: already deleted, in another tab or on another device | The same as Deleted. What the owner asked for is true, and the issue gives one "not found" answer for every reason |
+| No usable answer | Sheet stays. Error area: "Couldn't delete this item. It is still saved. Check your connection and try again." The button reads "Delete" again. Stitch: Item - Delete failed |
+| A server error (5xx) | Sheet stays. "Couldn't delete this item. It is still saved. Something went wrong on our side. Try again." |
+| Signed out | Sheet stays. Error area: "You've been signed out, so this item wasn't deleted. Sign in again to continue." with the text button "Sign in again" directly below the message, as elsewhere |
+| Tab out of date (signed in to another account meanwhile) | Home's out-of-date notice replaces everything below the top bar, and the sheet goes with it. Its paragraph gains a second sentence: "This item wasn't deleted." |
+
+- **"It is still saved."** is in every failure, as "It is still active." is in a failed revoke: someone deleting something they regret saving must not believe it went.
+- **The page never shows a half-deleted item.** The owner sees Deleted or a failure that says it is still saved. The architect's plan removes the file first and the item second; a storage failure, or a file still present when the item is deleted (`file_present`), is a 500 and leaves the item in place, so "It is still saved." is true. It shows the server-error text.
+- **Not found must never stand for another account.** The delete request carries the account the page was drawn for (`X-Tuckaway-Account`, as the architect's plan has it), and an account change is answered as "out of date" before anything is looked up. Otherwise a tab now signed in as someone else would get "not found" for the first account's item and show "Deleted" while the item is still there.
+
+### After deleting
+
+- **Leaving the item page.** When the owner came from home or from search in this visit, the page goes one step back in history, exactly as "Back" does, and home shows what it showed before, without the deleted row: the same loaded pages, query and scroll position, with nothing fetched again. When the page was opened directly (a new tab, a reload, a link), it replaces its own history entry with home, so the browser's Back does not land on the deleted address. In the first case the deleted address stays as a Forward step, and going Forward shows "Page not found", as the issue asks.
+- **The deleted line on home.** Stitch: Home - After delete. 12px below the search box and 12px above the section label: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above "Nothing saved yet", with the empty state's 24px side margins.
+- **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. The deleted line sits under the search box as above.
+- **Home's import row** is not refreshed by a delete, as it is not refreshed by anything else; its count is right at the next load.
+- **Other tabs** that show the item keep showing it until they are reloaded or a press reaches the server; a press there that is answered "not found" shows "Page not found". A row for it on another tab's home opens "Page not found". Live updates are not designed.
+
+### Deleting while something else is happening
+
+| Situation | What happens |
+|---|---|
+| Pending: the item is still being read | Delete works the same. The confirmation shows the pending line. Whatever the worker finds afterwards is not kept (threat 92 and the architect's lock order) |
+| "Check now" ("Checking…"), "Try again" ("Starting…") or "Show all" ("Loading…") is still waiting | "Delete item" still opens the confirmation. Once deleted, the page is left and late answers to those presses are ignored |
+| Failed, including "This can't be read, and trying again won't help." | Delete works the same. It is the way out for an item that can never be read |
+| Saved with "don't analyze" | Delete works the same; the provider line is not shown, because nothing was sent |
+| An image whose file is missing, or whose picture could not be shown | Delete works the same, with the same words. "The image file … deleted" is true either way |
+| An image still uploading | Its row is not a link and it has no item page yet, so it cannot be deleted until it is pending |
+| An imported image while its import is running on this device | Delete works the same from its item page. On the import page "Saved" still counts it, because it was saved. "Choose the same images" later skips it as already saved, since the device's record says so; the owner who wants it back saves it on its own. The Reading counts and "All 388 are read" count the import's items that still exist, since the server's check counts live items (architect's plan) |
+| Home's import row | Not an item, so it has no delete. Deleting a whole import is deleting many items at once, out of scope |
+| Offline | No offline state is designed yet. Pressing "Delete" offline gives the "check your connection" failure |
+
+### A save refused because its id was deleted
+
+The architect's plan keeps a content-free record of each deleted id, so a replayed save with that id (the add sheet trying again, a share saved again, an import resumed, a token client) is refused with 409 `id_conflict` instead of bringing the item back. The existing wording already fits and nothing new is written:
+
+| Where | What shows |
+|---|---|
+| Add sheet | "Couldn't save this." (the `id_conflict` rule under [Built in USE-18](#built-in-use-18)) |
+| Share landing | "This can't be saved" / "Tuckaway refused it, and trying again won't help." (refused, other 4xx) |
+| Import | The file is listed under "Can't be imported" with "Couldn't be saved", and is not retried |
+
+None of these says the item was deleted: the same answer is given for an id used by another account, so it reveals nothing.
+
+### Focus and announcements
+
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description.
+- **Closing without deleting.** Focus returns to "Delete item".
+- **Deleting.** Focus stays on the danger button, which reads "Deleting…" and is `aria-disabled`.
+- **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again.
+- **Deleted, back to home or search in this visit.** Focus goes to the row that took the deleted row's place; if it was the last row, to the row above; if none is left, to the empty state's heading or the "No matches" line (tabindex -1, no visible outline). "Item deleted." is announced once from a polite status region.
+- **Deleted, page opened directly.** Home loads fresh and focus goes to the deleted line (tabindex -1, no visible outline), which is read. It is not also announced, so it is heard once.
+- **Never in an announcement or an attribute:** the item's title, its address, its note or anything else saved.
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** "Delete item" is reached by scrolling to the end of the page; with long text collapsed at 1,200 characters, the page stays a few screens long. The confirmation's buttons are in the lower half of the screen, in thumb reach.
+- **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, buttons full width inside it, appearing at once with a 1px `border` on all sides, as the other dialogs are built.
+- **320px.** The title in the sheet wraps to two lines then ends with an ellipsis; long words break. Nothing scrolls sideways.
+- **200% text.** The button and every line of the sheet grow; icons keep their size and align with the first line. When the sheet is taller than the screen less 24px, its body scrolls inside it under the fixed header row, and focus on "Cancel" scrolls it into view. Buttons never clip their labels.
+- **Dark theme.** Tokens only. Stitch: Item - Delete confirm, pending, dark (the first dark render in the project). The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1. "Delete item" is `#F2A69E` on `#1A1714`, 9.1 to 1. Its border `#8C8275` is 4.7 to 1.
+- **Not by colour alone.** "Delete item" has a trash icon and the word; failures have an error icon and words; the deleted line has a check icon and words.
+
+### Do not approximate
+
+- Delete is on the item page only, last on the page. No delete on a row, by swipe or in a menu.
+- One confirmation, focus starting on "Cancel". No undo, no toast, nothing that fades.
+- The paragraph says "This can't be undone." Every failure says "It is still saved."
+- The item's title in the sheet is a text node, not in the dialog's description, an attribute or an announcement.
+- "Already gone" looks like Deleted. An account change never looks like Deleted.
+- After a delete on a page opened directly, the browser's Back does not return to the deleted address.
+- Busy states are `aria-disabled`, keep focus, and the sheet cannot be closed while "Deleting…" shows.
+
+### Awaiting decisions (USE-45)
+
+- **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation, awaiting the owner's decision. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps. If the owner drops it, the sheet is otherwise unchanged.
+- **Backups.** Scheduled backups are planned, not built (threat 26). When they exist, a deleted item stays in backups until they expire. Whether the confirmation should then say so is awaiting the owner's decision; today it says nothing, because there are no backups.
+- **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; awaiting the owner's decision only if they see it differently.
+- **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -1865,10 +2177,12 @@ Every design question above is decided. Still awaiting the owner: whether the AI
 - Content that is being replaced stays readable at full contrast until its replacement arrives; waiting is said in words ("Searching…"), not by dimming.
 - A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
 - A step that shows something once cannot be dismissed by a tap outside it or by Escape.
+- A confirmation for something that cannot be undone says so, starts on the safe button, and cannot be closed while it works. A failure says the thing is still there.
 - A privacy control never shows a state the server does not hold, and a failed change says which way it still is.
 - "Saved" is never shown or announced before the server has confirmed the save.
 - Long-running progress is announced at a few milestones through one status region, never on every change. Progress bars that change often are decorative, and the same numbers are on screen as text.
 - File names and other text from the device are untrusted like saved content: text nodes only, never in an attribute or an announcement.
+- A pause nobody can act on is said once, in words, with when it ends. It is not a live region on home, and spinners stop while nothing is happening.
 
 ## Stitch drift
 
@@ -1903,6 +2217,9 @@ Differences between the renders and this specification. Build to the specificati
 - "Import - Continue last import" shows Running's analyze note; the text is the interrupted one ("This import is analyzed: …").
 - "Home - Importing, folded" shows a link saved "Just now" above the import row. The import row is always the first row.
 - On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
+- "Home - Reading paused, daily limit" has an older line 2 ("You've used today's AI limit: …", four lines long). The copy table under [AI spending ceiling](#ai-spending-ceiling-use-38) is the text. The notice's line 1 renders red-brown; it is `pending`.
+- "Import - Reading paused" draws a bookmark icon before the wordmark; there is none. Its notice renders red-brown; it is `pending`.
+- The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
 ## Directions considered
 
@@ -1918,7 +2235,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
-- On an item: delete, editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
+- On an item: editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.
-- Dark theme renders and desktop renders. Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
+- Desktop renders, and dark renders other than "Item - Delete confirm, pending, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
