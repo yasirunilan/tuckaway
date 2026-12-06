@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 
 import { Document, documentMetadata } from "../document";
 import { SaveProvider } from "./save-provider";
@@ -15,7 +16,15 @@ export const metadata: Metadata = documentMetadata;
 //
 // The top bar is drawn by each page, not here: what sits on its right differs
 // by page. See ./top-bar.tsx.
-export default function AppLayout({ children }: LayoutProps<"/">) {
+//
+// Rendered for each request, with no prerendered shell: the content security
+// policy's nonce is made per request, and a shell built ahead of time could
+// carry none. `instant = false` lets the build accept a root layout that waits.
+// See src/lib/security/headers.ts.
+export const instant = false;
+
+export default async function AppLayout({ children }: LayoutProps<"/">) {
+  await connection();
   return (
     <Document>
       <SaveProvider>{children}</SaveProvider>

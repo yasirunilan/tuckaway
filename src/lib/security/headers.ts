@@ -1,0 +1,127 @@
+// The browser's own rules for what a page of this app may run, load, send and
+// be shown inside (threat 17, and framing). This module is the only place a
+// directive is written. It imports nothing from the app, because
+// `next.config.ts` loads it by relative path before the app is built.
+//
+// Two callers:
+// - `src/proxy.ts` sends the policy with a fresh nonce on every reply it
+//   handles, and puts the same value on the request so that Next.js stamps
+//   the nonce on every script it renders for that page.
+// - `next.config.ts` sends the fixed form (no nonce, so no script at all) and
+//   the companion headers on every reply, including the paths the proxy never
+//   sees (`/_next/static/`, `/_next/image`, `/favicon.ico`). On a reply the
+//   proxy handled, the proxy's policy replaces the fixed one.
+
+export const CSP_HEADER = "Content-Security-Policy";
+
+/** The setting the storage origin is read from. Named in errors; its value never is. */
+export const STORAGE_URL_SETTING = "NEXT_PUBLIC_SUPABASE_URL";
+
+export class StorageOriginError extends Error {
+  constructor(reason: string) {
+    super(`${STORAGE_URL_SETTING} is not a usable storage address: ${reason}. See .env.example.`);
+    this.name = "StorageOriginError";
+  }
+}
+
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// What an origin may look like once parsed. Anything else could add a source
+// or a directive to the policy, so it is refused rather than escaped.
+const ORIGIN_SHAPE = /^https?:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[::1\])(?::\d{1,5})?$/;
+
+/**
+ * The storage service's origin, for `img-src` and `connect-src`, from the
+ * deployment's setting. Only the origin is used, so a path or query in the
+ * setting cannot reach the policy. Unset or blank gives null: the policy is
+ * then built without it (a build with no settings, as in CI). Anything set
+ * that is not a plain `https` origin, or `http` on a local address, throws.
+ */
+export function storageOrigin(value: string | undefined): string | null {
+  if (value === undefined || value.trim() === "") return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new StorageOriginError("it is not an absolute address");
+  }
+  if (url.username !== "" || url.password !== "") throw new StorageOriginError("it carries a user name or password");
+  if (url.protocol === "http:") {
+    if (!LOCAL_HOSTS.has(url.hostname)) throw new StorageOriginError("http is allowed only for a local address; use https");
+  } else if (url.protocol !== "https:") {
+    throw new StorageOriginError("it must start with https://");
+  }
+  if (!ORIGIN_SHAPE.test(url.origin)) throw new StorageOriginError("its host name has characters a policy cannot hold");
+  return url.origin;
+}
+
+// A nonce is base64 from the proxy. Checked here so that a value from anywhere
+// else cannot add a source to the policy.
+const NONCE_SHAPE = /^[A-Za-z0-9+/]{22,}={0,2}$/;
+
+export type PolicyOptions = {
+  /** The per-request nonce, or null for the fixed form, which allows no script. */
+  nonce: string | null;
+  storageOrigin: string | null;
+  /** `next dev` only. Never true in a production build. */
+  development: boolean;
+};
+
+/** The Content-Security-Policy value. */
+export function contentSecurityPolicy({ nonce, storageOrigin: storage, development }: PolicyOptions): string {
+  if (nonce !== null && !NONCE_SHAPE.test(nonce)) throw new Error("A policy nonce must be base64 of at least 16 bytes.");
+  const extra = storage === null ? [] : [storage];
+
+  // With a nonce, only script the server stamped runs, and what that script
+  // loads ('strict-dynamic'). 'self' is ignored by browsers that understand
+  // 'strict-dynamic' and is there for those that do not. Without a nonce
+  // (the fixed form) no script runs at all. Development adds 'unsafe-eval',
+  // which React uses there to rebuild server error stacks.
+  const script = nonce === null ? ["'none'"] : ["'self'", `'nonce-${nonce}'`, "'strict-dynamic'"];
+  if (development && nonce !== null) script.push("'unsafe-eval'");
+  // Development's error overlay and badge add <style> elements without a
+  // nonce (seen in Chrome). A production page has none: Tailwind is one file
+  // and next/font serves its own.
+  const style = development ? ["'self'", "'unsafe-inline'"] : ["'self'"];
+
+  const directives: [string, string[]][] = [
+    ["default-src", ["'self'"]],
+    ["script-src", script],
+    ["style-src", style],
+    // blob: is the add sheet's preview and the row shown while a picture
+    // uploads. Development's badge draws a data: image; production has none.
+    ["img-src", ["'self'", "blob:", ...(development ? ["data:"] : []), ...extra]],
+    // The picture upload goes straight to storage; everything else to the app.
+    ["connect-src", ["'self'", ...extra]],
+    ["font-src", ["'self'"]],
+    ["object-src", ["'none'"]],
+    ["frame-src", ["'none'"]],
+    ["worker-src", ["'none'"]],
+    ["frame-ancestors", ["'none'"]],
+    ["base-uri", ["'none'"]],
+    ["form-action", ["'self'"]],
+  ];
+  return directives.map(([name, sources]) => `${name} ${sources.join(" ")}`).join("; ");
+}
+
+/**
+ * Sent with the policy on every reply, from `next.config.ts`.
+ *
+ * - nosniff: without it a reply of the app's own that is not script could be
+ *   run as script under 'self'.
+ * - X-Frame-Options: the framing rule for browsers that ignore frame-ancestors.
+ * - Referrer-Policy same-origin: no referrer leaves the app. Not no-referrer:
+ *   under it a browser sends `Origin: null` on the app's own POST requests,
+ *   and the origin checks of the endpoints and of server actions refuse that.
+ * - Permissions-Policy: features the app does not use, switched off.
+ */
+export const COMPANION_HEADERS: readonly { key: string; value: string }[] = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "same-origin" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
+];
+
+/** Every header `next.config.ts` sends on every path: the fixed policy and the companions. */
+export function fixedSecurityHeaders(options: Omit<PolicyOptions, "nonce">): { key: string; value: string }[] {
+  return [{ key: CSP_HEADER, value: contentSecurityPolicy({ ...options, nonce: null }) }, ...COMPANION_HEADERS];
+}

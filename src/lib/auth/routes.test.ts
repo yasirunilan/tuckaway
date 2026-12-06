@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { decideRoute, PUBLIC_PATHS, safeNextPath } from "./routes";
+import { decideRoute, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, trailingSlashTarget } from "./routes";
 
 describe("safeNextPath", () => {
   it.each([
@@ -176,6 +176,38 @@ describe("decideRoute", () => {
   });
 
   it.each(["/", "/items/1", "/api/x"])("lets a signed-in user through to %s", (path) => {
+    expect(decideRoute(path, true)).toEqual({ action: "continue" });
+  });
+});
+
+describe("trailingSlashTarget", () => {
+  it.each([
+    ["/sign-in/", "/sign-in"],
+    ["/items/x//", "/items/x"],
+    ["/api/items/", "/api/items"],
+    ["//", "/"],
+    ["//evil.example/", "//evil.example"],
+    ["/%zz/", "/%zz"],
+  ])("takes the trailing slashes off %s", (path, expected) => {
+    expect(trailingSlashTarget(path)).toBe(expected);
+  });
+
+  it.each(["/", "/sign-in", "/items/x", "/a/b.c"])("leaves %s alone", (path) => {
+    expect(trailingSlashTarget(path)).toBeNull();
+  });
+});
+
+describe("the addresses of Next.js's prebuilt not-found and error pages", () => {
+  // Served from the build, cacheable and without the nonce: never passed on.
+  it.each(["/_not-found", "/_not-found/", "/_global-error", "/_global-error/", "/%5Fnot-found", "/_global%2Derror"])("a signed-in %s gets the not-found answer", (path) => {
+    expect(decideRoute(path, true)).toEqual({ action: "not_found", api: false });
+  });
+
+  it.each(["/_not-found", "/_global-error"])("a signed-out %s is sent to sign-in like any address", (path) => {
+    expect(decideRoute(path, false)).toEqual({ action: "redirect", to: `${SIGN_IN_PATH}?next=${encodeURIComponent(path)}` });
+  });
+
+  it.each(["/_not-found-x", "/x/_not-found", "/_global-errors", "/not-found"])("%s is passed on", (path) => {
     expect(decideRoute(path, true)).toEqual({ action: "continue" });
   });
 });

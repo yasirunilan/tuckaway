@@ -48,6 +48,17 @@ jobs:
       - name: Start local Supabase and apply migrations
         run: supabase start
       - run: pnpm test:db
+      # The security-header test reads the replies of a real build, signed in
+      # as two accounts, so it needs the local stack's public settings at
+      # build time. They belong to the throwaway local stack only.
+      - name: Point the build at the local stack
+        run: |
+          eval "$(supabase status -o env | grep -E '^(API_URL|PUBLISHABLE_KEY)=')"
+          echo "::add-mask::$PUBLISHABLE_KEY"
+          echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
+          echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY" >> "$GITHUB_ENV"
+      - run: pnpm build
+      - run: pnpm test:built
 
   secrets:
     name: Secret scan

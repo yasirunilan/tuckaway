@@ -31,6 +31,21 @@ export default defineConfig({
           hookTimeout: 60_000,
         },
       },
+      {
+        resolve: { alias },
+        test: {
+          // Runs against the built app and the local Supabase stack:
+          // `pnpm build` and `supabase start` first.
+          name: "built",
+          include: ["tests/built/**/*.test.ts"],
+          environment: "node",
+          globalSetup: ["tests/db/global-setup.ts", "tests/built/global-setup.ts"],
+          setupFiles: ["tests/next-globals.ts"],
+          fileParallelism: false,
+          testTimeout: 30_000,
+          hookTimeout: 60_000,
+        },
+      },
     ],
   },
 });
