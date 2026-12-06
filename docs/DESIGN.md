@@ -1427,6 +1427,16 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - Whether every share must be confirmed (threat 94 in the architect's plan): awaiting the owner's decision. The design supports both.
 - "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
 
+### Built in USE-22
+
+- Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
+- **Words beside a link are dropped**, as recommended here; still awaiting the owner's decision. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
+- **The icon is candidate 1, as a placeholder** awaiting the owner's choice, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made.
+- **The privacy line under a saved item** reads only "It will be sent to an AI provider to describe it for search." until USE-25 adds the setting; "To stop this for new items, use Settings." would point at a switch that does not exist yet. The "Not analyzed, as set in Settings" line is drawn when the server's reply says the item is not analyzed.
+- **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
+- **The worker's offline page** has no "What you shared" block.
+- **"Discarded"** has no status line; its heading sits 56px below the top bar.
+
 ## Don't analyze by default (USE-25)
 
 One setting, "Don't analyze new items", decides how every new item starts: from the add sheet, the Android share and a capture token alike. It changes nothing already saved.

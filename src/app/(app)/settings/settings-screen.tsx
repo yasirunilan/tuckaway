@@ -21,14 +21,15 @@ import {
 } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
+import { InstallSection } from "../install-guidance";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { TokenSheet } from "./token-sheet";
 
-// The settings page below the top bar: the capture-token section and the
-// account section. The wording and measurements are in docs/DESIGN.md,
+// The settings page below the top bar: "Save from other apps" (see
+// ../install-guidance.tsx), the capture-token section and the account section. The wording and measurements are in docs/DESIGN.md,
 // "Settings and capture tokens". The rules for the token section are in
 // src/lib/tokens/screen.ts; this draws them and makes the calls.
 //
@@ -54,11 +55,20 @@ function useTimeZone(): string | undefined {
   return inBrowser ? undefined : "UTC";
 }
 
-function Intro() {
+/** The page heading and "Save from other apps", which come before the tokens. */
+function Top() {
   return (
     <>
       <h1 className="px-4 pt-6 font-serif text-heading font-medium md:px-0">Settings</h1>
-      <h2 id="tokens-heading" className={`mt-6 ${SECTION_LABEL}`}>
+      <InstallSection />
+    </>
+  );
+}
+
+function Intro() {
+  return (
+    <>
+      <h2 id="tokens-heading" className={`mt-10 ${SECTION_LABEL}`}>
         Capture tokens
       </h2>
       <div className="px-4 md:px-0">
@@ -102,6 +112,7 @@ function Account({ email }: { email: ReactNode }) {
 export function SettingsLoading() {
   return (
     <>
+      <Top />
       <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
@@ -248,6 +259,7 @@ function Settings({ owner, email, initial, serverNow, state }: SettingsScreenPro
   const limit = atLimit(screen.tokens);
   return (
     <>
+      <Top />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">

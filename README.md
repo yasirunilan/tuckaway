@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, and a settings page that creates and revokes capture tokens. Installing on a phone and deployment are not built. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a read-only page for one saved item, a settings page that creates and revokes capture tokens, and an installable app that appears in Android's share sheet (checked in desktop Chrome only; the phone check waits for the first deployment). Deployment is not built. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -161,6 +161,27 @@ Saved items are described by a background worker. Locally nothing starts it for 
 pnpm worker:run          # prints the counts of jobs claimed, done, retried and failed
 ```
 
+## Installing and sharing on Android
+
+In Chrome on Android, open Tuckaway and choose "Install app" from Chrome's menu (or the button under Settings, "Save from other apps"). Tuckaway then appears in the share sheet for links, text and JPEG, PNG and WebP pictures. Sharing to it saves at once inside the installed app and says "Saved"; anywhere else it shows what was shared and asks first. A picture is made smaller and its location removed on the phone before upload. A share carries no "don't analyze" choice of its own: the server decides, and today every shared item is analyzed.
+
+Installing needs a secure address: `https`, or `localhost`. To try the share flow without a phone, in desktop Chrome on `pnpm build && pnpm start`:
+
+1. Open `http://localhost:3000` once, so the service worker registers (DevTools > Application > Service workers: `/sw.js`, scope `/share`).
+2. In the DevTools console, post a share the way Android does:
+
+   ```js
+   const form = Object.assign(document.createElement("form"), { method: "post", action: "/share-target", enctype: "multipart/form-data" });
+   form.append(Object.assign(document.createElement("input"), { name: "text", value: "A page https://example.com/" }));
+   document.body.append(form);
+   form.submit();
+   ```
+
+   For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
+3. In a browser tab the page asks Save or Discard. In the installed app's window (install it from Chrome's address bar), it saves at once.
+
+`node scripts/make-icons.mjs` redraws the app icons in `public/icons/`.
+
 ## Checks
 
 ```sh
@@ -179,7 +200,9 @@ pnpm db:reset   # rebuild the local database from the migrations
 | `src/lib/auth`, `src/lib/supabase` | Sign-in, the session check and the database client |
 | `src/proxy.ts` | Turns signed-out visitors away and keeps the session fresh |
 | `src/components` | Shared interface parts, built from [the design](docs/DESIGN.md) |
-| `scripts` | Tools the deployer runs by hand |
+| `scripts` | Tools the deployer runs by hand, and the icon drawing |
+| `public` | The web app manifest, the share target's service worker and the app icons |
+| `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |
 | `docs` | Architecture, threat model and design |

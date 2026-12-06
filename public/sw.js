@@ -1,0 +1,216 @@
+// Tuckaway's service worker. Its one job is the Android share target: it
+// catches what another app shares, keeps it on this device, and sends the
+// window to the signed-in page at /share, which saves it through the same
+// endpoints as the add sheet. Nothing shared is sent anywhere from here.
+//
+// Registered with scope /share, so it starts only for /share and
+// /share-target and never sees any other page or endpoint. It handles exactly
+// two navigations and lets everything else through untouched. It imports
+// nothing, caches no reply of the app and reads no cookie.
+//
+// The cache name, its keys and the limits are repeated in
+// src/lib/share/inbox.ts; src/lib/share/sw.test.ts checks that they agree.
+// See docs/ARCHITECTURE.md, "Installable app and share target".
+
+"use strict";
+
+const SHARE_CACHE = "tuckaway-share-v1";
+const INBOX_PREFIX = "/share/inbox/";
+const SHARE_TARGET_PATH = "/share-target";
+const SHARE_PAGE_PATH = "/share";
+// A shared item waits on the device for the page to save it. A few at most,
+// for a few minutes at most (threat 100).
+const MAX_ENTRIES = 3;
+const MAX_AGE_MS = 10 * 60 * 1000;
+// What the page's shrinking step will try to decode. Past this it is not a screenshot.
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_FIELD_LENGTH = 100000;
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const TEXT_FIELDS = ["title", "text", "url"];
+const ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+// The page shown when /share cannot be loaded because the device is offline.
+// It is built here, never by the server, and carries its own policy: no
+// script, nothing loaded, and only this one style block, by its hash.
+const OFFLINE_STYLE =
+  ":root{color-scheme:light dark;--background:#FAF7F2;--foreground:#1F1B16;--muted:#6B6257;--danger:#A3271F;--accent:#2F5D50;--on-accent:#FFFFFF;--border:#E4DDD1}" +
+  "@media (prefers-color-scheme:dark){:root{--background:#1A1714;--foreground:#EFE9E0;--muted:#A99F92;--danger:#F2A69E;--accent:#8FC7B4;--on-accent:#12241E;--border:#3A342D}}" +
+  "body{margin:0;background:var(--background);color:var(--foreground);font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
+  "header{border-bottom:1px solid var(--border)}" +
+  ".bar,main{max-width:640px;margin:0 auto;padding:0 24px}" +
+  ".bar{min-height:3.5rem;display:flex;align-items:center;font-family:Georgia,serif;font-size:1.125rem;font-weight:500}" +
+  "main{padding-top:48px}" +
+  ".status{margin:0;color:var(--danger);font-size:0.875rem;font-weight:500;line-height:1.4}" +
+  "h1{margin:8px 0 0;font-family:Georgia,serif;font-size:1.375rem;font-weight:500;line-height:1.3}" +
+  ".body{margin:12px 0 0;color:var(--muted);font-size:0.9375rem;line-height:1.5}" +
+  ".button{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:3.25rem;margin-top:24px;padding:0 16px;border-radius:6px;background:var(--accent);color:var(--on-accent);font-size:1rem;font-weight:500;text-decoration:none}" +
+  ".button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}";
+const OFFLINE_POLICY =
+  "default-src 'none'; style-src 'sha256-g0W2yHSQ+O65a06+sMNAE31cKZ9/mG5B15Yi1YsOT44='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+function metaKey(id) {
+  return INBOX_PREFIX + id + "/meta";
+}
+
+function fileKey(id) {
+  return INBOX_PREFIX + id + "/file";
+}
+
+/** The id in an inbox key, or null for any other key. */
+function idOfKey(url) {
+  const path = new URL(url, self.location.origin).pathname;
+  if (!path.startsWith(INBOX_PREFIX)) return null;
+  const [id] = path.slice(INBOX_PREFIX.length).split("/");
+  return ID_SHAPE.test(id) ? id : null;
+}
+
+/**
+ * Drops entries older than MAX_AGE_MS (or dated in the future, or unreadable)
+ * and keeps the newest `keep`. A file without its description goes too.
+ */
+async function prune(cache, now, keep) {
+  const ids = new Map();
+  const strays = [];
+  for (const request of await cache.keys()) {
+    const id = idOfKey(request.url);
+    if (id === null) strays.push(request);
+    else ids.set(id, null);
+  }
+  for (const request of strays) await cache.delete(request);
+  for (const id of ids.keys()) {
+    const response = await cache.match(metaKey(id));
+    let receivedAt = NaN;
+    try {
+      receivedAt = response ? Number((await response.json()).receivedAt) : NaN;
+    } catch {
+      receivedAt = NaN;
+    }
+    ids.set(id, receivedAt);
+  }
+  const live = [...ids].filter(([, at]) => Number.isFinite(at) && at <= now && now - at <= MAX_AGE_MS).sort((a, b) => b[1] - a[1]);
+  const kept = new Set(live.slice(0, Math.max(0, keep)).map(([id]) => id));
+  for (const id of ids.keys()) {
+    if (kept.has(id)) continue;
+    await cache.delete(metaKey(id));
+    await cache.delete(fileKey(id));
+  }
+}
+
+/**
+ * What a share carried, checked, and the one file if it may be kept. A
+ * problem replaces the content: the page then says why nothing was saved.
+ */
+async function read(request) {
+  const entry = { title: "", text: "", url: "", problem: null, fileType: null, fileSize: null, fileCount: 0 };
+  const refuse = (code) => {
+    if (entry.problem === null) entry.problem = code;
+  };
+  let file = null;
+  try {
+    const form = await request.formData();
+    for (const name of TEXT_FIELDS) {
+      const values = form.getAll(name);
+      if (values.length > 1 || values.some((value) => typeof value !== "string")) refuse("unreadable");
+      else if ((values[0] ?? "").length > MAX_FIELD_LENGTH) refuse("too_long");
+      else entry[name] = values[0] ?? "";
+    }
+    // A form's empty file field is sent as a nameless, empty file, which some
+    // parsers turn into an empty string: either way nothing was chosen.
+    const values = form.getAll("file").filter((value) => value !== "" && !(typeof value !== "string" && value.size === 0 && value.name === ""));
+    if (values.some((value) => typeof value === "string")) refuse("unreadable");
+    const files = values.filter((value) => typeof value !== "string");
+    entry.fileCount = files.length;
+    if (files.length > 1) refuse("several_files");
+    else if (files.length === 1) {
+      const [only] = files;
+      entry.fileType = only.type;
+      entry.fileSize = only.size;
+      if (!IMAGE_TYPES.includes(only.type)) refuse("unsupported_type");
+      else if (only.size > MAX_FILE_BYTES) refuse("too_large");
+      else file = only;
+    }
+  } catch {
+    refuse("unreadable");
+  }
+  if (entry.problem !== null) {
+    entry.title = "";
+    entry.text = "";
+    entry.url = "";
+    file = null;
+  }
+  return { entry, file };
+}
+
+/** A share: keep it on the device and send the window to the page that saves it. */
+async function receive(request) {
+  const now = Date.now();
+  const id = self.crypto.randomUUID();
+  const { entry, file } = await read(request);
+  try {
+    const cache = await self.caches.open(SHARE_CACHE);
+    await prune(cache, now, MAX_ENTRIES - 1);
+    if (file) await cache.put(fileKey(id), new Response(file, { headers: { "content-type": file.type } }));
+    await cache.put(metaKey(id), new Response(JSON.stringify({ id, receivedAt: now, ...entry }), { headers: { "content-type": "application/json" } }));
+  } catch {
+    // Nothing could be kept. The page finds no entry and says nothing was saved.
+  }
+  return Response.redirect(new URL(SHARE_PAGE_PATH + "?id=" + id, self.location.origin).href, 303);
+}
+
+function offlinePage(id) {
+  // Only an id of the fixed shape goes into the page; anything else gets the bare address.
+  const again = typeof id === "string" && ID_SHAPE.test(id) ? SHARE_PAGE_PATH + "?id=" + id : SHARE_PAGE_PATH;
+  const html =
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    "<title>Save · Tuckaway</title><style>" +
+    OFFLINE_STYLE +
+    '</style></head><body><header><p class="bar">Tuckaway</p></header><main>' +
+    '<p class="status">Not saved</p><h1>This wasn&#39;t saved</h1>' +
+    '<p class="body">Your phone is offline. Connect to the internet, then tap Try again.</p>' +
+    '<a class="button" href="' +
+    again +
+    '">Try again</a></main></body></html>';
+  return new Response(html, {
+    status: 503,
+    headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": OFFLINE_POLICY, "cache-control": "no-store" },
+  });
+}
+
+/** The share page, from the server as usual; only a network failure is answered here. */
+async function passOn(request, url) {
+  try {
+    return await fetch(request);
+  } catch {
+    return offlinePage(url.searchParams.get("id"));
+  }
+}
+
+self.addEventListener("install", () => {
+  // The first share after the first visit is caught without a second visit.
+  self.skipWaiting();
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    (async () => {
+      await self.clients.claim();
+      // An inbox of an older version of this worker is not read by anything.
+      for (const name of await self.caches.keys()) {
+        if (name.startsWith("tuckaway-share-") && name !== SHARE_CACHE) await self.caches.delete(name);
+      }
+      await prune(await self.caches.open(SHARE_CACHE), Date.now(), MAX_ENTRIES);
+    })(),
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.mode !== "navigate") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (request.method === "POST" && url.pathname === SHARE_TARGET_PATH && url.search === "") {
+    event.respondWith(receive(request));
+  } else if (request.method === "GET" && url.pathname === SHARE_PAGE_PATH) {
+    event.respondWith(passOn(request, url));
+  }
+});

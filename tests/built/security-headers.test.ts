@@ -25,7 +25,7 @@ const STORAGE = new URL(inject("supabase").url).origin;
 const NONCE = /'nonce-([A-Za-z0-9+/]{24})'/;
 const policyWith = (script: string) =>
   `default-src 'self'; script-src ${script}; style-src 'self'; img-src 'self' blob: ${STORAGE}; connect-src 'self' ${STORAGE}; ` +
-  "font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+  "font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const FIXED = policyWith("'none'");
 const SIGN_IN = "/sign-in";
 const withNonce = (nonce: string) => policyWith(`'self' 'nonce-${nonce}' 'strict-dynamic'`);
@@ -121,7 +121,68 @@ const STATIC_ROUTES = new Set(["/favicon.ico"]);
 
 describe("the route list of the build", () => {
   it("holds the pages and endpoints of the app", () => {
-    expect(ROUTES).toEqual(expect.arrayContaining(["/", "/sign-in", "/settings", "/items/[id]", "/api/[[...rest]]", "/api/items", "/api/search", "/api/capture", "/api/session"]));
+    expect(ROUTES).toEqual(
+      expect.arrayContaining(["/", "/sign-in", "/settings", "/items/[id]", "/share", "/share-target", "/api/[[...rest]]", "/api/items", "/api/search", "/api/capture", "/api/session"]),
+    );
+  });
+});
+
+describe("the installable app and the share target (USE-22)", () => {
+  it.each([
+    ["/manifest.webmanifest", /^application\/manifest\+json/],
+    ["/sw.js", /^(application|text)\/javascript/],
+    ["/icons/icon-512.png", /^image\/png$/],
+  ])("%s is served signed out, with its own type and the fixed policy", async (address, type) => {
+    const reply = await send(address);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("content-type")?.[0]).toMatch(type);
+    expectSecurityHeaders(reply, false);
+  });
+
+  it.each(["/icons/nothing.png", "/icons/a/b.png", "/sw.jsx", "/manifest.webmanifestx"])("%s, signed out, is sent to sign-in like any address", async (address) => {
+    const reply = await send(address);
+    expect(reply.status).toBe(307);
+    expect(new URL(reply.headers.get("location")?.[0] ?? "", BASE).pathname).toBe(SIGN_IN);
+  });
+
+  it("a cross-site form posted to /share-target with the owner's cookie saves nothing and is sent to 'Not saved'", async () => {
+    const before = await send("/api/items", { cookie: cookieHeader(owner.jar) });
+    const boundary = "----tuckaway-test";
+    const body = [`--${boundary}`, 'Content-Disposition: form-data; name="text"', "", "https://example.com/forged", `--${boundary}--`, ""].join("\r\n");
+    for (const cookie of [cookieHeader(owner.jar), undefined]) {
+      const reply = await send("/share-target", {
+        method: "POST",
+        cookie,
+        headers: { "content-type": `multipart/form-data; boundary=${boundary}`, origin: "https://evil.example", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" },
+        body,
+      });
+      expect(reply.status).toBe(303);
+      expect(reply.headers.get("location")).toEqual(["/share?missed=1"]);
+      expectSecurityHeaders(reply, true);
+    }
+    const after = await send("/api/items", { cookie: cookieHeader(owner.jar) });
+    expect(after.status).toBe(200);
+    const ids = (reply: Reply) => (JSON.parse(reply.body) as { items: { id: string }[] }).items.map((item) => item.id);
+    expect(ids(before).length).toBeGreaterThan(0);
+    expect(ids(after)).toEqual(ids(before));
+  });
+
+  it("the share page, signed out, goes to sign-in with the share's id kept and nothing else", async () => {
+    const id = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
+    const reply = await send(`/share?id=${id}`);
+    expect(reply.status).toBe(307);
+    const location = new URL(reply.headers.get("location")?.[0] ?? "", BASE);
+    expect(location.pathname).toBe(SIGN_IN);
+    expect(location.searchParams.get("next")).toBe(`/share?id=${id}`);
+  });
+
+  it("the share page, signed in, is a nonce'd page titled without anything shared", async () => {
+    const reply = await send("/share?id=0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", { cookie: cookieHeader(owner.jar) });
+    expect(reply.status).toBe(200);
+    const nonce = expectSecurityHeaders(reply, true)!;
+    expectNoncedPage(reply, nonce);
+    expect(reply.body).toContain("<title>Save · Tuckaway</title>");
+    expect(reply.body).toContain('<link rel="manifest" href="/manifest.webmanifest"');
   });
 });
 
@@ -205,6 +266,11 @@ describe("replies the proxy and the framework make", () => {
     ["a style file", `/_next/static/chunks/${chunks.find((name) => name.endsWith(".css"))}`, 200],
     ["a font file", `/_next/static/media/${media[0]}`, 200],
     ["the favicon", "/favicon.ico", 200],
+    // The installable app's files (USE-22), fetched by the browser without cookies.
+    ["the web app manifest", "/manifest.webmanifest", 200],
+    ["the service worker", "/sw.js", 200],
+    ["an app icon", "/icons/icon-192.png", 200],
+    ["the maskable app icon", "/icons/icon-maskable-512.png", 200],
     // Next.js's own plain 404: no page, so nothing of the signed-in area.
     ["an unknown static file", "/_next/static/chunks/no-such-file.js", 404],
     ["an unknown address under /_next/static/", "/_next/static/no-such-thing", 404],

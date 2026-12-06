@@ -95,7 +95,9 @@ export function contentSecurityPolicy({ nonce, storageOrigin: storage, developme
     ["font-src", ["'self'"]],
     ["object-src", ["'none'"]],
     ["frame-src", ["'none'"]],
-    ["worker-src", ["'none'"]],
+    // The share target's service worker, /sw.js. A worker from blob: or from
+    // storage is still refused (threats 17 and 99).
+    ["worker-src", ["'self'"]],
     ["frame-ancestors", ["'none'"]],
     ["base-uri", ["'none'"]],
     ["form-action", ["'self'"]],

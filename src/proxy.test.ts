@@ -13,6 +13,10 @@ describe("the proxy matcher", () => {
     },
   );
 
+  it.each(["/manifest.webmanifest", "/sw.js", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png"])("skips the installable app's file %s", (url) => {
+    expect(runsOn(url)).toBe(false);
+  });
+
   it.each([
     "/",
     "/sign-in",
@@ -38,6 +42,31 @@ describe("the proxy matcher", () => {
     "/_next/static/chunks/%E0%A4%A",
     "/_next/static/%41",
     "/_next/static/chunks/a%2Fb.js",
+    // The installable app's files are skipped by exact name only.
+    "/sw.jsx",
+    "/x/sw.js",
+    "/sw.js/x",
+    "/sw.js/",
+    "/swXjs",
+    "/manifest.webmanifestx",
+    "/x/manifest.webmanifest",
+    "/manifest.webmanifest/x",
+    "/icons",
+    "/icons/",
+    "/icons/a/b.png",
+    "/icons/%41.png",
+    "/icons/x.png/y",
+    "/icons/X.png",
+    "/icons/.png",
+    "/icons/x.pngx",
+    "/icons/nothing.png",
+    "/icons/icon-193.png",
+    "/icons/icon-192.png/x",
+    "/icons/icon-192.pngx",
+    "/x/icons/icon-192.png",
+    "/share",
+    "/share-target",
+    "/share?id=x",
   ])("runs on %s", (url) => {
     expect(runsOn(url)).toBe(true);
   });
