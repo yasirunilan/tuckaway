@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { downloadImage, fetchItems, fetchLinks, fetchPlan, type Fetcher } from "./client";
+import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type Fetcher } from "./client";
 import { crc32 } from "./zip";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -59,6 +59,21 @@ describe("the export page's calls to the app", () => {
     const clean = answering(() => Response.json({ items: [row], nextCursor: null, owner: OWNER }));
     expect(await fetchItems(clean.fetcher, OWNER, PLAN.asOf, "c")).toMatchObject({ ok: true });
     expect(clean.seen[0].input).toBe(`/api/export/items?asOf=${encodeURIComponent(PLAN.asOf)}&cursor=c`);
+  });
+});
+
+describe("asking the session before a Save", () => {
+  it("names the page's account and tells same, signed out, another account and no answer apart", async () => {
+    const status = (code: number) => answering(() => new Response(null, { status: code }));
+    const same = status(204);
+    expect(await checkExportSession(same.fetcher, OWNER)).toBe("same");
+    expect(same.seen[0].input).toBe("/api/session");
+    expect(new Headers(same.seen[0].init.headers).get("x-tuckaway-account")).toBe(OWNER);
+    expect(same.seen[0].init.cache).toBe("no-store");
+    expect(await checkExportSession(status(401).fetcher, OWNER)).toBe("signed_out");
+    expect(await checkExportSession(status(409).fetcher, OWNER)).toBe("account_changed");
+    expect(await checkExportSession(status(500).fetcher, OWNER)).toBe("unknown");
+    expect(await checkExportSession(async () => Promise.reject(new TypeError("offline")), OWNER)).toBe("unknown");
   });
 });
 

@@ -192,10 +192,16 @@ export async function readOwnImages(supabase: SupabaseClient, userId: string, id
   return parsed.data.flatMap((row) => (asked.has(row.id) && row.file_path && isInOwnFolder(userId, row.file_path) ? [{ id: row.id, path: row.file_path }] : []));
 }
 
-/** Add `count` to the caller's own export counter for today. */
-export async function recordExportImages(supabase: SupabaseClient, count: number): Promise<void> {
-  const { error } = await supabase.rpc("record_export_images", { p_count: count }).abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS));
-  if (error) throw new ExportBackendError();
+/**
+ * Add `count` to the caller's own export counter for today, only if the last
+ * seven UTC days stay within `cap`. The check and the addition are one locked
+ * step in the database, so batches sent at the same moment cannot pass the
+ * cap together. True when it was added.
+ */
+export async function recordExportImages(supabase: SupabaseClient, count: number, cap: number): Promise<boolean> {
+  const { data, error } = await supabase.rpc("record_export_images", { p_count: count, p_cap: cap }).abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS));
+  if (error || typeof data !== "boolean") throw new ExportBackendError();
+  return data;
 }
 
 /**

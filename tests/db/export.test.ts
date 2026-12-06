@@ -99,7 +99,7 @@ async function seed(name: string): Promise<Seeded> {
 }
 
 type Route = "plan" | "items" | "links";
-type AskOptions = { query?: string; body?: string; headers?: Record<string, string>; skipProxy?: boolean; account?: string | null };
+type AskOptions = { query?: string; body?: string; headers?: Record<string, string>; skipProxy?: boolean; account?: string | null; noOrigin?: boolean };
 
 /** One request as the export page sends it: through the proxy, then the route handler. */
 async function ask(route: Route, user: SessionUser | null, options: AskOptions = {}): Promise<Response> {
@@ -107,6 +107,7 @@ async function ask(route: Route, user: SessionUser | null, options: AskOptions =
   const account = options.account === undefined ? user?.id : options.account;
   const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin", ...(account ? { [ACCOUNT]: account } : {}), ...(post ? { origin: SITE, "content-type": "application/json" } : {}), ...options.headers });
   if (user) headers.set("cookie", [...user.jar].map(([name, value]) => `${name}=${value}`).join("; "));
+  if (options.noOrigin) headers.delete("origin");
   const path = route === "plan" ? "/api/export" : `/api/export/${route}`;
   const request = new NextRequest(`${SITE}${path}${options.query ?? ""}`, { method: post ? "POST" : "GET", headers, body: post ? (options.body ?? "{}") : undefined });
   if (!options.skipProxy) {
@@ -305,6 +306,27 @@ describe("the links", () => {
     }
   });
 
+  it("hold batches sent at the same moment to the cap, all together", async () => {
+    await sql`update public.usage set export_images = 0 where user_id = ${a.id}`;
+    process.env.EXPORT_WEEKLY_IMAGE_CAP = "5";
+    try {
+      const replies = await Promise.all(Array.from({ length: 10 }, () => links(a, [a.imageItemId])));
+      const statuses = replies.map((reply) => reply.status).sort();
+      expect(statuses).toEqual([200, 200, 200, 200, 200, 429, 429, 429, 429, 429]);
+      expect(await exportCount(a)).toBe(5);
+    } finally {
+      delete process.env.EXPORT_WEEKLY_IMAGE_CAP;
+      await sql`update public.usage set export_images = 0 where user_id = ${a.id}`;
+    }
+  });
+
+  it("refuse a POST with no Origin, even when it says Sec-Fetch-Site: same-origin, and count nothing", async () => {
+    const before = await exportCount(a);
+    const response = await ask("links", a, { body: JSON.stringify({ ids: [a.imageItemId] }), noOrigin: true, skipProxy: true });
+    expect(response.status).toBe(403);
+    expect(await exportCount(a)).toBe(before);
+  });
+
   it("refuse the batch that would pass the weekly cap, signing nothing, while items pages still work", async () => {
     const day = await utcToday();
     await sql`insert into public.usage (user_id, day, export_images) values (${a.id}, ${day}::date, 3999) on conflict (user_id, day) do update set export_images = 3999`;
@@ -372,20 +394,45 @@ describe("every export endpoint", () => {
 });
 
 describe("record_export_images", () => {
+  const CAP = 4000;
+
   it("adds to the caller's own row for today's UTC date, and to nobody else's", async () => {
     const day = await utcToday();
     const mine = await exportCount(a);
     const theirs = await exportCount(b);
-    expect((await a.client.rpc("record_export_images", { p_count: 5 })).error).toBeNull();
+    expect(await a.client.rpc("record_export_images", { p_count: 5, p_cap: CAP })).toMatchObject({ data: true, error: null });
     expect(await exportCount(a)).toBe(mine + 5);
     expect(await exportCount(b)).toBe(theirs);
     const [row] = await sql`select export_images from public.usage where user_id = ${a.id} and day = ${day}::date`;
     expect(row.export_images).toBeGreaterThanOrEqual(5);
     // And B's call lands on B's row.
-    expect((await b.client.rpc("record_export_images", { p_count: 2 })).error).toBeNull();
+    expect(await b.client.rpc("record_export_images", { p_count: 2, p_cap: CAP })).toMatchObject({ data: true, error: null });
     expect(await exportCount(b)).toBe(theirs + 2);
     expect(await exportCount(a)).toBe(mine + 5);
     await sql`update public.usage set export_images = 0 where user_id in (${a.id}, ${b.id})`;
+  });
+
+  it("adds nothing and answers false when the week would pass the cap, counting the last seven UTC days", async () => {
+    await sql`update public.usage set export_images = 0 where user_id = ${a.id}`;
+    // Six days ago counts; seven days ago does not.
+    await sql`insert into public.usage (user_id, day, export_images) values (${a.id}, (now() at time zone 'utc')::date - 6, 6), (${a.id}, (now() at time zone 'utc')::date - 7, 100)
+              on conflict (user_id, day) do update set export_images = excluded.export_images`;
+    expect(await a.client.rpc("record_export_images", { p_count: 5, p_cap: 10 })).toMatchObject({ data: false, error: null });
+    expect(await a.client.rpc("record_export_images", { p_count: 4, p_cap: 10 })).toMatchObject({ data: true, error: null });
+    expect(await a.client.rpc("record_export_images", { p_count: 1, p_cap: 10 })).toMatchObject({ data: false, error: null });
+    expect(await a.client.rpc("record_export_images", { p_count: 1, p_cap: 0 })).toMatchObject({ data: false, error: null });
+    expect(await exportCount(a)).toBe(100 + 6 + 4);
+    await sql`delete from public.usage where user_id = ${a.id} and day < (now() at time zone 'utc')::date`;
+    await sql`update public.usage set export_images = 0 where user_id = ${a.id}`;
+  });
+
+  it("lets calls made at the same moment add no more than the cap, all together", async () => {
+    await sql`update public.usage set export_images = 0 where user_id = ${a.id}`;
+    const answers = await Promise.all(Array.from({ length: 10 }, () => a.client.rpc("record_export_images", { p_count: 3, p_cap: 10 })));
+    expect(answers.every((answer) => answer.error === null)).toBe(true);
+    expect(answers.filter((answer) => answer.data === true)).toHaveLength(3);
+    expect(await exportCount(a)).toBe(9);
+    await sql`update public.usage set export_images = 0 where user_id = ${a.id}`;
   });
 
   it("counts by the UTC day, whatever time zone the caller asks the database API for", async () => {
@@ -395,34 +442,43 @@ describe("record_export_images", () => {
       const response = await fetch(`${local.url}/rest/v1/rpc/record_export_images`, {
         method: "POST",
         headers: { apikey: local.anonKey, authorization: `Bearer ${session?.access_token}`, "content-type": "application/json", prefer: `timezone=${zone}` },
-        body: JSON.stringify({ p_count: 1 }),
+        body: JSON.stringify({ p_count: 1, p_cap: CAP }),
       });
-      expect(response.status).toBe(204);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toBe(true);
     }
     const rows = await sql`select day::text, export_images from public.usage where user_id = ${a.id} and export_images > 0`;
     expect(rows.map((row) => ({ ...row }))).toEqual([{ day, export_images: 2 }]);
     await sql`update public.usage set export_images = 0 where user_id = ${a.id}`;
   });
 
-  it.each([0, 21, -1, null])("refuses a count of %s", async (count) => {
+  it.each([
+    [0, CAP],
+    [21, CAP],
+    [-1, CAP],
+    [null, CAP],
+    [1, -1],
+    [1, 1_000_001],
+    [1, null],
+  ])("refuses a count of %s with a cap of %s", async (count, cap) => {
     const before = await exportCount(a);
-    const { error } = await a.client.rpc("record_export_images", { p_count: count });
+    const { error } = await a.client.rpc("record_export_images", { p_count: count, p_cap: cap });
     expect(error).not.toBeNull();
     expect(await exportCount(a)).toBe(before);
   });
 
   it("has no way to name another user, and signed-out callers and the service key cannot run it", async () => {
     const theirs = await exportCount(b);
-    for (const args of [{ p_count: 1, p_user_id: b.id }, { p_count: 1, user_id: b.id }]) {
+    for (const args of [{ p_count: 1, p_cap: CAP, p_user_id: b.id }, { p_count: 1, p_cap: CAP, user_id: b.id }]) {
       expect((await a.client.rpc("record_export_images", args)).error?.code).toBe("PGRST202");
     }
-    expect((await anon.rpc("record_export_images", { p_count: 1 })).error?.code).toBe("42501");
-    expect((await admin.rpc("record_export_images", { p_count: 1 })).error?.code).toBe("42501");
+    expect((await anon.rpc("record_export_images", { p_count: 1, p_cap: CAP })).error?.code).toBe("42501");
+    expect((await admin.rpc("record_export_images", { p_count: 1, p_cap: CAP })).error?.code).toBe("42501");
     expect(await exportCount(b)).toBe(theirs);
   });
 
   it("is the only way to change the counter: users cannot write usage directly", async () => {
-    await a.client.rpc("record_export_images", { p_count: 3 });
+    await a.client.rpc("record_export_images", { p_count: 3, p_cap: CAP });
     const before = await exportCount(a);
     expect(before).toBeGreaterThan(0);
     const lowered = await a.client.from("usage").update({ export_images: 0 }).eq("user_id", a.id).select();

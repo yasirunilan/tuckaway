@@ -1,6 +1,6 @@
 import { allowanceFor } from "./allowance";
 import { bookmarksFile } from "./bookmarks";
-import type { CallError, Downloaded, DownloadFailure, ExportPlan, LinksResult, Result } from "./client";
+import type { CallError, Downloaded, DownloadFailure, ExportPlan, LinksResult, Result, SessionVerdict } from "./client";
 import { imageEntryName, imagesJson, itemsJson, localDate, missingJson, partFileName, readmeText } from "./format";
 import { LINK_BATCH } from "./limits";
 import { toExportRecord, type ExportRecord, type ExportRow, type ImagePlace } from "./record";
@@ -22,7 +22,10 @@ import { createZipWriter } from "./zip";
 //
 // A reply for another account, or a refusal saying the session belongs to
 // another account, stops everything at once and drops every part held
-// (threat 119).
+// (threat 119). A built part makes no request while it waits, so the session
+// is asked again before each Save, and whenever the page hears that the
+// session may have changed: a part built for one account is never handed to
+// the downloads once the tab belongs to another, or to nobody.
 
 export const RETRY_WAITS_MS = [2000, 10_000] as const;
 export const LANES = 2;
@@ -33,6 +36,8 @@ export type RunDeps = {
   links(ids: readonly string[], signal: AbortSignal): Promise<LinksResult>;
   download(link: string, bytes: number, signal: AbortSignal): Promise<Downloaded | DownloadFailure>;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
+  /** Is the tab still signed in as the page's account? */
+  session(): Promise<SessionVerdict>;
   now(): number;
   createUrl(blob: Blob): string;
   revokeUrl(url: string): void;
@@ -82,8 +87,17 @@ export type ExportRun = {
   count(): void;
   /** Build part 1. `withImages` false is the export without images. */
   start(withImages: boolean): void;
-  /** The owner pressed Save: the part is in the browser's hands. */
+  /**
+   * The owner pressed Save. Asks the session first: the file to hand to the
+   * downloads when it is still the page's account (or there is no answer, as
+   * offline), otherwise null, with everything held dropped and the page
+   * showing "signed out" or "account changed".
+   */
+  save(): Promise<HeldFile | null>;
+  /** The part is in the browser's hands. */
   sent(): void;
+  /** Ask the session now, as when another tab says it changed; drop everything if it has. */
+  verifySession(): Promise<void>;
   /** Build the next part, letting go of the one held. */
   next(): void;
   /** Download again only the images of this part that failed, and build it again. */
@@ -367,20 +381,40 @@ export function createExportRun(deps: RunDeps): ExportRun {
 
   function count() {
     dropEverything();
-      const own = new AbortController();
-      controller = own;
-      set({ phase: "counting" });
-      void deps.plan(own.signal).then((result) => {
-        if (own.signal.aborted) return;
-        controller = null;
-        if (!result.ok) {
-          if (result.error === "signed_out") return set({ phase: "signed_out", sent: null });
-          if (result.error === "account_changed") return set({ phase: "account_changed" });
-          if (result.error === "too_large") return set({ phase: "too_large" });
-          return set({ phase: "count_failed", reason: result.error === "network" ? "network" : "server" });
-        }
-        set(result.value.items === 0 ? { phase: "empty" } : { phase: "ready", plan: result.value });
-      });
+    const own = new AbortController();
+    controller = own;
+    set({ phase: "counting" });
+    void deps.plan(own.signal).then((result) => {
+      if (own.signal.aborted) return;
+      controller = null;
+      if (!result.ok) {
+        if (result.error === "signed_out") return set({ phase: "signed_out", sent: null });
+        if (result.error === "account_changed") return set({ phase: "account_changed" });
+        if (result.error === "too_large") return set({ phase: "too_large" });
+        return set({ phase: "count_failed", reason: result.error === "network" ? "network" : "server" });
+      }
+      set(result.value.items === 0 ? { phase: "empty" } : { phase: "ready", plan: result.value });
+    });
+  }
+
+  /**
+   * Ask the session. When it is no longer the page's account, everything
+   * held is dropped and the page says why. True when the page may go on:
+   * the same account, or no answer (offline), when nothing can be sent
+   * anywhere and the server refuses anything the page asks for the wrong
+   * account anyway.
+   */
+  async function sessionStillOurs(): Promise<boolean> {
+    if (state.phase === "signed_out" || state.phase === "account_changed") return false;
+    const verdict = await deps.session();
+    // Read again: the state may have moved on while the session was asked.
+    const now: ExportState = state as ExportState;
+    if (now.phase === "signed_out" || now.phase === "account_changed") return false;
+    if (verdict === "same" || verdict === "unknown") return true;
+    const sent = "sent" in state ? state.sent : null;
+    dropEverything();
+    set(verdict === "signed_out" ? { phase: "signed_out", sent } : { phase: "account_changed" });
+    return false;
   }
 
   return {
@@ -395,6 +429,17 @@ export function createExportRun(deps: RunDeps): ExportRun {
       startedAt = deps.now();
       records = null;
       void build({ plan: state.plan, withImages, part: 1, sent: NO_SENT }, null);
+    },
+    async save() {
+      const before = state;
+      if (before.phase !== "part_ready" && before.phase !== "part_saved" && before.phase !== "done") return null;
+      if (!(await sessionStillOurs())) return null;
+      // Anything else that happened meanwhile (Cancel, Done, the next part) wins.
+      if (state !== before || held === null) return null;
+      return before.file;
+    },
+    async verifySession() {
+      await sessionStillOurs();
     },
     sent() {
       if (state.phase !== "part_ready") return;

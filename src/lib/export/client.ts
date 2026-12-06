@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { PAGE_ACCOUNT_HEADER, SESSION_CHECK_PATH } from "@/lib/auth/page-account";
 import { isUuid } from "@/lib/items/cursor";
 import { safeStorageUrl } from "@/lib/items/url";
 
@@ -132,7 +132,32 @@ export async function fetchLinks(fetcher: Fetcher, owner: string, ids: readonly 
   }
 }
 
-export type Downloaded = { blob: Blob; crc: number; bytes: number; sniffed: Sniffed };
+export type SessionVerdict = "same" | "signed_out" | "account_changed" | "unknown";
+
+/**
+ * Is this browser still signed in as `owner`? Asked before a built part is
+ * handed to the downloads, because the session can change in another tab
+ * while the part waits (threat 119). `unknown`: no usable answer, as when
+ * offline. Never throws.
+ */
+export async function checkExportSession(fetcher: Fetcher, owner: string): Promise<SessionVerdict> {
+  try {
+    const response = await fetcher(SESSION_CHECK_PATH, {
+      method: "GET",
+      headers: { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.status === 204) return "same";
+    if (response.status === 401) return "signed_out";
+    if (response.status === 409) return "account_changed";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+export type Downloaded ={ blob: Blob; crc: number; bytes: number; sniffed: Sniffed };
 export type DownloadFailure = "refused" | "failed" | "network";
 
 /**

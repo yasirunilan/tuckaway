@@ -21,8 +21,9 @@ import {
   WindowIcon,
 } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
-import { downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
-import { cancelText, images, items, leaveText, n, partOf, savedSentence, shortDay, size, sizeOf } from "@/lib/export/copy";
+import { SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
+import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
+import { aboutSize, cancelText, images, items, leaveText, n, partOf, savedSentence, shortDay, size, sizeOf } from "@/lib/export/copy";
 import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/export/limits";
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
 
@@ -50,6 +51,7 @@ function newRun(owner: string): ExportRun {
     items: (asOf, cursor, signal) => fetchItems(fetcher, owner, asOf, cursor, signal),
     links: (ids, signal) => fetchLinks(fetcher, owner, ids, signal),
     download: (link, bytes, signal) => downloadImage(fetcher, link, bytes, STORAGE_BASE, signal),
+    session: () => checkExportSession(fetcher, owner),
     sleep: (ms, signal) =>
       new Promise((resolve) => {
         const timer = setTimeout(resolve, ms);
@@ -147,6 +149,8 @@ export function ExportScreen({ owner }: { owner: string }) {
   const saveButton = useRef<HTMLButtonElement>(null);
   const buildButton = useRef<HTMLButtonElement>(null);
   const anchor = useRef<HTMLAnchorElement>(null);
+  // A Save waiting for the session check: a second press does nothing meanwhile.
+  const saving = useRef(false);
   // Hydration-safe: the server never knows the width.
   const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
 
@@ -166,6 +170,28 @@ export function ExportScreen({ owner }: { owner: string }) {
       window.removeEventListener("pagehide", hidden);
       window.removeEventListener("pageshow", shown);
       run.release();
+    };
+  }, [run]);
+
+  // --- the session: asked again when another tab says it changed, and when
+  // this tab comes back to the front. A change drops every part held.
+  useEffect(() => {
+    const verify = () => void run.verifySession();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") verify();
+    };
+    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SESSION_CHANNEL);
+    if (channel) {
+      channel.onmessage = (event) => {
+        if (event.data === SESSION_CHANGED) verify();
+      };
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", verify);
+    return () => {
+      channel?.close();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", verify);
     };
   }, [run]);
 
@@ -302,17 +328,25 @@ export function ExportScreen({ owner }: { owner: string }) {
   }, [holding]);
 
   // --- actions ----------------------------------------------------------------
-  function save() {
-    const current = run.get();
-    if (current.phase !== "part_ready" && current.phase !== "part_saved" && current.phase !== "done") return;
-    const link = anchor.current;
-    if (!link) return;
-    // A plain download of the built file, from a blob: address that works only in this document.
-    link.href = current.file.url;
-    link.download = current.file.name;
-    link.click();
-    link.removeAttribute("href");
-    if (current.phase === "part_ready") run.sent();
+  async function save() {
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      const wasReady = run.get().phase === "part_ready";
+      // The session is asked first: another tab may have signed out or in
+      // as someone else while the part waited (threat 119).
+      const file = await run.save();
+      const link = anchor.current;
+      if (!file || !link) return;
+      // A plain download of the built file, from a blob: address that works only in this document.
+      link.href = file.url;
+      link.download = file.name;
+      link.click();
+      link.removeAttribute("href");
+      if (wasReady) run.sent();
+    } finally {
+      saving.current = false;
+    }
   }
 
   function startBuild(action: () => void) {
@@ -327,7 +361,7 @@ export function ExportScreen({ owner }: { owner: string }) {
     <Page>
       {/* Never drawn with an address: the built file's is set only for the moment of the press. */}
       <a ref={anchor} className="hidden" aria-hidden="true" tabIndex={-1} />
-      <Body state={state} parts={parts} wide={wide} headingRef={heading} saveRef={saveButton} buildRef={buildButton} run={run} onSave={save} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
+      <Body state={state} parts={parts} wide={wide} headingRef={heading} saveRef={saveButton} buildRef={buildButton} run={run} onSave={() => void save()} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
         run.release();
         router.push("/settings");
       }} />
@@ -790,7 +824,7 @@ function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: bo
         rows={[
           { label: "Items", value: n(plan.items) },
           { label: "Images", value: n(plan.images) },
-          { label: "Size", value: `About ${size(plan.bytes)}` },
+          { label: "Size", value: aboutSize(plan.bytes) },
           ...(parts > 1 ? [{ label: "Parts", value: n(parts) }] : []),
           ...(missing > 0 ? [{ label: "Images missing", value: n(missing), danger: true }] : []),
         ]}

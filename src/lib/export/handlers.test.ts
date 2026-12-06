@@ -32,9 +32,11 @@ function fakeClient(tables: Tables, calls: Calls, sign: (paths: string[]) => unk
       calls.tables.push(table);
       return chain(() => ({ data: tables[table as keyof Tables] ?? [], error: null }));
     },
-    rpc(name: string, args: unknown) {
+    rpc(name: string, args: { p_count: number; p_cap: number }) {
       calls.rpc.push({ name, args });
-      return chain(() => ({ data: null, error: null }));
+      // As the database does it: counted only when the week stays within the cap.
+      const used = ((tables.usage ?? []) as { export_images: number }[]).reduce((sum, row) => sum + row.export_images, 0);
+      return chain(() => ({ data: used + args.p_count <= args.p_cap, error: null }));
     },
     storage: {
       from: () => ({
@@ -199,7 +201,7 @@ describe("the links endpoint", () => {
     const response = await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps);
     const body = await response.json();
     expect(body).toEqual({ links: [{ id: ITEM, link: `${STORAGE}/storage/v1/object/sign/items/${path}?token=t` }], owner: USER });
-    expect(calls.rpc).toEqual([{ name: "record_export_images", args: { p_count: 1 } }]);
+    expect(calls.rpc).toEqual([{ name: "record_export_images", args: { p_count: 1, p_cap: 4000 } }]);
     expect(calls.signed).toEqual([[path]]);
     // The log holds no id, no path and no link.
     expect(lines.join("\n")).not.toMatch(new RegExp(`${ITEM}|${USER}|token=`));
@@ -211,8 +213,24 @@ describe("the links endpoint", () => {
     const response = await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps);
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "export_limit", allowance: { cap: 4000, today: "2026-12-06", week: [{ day: "2026-12-06", images: 4000 }] } });
-    expect(calls.rpc).toEqual([]);
+    // The one call that checks and counts in a single step; it counted nothing.
+    expect(calls.rpc).toEqual([{ name: "record_export_images", args: { p_count: 1, p_cap: 4000 } }]);
     expect(calls.signed).toEqual([]);
+  });
+
+  it("refuses a POST that carries no Origin, even with Sec-Fetch-Site: same-origin", async () => {
+    const { deps, calls } = setup({ tables: { items: [{ id: ITEM, file_path: `${USER}/${ITEM}.png` }], usage: [] } });
+    const headers = { host: HOST, "sec-fetch-site": "same-origin", "x-tuckaway-account": USER, "content-type": "application/json" };
+    const response = await handleLinks(new Request(`${SITE}/api/export/links`, { method: "POST", headers, body: JSON.stringify({ ids: [ITEM] }) }), deps);
+    expect(response.status).toBe(403);
+    expect(calls.tables).toEqual([]);
+    expect(calls.rpc).toEqual([]);
+  });
+
+  it("lets a same-origin GET through on Sec-Fetch-Site alone, since browsers send no Origin there", async () => {
+    const { deps } = setup({ tables: { items: [], usage: [] } });
+    const response = await handlePlan(new Request(`${SITE}/api/export`, { headers: { host: HOST, "sec-fetch-site": "same-origin", "x-tuckaway-account": USER } }), deps);
+    expect(response.status).toBe(200);
   });
 
   it("exports no images when the cap is 0 or the setting is wrong", async () => {

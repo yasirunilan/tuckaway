@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import type { Downloaded, DownloadFailure, ExportPlan, LinksResult, Result } from "./client";
+import type { Downloaded, DownloadFailure, ExportPlan, LinksResult, Result, SessionVerdict } from "./client";
 import type { ExportRow } from "./record";
 import { createExportRun, RETRY_WAITS_MS, shareDone, type ExportRun, type ExportState, type RunDeps } from "./run";
 import { sniffImage } from "./sniff";
@@ -60,6 +60,7 @@ type Harness = {
     items?: (cursor: string | null) => Result<{ items: ExportRow[]; nextCursor: string | null }>;
     links?: (ids: readonly string[]) => LinksResult;
     download?: (link: string) => Downloaded | DownloadFailure;
+    session?: () => SessionVerdict;
   };
 };
 
@@ -88,6 +89,7 @@ function harness(): Harness {
       return set.download ? set.download(link) : image();
     },
     sleep: async (ms) => void sleeps.push(ms),
+    session: async () => (set.session ? set.session() : "same"),
     now: () => Date.parse("2026-12-06T12:00:00Z"),
     createUrl: (blob) => {
       const url = `blob:test/${blobs.size + 1}`;
@@ -216,6 +218,62 @@ describe("an export, part by part", () => {
     await until(h.run, "account_changed");
     expect(h.revoked).toContain(heldUrl(ready));
     expect(h.run.get()).toEqual({ phase: "account_changed" });
+  });
+
+  it("asks the session before each Save, and hands over nothing once the tab belongs to another account", async () => {
+    const h = harness();
+    let asked = 0;
+    let verdict: SessionVerdict = "same";
+    h.set.session = () => (asked++, verdict);
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    expect(await h.run.save()).toBe((ready as { file: unknown }).file);
+    h.run.sent();
+    const saved = await until(h.run, "part_saved");
+    // Another tab signs out and in as someone else while part 1 waits to be saved again.
+    verdict = "account_changed";
+    expect(await h.run.save()).toBeNull();
+    expect(asked).toBe(2);
+    expect(h.run.get()).toEqual({ phase: "account_changed" });
+    expect(h.revoked).toEqual([heldUrl(saved)]);
+  });
+
+  it("drops a held part and says signed out when the session has ended before Save", async () => {
+    const h = harness();
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    h.set.session = () => "signed_out";
+    expect(await h.run.save()).toBeNull();
+    expect(h.run.get()).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, bytes: 0 } });
+    expect(h.revoked).toEqual([heldUrl(ready)]);
+  });
+
+  it("still saves offline, when the session cannot be asked", async () => {
+    const h = harness();
+    h.set.session = () => "unknown";
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    expect(await h.run.save()).toBe((ready as { file: unknown }).file);
+  });
+
+  it("drops what it holds as soon as it hears the session changed, before any Save", async () => {
+    const h = harness();
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    await h.run.verifySession();
+    expect(h.run.get().phase).toBe("part_ready");
+    h.set.session = () => "account_changed";
+    await h.run.verifySession();
+    expect(h.run.get()).toEqual({ phase: "account_changed" });
+    expect(h.revoked).toEqual([heldUrl(ready)]);
   });
 
   it("stops at the weekly limit, saying from which day the rest fits", async () => {

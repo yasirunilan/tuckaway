@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { readWeeklyImageCap } from "./config";
-import { cancelText, leaveText, savedSentence, shortDay, size, sizeOf } from "./copy";
+import { aboutSize, cancelText, leaveText, savedSentence, shortDay, size, sizeOf } from "./copy";
 import { itemsJson, partFileName } from "./format";
 import { exportLogLine } from "./log";
 
@@ -41,6 +41,9 @@ describe("the export's own words and names", () => {
     expect(size(999_999)).toBe("under 1 MB");
     expect(size(246_400_000)).toBe("246 MB");
     expect(size(1_020_000_000)).toBe("1.02 GB");
+    // Never "About under 1 MB".
+    expect(aboutSize(400_000)).toBe("Under 1 MB");
+    expect(aboutSize(41_000_000)).toBe("About 41 MB");
     expect(sizeOf(98_700_000, 246_000_000)).toBe("98 of 246 MB");
     expect(sizeOf(410_000_000, 1_020_000_000)).toBe("0.41 of 1.02 GB");
   });

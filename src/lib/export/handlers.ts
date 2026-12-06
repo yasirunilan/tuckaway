@@ -7,7 +7,7 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { decodeCursor, isCursorTime, isUuid, toCursorTime } from "@/lib/items/cursor";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
-import { allowanceFor, usedInWindow, utcDay, type DayCount } from "./allowance";
+import { allowanceFor, utcDay, type DayCount } from "./allowance";
 import { LINK_BATCH } from "./limits";
 import { exportLogLine, type ExportLogFields } from "./log";
 import { buildPlan } from "./plan";
@@ -62,11 +62,12 @@ function refuse(status: number, code: Code, extra: Record<string, unknown> = {})
 /**
  * The request proves it came from the app's own pages. A browser sends no
  * `Origin` on a same-origin GET, but always sends `Sec-Fetch-Site`, which a
- * page cannot set; without it, `Origin` must name this host.
+ * page cannot set; so a GET may pass on that alone. Anything else, and every
+ * POST, must carry an `Origin` that names this host.
  */
 function fromOwnPages(request: Request): boolean {
   const site = request.headers.get("sec-fetch-site");
-  if (site === "same-origin" && request.headers.get("origin") === null) return true;
+  if (request.method === "GET" && site === "same-origin" && request.headers.get("origin") === null) return true;
   return isSameOrigin(request);
 }
 
@@ -232,7 +233,8 @@ async function readJson(request: Request): Promise<{ ok: true; value: unknown } 
  * 60 seconds. Another account's id, an unknown or deleted one and a note's
  * are simply absent, the same for every reason. A POST, because it counts:
  * the images found are added to the caller's weekly export count before any
- * link is made, and a batch that would pass the cap gets 429 and no links.
+ * link is made, in the same locked step that checks the cap, and a batch
+ * that would pass the cap gets 429 and no links.
  */
 export function handleLinks(request: Request, deps: ExportDeps): Promise<Response> {
   return handle(request, deps, "export_links", async (who) => {
@@ -248,13 +250,14 @@ export function handleLinks(request: Request, deps: ExportDeps): Promise<Respons
     if (own.length === 0) return { response: ok({ links: [] }, who.userId), fields: { outcome: "ok", linked: 0 } };
 
     const cap = capOf(deps, "export_links");
-    const today = utcDay(deps.now());
-    const week: DayCount[] = await readExportWeek(who.supabase, who.userId, today);
-    if (usedInWindow(week, today) + own.length > cap) {
+    // Checked and counted in one locked step, so batches sent at the same
+    // moment cannot pass the cap together (threat 120).
+    if (!(await recordExportImages(who.supabase, own.length, cap))) {
+      const today = utcDay(deps.now());
+      const week: DayCount[] = await readExportWeek(who.supabase, who.userId, today);
       // The owner's own counts, so the screen can say from which day the rest fits.
       return { response: refuse(429, "export_limit", { allowance: { cap, today, week }, owner: who.userId }), fields: { outcome: "export_limit" } };
     }
-    await recordExportImages(who.supabase, own.length);
     const links = await signExportLinks(who.supabase, own, deps.storageBase());
     // The links are never logged: each is a credential for a minute.
     return { response: ok({ links }, who.userId), fields: { outcome: "ok", linked: links.length } };

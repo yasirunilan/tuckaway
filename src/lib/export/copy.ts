@@ -16,6 +16,11 @@ export function size(bytes: number): string {
   return `${(bytes / GB).toFixed(2)} GB`;
 }
 
+/** A size not known exactly: "About 41 MB", but "Under 1 MB" rather than "About under 1 MB". */
+export function aboutSize(bytes: number): string {
+  return bytes < MB ? "Under 1 MB" : `About ${size(bytes)}`;
+}
+
 /** "98 of 246 MB", "0.41 of 1.02 GB": both in the unit of the total. */
 export function sizeOf(done: number, total: number): string {
   if (total >= 1000 * MB) return `${(done / GB).toFixed(2)} of ${(total / GB).toFixed(2)} GB`;
