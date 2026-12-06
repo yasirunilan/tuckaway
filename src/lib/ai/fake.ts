@@ -182,6 +182,9 @@ export const createFakeMeter = (): FakeMeter => ({ describe: [], embed: [], fail
  * - `gateway_no_zdr`: 400 with `no_zdr_providers_available`, as Vercel AI
  *   Gateway answers when zero data retention is asked for and no company
  *   that offers the model has such an agreement.
+ * - `gateway_only_filter`: the gateway's invalid-request error, 400, with the
+ *   body it sent in the USE-39 live check when `only` named no company that
+ *   serves the model.
  * - `server`: 500. `network`: no answer at all.
  */
 export type FakeFailure =
@@ -195,6 +198,7 @@ export type FakeFailure =
   | "overloaded"
   | "refused"
   | "gateway_no_zdr"
+  | "gateway_only_filter"
   | "server"
   | "network";
 
@@ -205,7 +209,16 @@ export type FakeFailureOptions = {
   retryAfterSeconds?: number;
 };
 
-const FAKE_STATUS: Record<Exclude<FakeFailure, "network" | "gateway_key">, number> = {
+/** The gateway's answer, as seen live, when `only` names no company that serves the model (USE-39). */
+export const GATEWAY_ONLY_FILTER_BODY = JSON.stringify({
+  error: {
+    message: "No available providers match the 'only' filter: azure, openai. Available providers are: anthropic, bedrock, claudeaws, vertexAnthropic",
+    type: "invalid_request_error",
+    param: { modelId: "anthropic/claude-haiku-5.5" },
+  },
+});
+
+const FAKE_STATUS: Record<Exclude<FakeFailure, "network" | "gateway_key" | "gateway_only_filter">, number> = {
   key: 401,
   model: 404,
   permission: 403,
@@ -245,6 +258,20 @@ export function fakeProviderError(failure: FakeFailure, options: { retryAfterSec
       cause,
       [Symbol.for("vercel.ai.gateway.error")]: true,
       [Symbol.for("vercel.ai.gateway.error.GatewayAuthenticationError")]: true,
+    });
+  }
+  if (failure === "gateway_only_filter") {
+    // As the gateway package builds it: its message is the body's, and the
+    // provider's answer, with the body, is the cause.
+    const cause = new APICallError({ message: "fake: refused", url, requestBodyValues: {}, statusCode: 400, responseBody: GATEWAY_ONLY_FILTER_BODY, isRetryable: false });
+    return Object.assign(new Error((JSON.parse(GATEWAY_ONLY_FILTER_BODY) as { error: { message: string } }).error.message), {
+      name: "GatewayInvalidRequestError",
+      type: "invalid_request_error",
+      statusCode: 400,
+      isRetryable: false,
+      cause,
+      [Symbol.for("vercel.ai.gateway.error")]: true,
+      [Symbol.for("vercel.ai.gateway.error.GatewayInvalidRequestError")]: true,
     });
   }
   const statusCode = FAKE_STATUS[failure];

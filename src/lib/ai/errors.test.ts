@@ -2,7 +2,7 @@ import { AISDKError, APICallError, generateText, LoadAPIKeyError, NoSuchModelErr
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AiCallError, classifyAiError, MAX_RETRY_AFTER_MS } from "./errors";
-import { createFakeLanguageModel, fakeProviderError, type FakeFailure } from "./fake";
+import { createFakeLanguageModel, fakeProviderError, GATEWAY_ONLY_FILTER_BODY, type FakeFailure } from "./fake";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 
@@ -115,6 +115,50 @@ describe("classifyAiError", () => {
       expect(classifyAiError(gateway(name, type, status), NOW)).toEqual(expected);
     });
 
+    describe("an `only` list that names no company serving the model (USE-39 live check)", () => {
+      // The gateway's error as its package builds it: its message is the body's, the provider's answer is the cause.
+      const invalidRequest = (body: string, statusCode = 400, name = "GatewayInvalidRequestError") =>
+        Object.assign(new Error("gateway"), {
+          name,
+          type: "invalid_request_error",
+          statusCode,
+          cause: answered(statusCode, { body }),
+          [Symbol.for("vercel.ai.gateway.error")]: true,
+        });
+      const withMessage = (message: string, type = "invalid_request_error") =>
+        JSON.stringify({ error: { message, type, param: { modelId: "anthropic/claude-haiku-5.5" } } });
+
+      it("reads the exact answer seen as the gateway terms setting, not a refusal of the item", () => {
+        expect(classifyAiError(invalidRequest(GATEWAY_ONLY_FILTER_BODY), NOW)).toEqual({ kind: "config", setting: "terms" });
+        expect(classifyAiError(fakeProviderError("gateway_only_filter"), NOW)).toEqual({ kind: "config", setting: "terms" });
+      });
+
+      it("still reads the gateway's other invalid requests as refused", () => {
+        expect(classifyAiError(invalidRequest(withMessage("Input is too long for the requested model.")), NOW)).toEqual({ kind: "refused" });
+        // The words, but not at the start.
+        expect(classifyAiError(invalidRequest(withMessage("Note: No available providers match the 'only' filter")), NOW)).toEqual({ kind: "refused" });
+        // No body to read.
+        expect(classifyAiError(invalidRequest(""), NOW)).toEqual({ kind: "refused" });
+      });
+
+      it("reads it only from the gateway, on that type and on a 400", () => {
+        // A provider other than the gateway sending a look-alike body.
+        expect(classifyAiError(answered(400, { body: GATEWAY_ONLY_FILTER_BODY }), NOW)).toEqual({ kind: "refused" });
+        const otherType = withMessage("No available providers match the 'only' filter: azure", "bad_request");
+        expect(classifyAiError(invalidRequest(otherType), NOW)).toEqual({ kind: "refused" });
+        expect(classifyAiError(invalidRequest(GATEWAY_ONLY_FILTER_BODY, 422), NOW)).toEqual({ kind: "refused" });
+        // An error named like the gateway's but of another type.
+        const typed = Object.assign(invalidRequest(GATEWAY_ONLY_FILTER_BODY, 400, "GatewayResponseError"), { type: "response_error" });
+        expect(classifyAiError(typed, NOW)).toEqual({ kind: "refused" });
+      });
+
+      it("keeps the message out of the error it throws", () => {
+        const error = new AiCallError(classifyAiError(fakeProviderError("gateway_only_filter"), NOW));
+        expect(JSON.stringify(error)).not.toContain("only");
+        expect(String(error)).not.toContain("filter");
+      });
+    });
+
     it("does not take a `type` field from an error that is not the gateway's", () => {
       const other = Object.assign(answered(500), { type: "authentication_error" });
       expect(classifyAiError(other, NOW)).toEqual({ kind: "transient" });
@@ -177,6 +221,7 @@ describe("classifyAiError", () => {
       overloaded: { kind: "busy" },
       refused: { kind: "refused" },
       gateway_no_zdr: { kind: "config", setting: "terms" },
+      gateway_only_filter: { kind: "config", setting: "terms" },
       server: { kind: "transient" },
       network: { kind: "transient" },
     };
