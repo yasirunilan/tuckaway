@@ -36,6 +36,56 @@ export async function checkSession(fetcher: Fetcher, owner: string): Promise<"sa
   }
 }
 
+export type SessionVerifier = {
+  /** Ask the server now, or once more after the question already on its way. */
+  verify(): Promise<void>;
+  /** Stop: no further check starts and `onChanged` is not called. */
+  stop(): void;
+};
+
+/**
+ * Runs `check` when asked, one at a time, and calls `onChanged` once, the
+ * first time it answers `changed`. A request made while a check is waiting
+ * for its answer is not dropped: one more check runs after it, because the
+ * answer on its way may have been given before the change it is asked about.
+ * Any number of requests in that time make one more check, not several.
+ */
+export function sessionVerifier(check: () => Promise<"same" | "changed" | "unknown">, onChanged: () => void): SessionVerifier {
+  let checking = false;
+  let again = false;
+  let stopped = false;
+
+  async function verify(): Promise<void> {
+    if (stopped) return;
+    if (checking) {
+      again = true;
+      return;
+    }
+    checking = true;
+    try {
+      do {
+        again = false;
+        const result = await check();
+        if (stopped) return;
+        if (result === "changed") {
+          stopped = true;
+          onChanged();
+          return;
+        }
+      } while (again);
+    } finally {
+      checking = false;
+    }
+  }
+
+  return {
+    verify,
+    stop() {
+      stopped = true;
+    },
+  };
+}
+
 /** Tell the other tabs of this browser that the session may have changed. Says nothing else. */
 export function announceSessionChange(): void {
   if (typeof BroadcastChannel === "undefined") return;
