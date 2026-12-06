@@ -2789,7 +2789,7 @@ The pending block stays until the page checks again, as today.
 
 Stitch: Import - Running, analysis stopped.
 
-**What the page needs.** Today the page learns the batch's choice only when the import starts or is continued; the 30-second check returns counts only. To show this state, the check's reply must also carry the batch's current "don't analyze". That is a small addition outside the architect's file list (the check route in `src/lib/import/handlers.ts` reading `imports.skip_ai` with the session client, or the check function). For the developer to confirm with the architect. Without it, an open page shows this state only after "Continue import".
+**What the page needs.** Today the page learns the batch's choice only when the import starts or is continued; the 30-second check returns counts only. To show this state, the check's reply must also carry the batch's current "don't analyze". That is a small addition outside the architect's file list (the check route in `src/lib/import/handlers.ts` reading `imports.skip_ai` with the session client, or the check function). For the developer to confirm with the architect.
 
 **When it applies.** The batch started as analyzed (as the device's record says) and the server now says "don't analyze". A batch that started as "don't analyze" keeps its existing notes.
 
@@ -2806,7 +2806,7 @@ Stitch: Import - Running, analysis stopped.
 | Announced once, politely, through the page's one status region, when a check first finds the change | Analysis stopped for this import. |
 
 - Once the change is found, the page stops checking (as for a batch that started not analyzed) and updates the device's record, so the interrupted and continue screens show the stopped note later.
-- Nothing is announced when the page opens on a batch already known to be stopped, or when "Continue import" reveals it. The note is on screen.
+- Nothing is announced when the page opens on a batch already known to be stopped. If the device doesn't know yet, the interrupted and continue screens show the analyze note. After "Continue import", the page's first check runs at once, finds the change, swaps in the stopped note and announces "Analysis stopped for this import."
 - The 1,000-image limit, upload failures and the other notes are unchanged.
 
 ### 9. Home

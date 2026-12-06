@@ -542,10 +542,11 @@ describe("Try again while \"Don't analyze new items\" is on", () => {
     // No button at all, greyed out or otherwise.
     expect(html).not.toContain(">Try again<");
     expect(html).toMatch(
-      /be read\. There is no summary[^<]*<\/p><div tabindex="-1" class="mt-4 outline-none"><p class="flex items-start gap-2 text-body-sm text-muted"><svg[^>]*>[\s\S]*?<\/svg><span>Trying again is paused/,
+      /be read\. There is no summary[^<]*<\/p><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\s\S]*?<\/svg><div><p class="text-body-sm text-muted">Trying again is paused/,
     );
-    expect(html).toContain(`<span>${PAUSED}</span>`);
-    expect(html).toMatch(/<a href="\/settings" class="ml-6 mt-1 underline underline-offset-2 inline-flex items-center min-h-11 [^"]*text-accent[^"]*">Open Settings<\/a>/);
+    // The sentence and the link share one column after the icon, so the link lines up with the text at any size.
+    expect(html).toContain(`<div><p class="text-body-sm text-muted">${PAUSED}</p><a href="/settings"`);
+    expect(html).toMatch(/<a href="\/settings" class="mt-1 underline underline-offset-2 inline-flex items-center min-h-11 [^"]*text-accent[^"]*">Open Settings<\/a>/);
     // "Not started." only after a press.
     expect(html).not.toContain("Not started.");
     expectOnlyOwnMarkup(html);

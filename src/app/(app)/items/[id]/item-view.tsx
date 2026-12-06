@@ -409,15 +409,16 @@ const RETRY_PAUSED = "Trying again is paused while “Don't analyze new items”
  */
 function RetryPaused({ refused, ref }: { refused: boolean; ref: Ref<HTMLDivElement> }) {
   return (
-    <div ref={ref} tabIndex={-1} className="mt-4 outline-none">
-      <p className="flex items-start gap-2 text-body-sm text-muted">
-        <EyeOffIcon className="mt-0.5" />
-        <span>{refused ? `Not started. ${RETRY_PAUSED}` : RETRY_PAUSED}</span>
-      </p>
-      {/* A plain link, as "Sign in again"; it lines up with the sentence's text. */}
-      <a href="/settings" className={`ml-6 mt-1 underline underline-offset-2 ${TEXT_LINK}`}>
-        Open Settings
-      </a>
+    <div ref={ref} tabIndex={-1} className="mt-4 flex items-start gap-2 outline-none">
+      <EyeOffIcon className="mt-0.5 shrink-0 text-muted" />
+      {/* One column after the icon, so the link lines up with the sentence at any text size. */}
+      <div>
+        <p className="text-body-sm text-muted">{refused ? `Not started. ${RETRY_PAUSED}` : RETRY_PAUSED}</p>
+        {/* A plain link, as "Sign in again". */}
+        <a href="/settings" className={`mt-1 underline underline-offset-2 ${TEXT_LINK}`}>
+          Open Settings
+        </a>
+      </div>
     </div>
   );
 }
