@@ -83,8 +83,9 @@ type Jar = Map<string, string>;
 
 // How the sign-in service refuses each request. Pinned so that a refusal
 // that changes kind, for example to a server error, fails a test.
+// Up to 72 characters a password is too short; past 72 it is too long.
 const PASSWORD_REFUSAL = { status: 422, code: "weak_password" };
-const OLD_SESSION_REFUSAL = "reauthentication_needed";
+const LONG_PASSWORD_REFUSAL = { status: 400, code: "validation_failed" };
 const PHONE_SIGN_IN_REFUSAL = "phone_provider_disabled";
 // The Send SMS hook's fixed answer (supabase/migrations/20261206150000_no_passwords_no_phones.sql).
 const SMS_REFUSAL = "Tuckaway accounts do not use phone numbers.";
@@ -540,6 +541,9 @@ describe("the sign-in service, called directly", () => {
     expect(again.data.session?.user.id).toBe(owner.id);
   });
 
+  // The length check comes before the check of the session's age, so an old
+  // session gets the same refusal as a new one. The reauthentication email
+  // can still be asked for, and must still carry no code.
   it("refuses to set a password for a session more than a day old, and emails no code to get around that", async () => {
     const owner = await createOwner("owner");
     const client = await signedInClient(owner.email);
@@ -547,7 +551,7 @@ describe("the sign-in service, called directly", () => {
     await sql`update auth.users set last_sign_in_at = now() - interval '25 hours' where id = ${owner.id}`;
 
     const refused = await client.auth.updateUser({ password: randomUUID() });
-    expect(refused.error?.code).toBe(OLD_SESSION_REFUSAL);
+    expect(refused.error?.code).toBe(PASSWORD_REFUSAL.code);
     expect((await storedAccount(owner.id)).password).toBe("");
 
     // The way round the refusal is a code sent by email. The email carries none.
@@ -571,8 +575,9 @@ describe("the sign-in service, called directly", () => {
     const password = "p".repeat(length);
 
     const refused = await client.auth.updateUser({ password });
-    expect(refused.error?.status).toBe(PASSWORD_REFUSAL.status);
-    expect(refused.error?.code).toBe(PASSWORD_REFUSAL.code);
+    const expected = length > 72 ? LONG_PASSWORD_REFUSAL : PASSWORD_REFUSAL;
+    expect(refused.error?.status).toBe(expected.status);
+    expect(refused.error?.code).toBe(expected.code);
 
     expect((await storedAccount(owner.id)).password).toBe("");
     const byPassword = await visitor().auth.signInWithPassword({ email: owner.email, password });

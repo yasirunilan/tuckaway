@@ -166,6 +166,18 @@ describe("the service key", () => {
     expect(rows[0].n).toBe(0);
   });
 
+  // The plain "create user" call, which the dashboard's form also makes,
+  // stores the hash of a random password. The trigger refuses it, so the
+  // only way to make an account is the invitation the owner script uses.
+  it("cannot make an account with the plain create-user call, even without a password", async () => {
+    const email = `nopassword-${randomUUID()}@example.test`;
+    const refused = await admin.auth.admin.createUser({ email, email_confirm: true });
+    expect(refused.error).not.toBeNull();
+    if (refused.data.user) created.push(refused.data.user.id);
+    const rows = await sql`select count(*)::int as n from auth.users where email = ${email}`;
+    expect(rows[0].n).toBe(0);
+  });
+
   it("cannot attach a phone number to an account", async () => {
     const owner = await account("owner");
     const before = await rowOf(owner.id);
