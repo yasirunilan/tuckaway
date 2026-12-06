@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
 import { readAiConfig } from "@/lib/ai/config";
 import type { FetchLimits, FetchPage } from "@/lib/fetcher";
@@ -132,6 +133,7 @@ function run(
     {
       queue: createQueue(admin),
       createAi,
+      readBudget: () => FAR_CEILINGS,
       now: Date.now,
       log: createWorkerLogger((line) => lines.push(line)),
       enrichers: { note: enrichNote, link: createLinkEnricher(fetchThenPause) },

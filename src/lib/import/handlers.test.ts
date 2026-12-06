@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
+
 import { handleCheckImport, handleCreateImport, MAX_BODY_BYTES, type ImportDeps } from "./handlers";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -23,6 +25,8 @@ function fakeDatabase() {
   let checkAnswer: (id: string, userId: string) => CheckRow[] = (id, userId) => (imports.get(id)?.owner === userId ? [{ pending: 3, ready: 1, failed: 0, run: true }] : []);
   let failing = false;
   let settingOn = false;
+  const budgetCalls: Record<string, unknown>[] = [];
+  let budgetAnswer: () => { data: unknown; error: unknown } = () => ({ data: [{ verdict: "open", spent_usd: 0.0123 }], error: null });
 
   const client = (userId: string) =>
     ({
@@ -54,6 +58,10 @@ function fakeDatabase() {
         };
       },
       rpc(name: string, args: { p_import_id: string }) {
+        if (name === "ai_budget_for_me") {
+          budgetCalls.push(args);
+          return { abortSignal: async () => budgetAnswer() };
+        }
         if (name !== "check_import") throw new Error(`unexpected function ${name}`);
         return {
           abortSignal: async () => {
@@ -72,6 +80,8 @@ function fakeDatabase() {
     fail: () => (failing = true),
     settingOn: () => (settingOn = true),
     answer: (next: typeof checkAnswer) => (checkAnswer = next),
+    budgetCalls,
+    budget: (next: typeof budgetAnswer) => (budgetAnswer = next),
   };
 }
 
@@ -89,6 +99,7 @@ beforeEach(() => {
     authenticate: async () => (signedInAs ? { userId: signedInAs, supabase: db.client(signedInAs) } : null),
     log: (line) => lines.push(line),
     now: () => (clock += 5),
+    budget: () => FAR_CEILINGS,
   };
 });
 
@@ -225,13 +236,44 @@ describe("handleCheckImport", () => {
     const counted = await check(IMPORT);
     expect(counted.response.status).toBe(200);
     // Whether a run starts is not in the reply.
-    expect(await counted.response.json()).toEqual({ pending: 3, ready: 1, failed: 0 });
+    expect(await counted.response.json()).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.0123, ceilingUsd: 1000, paused: null, resumesAt: null } });
     expect(counted.startsRun).toBe(true);
 
     db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
     const done = await check(IMPORT);
-    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0 });
+    // Nothing waits, so the ceiling is not read.
+    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0, budget: null });
     expect(done.startsRun).toBe(false);
+    expect(db.budgetCalls).toHaveLength(1);
+  });
+
+  it.each(["user", "deployment"] as const)("starts no run while the %s ceiling is reached, and says until when", async (verdict) => {
+    db.budget(() => ({ data: [{ verdict, spent_usd: 0.3 }], error: null }));
+    const { response, startsRun } = await check(IMPORT);
+    expect(startsRun).toBe(false);
+    const body = await response.json();
+    expect(body).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.3, ceilingUsd: 1000, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z" } });
+    // The prices and ceilings go to the database; no user does.
+    expect(db.budgetCalls[0]).toEqual({ p_price_input: 0, p_price_output: 0, p_price_embed: 0, p_user_ceiling: 1000, p_deployment_ceiling: 1000 });
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
+  });
+
+  it("starts no run when the ceiling's settings are wrong", async () => {
+    deps.budget = () => {
+      throw new Error("bad setting");
+    };
+    const { response, startsRun } = await check(IMPORT);
+    expect(startsRun).toBe(false);
+    expect((await response.json()).budget).toBeNull();
+    expect(db.budgetCalls).toEqual([]);
+  });
+
+  it("still starts the run when the ceiling cannot be read, since the worker checks it again", async () => {
+    db.budget(() => ({ data: null, error: { message: SENTINEL } }));
+    const { response, startsRun } = await check(IMPORT);
+    expect(startsRun).toBe(true);
+    expect((await response.json()).budget).toBeNull();
+    expect(lines.join("\n")).not.toContain(SENTINEL);
   });
 
   it("gives another account's import, an unknown one and a malformed id the same 404, and starts no run", async () => {

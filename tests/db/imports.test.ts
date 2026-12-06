@@ -44,6 +44,15 @@ beforeAll(async () => {
   [a, b] = await Promise.all([signIn(userA), signIn(userB)]);
   // The seeded items' jobs: nothing here should claim them.
   await parkQueuedJobs(a, b);
+  // The deployment's AI ceiling sums every account on this shared database,
+  // other test files included. These tests are not about it (see
+  // budget.test.ts), so it is set far away; the per-user ceiling keeps its
+  // default.
+  vi.stubEnv("AI_DAILY_CEILING_DEPLOYMENT_USD", "1000");
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
 });
 
 afterEach(async () => {
@@ -225,7 +234,34 @@ describe("imports between accounts", () => {
     // The owner's check counts and starts one run.
     const own = await checkImport(a, theirs);
     expect(own.status).toBe(200);
-    expect(await own.json()).toEqual({ pending: 2, ready: 0, failed: 0 });
+    // With the owner's own spend today and ceiling, read with their session.
+    expect(await own.json()).toEqual({ pending: 2, ready: 0, failed: 0, budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null } });
+    expect(runs.count).toBe(1);
+  });
+
+  it("4b. starts no run while the owner is at their daily AI ceiling, and says until when; the other account is not stopped", async () => {
+    const mine = await newImport(a);
+    await addImported(a, mine, 1);
+    const theirs = await newImport(b);
+    await addImported(b, theirs, 1);
+    // A million describe output tokens at the default $0.50 per million: $0.50, over the $0.30 ceiling.
+    await sql`insert into public.usage (user_id, day, ai_output_tokens) values (${a.id}, (now() at time zone 'utc')::date, 1000000)
+              on conflict (user_id, day) do update set ai_output_tokens = 1000000`;
+
+    const paused = await checkImport(a, mine);
+    expect(paused.status).toBe(200);
+    const body = await paused.json();
+    const now = new Date();
+    expect(body).toEqual({
+      pending: 1,
+      ready: 0,
+      failed: 0,
+      budget: { spentUsd: 0.5, ceilingUsd: 0.3, paused: "user", resumesAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() },
+    });
+    expect(runs.count).toBe(0);
+
+    const open = await checkImport(b, theirs);
+    expect((await open.json()).budget).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null });
     expect(runs.count).toBe(1);
   });
 

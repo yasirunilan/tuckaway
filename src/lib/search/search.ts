@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
+import type { BudgetSettings } from "@/lib/ai/budget";
+import { readOwnBudget } from "@/lib/budget/status";
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
 import { signThumbnails } from "@/lib/items/list";
 import { displayTitle, toListItem, type ItemSource } from "@/lib/items/summary";
@@ -46,16 +48,17 @@ export class SearchBackendError extends Error {
  * What became of the meaning half:
  * `off` no model is set, or the cap is 0; `ok` a vector was used;
  * `failed` the provider threw or returned something unusable; `timeout` it
- * was too slow; `capped` today's cap is reached; `skipped` the counter could
- * not be read; `config_error` the settings are wrong. Only `ok` searched by
- * meaning. The reply to the browser is the same shape in every case.
+ * was too slow; `capped` today's cap is reached; `ceiling` a daily AI
+ * ceiling is reached; `skipped` the counter or the ceiling could not be read;
+ * `config_error` the settings are wrong. Only `ok` searched by meaning. The
+ * reply to the browser is the same shape in every case.
  */
-export type EmbedOutcome = "off" | "ok" | "failed" | "timeout" | "capped" | "skipped" | "config_error";
+export type EmbedOutcome = "off" | "ok" | "failed" | "timeout" | "capped" | "ceiling" | "skipped" | "config_error";
 
 export type Meaning =
   | { state: "off" }
   | { state: "config_error" }
-  | { state: "on"; embedder: Embedder; settings: SearchSettings };
+  | { state: "on"; embedder: Embedder; settings: SearchSettings; budget: BudgetSettings };
 
 export type SearchRun = {
   page: SearchPage;
@@ -266,9 +269,18 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
   // With the cap at 0 no counter is read and no provider is called.
   if (meaning.state === "on" && meaning.settings.dailyEmbedCap > 0) {
     minSimilarity = meaning.settings.minSimilarity;
-    const allowed = await underCap(supabase, userId, meaning.settings.dailyEmbedCap, options.today);
+    // The count cap and the money ceiling, read side by side. Either one says
+    // no, or cannot be read, and no provider is called.
+    const [allowed, own] = await Promise.all([
+      underCap(supabase, userId, meaning.settings.dailyEmbedCap, options.today),
+      readOwnBudget(supabase, meaning.budget, COUNTER_TIMEOUT_MS),
+    ]);
     if (allowed !== "yes") {
       embed = allowed;
+    } else if (!own) {
+      embed = "skipped";
+    } else if (own.verdict !== "open") {
+      embed = "ceiling";
     } else {
       const embedded = await embedQuery(meaning.embedder, query, meaning.settings.embedTimeoutMs);
       embed = embedded.outcome;

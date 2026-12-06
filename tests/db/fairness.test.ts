@@ -304,6 +304,7 @@ describe("an account that deletes its items keeps its place", () => {
         p_ai_input_tokens: 0,
         p_ai_output_tokens: 0,
         p_embedding_tokens: 0,
+        p_next_utc_day: false,
       });
       // One attempt of one: the release fails the item, which is what a retry needs.
       expect(released.data).toBe("failed");

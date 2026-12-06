@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readBudgetSettings } from "@/lib/ai/budget";
 import { getUser } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/server";
 
@@ -14,4 +15,5 @@ export const importDeps: ImportDeps = {
   },
   log: (line) => console.log(line),
   now: Date.now,
+  budget: () => readBudgetSettings(),
 };

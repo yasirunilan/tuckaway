@@ -82,6 +82,16 @@ describe.each([
     expect(await response.json()).toEqual(busy);
   });
 
+  it("answers 200 with the status in the body when the deployment's daily AI ceiling is reached", async () => {
+    const ceiling = { ...COUNTS, status: "ai_ceiling", done: 0, released: 1 };
+    runWorker.mockResolvedValue(ceiling);
+
+    const response = await handler(request(method, `Bearer ${SECRET}`));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(ceiling);
+  });
+
   it.each(["ai_config", "queue_error"])("answers 500 with the status in the body for %s", async (status) => {
     const failed = { ...COUNTS, status, done: 0 };
     runWorker.mockResolvedValue(failed);

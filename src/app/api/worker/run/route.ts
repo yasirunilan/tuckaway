@@ -18,11 +18,11 @@ async function handle(request: Request): Promise<Response> {
     return Response.json(result, { status: 500, headers: NO_STORE });
   }
 
-  // Counts only: no identifiers and no content. A busy provider is an
-  // expected outcome, not a fault of this server: the run stopped claiming
-  // and its jobs wait as the provider asked, so it answers 200 and the body
-  // says so.
-  const expected = result.status === "ok" || result.status === "ai_busy";
+  // Counts only: no identifiers and no content. A busy provider and a
+  // reached daily AI ceiling are expected outcomes, not faults of this
+  // server: the run stopped claiming and its jobs wait, so it answers 200 and
+  // the body says so.
+  const expected = result.status === "ok" || result.status === "ai_busy" || result.status === "ai_ceiling";
   return Response.json(result, { status: expected ? 200 : 500, headers: NO_STORE });
 }
 

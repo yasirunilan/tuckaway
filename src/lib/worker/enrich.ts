@@ -1,4 +1,5 @@
 import type { AiAdapter, CallOptions, EmbedResult } from "@/lib/ai/adapter";
+import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 import { AiCallError, type AiSetting } from "@/lib/ai/errors";
 
 import { enrichImage } from "./enrichers/image";
@@ -40,13 +41,19 @@ export type RunState = {
   embedSetting: AiSetting | null;
   /** A describe call met a busy provider: the run claims no more jobs. */
   busy: boolean;
+  /** The deployment's daily AI ceiling is reached: no paid call is made after this in the run, and it claims no more jobs. */
+  ceiling: boolean;
+  /** Users whose own daily ceiling is reached: their later jobs in the run are held without asking the database again. */
+  ceilingUsers: Set<string>;
 };
 
-export const createRunState = (): RunState => ({ describeSetting: null, embedSetting: null, busy: false });
+export const createRunState = (): RunState => ({ describeSetting: null, embedSetting: null, busy: false, ceiling: false, ceilingUsers: new Set() });
 
 export type EnrichDeps = {
   queue: Queue;
   ai: AiAdapter;
+  /** The daily AI ceilings and prices, checked before every paid call. */
+  budget: BudgetSettings;
   log: WorkerLogger;
   now: () => number;
   /** Defaults to the real enrichers. Tests pass ones that use no network. */
@@ -61,14 +68,46 @@ const MAX_HOLD_SECONDS = 3600;
 /** Wrong describe settings: the job goes back with its attempt, due at once, so the first run after the fix takes it. */
 const settingsWrong = () => new EnrichError("ai_config", false, { giveBackAttempt: true, notBeforeSeconds: 0 });
 
+/** A ceiling is reached: the job waits for the next UTC day with its attempt given back. */
+const atCeiling = (verdict: Exclude<BudgetVerdict, "open">) =>
+  new EnrichError(verdict === "user" ? "ai_ceiling_user" : "ai_ceiling_deployment", true, { giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true });
+
+/** How long a job waits when the ceiling could not be checked: the same hold as a lost lock. */
+export const CEILING_UNKNOWN_HOLD_SECONDS = 300;
+
+/**
+ * Whether a paid call may be made for this job now. A verdict found by one
+ * job holds for the rest of the run: a user at their ceiling stays there, and
+ * so does the deployment. `unknown`: the check failed, and the caller makes no
+ * paid call.
+ */
+async function budgetVerdict(
+  job: ClaimedJob,
+  deps: Pick<EnrichDeps, "queue" | "budget"> & { run: RunState },
+  pending: TokenUsage,
+): Promise<BudgetVerdict | "unknown"> {
+  if (deps.run.ceiling) return "deployment";
+  if (deps.run.ceilingUsers.has(job.userId)) return "user";
+  let verdict: BudgetVerdict;
+  try {
+    verdict = await deps.queue.checkBudget(job, { ...pending }, deps.budget);
+  } catch {
+    return "unknown";
+  }
+  if (verdict === "user") deps.run.ceilingUsers.add(job.userId);
+  if (verdict === "deployment") deps.run.ceiling = true;
+  return verdict;
+}
+
 /**
  * What became of the two AI steps of a job, as fixed codes for the log.
  * `description`: `ok`, `cut` (the reply ran into the output limit, see the
  * adapter) or `fallback` (no usable reply). `vector`: `stored`, `none`
- * (embeddings are off, or there was nothing real to embed) or `failed` (the
- * call failed, was refused twice, or there was no time left for it).
+ * (embeddings are off, or there was nothing real to embed), `failed` (the
+ * call failed, was refused twice, there was no time left for it, or the
+ * ceiling could not be checked) or `ceiling` (a daily AI ceiling is reached).
  */
-export type JobNotes = { description?: "ok" | "cut" | "fallback"; vector?: "stored" | "none" | "failed" };
+export type JobNotes = { description?: "ok" | "cut" | "fallback"; vector?: "stored" | "none" | "failed" | "ceiling" };
 
 /** Time kept back from the embed step, so the result can still be stored before the job's deadline. A tenth of a shorter deadline. */
 export const EMBED_RESERVE_MS = 3_000;
@@ -77,7 +116,7 @@ export const EMBED_MAX_MS = 15_000;
 
 async function buildResult(
   job: ClaimedJob,
-  deps: Pick<EnrichDeps, "queue" | "ai" | "enrichers" | "now" | "log"> & { run: RunState },
+  deps: Pick<EnrichDeps, "queue" | "ai" | "budget" | "enrichers" | "now" | "log"> & { run: RunState },
   spent: TokenUsage,
   notes: JobNotes,
   signal: AbortSignal,
@@ -113,6 +152,17 @@ async function buildResult(
   // or read for a description that cannot be asked for.
   if (deps.run.describeSetting) throw settingsWrong();
 
+  // The daily ceiling, checked before every paid call. Here first, so that no
+  // page is fetched and no file is read for a job that cannot be described.
+  const ensureUnderCeiling = async () => {
+    const verdict = await budgetVerdict(job, deps, spent);
+    if (verdict === "open") return;
+    // Fail closed: a check that cannot be made allows no call.
+    if (verdict === "unknown") throw new EnrichError("ai_ceiling_unknown", true, { giveBackAttempt: true, notBeforeSeconds: CEILING_UNKNOWN_HOLD_SECONDS });
+    throw atCeiling(verdict);
+  };
+  await ensureUnderCeiling();
+
   const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
   const enriched = await enricher(item, {
@@ -126,6 +176,8 @@ async function buildResult(
   // Checked again: a job beside this one may have met the wrong setting
   // while this one fetched its page or read its file.
   if (deps.run.describeSetting) throw settingsWrong();
+  // And the ceiling again: spend moves while a page is fetched.
+  await ensureUnderCeiling();
 
   // The adapter has already reduced the provider's error to its kind, and
   // the kind decides what becomes of the job.
@@ -211,13 +263,23 @@ async function buildResult(
   let embedded: EmbedResult | null = null;
   notes.vector = "none";
   if (embedText.trim()) {
-    const budget = Math.floor(Math.min(EMBED_MAX_MS, embedBy - deps.now()));
     try {
       // Wrong embed settings fail every embed call: after the first, none
       // is made in this run. The description is stored all the same.
       if (deps.run.embedSetting) throw new EnrichError("ai_config", false);
-      if (budget < 1) throw new EnrichError("timeout", true);
-      embedded = await deps.ai.embed(embedText, { signal: AbortSignal.any([signal, AbortSignal.timeout(budget)]), onUsage });
+      // This job's describe tokens are not written yet, so they count as
+      // pending. At a ceiling the item is stored without a vector, and
+      // keyword search still finds it. A check that fails makes no vector
+      // either.
+      const verdict = await budgetVerdict(job, deps, spent);
+      if (verdict === "unknown") throw new EnrichError("ai_ceiling_unknown", true);
+      if (verdict === "open") {
+        const timeLeft = Math.floor(Math.min(EMBED_MAX_MS, embedBy - deps.now()));
+        if (timeLeft < 1) throw new EnrichError("timeout", true);
+        embedded = await deps.ai.embed(embedText, { signal: AbortSignal.any([signal, AbortSignal.timeout(timeLeft)]), onUsage });
+      } else {
+        notes.vector = "ceiling";
+      }
     } catch (error) {
       // Only the kind is read; the provider's error was dropped in the adapter.
       if (error instanceof AiCallError && error.failure.kind === "config") {

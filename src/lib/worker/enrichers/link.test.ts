@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import type { FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
@@ -279,6 +280,7 @@ describe("a link job through the worker", () => {
       readFile: async () => {
         throw new Error("a link job must not read a file");
       },
+      checkBudget: async () => "open",
     };
     return { queue, completed, failures };
   }
@@ -295,7 +297,7 @@ describe("a link job through the worker", () => {
   });
 
   const run = (queue: Queue, ai: AiAdapter, fetchPage: FetchPage, options = {}) =>
-    runWorker({ queue, createAi: () => ai, now: Date.now, log: () => {}, enrichers: { link: createLinkEnricher(fetchPage) } }, options);
+    runWorker({ queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: { link: createLinkEnricher(fetchPage) } }, options);
 
   // These hold for every enricher, so they use a stand-in that is not the
   // link enricher: the check lives in the worker's shared path.
@@ -313,7 +315,7 @@ describe("a link job through the worker", () => {
         change(state);
         return { input: { kind: "text", text: "PRIVATE" }, embedText: "PRIVATE", fallback: { title: "t", itemType: "other" } };
       };
-      const result = runWorker({ queue, createAi: () => ai, now: Date.now, log: () => {}, enrichers: { link: slow } });
+      const result = runWorker({ queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: { link: slow } });
       return { result, completed, failures, calls };
     }
 
@@ -357,7 +359,7 @@ describe("a link job through the worker", () => {
 
     const note = oneLinkJob("https://unused.test/");
     note.queue.loadItem = async () => ({ ...link(null), kind: "note", userNote: "my own words" });
-    await runWorker({ queue: note.queue, createAi: () => ai, now: Date.now, log: () => {}, enrichers: { note: enrichNote } }, {});
+    await runWorker({ queue: note.queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {}, enrichers: { note: enrichNote } }, {});
     expect(note.completed).toHaveLength(1);
 
     expect(embedded.join("\n")).toContain("my own words");

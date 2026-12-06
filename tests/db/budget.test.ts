@@ -1,0 +1,359 @@
+import { randomUUID } from "node:crypto";
+
+import { createClient } from "@supabase/supabase-js";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
+
+import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
+import type { BudgetSettings } from "@/lib/ai/budget";
+import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter } from "@/lib/ai/fake";
+import { processJob, createRunState } from "@/lib/worker/enrich";
+import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
+import { DEFAULT_WORKER_OPTIONS, runWorker } from "@/lib/worker/run";
+
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./queue-helpers";
+
+// USE-38: the daily AI ceiling in the database. private.ai_budget sums
+// today's UTC usage rows; ai_budget_for_job is the worker's check (service
+// role only) and ai_budget_for_me the signed-in user's (their own spend and
+// a verdict, never another account's figure).
+//
+// The deployment's total is a sum over every account on this database, other
+// test runs included. So these tests give the deployment a ceiling far above
+// anything a test writes, or exactly what the total is (it can only grow),
+// and prices of 1 dollar per million tokens.
+
+let a: TestUser;
+let b: TestUser;
+
+beforeAll(async () => {
+  [a, b] = await Promise.all([createUserWithData("budget-alice"), createUserWithData("budget-bob")]);
+  await parkQueuedJobs(a, b);
+});
+
+beforeEach(async () => {
+  // Each test sets the spend it needs.
+  await admin.from("usage").delete().in("user_id", [a.id, b.id]);
+});
+
+afterEach(() => deleteNotes(a, b));
+
+afterAll(async () => {
+  await Promise.all([deleteUser(a), deleteUser(b)]);
+});
+
+const utcDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+
+/** Set a user's describe input tokens for a day. At $1 per million, a million tokens is one dollar. */
+async function setSpend(user: TestUser, tokens: number, day = utcDay()) {
+  const { error } = await admin
+    .from("usage")
+    .upsert({ user_id: user.id, day, ai_input_tokens: tokens, ai_output_tokens: 0, embedding_tokens: 0 }, { onConflict: "user_id,day" });
+  if (error) throw new Error(`set spend: ${error.message}`);
+}
+
+const DOLLAR = 1_000_000;
+
+const prices = { p_price_input: 1, p_price_output: 1, p_price_embed: 1 };
+
+const jobArgs = (user: TestUser, ceilings: { user: number; deployment?: number }, pending = { input: 0, output: 0, embed: 0 }) => ({
+  p_user_id: user.id,
+  p_pending_input: pending.input,
+  p_pending_output: pending.output,
+  p_pending_embed: pending.embed,
+  ...prices,
+  p_user_ceiling: ceilings.user,
+  p_deployment_ceiling: ceilings.deployment ?? 1000,
+});
+
+async function forJob(user: TestUser, ceilings: { user: number; deployment?: number }, pending?: { input: number; output: number; embed: number }) {
+  const { data, error } = await admin.rpc("ai_budget_for_job", jobArgs(user, ceilings, pending));
+  if (error) throw new Error(`ai_budget_for_job: ${error.message}`);
+  return data as string;
+}
+
+const meArgs = (ceilings: { user: number; deployment?: number }) => ({ ...prices, p_user_ceiling: ceilings.user, p_deployment_ceiling: ceilings.deployment ?? 1000 });
+
+async function forMe(user: TestUser, ceilings: { user: number; deployment?: number }) {
+  const { data, error } = await user.client.rpc("ai_budget_for_me", meArgs(ceilings));
+  if (error) throw new Error(`ai_budget_for_me: ${error.message}`);
+  return data as { verdict: string; spent_usd: number }[];
+}
+
+/** Today's total over every account, in dollars at $1 per million tokens. */
+async function deploymentTotal(): Promise<number> {
+  const { data, error } = await admin.from("usage").select("ai_input_tokens, ai_output_tokens, embedding_tokens").eq("day", utcDay());
+  if (error) throw new Error(`total: ${error.message}`);
+  return (data ?? []).reduce((sum, row) => sum + Number(row.ai_input_tokens) + Number(row.ai_output_tokens) + Number(row.embedding_tokens), 0) / DOLLAR;
+}
+
+describe("the sums", () => {
+  it("count today's UTC row only, and ignore yesterday's", async () => {
+    await setSpend(a, 5 * DOLLAR, utcDay(-1));
+    expect(await forJob(a, { user: 0.5 })).toBe("open");
+    expect(await forMe(a, { user: 0.5 })).toEqual([{ verdict: "open", spent_usd: 0 }]);
+    await setSpend(a, 0.25 * DOLLAR);
+    expect(await forMe(a, { user: 0.5 })).toEqual([{ verdict: "open", spent_usd: 0.25 }]);
+  });
+
+  it("treat spend exactly at the ceiling as reached", async () => {
+    await setSpend(a, 0.3 * DOLLAR);
+    expect(await forJob(a, { user: 0.3 })).toBe("user");
+    expect(await forJob(a, { user: 0.300001 })).toBe("open");
+  });
+
+  it("count pending tokens toward the ceiling", async () => {
+    await setSpend(a, 0.2 * DOLLAR);
+    expect(await forJob(a, { user: 0.3 }, { input: 50_000, output: 50_000, embed: 0 })).toBe("user");
+    expect(await forJob(a, { user: 0.3 }, { input: 50_000, output: 49_999, embed: 0 })).toBe("open");
+  });
+
+  it("treat a ceiling of 0 as reached with nothing spent, even when every price is 0", async () => {
+    const free = { ...jobArgs(a, { user: 0 }), p_price_input: 0, p_price_output: 0, p_price_embed: 0 };
+    expect((await admin.rpc("ai_budget_for_job", free)).data).toBe("user");
+    const freeDeployment = { ...free, p_user_ceiling: 1, p_deployment_ceiling: 0 };
+    expect((await admin.rpc("ai_budget_for_job", freeDeployment)).data).toBe("deployment");
+  });
+
+  it("are open with prices of 0 and a positive ceiling, whatever was spent", async () => {
+    await setSpend(a, 900 * DOLLAR);
+    const free = { ...jobArgs(a, { user: 0.01, deployment: 0.01 }), p_price_input: 0, p_price_output: 0, p_price_embed: 0 };
+    expect((await admin.rpc("ai_budget_for_job", free)).data).toBe("open");
+  });
+
+  it("say deployment when the total over every account reaches its ceiling", async () => {
+    await setSpend(b, 0.1 * DOLLAR);
+    const total = await deploymentTotal();
+    expect(total).toBeGreaterThanOrEqual(0.1);
+    // Alice has spent nothing; the deployment's ceiling is what everyone has spent.
+    expect(await forJob(a, { user: 1, deployment: total })).toBe("deployment");
+    expect(await forMe(a, { user: 1, deployment: total })).toEqual([{ verdict: "deployment", spent_usd: 0 }]);
+    expect(await forJob(a, { user: 1, deployment: 1000 })).toBe("open");
+  });
+
+  it.each([
+    ["a null user", { p_user_id: null }],
+    ["negative pending tokens", { p_pending_input: -1 }],
+    ["a null price", { p_price_output: null }],
+    ["a negative price", { p_price_embed: -0.01 }],
+    ["a price over 1000", { p_price_input: 1000.01 }],
+    ["a negative ceiling", { p_user_ceiling: -1 }],
+    ["a ceiling over 1000", { p_deployment_ceiling: 1001 }],
+    ["a null ceiling", { p_user_ceiling: null }],
+  ])("refuse %s", async (_name, change) => {
+    const { error } = await admin.rpc("ai_budget_for_job", { ...jobArgs(a, { user: 1 }), ...change });
+    expect(error?.code).toBe("22023");
+  });
+
+  it.each(["Pacific/Kiritimati", "Pacific/Pago_Pago"])("are not moved to another day by a time zone asked for in the request (%s)", async (zone) => {
+    await setSpend(a, 0.2 * DOLLAR);
+    await setSpend(a, 3 * DOLLAR, utcDay(1));
+    await setSpend(a, 5 * DOLLAR, utcDay(-1));
+    const { url, anonKey } = inject("supabase");
+    const session = (await a.client.auth.getSession()).data.session;
+    const zoned = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Prefer: `timezone=${zone}`, Authorization: `Bearer ${session?.access_token}` } },
+    });
+    const { data, error } = await zoned.rpc("ai_budget_for_me", meArgs({ user: 1 }));
+    expect(error).toBeNull();
+    expect(data).toEqual([{ verdict: "open", spent_usd: 0.2 }]);
+  });
+});
+
+describe("one account and another", () => {
+  it("ai_budget_for_me returns the caller's own spend only, also when the other spent more", async () => {
+    await setSpend(a, 0.1 * DOLLAR);
+    await setSpend(b, 0.4 * DOLLAR);
+    expect(await forMe(a, { user: 0.3 })).toEqual([{ verdict: "open", spent_usd: 0.1 }]);
+    expect(await forMe(b, { user: 0.3 })).toEqual([{ verdict: "user", spent_usd: 0.4 }]);
+  });
+
+  it("one user at their ceiling does not stop the other", async () => {
+    await setSpend(a, 0.3 * DOLLAR);
+    expect(await forJob(a, { user: 0.3 })).toBe("user");
+    expect(await forJob(b, { user: 0.3 })).toBe("open");
+    expect((await forMe(a, { user: 0.3 }))[0].verdict).toBe("user");
+    expect((await forMe(b, { user: 0.3 }))[0].verdict).toBe("open");
+  });
+
+  it("no one can name a user to ai_budget_for_me", async () => {
+    await setSpend(b, 0.4 * DOLLAR);
+    const { data, error } = await a.client.rpc("ai_budget_for_me", { ...meArgs({ user: 1 }), p_user_id: b.id });
+    expect(error?.code).toBe("PGRST202");
+    expect(data).toBeNull();
+  });
+
+  it("a signed-in user and a visitor cannot run the worker's check", async () => {
+    await setSpend(b, 0.4 * DOLLAR);
+    for (const client of [a.client, anon]) {
+      const { data, error } = await client.rpc("ai_budget_for_job", jobArgs(b, { user: 0.3 }));
+      expect(error?.code).toBe("42501");
+      expect(data).toBeNull();
+    }
+    // It works for the service role, so the refusal above means something.
+    expect(await forJob(b, { user: 0.3 })).toBe("user");
+  });
+
+  it("a visitor and the service role cannot run ai_budget_for_me, and get no row", async () => {
+    for (const client of [anon, admin]) {
+      const { data, error } = await client.rpc("ai_budget_for_me", meArgs({ user: 1 }));
+      expect(error?.code).toBe("42501");
+      expect(data).toBeNull();
+    }
+  });
+
+  it("no user can lower, reset or forge their own count or another's", async () => {
+    await setSpend(a, 0.3 * DOLLAR);
+    await setSpend(b, 0.3 * DOLLAR);
+    for (const target of [a, b]) {
+      const update = await a.client.from("usage").update({ ai_input_tokens: 0 }).eq("user_id", target.id).select();
+      expect(update.error?.code ?? (update.data?.length === 0 ? "none" : "changed")).not.toBe("changed");
+      const removed = await a.client.from("usage").delete().eq("user_id", target.id).select();
+      expect(removed.error?.code ?? (removed.data?.length === 0 ? "none" : "changed")).not.toBe("changed");
+    }
+    const insert = await a.client.from("usage").insert({ user_id: a.id, day: utcDay(), ai_input_tokens: 0 });
+    expect(insert.error).not.toBeNull();
+    expect(await forJob(a, { user: 0.3 })).toBe("user");
+    expect(await forJob(b, { user: 0.3 })).toBe("user");
+  });
+});
+
+/** The fake models, with an adapter that does not retry. */
+function fakeAi() {
+  const meter = createFakeMeter();
+  const adapter = createAiAdapter({
+    describe: { model: createFakeLanguageModel({ meter }), id: "fake/describe-v1" },
+    embed: { model: createFakeEmbeddingModel({ meter }), id: "fake/embed-v2" },
+  });
+  const ai: AiAdapter = { describe: (input, call) => adapter.describe(input, { ...call, maxRetries: 0 }), embed: adapter.embed };
+  return { ai, meter };
+}
+
+/** $1 per million tokens of every kind, a user ceiling of `user` dollars and a far deployment ceiling. */
+const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, deploymentCeilingUsd: 1000, prices: { describeInput: 1, describeOutput: 1, embed: 1 } });
+
+/** A note saved by its owner, as the app saves it, and its job. */
+async function saveNote(user: TestUser, text = "budget test note about a red bicycle") {
+  const { data, error } = await user.client.from("items").insert({ kind: "note", user_note: text }).select("id").single();
+  if (error) throw new Error(`save: ${error.message}`);
+  return { itemId: data.id as string, job: await getJobForItem(data.id) };
+}
+
+/** The real queue, except that the claim hands out only the given jobs, claimed through claim_jobs's own rules by locking them here. */
+async function claimOnly(jobIds: string[]): Promise<ClaimedJob[]> {
+  const claimed: ClaimedJob[] = [];
+  for (const id of jobIds) {
+    const lockToken = randomUUID();
+    const now = new Date().toISOString();
+    const { data, error } = await admin
+      .from("jobs")
+      .update({ status: "running", attempts: 1, locked_at: now, claimed_at: now, lock_token: lockToken })
+      .eq("id", id)
+      .eq("status", "queued")
+      .select("id, user_id, item_id, kind, attempts, max_attempts")
+      .single();
+    if (error) throw new Error(`claim: ${error.message}`);
+    claimed.push({ jobId: data.id, userId: data.user_id, itemId: data.item_id, kind: data.kind, attempts: data.attempts, maxAttempts: data.max_attempts, lockToken });
+  }
+  return claimed;
+}
+
+function queueOf(jobs: ClaimedJob[]): Queue {
+  const real = createQueue(admin);
+  return { ...real, claimJobs: async ({ limit }) => jobs.splice(0, limit) };
+}
+
+describe("the worker against the real functions", () => {
+  it("holds the job of a user at the ceiling and describes the other user's, in the same round", async () => {
+    await setSpend(a, 1 * DOLLAR);
+    const alices = await saveNote(a);
+    const bobs = await saveNote(b);
+    const jobs = await claimOnly([alices.job.id, bobs.job.id]);
+    const { ai, meter } = fakeAi();
+
+    const result = await runWorker(
+      { queue: queueOf(jobs), createAi: () => ai, readBudget: () => ceilings(0.5), now: Date.now, log: () => {}, enrichers: NOTES_ONLY },
+      { runConcurrency: 2 },
+    );
+
+    expect(result).toMatchObject({ status: "ok", claimed: 2, done: 1, released: 1 });
+    expect(meter.describe).toHaveLength(1);
+    expect(await itemStatus(bobs.itemId)).toBe("ready");
+    expect(await itemStatus(alices.itemId)).toBe("pending");
+    const held = await getJob(alices.job.id);
+    expect(held).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_ceiling_user", lock_token: null });
+    const midnight = new Date();
+    expect(Date.parse(held.run_after)).toBe(Date.UTC(midnight.getUTCFullYear(), midnight.getUTCMonth(), midnight.getUTCDate() + 1));
+  });
+
+  it("lets the deployment's ceiling stop the run", async () => {
+    const alices = await saveNote(a);
+    const jobs = await claimOnly([alices.job.id]);
+    const { ai, meter } = fakeAi();
+    const total = await deploymentTotal();
+    const budget: BudgetSettings = { ...ceilings(1), deploymentCeilingUsd: total };
+    const result = await runWorker({ queue: queueOf(jobs), createAi: () => ai, readBudget: () => budget, now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
+    expect(result).toMatchObject({ status: "ai_ceiling", released: 1 });
+    expect(meter.describe).toHaveLength(0);
+    expect(await getJob(alices.job.id)).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_ceiling_deployment" });
+  });
+
+  it(`lets at most ${DEFAULT_WORKER_OPTIONS.perUserConcurrency} jobs that checked at the same moment pass the ceiling, by no more than they cost, and refuses the next`, async () => {
+    // One job first, to learn what a job of this note costs with the fake models.
+    const probe = await saveNote(a);
+    const [probeJob] = await claimOnly([probe.job.id]);
+    const { ai, meter } = fakeAi();
+    expect(await processJob(probeJob, { queue: createQueue(admin), ai, budget: ceilings(1000), log: () => {}, now: Date.now, enrichers: NOTES_ONLY }, 60_000)).toBe("done");
+    const perJob = (meter.describe[0].inputTokens + meter.describe[0].outputTokens + (meter.embed[0]?.tokens ?? 0)) / DOLLAR;
+    expect(perJob).toBeGreaterThan(0);
+
+    // Just under the ceiling, then as many jobs as one user may run at once, checked side by side.
+    const ceiling = 0.5;
+    await setSpend(a, Math.round((ceiling - perJob / 10) * DOLLAR));
+    const saved = await Promise.all(Array.from({ length: DEFAULT_WORKER_OPTIONS.perUserConcurrency }, () => saveNote(a)));
+    const together = await claimOnly(saved.map((note) => note.job.id));
+    const run = createRunState();
+    const outcomes = await Promise.all(
+      together.map((job) => processJob(job, { queue: createQueue(admin), ai, budget: ceilings(ceiling), log: () => {}, now: Date.now, enrichers: NOTES_ONLY, run }, 60_000)),
+    );
+    // The describe checks of both ran before either wrote: both pass. Each
+    // embed check counts its own pending tokens only.
+    expect(outcomes.filter((outcome) => outcome === "done")).toHaveLength(together.length);
+
+    const { data } = await admin.from("usage").select("ai_input_tokens, ai_output_tokens, embedding_tokens").eq("user_id", a.id).eq("day", utcDay()).single();
+    const spent = (Number(data!.ai_input_tokens) + Number(data!.ai_output_tokens) + Number(data!.embedding_tokens)) / DOLLAR;
+    expect(spent).toBeGreaterThan(ceiling);
+    expect(spent - ceiling).toBeLessThanOrEqual(DEFAULT_WORKER_OPTIONS.perUserConcurrency * perJob);
+
+    // The next job is held.
+    const next = await saveNote(a);
+    const [nextJob] = await claimOnly([next.job.id]);
+    expect(await processJob(nextJob, { queue: createQueue(admin), ai, budget: ceilings(ceiling), log: () => {}, now: Date.now, enrichers: NOTES_ONLY }, 60_000)).toBe("released");
+    expect(await getJob(next.job.id)).toMatchObject({ last_error: "ai_ceiling_user", attempts: 0 });
+  });
+});
+
+describe("an item saved at the ceiling waits, and is described the next day", () => {
+  it("stays pending with its attempt, and is described once the day has turned", async () => {
+    await setSpend(a, 1 * DOLLAR);
+    const note = await saveNote(a);
+    expect(await itemStatus(note.itemId)).toBe("pending");
+
+    const { ai } = fakeAi();
+    const first = await runWorker({ queue: queueOf(await claimOnly([note.job.id])), createAi: () => ai, readBudget: () => ceilings(0.5), now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
+    expect(first).toMatchObject({ released: 1, done: 0 });
+    expect(await itemStatus(note.itemId)).toBe("pending");
+    expect(await getJob(note.job.id)).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_ceiling_user" });
+
+    // The next day: today's spend becomes yesterday's, and the job is due.
+    await admin.from("usage").delete().eq("user_id", a.id).eq("day", utcDay(-1));
+    const moved = await admin.from("usage").update({ day: utcDay(-1) }).eq("user_id", a.id).eq("day", utcDay());
+    expect(moved.error).toBeNull();
+    await admin.from("jobs").update({ run_after: new Date().toISOString() }).eq("id", note.job.id);
+
+    const second = await runWorker({ queue: queueOf(await claimOnly([note.job.id])), createAi: () => ai, readBudget: () => ceilings(0.5), now: Date.now, log: () => {}, enrichers: NOTES_ONLY });
+    expect(second).toMatchObject({ status: "ok", done: 1 });
+    expect(await itemStatus(note.itemId)).toBe("ready");
+  });
+});

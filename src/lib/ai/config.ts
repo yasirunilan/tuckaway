@@ -171,6 +171,37 @@ export function readEmbedConfig(env: Record<string, string | undefined> = proces
   return embed.provider !== undefined || embed.model !== undefined ? withGatewayTerms(finishJob(embed, "AI_EMBED"), env) : null;
 }
 
+/** Which model a job uses, without its key or endpoint. */
+export type ModelRef = { provider: Provider; model: string };
+
+function refOf(job: Partial<JobConfig>, prefix: keyof typeof FAKE_MODELS): ModelRef {
+  if (job.provider === "fake") return { provider: "fake", model: FAKE_MODELS[prefix] };
+  if (!job.provider) throw new AiConfigError(`${prefix}_PROVIDER is not set.`);
+  if (!job.model) throw new AiConfigError(`${prefix}_MODEL is not set.`);
+  return { provider: job.provider, model: job.model };
+}
+
+// The jobs' models, for pricing. Unlike `readAiConfig` they need no key:
+// search prices a describe model it never calls, and must not fail because
+// the describe key is missing. Each throws `AiConfigError` when its job's
+// settings are wrong.
+
+export function readDescribeModel(env: Record<string, string | undefined> = process.env): ModelRef {
+  const describe = readJob(env, "AI_DESCRIBE");
+  if (!describe.provider && !describe.model) Object.assign(describe, DEFAULT_DESCRIBE);
+  return refOf(describe, "AI_DESCRIBE");
+}
+
+/** Null when embeddings are off. */
+export function readEmbedModel(env: Record<string, string | undefined> = process.env): ModelRef | null {
+  const embed = readJob(env, "AI_EMBED");
+  return embed.provider !== undefined || embed.model !== undefined ? refOf(embed, "AI_EMBED") : null;
+}
+
+/** Whether any embed setting is filled in, even a wrong one. */
+export const embedSettingsGiven = (env: Record<string, string | undefined> = process.env) =>
+  Boolean(env.AI_EMBED_PROVIDER?.trim() || env.AI_EMBED_MODEL?.trim());
+
 /**
  * Read the AI settings. Each job (describe, embed) picks its own provider,
  * model, key and endpoint, so they can come from different vendors.

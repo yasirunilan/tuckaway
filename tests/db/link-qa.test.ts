@@ -1,6 +1,7 @@
 import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, MAX_INPUT_CHARS, type AiAdapter } from "@/lib/ai/adapter";
 import type { FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
@@ -124,6 +125,7 @@ function run(
     {
       queue: createQueue(admin),
       createAi: () => ai,
+      readBudget: () => FAR_CEILINGS,
       now: Date.now,
       log: createWorkerLogger((line) => lines.push(line)),
       enrichers: { note: enrichNote, link: createLinkEnricher(fetchPage) },

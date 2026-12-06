@@ -1,4 +1,5 @@
 import { createAiAdapterFromConfig } from "@/lib/ai/adapter";
+import { readBudgetSettings } from "@/lib/ai/budget";
 
 import { createWorkerLogger } from "./log";
 import { createQueue } from "./queue";
@@ -16,7 +17,10 @@ export type StartedRun = WorkerResult | { status: "config_error" };
 export async function startWorkerRun(): Promise<StartedRun> {
   const log = createWorkerLogger();
   try {
-    return await runWorker({ queue: createQueue(), createAi: createAiAdapterFromConfig, now: Date.now, log }, readWorkerOptions());
+    return await runWorker(
+      { queue: createQueue(), createAi: createAiAdapterFromConfig, readBudget: readBudgetSettings, now: Date.now, log },
+      readWorkerOptions(),
+    );
   } catch {
     // Missing database settings or a bad worker setting. The cause is not
     // logged or returned: only fixed codes leave the worker.

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AiAdapter } from "@/lib/ai/adapter";
+import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
 
 import { createRunState, enrichers as defaultEnrichers, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
@@ -104,6 +105,11 @@ export type WorkerDeps = {
   queue: Queue;
   /** Called once per run, before any job is claimed. May throw on bad settings. */
   createAi: () => AiAdapter;
+  /**
+   * The daily AI ceilings and prices. Called once per run, before any job is
+   * claimed. Throws `BudgetConfigError` on a wrong or missing setting.
+   */
+  readBudget: () => BudgetSettings;
   now: () => number;
   log: WorkerLogger;
   /**
@@ -113,7 +119,10 @@ export type WorkerDeps = {
   enrichers?: EnricherRegistry;
 };
 
-/** `released`: jobs handed back with their attempt, because the AI settings are wrong. */
+/**
+ * `released`: jobs handed back with their attempt, because the AI settings
+ * are wrong or a daily AI ceiling is reached (or could not be checked).
+ */
 export type WorkerCounts = { claimed: number; done: number; retried: number; failed: number; stale: number; released: number; errors: number };
 
 export type WorkerResult = WorkerCounts & {
@@ -124,9 +133,12 @@ export type WorkerResult = WorkerCounts & {
    * described were handed back with their attempt.
    * `ai_busy`: the provider was rate-limiting or overloaded; the run stopped
    * claiming after that round.
+   * `ai_ceiling`: the deployment's daily AI ceiling is reached; the run
+   * stopped claiming after that round, and its jobs wait for the next UTC
+   * day. A single user's ceiling does not stop a run.
    * `queue_error`: claiming failed; jobs already claimed were still finished.
    */
-  status: "ok" | "ai_config" | "ai_busy" | "queue_error";
+  status: "ok" | "ai_config" | "ai_busy" | "ai_ceiling" | "queue_error";
 };
 
 const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
@@ -160,6 +172,15 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   } catch {
     return finish("ai_config");
   }
+  // The same rule for the ceiling's settings: a wrong one stops paid calls,
+  // and never lifts the ceiling. Said once, by name and never by value.
+  let budget: BudgetSettings;
+  try {
+    budget = deps.readBudget();
+  } catch (error) {
+    deps.log({ event: "ai_settings_wrong", step: "budget", setting: error instanceof BudgetConfigError ? error.setting : "unknown" });
+    return finish("ai_config");
+  }
 
   const enrichers = deps.enrichers ?? defaultEnrichers;
   const itemKinds = supportedItemKinds(enrichers);
@@ -184,11 +205,12 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     counts.claimed += jobs.length;
 
     const outcomes = await Promise.all(
-      jobs.map((job) => processJob(job, { queue: deps.queue, ai, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
+      jobs.map((job) => processJob(job, { queue: deps.queue, ai, budget, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
     );
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
     if (run.describeSetting) return finish("ai_config");
     if (run.busy) return finish("ai_busy");
+    if (run.ceiling) return finish("ai_ceiling");
   }
 
   return finish("ok");
