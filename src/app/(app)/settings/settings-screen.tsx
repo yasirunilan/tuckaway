@@ -26,6 +26,7 @@ import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { InstallSection } from "../install-guidance";
+import { ExportSection } from "./export-section";
 import { ImportSection, useUnfinishedImport } from "./import-section";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
@@ -143,6 +144,7 @@ export function SettingsLoading() {
       </section>
       <InstallSection />
       <ImportSection unfinished={null} headingClassName={SECTION_LABEL} />
+      <ExportSection headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
@@ -310,6 +312,7 @@ function Settings({ owner, email, initial, skipAiByDefault, serverNow, state, sk
       <NewItems owner={owner} initial={skipAiByDefault} headingClassName={SECTION_LABEL} state={skipAiState} />
       <InstallSection />
       <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
+      <ExportSection headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">

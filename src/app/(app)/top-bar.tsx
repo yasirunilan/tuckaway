@@ -77,6 +77,19 @@ export function ImportTopBar() {
 }
 
 /**
+ * Export: "Back", a step back in history, or Settings when there is none.
+ * While anything unsaved is held, the export screen asks before either this
+ * or the wordmark leaves (see ./export/export-screen.tsx).
+ */
+export function ExportTopBar() {
+  return (
+    <TopBar>
+      <HistoryBack fallback="/settings" />
+    </TopBar>
+  );
+}
+
+/**
  * Settings: "Back", a plain link to home. Not a step back in history: an
  * installed web app has no back button of its own, and settings may be the
  * first page of a visit.

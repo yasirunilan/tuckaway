@@ -66,9 +66,15 @@ describe("next.config.ts", () => {
 describe("the one place each part is made", () => {
   const files = [...sourceFiles(path.join(ROOT, "src")), path.join(ROOT, "next.config.ts")].map((file) => [path.relative(ROOT, file), readFileSync(file, "utf8")] as const);
 
-  it("writes directives in src/lib/security/headers.ts only", () => {
+  // The second named exception: the export's bookmarks.html (USE-46) is a
+  // file the owner downloads and may open from disk, never served by the
+  // server, so it carries one fixed policy of its own that lets it load and
+  // run nothing (threat 118), pinned in src/lib/export/bookmarks.test.ts.
+  it("writes directives in src/lib/security/headers.ts only, and the export's bookmarks file", () => {
     const writing = files.filter(([, text]) => /\b(script-src|default-src|frame-ancestors)\b/.test(text)).map(([file]) => file);
-    expect(writing).toEqual(["src/lib/security/headers.ts"]);
+    expect(writing.sort()).toEqual(["src/lib/export/bookmarks.ts", "src/lib/security/headers.ts"]);
+    const policies = files.find(([file]) => file === "src/lib/export/bookmarks.ts")![1].match(/(?:default|script|frame)-[a-z-]*[^"`]*/g);
+    expect(policies).toEqual(["default-src 'none'"]);
   });
 
   // The one named exception: the service worker's offline page is built on
