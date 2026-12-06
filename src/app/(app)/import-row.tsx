@@ -35,9 +35,12 @@ export function ImportRow({ backlog, now, timeZone }: { backlog: ImportBacklog; 
             Reading {n(backlog.waiting)} imported {backlog.waiting === 1 ? "image" : "images"}
           </Link>
         </p>
-        <p className="mt-1 flex items-center gap-1.5 text-meta text-pending">
-          <SpinnerIcon className="animate-spin motion-reduce:hidden" />
-          <ClockIcon className="hidden motion-reduce:block" />
+        <p className="mt-1 flex items-start gap-1.5 text-meta text-pending">
+          {/* Icons keep their size and sit on the first line, however the words wrap. */}
+          <span className="mt-px shrink-0">
+            <SpinnerIcon className="animate-spin motion-reduce:hidden" />
+            <ClockIcon className="hidden motion-reduce:block" />
+          </span>
           <span>
             {n(read)} of {n(backlog.total)} read · {importedWhen(backlog.latest, now, timeZone)}
           </span>

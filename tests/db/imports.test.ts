@@ -390,6 +390,43 @@ describe("an import's own rules", () => {
     expect(await importRows(gone)).toHaveLength(0);
   });
 
+  it("holds at most 1,000 images in an import, whoever saves them, and still answers a repeat as a repeat (threat 109)", async () => {
+    const own = await newImport(a, true);
+    await addImported(a, own, 500);
+    await addImported(a, own, 499);
+
+    // Two saves at once for the last place: exactly one is kept.
+    const twice = await Promise.all([insertImported(a, own), insertImported(a, own)]);
+    expect(twice.filter(({ result }) => result.error === null)).toHaveLength(1);
+    const refused = twice.find(({ result }) => result.error !== null)!;
+    expect(refused.result.error?.code).toBe("TI001");
+    const [{ n }] = await sql`select count(*)::int as n from public.items where import_id = ${own}`;
+    expect(n).toBe(1000);
+
+    // Full: the database API and the capture endpoint both refuse a new image.
+    expect((await insertImported(a, own)).result.error?.code).toBe("TI001");
+    const id = randomUUID();
+    const path = `${a.id}/${id}.png`;
+    await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+    try {
+      const response = await withJar(a.jar, () => captureRoute(pageRequest("/api/capture", { kind: "image", id, contentType: "image/png", importId: own }, a)));
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toBe("import_full");
+      expect((await admin.from("items").select("id").eq("id", id)).data).toEqual([]);
+
+      // A repeat of an image already in the full import is still a repeat, not a refusal.
+      const saved = twice.find(({ result }) => result.error === null)!;
+      const repeat = await a.client.from("items").insert({ id: saved.id, kind: "image", file_path: `${a.id}/${saved.id}.png`, import_id: own });
+      expect(repeat.error?.code).toBe("23505");
+    } finally {
+      await admin.storage.from("items").remove([path]);
+    }
+
+    // Another import of the same account still takes images.
+    const next = await newImport(a, true);
+    expect((await insertImported(a, next)).result.error).toBeNull();
+  });
+
   it("allows only images in an import", async () => {
     const own = await newImport(a);
     const note = await a.client.from("items").insert({ id: randomUUID(), kind: "note", user_note: "n", import_id: own });

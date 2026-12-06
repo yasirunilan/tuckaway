@@ -41,6 +41,7 @@ const HTTP_MESSAGES = {
   upload_invalid: "The uploaded file is not the image that was announced. Start again with a new id.",
   upload_exists: "A file is already uploaded for this id. Save it, or start again with a new id.",
   over_limit: "This account has reached today's limit for saving with a token. Try again tomorrow.",
+  import_full: "This import already holds 1,000 images. Start a new import for the rest.",
   server_error: "The item could not be saved. Try again.",
 } as const;
 
@@ -198,6 +199,8 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
         return answer(refuse(409, "id_conflict"));
       case "unknown_import":
         return answer(refuse(400, "invalid_import"));
+      case "import_full":
+        return answer(refuse(400, "import_full"));
       default:
         return answer(refuse(400, result.outcome));
     }

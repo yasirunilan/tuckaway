@@ -4,6 +4,7 @@ import {
   batchReducer,
   canRetry,
   classifyChoice,
+  continueRoom,
   countsOf,
   entryFor,
   failureLists,
@@ -216,6 +217,25 @@ describe("matching the same images chosen again", () => {
   });
 });
 
+describe("carrying on keeps an import within 1,000 files (threat 109)", () => {
+  const facts = (index: number) => ({ name: `f${index}.png`, size: index + 1, lastModified: index, type: "image/png" });
+
+  it("lets new files join only while the whole batch stays within 1,000", () => {
+    const entries = Array.from({ length: 990 }, (_, index) => entryFor(facts(index), `id-${index}`));
+    const chosen = [...entries.map((_, index) => facts(index)), ...Array.from({ length: 10 }, (_, index) => facts(5000 + index))];
+    expect(continueRoom(entries, matchChosen(entries, chosen))).toEqual({ kept: 990, room: 10, extrasFit: true });
+    const more = [...chosen, facts(9999)];
+    expect(continueRoom(entries, matchChosen(entries, more))).toEqual({ kept: 990, room: 10, extrasFit: false });
+  });
+
+  it("counts saved files and the ones chosen again, not the ones left out", () => {
+    const entries = Array.from({ length: 4 }, (_, index) => entryFor(facts(index), `id-${index}`));
+    entries[0] = { ...entries[0], state: "saved" };
+    // Only file 1 is chosen again; 2 and 3 leave the batch.
+    expect(continueRoom(entries, matchChosen(entries, [facts(1)])).kept).toBe(2);
+  });
+});
+
 describe("quarter announcements", () => {
   const counts = (saved: number, failed = 0) => ({ total: 400, saved, left: 400 - saved - failed, failed, retryable: 0 });
 
@@ -232,6 +252,11 @@ describe("quarter announcements", () => {
     expect(skipped.text).toBe("");
     expect(skipped.memory).toEqual({ quarter: 2, at: 0 });
     expect(quarterAnnouncement(counts(300), skipped.memory, 31_000)?.text).toBe("300 of 400 saved.");
+  });
+
+  it("writes the numbers as the screen does", () => {
+    const large = { total: 1000, saved: 250, left: 750, failed: 0, retryable: 0 };
+    expect(quarterAnnouncement(large, { quarter: 0, at: null }, 0)?.text).toBe("250 of 1,000 saved.");
   });
 
   it("never announces 100%: the finish has its own words", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { clearOtherAccounts, entriesOf, readUnfinished, recordOf, RECORD_MAX_AGE_MS, type ImportRecord, type RecordStore } from "./manifest";
-import { batchReducer, entryFor, matchChosen, newBatch, type Batch, type BatchAction } from "./state";
+import { batchReducer, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type BatchAction } from "./state";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -52,12 +52,12 @@ describe("the device's record of an import", () => {
     const store = memoryStore();
     const bobs = recordOf(BOB, batch(), NOW);
     await store.put(bobs);
-    expect(await readUnfinished(store, ALICE, NOW)).toBeNull();
+    expect((await readUnfinished(store, ALICE, NOW)).record).toBeNull();
     // Reading as Alice does not delete Bob's record: only his own sign-out or another sign-in does.
     expect(store.rows.has(bobs.importId)).toBe(true);
     const alices = recordOf(ALICE, batch(), NOW);
     await store.put(alices);
-    expect((await readUnfinished(store, ALICE, NOW))?.importId).toBe(alices.importId);
+    expect((await readUnfinished(store, ALICE, NOW)).record?.importId).toBe(alices.importId);
   });
 
   it("forgets a record after 7 days", async () => {
@@ -66,16 +66,31 @@ describe("the device's record of an import", () => {
     const otherOld = recordOf(BOB, batch(NOW - 8 * DAY), NOW);
     await store.put(old);
     await store.put(otherOld);
-    expect(await readUnfinished(store, ALICE, NOW)).toBeNull();
+    expect((await readUnfinished(store, ALICE, NOW)).record).toBeNull();
     expect(store.rows.size).toBe(0);
   });
 
-  it("deletes a record with nothing left to do, and one that cannot be read", async () => {
+  it("deletes a record with nothing left to do quietly, and one that cannot be read with a word to the screen", async () => {
     const store = memoryStore();
     await store.put(recordOf(ALICE, saveAll.reduce(batchReducer, batch()), NOW));
+    expect(await readUnfinished(store, ALICE, NOW)).toEqual({ record: null, unreadable: false });
     store.rows.set("junk", { importId: "junk", account: ALICE, entries: "nope" });
-    expect(await readUnfinished(store, ALICE, NOW)).toBeNull();
+    expect(await readUnfinished(store, ALICE, NOW)).toEqual({ record: null, unreadable: true });
     expect(store.rows.size).toBe(0);
+  });
+
+  it("reports a record of more than 1,000 files as unreadable, never as a smaller import", async () => {
+    const store = memoryStore();
+    const big = recordOf(ALICE, batch(), NOW);
+    big.entries = Array.from({ length: MAX_FILES + 1 }, () => ({ ...big.entries[0], itemId: crypto.randomUUID() }));
+    await store.put(big);
+    expect(await readUnfinished(store, ALICE, NOW)).toEqual({ record: null, unreadable: true });
+  });
+
+  it("does not report another account's unreadable record", async () => {
+    const store = memoryStore();
+    store.rows.set("junk", { importId: "junk", account: BOB, entries: "nope" });
+    expect(await readUnfinished(store, ALICE, NOW)).toEqual({ record: null, unreadable: false });
   });
 
   it("offers the newest when there are two", async () => {
@@ -84,7 +99,7 @@ describe("the device's record of an import", () => {
     const newer = recordOf(ALICE, batch(NOW - 1000), NOW);
     await store.put(newer);
     await store.put(older);
-    expect((await readUnfinished(store, ALICE, NOW))?.importId).toBe(newer.importId);
+    expect((await readUnfinished(store, ALICE, NOW)).record?.importId).toBe(newer.importId);
   });
 
   it("drops every other account's record when an account's page is drawn", async () => {
@@ -101,7 +116,7 @@ describe("the device's record of an import", () => {
     const first = SAVE_FIRST.reduce(batchReducer, batch());
     const record: ImportRecord = recordOf(ALICE, first, NOW);
     await store.put(record);
-    const read = (await readUnfinished(store, ALICE, NOW))!;
+    const read = (await readUnfinished(store, ALICE, NOW)).record!;
     const entries = entriesOf(read);
     expect(entries.map((entry) => entry.itemId)).toEqual(record.entries.map((entry) => entry.itemId));
     const chosen = entries.map((entry) => ({ name: entry.name, size: entry.size, lastModified: entry.lastModified, type: "image/png" }));

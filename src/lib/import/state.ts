@@ -291,6 +291,17 @@ export function matchChosen(entries: readonly Entry[], files: readonly (FileFact
   return { toImport, alreadySaved, extras, matched };
 }
 
+/**
+ * What carrying an import on keeps, and how many chosen files that were not
+ * in it may join without the batch passing MAX_FILES. The batch keeps the
+ * files already saved and the ones chosen again; the others leave it.
+ */
+export function continueRoom(entries: readonly Entry[], match: Match): { kept: number; room: number; extrasFit: boolean } {
+  const kept = entries.filter((entry) => entry.state === "saved").length + match.toImport.size;
+  const room = Math.max(0, MAX_FILES - kept);
+  return { kept, room, extrasFit: match.extras.length <= room };
+}
+
 // ---------------------------------------------------------------------------
 // Announcements (docs/DESIGN.md, "Announcements")
 // ---------------------------------------------------------------------------
@@ -310,6 +321,7 @@ export function quarterAnnouncement(counts: Counts, memory: QuarterMemory, now: 
   const quarter = Math.min(3, Math.floor((counts.saved * 4) / counts.total));
   if (quarter <= memory.quarter) return null;
   if (memory.at !== null && now - memory.at < QUARTER_GAP_MS) return { text: "", memory: { quarter, at: memory.at } };
-  const failed = counts.failed > 0 ? ` ${counts.failed} couldn't be imported.` : "";
-  return { text: `${counts.saved} of ${counts.total} saved.${failed}`, memory: { quarter, at: now } };
+  const n = (value: number) => value.toLocaleString("en-GB");
+  const failed = counts.failed > 0 ? ` ${n(counts.failed)} couldn't be imported.` : "";
+  return { text: `${n(counts.saved)} of ${n(counts.total)} saved.${failed}`, memory: { quarter, at: now } };
 }

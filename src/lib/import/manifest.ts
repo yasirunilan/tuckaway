@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { isUnfinished, type Batch, type Entry } from "./state";
+import { isUnfinished, MAX_FILES, type Batch, type Entry } from "./state";
 
 // The device's record of an import (USE-24), so an import interrupted by a
 // closed tab, a reload or a lost session can be carried on by choosing the
@@ -49,7 +49,7 @@ const recordSchema = z.object({
   skipAi: z.boolean(),
   createdAt: z.number(),
   savedAt: z.number(),
-  entries: z.array(entrySchema).max(2000),
+  entries: z.array(entrySchema).max(MAX_FILES),
 });
 
 export type ImportRecord = z.infer<typeof recordSchema>;
@@ -78,18 +78,32 @@ export function entriesOf(record: ImportRecord): Entry[] {
   return record.entries.map((entry) => ({ ...entry }));
 }
 
+export type Unfinished = {
+  /** The signed-in account's unfinished import, or null. */
+  record: ImportRecord | null;
+  /**
+   * A record that could not be read was found and deleted: it was this
+   * account's, or its account could not be told. The screen says so, so an
+   * import never disappears without a word.
+   */
+  unreadable: boolean;
+};
+
 /**
- * The signed-in account's unfinished import on this device, or null. On the
- * way it deletes what must not stay: records that cannot be read, records
- * older than 7 days, and this account's records with nothing left to do.
- * Another account's records are not read beyond their account and age.
+ * The signed-in account's unfinished import on this device. On the way it
+ * deletes what must not stay: records that cannot be read (and reports them),
+ * records older than 7 days, and this account's records with nothing left to
+ * do. Another account's records are not read beyond their account and age.
  */
-export async function readUnfinished(store: RecordStore, account: string, now: number): Promise<ImportRecord | null> {
+export async function readUnfinished(store: RecordStore, account: string, now: number): Promise<Unfinished> {
   let found: ImportRecord | null = null;
+  let unreadable = false;
   for (const raw of await store.all()) {
     const parsed = recordSchema.safeParse(raw);
     const importId = (raw as { importId?: unknown } | null)?.importId;
     if (!parsed.success) {
+      const owner = (raw as { account?: unknown } | null)?.account;
+      if (owner === account || typeof owner !== "string") unreadable = true;
       if (typeof importId === "string") await store.delete(importId);
       continue;
     }
@@ -106,7 +120,7 @@ export async function readUnfinished(store: RecordStore, account: string, now: n
     // Only one is offered: the newest. An older one stays until it expires.
     if (!found || record.createdAt > found.createdAt) found = record;
   }
-  return found;
+  return { record: found, unreadable };
 }
 
 /** Called when a page is drawn for `account`: every other account's record goes (threat 106). */

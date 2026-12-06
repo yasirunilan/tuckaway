@@ -8,8 +8,9 @@ import { BUTTON_LINK, Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { checkImport, type ReadCounts } from "@/lib/import/client";
-import { browserRecordStore, recordOf } from "@/lib/import/manifest";
+import { browserRecordStore } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
+import { createRecordWriter } from "@/lib/import/writer";
 import { countsOf, failureLists, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
 import { saveImage } from "@/lib/save/client";
 import { prepareImage } from "@/lib/save/prepare";
@@ -64,17 +65,39 @@ function useBatch(store: ImportStore): Batch {
   return batch;
 }
 
-/** One region, emptied first so the same words twice in a row are read twice. */
-function useRegion(): [string, (text: string) => void] {
+/**
+ * One region. Each text stays at least 1.5 s before the next replaces it, so
+ * none is lost; the region is emptied first so the same words twice in a row
+ * are read twice. `clear` empties the queue and the region.
+ */
+function useRegion(): [string, (text: string) => void, () => void] {
   const [text, setText] = useState("");
+  const queue = useRef<string[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  const next = () => {
+    const head = queue.current.shift();
+    if (head === undefined) {
+      timer.current = null;
+      return;
+    }
+    setText("");
+    timer.current = setTimeout(() => {
+      setText(head);
+      timer.current = setTimeout(next, 1500);
+    }, 50);
+  };
   return [
     text,
-    (next) => {
-      setText("");
+    (value) => {
+      queue.current.push(value);
+      if (!timer.current) next();
+    },
+    () => {
+      queue.current = [];
       if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setText(next), 50);
+      timer.current = null;
+      setText("");
     },
   ];
 }
@@ -97,30 +120,23 @@ export function BatchView({ owner, started, onImportMore }: Props) {
   const counts = countsOf(batch.entries);
   const phase = batch.phase;
   const [status, announce] = useRegion();
-  const [alert, alarm] = useRegion();
+  const [alert, alarm, clearAlert] = useRegion();
   const [reading, setReading] = useState<ReadCounts | null>(null);
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const dropped = useRef(false);
-  const writes = useRef<Promise<unknown>>(Promise.resolve());
   const pausedByLeaving = useRef(false);
   const announcedStart = useRef(false);
+  // Writes the record unless this tab's session was signed out on purpose
+  // since the page opened, or the owner is done with the import (threat 106).
+  const [writer] = useState(() => createRecordWriter({ records: browserRecordStore(), owner, openedAt: Date.now(), now: Date.now }));
 
   // --- the device's record -------------------------------------------------
   function writeRecord() {
-    const records = browserRecordStore();
-    const current = store.get();
-    // Another account's tab now: nothing is written for either.
-    if (!records || dropped.current || current.phase === "account_changed") return;
-    writes.current = writes.current.then(() => records.put(recordOf(owner, current, Date.now()))).catch(() => {});
+    writer.write(store.get());
   }
 
-  function dropRecord(): Promise<unknown> {
-    dropped.current = true;
-    const records = browserRecordStore();
-    if (!records) return Promise.resolve();
-    writes.current = writes.current.then(() => records.delete(store.get().importId)).catch(() => {});
-    return writes.current;
+  function dropRecord(): Promise<void> {
+    return writer.drop(store.get().importId);
   }
 
   useEffect(() => {
@@ -190,6 +206,13 @@ export function BatchView({ owner, started, onImportMore }: Props) {
     const before = previous.current;
     previous.current = phase;
     if (before === phase) return;
+    // A confirmation open when the import ended goes with it (its `open` is
+    // already false from this render); the state follows once drawn.
+    if (!IN_PROGRESS.includes(phase)) requestAnimationFrame(() => setConfirm(null));
+    // Back online: the "Connection lost" alert is no longer true.
+    if (before === "offline" && phase !== "offline") clearAlert();
+    // After the dialog has closed, or the page is inert and refuses focus.
+    const focusHeading = () => requestAnimationFrame(() => heading.current?.focus());
     const { saved, total, failed } = countsOf(store.get().entries);
     switch (phase) {
       case "paused":
@@ -203,19 +226,27 @@ export function BatchView({ owner, started, onImportMore }: Props) {
         break;
       case "signed_out":
         alarm(`You've been signed out. ${n(saved)} of ${n(total)} saved.`);
-        heading.current?.focus();
+        focusHeading();
         break;
       case "account_changed":
         alarm("Import stopped. This tab is signed in to a different account now.");
-        heading.current?.focus();
+        focusHeading();
         break;
-      case "cancelled":
-        announce(`Import stopped. ${n(saved)} saved.`);
-        heading.current?.focus();
+      case "cancelled": {
+        focusHeading();
+        // Uploads under way when Cancel was pressed still finish: the count is
+        // said once they have, as the heading shows it (at most 15 s later).
+        const until = Date.now() + 15_000;
+        const sayWhenIdle = () => {
+          if (driver.busy() && Date.now() < until) return void setTimeout(sayWhenIdle, 250);
+          announce(`Import stopped. ${n(countsOf(store.get().entries).saved)} saved.`);
+        };
+        sayWhenIdle();
         break;
+      }
       case "finished":
         announce(failed > 0 ? `Import finished. ${n(saved)} of ${n(total)} imported, ${n(failed)} couldn't be.` : `Import finished. ${n(saved)} of ${n(total)} imported.`);
-        heading.current?.focus();
+        focusHeading();
         break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -321,6 +352,7 @@ export function BatchView({ owner, started, onImportMore }: Props) {
 
   function retry() {
     const again = countsOf(store.get().entries).retryable;
+    setConfirm(null);
     store.dispatch({ type: "retry" });
     announce(`Trying ${n(again)} again.`);
     heading.current?.focus();
@@ -332,7 +364,6 @@ export function BatchView({ owner, started, onImportMore }: Props) {
   }
 
   const lists = failureLists(batch.entries);
-  const left = counts.total - counts.saved;
 
   return (
     <Page>
@@ -438,9 +469,9 @@ export function BatchView({ owner, started, onImportMore }: Props) {
       </p>
 
       <Confirm
-        open={confirm?.kind === "cancel"}
+        open={confirm?.kind === "cancel" && inProgress}
         heading="Stop this import?"
-        text={`${images(counts.saved)} ${counts.saved === 1 ? "is" : "are"} saved and stay in Tuckaway. The other ${n(left)} won't be imported.`}
+        text={`${images(counts.saved)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. The other ${n(counts.left)} won't be imported.`}
         primary="Stop import"
         secondary="Keep importing"
         safe="secondary"
@@ -453,7 +484,7 @@ export function BatchView({ owner, started, onImportMore }: Props) {
         onDismiss={() => setConfirm(null)}
       />
       <Confirm
-        open={confirm?.kind === "leave"}
+        open={confirm?.kind === "leave" && inProgress}
         heading="Leave the import?"
         text={`${n(counts.saved)} of ${n(counts.total)} are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.`}
         primary="Keep importing"
@@ -553,7 +584,7 @@ function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
       text = "This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.";
       break;
     case "cancelled":
-      text = `You stopped the import. The other ${n(counts.total - counts.saved)} weren't imported.`;
+      text = `You stopped the import. The other ${n(counts.left)} weren't imported.`;
       break;
     case "finished":
       if (counts.saved === 0) text = `None of the ${n(counts.total)} images could be saved. They are listed below.`;
@@ -584,7 +615,7 @@ function Reading({ skipAi, saved, reading }: { skipAi: boolean; saved: number; r
         counts={[
           { label: "Read", value: reading?.ready ?? 0 },
           { label: "Waiting", value: waiting, icon: <ClockIcon className="text-pending" /> },
-          { label: "Couldn't read", value: reading?.failed ?? 0, danger: (reading?.failed ?? 0) > 0 },
+          { label: "Couldn't read", value: reading?.failed ?? 0, danger: (reading?.failed ?? 0) > 0, icon: (reading?.failed ?? 0) > 0 ? <ErrorIcon /> : undefined },
         ]}
       />
       <p className="mt-3 text-meta text-muted">{waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : `All ${n((reading?.ready ?? 0) + (reading?.failed ?? 0))} are read.`}</p>

@@ -6,6 +6,7 @@ import { Button, FOCUS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { signOut } from "@/lib/auth/actions";
 import { clearAllImportRecords } from "@/lib/import/manifest";
+import { markSignedOut } from "@/lib/import/writer";
 import { savedAt } from "@/lib/items/detail-view";
 import { relativeTime } from "@/lib/items/time";
 import { callServer } from "@/lib/tokens/call";
@@ -89,7 +90,14 @@ function Intro() {
  */
 function SignOutButton() {
   return (
-    <form action={signOut} onSubmit={() => void clearAllImportRecords()}>
+    <form
+      action={signOut}
+      onSubmit={() => {
+        // The marker first, so a tab that is importing writes no record back after the clear.
+        markSignedOut(Date.now());
+        void clearAllImportRecords();
+      }}
+    >
       <button type="submit" className={ROW_BUTTON}>
         Sign out
       </button>

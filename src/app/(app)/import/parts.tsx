@@ -71,7 +71,23 @@ export type Count = { label: string; value: number; danger?: boolean; icon?: Rea
  * than 88px (320px screens at large text, or 200% text). Plain text, never a
  * live region.
  */
-export function Counts({ counts, className = "mt-3" }: { counts: Count[]; className?: string }) {
+export function Counts({ counts, className = "mt-3", rows = false }: { counts: Count[]; className?: string; rows?: boolean }) {
+  // Label-and-number rows at every width, as "Continue your last import" shows them.
+  if (rows) {
+    return (
+      <dl className={`grid divide-y divide-border border-y border-border ${className}`}>
+        {counts.map((count) => (
+          <div key={count.label} className="flex items-baseline justify-between gap-3 py-3">
+            <dt className="text-body-sm text-muted">{count.label}</dt>
+            <dd className={`flex items-center gap-1.5 font-sans text-body font-medium tabular-nums ${count.danger ? "text-danger" : "text-foreground"}`}>
+              {count.value.toLocaleString("en-GB")}
+              {count.icon}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
   return (
     <div className={`@container ${className}`}>
       <dl className="grid divide-y divide-border @min-[18rem]:grid-cols-3 @min-[18rem]:divide-y-0">

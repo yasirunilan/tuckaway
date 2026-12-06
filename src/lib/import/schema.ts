@@ -53,9 +53,9 @@ export function parseEmptyBody(body: unknown): ParsedImport<Record<string, never
   return Object.keys(body).length === 0 ? { ok: true, value: {} } : { ok: false, code: "unknown_field" };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** An import id from the address: a lower-case UUID, or nothing. */
+/** An import id from the address: a UUID in either case, given back in lower case as the database stores it, or nothing. */
 export function importIdFromPath(value: unknown): string | null {
-  return typeof value === "string" && UUID.test(value) ? value : null;
+  return typeof value === "string" && UUID.test(value) ? value.toLowerCase() : null;
 }

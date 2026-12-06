@@ -102,6 +102,15 @@ grant insert (import_id) on public.items to authenticated;
 -- database, not as something each of hundreds of requests must get right
 -- (threat 107). A batch that is not the owner's is not found here, and the
 -- foreign key then refuses the row.
+--
+-- An import holds at most 1,000 images (threat 109; the owner's decision of
+-- 6 December 2026). The import row is locked while its images are counted,
+-- so two saves at once cannot both take the last place. Only saves into the
+-- same import wait for each other. Apart from them, only deleting the account
+-- touches an import row, and it already removes everything of the account
+-- (threat 92); the lock adds no cycle to the item, job, usage order. A repeat of an image that
+-- is already saved is let through to the unique check, which answers it as a
+-- repeat, as before.
 -- ---------------------------------------------------------------------------
 create or replace function private.items_before_insert()
 returns trigger
@@ -110,14 +119,26 @@ security definer
 set search_path = ''
 as $$
 declare
+  c_max_per_import constant integer := 1000;
   v_batch_skip_ai boolean;
+  v_count         integer;
 begin
   if new.import_id is not null then
     select m.skip_ai into v_batch_skip_ai
       from public.imports m
-     where m.id = new.import_id and m.user_id = new.user_id;
+     where m.id = new.import_id and m.user_id = new.user_id
+       for no key update;
     if found then
       new.skip_ai := v_batch_skip_ai;
+      if not exists (select 1 from public.items i where i.id = new.id) then
+        select count(*) into v_count
+          from public.items i
+         where i.import_id = new.import_id and i.user_id = new.user_id;
+        if v_count >= c_max_per_import then
+          -- A fixed code the capture endpoint turns into 400 `import_full`.
+          raise exception 'import is full' using errcode = 'TI001';
+        end if;
+      end if;
     end if;
   end if;
   if new.skip_ai is null then

@@ -24,7 +24,8 @@ export function ImportSection({ owner, headingClassName }: { owner: string | nul
     const store = browserRecordStore();
     if (!store) return;
     readUnfinished(store, owner, Date.now())
-      .then((record) => {
+      .then(({ record }) => {
+        // An unreadable record is reported on the import page, which says why it cannot be carried on.
         if (!live || !record) return;
         const counts = countsOf(entriesOf(record));
         setUnfinished({ saved: counts.saved, total: counts.total });
@@ -45,7 +46,7 @@ export function ImportSection({ owner, headingClassName }: { owner: string | nul
           {unfinished ? `Your last import didn't finish: ${n(unfinished.saved)} of ${n(unfinished.total)} saved.` : "Bring in screenshots you already have, hundreds at a time."}
         </p>
         {/* Not prefetched: the page reads the setting and the import's progress. */}
-        <Link href="/import" prefetch={false} className={`mt-4 gap-2 md:w-auto! md:px-5 ${BUTTON_LINK.outlined}`}>
+        <Link href="/import" prefetch={false} className={`mt-4 gap-2 md:w-fit! md:px-5 ${BUTTON_LINK.outlined}`}>
           <ImagesIcon size={20} />
           {unfinished ? "Continue import" : "Import screenshots"}
         </Link>

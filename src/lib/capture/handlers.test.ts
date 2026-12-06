@@ -22,6 +22,8 @@ function fakeBackend() {
   const signed: string[] = [];
   /** Import id to its owner. */
   const imports = new Map<string, string>();
+  /** Imports that already hold 1,000 images. */
+  const fullImports = new Set<string>();
   let failing = false;
   // The owners whose "Don't analyze new items" is on. The database fills a
   // missing skip_ai from it; the fake does the same in what it answers.
@@ -35,6 +37,7 @@ function fakeBackend() {
       if (failing) throw new CaptureBackendError("insert");
       // The composite reference: an item may only name its owner's own import.
       if (row.import_id !== undefined && imports.get(row.import_id) !== userId) return { outcome: "unknown_import" };
+      if (row.import_id !== undefined && fullImports.has(row.import_id)) return { outcome: "import_full" };
       const existing = items.get(row.id);
       if (existing) return existing.owner === userId ? { outcome: "duplicate", skipAi: stored(existing) } : { outcome: "conflict" };
       const item = { ...row, owner: userId };
@@ -52,7 +55,7 @@ function fakeBackend() {
     },
   });
 
-  return { items, files, signed, imports, settingOn, context, fail: () => (failing = true) };
+  return { items, files, signed, imports, fullImports, settingOn, context, fail: () => (failing = true) };
 }
 
 let backend: ReturnType<typeof fakeBackend>;
@@ -446,6 +449,13 @@ describe("imported images (USE-24)", () => {
     const texts = [await theirs.clone().text(), await none.clone().text()];
     expect(texts[0]).toBe(texts[1]);
     await expectRefused(theirs, 400, "invalid_import");
+  });
+
+  it("refuses an image into an import that already holds 1,000, with a fixed 400 and no run (threat 109)", async () => {
+    backend.fullImports.add(IMPORT);
+    const { response, startsRun } = await captureRequest(confirm());
+    await expectRefused(response, 400, "import_full");
+    expect(startsRun).toBe(false);
   });
 
   it("refuses a capture token that names an import before the database is asked", async () => {

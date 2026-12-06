@@ -236,13 +236,19 @@ describe("handleCheckImport", () => {
 
   it("gives another account's import, an unknown one and a malformed id the same 404, and starts no run", async () => {
     db.imports.set(IMPORT, { owner: OTHER, skipAi: false });
-    const replies = [await check(IMPORT), await check("5b4e3c76-1d3a-4e9c-8f4b-000000000000"), await check("not-an-id"), await check(IMPORT.toUpperCase())];
+    const replies = [await check(IMPORT), await check("5b4e3c76-1d3a-4e9c-8f4b-000000000000"), await check("not-an-id")];
     for (const { response, startsRun } of replies) {
       await expectRefused(response, 404, "not_found");
       expect(startsRun).toBe(false);
     }
-    // The malformed and upper-case ids never reached the database.
+    // The malformed id never reached the database.
     expect(db.checks).toEqual([IMPORT, "5b4e3c76-1d3a-4e9c-8f4b-000000000000"]);
+  });
+
+  it("takes an upper-case id as the same import, asked in lower case", async () => {
+    const { response } = await check(IMPORT.toUpperCase());
+    expect(response.status).toBe(200);
+    expect(db.checks).toEqual([IMPORT]);
   });
 
   it("takes an empty object and nothing else", async () => {

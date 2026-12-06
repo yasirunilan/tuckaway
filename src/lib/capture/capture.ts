@@ -4,7 +4,7 @@ import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type Up
 export type CaptureResult =
   /** `skipAi`: what the database stored, or null when the caller is not told. */
   | { outcome: "created" | "duplicate"; id: string; skipAi: boolean | null }
-  | { outcome: "conflict" | "upload_missing" | "upload_invalid" | "unknown_import" };
+  | { outcome: "conflict" | "upload_missing" | "upload_invalid" | "unknown_import" | "import_full" };
 
 export type ReserveResult =
   | { outcome: "reserved"; id: string; upload: { url: string; method: "PUT"; contentType: ImageType } }

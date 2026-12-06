@@ -7,8 +7,8 @@ import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { createImport, type CallError } from "@/lib/import/client";
-import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished, type ImportRecord } from "@/lib/import/manifest";
-import { classifyChoice, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match } from "@/lib/import/state";
+import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
+import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match } from "@/lib/import/state";
 import { getSkipAiByDefault } from "@/lib/settings/manage";
 import { callServer } from "@/lib/tokens/call";
 
@@ -67,6 +67,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
   const [startError, setStartError] = useState<CallError | null>(null);
   const [starting, setStarting] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // An earlier import's record on this device could not be read, and was deleted.
+  const [unreadable, setUnreadable] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -78,16 +80,17 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
     let live = true;
     void (async () => {
       await clearOtherImportRecords(owner);
-      let record: ImportRecord | null = null;
+      let found: Unfinished = { record: null, unreadable: false };
       try {
         const store = browserRecordStore();
-        record = store ? await readUnfinished(store, owner, Date.now()) : null;
+        if (store) found = await readUnfinished(store, owner, Date.now());
       } catch {
-        record = null;
+        // No record can be read: the page starts fresh, as with none.
       }
       if (!live) return;
       focusNext.current = "heading";
-      setView(record ? { kind: "interrupted", record } : { kind: "start", chosen: null });
+      setUnreadable(found.unreadable);
+      setView(found.record ? { kind: "interrupted", record: found.record } : { kind: "start", chosen: null });
     })();
     return () => {
       live = false;
@@ -143,7 +146,10 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
     const created = await createImport(fetcher, importId, wireSkipAi(), owner);
     setStarting(false);
     if (!created.ok) {
-      if (created.error === "account_changed") setView({ kind: "account_changed" });
+      if (created.error === "account_changed") {
+        focusNext.current = "heading";
+        setView({ kind: "account_changed" });
+      }
       else setStartError(created.error);
       return;
     }
@@ -167,12 +173,14 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
       entries.push({ ...entry, state: "waiting", reason: null, failedOrder: null });
       aligned.push(files[file]);
     });
-    if (withExtras) {
+    // New files join only when they all fit: an import holds at most 1,000 (threat 109).
+    if (withExtras && continueRoom(entriesOf(record), match).extrasFit) {
       for (const index of match.extras) {
         entries.push(entryFor(files[index], crypto.randomUUID()));
         aligned.push(files[index]);
       }
     }
+    if (entries.length > MAX_FILES) return;
     setView({ kind: "batch", started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries), files: aligned } });
   }
 
@@ -186,7 +194,10 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
       setSettingLoad({ busy: false, error: null });
       return;
     }
-    if (result.error === "account_changed") return setView({ kind: "account_changed" });
+    if (result.error === "account_changed") {
+      focusNext.current = "heading";
+      return setView({ kind: "account_changed" });
+    }
     setSettingLoad({ busy: false, error: result.error === "signed_out" ? "signed_out" : "failed" });
   }
 
@@ -280,7 +291,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
         <Confirm
           open={confirmDiscard}
           heading="Discard this import?"
-          text={`The ${images(counts.saved)} already saved stay in Tuckaway. The other ${n(others)} won't be imported.`}
+          text={`The ${images(counts.saved)} already saved ${counts.saved === 1 ? "stays" : "stay"} in Tuckaway. The other ${n(others)} won't be imported.`}
           primary="Discard"
           secondary="Keep it"
           safe="secondary"
@@ -307,6 +318,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting }: Props) 
         Import screenshots
       </Heading>
       <p className="mt-3 text-body-sm text-muted">Bring in screenshots you already have, hundreds at a time. Each one is made smaller and has its location removed on this device before it is uploaded.</p>
+      {unreadable ? (
+        // Never gone without a word: the record could not be read, so it cannot be carried on.
+        <div role="alert" className="mt-4">
+          <ErrorLine>An earlier import on this device couldn&apos;t be read, so it can&apos;t be carried on. The images it saved stay in Tuckaway.</ErrorLine>
+        </div>
+      ) : null}
 
       {settingKnown ? (
         <>
@@ -392,21 +409,26 @@ function ChosenBlock({ chosen, summaryRef, starting, error, onImport, onChooseAg
   const usable = choice.kind === "ok" ? choice.usable.length : 0;
   return (
     <div className="mt-6">
-      <p ref={summaryRef} tabIndex={-1} className="text-body font-medium text-foreground outline-none">
+      <p
+        ref={summaryRef}
+        tabIndex={-1}
+        aria-describedby={choice.kind !== "ok" || choice.unusable > 0 ? "import-chosen-note" : undefined}
+        className="text-body font-medium text-foreground outline-none"
+      >
         {images(choice.chosen)} chosen
       </p>
       {choice.kind === "ok" && choice.unusable > 0 ? (
-        <p className="mt-1 text-meta text-muted">
+        <p id="import-chosen-note" className="mt-1 text-meta text-muted">
           {n(choice.unusable)} of them {choice.unusable === 1 ? "isn't" : "aren't"} JPEG, PNG or WebP and will be skipped.
         </p>
       ) : null}
       {choice.kind === "none_usable" ? (
-        <div className="mt-2">
+        <div id="import-chosen-note" className="mt-2">
           <ErrorLine>None of these can be imported. Choose JPEG, PNG or WebP images.</ErrorLine>
         </div>
       ) : null}
       {choice.kind === "too_many" ? (
-        <div className="mt-2">
+        <div id="import-chosen-note" className="mt-2">
           <ErrorLine>
             You chose {images(choice.chosen)}. Import up to {n(MAX_FILES)} at a time: choose fewer, such as one folder or one month.
           </ErrorLine>
@@ -452,7 +474,9 @@ function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAg
   const { match, files, record } = view;
   const toImport = match.toImport.size;
   const extras = match.extras.length;
-  const total = toImport + (withExtras ? extras : 0);
+  // An import holds at most 1,000 images, however it grows (threat 109).
+  const { extrasFit } = continueRoom(entriesOf(record), match);
+  const total = toImport + (withExtras && extrasFit ? extras : 0);
 
   if (match.matched === 0) {
     return (
@@ -498,6 +522,7 @@ function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAg
         You chose {images(files.length)}. {n(match.alreadySaved)} {match.alreadySaved === 1 ? "was" : "were"} saved last time and {match.alreadySaved === 1 ? "is" : "are"} skipped.
       </p>
       <Counts
+        rows
         className="mt-4"
         counts={[
           { label: "To import", value: toImport },
@@ -505,7 +530,14 @@ function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAg
           { label: "Not in the last import", value: extras },
         ]}
       />
-      {extras > 0 ? (
+      {extras > 0 && !extrasFit ? (
+        <div className="mt-4">
+          <Note icon={<InfoIcon />}>
+            The {n(extras)} that {extras === 1 ? "wasn't" : "weren't"} in it can&apos;t join: an import holds up to {n(MAX_FILES)} images. Import them on their own afterwards.
+          </Note>
+        </div>
+      ) : null}
+      {extras > 0 && extrasFit ? (
         <div className="mt-4">
           <Switch
             id="import-extras"
