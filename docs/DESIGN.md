@@ -36,6 +36,13 @@ Screens, all at mobile width, light theme unless marked dark:
 | Settings - Token reveal | `f5c31fb60f804ee885e0d58c5ebb8dd7` | USE-17 |
 | Settings - Leave without copying | `f78b68a79d214d468caee05f6a697610` | USE-17 |
 | Settings - Revoke confirm | `406aad6fb1814dfcb34152ad6b48fd17` | USE-17 |
+| Settings - Sign out everywhere, idle | `2ff1e955bce84d1686ed81ebc3e82a9b` | USE-48 |
+| Settings - Sign out everywhere confirm | `d12f1ac1bb2c428c8abda4990cd5e403` | USE-48 |
+| Settings - Sign out everywhere failed | `d02d09a022ff42748c55249233c4cbb4` | USE-48 |
+| Settings - Sign out everywhere, working, dark | `06338ad7a8964facbb79e6da3f8448a2` | USE-48 (dark theme) |
+| Sign in - Signed out everywhere | `eac10d28b538432cb8b9ffd2daa5a08d` | USE-48 |
+| Sign in - Session ended on another device | `96d0c2f2871a4196ac0c0e92377bf345` | USE-48 |
+| Settings - Sign out everywhere in the account row (variant, not taken) | `5fb0ac4fb04440c59b14d7503fff5bac` | USE-48 (variant, not taken) |
 | Search - Box empty | `39a5933ddec14954adf641c3a71db111` | USE-20 |
 | Search - Results | `426c884cc5dc4f4c9aef0ecf64c2f497` | USE-20 |
 | Search - Best 50 | `dbffe11cb4984596a83d353eb9e6bf84` | USE-20 |
@@ -303,7 +310,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
-**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45); it still never appears on a page itself, only inside a confirmation.
+**Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45) and of [Sign out everywhere](#sign-out-everywhere-use-48); it still never appears on a page itself, only inside a confirmation.
 
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used once: "Delete item" at the end of the item page (USE-45).
 
@@ -769,6 +776,167 @@ The settings page is built to this section. These are the places where the build
 - **Returning by "Settings" after leaving by "Back"** in the same visit otherwise shows the page as it was left, so "Last used" is not read again until the page is loaded again.
 - **Focus outline on a row after revoking.** On a phone the 2px `accent` outline sits 2px inside the row, within its 16px padding. From 768px, where the row has no side padding, it sits 2px outside the row, so it never touches the label.
 - Looked at in Chrome against a production build: desktop in the dark theme (empty, create sheet with "Enter a label.", the refused-label error, the token step, Escape and a tap outside on the token step, leave without copying, copied, revoke confirmation, revoked row, ten active tokens, hostile and long labels); a 390px frame in the light theme (list, two-line labels, revoke confirmation, token step, copy failed, out of date) and in the dark theme at 200% text; keyboard order and focus on open and close of every sheet. In the fix round: the browser's Back from the token step, then Forward, and then home's "Settings"; Back and Forward from the leave step; after each, no copy of the token anywhere in the document and no dialog open. Signed out while revoking and while creating, after the session cookie was cleared by the page's own sign-out form. The top bar at 320px and 200% text on home, settings and an item. Not seen in a browser, covered by render tests only: loading, could not load and "Try again", signed out on "Try again", "Creating…", "Revoking…", could not create, could not revoke, an eleventh token refused, the create sheet at phone width, a real phone, a screen reader.
+
+## Sign out everywhere (USE-48)
+
+The owner ends every session at once, from settings, after one confirmation: every browser and the installed app, this one included, then need a new code. Capture tokens keep working. The mechanics are in the architect's plan in USE-48 (section 7 lists the states); this section covers what the screens show and say.
+
+The design assumes the plan's **per-request session check** (other devices are refused at their next request). That needs the owner's decision; if it is declined, swap the lines marked "without the check" below and change nothing else.
+
+Stitch: Settings - Sign out everywhere, idle; Settings - Sign out everywhere confirm; Settings - Sign out everywhere failed; Settings - Sign out everywhere, working, dark; Sign in - Signed out everywhere; Sign in - Session ended on another device; Settings - Sign out everywhere in the account row (variant, not taken). All phone width. The other states are in the tables below, in words.
+
+### Where it lives
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Its own block under the account row | The account row is unchanged ("Signed in as …", "Sign out"). Below it, one paragraph that says what it is for, then an outlined "Sign out everywhere". Stitch: Settings - Sign out everywhere, idle | **Taken** (designer's recommendation). The paragraph says when to use it (a lost phone or laptop), so nobody presses it to sign out normally. The two buttons are on different lines, so a thumb going for "Sign out" does not land on it |
+| B. A second button in the account row | "Sign out" and "Sign out everywhere" side by side, no explanation. Stitch: Settings - Sign out everywhere in the account row (variant, not taken) | Not taken. Two outlined buttons with nearly the same words, side by side, invite the wrong one; nothing says why to use the second; at 320px or 200% text they stack anyway |
+
+The settings page order (under [Settings page order](#settings-page-order)) does not change: Account stays last.
+
+### The control
+
+Stitch: Settings - Sign out everywhere, idle.
+
+| Element | Measurement and style |
+|---|---|
+| Account row | Unchanged (see [Page layout](#page-layout)) |
+| Paragraph | 24px below the account row. `body-sm`, `muted`. 16px side margins, as the account row |
+| "Sign out everywhere" | 12px below. **Button, outlined** (not danger), 48px tall, as wide as its label plus 16px side padding, left aligned, at every width. `accent` label, no icon |
+| Bottom padding | 40px plus the safe area, as before, now below this button |
+
+| Element | Text |
+|---|---|
+| Paragraph | Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email. |
+| Button | Sign out everywhere |
+
+- **Not red on the page.** It is a safety control the owner should feel free to reach for, and it loses nothing saved. The danger colour is kept for the confirming button, as with "Revoke token".
+- **Tab order:** after "Sign out", last on the page.
+
+### The confirmation
+
+Stitch: Settings - Sign out everywhere confirm (focus on "Cancel"). The Sheet as an alert dialog, the revoke and delete confirmations' pattern; from 768px the 480px dialog.
+
+Contents, top to bottom:
+
+| Element | Measurement and style |
+|---|---|
+| Header row | Heading on the left, close button on the right |
+| Paragraph | 12px below. `body-sm`, `foreground` |
+| Lines | 12px below, 8px apart. Each: a 16px icon aligned with its first line, 8px gap, text in `meta`, `muted` |
+| "See your capture tokens" | Directly under the token line's text, indented with it. Text button, `accent`, underlined, `label` size, at least 44px tall |
+| Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. 20px error icon and the message in `label`, `danger`. An alert region |
+| Danger button | 24px below the last line (or 12px below the error). **Button, danger**, full width |
+| Outlined button | 12px below. 48px tall, full width |
+
+| Element | Text |
+|---|---|
+| Heading | Sign out everywhere? |
+| Paragraph | Every browser and the installed app, this one included, will need a new code from your email to get back in. |
+| Line, clock icon: when (with the check) | Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes. |
+| Line, clock icon: when (**without the check**) | Other devices may stay signed in for up to an hour. |
+| Line, key icon: 1 or more active tokens | Your 3 active capture tokens keep working. Revoke any you don't recognize. (1: "Your 1 active capture token keeps working. Revoke it if you don't recognize it.") |
+| Line, key icon: no active tokens | You have no active capture tokens. (no link) |
+| Line, key icon: the token list could not be read | Capture tokens keep working. Revoke any you don't recognize. |
+| Token link | See your capture tokens |
+| Line, upload icon: only while an import is running or paused on this device | The import running on this device stops. Items it already saved stay. |
+| Danger button | Sign out everywhere |
+| Danger button while working | Signing out… |
+| Outlined button | Cancel |
+| Close button, accessible name | Close |
+
+- **The count** is the number of active (not revoked) tokens in the list the page already holds; no extra request. It is a numeral.
+- **"See your capture tokens"** closes the sheet without doing anything, scrolls the "Capture tokens" heading to the top and moves focus to it (tabindex -1, no visible outline). It is a button, not an anchor link, because the page behind a modal cannot be reached.
+- **The pictures sentence** comes from the residuals in threat 121: signed image links already issued stay valid, up to 10 minutes from home. It is said because "private by default, and visibly so" means not overstating what the button does.
+- "Cancel", the close button, Escape and a tap on the scrim close the sheet and change nothing. Focus returns to "Sign out everywhere".
+
+### Working
+
+Stitch: Settings - Sign out everywhere, working, dark. The danger button reads "Signing out…". Both buttons and the close button are `aria-disabled`; Escape, the scrim and the token link do nothing; a second press sends nothing. Focus stays on the danger button. No spinner: the word carries it.
+
+### Answers
+
+| Answer | What shows |
+|---|---|
+| Done (`ok`) | A full load of the sign-in page, which shows the done line. See [After signing out everywhere](#after-signing-out-everywhere). Nothing on the settings page says "done" first |
+| No usable answer (offline, the request did not get through) | Sheet stays. Error area: "Couldn't sign out everywhere. Nothing changed: you're still signed in on every device. Check your connection and try again." The button reads "Sign out everywhere" again and is the retry. Stitch: Settings - Sign out everywhere failed |
+| A server error (5xx), or `forbidden` | Sheet stays. "Couldn't sign out everywhere. Nothing changed: you're still signed in on every device. Something went wrong on our side. Try again." |
+| `signed_out`: this browser was already signed out | Sheet stays. Error area: "You've been signed out here, so no other device was signed out. Sign in again, then sign out everywhere." with the text button "Sign in again" directly below, as elsewhere |
+| `account_changed`: the tab is out of date | Home's out-of-date notice replaces everything below the top bar, and the sheet goes with it. Its paragraph gains a second sentence: "No device was signed out." |
+
+- **"Nothing changed: you're still signed in on every device."** is in every failure, as "It is still active." is in a failed revoke. Someone whose phone was just stolen must not believe it worked.
+- **A refusal never looks like Done.** The architect's plan sends `signed_out` straight to sign-in; this design keeps the sheet open instead, because a sign-in page right after pressing would read as success while every other device is still signed in. This needs the architect's and developer's agreement.
+- **An answer that was lost after the server acted.** If the request reached the sign-in service and only the reply was lost, the other sessions are gone though the sheet says "Nothing changed". After a no-usable-answer failure the page asks the session check once; if it says signed out, the page loads sign-in **without** the done line (the app cannot confirm it). The next device to be used then shows that it worked.
+
+### After signing out everywhere
+
+On this device: the same clean-up as "Sign out" (marker, import records, share inbox; architect's plan), then a full load of `/sign-in`.
+
+**Done line on sign-in.** Stitch: Sign in - Signed out everywhere. 24px below the tagline and 24px above the "Sign in" heading, the sign-in column's side margins. No box, no close button, it does not fade:
+
+| Part | Text and style |
+|---|---|
+| Line 1 | 16px check-circle icon, 8px gap, "Signed out on every device." in `label` weight 500, `foreground` |
+| Line 2 (with the check) | "Each one needs a new code to get back in." in `meta`, `muted`, under line 1's text |
+| Line 2 (**without the check**) | "Other devices may stay signed in for up to an hour." |
+
+- It is text only. A link that fakes it shows a harmless sentence. It shows once: after the load the marker that asked for it is removed from the address, so a reload shows the plain sign-in page.
+- It goes when the owner presses "Send code".
+
+**Another device, afterwards.** Stitch: Sign in - Session ended on another device. When the device next loads anything it lands on sign-in. When the ended marker is present (architect's plan, section 5), the same kind of line shows in the same place:
+
+| Part | Text and style |
+|---|---|
+| Line 1 | 16px info-circle icon, 8px gap, "You were signed out on this device." in `label` weight 500, `foreground` |
+| Line 2 | "Sign in again to continue. If you didn't do this, sign in and check your capture tokens in Settings." in `meta`, `muted` |
+
+- Not in `danger`: being signed out is expected after the owner pressed the button on another device. Line 2 covers the case where they did not (threat 122) without alarming the usual case.
+- The marker and this line are part of the owner's question 2 in the plan. Without the marker, the device shows the plain sign-in page; nothing else changes.
+- An open page on that device that has not been used shows what it showed until its next request or until it comes back to the front (existing checks), then goes to sign-in.
+
+**Other tabs of this browser** follow the existing session signal into sign-in, without the done line.
+
+### Loading and out of date
+
+| State | What shows |
+|---|---|
+| Loading (`SettingsLoading`) | The paragraph shows. In place of the button, a `sunken` block 48px tall and 192px wide, as "Create a token" has. "Sign out" works, as today. No control is shown that cannot work |
+| Tab out of date | Home's notice replaces the account section with everything else, as today |
+| Could not load the token list | The control works. The confirmation uses the "could not be read" token line |
+
+### Focus and announcements
+
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph and the lines that show, in order. The token link is not in the description.
+- **Closing without acting.** Focus returns to "Sign out everywhere". After the token link, focus goes to the "Capture tokens" heading.
+- **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button. If the message pushes it out of view, the sheet scrolls so it is in view.
+- **Done line and ended line on sign-in.** In a polite status region, filled after the page loads so each is announced once. Focus goes where the sign-in page already puts it.
+- **Never in an announcement or an attribute:** the address, a token label or a session detail.
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** The control is at the end of settings; the confirmation's buttons are in the lower half of the screen, in thumb reach.
+- **Desktop.** From 768px the 640px column; the button stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, with a 1px `border` on all sides, appearing at once.
+- **320px and 200% text.** The paragraph and lines wrap; icons keep 16px and align with the first line. When the sheet is taller than the screen less 24px, it scrolls inside its frame, header row included, and focus on "Cancel" scrolls into view. Buttons never clip their labels.
+- **Dark theme.** Tokens only. Stitch: Settings - Sign out everywhere, working, dark. The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1; the lines are `muted` `#A99F92`, 6.9 to 1; the token link is `accent` `#8FC7B4`, 9.4 to 1.
+- **Not by colour alone.** Failures have an error icon and words; the done line a check icon; the ended line an info icon. The page button and the danger button differ by place and wording, not only by colour.
+
+### Do not approximate
+
+- One confirmation, focus starting on "Cancel", which cannot be closed while "Signing out…" shows.
+- The confirmation says this device is included, when other devices are signed out, and that capture tokens keep working, with the live count and the way to the token list.
+- Every failure says "Nothing changed: you're still signed in on every device."
+- A `signed_out` or `account_changed` answer never leads to the done line.
+- The done line shows only after a confirmed `ok`, and is text only.
+- "Sign out everywhere" on the page is outlined, not red; the danger colour is only inside the confirmation.
+- "Sign out" stays a form post, unchanged.
+
+### Awaiting decisions (USE-48)
+
+- **The per-request session check** (plan, question 1). With it, the copy above; without it, the two lines marked "without the check". Awaiting the owner's decision.
+- **The ended marker and the "You were signed out on this device." line** (question 2). Awaiting the owner's decision.
+- **The 5-minute check while a tab is visible** (question 5) changes no wording: "the next time they load anything" stays true, and the check only makes it sooner. Awaiting the owner's decision.
+- **`signed_out` keeps the sheet open** instead of going to sign-in, as the plan proposed. Designer's recommendation; for the architect and developer to agree.
+- **"Also revoke recent tokens"** (question 3) is not designed. If wanted later, it is a checkbox in this confirmation, off by default, under the token line.
 
 ## Item detail (USE-21)
 
@@ -2192,6 +2360,7 @@ Built as specified above, with these notes for review:
 - A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
 - A step that shows something once cannot be dismissed by a tap outside it or by Escape.
 - A confirmation for something that cannot be undone says so, starts on the safe button, and cannot be closed while it works. A failure says the thing is still there.
+- A control that ends sessions says when it takes effect and what it does not end (capture tokens). A failure says every device is still signed in, and a refusal never looks like success.
 - A privacy control never shows a state the server does not hold, and a failed change says which way it still is.
 - "Saved" is never shown or announced before the server has confirmed the save.
 - Long-running progress is announced at a few milestones through one status region, never on every change. Progress bars that change often are decorative, and the same numbers are on screen as text.
@@ -2220,6 +2389,7 @@ Differences between the renders and this specification. Build to the specificati
 - On the settings screens, hairlines render grey-green, about `#C0C8C4`; they are `border`.
 - On the settings screens, the hairline under a section label runs to the screen edges while row hairlines stop at the margins. Both follow home.
 - "Settings - Tokens empty" reads "so you can turn one off"; the text is "so you can revoke one".
+- The USE-48 renders were checked by eye. Behind each "Sign out everywhere" sheet the dimmed page is invented: a bookmark icon before the wordmark, a "Settings" heading, rows with hairlines, and "Sign out everywhere" in red text. The page is "Settings - Sign out everywhere, idle", where the button is outlined with an `accent` label and no red. The danger button renders a brighter red than `danger`. The renders say "recognise"; the text is "recognize". "Settings - Sign out everywhere failed" puts "See your capture tokens" at the end of the sentence; it is on a line of its own, as in the confirm render.
 - Behind each settings sheet the dimmed page is invented: a padlock in the top bar, serif token labels, chevrons, a red text "Revoke", the word "Active". Ignore it; the page is "Settings - Tokens list".
 - The token in "Settings - Token reveal" is a made-up example.
 - "Share - Saved, link" shows the page title on the row; a just-shared link is pending and its title is the address without `https://`, in `muted`. Its metadata line ends with " ·", which the item row never does, and "Reading this page…" renders red-brown; it is `pending`.
