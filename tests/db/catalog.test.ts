@@ -63,8 +63,12 @@ describe("the rest of the schema", () => {
   // alphabetical order.
   const API_FUNCTIONS = [
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
+    { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer", definer: false },
   ];
+  // The one uuid parameter a user may pass: an item id, checked against
+  // auth.uid() inside the function (tests/db/retry.test.ts). Never a user.
+  const ITEM_ID_PARAMETERS = new Set(["retry_item"]);
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
     const functions = await sql`
@@ -87,16 +91,21 @@ describe("the rest of the schema", () => {
 
   it("lets no API function name a user, and keeps the service key away from them", async () => {
     // The user is always the session's. A uuid parameter would be a way to
-    // name another one. The functions a user can call are for users: the
-    // service role, which bypasses row-level security, cannot run them.
+    // name another one, so the only one allowed is `p_item_id` on the
+    // functions listed above. The functions a user can call are for users:
+    // the service role, which bypasses row-level security, cannot run them.
     const functions = await sql`
       select p.proname as name,
-             exists (select 1 from unnest(p.proargtypes::oid[]) t where t = 'uuid'::regtype) as takes_uuid,
+             (select coalesce(array_agg(a.name order by a.position), '{}')
+                from unnest(p.proargtypes::oid[], p.proargnames) with ordinality as a(type, name, position)
+               where a.type = 'uuid'::regtype) as uuid_parameters,
              has_function_privilege('service_role', p.oid, 'execute') as service_role
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
       order by p.proname`;
-    expect(functions.map((row) => ({ ...row }))).toEqual(API_FUNCTIONS.map(({ name }) => ({ name, takes_uuid: false, service_role: false })));
+    expect(functions.map((row) => ({ ...row }))).toEqual(
+      API_FUNCTIONS.map(({ name }) => ({ name, uuid_parameters: ITEM_ID_PARAMETERS.has(name) ? ["p_item_id"] : [], service_role: false })),
+    );
   });
 
   it("pins the search path of every privileged function", async () => {

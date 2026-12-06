@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fetchImageLink, fetchItem, fetchText, isRefusal, toDetail, type Fetcher } from "./detail-client";
+import { fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -37,6 +37,7 @@ const CALLS = [
   ["fetchItem", "GET", `/api/items/${ID}`, (fetcher: Fetcher, id = ID) => fetchItem(fetcher, id, STORAGE, USER), { item: sent(), owner: USER }],
   ["fetchText", "GET", `/api/items/${ID}/text`, (fetcher: Fetcher, id = ID) => fetchText(fetcher, id, USER), { text: "whole", owner: USER }],
   ["fetchImageLink", "POST", `/api/items/${ID}/image-link`, (fetcher: Fetcher, id = ID) => fetchImageLink(fetcher, id, STORAGE, USER), { url: SIGNED, owner: USER }],
+  ["retryItem", "POST", `/api/items/${ID}/retry`, (fetcher: Fetcher, id = ID) => retryItem(fetcher, id, USER), { result: "queued", owner: USER }],
 ] as const;
 
 describe.each(CALLS)("%s", (_name, method, path, call, good) => {
@@ -132,5 +133,55 @@ describe("fetchText", () => {
   it("fails on a reply with no text", async () => {
     expect(await fetchText(reply({ text: null, owner: USER }), ID, USER)).toBe("failed");
     expect(await fetchText(reply({ owner: USER }), ID, USER)).toBe("failed");
+  });
+});
+
+describe("retryItem", () => {
+  it("is one POST of an empty object to the item's retry address, naming the page's account", async () => {
+    const seen: Seen = [];
+    expect(await retryItem(reply({ result: "queued", owner: USER }, 200, seen), ID, USER)).toBe("waiting");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].input).toBe(`/api/items/${ID}/retry`);
+    expect(seen[0].init.method).toBe("POST");
+    expect(seen[0].init.body).toBe("{}");
+    expect(seen[0].init.cache).toBe("no-store");
+    expect(new Headers(seen[0].init.headers).get("x-tuckaway-account")).toBe(USER);
+    expect(new Headers(seen[0].init.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("says waiting for a retry that started or was waiting already, and ready for an item that is ready", async () => {
+    expect(await retryItem(reply({ result: "already_pending", owner: USER }), ID, USER)).toBe("waiting");
+    expect(await retryItem(reply({ result: "ready", owner: USER }), ID, USER)).toBe("ready");
+  });
+
+  it("tells the two retry refusals apart, by status and code together", async () => {
+    expect(await retryItem(reply({ error: "not_retryable" }, 409), ID, USER)).toBe("not_retryable");
+    expect(await retryItem(reply({ error: "retry_limit" }, 429), ID, USER)).toBe("retry_limit");
+    expect(await retryItem(reply({ error: "account_changed" }, 409), ID, USER)).toBe("account_changed");
+    expect(await retryItem(reply({ error: "account_changed" }, 429), ID, USER)).toBe("failed");
+    expect(await retryItem(reply({ error: "something_else" }, 429), ID, USER)).toBe("failed");
+    expect(await retryItem(reply("<html>", 429), ID, USER)).toBe("failed");
+    expect(await retryItem(reply({ error: "not_found" }, 404), ID, USER)).toBe("not_found");
+    expect(await retryItem(reply({ error: "unauthorized" }, 401), ID, USER)).toBe("signed_out");
+    expect(await retryItem(reply({ error: "server_error" }, 500), ID, USER)).toBe("failed");
+  });
+
+  it.each([{ result: "limit" }, { result: "not_found" }, { result: "QUEUED" }, { result: null }, {}])("fails on a reply that is not one of the three answers: %j", async (body) => {
+    expect(await retryItem(reply({ ...body, owner: USER }), ID, USER)).toBe("failed");
+  });
+
+  it("keeps nothing of a reply for another account", async () => {
+    expect(await retryItem(reply({ result: "queued", owner: OTHER }), ID, USER)).toBe("account_changed");
+  });
+
+  it.each(["", ID.toUpperCase(), `${ID}/../x`, "../session"])("never builds an address from an id that is not a UUID: %s", async (id) => {
+    const seen: Seen = [];
+    expect(await retryItem(reply({ result: "queued", owner: USER }, 200, seen), id, USER)).toBe("not_found");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("leaves the other item requests as they were: a retry code is only a failure there", async () => {
+    expect(await fetchImageLink(reply({ error: "not_retryable" }, 409), ID, STORAGE, USER)).toBe("failed");
+    expect(await fetchItem(reply({ error: "retry_limit" }, 429), ID, STORAGE, USER)).toBe("failed");
   });
 });
