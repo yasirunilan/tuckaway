@@ -25,6 +25,7 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
     attempts: 1,
     maxAttempts: 5,
     lockToken: uuid(200 + index),
+    priority: 0 as const,
   }));
   const completed: { job: ClaimedJob; result: JobResult }[] = [];
   const failures: { job: ClaimedJob; failure: JobFailure }[] = [];

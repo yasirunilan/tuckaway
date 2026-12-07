@@ -35,6 +35,7 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
     attempts: 1,
     maxAttempts: 5,
     lockToken: uuid(200 + index),
+    priority: 0 as const,
   }));
   const completed: { job: ClaimedJob; result: JobResult }[] = [];
   const releases: { job: ClaimedJob; release: JobRelease }[] = [];

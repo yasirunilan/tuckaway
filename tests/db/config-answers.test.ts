@@ -377,7 +377,7 @@ describe("claim_jobs and the skip list", () => {
 
 describe("grants", () => {
   it("signed-in users and visitors cannot run the new release_job or claim_jobs, even with a real job and token, and nothing changes", async () => {
-    for (const fn of ["public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean, boolean)", "public.claim_jobs(integer, integer, integer, integer, text[], uuid[])"]) {
+    for (const fn of ["public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean, boolean)", "public.claim_jobs(integer, integer, integer, integer, text[], uuid[], uuid[])"]) {
       const [row] = await sql`select has_function_privilege('authenticated', ${fn}, 'execute') as authenticated, has_function_privilege('anon', ${fn}, 'execute') as anon, has_function_privilege('service_role', ${fn}, 'execute') as service_role`;
       expect({ fn, ...row }).toEqual({ fn, authenticated: false, anon: false, service_role: true });
     }

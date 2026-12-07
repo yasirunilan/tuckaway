@@ -75,7 +75,7 @@ function memoryQueue(count: number) {
         job.status = "running";
         job.attempts += 1;
         job.lockToken = uuid(500 + tokens++);
-        return { jobId: job.id, userId: USER, itemId: job.itemId, kind: "enrich", attempts: job.attempts, maxAttempts: job.maxAttempts, lockToken: job.lockToken };
+        return { jobId: job.id, userId: USER, itemId: job.itemId, kind: "enrich", attempts: job.attempts, maxAttempts: job.maxAttempts, lockToken: job.lockToken, priority: 0 as const };
       });
     },
     async loadItem(job): Promise<WorkerItem | null> {

@@ -4,6 +4,7 @@
   "tests/db/fairness.test.ts": "claims from the job queue and takes the claim lock",
   "tests/db/image-cleanup.test.ts": "claims from the clean-up queue and runs the worker, which claims from both queues",
   "tests/db/image.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/import-share.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/imports.test.ts": "claims from the job queue",
   "tests/db/link-qa.test.ts": "runs the worker, which claims from both queues",
   "tests/db/link.test.ts": "runs the worker, which claims from both queues",

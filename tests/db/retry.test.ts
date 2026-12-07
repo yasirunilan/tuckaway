@@ -546,7 +546,7 @@ describe("a retried item and the queue", () => {
             update public.jobs set status = 'running', locked_at = clock_timestamp(), claimed_at = clock_timestamp(), lock_token = gen_random_uuid(), attempts = attempts + 1
              where id = ${fresh.id} and user_id = ${a.id} and status = 'queued'
             returning id, user_id, item_id, kind, attempts, max_attempts, lock_token`;
-          return [{ jobId: job.id, userId: job.user_id, itemId: job.item_id, kind: job.kind, attempts: job.attempts, maxAttempts: job.max_attempts, lockToken: job.lock_token }];
+          return [{ jobId: job.id, userId: job.user_id, itemId: job.item_id, kind: job.kind, attempts: job.attempts, maxAttempts: job.max_attempts, lockToken: job.lock_token, priority: job.priority }];
         },
       };
       const result = await runWorker({ queue: ours, createAi: () => createAiAdapterFromConfig(readAiConfig({ AI_DESCRIBE_PROVIDER: "fake" })), readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY });

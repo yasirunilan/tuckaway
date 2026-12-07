@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
-import { ErrorIcon, EyeOffIcon, InfoIcon } from "@/components/icons";
+import { ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PauseCircleIcon } from "@/components/icons";
+import type { StartNote } from "@/lib/budget/notice";
 import { displayName } from "@/lib/import/names";
 import { REASON_TEXT, type FailureRow } from "@/lib/import/state";
 
@@ -105,12 +106,29 @@ export function Counts({ counts, className = "mt-3", rows = false }: { counts: C
   );
 }
 
-export function Note({ icon, children, tone = "muted", className = "" }: { icon: ReactNode; children: ReactNode; tone?: "muted" | "pending"; className?: string }) {
+export function Note({ icon, children, tone = "muted", className = "", id }: { icon: ReactNode; children: ReactNode; tone?: "muted" | "pending"; className?: string; id?: string }) {
   return (
-    <p className={`flex items-start gap-2 text-meta ${tone === "pending" ? "text-pending" : "text-muted"} ${className}`}>
+    <p id={id} className={`flex items-start gap-2 text-meta ${tone === "pending" ? "text-pending" : "text-muted"} ${className}`}>
       <span className="mt-px">{icon}</span>
       <span>{children}</span>
     </p>
+  );
+}
+
+/** The id of the note before starting: the Import button's description. */
+export const START_NOTE_ID = "import-start-note";
+
+/**
+ * The note before an import starts, and while it uploads, word for word
+ * (USE-56): reading may take days, or reading is off, or the AI credit has
+ * run out. A note and never a step: nothing to press, and not live.
+ */
+export function StartNoteLine({ note, id }: { note: StartNote; id?: string }) {
+  const icon = note.icon === "clock" ? <ClockIcon /> : note.icon === "off" ? <EyeOffIcon /> : <PauseCircleIcon />;
+  return (
+    <Note id={id} icon={icon} tone={note.icon === "pause" ? "pending" : "muted"}>
+      {note.text}
+    </Note>
   );
 }
 

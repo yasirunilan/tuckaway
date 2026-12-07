@@ -267,8 +267,9 @@ describe("the rest of the schema", () => {
     expect(unpinned.map((row) => row.proname)).toEqual([]);
   });
 
-  // USE-52 replaced release_job and claim_jobs with longer signatures. The
-  // old ones are dropped, never left beside the new ones with their grants.
+  // USE-52 replaced release_job and claim_jobs with longer signatures, and
+  // USE-56 claim_jobs again. The old ones are dropped, never left beside the
+  // new ones with their grants.
   it("keeps one signature of each replaced queue function, the newest", async () => {
     const functions = await sql`
       select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments
@@ -276,7 +277,10 @@ describe("the rest of the schema", () => {
       where n.nspname = 'public' and p.proname in ('claim_jobs', 'release_job')
       order by p.proname`;
     expect(functions.map((row) => ({ ...row }))).toEqual([
-      { name: "claim_jobs", arguments: "p_limit integer, p_global_max integer, p_per_user_max integer, p_visibility_seconds integer, p_item_kinds text[], p_skip_job_ids uuid[]" },
+      {
+        name: "claim_jobs",
+        arguments: "p_limit integer, p_global_max integer, p_per_user_max integer, p_visibility_seconds integer, p_item_kinds text[], p_skip_job_ids uuid[], p_skip_background_users uuid[]",
+      },
       {
         name: "release_job",
         arguments:

@@ -1,5 +1,6 @@
 import type { AiAdapter, CallOptions, DescribeResult, EmbedResult } from "@/lib/ai/adapter";
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
+import { importCeilingUsd } from "@/lib/budget/args";
 import { AiCallError, type AiSetting } from "@/lib/ai/errors";
 import { probeDescribe, type InputType, type ProbeOutcome } from "@/lib/ai/probe";
 
@@ -9,7 +10,7 @@ import { enrichNote } from "./enrichers/note";
 import type { EnricherRegistry } from "./enrichers/types";
 import { EnrichError } from "./errors";
 import type { WorkerLogger } from "./log";
-import { QueueError, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
+import { MAX_SKIPPED_BACKGROUND_USERS, QueueError, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
 
 /**
  * One enricher per kind of item. The worker claims only jobs whose item kind
@@ -75,6 +76,14 @@ export type RunState = {
   /** Users whose own daily ceiling is reached: their later jobs in the run are held without asking the database again. */
   ceilingUsers: Set<string>;
   /**
+   * Users whose spend today is at 80% of their ceiling or more (USE-56): their
+   * imported images are held, keeping their place, and later claims of the
+   * run leave those users' imports out. At most
+   * `MAX_SKIPPED_BACKGROUND_USERS`; a held import whose user cannot be added
+   * waits for the next UTC day instead, so no run claims one twice.
+   */
+  heldImports: Set<string>;
+  /**
    * The first job whose describe or embed call was answered "the account
    * cannot pay" (USE-37's `account`): the run records that the AI credit has
    * run out. Null when no call met it.
@@ -99,6 +108,7 @@ export const createRunState = (): RunState => ({
   embedSetting: null,
   busy: false,
   ceilingUsers: new Set(),
+  heldImports: new Set(),
   creditOut: null,
   answered: null,
 });
@@ -131,6 +141,21 @@ const settingsWrong = (counted = false) =>
 /** The user's ceiling is reached: the job waits for the next UTC day with its attempt given back. */
 const atCeiling = () => new EnrichError("ai_ceiling_user", true, { giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true });
 
+/**
+ * An imported image whose user is at 80% of their ceiling (USE-56): it goes
+ * back with its attempt and keeps its place in line, and the run's later
+ * claims leave that user's imports out, so the next run checks it again.
+ * Never a hold with no wait for a user the run cannot leave out: the next
+ * claim would take the same job again. That one waits for the next UTC day.
+ */
+const importHeld = (run: RunState, userId: string) =>
+  new EnrichError("ai_ceiling_import", true, { giveBackAttempt: true, notBeforeSeconds: 0, ...(run.heldImports.has(userId) ? {} : { nextUtcDay: true }) });
+
+/** Leave the user's imports out of the run's later claims, while the list has room. */
+function holdImports(run: RunState, userId: string) {
+  if (run.heldImports.size < MAX_SKIPPED_BACKGROUND_USERS) run.heldImports.add(userId);
+}
+
 /** How long a job waits when the ceiling could not be checked: the same hold as a lost lock. */
 export const CEILING_UNKNOWN_HOLD_SECONDS = 300;
 
@@ -153,24 +178,43 @@ function cannotPay(run: RunState, job: ClaimedJob, log: WorkerLogger) {
 }
 
 /**
- * Whether a paid call may be made for this job now. A user found at their
- * ceiling stays there for the rest of the run. `unknown`: the check failed,
- * and the caller makes no paid call.
+ * Whether a paid call may be made for this job now. An imported image
+ * (priority 1) is checked against 80% of its user's ceiling, anything else
+ * against the whole ceiling: the same spend from the same row, against a
+ * lower line (USE-56). `user`: the whole ceiling is reached, and the user
+ * stays there for the rest of the run. `imports`: an imported image's user
+ * is at 80% or more; their later imports in the run are held without asking
+ * the database again. `unknown`: the check failed, and the caller makes no
+ * paid call.
  */
 async function budgetVerdict(
   job: ClaimedJob,
   deps: Pick<EnrichDeps, "queue" | "budget"> & { run: RunState },
   pending: TokenUsage,
-): Promise<BudgetVerdict | "unknown"> {
-  if (deps.run.ceilingUsers.has(job.userId)) return "user";
+): Promise<BudgetVerdict | "imports" | "unknown"> {
+  const background = job.priority === 1;
+  // Held imports keep their place, even when the whole ceiling is reached too.
+  if (background && deps.run.heldImports.has(job.userId)) return "imports";
+  if (deps.run.ceilingUsers.has(job.userId)) return background ? "imports" : "user";
+  const budget = background ? { ...deps.budget, userCeilingUsd: importCeilingUsd(deps.budget.userCeilingUsd) } : deps.budget;
   let verdict: BudgetVerdict;
   try {
-    verdict = await deps.queue.checkBudget(job, { ...pending }, deps.budget);
+    verdict = await deps.queue.checkBudget(job, { ...pending }, budget);
   } catch {
     return "unknown";
   }
-  if (verdict === "user") deps.run.ceilingUsers.add(job.userId);
-  return verdict;
+  if (verdict === "open") return verdict;
+  // 100% is past 80%: a user at the whole ceiling has their imports held too.
+  holdImports(deps.run, job.userId);
+  if (background) return "imports";
+  deps.run.ceilingUsers.add(job.userId);
+  return "user";
+}
+
+/** The error that holds a job whose verdict allows no paid call. */
+function heldBy(verdict: "user" | "imports" | "unknown", run: RunState, job: ClaimedJob): EnrichError {
+  if (verdict === "unknown") return ceilingUnknown();
+  return verdict === "imports" ? importHeld(run, job.userId) : atCeiling();
 }
 
 /**
@@ -239,8 +283,7 @@ async function buildResult(
     const verdict = await budgetVerdict(job, deps, spent);
     if (verdict === "open") return;
     // Fail closed: a check that cannot be made allows no call.
-    if (verdict === "unknown") throw ceilingUnknown();
-    throw atCeiling();
+    throw heldBy(verdict, deps.run, job);
   };
   await ensureUnderCeiling();
 
@@ -284,11 +327,12 @@ async function buildResult(
       deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome: "skipped" });
       return "skip_ai";
     }
+    // An imported image is checked against 80% here too (USE-56).
     const verdict = await budgetVerdict(job, deps, spent);
     if (verdict !== "open") {
       // Another suspect may send it instead.
       deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome: "skipped" });
-      throw verdict === "user" ? atCeiling() : ceilingUnknown();
+      throw heldBy(verdict, deps.run, job);
     }
     // Sent by another job while this one checked: at most one per type.
     const sentMeanwhile = deps.run.probes.get(probeType);

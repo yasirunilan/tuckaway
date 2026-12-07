@@ -36,3 +36,17 @@ export function defaultEmbedPrice(ref: ModelRef): number | null {
   if (ref.provider === "fake") return 0;
   return Object.hasOwn(EMBED_PRICES, key(ref)) ? EMBED_PRICES[key(ref)] : null;
 }
+
+/** Tokens one described item takes: the describe call's input and output, and its embedding. */
+export type ItemTokens = { input: number; output: number; embed: number };
+
+/**
+ * A typical imported screenshot, for the import estimate (USE-56) until the
+ * owner has 20 descriptions of their own in the last 7 days (decision 87).
+ * The team's estimate from the live checks of 5 and 7 December 2026: about
+ * 2,200 tokens of fixed request, 864 to 4,300 for a picture, and replies of
+ * 300 to 4,000 tokens. About $0.0016 at the default prices, inside threat
+ * 25's range of $0.001 to $0.005. An estimate, never a measurement of any
+ * one account (threat 172).
+ */
+export const TYPICAL_IMPORTED_IMAGE_TOKENS: Readonly<ItemTokens> = { input: 6000, output: 2000, embed: 1000 };
