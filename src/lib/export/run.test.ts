@@ -162,7 +162,7 @@ describe("an export, part by part", () => {
     run.sent();
     const done = await until(run, "done");
     if (done.phase !== "done") throw new Error();
-    expect(done.sent).toEqual({ parts: 2, images: 3, failed: 0, bytes: PNG.length * 3 });
+    expect(done.sent).toEqual({ parts: 2, images: 3, failed: 0, notClean: 0, bytes: PNG.length * 3 });
     run.release();
     expect(revoked).toEqual([ready.file.url, heldUrl(second)]);
   });
@@ -193,6 +193,67 @@ describe("an export, part by part", () => {
     expect(h.downloads).toEqual([`https://storage.example/${id(3)}`]);
     expect(again.failedIds).toEqual([]);
     expect((await entries(h.blobs.get(again.file.url)!, "again.zip")).names).not.toContain("missing.json");
+  });
+
+  it("leaves out an image that can't be cleaned at once, never tries it again, and names it in missing.json (USE-58)", async () => {
+    const h = harness();
+    h.set.download = (link) => (link.endsWith(id(3)) ? "not_clean" : { blob: new Blob([PNG]), crc: crc32(PNG), bytes: PNG.length, sniffed: sniffImage(PNG) });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    if (ready.phase !== "part_ready") throw new Error();
+    // No wait and no second link: another try would fetch the same bytes.
+    expect(h.sleeps).toEqual([]);
+    expect(h.linked).toEqual([[id(2), id(3)]]);
+    expect(ready.failedIds).toEqual([]);
+    expect(ready.notCleanIds).toEqual([id(3)]);
+    expect(ready.counts).toMatchObject({ images: 1, failed: 0 });
+    const zip = await entries(h.blobs.get(ready.file.url)!, "notclean.zip");
+    expect(zip.names).not.toContain(`images/${id(3)}.png`);
+    expect(JSON.parse(zip.read("missing.json"))).toEqual({ part: 1, missing: [id(3)] });
+
+    h.run.sent();
+    const saved = await until(h.run, "part_saved");
+    expect(saved.phase === "part_saved" && saved.sent).toEqual({ parts: 1, images: 1, failed: 0, notClean: 1, bytes: PNG.length * 2 });
+  });
+
+  it("tries again only the images that couldn't be downloaded, and one that arrives whole but can't be cleaned moves to can't be exported", async () => {
+    const h = harness();
+    let round = 0;
+    // Image 2 can't be cleaned; image 3 fails three times, then arrives whole and can't be cleaned either.
+    h.set.download = (link) => (link.endsWith(id(2)) ? "not_clean" : link.endsWith(id(3)) ? (++round <= 3 ? "failed" : "not_clean") : { blob: new Blob([PNG]), crc: crc32(PNG), bytes: PNG.length, sniffed: sniffImage(PNG) });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    if (ready.phase !== "part_ready") throw new Error();
+    expect(ready.failedIds).toEqual([id(3)]);
+    expect(ready.notCleanIds).toEqual([id(2)]);
+    expect(JSON.parse((await entries(h.blobs.get(ready.file.url)!, "both.zip")).read("missing.json"))).toEqual({ part: 1, missing: [id(3), id(2)] });
+
+    h.downloads.length = 0;
+    h.run.retryMissing();
+    const again = await until(h.run, "part_ready");
+    if (again.phase !== "part_ready") throw new Error();
+    expect(h.downloads).toEqual([`https://storage.example/${id(3)}`]);
+    expect(again.failedIds).toEqual([]);
+    expect(again.notCleanIds).toEqual([id(2), id(3)]);
+    expect(JSON.parse((await entries(h.blobs.get(again.file.url)!, "moved.zip")).read("missing.json"))).toEqual({ part: 1, missing: [id(2), id(3)] });
+  });
+
+  it("counts each image at its planned size while building, so the bar fills even when clean copies are smaller", async () => {
+    const h = harness();
+    const smaller = PNG.subarray(0, PNG.length - 2);
+    h.set.download = () => ({ blob: new Blob([smaller]), crc: crc32(smaller), bytes: smaller.length, sniffed: sniffImage(PNG) });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    if (ready.phase !== "part_ready") throw new Error();
+    expect(ready.counts).toMatchObject({ images: 2, bytes: PNG.length * 2, bytesTotal: PNG.length * 2 });
+    // The zip holds the clean copies as they are.
+    expect(JSON.parse((await entries(h.blobs.get(ready.file.url)!, "smaller.zip")).read("images.json")).images[0].bytes).toBe(smaller.length);
   });
 
   it("treats an id the links endpoint leaves out as not downloadable", async () => {
@@ -248,7 +309,7 @@ describe("an export, part by part", () => {
     const ready = await until(h.run, "part_ready");
     h.set.session = () => "signed_out";
     expect(await h.run.save()).toBeNull();
-    expect(h.run.get()).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, bytes: 0 } });
+    expect(h.run.get()).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0 } });
     expect(h.revoked).toEqual([heldUrl(ready)]);
   });
 
@@ -306,7 +367,7 @@ describe("an export, part by part", () => {
     h.run.count();
     await until(h.run, "ready");
     h.run.start(true);
-    expect(await until(h.run, "signed_out")).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, bytes: 0 } });
+    expect(await until(h.run, "signed_out")).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0 } });
   });
 
   it("waits while offline, without spending a try, and carries on when back online", async () => {

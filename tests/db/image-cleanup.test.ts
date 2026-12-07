@@ -389,6 +389,35 @@ describe("an image saved by any route", () => {
   });
 });
 
+describe("saving with a capture token (threat 14)", () => {
+  it("still only looks the file up when the save is confirmed: no download and no write, and the stored file waits for the clean-up", async () => {
+    const original = cameraJpeg({ marker: MARKER });
+    const who = { token: tokenA, user: a };
+    const reserved = await send("/api/capture/upload", { contentType: "image/jpeg", size: original.length }, who);
+    expect(reserved.status).toBe(200);
+    const { id, upload } = await reserved.json();
+    const path = `${a.id}/${id}.jpg`;
+    addedFiles.push(path);
+    expect((await realFetch(upload.url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: Buffer.from(original) })).status).toBe(200);
+
+    const storage: string[] = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/storage/v1/")) storage.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+      return realFetch(input, init);
+    });
+    try {
+      expect((await send("/api/capture", { kind: "image", id, contentType: "image/jpeg" }, who)).status).toBe(201);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    addedItems.push(id);
+    expect(storage).toEqual([`GET /storage/v1/object/info/items/${path}`]);
+    expect((await storedAt(path))!.equals(Buffer.from(original))).toBe(true);
+    expect(await rowOf(id)).toMatchObject({ status: "queued", priority: 0 });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Cross-account: finishing, claiming and the item (threat 135)
 // ---------------------------------------------------------------------------
