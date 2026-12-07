@@ -46,7 +46,7 @@ describe("the share target's server fallback", () => {
 describe("the manifest", () => {
   const manifest = JSON.parse(readFileSync(path.join(ROOT, "public", "manifest.webmanifest"), "utf8"));
   // The icon addresses the proxy lets through without a session (src/proxy.ts). Any other is sent to sign-in.
-  const PROXY_SKIPS_ICONS = ["/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png"];
+  const PROXY_SKIPS_ICONS = ["/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png", "/icons/icon-monochrome-512.png"];
 
   it("names icons the proxy lets through, and nothing else under /icons/ is", () => {
     for (const address of PROXY_SKIPS_ICONS) expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: address })).toBe(false);
@@ -71,7 +71,7 @@ describe("the manifest", () => {
   it("names only addresses on this site, and each icon is shipped", () => {
     const addresses = [manifest.id, manifest.start_url, manifest.scope, manifest.share_target.action, ...manifest.icons.map((icon: { src: string }) => icon.src)];
     for (const address of addresses) expect(address).toMatch(/^\/(?!\/)/);
-    expect(manifest.icons.map((icon: { purpose: string; sizes: string }) => `${icon.sizes} ${icon.purpose}`)).toEqual(["192x192 any", "512x512 any", "512x512 maskable"]);
+    expect(manifest.icons.map((icon: { purpose: string; sizes: string }) => `${icon.sizes} ${icon.purpose}`)).toEqual(["192x192 any", "512x512 any", "512x512 maskable", "512x512 monochrome"]);
     for (const icon of manifest.icons) {
       expect(PROXY_SKIPS_ICONS).toContain(icon.src);
       const file = path.join(ROOT, "public", icon.src);

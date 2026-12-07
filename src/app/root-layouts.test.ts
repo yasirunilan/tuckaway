@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import nextConfig from "../../next.config";
+
 // Signing out and signing in load a new document because the sign-in page and
 // the signed-in area have separate root layouts, and Next.js does a full page
 // load when a navigation crosses root layouts (threat 53). A layout placed
@@ -15,6 +17,15 @@ describe("the app's root layouts", () => {
   it("has no layout or template above the sign-in page and the signed-in area", () => {
     const above = readdirSync(APP).filter((name) => /^(layout|template)\.[cm]?[jt]sx?$/.test(name));
     expect(above).toEqual([]);
+  });
+
+  // With two root layouts and none above them, the page for an address no
+  // route has can only come from global-not-found.tsx. The webpack build uses
+  // that file only with this setting (USE-43); Turbopack uses it either way,
+  // so the test against the built app would not notice the setting going.
+  it("answers an address no route has from global-not-found.tsx, whichever bundler builds", () => {
+    expect(existsSync(path.join(APP, "global-not-found.tsx"))).toBe(true);
+    expect(nextConfig.experimental?.globalNotFound).toBe(true);
   });
 
   it.each([
