@@ -5,7 +5,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
-import { signInAgain, verifyAppCode } from "@/lib/auth/actions";
+import { verifyAppCode } from "@/lib/auth/actions";
 import {
   APP_CODE_BUSY_MESSAGE,
   APP_CODE_FAILED_MESSAGE,
@@ -18,6 +18,7 @@ import {
   wrongCodeMessage,
   type AppCodeAnswer,
 } from "@/lib/auth/second-step-state";
+import { failedOnTheNetwork, signInAgainFromForm } from "@/lib/auth/sign-in-again";
 import { removeCodeSpacing } from "@/lib/auth/sign-in-state";
 import { leadsToShare } from "@/lib/share/sign-in";
 
@@ -46,14 +47,19 @@ async function check(previous: FormState, formData: FormData): Promise<FormState
   } catch (error) {
     // A correct code ends in a redirect, which Next.js delivers as a rejection that must reach the router.
     unstable_rethrow(error);
-    return { answer: "offline", wrongs: previous.wrongs, presses };
+    if (failedOnTheNetwork(error)) return { answer: "offline", wrongs: previous.wrongs, presses };
+    // The sign-in gate answered instead: this sign-in ended, or was finished
+    // in another tab. Loading the page again lets it send the browser where it
+    // now belongs, sign-in with its line or `next`. Nothing changes meanwhile.
+    window.location.reload();
+    return previous;
   }
 }
 
 /** "Use a different account" and "Start again": a form post that ends what is left of this sign-in and loads the email step. */
 function StartAgain({ next, children, className }: { next: string; children: React.ReactNode; className?: string }) {
   return (
-    <form action={signInAgain} className={className}>
+    <form action={signInAgainFromForm} className={className}>
       <input type="hidden" name="next" value={next} />
       {children}
     </form>

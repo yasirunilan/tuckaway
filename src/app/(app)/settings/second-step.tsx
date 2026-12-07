@@ -6,7 +6,6 @@ import { BUTTON_LINK, Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { Disclosure } from "@/components/disclosure";
 import { CheckCircleIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
-import { signInAgain } from "@/lib/auth/actions";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { cancelSecondStepSetup, confirmSecondStep, readSecondStep, startSecondStep, turnOffSecondStep } from "@/lib/auth/second-step";
 import {
@@ -33,6 +32,7 @@ import {
   SETUP_CODE_WRONG_AGAIN_MESSAGE,
   wrongCodeMessage,
 } from "@/lib/auth/second-step-state";
+import { signInAgainFromForm } from "@/lib/auth/sign-in-again";
 import { removeCodeSpacing } from "@/lib/auth/sign-in-state";
 import { IMPORT_LINE, tokenLine } from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
@@ -499,7 +499,7 @@ function Header({ title, onClose, disabled = false }: { title: string; onClose()
 function SignInAgainButton() {
   return (
     <form
-      action={signInAgain}
+      action={signInAgainFromForm}
       onSubmit={() => {
         // The marker first, so a tab that is importing writes no record back after the clear.
         markSignedOut(Date.now());

@@ -321,18 +321,18 @@ describe("verifyAppCode", () => {
 });
 
 describe("signInAgain", () => {
-  it("ends this browser's session only, and loads the email step leading back to next", async () => {
+  it("ends this browser's session only, and loads the email step leading back to next, with the email field focused", async () => {
     mocks.signOut.mockResolvedValue({ error: null });
-    await expect(signInAgain(form({ next: "/settings#sign-in" }))).rejects.toThrow(`REDIRECT:/sign-in?next=${encodeURIComponent("/settings#sign-in")}`);
+    await expect(signInAgain(form({ next: "/settings#sign-in" }))).rejects.toThrow(`REDIRECT:/sign-in?next=${encodeURIComponent("/settings#sign-in")}&again=1`);
     expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
   });
 
   it("still loads the email step when nothing is left of the session, and checks next", async () => {
     mocks.signOut.mockResolvedValue({ error: { name: "AuthSessionMissingError" } });
-    await expect(signInAgain(form({ next: "https://evil.example" }))).rejects.toThrow("REDIRECT:/sign-in");
-    expect(mocks.redirect).toHaveBeenCalledExactlyOnceWith("/sign-in");
+    await expect(signInAgain(form({ next: "https://evil.example" }))).rejects.toThrow("REDIRECT:/sign-in?again=1");
+    expect(mocks.redirect).toHaveBeenCalledExactlyOnceWith("/sign-in?again=1");
     mocks.signOut.mockRejectedValue(new TypeError("fetch failed"));
-    await expect(signInAgain(form({}))).rejects.toThrow("REDIRECT:/sign-in");
+    await expect(signInAgain(form({}))).rejects.toThrow("REDIRECT:/sign-in?again=1");
   });
 });
 

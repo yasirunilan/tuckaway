@@ -163,6 +163,19 @@ export function signInPathFor(next: string): string {
   return next === "/" ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`;
 }
 
+/**
+ * Set on the email step by "Sign in again", "Use a different account" and
+ * "Start again" (USE-49), whose design has the email field take focus. It
+ * carries nothing else, so a link that sets it only moves the cursor.
+ */
+export const SIGN_IN_AGAIN_PARAM = "again";
+
+/** The email step after "Sign in again" and its kin: leading back to `next`, with the email field focused. */
+export function signInAgainPathFor(next: string): string {
+  const path = signInPathFor(next);
+  return `${path}${path.includes("?") ? "&" : "?"}${SIGN_IN_AGAIN_PARAM}=1`;
+}
+
 /** The app-code step, leading back to `next` (already checked with safeNextPath). */
 export function appCodePathFor(next: string): string {
   return next === "/" ? APP_CODE_PATH : `${APP_CODE_PATH}?next=${encodeURIComponent(next)}`;

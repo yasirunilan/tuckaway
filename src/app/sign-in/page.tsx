@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { SIGN_IN_AGAIN_PARAM } from "@/lib/auth/routes";
+
 import { SignInForm } from "./sign-in-form";
 
 export const metadata: Metadata = { title: "Sign in · Tuckaway" };
@@ -24,7 +26,8 @@ export default function SignInPage({ searchParams }: PageProps<"/sign-in">) {
 // to an action with the cache lifetime of the page it redirects to. For a
 // static page that is a year, on a reply that clears the session cookie.
 async function Form({ searchParams }: Pick<PageProps<"/sign-in">, "searchParams">) {
-  const { next } = await searchParams;
-  // Passed through as typed; the server checks it before redirecting.
-  return <SignInForm next={typeof next === "string" ? next : ""} />;
+  const { next, [SIGN_IN_AGAIN_PARAM]: again } = await searchParams;
+  // Passed through as typed; the server checks it before redirecting. After
+  // "Use a different account" or "Start again" the email field takes focus.
+  return <SignInForm next={typeof next === "string" ? next : ""} focusEmail={again === "1"} />;
 }

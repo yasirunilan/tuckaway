@@ -8,7 +8,7 @@ import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { checkCaller, type CallerRefusal } from "./caller";
 import { isSameOrigin } from "./origin";
-import { appCodePathFor, safeNextPath, SIGN_IN_PATH, signInPathFor } from "./routes";
+import { appCodePathFor, safeNextPath, SIGN_IN_PATH, signInAgainPathFor } from "./routes";
 import { isAuthenticatorApp, listOwnFactors } from "./second-step-read";
 import { APP_CODE_WINDOW_MS, appCodeSchema, isSessionGone, NEAR_LIMIT_MS, readCheckError, RETRY_ONCE, signInAge, type VerifyAppCodeState } from "./second-step-state";
 import { requireUser } from "./session";
@@ -159,7 +159,7 @@ export async function signInAgain(formData: FormData): Promise<void> {
   } catch (error) {
     logFailure("Sign-in again", error);
   }
-  redirect(signInPathFor(safeNextPath(field(formData, "next"))));
+  redirect(signInAgainPathFor(safeNextPath(field(formData, "next"))));
 }
 
 export async function signOut(): Promise<void> {

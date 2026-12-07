@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { APP_CODE_PATH, appCodePathFor, decideRoute, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, signInPathFor, trailingSlashTarget } from "./routes";
+import { APP_CODE_PATH, appCodePathFor, decideRoute, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, signInAgainPathFor, signInPathFor, trailingSlashTarget } from "./routes";
 
 describe("safeNextPath", () => {
   it.each([
@@ -304,6 +304,11 @@ describe("decideRoute for the app-code step itself", () => {
   it("builds both steps' addresses from a checked next", () => {
     expect(signInPathFor("/")).toBe(SIGN_IN_PATH);
     expect(signInPathFor("/settings#sign-in")).toBe(`${SIGN_IN_PATH}?next=%2Fsettings%23sign-in`);
+    // After "Use a different account" or "Start again", the email field takes focus.
+    expect(signInAgainPathFor("/")).toBe(`${SIGN_IN_PATH}?again=1`);
+    expect(signInAgainPathFor("/settings#sign-in")).toBe(`${SIGN_IN_PATH}?next=%2Fsettings%23sign-in&again=1`);
+    expect(decideRoute(SIGN_IN_PATH, "none", "?next=%2Fsettings&again=1")).toEqual({ action: "continue" });
+    expect(decideRoute(SIGN_IN_PATH, "email_code", "?next=%2Fsettings&again=1")).toEqual({ action: "redirect", to: `${APP_CODE_PATH}?next=%2Fsettings` });
     expect(appCodePathFor("/")).toBe(APP_CODE_PATH);
     expect(appCodePathFor("/share?id=x")).toBe(`${APP_CODE_PATH}?next=%2Fshare%3Fid%3Dx`);
   });
