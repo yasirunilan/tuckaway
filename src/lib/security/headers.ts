@@ -90,7 +90,9 @@ export function contentSecurityPolicy({ nonce, storageOrigin: storage, developme
     // blob: is the add sheet's preview and the row shown while a picture
     // uploads. Development's badge draws a data: image; production has none.
     ["img-src", ["'self'", "blob:", ...(development ? ["data:"] : []), ...extra]],
-    // The picture upload goes straight to storage; everything else to the app.
+    // The picture upload goes straight to storage, and the sign-in page's
+    // request for a code straight to the sign-in service on the same origin
+    // (USE-31); everything else to the app.
     ["connect-src", ["'self'", ...extra]],
     ["font-src", ["'self'"]],
     ["object-src", ["'none'"]],
