@@ -1,4 +1,10 @@
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import postgres from "postgres";
+
+import alone from "./stack-alone.json";
 
 // A lock on the whole local stack, for test runs that share one (USE-44).
 //
@@ -32,6 +38,48 @@ export const TEST_ACCOUNTS = "%@example.test";
 export const WAITING = "waiting for another test run on this stack";
 
 const MINUTE = 60_000;
+
+const ROOT = realpathSync(fileURLToPath(new URL("../..", import.meta.url)));
+
+/** A test file as tests/db/stack-alone.json names it: its path from the repository's root. */
+export function testFileOf(filepath: string): string {
+  return path.relative(ROOT, realpathSync(filepath)).split(path.sep).join("/");
+}
+
+/** Alone for the files in tests/db/stack-alone.json, shared for every other. */
+export function lockModeOf(file: string): LockMode {
+  return Object.hasOwn(alone, file) ? "exclusive" : "shared";
+}
+
+/** What every lock connection's name starts with. */
+export const LOCK_NAME = "tuckaway-tests-stack-lock";
+
+/** Postgres keeps this many bytes of `application_name` and cuts the rest. */
+export const NAME_LIMIT = 63;
+
+/**
+ * The name `pg_stat_activity` shows for a lock connection, such as
+ * "tuckaway-tests-stack-lock exclusive db/skip-ai-waiting". Every test file's
+ * path starts with "tests/" and ends with ".test.ts", so the name leaves those
+ * out and keeps the whole of the rest. Postgres shows only printable ASCII.
+ */
+export function lockName(mode: LockMode, file: string): string {
+  const short = file.replace(/^tests\//, "").replace(/\.test\.ts$/, "");
+  const name = `${LOCK_NAME} ${mode} ${short}`.replace(/[^\x20-\x7e]/g, "?");
+  // Too long, it is cut where a reader can see that it was.
+  return name.length <= NAME_LIMIT ? name : `${name.slice(0, NAME_LIMIT - 3)}...`;
+}
+
+/** The lock connections that hold `key` now, as `pg_stat_activity` names them. */
+export async function lockHolders(sql: postgres.Sql, key: LockKey = STACK_LOCK): Promise<string[]> {
+  const rows = await sql<{ pid: number; name: string }[]>`
+    select a.pid, a.application_name as name
+      from pg_catalog.pg_locks l join pg_catalog.pg_stat_activity a on a.pid = l.pid
+     where l.locktype = 'advisory' and l.granted and l.objsubid = 2
+       and l.classid::int8 = ${key[0]}::int8 and l.objid::int8 = ${key[1]}::int8
+     order by a.backend_start`;
+  return rows.map(({ pid, name }) => `${name || "a connection with no name"} (pid ${pid})`);
+}
 
 /**
  * Where the lock's lines go by default: straight to stdout, as the search
@@ -83,6 +131,14 @@ export type StackLock = {
   release: () => Promise<void>;
 };
 
+/** Who held the lock when a file gave up on it, and where to look again. */
+function heldBy(holders: string[] | undefined): string {
+  const look = `To see which files hold it or wait for it now: select pid, application_name, wait_event_type from pg_stat_activity where application_name like '${LOCK_NAME} %';`;
+  if (holders === undefined) return look;
+  if (holders.length === 0) return `Nothing held it by the time this file gave up. ${look}`;
+  return `It was held by ${holders.join(", ")}. ${look}`;
+}
+
 /**
  * Wait for the lock and take it. Postgres queues waiters in the order they
  * came, so a file waiting for the lock alone holds back later files that would
@@ -100,7 +156,7 @@ export async function takeStackLock(options: StackLockOptions): Promise<StackLoc
     max_lifetime: null,
     idle_timeout: null,
     connection: {
-      application_name: `tuckaway-tests-stack-lock ${mode} ${file}`,
+      application_name: lockName(mode, file),
       lock_timeout: lockTimeoutMs,
       statement_timeout: 0,
       idle_session_timeout: 0,
@@ -119,18 +175,14 @@ export async function takeStackLock(options: StackLockOptions): Promise<StackLoc
     if (mode === "exclusive") await sql`select pg_advisory_lock(${key[0]}::int4, ${key[1]}::int4)`;
     else await sql`select pg_advisory_lock_shared(${key[0]}::int4, ${key[1]}::int4)`;
   } catch (error) {
-    await sql.end({ timeout: 5 });
     // lock_timeout ran out.
     if ((error as { code?: unknown }).code === "55P03") {
       const waited = lockTimeoutMs % MINUTE === 0 ? `${lockTimeoutMs / MINUTE} minutes` : `${lockTimeoutMs / 1000} seconds`;
-      throw Object.assign(
-        new Error(
-          `Gave up after ${waited} waiting for another test run on this stack. ` +
-            "pg_stat_activity shows the files that hold the lock or wait for it, as application_name tuckaway-tests-stack-lock.",
-        ),
-        { code: "55P03" },
-      );
+      const holders = await lockHolders(sql, key).catch(() => undefined);
+      await sql.end({ timeout: 5 });
+      throw Object.assign(new Error(`Gave up after ${waited} ${WAITING}. ${heldBy(holders)}`), { code: "55P03" });
     }
+    await sql.end({ timeout: 5 });
     throw error;
   } finally {
     clearTimeout(timer);
@@ -201,7 +253,52 @@ export function otherWorkMessage({ jobs, cleanups }: Counts): string {
   return (
     `Accounts that are not test accounts have ${jobs} jobs and ${cleanups} image clean-ups on this stack that are running or due within a day. ` +
     "This file runs alone on the stack, where its claims or timings would meet that work, so it stops and leaves the work as it is. " +
+    "The later files of this run that run alone are skipped, without waiting. " +
     "Let that work finish, ask whoever looks after the stack to clear it, or run the tests on a stack of your own."
+  );
+}
+
+/** A file that runs alone stopped, because other accounts had work on the stack. */
+export class OtherWorkError extends Error {
+  constructor(readonly counts: Counts) {
+    super(otherWorkMessage(counts));
+    this.name = "OtherWorkError";
+  }
+}
+
+// Each test file runs in a process of its own, so what one file found reaches
+// the run's later files through a folder that the run's global setup makes
+// and removes (tests/db/global-setup.ts).
+
+/** What a run records when a file that runs alone stops for other accounts' work: counts and a file, nothing else. */
+export type Stop = Counts & { file: string };
+
+const STOP = "stopped-for-other-accounts-work.json";
+
+/** Record the stop for the rest of the run. The first stop is kept: it is the one the run waited for. */
+export function recordStop(runFolder: string, stop: Stop): void {
+  try {
+    writeFileSync(path.join(runFolder, STOP), JSON.stringify({ file: stop.file, jobs: stop.jobs, cleanups: stop.cleanups }), { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+}
+
+/** The stop an earlier file of this run recorded, if one did. */
+export function stopOf(runFolder: string): Stop | undefined {
+  try {
+    return JSON.parse(readFileSync(path.join(runFolder, STOP), "utf8")) as Stop;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Why a later file that runs alone is skipped (tests/stack-runner.ts). */
+export function skipNote({ file, jobs, cleanups }: Stop): string {
+  return (
+    `skipped: ${file} stopped this run's files that run alone, ` +
+    `because accounts that are not test accounts had ${jobs} jobs and ${cleanups} image clean-ups on this stack running or due within a day`
   );
 }
 
@@ -216,7 +313,7 @@ export type StartOptions = AccountRule & {
  * What a file that runs alone does once it holds the lock, before it makes
  * any account: set aside what test runs left, then wait for other accounts'
  * work to be done. The tests never write to an account that is not a test
- * account, so if that work stays, the file stops.
+ * account, so if that work stays, the file stops with an OtherWorkError.
  */
 export async function startAlone(sql: postgres.Sql, options: StartOptions = {}): Promise<void> {
   const { waitMs = MINUTE, pollMs = 1000, log = say, ...rule } = options;
@@ -229,7 +326,7 @@ export async function startAlone(sql: postgres.Sql, options: StartOptions = {}):
   for (;;) {
     const other = await otherAccountsWork(sql, rule);
     if (other.jobs === 0 && other.cleanups === 0) return;
-    if (Date.now() >= deadline) throw new Error(otherWorkMessage(other));
+    if (Date.now() >= deadline) throw new OtherWorkError(other);
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
