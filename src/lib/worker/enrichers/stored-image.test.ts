@@ -460,6 +460,9 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
   };
   const jpegBody = JPEG_SAMPLE.subarray(0, JPEG_SAMPLE.length - 2);
   const end = [0xff, 0xd9];
+  // The start of a scan of the sample's one component.
+  const scan = [0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0];
+  const restarts = [0xff, 0xd0, 0xff, 0xd1, 0xff, 0xd2, 0xff, 0xd3, 0xff, 0xd4, 0xff, 0xd5, 0xff, 0xd6, 0xff, 0xd7];
   const emptyAlpha = webpChunk("ALPH", "");
   const emptyIdat = pngChunk("IDAT");
   const pngStart = PNG_SAMPLE.subarray(0, PNG_SAMPLE.length - 12);
@@ -473,7 +476,12 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
     // Accepted: the clean copy is built and checked.
     ["PNG, accepted: one pixel chunk of 10 MB", () => join(pngStart, pngChunk("IDAT", new Uint8Array(MAX - 1000)), pngChunk("IEND")), "ok"],
     ["PNG, accepted: 30 thousand empty pixel chunks each between two text chunks", () => join(pngStart, fill(join(emptyIdat, pngChunk("tEXt", "k\0v")), 30_000 * 27), pngChunk("IDAT", new Uint8Array(9 * 1024 * 1024)), pngChunk("IEND")), "ok"],
-    ["JPEG, accepted: one scan of 10 MB", () => join(jpegBody, [0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0], new Uint8Array(MAX - 1000), end), "ok"],
+    ["JPEG, accepted: one scan of 10 MB", () => join(jpegBody, scan, new Uint8Array(MAX - 1000), end), "ok"],
+    // Scans made only of what the walk must stop at and step over: the
+    // architect's and QA's most expensive valid files.
+    ["JPEG, accepted: a scan of 10 MB of stuffed FF 00 bytes", () => join(jpegBody, scan, fill([0xff, 0x00], MAX - 1000), end), "ok"],
+    ["JPEG, accepted: a scan of 10 MB of FF fill bytes", () => join(jpegBody, scan, new Uint8Array(MAX - 1000).fill(0xff), end), "ok"],
+    ["JPEG, accepted: a scan of 10 MB of restart markers", () => join(jpegBody, scan, fill(restarts, MAX - 1000), end), "ok"],
     ["WebP, accepted: 20 thousand frames, each with a chunk to leave out", () => makeAnimatedWebp({ frames: 20_000, inFrame: [webpChunk("EXIF", "x".repeat(400))] }), "ok"],
   ];
 
@@ -486,16 +494,24 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
     const file = make();
     expect(file.length).toBeGreaterThan(8 * 1024 * 1024);
     const before = used();
-    const started = performance.now();
     const result = cleanStoredImage(file);
-    const ms = performance.now() - started;
     const grown = used() - before;
     expect(result.status).toBe(expected);
     // A refused file costs the one buffer the walk allocates; an accepted
     // one, the copy and the second walk's copy, which the check drops.
     expect(grown).toBeLessThan((expected === "ok" ? 3 : 2) * file.length);
-    expect(ms).toBeLessThan(2000);
     if (result.status === "ok") expect(result.data.length).toBeLessThanOrEqual(file.length + 1);
+    // The best of three runs, so that a cold start or a garbage collection
+    // is not counted as the walk's cost; a slower walk is slower in all three.
+    let ms = Infinity;
+    for (let run = 0; run < 3; run++) {
+      const started = performance.now();
+      cleanStoredImage(file);
+      ms = Math.min(ms, performance.now() - started);
+    }
+    // Measured on 7 December 2026 (threat 49): refused 0 to 2 ms; accepted
+    // 6 to 35 ms, and up to 211 ms for a scan of fill bytes.
+    expect(ms).toBeLessThan(expected === "ok" ? 1000 : 50);
   });
 
   it("refuses at the limit on parts, as the model's walk does", () => {

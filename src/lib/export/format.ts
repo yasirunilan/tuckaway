@@ -84,8 +84,8 @@ Each item, oldest first:
   image        null for links and notes. For an image:
                  part      the part that holds the file, or null
                  bytes     the stored file's size when the export started,
-                           or null. The exported file can be smaller: its
-                           size is in images.json
+                           or null. The exported file's size can differ:
+                           it is in images.json
                  missing   true when the file was not in storage
                  leftOut   true in an export made without images
                The file itself is named in that part's images.json.

@@ -892,6 +892,15 @@ function sameBytes(a: Uint8Array, aFrom: number, aTo: number, b: Uint8Array, bFr
 const same = (a: Uint8Array, b: Uint8Array) => sameBytes(a, 0, a.length, b, 0, b.length);
 
 /**
+ * How many bytes longer than its file a WebP's clean copy may be: a last
+ * chunk of odd length whose file lacked its padding byte gains it. A clean
+ * JPEG or PNG is never longer than its file. The export allows the same
+ * (`downloadImage`), since the worker may clean a file after an export
+ * planned its size.
+ */
+export const WEBP_PADDING = 1;
+
+/**
  * Whether `copy` may replace `input` (threat 134). It must walk again as a
  * whole image of the same type, size and number of frames; hold every part
  * the walk of the input kept byte for byte (compressed data, tables, frame
@@ -908,7 +917,7 @@ function faithful(input: Uint8Array, original: StoredWalk, copy: Uint8Array): bo
     if (!sameBytes(input, original.parts[index], original.parts[index + 1], copy, again.parts[index], again.parts[index + 1])) return false;
   }
   if (!same(again.data, copy)) return false;
-  return copy.length <= input.length + (original.mediaType === "image/webp" ? 1 : 0);
+  return copy.length <= input.length + (original.mediaType === "image/webp" ? WEBP_PADDING : 0);
 }
 
 /**

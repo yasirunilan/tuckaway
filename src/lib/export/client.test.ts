@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { cleanStoredImage } from "@/lib/worker/enrichers/image-bytes";
-import { cameraJpeg, cameraWebp, NOT_IMAGES, PNG_SAMPLE } from "@/lib/worker/enrichers/image-samples";
+import { cameraJpeg, cameraWebp, NOT_IMAGES, PNG_SAMPLE, WEBP_LOSSLESS_SAMPLE, webpChunk, webpFile } from "@/lib/worker/enrichers/image-samples";
 
 import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type Fetcher } from "./client";
 import { crc32 } from "./zip";
@@ -140,6 +140,40 @@ describe("an exported image is its clean copy (USE-58)", () => {
     const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, original.length, STORAGE);
     if (typeof got === "string") throw new Error(got);
     expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
+  });
+
+  describe("a WebP the worker cleaned after the plan was made, whose copy gained its padding byte", () => {
+    // A WebP whose last chunk is odd and lacks its padding byte: the stored
+    // file the plan measured. The worker's clean copy is one byte longer.
+    const planned = () => {
+      const odd = webpFile(webpChunk("VP8L", WEBP_LOSSLESS_SAMPLE.subarray(20, 47)));
+      const unpadded = Uint8Array.from(odd.subarray(0, odd.length - 1));
+      Buffer.from(unpadded.buffer).writeUInt32LE(unpadded.length - 8, 4);
+      return unpadded;
+    };
+
+    it("is taken, at its own size: another try would fetch the same bytes", async () => {
+      const original = planned();
+      const cleaned = cleanOf(original);
+      expect(cleaned.length).toBe(original.length + 1);
+      const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, original.length, STORAGE);
+      if (typeof got === "string") throw new Error(got);
+      expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
+      expect(got).toMatchObject({ crc: crc32(cleaned), bytes: original.length + 1, sniffed: { extension: "webp" } });
+    });
+
+    it("is the only body longer than planned that is taken", async () => {
+      const cleaned = cleanOf(planned());
+      // Two bytes longer than planned, even for a WebP.
+      expect(await downloadImage(answering(() => file(cleaned)).fetcher, link, cleaned.length - 2, STORAGE)).toBe("failed");
+      // One byte longer, but a JPEG or a PNG: their clean copies never grow.
+      for (const other of [cleanOf(cameraJpeg({ marker: MARKER })), PNG_SAMPLE]) {
+        expect(await downloadImage(answering(() => file(other)).fetcher, link, other.length - 1, STORAGE)).toBe("failed");
+      }
+      // One byte longer and not a whole image: tried again, not left out.
+      const cut = cleaned.subarray(0, cleaned.length - 2);
+      expect(await downloadImage(answering(() => file(cut)).fetcher, link, cut.length - 1, STORAGE)).toBe("failed");
+    });
   });
 
   it("calls a shorter body that is not a whole image a download that broke off, which is tried again", async () => {
