@@ -423,7 +423,10 @@ describe("a running job whose item the setting stopped", () => {
   const args = (running: Running, change: Record<string, unknown> = {}) => ({ p_job_id: running.jobId, p_user_id: a.id, p_lock_token: running.lockToken, p_ai_input_tokens: 7, p_ai_output_tokens: 2, p_embedding_tokens: 0, ...change });
   const fail = (running: Running, retryable: boolean, change: Record<string, unknown> = {}) => admin.rpc("fail_job", { ...args(running, change), p_error_code: "ai_error", p_retryable: retryable });
   const release = (running: Running, giveBack: boolean, nextDay: boolean, change: Record<string, unknown> = {}) =>
-    admin.rpc("release_job", { ...args(running, change), p_error_code: "ai_busy", p_give_back_attempt: giveBack, p_not_before_seconds: 60, p_next_utc_day: nextDay });
+    admin.rpc("release_job", { ...args(running, change), p_error_code: "ai_busy", p_give_back_attempt: giveBack, p_not_before_seconds: 60, p_next_utc_day: nextDay, p_count_config_answer: false });
+  // USE-52: a give-back that counts a wrong-setting answer as the item's.
+  const count = (running: Running) =>
+    admin.rpc("release_job", { ...args(running), p_error_code: "ai_config", p_give_back_attempt: true, p_not_before_seconds: 0, p_next_utc_day: false, p_count_config_answer: true });
 
   it("is not touched by the change itself: it keeps its lock, and its item is already ready", async () => {
     const running = await runningItem(a);
@@ -439,6 +442,7 @@ describe("a running job whose item the setting stopped", () => {
     ["release_job, giving the attempt back", (r: Running) => release(r, true, false)],
     ["release_job, keeping the attempt", (r: Running) => release(r, false, false)],
     ["release_job, to the next UTC day", (r: Running) => release(r, true, true)],
+    ["release_job, counting a wrong-setting answer", (r: Running) => count(r)],
   ])("%s: answers not_analyzed, closes the job, keeps the item ready, and counts the tokens", async (_name, call) => {
     const running = await runningItem(a);
     await setSetting(a, true);
@@ -740,8 +744,8 @@ describe("cross-account (threat 126)", () => {
     const private_ = ["private.user_settings_after_write()", "private.skip_ai_lock_key(uuid)"];
     const worker = [
       "public.fail_job(uuid, uuid, uuid, text, boolean, bigint, bigint, bigint)",
-      "public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean)",
-      "public.claim_jobs(integer, integer, integer, integer, text[])",
+      "public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean, boolean)",
+      "public.claim_jobs(integer, integer, integer, integer, text[], uuid[])",
     ];
     for (const fn of [...private_, ...worker]) {
       const [row] = await sql`select has_function_privilege('authenticated', ${fn}, 'execute') as authenticated, has_function_privilege('anon', ${fn}, 'execute') as anon`;
@@ -801,7 +805,8 @@ describe("the catalog", () => {
       return { ...row };
     };
     expect(await check("public.retry_item(uuid)")).toEqual({ authenticated: true, anon: false, service_role: false });
-    for (const fn of ["public.fail_job(uuid, uuid, uuid, text, boolean, bigint, bigint, bigint)", "public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean)", "public.claim_jobs(integer, integer, integer, integer, text[])"]) {
+    // release_job and claim_jobs as USE-52 replaced them; their old signatures are gone (tests/db/catalog.test.ts).
+    for (const fn of ["public.fail_job(uuid, uuid, uuid, text, boolean, bigint, bigint, bigint)", "public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean, boolean)", "public.claim_jobs(integer, integer, integer, integer, text[], uuid[])"]) {
       expect(await check(fn)).toEqual({ authenticated: false, anon: false, service_role: true });
     }
     const [insert] = await sql`

@@ -61,7 +61,16 @@ export type ClaimOptions = {
   perUserMax: number;
   visibilitySeconds: number;
   itemKinds: ItemKind[];
+  /**
+   * Jobs this run has already given back for a wrong-setting answer (USE-52):
+   * left out of this claim only, so the run never takes one twice. At most
+   * `MAX_SKIPPED_JOBS`.
+   */
+  skipJobIds: string[];
 };
+
+/** The most jobs one claim may be told to leave out. The database refuses more. */
+export const MAX_SKIPPED_JOBS = 100;
 
 export type TokenUsage = { aiInputTokens: number; aiOutputTokens: number; embeddingTokens: number };
 
@@ -94,8 +103,13 @@ export type FailOutcome = "retry" | "failed" | "stale" | "not_analyzed";
  * `notBeforeSeconds` (at most an hour), and fails when no attempt is left.
  * With `nextUtcDay` (which needs `giveBackAttempt`) the database holds the
  * job until the next UTC midnight and ignores `notBeforeSeconds`.
+ * A give-back with no wait keeps the job's place in line: it is due at once,
+ * behind the jobs that were due before it. With `countConfigAnswer` (which
+ * needs a give-back with no wait) the database counts a wrong-setting answer
+ * that was about the item, and fails the job and its item at the fifth
+ * (USE-52).
  */
-export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean };
+export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean; countConfigAnswer?: true };
 
 /** `released`: back in the queue with its attempt given back. `not_analyzed`: as for `FailOutcome`. */
 export type ReleaseOutcome = "released" | "retry" | "failed" | "stale" | "not_analyzed";
@@ -212,6 +226,7 @@ export function createQueue(
         p_per_user_max: options.perUserMax,
         p_visibility_seconds: options.visibilitySeconds,
         p_item_kinds: options.itemKinds,
+        p_skip_job_ids: options.skipJobIds,
       }).abortSignal(signal));
       const rows = z.array(claimedJobSchema).safeParse(data);
       if (error || !rows.success) throw new QueueError("claim");
@@ -301,6 +316,7 @@ export function createQueue(
         p_ai_output_tokens: release.aiOutputTokens,
         p_embedding_tokens: release.embeddingTokens,
         p_next_utc_day: release.nextUtcDay === true,
+        p_count_config_answer: release.countConfigAnswer === true,
       }).abortSignal(signal));
       const outcome = z.enum(["released", "retry", "failed", "stale", "not_analyzed"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("release");

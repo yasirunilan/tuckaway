@@ -164,6 +164,24 @@ describe("the rest of the schema", () => {
     expect(unpinned.map((row) => row.proname)).toEqual([]);
   });
 
+  // USE-52 replaced release_job and claim_jobs with longer signatures. The
+  // old ones are dropped, never left beside the new ones with their grants.
+  it("keeps one signature of each replaced queue function, the newest", async () => {
+    const functions = await sql`
+      select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname in ('claim_jobs', 'release_job')
+      order by p.proname`;
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      { name: "claim_jobs", arguments: "p_limit integer, p_global_max integer, p_per_user_max integer, p_visibility_seconds integer, p_item_kinds text[], p_skip_job_ids uuid[]" },
+      {
+        name: "release_job",
+        arguments:
+          "p_job_id uuid, p_user_id uuid, p_lock_token uuid, p_error_code text, p_give_back_attempt boolean, p_not_before_seconds integer, p_ai_input_tokens bigint, p_ai_output_tokens bigint, p_embedding_tokens bigint, p_next_utc_day boolean, p_count_config_answer boolean",
+      },
+    ]);
+  });
+
   it("keeps every storage bucket private", async () => {
     const buckets = await sql`select id, public from storage.buckets`;
     expect(buckets.map((row) => ({ ...row }))).toEqual([{ id: "items", public: false }]);
