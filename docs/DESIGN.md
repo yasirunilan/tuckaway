@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. The export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)) and the sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)) are designed but not built. Built so far: the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -87,6 +87,12 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Settings - New items, covers waiting items | `63ed902e811549c6b8dd5e6969d1a3ee` | USE-54 |
 | Item - Image, not analyzed | `21dce4e8579f4439b39bbc230e87d24b` | USE-54 |
 | Import - Running, analysis stopped | `d37fee154549472586609852d8e813aa` | USE-54 |
+| Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported | `84e2aecf8939416a8707cdab77308e16` | USE-58 |
+| Export - Finished, 5 images not included | `1ce696bb74ec4112b9c3dd27311952c8` | USE-58 |
+| Sign in - Code, 10 digits, wait 30 minutes | `1d740fc0910b44f6b3b21971d4fe05d0` | USE-31 |
+| Sign in - Code, service busy | `efb63a850d8d4f2cb370243d2da2b4dd` | USE-31 |
+| Sign in - Code, service busy, dark | `df4a143dcde84f81bb959ca8024507b3` | USE-31 (dark theme) |
+| Sign in - Code, short wait (variant, not taken) | `fd2dec61c5a843fa9d2f38dc70fbb182` | USE-31 (variant, not taken) |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -97,6 +103,8 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - Two earlier generations of "Settings - Create token sheet" timed out on 5 December 2026 before a third succeeded. One or two extra copies may appear in the project later and can be deleted.
 - The first generation of the import paused screen, titled "Import - Finished, reading paused", timed out on 6 December 2026. If it appears later it can be deleted; "Import - Reading paused" is the one to use.
 - Two generations of "Item - Link, failed, trying again paused" (USE-54) timed out on 6 December 2026 and returned no id. If one or both appear later, keep one and add it to the table above; the state is specified in words under [USE-54](#turning-dont-analyze-on-stops-waiting-items-use-54) either way. "Item - Image, not analyzed" also left a stand-alone picture screen (`7ea8ff9fecdc49d5b1c50bb19d6fa243`) that is not a design.
+- The first generation of "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" (USE-58) timed out on 7 December 2026 and returned no id. The screen in the table above was then made as a variant of "Export - Part 2 of 5 ready to save", which is unchanged. If a second screen with the USE-58 title appears later, it can be deleted; `84e2aecf8939416a8707cdab77308e16` is the one to use.
+- Three generations of "Sign in - Code, service busy" (USE-31) timed out on 7 December 2026 and returned no id; the one in the table above was then made as a variant of "Sign in - Code, 10 digits, wait 30 minutes". Up to three more screens with that title may appear later and can be deleted.
 
 ## Design system
 
@@ -287,7 +295,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
 
-**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text.
+**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
 **Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
@@ -346,7 +354,7 @@ Stitch: Sign in - Email.
 | Heading | Sign in |
 | Field label | Email |
 | Field placeholder | name@example.com |
-| Helper | We'll email you an 8-digit code. There is no password. |
+| Helper | We'll email you a 10-digit code. There is no password. (USE-31; was "We'll email you an 8-digit code. …") |
 | Button | Send code |
 | Button while sending | Sending… |
 | Quiet line, padlock icon | Private by default. Only you can see what you save. |
@@ -360,20 +368,21 @@ Stitch: Sign in - Code, and Sign in - Code error.
 | Element | Text |
 |---|---|
 | Heading | Check your email |
-| Paragraph | If this address has an account, a code is on its way. Codes can be requested once a minute. |
+| Paragraph | Replaced in USE-31: see [1. Code step, the paragraph](#1-code-step-the-paragraph). Was "If this address has an account, a code is on its way. Codes can be requested once a minute." |
 | Address line | the address typed, in `muted`, then an underlined link: Change |
-| Field label | 8-digit code |
+| Field label | 10-digit code (USE-31; was "8-digit code") |
 | Button | Sign in |
 | Button while checking | Signing in… |
-| Second button, waiting | Send a new code in 0:42 |
+| Second button, waiting | Send a new code in 30 minutes, counted down in minutes (USE-31; was "Send a new code in 0:42"). See [2. "Send a new code" and the wait](#2-send-a-new-code-and-the-wait) |
 | Second button, ready | Send a new code |
 | Error, wrong or expired code | That code is wrong or has expired. |
-| Error, not 8 digits | Enter the 8-digit code from the email. |
+| Error, not 10 digits | Enter the 10-digit code from the email. (USE-31; was "Enter the 8-digit code from the email.") |
+| Notice, sign-in service busy | Added in USE-31: see [3. Code step, service busy](#3-code-step-service-busy) |
 
 - The paragraph is the same whether or not the address has an account. Do not add wording that confirms an email was sent.
-- The code is one field, not eight boxes, in the `code` style. Spaces typed or pasted are ignored.
+- The code is one field, not a box per digit, in the `code` style. Spaces typed or pasted are ignored; USE-31 also removes line breaks and invisible characters (see [4. Ten-digit codes and the field](#4-ten-digit-codes-and-the-field)).
 - "Change" returns to step 1 with the address still filled in.
-- The second button is disabled and counts down for 60 seconds after each request, then becomes "Send a new code". After it is used, the paragraph stays as it is and the countdown restarts.
+- The second button is disabled after each request, then becomes "Send a new code". The wait is 30 minutes since USE-31; it was 60 seconds. After it is used, the paragraph stays as it is and the wait restarts.
 - On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
 - Whenever a new code is requested, by "Send a new code" or by "Change" followed by "Send code", the code field is emptied and any error under it is removed. An old code and its error never show beside a newly sent code.
 
@@ -382,9 +391,9 @@ Stitch: Sign in - Code, and Sign in - Code error.
 | | |
 |---|---|
 | Subject | Your Tuckaway sign-in code |
-| Body | Your Tuckaway sign-in code is {code}. It works once and expires in 10 minutes. If you didn't ask for it, you can ignore this email. |
+| Body | Replaced in USE-31: see [5. Sign-in email](#5-sign-in-email). Was "Your Tuckaway sign-in code is {code}. It works once and expires in 10 minutes. If you didn't ask for it, you can ignore this email." |
 
-Plain text, the code on its own line in a large size, no link and no image.
+Plain text, the code on its own line in a large size, no link and no image. Since USE-31 the password-reset email carries the code too, with the same subject: see [6. Reset email](#6-reset-email).
 
 ### Desktop
 
@@ -2381,6 +2390,8 @@ The owner downloads everything they have saved, as zip files other tools can rea
 
 Stitch: Settings - Export section; Export - Ready, 5 parts; Export - Building part 2 of 5; Export - Part 2 of 5 ready to save; Export - Part 2 saved, next part; Export - Finished, 4 images missing; Export - Weekly image limit; Export - Leave confirm; Export - Stopped, account changed; Export - Building part 2 of 5, dark; Export - Ready, one part, desktop. The other states are in the tables below, in words.
 
+USE-58 changes this page in five places: the image line of the explanation, the rows and lines for images left out of a part, the Done total and its line, and two announcements. The changed copy is marked "(USE-58)" below. The full spec is [Export: files that couldn't be cleaned (USE-58)](#export-files-that-couldnt-be-cleaned-use-58), and where the two differ it wins.
+
 ### Decisions
 
 - **A page, not a sheet.** `/export`, a page of the signed-in app, laid out as the import page is. An export can take many minutes, comes in parts, and must ask before it is left; a sheet suits none of that.
@@ -2432,7 +2443,7 @@ The section shows the same way in every state of the settings page; it reads not
 |---|---|---|
 | Heading | `heading`, 24px below the top bar | Download everything |
 | Paragraph | 12px below. `body-sm`, `muted` | Everything you've saved, as files other apps can open. Your browser saves them where it saves downloads. |
-| What's in it | 16px below. Three quiet lines: 16px icon, 8px gap, `meta`, `muted`, 8px apart | (list icon) Your items, with links, notes, titles, summaries, tags, read text and dates / (bookmark icon) Your links as a bookmarks file most browsers can import / (image icon) Every image, as it was saved |
+| What's in it | 16px below. Three quiet lines: 16px icon, 8px gap, `meta`, `muted`, 8px apart | (list icon) Your items, with links, notes, titles, summaries, tags, read text and dates / (bookmark icon) Your links as a bookmarks file most browsers can import / (image icon) Every image as it was saved, without location, time or device details (USE-58; was "Every image, as it was saved") |
 | Not encrypted | 20px below. 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`. No box, no fill, no colour: the icon and the words carry it, as the token warning does | These files aren't encrypted. Anyone who opens them can read everything you've saved, including your notes and images. |
 | Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Your export |
 | Then | The plan block for the state, below | |
@@ -2490,7 +2501,7 @@ The architect's state numbers are in brackets.
 | Heading | Part 2 of 5 is ready (one part: "Your export is ready") |
 | Paragraph | Save it now. The next part is built after this one is saved. (last part: "Save it now. It's the last part." One part: "Save it now.") |
 | Progress bar | As while building |
-| Summary rows | This part 246 MB / Images in it 610 / Couldn't download 0 (above zero: `danger` with the error icon). Part 1 adds a first row "Items 3,012" |
+| Summary rows | This part 246 MB / Images in it 610 / Couldn't download 0 (above zero: `danger` with the error icon). Part 1 adds a first row "Items 3,012". Since USE-58, a row "Can't be exported 2" follows "Couldn't download" when above zero |
 | Primary button, 20px download icon | Save part 2 of 5 (one part: "Save export") |
 | File name, 8px below, `meta`, `muted`, left aligned, wrapping anywhere | tuckaway-export-2026-12-06-part-2-of-5.zip (one part: tuckaway-export-2026-12-06.zip) |
 | Outlined button | Cancel export |
@@ -2498,7 +2509,7 @@ The architect's state numbers are in brackets.
 - The press is a plain download of the built file. The file name's date is the device's own date when the export started.
 - Sizes here are exact: the part is built.
 
-**Some images missing in a part** [9]. Part ready, with a count above zero. Under the summary rows, 12px below, a line with a 16px error icon in `meta` `muted`: "3 images couldn't be downloaded. Save the part as it is, or try them again first." Between the primary and the cancel button, an outlined button "Try the 3 again", which fetches only those images and builds the part again (status and heading return to Building). Saving as it is lists them in the part's `missing.json`, as the plan says.
+**Some images missing in a part** [9]. Part ready, with a count above zero. Under the summary rows, 12px below, a line with a 16px error icon in `meta` `muted`: "3 images couldn't be downloaded. Save the part as it is, or try them again first." Between the primary and the cancel button, an outlined button "Try the 3 again", which fetches only those images and builds the part again (status and heading return to Building). Saving as it is lists them in the part's `missing.json`, as the plan says. Since USE-58, "Try the 3 again" counts and fetches only images that couldn't be downloaded. Images whose files can't be cleaned are counted apart, as "Can't be exported", have their own line, and are never tried again: see [USE-58](#export-files-that-couldnt-be-cleaned-use-58).
 
 **Part saved** [7]. Stitch: Export - Part 2 saved, next part. Shown after "Save part n of M" for every part but the last.
 
@@ -2508,7 +2519,7 @@ The architect's state numbers are in brackets.
 | Heading | Ready for part 3 of 5 |
 | Paragraph | If your browser asked where to save part 2, finish that first. Part 2 is let go when part 3 starts, so this device doesn't hold both. |
 | Progress bar | The whole export's share done |
-| Summary rows | Parts saved 2 of 5 / Images exported 1,210 of 2,980 / Couldn't download 0 (whole export so far) |
+| Summary rows | Parts saved 2 of 5 / Images exported 1,210 of 2,980 / Couldn't download 0 (whole export so far) / Can't be exported 2 (whole export so far, only above zero; USE-58) |
 | Primary button | Build part 3 of 5 |
 | Outlined button, 20px download icon | Save part 2 again |
 | Outlined button | Cancel export |
@@ -2522,13 +2533,13 @@ The page cannot know whether the file reached the disk (a save dialog can be can
 | Status line (check-circle, `foreground`) | Done |
 | Heading | Export finished |
 | Paragraph | 3,012 items and 2,976 images in 5 files, named tuckaway-export-2026-12-06-part-1-of-5.zip and so on. (one part: "214 items and 38 images in tuckaway-export-2026-12-06.zip.") |
-| Summary rows | Items / Images / Files / Images missing (only above zero, `danger` with the error icon) |
-| Missing line, only above zero (16px error icon, `meta`, `muted`) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. |
+| Summary rows | Items / Images / Files / Images not included (only above zero, `danger` with the error icon; USE-58, was "Images missing") |
+| Missing line, only above zero (16px error icon, `meta`, `muted`) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. Since USE-58 the line names only the reasons that apply, including files that can't be cleaned: see [USE-58](#export-files-that-couldnt-be-cleaned-use-58) |
 | Not encrypted, 20px below (warning-triangle, `body-sm` weight 500, `foreground`) | These files aren't encrypted. Keep them somewhere only you can open, and delete copies you don't need. |
 | Primary button | Done (goes to Settings and drops everything held) |
 | Outlined button, 20px download icon | Save part 5 again (one part: "Save again") |
 
-"Images missing" adds the plan's missing images and those that could not be downloaded. The reason is said in words; no id, title or list is shown.
+"Images not included" adds the plan's missing images, those that could not be downloaded and those that can't be exported (USE-58). The reason is said in words; no id, title or list is shown.
 
 **Weekly image limit** [10]. Stitch: Export - Weekly image limit (before starting).
 
@@ -2614,9 +2625,9 @@ One polite status region and one alert region, as on the import page. Nothing el
 |---|---|---|
 | Counting finished | status | Ready to export: 3,012 items and 2,980 images, in 5 parts. (one part: "…, in one file.") |
 | Export starts | status | Export started. |
-| A part is ready to save | status | Part 2 of 5 is ready to save. (one part: "Your export is ready to save.") |
+| A part is ready to save | status | Part 2 of 5 is ready to save. (one part: "Your export is ready to save.") Since USE-58, followed by how many images couldn't be downloaded and how many can't be exported, each only above zero: see [USE-58](#export-files-that-couldnt-be-cleaned-use-58) |
 | Part sent to downloads | status | Part 2 of 5 sent to your downloads. |
-| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero) |
+| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero; the number is the "Images not included" total, USE-58) |
 | Connection lost | alert, once | Connection lost. The export carries on when you're back online. |
 | Back online | status | Export resumed. |
 | Weekly limit reached part-way | alert | Weekly image limit reached. Parts 1 and 2 are saved. |
@@ -2676,6 +2687,162 @@ Two places where this design asks for something the plan does not yet say:
 - **Starting again after a stop** begins from part 1, so images of parts already saved count again against the weekly limit. Kept as planned, decided by the owner on 6 December 2026.
 - **The token label per item** ("saved with") is not exported, as the plan proposes; decided by the owner on 6 December 2026. Nothing on the screen depends on it.
 - **Build the next part by a press** (variant B) is the designer's recommendation, decided by the owner on 6 December 2026; variant A is listed above.
+
+## Export: files that couldn't be cleaned (USE-58)
+
+Since USE-58 every image in an export is a clean copy. The browser removes location, time and device details from each image before writing it into the zip, with the same cleaner the worker uses on stored images (the architect's plan in USE-58, "Agent notes: architect's plan", step 7). A file that is damaged, or whose bytes are not really JPEG, PNG or WebP, can't be cleaned. The owner decided on 7 December 2026 (question 54) that such a file is left out of the export and named in the part's `missing.json`, never exported as it is. The app's own pages redraw every picture they save, so only another client (one using a capture token, or a direct upload) can store such a file. These states are rare.
+
+Only the export page changes. Everything else in [Export (USE-46)](#export-use-46) stands, and the copy this section changes is marked "(USE-58)" there. Where the two differ, this section wins.
+
+Stitch: Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported; Export - Finished, 5 images not included. Both phone width, light theme. The other states are in the tables below, in words.
+
+Copy in the tables is exact. Counts have thousands separators, as everywhere on the page.
+
+### Decisions
+
+- **Two kinds of left-out image, counted apart.** "Couldn't download" stays for images that another try can fetch. "Can't be exported" is new, for an image whose whole file arrived but can't be cleaned: another try would fetch the same bytes. It is the same split as the import page's "Couldn't upload" and "Can't be imported".
+- **"Try the N again" counts and fetches only images that couldn't be downloaded.** When every image left out of a part can't be exported, there is no try button. An image that can't be exported is never fetched again, so it never counts against the weekly image limit a second time (architect's plan).
+- **"Can't be exported" shows only above zero.** "Couldn't download 0" keeps showing, as today. A "Can't be exported 0" row on every part would raise a question that almost never applies.
+- **The reason is said plainly, privacy first:** "damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed". "Any", because the page can't tell whether such a file holds any. The page never uses the words "clean", "corrupt", "unsupported" or "invalid". The owner knows the result as "location removed" (the add box) and as "no location, time or device details" (this issue).
+- **Done keeps one total, renamed "Images not included".** An image left out on purpose is not missing. The line under the total names only the reasons that apply. Plan ready keeps "Images missing", where it means files that weren't found.
+- **The explanation says what the images are now.** "Every image, as it was saved" becomes "Every image as it was saved, without location, time or device details". The architect offered this line as optional (plan section 6, item 4). It is taken because the old line no longer describes what is exported, and because the owner should learn it before starting, not from README.txt.
+- **Part ready's announcement says what was left out.** When a part is ready, focus moves to "Save part n of M", past the lines under the rows. So the announcement now says how many images couldn't be downloaded and how many can't be exported. This covers download failures too, which USE-46 announced only at Done, so a screen reader user hears of them while "Try the N again" can still help.
+- **Building doesn't change.** A file that can't be cleaned is known after its first download, but nothing shows it while the part builds, and the three columns stay three. It first shows when the part is ready, with its reason.
+- **No list of the images**, as in USE-46: counts and reasons only, never an item id, title or file name. The ids are in `missing.json`.
+
+### 1. The explanation
+
+| Element | Text |
+|---|---|
+| What's in it, third line (image icon, `meta`, `muted`) | Every image as it was saved, without location, time or device details |
+
+- Was "Every image, as it was saved". The other two lines, the "not encrypted" warning and the Settings section are unchanged.
+- The line ships with the export's cleaning and never before it: until then it would be untrue.
+- It makes the same promise as the issue's title. A colour profile, kept whole by the owner's decision of 7 December 2026 (question 55), describes the colour space, not the photo, though an unusual camera or editor can write its own name in it. The plan's update to threat 48 records that.
+
+### 2. Building part n of M
+
+No change. "Couldn't download" counts only images that couldn't be downloaded, and "Images" and "Size" count only images put in the part. An image that can't be exported is neither counted nor announced while the part builds.
+
+### 3. Part ready
+
+Stitch: Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported.
+
+Summary rows, in this order:
+
+| Row | Shown | Value |
+|---|---|---|
+| Items | Part 1 only | 3,012 |
+| This part | Always | 246 MB |
+| Images in it | Always | 605 |
+| Couldn't download | Always | 3. Above zero: `danger`, with the 16px error icon after it |
+| Can't be exported | Only above zero | 2, `danger`, with the 16px error icon after it |
+
+Lines under the rows. Each is a 16px error icon, 8px gap, `meta`, `muted`, as today. The first is 12px below the last hairline; the second, when both show, is 8px below the first.
+
+| Line | Count | Text |
+|---|---|---|
+| Couldn't download (unchanged) | Several | 3 images couldn't be downloaded. Save the part as it is, or try them again first. |
+| | One | 1 image couldn't be downloaded. Save the part as it is, or try it again first. |
+| Can't be exported (new) | Several | 2 images can't be exported. Their files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. Trying again won't help. |
+| | One | 1 image can't be exported. Its file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed. Trying again won't help. |
+
+Buttons, stacked on a phone and side by side from 768px, as today:
+
+| Left out of this part | Buttons, in order |
+|---|---|
+| Nothing | Save part 2 of 5 (the file name under it), Cancel export. Unchanged |
+| Some couldn't be downloaded, whether or not some can't be exported | Save part 2 of 5, Try the 3 again (one: "Try it again"), Cancel export. The number is "Couldn't download" only |
+| Only images that can't be exported | Save part 2 of 5, Cancel export. No try button |
+
+- "Try the 3 again" fetches only the images that couldn't be downloaded and builds the part again, as today. Images that can't be exported are not fetched again. After the build they are still counted under "Can't be exported" and still named in the part's `missing.json`.
+- An image that is tried again, arrives whole and can't be cleaned moves from "Couldn't download" to "Can't be exported".
+- One part: the same rows, lines and buttons, under "Your export is ready", with "Save export".
+- The status line and heading don't change: the part is ready.
+
+### 4. Part saved
+
+| Row | Shown | Value |
+|---|---|---|
+| Parts saved | Always | 2 of 5 |
+| Images exported | Always | 1,210 of 2,980 |
+| Couldn't download | Always | 3: the whole export so far, as today |
+| Can't be exported | Only above zero | 2: the whole export so far, `danger` with the error icon |
+
+No line and no new button: Part ready has just explained both counts.
+
+### 5. Done
+
+Stitch: Export - Finished, 5 images not included.
+
+| Element | Text |
+|---|---|
+| Summary rows | Items 3,012 / Images 2,975 / Files 5 / Images not included 5 |
+| Images not included | Only above zero, `danger` with the error icon. The plan's missing images, plus those that couldn't be downloaded, plus those that can't be exported. Was "Images missing" |
+| Paragraph | Unchanged. Its image count is the images in the export |
+
+The line under the rows (16px error icon, `meta`, `muted`, 12px below the rows) names the reasons that apply. Below, "missing" means the plan's missing images plus those that couldn't be downloaded, as in USE-46's line.
+
+| Left out | Text |
+|---|---|
+| Only missing, several (unchanged) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. |
+| Only missing, one (unchanged) | 1 image couldn't be included: its file was missing or didn't download completely. Its item is in the export, marked as missing an image. |
+| Only can't be exported, several | 2 images couldn't be included: their files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. Their items are in the export, marked as missing an image. |
+| Only can't be exported, one | 1 image couldn't be included: its file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed. Its item is in the export, marked as missing an image. |
+| Both | 5 images couldn't be included. 3 files were missing or didn't download completely. 2 files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. Their items are in the export, marked as missing an image. |
+
+- In "Both" each sentence takes its own number, so either can be singular: "1 file was missing or didn't download completely." and "1 file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed." The first number is the total, at least 2.
+- "Trying again won't help." is not said at Done: nothing there offers a try.
+- An export without images is unchanged: it downloads no image.
+
+### 6. Announcements
+
+Two rows of the USE-46 table change. Every other row, and every rule about the two regions, stays.
+
+| Moment | Region | Text |
+|---|---|---|
+| A part is ready to save | status | "Part 2 of 5 is ready to save." (one part: "Your export is ready to save."), then, each only above zero and in this order, " 3 images couldn't be downloaded." (one: " 1 image couldn't be downloaded.") and " 2 images can't be exported." (one: " 1 image can't be exported."). One announcement |
+| Finished | status | "Export finished.", then, above zero, " 5 images couldn't be included." (one: " 1 image couldn't be included."). The number is the "Images not included" total |
+
+Examples: "Part 2 of 5 is ready to save. 3 images couldn't be downloaded. 2 images can't be exported." and "Your export is ready to save. 1 image can't be exported."
+
+- Never announced: an image found not to clean while the part builds, as no single image is.
+- Focus is unchanged. A ready part puts focus on "Save part n of M"; "Try the N again" puts it on the `h1`. Tab goes from "Save part n of M" to "Try the N again", then "Cancel export".
+
+### 7. Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** With both lines showing, the top of "Save part 2 of 5" is about 590px down (about 640px on part 1, which adds the Items row): still in the lower half of a 390 by 844 screen, in thumb reach. Buttons stay in the page flow, never pinned.
+- **Desktop.** The 640px column. "Save part 2 of 5", "Try the 3 again" and "Cancel export" side by side, as today.
+- **320px.** "Can't be exported" and its number stay one row; the lines wrap; nothing scrolls sideways.
+- **200% text.** The number drops under "Can't be exported" when the two don't fit, as in every summary row. The can't-be-exported line runs to about ten lines at 320px, and is never cut short or folded away. Icons keep their size and stay level with the first line.
+- **Dark theme.** Tokens only. `danger` on `background` is 6.9 to 1 light and 9.1 dark; `muted` 5.6 and 6.9.
+- **Not by colour alone.** Each count has its label and the error icon; each line has the icon and words.
+
+### 8. Do not approximate
+
+- "Try the N again" counts and fetches only images that couldn't be downloaded. An image that can't be exported is never in its number and never fetched again.
+- No try button when every image left out of a part can't be exported.
+- "Can't be exported" in Part ready and Part saved only above zero; "Couldn't download" always, as today.
+- The reason exactly: "damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed". Never "clean", "corrupt", "unsupported", "invalid" or "unsafe".
+- "Trying again won't help." in Part ready's can't-be-exported line, and nowhere at Done.
+- Done's row is "Images not included". Plan ready's stays "Images missing".
+- The Done line names only the reasons that apply.
+- Part ready's announcement carries both counts when they are above zero.
+- No item id, title, address or file name of a left-out image on the page, in an announcement or in an attribute.
+- "Without location, time or device details" in the explanation only once the export cleans every image.
+
+### 9. For the developer
+
+- **Progress while building.** Count each image toward "Size" and the bar by its planned size, as now, not by the size of its clean copy. Cleaning makes most files a little smaller, and the bar should still reach the end of the part when every image is in. An image left out adds nothing, as now.
+- **README.txt** is the developer's (the plan's section 2). Suggested words, so it matches the page:
+  - For `images/ITEM-ID.EXT`: "Each image as it was stored, without location, time or device details, comments or thumbnails. The picture itself is not recompressed. The extension comes from the file's own bytes: jpg, png or webp."
+  - For `missing.json`, headed "missing.json, in a part where images were left out": "{ "part": n, "missing": [ item ids ] }: images planned for this part that are not in it, because their files didn't download completely, or are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them couldn't be removed. Those items are still in items.json."
+- Whether `missing.json` gives a reason for each id is the architect's choice. The page needs only the two counts.
+
+### Decided by the owner (USE-58)
+
+- **A file that can't be cleaned is left out of the export and named in `missing.json`**, never exported as it is: decided by the owner on 7 December 2026 (question 54).
+- What the clean-up drops (question 53) and keeping colour profiles whole (question 55): decided by the owner on 7 December 2026. Nothing on the page depends on them.
 
 ## Turning "Don't analyze" on stops waiting items (USE-54)
 
@@ -2840,6 +3007,222 @@ Nothing new to draw.
 - The "Not analyzed" paragraphs without "as you chose when saving", and without a claim that nothing was sent.
 - An import the setting stopped shows no Read, Waiting or Couldn't read counts.
 
+## Sign-in codes that can't be used against you (USE-31)
+
+Anyone who knows the owner's address can ask the sign-in service for a code or a password reset for it. From USE-31 an address has at most one live code: while a code is live, every request for that address is refused before anything is made or sent, so the code the owner holds keeps working. Every email such a request can cause carries a working code, the password-reset email included. Codes are 10 digits and work for 30 minutes, and a new one can be sent 30 minutes after the last. The architect's plan is in USE-31 ("Agent notes: architect's plan"); its section 6 lists the six states covered here.
+
+The owner decided on 7 December 2026: a code lives 30 minutes and the request interval is also 30 minutes (59); codes are 10 digits (60); no CAPTCHA (61).
+
+Stitch: Sign in - Code, 10 digits, wait 30 minutes; Sign in - Code, service busy; Sign in - Code, service busy, dark; Sign in - Code, short wait (variant, not taken). All phone width. The email step, the wrong-length error and the two emails change words only and are specified here.
+
+Copy in the tables and the email blocks is exact. In the emails, `{code}` stands for the 10 digits; the templates write `{{ .Token }}`.
+
+### Decisions
+
+- **One reply for every outcome of a code request.** Unchanged from USE-12, and still the rule now that the browser asks the sign-in service itself. Sent, already live, no such account, too many requests or any other refusal: the code step shows the same paragraph. Only a request that never reached the service shows "Something went wrong. Check your connection and try again." on the email step, as today.
+- **The paragraph says where the code is, not that one was just sent.** While a code is live a new request sends nothing, so "a code is on its way" would be untrue for an owner who asks twice. "You'll find a code in your email" is true either way.
+- **Nobody else is mentioned.** No screen and no email says or suggests that someone other than the reader asked for a code. The emails say "If you didn't ask for it", which leaves the judgement to the reader.
+- **"Send a new code" waits the full 30 minutes, counted in minutes.** See the variant table under [2](#2-send-a-new-code-and-the-wait).
+- **"Busy" is not a verdict on the code.** The code was never checked, so the field is not marked wrong: no red, no error icon, the clock icon and `pending` instead, and focus goes to "Sign in", the next thing to press.
+- **Ten digits as one unbroken run,** in the email and in the field. Copying with a long press, the mail app's code detection and the browser's code autofill all need one run; a space would make it two words.
+- **Both emails have the subject "Your Tuckaway sign-in code".** The newest code can be in either, and "use the newest code" must lead the owner to it. The reset email says in its body why it came.
+- **"Use the newest code", without "or the one before if that fails".** The plan proposes the longer wording as a measure for threat 149 (two requests at the moment the interval opens each send a code, and only the one saved last works). The service saves each code just after its email is accepted, so the newest email nearly always holds the code that works. The extra clause would put doubt into every sign-in for a race that needs two requests within about a second, and a person holding two codes sent at the same moment can try both. For the architect to agree and to reflect in threat 149.
+
+### 1. Code step, the paragraph
+
+Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as before: 16px below "Check your email", `body-sm`, `foreground`.
+
+| Element | Text |
+|---|---|
+| Paragraph | If this address has an account, you'll find a code in your email. A code works for 30 minutes, and no new one is sent while an earlier one still works. Use the newest code you have. |
+
+- Shown after every code request that reached the sign-in service, whatever it answered: after "Send code", after "Send a new code", and after "Change" then "Send code". Nothing on the step changes with the answer.
+- It replaces "If this address has an account, a code is on its way. Codes can be requested once a minute."
+- It is text only. At 320px and at 200% text it wraps onto many lines; the field and buttons move down and the page scrolls.
+
+### 2. "Send a new code" and the wait
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Wait 30 minutes | Disabled for 30 minutes after this page's request, counting down in minutes. Stitch: Sign in - Code, 10 digits, wait 30 minutes | **Taken** (designer's recommendation). A press during the wait would almost always send nothing, because the live code keeps working until it is used or expires. The 30 matches "A code works for 30 minutes" just above it |
+| B. Wait 60 seconds, then explain | Usable after 60 seconds as before, with a line under it: "Pressing this sends nothing until 30 minutes after the last code." Stitch: Sign in - Code, short wait (variant, not taken) | Not taken. It offers a press that is known to do nothing for most of half an hour, and the screen after such a press looks the same as after a press that sent a code |
+
+| Moment | Label | State |
+|---|---|---|
+| Right after a request | Send a new code in 30 minutes | Disabled, `muted` label |
+| Every minute after that | Send a new code in 29 minutes, … Send a new code in 2 minutes | Disabled |
+| Last minute | Send a new code in 1 minute | Disabled |
+| Wait over | Send a new code | Usable, `accent` label |
+| While sending | Sending… | As before |
+
+- **Minutes, not seconds.** The number is the minutes left, rounded up: 30 for the first minute, 1 for the last. It changes once a minute. A count of seconds ticking for half an hour is noise on a calm screen.
+- **The wait is 1,800 seconds (`RESEND_WAIT_SECONDS`), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
+- **It restarts with every request from this page,** as before, including "Change" then "Send code". The email step's "Send code" is never held back, so a mistyped address can always be put right. A request for an address whose code is still live sends nothing, and the step says the same paragraph.
+- **A reload starts afresh** on the email step, as before.
+- **Said once, when the wait ends:** "You can send a new code now." through the existing status region. The changing label is not announced.
+- **A code used on another device** reopens the service's interval at once, so that device or this one can get a new code straight away. A page that asked before the other device signed in still counts down; "Change" then "Send code" on it, or a reload, sends a new code sooner. Nothing on screen says so: it is rare and the owner is already signed in on the other device.
+
+### 3. Code step, service busy
+
+Stitch: Sign in - Code, service busy; Sign in - Code, service busy, dark.
+
+Shown when the code check is answered `over_request_rate_limit`: the service turned the check away before looking at the code. Every other failure of the check still shows "That code is wrong or has expired."
+
+| Part | Spec |
+|---|---|
+| Place | Under the code field, where its error goes: 8px below the field. It is the field's Notice (see Text field under [Components](#components)) |
+| Look | 16px clock icon, top-aligned with the first line; 8px gap; text in `label` size, weight 400. Icon and text in `pending`. Never `danger` |
+| Field | Keeps its border: 1px `border-strong`, or 2px `accent` while focused. Not marked invalid (`aria-invalid` not set). The code stays in it |
+| Announced | When it appears, from the field's alert region, as errors are |
+| Focus | Moves to "Sign in". It does not move to the field: nothing in it needs changing, and on a phone the keyboard would come back up over the message |
+| Cleared | By the next answer to "Sign in", and when a new code is requested, as errors are |
+
+| Element | Text |
+|---|---|
+| Notice, sign-in service busy | Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. |
+
+- "Try the same code again": a new code would not help, and none is sent while this one is live.
+- It does not say why the service is busy or who else is signing in. The README tells the owner what to do if it keeps happening (Attack Mode).
+- It is the same for every address and every code, so it reveals nothing about any account.
+
+### 4. Ten-digit codes and the field
+
+| Element | Text |
+|---|---|
+| Email step, helper | We'll email you a 10-digit code. There is no password. |
+| Code field, label | 10-digit code |
+| Error, not 10 digits | Enter the 10-digit code from the email. |
+
+The field stays one field in the `code` style (Geist Mono 20px, 0.12em letter spacing), full width, not a box per digit.
+
+| Behaviour | Spec |
+|---|---|
+| Grouping | None. The digits show as one run, as typed. No space or dash is ever added |
+| Spaces and invisible characters | Removed as they arrive, typed or pasted: spaces, tabs, line breaks, non-breaking spaces, zero-width spaces and joiners. The server removes the same before it checks the code. A code pasted with a space in the middle becomes one run |
+| Anything else pasted | Kept, so the "not 10 digits" error can say what is wrong. The field never guesses which digits were meant |
+| Length limit | None: no `maxlength`. A paste that starts with a space or ends with a line break must not be cut short before the spaces are removed |
+| Keyboard | `type="text"` and `inputmode="numeric"`: the number pad on a phone. Not `type="number"`, which drops leading zeros and adds arrows |
+| Autofill | `autocomplete="one-time-code"`, so a browser that offers codes from the mail app can fill it. `name="code"`, `autocapitalize="none"`, `spellcheck="false"`, as before |
+| When it is checked | When "Sign in" is pressed, as before. Nothing is said while typing |
+| Width | Ten digits are 144px wide at the default text size and fit every phone. At 200% text they are 288px, and on a phone the field's margins and padding grow with the text too, so the digits are wider than the field. The field keeps its width and its text scrolls inside it, as a long address does in the email field; the caret reaches every digit. In the 400px desktop column they fit |
+
+- An 8-digit code from an old email gets "Enter the 10-digit code from the email.", which points to the new email.
+
+### 5. Sign-in email
+
+Supabase sends HTML only. The plain text below is what the email reads as, and what a mail app that shows text only displays. The template is `supabase/templates/magic_link.html` and, on the hosted project, the "Magic Link" template.
+
+| | |
+|---|---|
+| Subject | Your Tuckaway sign-in code |
+
+Plain text:
+
+```text
+Your Tuckaway sign-in code is
+
+{code}
+
+It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.
+
+If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.
+```
+
+HTML:
+
+```html
+<p>Your Tuckaway sign-in code is</p>
+<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
+<p>It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.</p>
+<p>If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.</p>
+```
+
+- The code is `{{ .Token }}`, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app; copying it still gives one run of digits.
+- "Expires 30 minutes after it was sent", not "in 30 minutes": the email may be read later than it was sent, and the service counts from the sending.
+
+### 6. Reset email
+
+The password-reset email now carries the sign-in code, so a reset request from anyone puts a working code in the owner's inbox instead of only starting the wait. The template is `supabase/templates/recovery.html` and, on the hosted project, the "Reset Password" template. It replaces USE-29's notice, which had no code.
+
+| | |
+|---|---|
+| Subject | Your Tuckaway sign-in code (was "Tuckaway has no passwords to reset") |
+
+Plain text:
+
+```text
+Your Tuckaway sign-in code is
+
+{code}
+
+It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.
+
+This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.
+
+If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.
+```
+
+HTML:
+
+```html
+<p>Your Tuckaway sign-in code is</p>
+<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
+<p>It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.</p>
+<p>This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.</p>
+<p>If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.</p>
+```
+
+- The first three paragraphs are the sign-in email's, word for word, so the two emails look alike in the inbox and in a notification: the code is what matters there.
+- "Was asked for" names nobody. The owner may have asked (the README's check after deploying does), or not.
+- A subject without "sign-in code" would hide the newest code from someone looking for it.
+
+### Where the words go
+
+| Words | Where |
+|---|---|
+| Paragraph, busy notice, "not 10 digits" error, the wait | `src/lib/auth/sign-in-state.ts` (`CODE_SENT_MESSAGE`, a new busy constant, `CODE_FORMAT_MESSAGE`, `RESEND_WAIT_SECONDS` = 1800) |
+| Email step helper, field label, the waiting label in minutes | `src/app/sign-in/sign-in-form.tsx` |
+| Sign-in email | `supabase/templates/magic_link.html`; subject unchanged in `supabase/config.toml` |
+| Reset email | `supabase/templates/recovery.html`; its subject in `supabase/config.toml`, where the comment that groups it with the notices that carry no code must change |
+| Hosted templates and "8-digit", "10 minutes" | The README's hosted settings table (the "Magic Link" and "Reset Password" rows), its line that only the sign-in email may contain a code, and the sign-in steps (architect's plan, section 7) |
+
+### Unchanged
+
+- The email step: heading, field, "Send code" and "Sending…", the padlock line, and its two errors.
+- "That code is wrong or has expired." for every failure of the check other than busy.
+- "Change", the address line, "Sign in" and "Signing in…", the USE-48 lines above the heading, and the line shown on the way to a share.
+- Layout, sizes, the `code` style and the desktop column.
+
+### Phone, desktop, dark, 320px and 200% text
+
+- **Desktop:** the 400px column, starting 20% down the window, as before.
+- **Dark:** tokens only. Stitch: Sign in - Code, service busy, dark. The busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1; the waiting label is `muted` `#A99F92`, 6.9 to 1.
+- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 30 minutes" wraps onto two lines and the button grows; it never clips its label. The code field scrolls its text, as above.
+
+### Accessibility
+
+- Contrast: the busy notice 6.7 to 1 light and 9.3 dark; the waiting label 5.6 and 6.9; the paragraph 16.0 and 14.8.
+- Not by colour alone: busy has the clock icon and its own words and leaves the field's border alone; the wrong-code error keeps its error icon, red border and words.
+- Focus: after busy, "Sign in"; after a wrong or wrong-length code, the field, as before. After a reply, focus is never left on the page itself.
+- Announcements: the busy notice once, from the alert region; "You can send a new code now." once, when the wait ends. The code is never announced and never written into any attribute other than the field's value.
+- Touch targets: unchanged, 52px and 48px buttons and the 44px "Change".
+
+### Do not approximate
+
+- The paragraph word for word. Nothing on the code step changes with the service's answer to a code request.
+- No words, on screen or in either email, that say or suggest that someone else asked for a code.
+- The busy notice is never red and never marks the field as wrong, and focus goes to "Sign in".
+- "Send a new code" waits the full 30 minutes, counted in whole minutes.
+- One run of 10 digits: no grouping in the field or the email, no `maxlength`, spaces and invisible characters removed.
+- Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own, no link, "expires 30 minutes after it was sent", "use the newest".
+
+### Open points (USE-31)
+
+- **Threat 149's fallback wording** is left out (see Decisions above). For the architect to agree.
+- **The code shows in the email's preview line and in phone notifications,** as it does today, now for 30 minutes instead of 10. That lets the owner read it without leaving Tuckaway, and lets anyone who can see the phone's lock screen read it too. Moving the code below a longer first paragraph would keep it out of previews, at the cost of opening the email at every sign-in. Not changed. For the architect to weigh in the threat model, awaiting the owner's decision.
+- **Ten digits in a row can look like a phone number** to some mail apps, which may underline the code and offer to call it. Copying still works with a long press. QA to check on the owner's Android phone, in Gmail.
+- **Noticed, not part of this issue:** the text field's side padding is 1rem until it is focused and 15px when focused or in error. At large text sizes the text jumps sideways when the field takes focus. A separate fix.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -2868,6 +3251,11 @@ Nothing new to draw.
 - A file that holds the owner's data unencrypted says so in plain words before it is made, while it is made, and after.
 - The app never says a file was saved when it only handed it to the browser.
 - A control that a setting pauses is replaced by a sentence that names the setting and links to it. It is never shown disabled, and the sentence never promises what changing the setting would do.
+- A failure that another try can't fix is counted and explained apart from one that it can, and no try is offered for it.
+- When a finished step moves focus to its next action, past the lines that explain the step, its announcement carries what those lines count.
+- A message that is not a verdict on what was typed, such as the sign-in service being busy, never marks the field as wrong. Focus goes to the control to press next.
+- A wait longer than a few minutes is counted in minutes, not seconds.
+- A screen that answers a request for a code says the same thing for every answer, and nothing on screen or in an email suggests that someone else asked.
 
 ## Stitch drift
 
@@ -2910,6 +3298,9 @@ Differences between the renders and this specification. Build to the specificati
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
 - "Import - Running, analysis stopped" (USE-54), checked by eye: it draws a bookmark icon before the wordmark and "Back" at the right of the top bar; neither is there. The line "Keep this screen open until it finishes." is invented; Running's own lines are the text. "Settings - New items, covers waiting items", checked by eye, matches apart from the usual `#FCF9F4` background. "Item - Image, not analyzed" was checked against Stitch's own description, not by eye.
+- The USE-31 renders were checked by eye. The background renders `#FCF9F4` as everywhere. They draw the code with 0.08em letter spacing; it is 0.12em, the `code` style. "Sign in - Code, short wait (variant, not taken)" shows a typing cursor in the field; build nothing from it.
+
+- The USE-58 renders, checked by eye. "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" was made as a variant of "Export - Part 2 of 5 ready to save" and keeps that screen's drift: row labels lighter than `foreground`, the red brighter than `danger`, grey-green hairlines, the `#FCF9F4` background. Otherwise it matches. "Export - Finished, 5 images not included" matches apart from the same red, hairlines and background. The USE-46 render "Export - Finished, 4 images missing" shows the older row label and line; "Images not included" and the tables under USE-58 are the text.
 
 ## Directions considered
 
@@ -2924,6 +3315,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 ## Not designed yet
 
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
+- Showing on an item that its stored file couldn't be cleaned and still holds whatever details it had. Since USE-58 the owner learns of such files only in the export, as counts.
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - "Analyze this" on a single "Not analyzed" item (USE-61), the way back for items the setting stopped.
