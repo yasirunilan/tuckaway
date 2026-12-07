@@ -36,6 +36,10 @@ Rules that every change must keep:
 
 A pull request is merged only when its branch contains the current main, that is when `gh api repos/yasirunilan/tuckaway/compare/main...<head sha> --jq .behind_by` prints `0`. If it prints more, merge main into the branch, without force-pushing (for a Dependabot pull request, comment `@dependabot rebase`), and wait for CI to pass again. The files CI checked are then the files that land on main, so a push to main runs only the secret scan. If a branch that did not contain main is merged anyway, the push to main runs every check.
 
+## Dependency updates
+
+Dependabot opens pull requests every week: one grouped pull request for minor and patch npm updates, one for each major npm update, and one for each GitHub Actions update. It does not offer major updates of `@types/node`, which follows the Node version in `.nvmrc` and moves with it. The team reviews open dependency pull requests once a week. The owner decides only when an update needs a choice (decision 97). A grouped minor and patch update is merged when CI passes on a branch that contains current main. A major update gets a Linear issue and goes through the developer and QA like any other change, in one pull request that may cover several updates; the Dependabot pull requests it replaces are then closed with a one-line reason.
+
 ## What CI runs
 
 GitHub Actions minutes are limited while the repository is private, so each run does only what its change needs. Each run's summary page says which checks ran and why. `gh pr checks` and the run page show it by name: the code checks run in a job named `Code checks and database tests` or in one named `Code checks (no database tests)`, and a job that did not run shows as skipped.
