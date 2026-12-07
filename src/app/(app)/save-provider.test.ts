@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PreviewKeeper } from "@/lib/save/previews";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { SaveProvider, useSave } from "./save-provider";
@@ -10,17 +9,28 @@ import { SaveProvider, useSave } from "./save-provider";
 // The provider's part in letting image previews go (USE-43): it hands the
 // keeper the browser's own revoke and tells it the owner of the shared state.
 // The keeper's rules are tested in src/lib/save/previews.test.ts; this fails
-// if the provider stops telling it. React is mocked so that an effect runs as
-// the provider renders, and the keeper the first render makes is kept for the
-// next, as one mounted provider keeps it across renders.
+// if the provider stops telling it. React is mocked as one mounted provider
+// behaves across renders: state keeps its first value, and an effect runs only
+// when one of its dependencies changed, so a provider that drops `state.owner`
+// from the effect's dependencies, or makes a new keeper on every render, fails.
 
-const kept = vi.hoisted(() => ({ keeper: null as PreviewKeeper | null }));
+const hooks = vi.hoisted(() => ({ states: [] as unknown[], deps: [] as (readonly unknown[] | undefined)[], s: 0, e: 0 }));
 
-vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useEffect: (effect: () => void) => void effect() }));
-vi.mock("@/lib/save/previews", async (original) => {
-  const actual = await original<typeof import("@/lib/save/previews")>();
-  return { ...actual, previewKeeper: (revoke: (url: string) => void) => (kept.keeper ??= actual.previewKeeper(revoke)) };
-});
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
+  useState: (initial: unknown) => {
+    const at = hooks.s++;
+    if (!(at in hooks.states)) hooks.states[at] = typeof initial === "function" ? (initial as () => unknown)() : initial;
+    return [hooks.states[at], () => {}];
+  },
+  useEffect: (effect: () => void, deps?: readonly unknown[]) => {
+    const at = hooks.e++;
+    const before = hooks.deps[at];
+    if (deps && before && deps.length === before.length && deps.every((dep, k) => Object.is(dep, before[k]))) return;
+    hooks.deps[at] = deps;
+    effect();
+  },
+}));
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -32,13 +42,16 @@ function renderFor(owner: string | null, preview?: string) {
     if (preview) previews.track(preview);
     return null;
   }
+  hooks.s = 0;
+  hooks.e = 0;
   renderToStaticMarkup(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner } }, createElement(Child)));
 }
 
 let revoke: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
-  kept.keeper = null;
+  hooks.states = [];
+  hooks.deps = [];
   revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 });
 

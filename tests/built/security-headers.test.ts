@@ -210,18 +210,29 @@ describe("the app's icons (USE-43)", () => {
     expectSecurityHeaders(await send(address), false);
   });
 
-  // A webpack build (`next build --webpack`) leaves both links out of the
-  // unknown-address page; the project builds with Turbopack. See
-  // docs/ARCHITECTURE.md, "An unknown address gets a page with a way home".
+  /** Each `<link>` in a page's head, as its attributes, whatever their order. */
+  function headLinks(body: string): Record<string, string>[] {
+    const head = body.split("</head>")[0];
+    return [...head.matchAll(/<link\b([^>]*)>/g)].map(([, attributes]) =>
+      Object.fromEntries([...attributes.matchAll(/([a-zA-Z-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value])),
+    );
+  }
+
+  // Turbopack and webpack (`next build --webpack`) both link the two icons,
+  // with the attributes in a different order and a different `sizes` on the
+  // favicon (48x48 and 16x16), so neither is pinned.
   it.each([
     ["the sign-in page, signed out", "/sign-in", false],
     ["home", "/", true],
     ["an address no route has", "/no/such/page", true],
   ])("%s links the favicon and the 180 px Apple touch icon", async (_what, address, signedIn) => {
-    const reply = await send(address, { cookie: signedIn ? cookieHeader(owner.jar) : undefined });
-    const head = reply.body.split("</head>")[0];
-    expect(head).toMatch(/<link rel="icon" href="\/favicon\.ico\?[^"]*" sizes="48x48" type="image\/x-icon"\/>/);
-    expect(head).toMatch(/<link rel="apple-touch-icon" href="\/apple-icon\.png\?[^"]*" sizes="180x180" type="image\/png"\/>/);
+    const links = headLinks((await send(address, { cookie: signedIn ? cookieHeader(owner.jar) : undefined })).body);
+    const favicons = links.filter((link) => link.rel === "icon");
+    expect(favicons).toHaveLength(1);
+    expect(favicons[0]).toMatchObject({ href: expect.stringMatching(/^\/favicon\.ico(\?[^/]*)?$/), type: "image/x-icon" });
+    const touch = links.filter((link) => link.rel === "apple-touch-icon");
+    expect(touch).toHaveLength(1);
+    expect(touch[0]).toMatchObject({ href: expect.stringMatching(/^\/apple-icon\.png(\?[^/]*)?$/), sizes: "180x180", type: "image/png" });
   });
 });
 
@@ -410,15 +421,16 @@ describe("addresses the framework would answer before any header is added", () =
     expect(reply.headers.get("x-frame-options")).toBeUndefined();
   });
 
-  // OPEN RISK, threat 180 in docs/THREAT_MODEL.md; awaiting the owner's
-  // decision. A write method on a real file the proxy does not see, under
-  // /_next/static/ or in public/, gets a bare-text 500 with Allow: GET, HEAD.
-  // Next.js sets 405 and then renders a /405 page, then the Pages Router's
-  // /_error (router-server.js, base-server.js renderErrorToResponseImpl); an
-  // app with only the App Router has neither, so it answers 500 "Internal
-  // Server Error". The fixed policy and the companions are on it, no
-  // application code runs and nothing is logged. The files Next.js serves as
-  // routes, the favicon and the Apple touch icon, answer 405. This records
+  // OPEN RISK, threat 180 in docs/THREAT_MODEL.md; accepted in decision 98,
+  // taken on the owner's behalf. A method other than GET or HEAD on a real file the proxy does
+  // not see, under /_next/static/ or in public/, gets a bare-text 500 with
+  // Allow: GET, HEAD. Next.js sets 405 (router-server.js) and goes straight
+  // to renderError(…, '/_error') (base-server.js); renderErrorToResponseImpl
+  // looks only for a /500 page and then the Pages Router's /_error, never a
+  // /405 page. An app with only the App Router has neither, so it answers 500
+  // "Internal Server Error". The fixed policy and the companions are on it,
+  // no application code runs and nothing is logged. The files Next.js serves
+  // as routes, the favicon and the Apple touch icon, answer 405. This records
   // what happens today: when it starts failing, the documents and this test
   // should say so.
   const realFiles = () => {
@@ -433,7 +445,8 @@ describe("addresses the framework would answer before any header is added", () =
       "/icons/icon-192.png",
     ];
   };
-  const WRITES = ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+  // The methods a browser can send, and others Node.js accepts that are not GET or HEAD.
+  const WRITES = ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND", "PURGE", "SEARCH", "LOCK", "MKCOL"];
   // A body only where a browser would send one.
   const bodyFor = (method: string) => (["POST", "PUT", "PATCH"].includes(method) ? "x" : undefined);
 
