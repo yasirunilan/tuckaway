@@ -39,7 +39,7 @@ describe("describe, when the provider answers with an error", () => {
   ])("throws %s as %j after one request, which the SDK does not repeat", async (failure, expected) => {
     // The same answer for every request: if anything sent it again, the meter would show it.
     const { adapter, meter, onUsage, billed } = describer(Array(5).fill(failure));
-    expect(await kindOf(adapter.describe({ kind: "text", text: "a note" }, { onUsage }))).toEqual(expected);
+    expect(await kindOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { onUsage }))).toEqual(expected);
     expect(meter.failed).toHaveLength(1);
     // A refused request bills nothing and nothing is counted for it.
     expect(meter.describe).toEqual([]);
@@ -48,32 +48,32 @@ describe("describe, when the provider answers with an error", () => {
 
   it("lets the SDK repeat a busy answer, waiting as the provider asks, then throws it as busy", async () => {
     const { adapter, meter } = describer(Array(5).fill("rate_limit"), { retryAfterSeconds: 0 });
-    expect(await kindOf(adapter.describe({ kind: "text", text: "a note" }))).toEqual({ kind: "busy", retryAfterMs: 0 });
+    expect(await kindOf(adapter.describe({ kind: "text", source: "note", text: "a note" }))).toEqual({ kind: "busy", retryAfterMs: 0 });
     // The first request and the SDK's two retries.
     expect(meter.failed).toHaveLength(3);
   });
 
   it("passes on the wait a busy provider asked for", async () => {
     const { adapter } = describer(["overloaded"], { retryAfterSeconds: 120 });
-    expect(await kindOf(adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "busy", retryAfterMs: 120_000 });
+    expect(await kindOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "busy", retryAfterMs: 120_000 });
   });
 
   it("describes the item when a busy answer clears within the SDK's own retries", async () => {
     const { adapter, meter } = describer(["rate_limit", null], { retryAfterSeconds: 0 });
-    expect(await adapter.describe({ kind: "text", text: "a note" })).toMatchObject({ status: "ok" });
+    expect(await adapter.describe({ kind: "text", source: "note", text: "a note" })).toMatchObject({ status: "ok" });
     expect(meter.failed).toHaveLength(1);
     expect(meter.describe).toHaveLength(1);
   });
 
   it.each<FakeFailure>(["server", "network"])("throws %s as transient", async (failure) => {
     const { adapter } = describer([failure]);
-    expect(await kindOf(adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "transient" });
+    expect(await kindOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "transient" });
   });
 
   it("counts the billed tokens of a reply that came before a refused request, and none for the refused one", async () => {
     // The first reply is not JSON and is billed; the second request is answered 401.
     const { adapter, meter, onUsage, counted } = describer([null, "key"], { invalidReplies: 1 });
-    expect(await kindOf(adapter.describe({ kind: "text", text: "a note" }, { onUsage }))).toEqual({ kind: "config", setting: "key" });
+    expect(await kindOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { onUsage }))).toEqual({ kind: "config", setting: "key" });
     expect(meter.describe).toHaveLength(1);
     expect(meter.failed).toHaveLength(1);
     expect(counted()).toEqual(fakeBilled(meter));

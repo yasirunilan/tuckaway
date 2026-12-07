@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, MAX_INPUT_CHARS, type AiAdapter } from "@/lib/ai/adapter";
+import { CLOSING, OPENING } from "@/lib/ai/item-message";
 import type { FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
 import { enrichers as realEnrichers } from "@/lib/worker/enrich";
@@ -69,7 +70,7 @@ function recordingAi(step: AiAdapter["describe"] = async () => ({ status: "ok", 
   const embedded: string[] = [];
   const ai: AiAdapter = {
     describe(input, options) {
-      if (input.kind === "text") inputs.push({ text: input.text, url: input.url });
+      if (input.kind === "text") inputs.push({ text: input.text, url: input.source === "page" ? input.url : undefined });
       return step(input, options);
     },
     embed: async (text) => {
@@ -96,14 +97,14 @@ function realAdapter(reply: string) {
   return { model, ai: createAiAdapter({ describe: { model, id: "test/describe" }, embed: null }) };
 }
 
-/** The text of the user message the model was given. */
-function promptText(model: MockLanguageModelV4, call = 0): string {
-  let text = "";
+/** The text parts of the user message the model was given. */
+function promptParts(model: MockLanguageModelV4, call = 0): string[] {
+  const parts: string[] = [];
   for (const message of model.doGenerateCalls[call].prompt) {
     if (message.role !== "user") continue;
-    for (const part of message.content) if (part.type === "text") text += part.text;
+    for (const part of message.content) if (part.type === "text") parts.push(part.text);
   }
-  return text;
+  return parts;
 }
 
 function run(
@@ -269,11 +270,15 @@ describe("a very large page", () => {
     expect(content!.extracted_text.length).toBeGreaterThan(150_000);
     expect(content!.extracted_text.length).toBeLessThanOrEqual(200_000);
     expect(model.doGenerateCalls).toHaveLength(1);
-    // The item text plus the fixed wrapper and the saved address.
-    const sent = promptText(model);
-    expect(sent.length).toBeGreaterThan(MAX_INPUT_CHARS);
-    expect(sent.length).toBeLessThan(MAX_INPUT_CHARS + 200);
-    expect(sent).toContain(`Saved from: ${url}`);
+    // The capped page text and the saved address, as one JSON object between
+    // the app's fixed texts (USE-40), and nothing more.
+    const [opening, item, closing, ...rest] = promptParts(model);
+    expect([opening, closing, rest]).toEqual([OPENING.page, CLOSING, []]);
+    const sent = JSON.parse(item) as { address: string; page: string };
+    expect(Object.keys(sent)).toEqual(["address", "page"]);
+    expect(sent.address).toBe(url);
+    expect(sent.page).toHaveLength(MAX_INPUT_CHARS);
+    expect(`Huge\n\n${content!.extracted_text}`.startsWith(sent.page)).toBe(true);
     const usage = await usageTotal(a);
     expect(usage.input - usageBefore.input).toBe(50);
   });

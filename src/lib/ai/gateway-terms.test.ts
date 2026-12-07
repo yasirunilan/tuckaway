@@ -63,7 +63,7 @@ describe("the gateway settings on outgoing requests", () => {
       readAiConfig({ ...GATEWAY_JOBS, AI_GATEWAY_ONLY_PROVIDERS: "anthropic,openai", AI_GATEWAY_ZERO_DATA_RETENTION: "true" }),
     );
 
-    expect(await adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 })).toMatchObject({ status: "ok" });
+    expect(await adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 })).toMatchObject({ status: "ok" });
     expect(await adapter.embed("a note", { maxRetries: 0 })).toMatchObject({ dimensions: 3 });
 
     const describeCalls = sent.filter((request) => request.url.endsWith("/language-model"));
@@ -79,7 +79,7 @@ describe("the gateway settings on outgoing requests", () => {
     const sent = stubGateway();
     const adapter = createAiAdapterFromConfig(readAiConfig(GATEWAY_JOBS));
 
-    await adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 });
+    await adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 });
     await adapter.embed("a note", { maxRetries: 0 });
 
     const gatewayCalls = sent.filter((request) => /\/(language|embedding)-model$/.test(request.url));
@@ -91,7 +91,7 @@ describe("the gateway settings on outgoing requests", () => {
     const sent = stubGateway();
     const adapter = createAiAdapterFromConfig(readAiConfig({ ...GATEWAY_JOBS, AI_GATEWAY_ONLY_PROVIDERS: "anthropic" }));
 
-    await adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 });
+    await adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 });
     expect(optionsOf(sent.find((request) => request.url.endsWith("/language-model")))?.gateway).toEqual({ only: ["anthropic"] });
   });
 
@@ -108,7 +108,7 @@ describe("the gateway settings on outgoing requests", () => {
     );
 
     // The stub's answer is not one this provider understands; only the request matters here.
-    await adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 }).catch(() => undefined);
+    await adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }).catch(() => undefined);
     expect(sent.length).toBeGreaterThan(0);
     for (const request of sent) {
       expect(request.body).not.toHaveProperty("providerOptions");
@@ -132,7 +132,7 @@ describe("a call the gateway cannot serve under the terms asked for", () => {
     stubGateway(NO_ZDR);
     const adapter = createAiAdapterFromConfig(readAiConfig({ ...GATEWAY_JOBS, AI_GATEWAY_ZERO_DATA_RETENTION: "true" }));
 
-    expect(await failureOf(adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "config", setting: "terms" });
+    expect(await failureOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "config", setting: "terms" });
     expect(await failureOf(adapter.embed("a note", { maxRetries: 0 }))).toEqual({ kind: "config", setting: "terms" });
   });
 
@@ -144,7 +144,7 @@ describe("a call the gateway cannot serve under the terms asked for", () => {
     ]) {
       stubGateway({ status: 403, body });
       const adapter = createAiAdapterFromConfig(readAiConfig({ ...GATEWAY_JOBS, AI_GATEWAY_ZERO_DATA_RETENTION: "true" }));
-      expect(await failureOf(adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "config", setting: "permission" });
+      expect(await failureOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "config", setting: "permission" });
       expect(await failureOf(adapter.embed("a note", { maxRetries: 0 }))).toEqual({ kind: "config", setting: "permission" });
       vi.unstubAllGlobals();
     }
@@ -154,6 +154,6 @@ describe("a call the gateway cannot serve under the terms asked for", () => {
     stubGateway({ status: 400, body: { error: { message: "fake: too long", type: "invalid_request_error" } } });
     const adapter = createAiAdapterFromConfig(readAiConfig(GATEWAY_JOBS));
 
-    expect(await failureOf(adapter.describe({ kind: "text", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "refused" });
+    expect(await failureOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "refused" });
   });
 });

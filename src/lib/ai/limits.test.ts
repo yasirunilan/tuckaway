@@ -189,7 +189,7 @@ describe("a describe reply that is cut at the output limit", () => {
 
   it("handles a cut reply for page text the same way", async () => {
     const { adapter, model } = scripted([{ text: json.slice(0, 30), finish: "length", output: 1000 }, { text: JSON.stringify({ ...whole, extractedText: undefined }) }]);
-    expect(await adapter.describe({ kind: "text", text: "some page" })).toMatchObject({ status: "ok", cut: true, description: { title: whole.title, extractedText: "" } });
+    expect(await adapter.describe({ kind: "text", source: "page", text: "some page", url: "https://example.com/page" })).toMatchObject({ status: "ok", cut: true, description: { title: whole.title, extractedText: "" } });
     expect(model.doGenerateCalls.map((call) => call.maxOutputTokens)).toEqual([MAX_OUTPUT_TOKENS.text, MAX_OUTPUT_TOKENS.text]);
   });
 });
@@ -287,7 +287,7 @@ describe("hidden reasoning", () => {
 describe("every billed describe token", () => {
   it("is reported for an invalid reply, by the fake model and by the adapter", async () => {
     const { adapter, meter, onUsage, total, billed } = fakeAdapter({ invalidReplies: 1 });
-    const result = await adapter.describe({ kind: "text", text: "a note about the garden" }, { onUsage });
+    const result = await adapter.describe({ kind: "text", source: "note", text: "a note about the garden" }, { onUsage });
     expect(result).toMatchObject({ status: "ok", cut: false });
     expect(meter.describe).toHaveLength(2);
     expect(meter.describe[0].outputTokens).toBeGreaterThan(0);
@@ -298,7 +298,7 @@ describe("every billed describe token", () => {
 
   it("is reported for two invalid replies in a row", async () => {
     const { adapter, meter, onUsage, total } = fakeAdapter({ invalidReplies: 2 });
-    expect(await adapter.describe({ kind: "text", text: "a note" }, { onUsage })).toMatchObject({ status: "invalid" });
+    expect(await adapter.describe({ kind: "text", source: "note", text: "a note" }, { onUsage })).toMatchObject({ status: "invalid" });
     expect(fakeBilled(meter).output).toBeGreaterThan(0);
     expect(total()).toEqual(fakeBilled(meter));
   });
@@ -318,13 +318,13 @@ describe("every billed describe token", () => {
     });
     const billed: BilledTokens[] = [];
     const adapter = createAiAdapter({ describe: { model, id: "test/describe" }, embed: null });
-    await expect(adapter.describe({ kind: "text", text: "x" }, { onUsage: (tokens) => billed.push(tokens) })).rejects.toMatchObject({ failure: { kind: "transient" } });
+    await expect(adapter.describe({ kind: "text", source: "note", text: "x" }, { onUsage: (tokens) => billed.push(tokens) })).rejects.toMatchObject({ failure: { kind: "transient" } });
     expect(billed).toEqual([{ inputTokens: 70, outputTokens: 9, embeddingTokens: 0 }]);
   });
 
   it("is reported once: a reply that is used is not counted a second time", async () => {
     const { adapter, meter, onUsage, billed, total } = fakeAdapter();
-    await adapter.describe({ kind: "text", text: "a note" }, { onUsage });
+    await adapter.describe({ kind: "text", source: "note", text: "a note" }, { onUsage });
     await adapter.embed("a note", { onUsage });
     expect(billed).toHaveLength(2);
     expect(total()).toEqual(fakeBilled(meter));
