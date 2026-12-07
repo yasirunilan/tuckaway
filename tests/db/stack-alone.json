@@ -1,0 +1,20 @@
+{
+  "tests/db/budget.test.ts": "changes the AI-credit record, which is read across all accounts, and runs the worker, which claims from both queues",
+  "tests/db/config-answers.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
+  "tests/db/fairness.test.ts": "claims from the job queue and takes the claim lock",
+  "tests/db/image-cleanup.test.ts": "claims from the clean-up queue and runs the worker, which claims from both queues",
+  "tests/db/image.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/imports.test.ts": "claims from the job queue",
+  "tests/db/link-qa.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/link.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/lock-order.test.ts": "claims from both queues and takes the claim lock",
+  "tests/db/queue.test.ts": "claims from the job queue",
+  "tests/db/release.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
+  "tests/db/retry.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
+  "tests/db/search-route.test.ts": "times searches against 1,000 items",
+  "tests/db/skip-ai-waiting.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
+  "tests/db/skip-ai.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
+  "tests/db/stack-lock.test.ts": "tests the stack lock itself, and sets aside test accounts' work",
+  "tests/db/worker-edge.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/worker.test.ts": "runs the worker, which claims from both queues"
+}

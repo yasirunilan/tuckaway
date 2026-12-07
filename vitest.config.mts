@@ -26,7 +26,10 @@ export default defineConfig({
           include: ["tests/db/**/*.test.ts"],
           environment: "node",
           globalSetup: ["tests/db/global-setup.ts"],
-          setupFiles: ["tests/next-globals.ts"],
+          // Holds the lock on the stack for each file, shared or alone
+          // (tests/db/stack-lock.ts), so test runs that share a stack keep
+          // out of each other's queues.
+          setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
           fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 60_000,
@@ -41,7 +44,7 @@ export default defineConfig({
           include: ["tests/built/**/*.test.ts"],
           environment: "node",
           globalSetup: ["tests/db/global-setup.ts", "tests/built/global-setup.ts"],
-          setupFiles: ["tests/next-globals.ts"],
+          setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
           fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 60_000,

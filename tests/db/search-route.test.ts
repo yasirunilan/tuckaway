@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { createServerClient } from "@supabase/ssr";
 import { NextRequest } from "next/server";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { fakeEmbedding } from "@/lib/ai/fake";
@@ -350,6 +351,17 @@ describe("POST /api/search with 1,000 items (line 6)", () => {
     const library = bigLibrary();
     await seedItems(big, library);
     await seedItems(other, library);
+    // Timed against settled tables, as a library saved over weeks would be.
+    // Just after the seeding, the full-text indexes hold unmerged entries and
+    // the planner's statistics predate the 2,000 items, until autovacuum's
+    // next visit, which can fall in the middle of the timing. VACUUM runs
+    // outside any transaction, so it has a connection of its own.
+    const direct = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    try {
+      await direct`vacuum (analyze) public.items, public.item_content, public.item_embeddings`;
+    } finally {
+      await direct.end();
+    }
   }, 240_000);
 
   afterAll(async () => {

@@ -39,15 +39,19 @@ afterAll(async () => {
   await sql.end();
 });
 
-/** Add notes whose jobs became due `secondsAgo` seconds ago. */
+/**
+ * Add notes whose jobs became due `secondsAgo` seconds ago, by the database's
+ * clock: claim_jobs compares with that clock, and a claim made a few
+ * milliseconds later must find a job due "0 seconds ago" due.
+ */
 async function addNotes(user: TestUser, count: number, secondsAgo: number) {
   const jobIds: string[] = [];
   for (let index = 0; index < count; index++) {
     const note = await addNote(user, `note ${index}`);
     jobIds.push(note.jobId);
   }
-  const { error } = await admin.from("jobs").update({ run_after: new Date(Date.now() - secondsAgo * 1000).toISOString() }).in("id", jobIds);
-  if (error) throw new Error(`age jobs: ${error.message}`);
+  const aged = await sql`update public.jobs set run_after = now() - make_interval(secs => ${secondsAgo}) where id = any (${jobIds}::uuid[])`;
+  if (aged.count !== jobIds.length) throw new Error("age jobs: not every job was found");
 }
 
 async function finish(jobs: Claimed[]) {
