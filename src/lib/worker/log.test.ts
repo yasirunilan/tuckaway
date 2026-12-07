@@ -38,6 +38,22 @@ describe("the worker logger", () => {
     expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "job_finished" });
   });
 
+  // USE-52: the settings probe's line and a release that counted.
+  it("keeps a probe's input type and a counted release as codes, and drops anything else in their place", () => {
+    const { lines, log } = capture();
+    log({ event: "config_probe", jobId: JOB, input: "image", outcome: "wrong_setting", ms: 12 });
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "config_probe", jobId: JOB, input: "image", outcome: "wrong_setting", ms: 12 });
+    log({ event: "job_finished", outcome: "released", errorCode: "ai_config", counted: true });
+    expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "job_finished", outcome: "released", errorCode: "ai_config", counted: true });
+    log({ event: "job_finished", input: "Shopping list SENTINEL", counted: "yes SENTINEL" as unknown as true });
+    log({ event: "job_finished", counted: false as unknown as true });
+    expect(lines.slice(2).join("")).not.toContain("SENTINEL");
+    expect(lines.slice(2).map((line) => JSON.parse(line))).toEqual([
+      { source: "worker", event: "job_finished" },
+      { source: "worker", event: "job_finished" },
+    ]);
+  });
+
   it("drops every field that is not on the allow-list", () => {
     const { lines, log } = capture();
     const fields = {

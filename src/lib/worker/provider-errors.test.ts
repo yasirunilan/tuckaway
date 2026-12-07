@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
-import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, type FakeFailure, type FakeMeter } from "@/lib/ai/fake";
+import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, fakeFingerprint, type FakeFailure, type FakeMeter, type FakeSeen } from "@/lib/ai/fake";
+import { PROBE_NOTE, probeInput } from "@/lib/ai/probe";
 
 import type { EnricherRegistry } from "./enrichers/types";
 import { enrichNote } from "./enrichers/note";
@@ -13,13 +14,26 @@ import { runWorker } from "./run";
 // USE-37: what a worker run does with each kind of provider error. The
 // models are the fake ones, so the adapter's classification and the AI SDK's
 // own retries are part of every test. The queue is in memory and keeps
-// attempts, due times and usage as the database functions do; tests/db runs
-// the same rules against the real functions.
+// attempts, due times, places in line, wrong-setting counts and usage as the
+// database functions do; tests/db runs the same rules against the real
+// functions. Since USE-52 a run checks a wrong-setting answer with its
+// settings probes before it stops (src/lib/worker/config-answers.test.ts).
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(999);
 
-type Job = { id: string; itemId: string; note: string; attempts: number; maxAttempts: number; status: "queued" | "running" | "done" | "failed"; dueAt: number; lockToken: string | null; lastError: string | null };
+type Job = {
+  id: string;
+  itemId: string;
+  note: string;
+  attempts: number;
+  maxAttempts: number;
+  status: "queued" | "running" | "done" | "failed";
+  dueAt: number;
+  lockToken: string | null;
+  lastError: string | null;
+  configAnswers: number;
+};
 
 /** The waits fail_job uses, without the random factor: 30 s × 4^(attempts−1), capped at an hour. */
 const backoffMs = (attempts: number) => Math.min(30_000 * 4 ** (attempts - 1), 3_600_000);
@@ -38,6 +52,7 @@ function memoryQueue(count: number) {
     dueAt: 0,
     lockToken: null,
     lastError: null,
+    configAnswers: 0,
   }));
   const stored: Record<string, { title: string; vector: boolean }> = {};
   const find = (job: ClaimedJob) => {
@@ -50,8 +65,12 @@ function memoryQueue(count: number) {
     usage.embedding += spent.embeddingTokens;
   };
   const queue: Queue = {
-    async claimJobs({ limit }) {
-      const due = jobs.filter((job) => job.status === "queued" && job.dueAt <= clock).slice(0, limit);
+    async claimJobs({ limit, skipJobIds }) {
+      // Oldest due first, as claim_jobs orders one account's jobs; skipped jobs take no place.
+      const due = jobs
+        .filter((job) => job.status === "queued" && job.dueAt <= clock && !skipJobIds.includes(job.id))
+        .sort((one, two) => one.dueAt - two.dueAt || one.id.localeCompare(two.id))
+        .slice(0, limit);
       return due.map((job) => {
         job.status = "running";
         job.attempts += 1;
@@ -93,10 +112,19 @@ function memoryQueue(count: number) {
       row.lockToken = null;
       row.lastError = release.code;
       const hold = Math.min(Math.max(release.notBeforeSeconds, 0), 3600) * 1000;
+      if (release.countConfigAnswer) {
+        row.configAnswers += 1;
+        if (row.configAnswers >= 5) {
+          row.status = "failed";
+          row.lastError = "ai_config_repeated";
+          return "failed";
+        }
+      }
       if (release.giveBackAttempt) {
         row.attempts = Math.max(row.attempts - 1, 0);
         row.status = "queued";
-        row.dueAt = clock + hold;
+        // No wait: the job keeps its place in line.
+        if (hold > 0) row.dueAt = clock + hold;
         return "released";
       }
       if (row.attempts >= row.maxAttempts) {
@@ -130,10 +158,10 @@ function memoryQueue(count: number) {
  * An adapter on the fake models. `maxRetries: 0` keeps the SDK from waiting
  * between its own retries of a busy answer; the adapter tests cover those.
  */
-function fakeAi(options: { describe?: (FakeFailure | null)[]; embed?: (FakeFailure | null)[]; retryAfterSeconds?: number; meter?: FakeMeter }) {
+function fakeAi(options: { describe?: (FakeFailure | null)[]; embed?: (FakeFailure | null)[]; retryAfterSeconds?: number; meter?: FakeMeter; seen?: (FakeSeen | null)[] }) {
   const meter = options.meter ?? createFakeMeter();
   const adapter = createAiAdapter({
-    describe: { model: createFakeLanguageModel({ failures: options.describe, meter, retryAfterSeconds: options.retryAfterSeconds }), id: "fake/describe-v1" },
+    describe: { model: createFakeLanguageModel({ failures: options.describe, meter, retryAfterSeconds: options.retryAfterSeconds, seen: options.seen }), id: "fake/describe-v1" },
     embed: { model: createFakeEmbeddingModel({ failures: options.embed, meter, retryAfterSeconds: options.retryAfterSeconds }), id: "fake/embed-v2" },
   });
   const ai: AiAdapter = {
@@ -158,31 +186,56 @@ function run(memory: ReturnType<typeof memoryQueue>, ai: AiAdapter, options: { r
 
 const waiting = (memory: ReturnType<typeof memoryQueue>) => memory.jobs.filter((job) => job.status === "queued");
 const settingLines = (lines: LogFields[]) => lines.filter((line) => line.event === "ai_settings_wrong");
+/** What the fake provider finds in the image probe: the made-up picture, by its length and fingerprint. */
+function probeImageSeen(): FakeSeen {
+  const input = probeInput("image");
+  if (input.kind !== "image") throw new Error("the image probe is an image");
+  return { source: "image", image: { mediaType: input.mediaType, bytes: input.data.length, fingerprint: fakeFingerprint(input.data) } };
+}
+/** What the fake provider found in each request: the oldest note, then the two made-up probes. */
+const ITEM_THEN_PROBES: FakeSeen[] = [{ source: "note", text: "note number 0" }, { source: "note", text: PROBE_NOTE }, probeImageSeen()];
 
 describe("a wrong AI setting", () => {
   it.each<[FakeFailure, string]>([
     ["key", "key"],
     ["model", "model"],
     ["permission", "permission"],
-    ["account", "account"],
     ["google_key", "key"],
     ["gateway_key", "key"],
     ["gateway_no_zdr", "terms"],
-  ])("(%s) stops the run after the first failed call and leaves every item waiting with no attempt used", async (failure, setting) => {
+  ])("(%s) stops the run after the first failed call and both probes, and leaves every item waiting with no attempt used", async (failure, setting) => {
     const memory = memoryQueue(4);
-    const { ai, meter } = fakeAi({ describe: Array(10).fill(failure) });
+    const seen: (FakeSeen | null)[] = [];
+    const { ai, meter } = fakeAi({ describe: Array(10).fill(failure), seen });
     const { result, lines, written } = run(memory, ai);
 
     expect(await result).toMatchObject({ status: "ai_config", claimed: 1, released: 1, failed: 0, retried: 0, done: 0 });
-    // One call, then no other.
-    expect(meter.failed).toHaveLength(1);
+    // One saved item, then the two made-up probes (USE-52), then no other call.
+    expect(meter.failed).toHaveLength(3);
     expect(meter.describe).toHaveLength(0);
-    // Every item is still waiting, none has used an attempt, and none is held back.
-    expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0 && job.dueAt === 0)).toBe(true);
+    expect(seen).toEqual(ITEM_THEN_PROBES);
+    // Every item is still waiting, none has used an attempt or been counted, and none is held back.
+    expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0 && job.dueAt === 0 && job.configAnswers === 0)).toBe(true);
     // One line names the kind of setting, and no line says more.
     expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting }]);
     expect(written.filter((line) => line.includes("ai_settings_wrong"))).toEqual([JSON.stringify({ source: "worker", event: "ai_settings_wrong", step: "describe", setting })]);
+    expect(lines.filter((line) => line.event === "config_probe").map(({ input, outcome }) => ({ input, outcome }))).toEqual([
+      { input: "text", outcome: "wrong_setting" },
+      { input: "image", outcome: "wrong_setting" },
+    ]);
     expect(lines.at(-1)).toMatchObject({ event: "run_finished", outcome: "ai_config" });
+  });
+
+  it("(account) stops the run after the first failed call, with no probe: credit that has run out is never the item's", async () => {
+    const memory = memoryQueue(4);
+    const { ai, meter } = fakeAi({ describe: Array(10).fill("account") });
+    const { result, lines } = run(memory, ai);
+
+    expect(await result).toMatchObject({ status: "ai_config", claimed: 1, released: 1, failed: 0, retried: 0, done: 0 });
+    expect(meter.failed).toHaveLength(1);
+    expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0 && job.dueAt === 0 && job.configAnswers === 0)).toBe(true);
+    expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "account" }]);
+    expect(lines.filter((line) => line.event === "config_probe")).toEqual([]);
   });
 
   describe("a wrong Vercel AI Gateway key, which generateText hands on in another shape", () => {
@@ -195,9 +248,10 @@ describe("a wrong AI setting", () => {
       const { ai, meter } = fakeAi({ describe: Array(10).fill("gateway_key") });
       const { result, lines } = run(memory, ai, { runConcurrency: 2 });
       expect(await result).toMatchObject({ status: "ai_config", released: 2, failed: 0, retried: 0 });
-      expect(meter.failed.length).toBeLessThanOrEqual(2);
+      // At most the round's two calls and the two probes.
+      expect(meter.failed.length).toBeLessThanOrEqual(4);
       expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "key" }]);
-      expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0)).toBe(true);
+      expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0 && job.configAnswers === 0)).toBe(true);
     });
   });
 
@@ -209,7 +263,7 @@ describe("a wrong AI setting", () => {
       memory.advance(60_000);
     }
     expect(waiting(memory)).toHaveLength(3);
-    expect(memory.jobs.every((job) => job.attempts === 0)).toBe(true);
+    expect(memory.jobs.every((job) => job.attempts === 0 && job.configAnswers === 0)).toBe(true);
 
     // The setting is corrected; nothing else is done.
     const { ai } = fakeAi({});
@@ -230,7 +284,8 @@ describe("a wrong AI setting", () => {
     };
     const { result, lines } = run(memory, ai, { runConcurrency: 2, enrichers: slowSecond });
     expect(await result).toMatchObject({ status: "ai_config", claimed: 2, released: 2, failed: 0 });
-    expect(meter.failed).toHaveLength(1);
+    // The first job's call and the two probes.
+    expect(meter.failed).toHaveLength(3);
     expect(settingLines(lines)).toHaveLength(1);
     expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0)).toBe(true);
   });
@@ -240,8 +295,9 @@ describe("a wrong AI setting", () => {
     const { ai, meter } = fakeAi({ describe: Array(10).fill("model") });
     const { result, lines } = run(memory, ai, { runConcurrency: 2 });
     expect(await result).toMatchObject({ status: "ai_config", claimed: 2, released: 2 });
-    // Both were already on their way; nothing came after them.
-    expect(meter.failed.length).toBeLessThanOrEqual(2);
+    // Both were already on their way; after them only the two probes, one of each type.
+    expect(meter.failed.length).toBeLessThanOrEqual(4);
+    expect(lines.filter((line) => line.event === "config_probe")).toHaveLength(2);
     expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "model" }]);
     expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0)).toBe(true);
   });

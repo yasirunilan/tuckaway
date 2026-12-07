@@ -23,6 +23,8 @@ export type JobRow = {
   locked_at: string | null;
   lock_token: string | null;
   last_error: string | null;
+  /** Wrong-setting answers counted as the item's (USE-52). */
+  config_answers: number;
   updated_at: string;
 };
 
