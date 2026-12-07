@@ -17,7 +17,7 @@ import { runWorker } from "@/lib/worker/run";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
-import { NOTES_ONLY } from "./queue-helpers";
+import { getJobForItem, makeDue, NOTES_ONLY } from "./queue-helpers";
 import { totp, wrongCode } from "./totp";
 
 // The authenticator app as a second step at sign-in (USE-49): the real server
@@ -633,9 +633,9 @@ describe("the worker and capture tokens with the authenticator app on", () => {
       body: JSON.stringify({ id, kind: "note", note: "a note saved with a token" }),
     });
     expect((await withJar(undefined, () => captureRoute(request))).status).toBe(201);
-    // Only this job is due; everything else on the stack is parked.
+    // Only this job is due: this file runs alone on the stack (tests/db/stack-alone.json), and its own accounts' other jobs are parked.
     await parkQueuedJobs(a, b, ...extra);
-    await admin.from("jobs").update({ run_after: new Date(Date.now() - 1000).toISOString() }).eq("item_id", id);
+    await makeDue((await getJobForItem(id)).id);
     const createAi = () => createAiAdapterFromConfig(readAiConfig({ AI_DESCRIBE_PROVIDER: "fake" }));
     const result = await runWorker({ queue: createQueue(admin), createAi, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger(() => {}), enrichers: NOTES_ONLY });
     expect(result.done).toBeGreaterThanOrEqual(1);
