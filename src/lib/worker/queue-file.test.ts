@@ -17,6 +17,7 @@ const job: ClaimedJob = {
   attempts: 1,
   maxAttempts: 5,
   lockToken: "00000000-0000-4000-8000-000000000004",
+  priority: 0,
 };
 const PATH = `${A}/file.png`;
 

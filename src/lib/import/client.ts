@@ -69,7 +69,7 @@ export async function checkImport(
   fetcher: Fetcher,
   id: string,
   owner: string,
-): Promise<{ ok: true; counts: ReadCounts; budget: BudgetStatus | null; skipAi: boolean | null } | { ok: false; error: CallError }> {
+): Promise<{ ok: true; counts: ReadCounts; budget: BudgetStatus | null; importsWaiting: number | null; skipAi: boolean | null } | { ok: false; error: CallError }> {
   try {
     const response = await post(fetcher, `/api/imports/${encodeURIComponent(id)}/check`, {}, owner);
     if (response.status !== 200) return { ok: false, error: await errorOf(response) };
@@ -77,8 +77,11 @@ export async function checkImport(
     const parsed = counts.safeParse(body);
     // The daily AI ceiling, while images wait (USE-38). A field that cannot be read is no news.
     const budget = parseBudgetStatus((body as { budget?: unknown } | null)?.budget);
+    // Every imported image still waiting, for the estimate (USE-56). Anything but a whole number is none.
+    const waiting = (body as { importsWaiting?: unknown } | null)?.importsWaiting;
+    const importsWaiting = typeof waiting === "number" && Number.isSafeInteger(waiting) && waiting >= 0 ? waiting : null;
     const skipAi = (body as { skipAi?: unknown } | null)?.skipAi;
-    return parsed.success ? { ok: true, counts: parsed.data, budget, skipAi: typeof skipAi === "boolean" ? skipAi : null } : { ok: false, error: "failed" };
+    return parsed.success ? { ok: true, counts: parsed.data, budget, importsWaiting, skipAi: typeof skipAi === "boolean" ? skipAi : null } : { ok: false, error: "failed" };
   } catch {
     return { ok: false, error: "failed" };
   }

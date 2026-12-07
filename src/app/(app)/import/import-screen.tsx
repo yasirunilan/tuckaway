@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
-import { backlogNote, pausedNow } from "@/lib/budget/notice";
+import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { createImport, type CallError } from "@/lib/import/client";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
@@ -17,7 +17,7 @@ import { callServer } from "@/lib/tokens/call";
 import { usePauseClock } from "../budget-notice";
 import { SignedOut } from "../settings/messages";
 import { BatchView, type Started } from "./batch-view";
-import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, StatusLine } from "./parts";
+import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine } from "./parts";
 
 // The import page below the top bar (USE-24). Wording, measurements and the
 // order of things are in docs/DESIGN.md, "Screenshot import". This part
@@ -147,8 +147,15 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     return setting ? false : undefined;
   }
 
+  /** The note before starting (USE-56), from what the page loaded with: nothing is asked of the server. */
+  function noteFor(analyzed: boolean, chosen: number) {
+    return startNote({ analyzed, budget, chosen, earlier: backlogWaiting });
+  }
+
   async function startNew(chosen: Chosen) {
     if (chosen.choice.kind !== "ok" || starting) return;
+    // As it stands when Import is pressed: shown word for word while uploading.
+    const note = noteFor(!skipAi, chosen.choice.usable.length);
     setStarting(true);
     setStartError(null);
     const importId = crypto.randomUUID();
@@ -164,7 +171,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     }
     const usable = chosen.choice.usable.map((index) => chosen.files[index]);
     const entries = usable.map((file) => entryFor(file, crypto.randomUUID()));
-    setView({ kind: "batch", started: { batch: newBatch(importId, created.skipAi, Date.now(), entries), files: usable } });
+    // The server fixed the batch's choice; a batch it made "don't analyze" has no note.
+    setView({ kind: "batch", started: { batch: newBatch(importId, created.skipAi, Date.now(), entries), files: usable, note: created.skipAi ? null : note } });
   }
 
   function continueOld(record: ImportRecord, files: File[], match: Match) {
@@ -190,7 +198,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       }
     }
     if (entries.length > MAX_FILES) return;
-    setView({ kind: "batch", started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true), files: aligned } });
+    const note = noteFor(!record.skipAi && record.analysisStopped !== true, aligned.filter((file) => file !== null).length);
+    setView({ kind: "batch", started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true), files: aligned, note } });
   }
 
   async function reloadSetting() {
@@ -285,6 +294,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
           <Rechosen
             view={view}
             headingRef={heading}
+            noteFor={noteFor}
             withExtras={withExtras}
             onExtras={setWithExtras}
             onImport={() => continueOld(view.record, view.files, view.match)}
@@ -383,6 +393,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       ) : chosen ? (
         <ChosenBlock
           chosen={chosen}
+          note={chosen.choice.kind === "ok" ? noteFor(!skipAi, chosen.choice.usable.length) : null}
           summaryRef={summary}
           starting={starting}
           error={startError}
@@ -415,6 +426,8 @@ function Spinner() {
 
 type ChosenProps = {
   chosen: Chosen;
+  /** The note before starting (USE-56), or null for none. It follows the switch. */
+  note: StartNote | null;
   summaryRef: RefObject<HTMLParagraphElement | null>;
   starting: boolean;
   error: CallError | null;
@@ -422,7 +435,8 @@ type ChosenProps = {
   onChooseAgain(): void;
 };
 
-function ChosenBlock({ chosen, summaryRef, starting, error, onImport, onChooseAgain }: ChosenProps) {
+/** Exported for tests. */
+export function ChosenBlock({ chosen, note, summaryRef, starting, error, onImport, onChooseAgain }: ChosenProps) {
   const { choice } = chosen;
   const usable = choice.kind === "ok" ? choice.usable.length : 0;
   return (
@@ -452,6 +466,11 @@ function ChosenBlock({ chosen, summaryRef, starting, error, onImport, onChooseAg
           </ErrorLine>
         </div>
       ) : null}
+      {choice.kind === "ok" && note ? (
+        <div className="mt-3">
+          <StartNoteLine note={note} id={START_NOTE_ID} />
+        </div>
+      ) : null}
       {/* Always present, so a failure is announced when it appears. */}
       <div role="alert" className="mt-3 empty:hidden">
         {error === "signed_out" ? <SignedOut /> : error ? <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine> : null}
@@ -459,7 +478,14 @@ function ChosenBlock({ chosen, summaryRef, starting, error, onImport, onChooseAg
       <div className={BUTTONS}>
         {choice.kind === "ok" ? (
           <>
-            <Button variant="primary" onClick={onImport} aria-disabled={starting || undefined} className={`aria-disabled:bg-disabled aria-disabled:text-muted ${BUTTON_WIDTH}`}>
+            {/* The note is heard when the button is reached; the button itself is unchanged. */}
+            <Button
+              variant="primary"
+              onClick={onImport}
+              aria-disabled={starting || undefined}
+              aria-describedby={note ? START_NOTE_ID : undefined}
+              className={`aria-disabled:bg-disabled aria-disabled:text-muted ${BUTTON_WIDTH}`}
+            >
               {starting ? "Starting…" : `Import ${images(usable)}`}
             </Button>
             <Button variant="outlined" onClick={onChooseAgain} className={BUTTON_WIDTH}>
@@ -479,6 +505,8 @@ function ChosenBlock({ chosen, summaryRef, starting, error, onImport, onChooseAg
 type RechosenProps = {
   view: Extract<View, { kind: "rechosen" }>;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** The note before starting for `chosen` images (USE-56). */
+  noteFor(analyzed: boolean, chosen: number): StartNote | null;
   withExtras: boolean;
   onExtras(value: boolean): void;
   onImport(): void;
@@ -488,13 +516,15 @@ type RechosenProps = {
 };
 
 /** After the same images were chosen again (docs/DESIGN.md, "Interrupted import found"). */
-function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
+function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
   const { match, files, record } = view;
   const toImport = match.toImport.size;
   const extras = match.extras.length;
   // An import holds at most 1,000 images, however it grows (threat 109).
   const { extrasFit } = continueRoom(entriesOf(record), match);
   const total = toImport + (withExtras && extrasFit ? extras : 0);
+  // "Also import the 12 that weren't in it" changes the count, so the number can change.
+  const note = total > 0 ? noteFor(!record.skipAi && record.analysisStopped !== true, total) : null;
 
   if (match.matched === 0) {
     return (
@@ -567,12 +597,13 @@ function Rechosen({ view, headingRef, withExtras, onExtras, onImport, onChooseAg
           />
         </div>
       ) : null}
-      <div className="mt-4">
+      <div className="mt-4 flex flex-col gap-2">
         <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted />
+        {note ? <StartNoteLine note={note} id={START_NOTE_ID} /> : null}
       </div>
       <div className={BUTTONS}>
         {total > 0 ? (
-          <Button variant="primary" onClick={onImport} className={BUTTON_WIDTH}>
+          <Button variant="primary" onClick={onImport} aria-describedby={note ? START_NOTE_ID : undefined} className={BUTTON_WIDTH}>
             Import {images(total)}
           </Button>
         ) : null}

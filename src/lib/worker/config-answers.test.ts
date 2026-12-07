@@ -90,7 +90,7 @@ function memoryQueue(options: QueueOptions = {}) {
         row.status = "running";
         row.attempts += 1;
         row.lockToken = uuid(5000 + tokens++);
-        return { jobId: row.id, userId: row.userId, itemId: row.itemId, kind: "enrich", attempts: row.attempts, maxAttempts: 5, lockToken: row.lockToken };
+        return { jobId: row.id, userId: row.userId, itemId: row.itemId, kind: "enrich", attempts: row.attempts, maxAttempts: 5, lockToken: row.lockToken, priority: 0 as const };
       });
     },
     async loadItem(job): Promise<WorkerItem | null> {

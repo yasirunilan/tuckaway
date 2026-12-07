@@ -262,7 +262,7 @@ describe("the link enricher, a page that cannot be fetched", () => {
 describe("a link job through the worker", () => {
   /** One link job in memory, and a record of how it ended. */
   function oneLinkJob(url: string) {
-    const job: ClaimedJob = { jobId: uuid(10), userId: uuid(2), itemId: uuid(1), kind: "enrich", attempts: 1, maxAttempts: 5, lockToken: uuid(11) };
+    const job: ClaimedJob = { jobId: uuid(10), userId: uuid(2), itemId: uuid(1), kind: "enrich", attempts: 1, maxAttempts: 5, lockToken: uuid(11), priority: 0 };
     const pending = [job];
     const completed: JobResult[] = [];
     const failures: JobFailure[] = [];

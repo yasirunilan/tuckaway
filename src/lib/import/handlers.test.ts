@@ -15,7 +15,7 @@ const SENTINEL = "SENTINEL-c0ffee";
 type Stored = { owner: string; skipAi: boolean };
 
 /** $1 a million tokens of every kind, and $0.30 a user. */
-const CEILINGS: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 } };
+const CEILINGS: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
 const usageRow = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false, ...change });
 type CheckRow = { pending: number; ready: number; failed: number; run: boolean };
 
@@ -32,10 +32,27 @@ function fakeDatabase() {
   let settingOn = false;
   const budgetCalls: unknown[] = [];
   let budgetAnswer: () => { data: unknown; error: unknown } = () => ({ data: [usageRow({ input_tokens: 12_300 })], error: null });
+  // USE-56: the caller's waiting imported images, and the pace's two reads.
+  const backlogCalls: unknown[] = [];
+  let backlogAnswer: () => { data: unknown; error: unknown } = () => ({ data: [{ waiting: 292, total: 400, latest: "2026-12-07T10:00:00+00:00" }], error: null });
+  const paceReads: { table: string; userId: string; filters: [string, string, unknown][] }[] = [];
+  let paceAnswer: { usage: { data: unknown; error: unknown }; described: { count: number | null; error: unknown } } = { usage: { data: [], error: null }, described: { count: 0, error: null } };
+  // The usage and item_content reads: `select(...).eq(...).gte(...).abortSignal(...)`.
+  const paceRead = (table: string, userId: string) => {
+    const filters: [string, string, unknown][] = [];
+    paceReads.push({ table, userId, filters });
+    const chain = {
+      eq: (column: string, value: unknown) => (filters.push(["eq", column, value]), chain),
+      gte: (column: string, value: unknown) => (filters.push(["gte", column, value]), chain),
+      abortSignal: async () => (table === "usage" ? paceAnswer.usage : { data: null, ...paceAnswer.described }),
+    };
+    return { select: () => chain };
+  };
 
   const client = (userId: string) =>
     ({
       from(table: string) {
+        if (table === "usage" || table === "item_content") return paceRead(table, userId);
         if (table !== "imports") throw new Error(`unexpected table ${table}`);
         return {
           insert(row: { id: string; skip_ai?: boolean }) {
@@ -68,6 +85,10 @@ function fakeDatabase() {
           budgetCalls.push(args);
           return { abortSignal: async () => budgetAnswer() };
         }
+        if (name === "import_backlog") {
+          backlogCalls.push(args);
+          return { abortSignal: async () => backlogAnswer() };
+        }
         if (name !== "check_import") throw new Error(`unexpected function ${name}`);
         return {
           abortSignal: async () => {
@@ -89,6 +110,10 @@ function fakeDatabase() {
     answer: (next: typeof checkAnswer) => (checkAnswer = next),
     budgetCalls,
     budget: (next: typeof budgetAnswer) => (budgetAnswer = next),
+    backlogCalls,
+    backlog: (next: typeof backlogAnswer) => (backlogAnswer = next),
+    paceReads,
+    pace: (next: typeof paceAnswer) => (paceAnswer = next),
   };
 }
 
@@ -243,13 +268,21 @@ describe("handleCheckImport", () => {
     const counted = await check(IMPORT);
     expect(counted.response.status).toBe(200);
     // Whether a run starts is not in the reply.
-    expect(await counted.response.json()).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.0123, ceilingUsd: 0.3, paused: null, resumesAt: null }, skipAi: false });
+    // A typical screenshot is 9,000 tokens, $0.009 at these prices: 80% of $0.30 holds 27 a day, and 26 more today.
+    expect(await counted.response.json()).toEqual({
+      pending: 3,
+      ready: 1,
+      failed: 0,
+      budget: { spentUsd: 0.0123, ceilingUsd: 0.3, paused: null, resumesAt: null, importPace: { today: 26, perDay: 27, basis: "typical" } },
+      importsWaiting: 292,
+      skipAi: false,
+    });
     expect(counted.startsRun).toBe(true);
 
     db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
     const done = await check(IMPORT);
     // Nothing waits, so the ceiling is not read.
-    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0, budget: null, skipAi: false });
+    expect(await done.response.json()).toEqual({ pending: 0, ready: 4, failed: 0, budget: null, importsWaiting: null, skipAi: false });
     expect(done.startsRun).toBe(false);
     expect(db.budgetCalls).toHaveLength(1);
   });
@@ -260,7 +293,15 @@ describe("handleCheckImport", () => {
     const { response, startsRun } = await check(IMPORT);
     expect(startsRun).toBe(false);
     const body = await response.json();
-    expect(body).toEqual({ pending: 3, ready: 1, failed: 0, budget: { spentUsd: 0.3, ceilingUsd: 0.3, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z" }, skipAi: false });
+    expect(body).toEqual({
+      pending: 3,
+      ready: 1,
+      failed: 0,
+      // Nothing more today; the estimate starts from the next day.
+      budget: { spentUsd: 0.3, ceilingUsd: 0.3, paused: verdict, resumesAt: "1970-01-02T00:00:00.000Z", importPace: { today: 0, perDay: 27, basis: "typical" } },
+      importsWaiting: 292,
+      skipAi: false,
+    });
     // Nothing is sent: no user, no price, no ceiling.
     expect(db.budgetCalls).toEqual([undefined]);
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
@@ -287,7 +328,83 @@ describe("handleCheckImport", () => {
     db.budget(() => ({ data: [usageRow({ input_tokens: 12_300, credit_out: true })], error: null }));
     const { response, startsRun } = await check(IMPORT);
     expect(startsRun).toBe(false);
-    expect((await response.json()).budget).toEqual({ spentUsd: 0.0123, ceilingUsd: 0.3, paused: "credit", resumesAt: null });
+    // No estimate: nothing is read until credit is added.
+    expect((await response.json()).budget).toEqual({ spentUsd: 0.0123, ceilingUsd: 0.3, paused: "credit", resumesAt: null, importPace: null });
+  });
+
+  // USE-56: imported images wait at 80% of the ceiling, and everything else is still read.
+  it("starts no run while imports are held at 80%, and says until when, with the estimate's numbers", async () => {
+    db.budget(() => ({ data: [usageRow({ input_tokens: 240_000 })], error: null }));
+    const { response, startsRun } = await check(IMPORT);
+    // A run would only claim this user's imports and give them back.
+    expect(startsRun).toBe(false);
+    const body = await response.json();
+    expect(body.budget).toEqual({ spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: "1970-01-02T00:00:00.000Z", importPace: { today: 0, perDay: 27, basis: "typical" } });
+    expect(body.importsWaiting).toBe(292);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome: "paused", pending: 3 });
+
+    // Just under 80%: reading goes on.
+    db.budget(() => ({ data: [usageRow({ input_tokens: 239_999 })], error: null }));
+    const under = await check(IMPORT);
+    expect((await under.response.json()).budget.paused).toBeNull();
+    expect(under.startsRun).toBe(true);
+  });
+
+  it("works the pace out from the caller's own descriptions of the last 7 UTC days once there are 20", async () => {
+    deps.now = () => Date.parse("2026-12-07T15:00:00Z");
+    // 20 described items, 200,000 tokens: 10,000 an item, $0.01 at these prices.
+    db.pace({ usage: { data: [{ ai_input_tokens: 100_000, ai_output_tokens: "60000", embedding_tokens: 40_000 }], error: null }, described: { count: 20, error: null } });
+    const body = await (await check(IMPORT)).response.json();
+    expect(body.budget.importPace).toEqual({ today: 23, perDay: 24, basis: "own" });
+    // Both reads name the caller, and only the window: today and the six days before it.
+    expect(db.paceReads.map((read) => ({ ...read }))).toEqual([
+      { table: "usage", userId: USER, filters: [["eq", "user_id", USER], ["gte", "day", "2026-12-01"]] },
+      { table: "item_content", userId: USER, filters: [["eq", "user_id", USER], ["gte", "created_at", "2026-12-01T00:00:00.000Z"]] },
+    ]);
+
+    // 19 are not enough: the typical screenshot.
+    db.pace({ usage: { data: [{ ai_input_tokens: 100_000, ai_output_tokens: 60_000, embedding_tokens: 40_000 }], error: null }, described: { count: 19, error: null } });
+    expect((await (await check(IMPORT)).response.json()).budget.importPace).toEqual({ today: 26, perDay: 27, basis: "typical" });
+    // A read that fails: the typical screenshot, so there is still a pace.
+    db.pace({ usage: { data: null, error: { message: SENTINEL } }, described: { count: 40, error: null } });
+    const failed = await (await check(IMPORT)).response.json();
+    expect(failed.budget.importPace).toEqual({ today: 26, perDay: 27, basis: "typical" });
+    expect(JSON.stringify(failed) + lines.join("\n")).not.toContain(SENTINEL);
+  });
+
+  it("carries every imported image still waiting: the larger of the account's count and this import's pending", async () => {
+    db.backlog(() => ({ data: [{ waiting: 1, total: 4, latest: "2026-12-07T10:00:00+00:00" }], error: null }));
+    expect((await (await check(IMPORT)).response.json()).importsWaiting).toBe(3);
+    // No open import at all is 0 from the database; this import's 3 still count.
+    db.backlog(() => ({ data: [{ waiting: 0, total: 0, latest: null }], error: null }));
+    expect((await (await check(IMPORT)).response.json()).importsWaiting).toBe(3);
+    // Called with no argument: nothing in the request names an account.
+    expect(db.backlogCalls).toEqual([undefined, undefined]);
+  });
+
+  it("carries no waiting count when it cannot be read, and nothing of the error, while the rest still answers", async () => {
+    db.backlog(() => ({ data: null, error: { message: SENTINEL } }));
+    const { response, startsRun } = await check(IMPORT);
+    const body = await response.json();
+    expect(body).toMatchObject({ pending: 3, importsWaiting: null, budget: { paused: null } });
+    expect(startsRun).toBe(true);
+    expect(JSON.stringify(body) + lines.join("\n")).not.toContain(SENTINEL);
+    db.backlog(() => ({ data: [{ waiting: "lots", total: 1, latest: null }], error: null }));
+    expect((await (await check(IMPORT)).response.json()).importsWaiting).toBeNull();
+  });
+
+  it("reads no waiting count and no pace for another account's import, an unknown one, a refusal, or one with nothing pending", async () => {
+    db.imports.set(IMPORT, { owner: OTHER, skipAi: false });
+    const theirs = await check(IMPORT);
+    expect(theirs.response.status).toBe(404);
+    expect(await theirs.response.json()).not.toHaveProperty("importsWaiting");
+    expect((await check("9b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b")).response.status).toBe(404);
+    expect((await check(IMPORT, {}, { headers: { origin: "https://evil.example" } })).response.status).toBe(403);
+    db.imports.set(IMPORT, { owner: USER, skipAi: false });
+    db.answer(() => [{ pending: 0, ready: 4, failed: 0, run: false }]);
+    expect((await (await check(IMPORT)).response.json()).importsWaiting).toBeNull();
+    expect(db.backlogCalls).toEqual([]);
+    expect(db.paceReads).toEqual([]);
   });
 
   it("starts no run when the ceiling's settings are wrong", async () => {

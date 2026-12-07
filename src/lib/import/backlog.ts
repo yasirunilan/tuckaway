@@ -18,6 +18,24 @@ const row = z.object({ waiting: z.number().int().nonnegative(), total: z.number(
 
 const TIMEOUT_MS = 5000;
 
+/**
+ * Every imported image of the caller's still waiting, for the import check's
+ * estimate (USE-56): 0 when none waits, and null only when it could not be
+ * read, so the check can tell the two apart. The same call as below, with
+ * the caller's own session and no argument.
+ */
+export async function readImportsWaiting(supabase: SupabaseClient): Promise<number | null> {
+  try {
+    const { data, error } = await supabase.rpc("import_backlog").abortSignal(AbortSignal.timeout(TIMEOUT_MS));
+    if (error) return null;
+    const parsed = z.array(row).max(1).safeParse(data);
+    if (!parsed.success) return null;
+    return parsed.data[0]?.waiting ?? 0;
+  } catch {
+    return null;
+  }
+}
+
 /** Null when nothing waits, and when it could not be read: either way there is no row to show. */
 export async function readImportBacklog(supabase: SupabaseClient): Promise<ImportBacklog | null> {
   try {

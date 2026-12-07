@@ -6,9 +6,11 @@ import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { readPerItem } from "@/lib/budget/pace";
 import { readOwnBudget, toBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
+import { readImportsWaiting } from "./backlog";
 import { importLogLine, type ImportLogFields } from "./log";
 import { IMPORT_VALIDATION_MESSAGES, importIdFromPath, parseCreateImport, parseEmptyBody, type ParsedImport } from "./schema";
 
@@ -203,9 +205,14 @@ const checkRow = z.object({
  *
  * While items wait, the reply also carries `budget` (see `BudgetStatus`):
  * the caller's own spend today and whether their daily AI ceiling, or AI
- * credit that has run out, has paused reading, and until when. While paused, or while the ceiling's settings are
- * wrong, no run is started: it would claim this user's jobs only to hand
- * them back. `budget` is null when nothing waits or it could not be read.
+ * credit that has run out, has paused reading, and until when, with the
+ * import pace (USE-56). While paused, the pause of imports at 80% included,
+ * or while the ceiling's settings are wrong, no run is started: it would
+ * claim this user's jobs only to hand them back. `budget` is null when
+ * nothing waits or it could not be read. `importsWaiting`, while this
+ * import's items wait: every imported image of the caller's still waiting,
+ * earlier imports' included, for the estimate; null when nothing of this
+ * import waits or it could not be read.
  *
  * `skipAi` is the batch's "don't analyze" as it is now. Turning the owner's
  * setting on turns it on for a batch in progress (USE-54), and the page shows
@@ -250,8 +257,13 @@ async function checkImport(request: Request, id: unknown, deps: ImportDeps): Pro
     }
     let startsRun = row.run;
     let budget: BudgetStatus | null = null;
+    let importsWaiting: number | null = null;
     let paused = false;
     if (row.pending > 0) {
+      const { supabase, userId } = checked.who;
+      // Only now: the import is the caller's own, and something of it waits.
+      // Read beside the budget, with the caller's own session (USE-56).
+      const waitingRead = readImportsWaiting(supabase);
       let settings: BudgetSettings | null = null;
       try {
         settings = await deps.budget();
@@ -260,18 +272,28 @@ async function checkImport(request: Request, id: unknown, deps: ImportDeps): Pro
         paused = true;
       }
       if (settings) {
-        const own = await readOwnBudget(checked.who.supabase, settings, BACKEND_TIMEOUT_MS);
+        const now = deps.now();
+        const [own, perItem] = await Promise.all([
+          readOwnBudget(supabase, settings, BACKEND_TIMEOUT_MS),
+          readPerItem(supabase, userId, settings.typicalImageTokens, now, BACKEND_TIMEOUT_MS),
+        ]);
         // Unread, the run still starts: the worker checks the ceiling itself
         // before every paid call.
         if (own) {
-          budget = toBudgetStatus(own, settings, deps.now());
+          budget = toBudgetStatus(own, settings, now, perItem);
+          // "imports" too: a run would only claim this user's imports and
+          // give them back (threat 104).
           paused = budget.paused !== null;
         }
       }
+      const waiting = await waitingRead;
+      // The larger of the two: an image read between the two reads is still
+      // counted, and this import's own are never left out.
+      importsWaiting = waiting === null ? null : Math.max(waiting, row.pending);
       if (paused) startsRun = false;
     }
     log({ importId, outcome: startsRun ? "run" : paused && row.run ? "paused" : "counted", pending: row.pending });
-    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed, budget, skipAi }), startsRun);
+    return answer(reply(200, { pending: row.pending, ready: row.ready, failed: row.failed, budget, importsWaiting, skipAi }), startsRun);
   } catch {
     log({ outcome: "server_error" });
     return answer(refuse(500, "server_error"));

@@ -7,7 +7,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ErrorIcon, ImagesIcon, PadlockIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
-import { pausedNow } from "@/lib/budget/notice";
+import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { fetchMore } from "@/lib/items/client";
@@ -185,7 +185,12 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
   // to keywords. A pause ends at its time even if no reply says so.
   const waiting = importBacklog !== null || items.some((item) => item.status === "pending");
   const current = pausedNow(budget, now);
-  const paused = current === "credit" || waiting ? current : null;
+  // Imports held at 80% (USE-56) only while imported images wait: everything
+  // else that waits is still read, so there is nothing paused to explain.
+  const paused = current === "imports" ? (importBacklog ? current : null) : current === "credit" || waiting ? current : null;
+  // The import row's estimate, from the counts home loaded with: the row does
+  // not refresh on its own, and nor does its estimate.
+  const importDays = importBacklog ? estimateDays(importBacklog.waiting, firstBudget?.importPace) : null;
 
   async function showMore() {
     if (!list.nextCursor || list.more === "loading") return;
@@ -215,9 +220,22 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
     ) : null;
 
   return (
-    <ReadingPaused value={paused !== null}>
+    // Under "imports" every other row is still read, and keeps its spinner.
+    <ReadingPaused value={paused !== null && paused !== "imports"}>
       <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search} notice={notice}>
-        {(searching) => <RecentList list={list} items={items} importBacklog={importBacklog} now={now} timeZone={timeZone} searching={searching} onShowMore={showMore} />}
+        {(searching) => (
+          <RecentList
+            list={list}
+            items={items}
+            importBacklog={importBacklog}
+            importPaused={paused !== null}
+            importDays={importDays}
+            now={now}
+            timeZone={timeZone}
+            searching={searching}
+            onShowMore={showMore}
+          />
+        )}
       </SearchArea>
     </ReadingPaused>
   );
@@ -227,6 +245,10 @@ type RecentListProps = {
   list: ListState;
   items: ListItem[];
   importBacklog: ImportBacklog | null;
+  /** Whether reading of imported images is held back now, by any pause. */
+  importPaused: boolean;
+  /** The import row's estimate in days, or null for none. */
+  importDays: number | null;
   now: number;
   timeZone: string | undefined;
   searching: boolean;
@@ -234,14 +256,14 @@ type RecentListProps = {
 };
 
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
-function RecentList({ list, items, importBacklog, now, timeZone, searching, onShowMore }: RecentListProps) {
+function RecentList({ list, items, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore }: RecentListProps) {
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
       <SectionLabel>{searching ? SEARCHING_LABEL : "Recent"}</SectionLabel>
       <ul>
         {/* Always the first row while any imported image waits to be read. */}
-        {importBacklog ? <ImportRow backlog={importBacklog} now={now} timeZone={timeZone} /> : null}
+        {importBacklog ? <ImportRow backlog={importBacklog} paused={importPaused} days={importDays} now={now} timeZone={timeZone} /> : null}
         {items.map((item) => (
           <ItemRow key={item.id} item={item} now={now} timeZone={timeZone} />
         ))}

@@ -24,6 +24,7 @@ const claimedJobSchema = z.object({
   attempts: z.number().int(),
   max_attempts: z.number().int(),
   lock_token: z.uuid(),
+  priority: z.union([z.literal(0), z.literal(1)]),
 });
 
 const claimedCleanupSchema = z.object({
@@ -56,6 +57,12 @@ export type ClaimedJob = {
   attempts: number;
   maxAttempts: number;
   lockToken: string;
+  /**
+   * 1: background work, an imported image (USE-24), read only while its
+   * user's spend today is under 80% of their ceiling (USE-56). 0: anything
+   * else, a retried imported image included, which keeps the whole ceiling.
+   */
+  priority: 0 | 1;
 };
 
 export type WorkerItem = {
@@ -80,10 +87,20 @@ export type ClaimOptions = {
    * `MAX_SKIPPED_JOBS`.
    */
   skipJobIds: string[];
+  /**
+   * Users whose imported images this run has held at 80% of their ceiling
+   * (USE-56): their background jobs are left out of this claim only, and
+   * their other jobs are claimed as before. At most
+   * `MAX_SKIPPED_BACKGROUND_USERS`.
+   */
+  skipBackgroundUsers: string[];
 };
 
 /** The most jobs one claim may be told to leave out. The database refuses more. */
 export const MAX_SKIPPED_JOBS = 100;
+
+/** The most users whose imports one claim may be told to leave out. The database refuses more. */
+export const MAX_SKIPPED_BACKGROUND_USERS = 100;
 
 export type TokenUsage = { aiInputTokens: number; aiOutputTokens: number; embeddingTokens: number };
 
@@ -314,6 +331,7 @@ export function createQueue(
         p_visibility_seconds: options.visibilitySeconds,
         p_item_kinds: options.itemKinds,
         p_skip_job_ids: options.skipJobIds,
+        p_skip_background_users: options.skipBackgroundUsers,
       }).abortSignal(signal));
       const rows = z.array(claimedJobSchema).safeParse(data);
       if (error || !rows.success) throw new QueueError("claim");
@@ -325,6 +343,7 @@ export function createQueue(
         attempts: row.attempts,
         maxAttempts: row.max_attempts,
         lockToken: row.lock_token,
+        priority: row.priority,
       }));
     },
 

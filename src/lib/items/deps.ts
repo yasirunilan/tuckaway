@@ -38,7 +38,10 @@ export type FirstPage = {
   skipAi: SkipAiValue | null;
   /** Imported images waiting to be read, folded into one row (USE-24). Null when none wait or it could not be read. */
   importBacklog: ImportBacklog | null;
-  /** The daily AI ceiling as it stands for the owner (USE-38). Null when it could not be read. */
+  /**
+   * The daily AI ceiling as it stands for the owner (USE-38), with the import
+   * pace while imported images wait (USE-56). Null when it could not be read.
+   */
   budget: BudgetStatus | null;
   loadedAt: number;
 };
@@ -62,11 +65,13 @@ export async function loadFirstPage(): Promise<FirstPage> {
       return null;
     }
   };
+  const backlog = readImportBacklog(supabase);
   const [page, skipAi, importBacklog, budget] = await Promise.all([
     list(),
     readSkipAiByDefault(supabase, user.id),
-    readImportBacklog(supabase),
-    readOwnBudgetStatus(supabase, Date.now()),
+    backlog,
+    // The import pace only while imported images wait (USE-56): the import row's estimate.
+    readOwnBudgetStatus(supabase, Date.now(), { userId: user.id, when: backlog.then((found) => found !== null) }),
   ]);
   // A read that failed because the session ended goes to sign-in, not to the error screen.
   if (page === null || skipAi === null) await signInIfEnded();

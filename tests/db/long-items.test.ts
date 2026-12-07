@@ -113,7 +113,7 @@ async function saveAndClaim(user: SearchUser, saved: Saved): Promise<ClaimedJob>
     .select("id, max_attempts")
     .single();
   if (job.error) throw new Error(`claim job: ${job.error.message}`);
-  return { jobId: job.data.id, userId: user.id, itemId, kind: "enrich", attempts: 1, maxAttempts: job.data.max_attempts, lockToken };
+  return { jobId: job.data.id, userId: user.id, itemId, kind: "enrich", attempts: 1, maxAttempts: job.data.max_attempts, lockToken, priority: 0 };
 }
 
 /** The fake models with a meter: the provider's own books for this one adapter. */

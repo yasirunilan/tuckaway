@@ -293,7 +293,7 @@ describe("the worker with the real queue functions", () => {
    */
   function queueFor(jobs: Running[]): Queue {
     const real = createQueue(admin);
-    const pending: ClaimedJob[] = jobs.map((job) => ({ jobId: job.jobId, userId: job.userId, itemId: job.itemId, kind: "enrich", attempts: 1, maxAttempts: 5, lockToken: job.lockToken }));
+    const pending: ClaimedJob[] = jobs.map((job) => ({ jobId: job.jobId, userId: job.userId, itemId: job.itemId, kind: "enrich", attempts: 1, maxAttempts: 5, lockToken: job.lockToken, priority: 0 as const }));
     return { ...real, claimJobs: async ({ limit }) => pending.splice(0, limit) };
   }
 

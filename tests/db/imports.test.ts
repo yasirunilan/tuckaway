@@ -226,8 +226,16 @@ describe("imports between accounts", () => {
     const own = await checkImport(a, theirs);
     expect(own.status).toBe(200);
     // With the owner's own spend today and ceiling, read with their session.
-    // And the batch's choice as it is now (USE-54).
-    expect(await own.json()).toEqual({ pending: 2, ready: 0, failed: 0, budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null }, skipAi: false });
+    // And the batch's choice as it is now (USE-54), and the import pace and
+    // every imported image still waiting (USE-56).
+    expect(await own.json()).toEqual({
+      pending: 2,
+      ready: 0,
+      failed: 0,
+      budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null, importPace: { today: 150, perDay: 150, basis: "typical" } },
+      importsWaiting: 2,
+      skipAi: false,
+    });
     expect(runs.count).toBe(1);
   });
 
@@ -248,13 +256,21 @@ describe("imports between accounts", () => {
       pending: 1,
       ready: 0,
       failed: 0,
-      budget: { spentUsd: 0.5, ceilingUsd: 0.3, paused: "user", resumesAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString() },
+      budget: {
+        spentUsd: 0.5,
+        ceilingUsd: 0.3,
+        paused: "user",
+        resumesAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString(),
+        // USE-56: a typical screenshot at the default prices is $0.0016, so 80% of $0.30 holds 150 a day, and none today.
+        importPace: { today: 0, perDay: 150, basis: "typical" },
+      },
+      importsWaiting: 1,
       skipAi: false,
     });
     expect(runs.count).toBe(0);
 
     const open = await checkImport(b, theirs);
-    expect((await open.json()).budget).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null });
+    expect((await open.json()).budget).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null, importPace: { today: 150, perDay: 150, basis: "typical" } });
     expect(runs.count).toBe(1);
   });
 

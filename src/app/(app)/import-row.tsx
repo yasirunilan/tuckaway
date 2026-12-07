@@ -3,10 +3,11 @@
 import Link from "next/link";
 
 import { ImagesIcon } from "@/components/icons";
+import { rowEstimate } from "@/lib/budget/notice";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { relativeTime } from "@/lib/items/time";
 
-import { WaitingIcon } from "./budget-notice";
+import { ReadingPaused, WaitingIcon } from "./budget-notice";
 
 // Home's import row (docs/DESIGN.md, "Home during an import", variant B):
 // imported images still waiting to be read, folded into one row that is
@@ -26,7 +27,17 @@ export function importedWhen(latest: string, now: number, timeZone: string | und
   return `Imported ${lower}`;
 }
 
-export function ImportRow({ backlog, now, timeZone }: { backlog: ImportBacklog; now: number; timeZone: string | undefined }) {
+type ImportRowProps = {
+  backlog: ImportBacklog;
+  /** Reading of imported images is held back by a pause, of any kind: the still clock (USE-38, USE-56). */
+  paused?: boolean;
+  /** How many days the rest may take (USE-56), or null for no estimate. */
+  days?: number | null;
+  now: number;
+  timeZone: string | undefined;
+};
+
+export function ImportRow({ backlog, paused = false, days = null, now, timeZone }: ImportRowProps) {
   const read = Math.max(0, backlog.total - backlog.waiting);
   return (
     <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${ROW_LINK}`}>
@@ -40,12 +51,16 @@ export function ImportRow({ backlog, now, timeZone }: { backlog: ImportBacklog; 
         <p className="mt-1 flex items-start gap-1.5 text-meta text-pending">
           {/* Icons keep their size and sit on the first line, however the words wrap. */}
           <span className="mt-px shrink-0">
-            <WaitingIcon />
+            {/* Under "imports" only this row stops: other rows keep their spinner. */}
+            <ReadingPaused value={paused}>
+              <WaitingIcon />
+            </ReadingPaused>
           </span>
           <span>
             {n(read)} of {n(backlog.total)} read · {importedWhen(backlog.latest, now, timeZone)}
           </span>
         </p>
+        {days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{rowEstimate(days)}</p> : null}
       </div>
       <span className="flex size-[56px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
         <ImagesIcon size={20} />

@@ -3,7 +3,8 @@ import { z } from "zod";
 
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 
-import { nextUtcMidnight } from "./args";
+import { importCeilingUsd, nextUtcMidnight } from "./args";
+import { importPace, readPerItem, tokenCount, type ImportPace, type PerItem } from "./pace";
 
 // The signed-in user's side of the daily AI ceiling (USE-38), read through
 // `ai_budget_for_me` with their own session. The function takes no argument:
@@ -12,14 +13,10 @@ import { nextUtcMidnight } from "./args";
 // The verdict is worked out here, from those and the app's own settings.
 // Never the service key, and never another account's figure.
 
-// A count is a whole number of tokens. PostgREST sends bigint as a JSON
-// number; a string of digits is accepted in case a setting changes that.
-const count = z.union([z.number().int(), z.string().regex(/^\d{1,18}$/)]).transform(Number).pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER));
-
 const rowSchema = z.object({
-  input_tokens: count,
-  output_tokens: count,
-  embedding_tokens: count,
+  input_tokens: tokenCount,
+  output_tokens: tokenCount,
+  embedding_tokens: tokenCount,
   credit_out: z.boolean(),
 });
 
@@ -66,15 +63,24 @@ export async function readOwnBudget(supabase: SupabaseClient, budget: BudgetSett
  * midnight as an ISO time, for the page to show in the browser's time zone;
  * `off` their ceiling is 0, so descriptions are switched off rather than
  * paused; `credit` the AI provider said the deployment's account is out of
- * credit, which holds every user back until credit is added. `resumesAt` is
- * null except for `user`. No price and no total is ever sent.
+ * credit, which holds every user back until credit is added; `imports`
+ * their spend has reached 80% of their ceiling, so imported images wait
+ * until `resumesAt` while everything else is still read (USE-56).
+ * `resumesAt` is null except for `user` and `imports`. `importPace`, only
+ * when it was asked for: how many imported images today and a whole day
+ * hold, or null when there is no number to give. No price and no total is
+ * ever sent.
  */
 export type BudgetStatus = {
   spentUsd: number;
   ceilingUsd: number;
-  paused: null | "user" | "off" | "credit";
+  paused: null | "user" | "off" | "credit" | "imports";
   resumesAt: string | null;
+  importPace?: ImportPace | null;
 };
+
+/** Read the import pace too (USE-56), for this user, once `when` says it is wanted. */
+export type PaceRequest = { userId: string; when?: PromiseLike<boolean> };
 
 /**
  * The caller's status for a screen, read with their own session, or null
@@ -86,6 +92,7 @@ export async function readBudgetStatus(
   settings: () => BudgetSettings | Promise<BudgetSettings>,
   now: number,
   timeoutMs = 5000,
+  pace: PaceRequest | null = null,
 ): Promise<BudgetStatus | null> {
   let budget: BudgetSettings;
   try {
@@ -93,8 +100,12 @@ export async function readBudgetStatus(
   } catch {
     return null;
   }
-  const own = await readOwnBudget(supabase, budget, timeoutMs);
-  return own ? toBudgetStatus(own, budget, now) : null;
+  // Beside the status read, not after it: the pace's two reads need only the settings.
+  const perItem = pace
+    ? Promise.resolve(pace.when ?? true).then((wanted) => (wanted ? readPerItem(supabase, pace.userId, budget.typicalImageTokens, now, timeoutMs) : undefined))
+    : Promise.resolve(undefined);
+  const [own, tokens] = await Promise.all([readOwnBudget(supabase, budget, timeoutMs), perItem.catch(() => undefined)]);
+  return own ? toBudgetStatus(own, budget, now, tokens) : null;
 }
 
 /**
@@ -102,19 +113,37 @@ export async function readBudgetStatus(
  * that hold no AI code of their own. The settings code is loaded only when
  * this runs, so those routes do not load it before they answer.
  */
-export function readOwnBudgetStatus(supabase: SupabaseClient, now: number): Promise<BudgetStatus | null> {
-  return readBudgetStatus(supabase, async () => (await import("@/lib/ai/budget")).readBudgetSettings(), now);
+export function readOwnBudgetStatus(supabase: SupabaseClient, now: number, pace: PaceRequest | null = null): Promise<BudgetStatus | null> {
+  return readBudgetStatus(supabase, async () => (await import("@/lib/ai/budget")).readBudgetSettings(), now, undefined, pace);
 }
 
-export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: number): BudgetStatus {
+/**
+ * The status for a screen. Given `perItem`, it also carries the import pace;
+ * without, it has no `importPace` field at all.
+ */
+export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: number, perItem?: PerItem): BudgetStatus {
   // "off" first: with a ceiling of 0 nothing would be read even with credit.
-  // Then credit, which no midnight lifts. Then the user's own ceiling.
-  const paused = budget.userCeilingUsd === 0 ? "off" : own.creditOut ? "credit" : own.verdict === "user" ? "user" : null;
-  return {
+  // Then credit, which no midnight lifts. Then the user's own ceiling, then
+  // its share for imports, worked out by the function the worker uses.
+  const paused =
+    budget.userCeilingUsd === 0
+      ? "off"
+      : own.creditOut
+        ? "credit"
+        : own.verdict === "user"
+          ? "user"
+          : own.spentUsd >= importCeilingUsd(budget.userCeilingUsd)
+            ? "imports"
+            : null;
+  const status: BudgetStatus = {
     // Four decimal places are plenty for a screen, and keep float noise out.
     spentUsd: Math.round(own.spentUsd * 10_000) / 10_000,
     ceilingUsd: budget.userCeilingUsd,
     paused,
-    resumesAt: paused === "user" ? nextUtcMidnight(now).toISOString() : null,
+    resumesAt: paused === "user" || paused === "imports" ? nextUtcMidnight(now).toISOString() : null,
   };
+  if (perItem) {
+    status.importPace = importPace({ ceilingUsd: budget.userCeilingUsd, prices: budget.prices, spentUsd: own.spentUsd, creditOut: own.creditOut }, perItem);
+  }
+  return status;
 }

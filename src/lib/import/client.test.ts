@@ -19,7 +19,29 @@ describe("checkImport", () => {
     [undefined, null],
   ])("reads the batch's choice %s as %s, and the counts either way", async (skipAi, expected) => {
     const result = await checkImport(answering({ ...counts, budget: null, skipAi }), IMPORT, OWNER);
-    expect(result).toEqual({ ok: true, counts, budget: null, skipAi: expected });
+    expect(result).toEqual({ ok: true, counts, budget: null, importsWaiting: null, skipAi: expected });
+  });
+
+  // USE-56: every imported image still waiting, for the Reading block's estimate.
+  it.each([
+    [292, 292],
+    [0, 0],
+    [null, null],
+    [undefined, null],
+    [-1, null],
+    [2.5, null],
+    ["292", null],
+    [Number.MAX_SAFE_INTEGER + 2, null],
+  ])("reads importsWaiting %s as %s", async (importsWaiting, expected) => {
+    const result = await checkImport(answering({ ...counts, pending: 3, budget: null, importsWaiting, skipAi: false }), IMPORT, OWNER);
+    expect(result).toMatchObject({ ok: true, importsWaiting: expected });
+  });
+
+  it("reads the import pace inside budget, and drops a budget whose pace is not whole numbers of images", async () => {
+    const budget = { spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: "2026-12-08T00:00:00.000Z", importPace: { today: 0, perDay: 150, basis: "own" } };
+    expect(await checkImport(answering({ ...counts, budget, importsWaiting: 292, skipAi: false }), IMPORT, OWNER)).toMatchObject({ ok: true, budget });
+    const wrong = { ...budget, importPace: { today: 0, perDay: 0.5, basis: "own" } };
+    expect(await checkImport(answering({ ...counts, budget: wrong, importsWaiting: 292, skipAi: false }), IMPORT, OWNER)).toMatchObject({ ok: true, budget: null });
   });
 
   it("is a failure, with no choice, when the counts cannot be read", async () => {
