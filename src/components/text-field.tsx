@@ -78,10 +78,11 @@ export function TextArea({ id, label, helper, className, ...props }: TextAreaPro
       <label htmlFor={id} className="text-label font-medium">
         {label}
       </label>
+      {/* Side padding in px, as in TextField, so the text does not move sideways on focus at large text sizes (USE-75). */}
       <textarea
         id={id}
         aria-describedby={noteId}
-        className={`mt-2 field-sizing-content max-h-[40dvh] min-h-24 w-full resize-none rounded-control border border-border-strong bg-surface px-4 py-3 text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:px-[15px] focus:py-[11px] ${className ?? ""}`}
+        className={`mt-2 field-sizing-content max-h-[40dvh] min-h-24 w-full resize-none rounded-control border border-border-strong bg-surface px-[16px] py-3 text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:px-[15px] focus:py-[11px] ${className ?? ""}`}
         {...props}
       />
       <p id={noteId} aria-live="polite" className="mt-2 text-meta text-muted empty:hidden">
