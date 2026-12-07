@@ -129,9 +129,12 @@ export async function cleanOne(claim: ClaimedCleanup, deps: CleanupDeps, timeout
 
     // Just before writing: the file must still be the version that was read.
     // The owner may have deleted it, or deleted it and saved again at the
-    // same path; nothing is written over anything but the file read.
+    // same path; nothing is written over anything but the file read. A
+    // clean-up already cut off writes nothing: its outcome may be recorded.
+    if (signal.aborted) throw new Failure("timeout", true);
     const now = await lookUp(path);
     if (now.version !== before.version) throw new Failure("file_changed", true);
+    if (signal.aborted) throw new Failure("timeout", true);
     wrote = true;
     let answer;
     try {

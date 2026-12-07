@@ -234,6 +234,24 @@ describe("cleaning one stored image", () => {
     expect(finishOf(calls)[1]).toEqual({ code: "timeout", retryable: true });
   });
 
+  it("writes nothing once it has been cut off, even when a slow read comes back afterwards", async () => {
+    const { calls, deps } = memory({
+      finish: "retry",
+      change: {
+        // Ignores the signal and answers after the cut-off.
+        readFile: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 80));
+          return { status: "ok", data: cameraJpeg({ marker: MARKER }) };
+        },
+      },
+    });
+    expect(await cleanOne(claim, deps, 40)).toBe("retry");
+    expect(finishOf(calls)[1]).toEqual({ code: "timeout", retryable: true });
+    // Long enough for the read to come back and the work to go on, if it would.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(operations(calls)).not.toContain("replace");
+  });
+
   it("is cut off even when a step ignores the signal", async () => {
     const { calls, deps } = memory({ finish: "retry", change: { fileInfo: () => new Promise(() => {}) } });
     expect(await cleanOne(claim, deps, 40)).toBe("retry");
