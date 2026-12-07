@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const alias = {
   "@": fileURLToPath(new URL("./src", import.meta.url)),
@@ -16,7 +16,39 @@ export default defineConfig({
       {
         resolve: { alias },
         // scripts/: the rules that decide which CI checks a change runs.
-        test: { name: "unit", include: ["src/**/*.test.ts", "scripts/**/*.test.ts"], environment: "node", setupFiles: ["tests/next-globals.ts"] },
+        // Setting `exclude` replaces vitest's own list, so that list is kept.
+        test: {
+          name: "unit",
+          include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
+          environment: "node",
+          setupFiles: ["tests/next-globals.ts"],
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
+          // A simulated page: focus, presses, typing and live regions in one
+          // component (USE-35). docs/ARCHITECTURE.md, "How behaviour is tested".
+          name: "page",
+          include: ["src/**/*.page.test.ts"],
+          environment: "happy-dom",
+          environmentOptions: {
+            happyDOM: {
+              url: "http://tuckaway.test/",
+              // Nothing in a test page runs, loads or navigates by itself.
+              // Components are mounted through React, which never inserts markup.
+              settings: {
+                disableJavaScriptEvaluation: true,
+                disableJavaScriptFileLoading: true,
+                disableCSSFileLoading: true,
+                disableIframePageLoading: true,
+                navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true },
+              },
+            },
+          },
+          setupFiles: ["tests/page-setup.ts"],
+        },
       },
       {
         resolve: { alias },

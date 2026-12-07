@@ -37,6 +37,16 @@ describe("TextField", () => {
     expect(html).not.toContain("text-pending");
   });
 
+  // A field in error keeps its red border when focused, so focus shows as an
+  // outline around it. Page tests load no stylesheet, so whether the outline
+  // can be seen is checked by hand; these classes are what draws it (USE-35).
+  it("shows focus on a field in error as an outline outside its red border", () => {
+    const html = draw({ error: "That code is wrong or has expired." });
+    const classes = /<input [^>]*class="([^"]*)"/.exec(html)?.[1].split(" ") ?? [];
+    expect(classes).toEqual(expect.arrayContaining(["border-danger", "outline-accent", "focus:outline-2", "focus:outline-offset-2"]));
+    expect(classes).not.toContain("outline-none");
+  });
+
   it("shows the helper, not as an alert, when there is neither", () => {
     const html = draw({ helper: "A helper" });
     expect(html).toContain('<div id="code-note" class="mt-2 empty:hidden"><p class="text-meta text-muted">A helper</p></div>');

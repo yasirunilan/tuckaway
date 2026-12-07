@@ -17,10 +17,18 @@ Do not report these as issues. Follow [SECURITY.md](SECURITY.md).
 Setup is described in the [README](README.md). Before you push:
 
 ```sh
-pnpm check     # lint, type check, unit tests
+pnpm check     # lint, type check, unit and page tests
 pnpm test:db   # cross-account isolation tests; needs `pnpm db:start`
 pnpm build && pnpm test:built   # security headers on every reply of the built app; needs `pnpm db:start`
 ```
+
+**Page tests.** A file named `*.page.test.ts` runs on a simulated page (happy-dom), where a test can mount a component, press and type as a person does, and see where focus is. `docs/ARCHITECTURE.md`, "How behaviour is tested", says what belongs there and what stays a check by hand. `tests/page-setup.ts` prepares each file:
+
+- It unmounts what a test drew.
+- It refuses the network: `fetch`, `XMLHttpRequest` and `WebSocket` throw, and a test that reached them fails. Each test passes its own fetch with `vi.stubGlobal("fetch", …)`.
+- It lets Testing Library move fake timers. A test with `vi.useFakeTimers()` also passes `advanceTimers: vi.advanceTimersByTime` to `userEvent.setup`.
+
+Assert the cause, not only `document.activeElement`. happy-dom does not move focus off a control that becomes disabled, so a test of a busy button also checks that the focused button is the same element and has no `disabled` attribute. Module state, such as `src/lib/items/opened.ts`, lasts for the whole file: reset it before each test.
 
 Several test runs can share one local stack. Every database and built-app test file holds a lock on the stack while it runs. Most hold it shared and run beside other runs' files. The files in `tests/db/stack-alone.json` hold it alone: they claim from the job or clean-up queue, take the queue's claim lock, change the AI-credit record or time requests, and `pnpm lint` fails if a test file outside the list claims, takes the claim lock or changes that record. A file that has to wait prints "waiting for another test run on this stack", and `pg_stat_activity` names each file that holds the lock or waits for it, as in `tuckaway-tests-stack-lock exclusive db/queue`. When a file that runs alone starts, it sets aside the queued and running work of test accounts (addresses ending `@example.test`) left by runs that stopped, and it stops if any other account has work running or due within a day; the run's later files that run alone are then skipped, without waiting. Every run keeps one object, `tuckaway-tests-keep.png`, at the top of the stack's `items` bucket, and no test deletes it: the local Storage service removes the folders that a delete leaves empty, so without it one run's last delete could remove the bucket's folder while another run uploads. The app's own worker, started by a dev server after a save or by `pnpm worker:run`, does not hold the lock, so running it on the same stack can still fail tests that claim.
 
@@ -46,7 +54,7 @@ GitHub Actions minutes are limited while the repository is private, so each run 
 
 - **Every run:** the secret scan, over the full history.
 - **A pull request that changes only documentation:** nothing else. Documentation is Markdown, `docs/` and `.github/ISSUE_TEMPLATE/`, but not a file that lint or the type check reads (`.ts`, `.tsx`, `.js`, `.mjs` and the like), and not anything in the places listed next.
-- **Any other pull request:** lint, type check, unit tests and build. Also `pnpm test:db` and `pnpm test:built`, against a local Supabase, when it changes anything they depend on:
+- **Any other pull request:** lint, type check, unit and page tests, and build. Also `pnpm test:db` and `pnpm test:built`, against a local Supabase, when it changes anything they depend on:
   - `src/`, `supabase/`, `tests/`, `scripts/` and `public/`;
   - `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc` and `.nvmrc`;
   - the Next.js, TypeScript and Vitest configuration, and what else Next.js reads at the root: Babel, PostCSS and browserslist configuration, and `.env` files;
