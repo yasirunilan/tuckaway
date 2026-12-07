@@ -124,7 +124,7 @@ describe("decideRoute", () => {
   );
 
   // Look-alikes of the framework paths the proxy skips. If one reaches the gate it is just another page.
-  it.each(["/_next/staticfoo", "/_next/imagefoo", "/favicon.icoX", "/favicon.ico/extra"])(
+  it.each(["/_next/staticfoo", "/_next/imagefoo", "/favicon.icoX", "/favicon.ico/extra", "/apple-icon.pngx", "/apple-icon.png/extra"])(
     "sends a signed-out visitor on %s to sign-in",
     (path) => {
       expect(decideRoute(path, "none").action).toBe("redirect");

@@ -16,6 +16,13 @@ const nextConfig: NextConfig = {
   // file's headers() and before the proxy, so it carried no security header.
   // The proxy sends that redirect instead; see src/proxy.ts.
   skipTrailingSlashRedirect: true,
+  experimental: {
+    // src/app/global-not-found.tsx answers every address no route has. The
+    // Turbopack build uses that file without this setting; the webpack build
+    // (`next build --webpack`) uses it only with it, as the installed guide
+    // asks. Kept on so the page does not depend on which bundler builds.
+    globalNotFound: true,
+  },
   // Every reply gets the companion headers and the fixed content security
   // policy, which allows no script. The proxy replaces that policy with one
   // holding a fresh nonce on every reply it handles; this rule is what covers

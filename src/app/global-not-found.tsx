@@ -13,9 +13,10 @@ export const metadata: Metadata = { title: "Page not found · Tuckaway" };
 // on the shared shell, so a mistyped address and a missing item look the
 // same (docs/DESIGN.md, "Top bar per page"), with the language, the fonts and
 // the styles. It needs no script: the whole page is in the HTML and its links
-// are plain ones. The Turbopack build uses this file without the
-// `experimental.globalNotFound` setting, so none is set; the test against the
-// built app fails if an unknown address stops getting it.
+// are plain ones. It needs `experimental.globalNotFound` in next.config.ts
+// when webpack builds the app (Turbopack uses it either way); a unit test
+// fails if the setting goes, and the test against the built app fails if an
+// unknown address stops getting this page.
 //
 // Rendered for each request, so that its scripts carry the reply's nonce. A
 // copy built ahead of time would carry none. See ./(app)/layout.tsx.
