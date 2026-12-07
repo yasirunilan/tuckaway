@@ -1,19 +1,32 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it, vi, type RunnerTestSuite } from "vitest";
 
+import { skipFile } from "../stack-runner";
 import { createAccount, deleteAccount } from "./helpers";
 import alone from "./stack-alone.json";
 import {
   localAddress,
+  lockHolders,
+  lockModeOf,
+  lockName,
+  NAME_LIMIT,
   otherAccountsWork,
+  OtherWorkError,
   otherWorkMessage,
+  recordStop,
   setAsideLeftovers,
+  skipNote,
   STACK_LOCK,
   startAlone,
+  stopOf,
   takeStackLock,
+  testFileOf,
   WAITING,
   type LockKey,
   type LockMode,
@@ -97,12 +110,58 @@ describe("the stack lock, while a file that runs alone is running", () => {
         from pg_catalog.pg_locks l join pg_catalog.pg_stat_activity a on a.pid = l.pid
        where l.locktype = 'advisory' and l.granted and l.objsubid = 2
          and l.classid::int8 = ${STACK_LOCK[0]}::int8 and l.objid::int8 = ${STACK_LOCK[1]}::int8`;
-    expect(holders).toEqual([{ application_name: "tuckaway-tests-stack-lock exclusive tests/db/stack-lock.test.ts", mode: "ExclusiveLock" }]);
+    expect(holders).toEqual([{ application_name: "tuckaway-tests-stack-lock exclusive db/stack-lock", mode: "ExclusiveLock" }]);
   });
 
   it("is taken alone by every file in the list, and the list names only files that exist", () => {
     for (const file of Object.keys(alone)) expect(existsSync(new URL(`../../${file}`, import.meta.url)), file).toBe(true);
     expect(Object.keys(alone)).toContain("tests/db/stack-lock.test.ts");
+    for (const file of Object.keys(alone)) expect(lockModeOf(file), file).toBe("exclusive");
+    expect(lockModeOf("tests/db/long-items.test.ts")).toBe("shared");
+    // Only the list's own entries: nothing an object inherits.
+    expect(lockModeOf("constructor")).toBe("shared");
+    expect(testFileOf(fileURLToPath(import.meta.url))).toBe("tests/db/stack-lock.test.ts");
+  });
+});
+
+describe("the name a lock connection shows in pg_stat_activity", () => {
+  const testFiles = ["db", "built"].flatMap((folder) =>
+    readdirSync(new URL(`../${folder}`, import.meta.url))
+      .filter((name) => name.endsWith(".test.ts"))
+      .map((name) => `tests/${folder}/${name}`),
+  );
+
+  it("holds every test file's name whole, within the 63 bytes Postgres keeps, and tells the files apart", () => {
+    expect(testFiles).toContain("tests/db/stack-lock.test.ts");
+    for (const file of testFiles) {
+      const short = file.replace(/^tests\//, "").replace(/\.test\.ts$/, "");
+      for (const mode of ["shared", "exclusive"] as const) {
+        const name = lockName(mode, file);
+        expect(name, file).toBe(`tuckaway-tests-stack-lock ${mode} ${short}`);
+        expect(Buffer.byteLength(name), file).toBeLessThanOrEqual(NAME_LIMIT);
+      }
+    }
+    expect(new Set(testFiles.map((file) => lockName("exclusive", file))).size).toBe(testFiles.length);
+  });
+
+  it("is what pg_stat_activity shows, uncut, for the longest name of any test file", async () => {
+    const longest = testFiles.reduce((a, b) => (lockName("exclusive", b).length > lockName("exclusive", a).length ? b : a));
+    const lock = await takeStackLock({ dbUrl: local.dbUrl, mode: "exclusive", file: longest, key: SCRATCH, notice: () => {} });
+    try {
+      const [{ pid }] = await lock.sql`select pg_backend_pid() as pid`;
+      const [{ name }] = await sql`select application_name as name from pg_catalog.pg_stat_activity where pid = ${pid}`;
+      expect(name).toBe(lockName("exclusive", longest));
+      expect(await lockHolders(sql, SCRATCH)).toEqual([`${name} (pid ${pid})`]);
+    } finally {
+      await lock.release();
+    }
+  });
+
+  it("is cut where a reader can see it when a name is too long, and holds printable ASCII only", () => {
+    const long = lockName("exclusive", `tests/db/${"a-very-long-name-".repeat(5)}.test.ts`);
+    expect(long).toHaveLength(NAME_LIMIT);
+    expect(long).toMatch(/^tuckaway-tests-stack-lock exclusive db\/a-very-long-name-.*\.\.\.$/);
+    expect(lockName("shared", "tests/db/café.test.ts")).toBe("tuckaway-tests-stack-lock shared db/caf?");
   });
 });
 
@@ -183,6 +242,24 @@ describe("takeStackLock, on a key of its own", () => {
     }
     // Free again, it is taken at once.
     await (await take("exclusive", { lockTimeoutMs: 300 })).release();
+  });
+
+  it("names who held the lock when it gives up, and a query that shows them", async () => {
+    const holder = await take("exclusive");
+    try {
+      const [{ pid }] = await holder.sql`select pg_backend_pid() as pid`;
+      const error = (await take("shared", { lockTimeoutMs: 300 }).catch((caught: unknown) => caught)) as Error;
+      expect(error).toMatchObject({ code: "55P03" });
+      expect(error.message).toBe(
+        `Gave up after 0.3 seconds ${WAITING}. It was held by tuckaway-tests-stack-lock exclusive scratch exclusive (pid ${pid}). ` +
+          "To see which files hold it or wait for it now: select pid, application_name, wait_event_type from pg_stat_activity where application_name like 'tuckaway-tests-stack-lock %';",
+      );
+      // The query it gives finds the holder by its whole name.
+      const shown = await sql.unsafe(error.message.slice(error.message.indexOf("select ")));
+      expect(shown.map((row) => ({ pid: row.pid, name: row.application_name }))).toContainEqual({ pid, name: "tuckaway-tests-stack-lock exclusive scratch exclusive" });
+    } finally {
+      await holder.release();
+    }
   });
 
   it("says that it is waiting on stdout when it is given nowhere else to say it", async () => {
@@ -329,8 +406,12 @@ describe("another kind of account's work", () => {
 
       const lines: string[] = [];
       const started = Date.now();
-      await expect(startAlone(sql, { ...rule, waitMs: 1500, pollMs: 100, log: (line) => lines.push(line) })).rejects.toThrow(otherWorkMessage({ jobs: 2, cleanups: 2 }));
+      const stopped = startAlone(sql, { ...rule, waitMs: 1500, pollMs: 100, log: (line) => lines.push(line) });
+      await expect(stopped).rejects.toThrow(otherWorkMessage({ jobs: 2, cleanups: 2 }));
       expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+      // What the setup records for the run's later files (tests/stack-setup.ts).
+      await expect(stopped).rejects.toBeInstanceOf(OtherWorkError);
+      await expect(stopped).rejects.toMatchObject({ counts: { jobs: 2, cleanups: 2 } });
       expect(lines).toEqual([]);
       expect(await rowsOf(other.userId)).toBe(before);
     });
@@ -349,6 +430,56 @@ describe("another kind of account's work", () => {
       await going;
       expect(started).toBe(true);
     });
+  });
+});
+
+describe("a stop for other accounts' work, for the rest of the run (USE-68)", () => {
+  const STOPPED = { file: "tests/db/queue.test.ts", jobs: 2, cleanups: 1 };
+
+  async function inFolder(run: (folder: string) => void | Promise<void>) {
+    const folder = mkdtempSync(path.join(tmpdir(), "tuckaway-tests-stop-"));
+    try {
+      await run(folder);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  it("is recorded in the run's folder with counts and a file only, and the first stop is the one kept", () =>
+    inFolder((folder) => {
+      expect(stopOf(folder)).toBeUndefined();
+      // Anything else handed over stays out of the record.
+      recordStop(folder, { ...STOPPED, ...({ email: "someone@example.test" } as object) });
+      recordStop(folder, { file: "tests/db/budget.test.ts", jobs: 9, cleanups: 9 });
+      expect(stopOf(folder)).toEqual(STOPPED);
+      const files = readdirSync(folder);
+      expect(files).toHaveLength(1);
+      expect(JSON.parse(readFileSync(path.join(folder, files[0]), "utf8"))).toEqual(STOPPED);
+    }));
+
+  it("is not in this run's folder while this file runs: it would have skipped this file, which runs alone", () => {
+    const folder = inject("stackRun");
+    expect(statSync(folder).isDirectory()).toBe(true);
+    expect(stopOf(folder)).toBeUndefined();
+  });
+
+  it("gives a later file that runs alone the reason it is skipped", () => {
+    expect(skipNote(STOPPED)).toBe(
+      "skipped: tests/db/queue.test.ts stopped this run's files that run alone, " +
+        "because accounts that are not test accounts had 2 jobs and 1 image clean-ups on this stack running or due within a day",
+    );
+  });
+
+  it("skips every test of a later file that runs alone, in its blocks too, and reports each with the reason", () => {
+    const test = (id: string) => ({ type: "test", id, mode: "run", meta: { id } });
+    const inner = { type: "suite", id: "inner", mode: "run", tasks: [test("3")] };
+    const block = { type: "suite", id: "block", mode: "run", tasks: [test("2"), inner] };
+    const file = { type: "suite", id: "file", mode: "run", tasks: [test("1"), block] };
+    const note = skipNote(STOPPED);
+    const results = skipFile(file as unknown as RunnerTestSuite, note);
+    expect(results).toEqual(["1", "2", "3"].map((id) => [id, { state: "skip", note }, { id }]));
+    expect([file.mode, block.mode, inner.mode]).toEqual(["skip", "skip", "skip"]);
+    expect([file.tasks[0].mode, block.tasks[0].mode, inner.tasks[0].mode]).toEqual(["skip", "skip", "skip"]);
   });
 });
 
