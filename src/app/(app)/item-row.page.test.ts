@@ -1,0 +1,111 @@
+import { act, render, screen } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { itemPath, noteDeleted, noteOpened, resetOpened } from "@/lib/items/opened";
+import { toListItem, type ListItem } from "@/lib/items/summary";
+
+import { ItemList } from "./item-list";
+import { SaveProvider } from "./save-provider";
+
+// Back from an item puts focus on the row that was opened, on a simulated
+// page (USE-35). What is tested is the app's own part: the note that a row
+// was opened, the history step away from the item, and the focus once home is
+// drawn. The router going Back and showing home again is not: component
+// tests do not run the App Router, so that stays a check by hand
+// (docs/ARCHITECTURE.md, "How behaviour is tested").
+
+// Outside the App Router a Link has no router to talk to. A plain link keeps
+// what return focus looks for: the row's href.
+vi.mock("next/link", () => ({
+  default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
+}));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const NOW = Date.parse("2026-12-05T12:00:00Z");
+
+function row(id: string, title: string): ListItem {
+  return toListItem({ id, kind: "note", status: "ready", sourceUrl: null, note: "n", skipAi: false, createdAt: "2026-12-05T11:00:00+00:00", title });
+}
+
+const A = row("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "First made-up item");
+const B = row("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Second made-up item");
+const C = row("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "Third made-up item");
+
+/** Home's list, inside `main` as the page draws it. */
+const home = (items: ListItem[]) => createElement("main", null, createElement(ItemList, { owner: OWNER, initial: { items, nextCursor: null }, serverNow: NOW }));
+
+/** A row was pressed, its item was shown, and the browser stepped back through history. */
+function openThenGoBack(item: ListItem) {
+  noteOpened(item.id);
+  history.pushState(null, "", itemPath(item.id));
+  history.replaceState(null, "", "/");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+/** Home is drawn, and its return focus, which waits a moment, has run. */
+async function showHome(...pages: ReturnType<typeof createElement>[]) {
+  render(createElement(SaveProvider, null, ...pages));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+}
+
+const linkTo = (item: ListItem) => screen.getAllByRole("link").find((link) => link.getAttribute("href") === itemPath(item.id) && link.checkVisibility());
+
+beforeEach(() => {
+  resetOpened();
+  history.replaceState(null, "", "/");
+});
+
+describe("coming back to home from an item", () => {
+  it("puts focus on the link of the row that was opened", async () => {
+    openThenGoBack(B);
+    await showHome(home([A, B, C]));
+    const link = linkTo(B);
+    expect(link).toBeDefined();
+    expect(document.activeElement).toBe(link);
+  });
+
+  it("focuses nothing when home is reached without a step back through history", async () => {
+    noteOpened(B.id);
+    history.pushState(null, "", itemPath(B.id));
+    history.pushState(null, "", "/");
+    await showHome(home([A, B, C]));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("puts focus on the visible row, not on the same row in a hidden copy of home", async () => {
+    openThenGoBack(B);
+    // The router keeps a page it left, hidden. Its copy comes first in the document.
+    const kept = createElement("div", { style: { display: "none" } }, home([A, B, C]));
+    await showHome(kept, home([A, B, C]));
+    const links = document.querySelectorAll(`main li a[href="${itemPath(B.id)}"]`);
+    expect(links).toHaveLength(2);
+    expect(links[0].checkVisibility()).toBe(false);
+    expect(document.activeElement).toBe(links[1]);
+  });
+
+  it("puts focus on the row that took the place of a deleted item", async () => {
+    openThenGoBack(B);
+    noteDeleted(OWNER, B.id, "announce");
+    await showHome(home([A, B, C]));
+    expect(linkTo(B)).toBeUndefined();
+    expect(document.activeElement).toBe(linkTo(C));
+  });
+
+  it("puts focus on the row above when the deleted item was the last row", async () => {
+    openThenGoBack(C);
+    noteDeleted(OWNER, C.id, "announce");
+    await showHome(home([A, B, C]));
+    expect(document.activeElement).toBe(linkTo(B));
+  });
+
+  it("puts focus on the empty state's heading when no row is left", async () => {
+    openThenGoBack(B);
+    noteDeleted(OWNER, B.id, "announce");
+    await showHome(home([B]));
+    expect(screen.queryAllByRole("link").filter((link) => link.closest("li"))).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Nothing saved yet" }));
+  });
+});

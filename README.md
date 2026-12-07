@@ -525,7 +525,7 @@ These were open for the project's own deployment and were decided by the owner o
 ## Checks
 
 ```sh
-pnpm check      # lint, type check and unit tests
+pnpm check      # lint, type check, unit and page tests
 pnpm test:db    # cross-account isolation tests against the local database
 pnpm build && pnpm test:built   # security headers on every reply of the built app; needs the local database
 pnpm db:reset   # rebuild the local database from the migrations

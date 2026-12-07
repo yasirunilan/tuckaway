@@ -78,19 +78,31 @@ export function AddControl() {
   const current = useRef<Draft>(EMPTY_DRAFT);
   const close = () => dispatch({ type: "close", draft: current.current });
   const dialog = useRef<HTMLDialogElement>(null);
+  // What had focus when the sheet opened: the Save button that was pressed.
+  const opener = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const setting = skipAiSetting(sheet);
 
-  // The native dialog gives the focus trap, Escape, and focus going back to
-  // the button that opened it.
+  // The native dialog gives the focus trap and Escape. Focus going back to the
+  // button that opened it is done here too, by every route that closes the
+  // sheet, so it holds wherever the browser leaves focus on the page itself.
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (sheet.open && !element.open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       element.showModal();
       // The dialog would pick its first control, the close button.
       element.querySelector("textarea")?.focus();
-    } else if (!sheet.open && element.open) element.close();
+    } else if (!sheet.open) {
+      // Escape has closed the dialog already by the time the state says so.
+      if (element.open) element.close();
+      const back = opener.current;
+      opener.current = null;
+      const now = document.activeElement;
+      const lost = now === null || now === document.body || element.contains(now);
+      if (back?.isConnected && lost) back.focus();
+    }
   }, [sheet.open, sheet.key]);
 
   /** `key` names the draft as the sheet opened it, so a late result finds its way back to the right one. */
