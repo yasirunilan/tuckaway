@@ -253,6 +253,8 @@ describe("another account's items", () => {
     // Nothing of the owner's was written for B, by any of the calls above.
     const [{ n }] = await sql`select count(*)::int as n from public.item_content where user_id = ${b.id} and owner_changed_at is not null`;
     expect(n).toBe(0);
+    // Nor can it delete a content row: a row goes only with its item.
+    expect((await admin.from("item_content").delete().eq("item_id", b.itemId)).error?.code).toBe("42501");
     // The AI's six columns stay writable for the worker's key.
     const own = await note(a, { content: { title: "AI before" } });
     expect((await admin.from("item_content").update({ title: "AI after", summary: "s", item_type: "t", tags: ["x"], extracted_text: "e", model: "m" }).eq("item_id", own)).error).toBeNull();
@@ -300,6 +302,42 @@ describe("another account's items", () => {
     const exported = await readItemsPage(a.client, a.id, new Date().toISOString(), null);
     expect(exported.items.length).toBeGreaterThan(0);
     expect(JSON.stringify(exported)).not.toMatch(new RegExp(`${secretTitle}|${secretTag}`));
+  });
+
+  it("refuses a Bearer header beside A's own valid session cookie, and changes nothing", async () => {
+    const own = await note(a, { content: { title: "Before" } });
+    const before = await snapshot(a);
+    const bearer = { authorization: `Bearer tka_${"a".repeat(43)}` };
+    const refused = await ask("PATCH", a, own, { headers: bearer, body: { title: "With a token" } });
+    expect(refused.status).toBe(401);
+    expect(await refused.json()).toEqual({ error: "unauthorized", message: "Sign in first." });
+    expect(await snapshot(a)).toBe(before);
+    // The same request without the header saves.
+    expect((await ask("PATCH", a, own, { body: { title: "With a token" } })).status).toBe(200);
+  });
+
+  it("refuses a removed tag with a NUL, or a direction character, before the database: 400, and nothing logged or changed", async () => {
+    const marker = word();
+    const own = await note(a, { content: { title: "T", tags: ["kept"] } });
+    const before = await snapshot(a);
+    const lines: string[] = [];
+    const spies = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")].map((spy) => spy.mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(" "))));
+    try {
+      for (const tag of [`ab\u0000${marker}`, `a\u202e${marker}`, `${marker}\ud800`]) {
+        const response = await ask("PATCH", a, own, { body: { tagsRemoved: [tag] } });
+        expect(response.status, JSON.stringify(tag)).toBe(400);
+        expect(await response.json()).toEqual({ error: "invalid_tags", message: "The tags can't be saved." });
+      }
+      const title = await ask("PATCH", a, own, { body: { title: `a\u0000${marker}` } });
+      expect(title.status).toBe(400);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join("\n")).not.toContain(marker);
+    expect(await snapshot(a)).toBe(before);
+    // The database's own rule refuses a direction character too, without raising.
+    expect(await correct(a.client, own, { removed: [`a\u202e${marker}`] })).toBe("invalid");
   });
 
   it("refuses an ended session: nothing changes", async () => {

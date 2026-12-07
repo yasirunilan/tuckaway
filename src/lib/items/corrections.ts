@@ -129,6 +129,18 @@ export function effectiveTags(ai: readonly string[] | null, added: readonly stri
   return [...kept, ...(added ?? []).filter((tag) => !there.has(tag) && !gone.has(tag))];
 }
 
+/**
+ * True for a tag that may be sent as removed: the title rule (threat 59: no
+ * control, invisible or direction character, at least one visible character,
+ * no space at either end) and 1 to 40 characters. The twin of
+ * `private.are_removed_tags`. Case, script and normal form are not checked: a
+ * removed tag is matched exactly against what the AI wrote, which can be in
+ * any of them, and the design lets the owner remove such a tag.
+ */
+export function isRemovableTag(tag: string): boolean {
+  return isPlainTitle(tag) && codePoints(tag).length <= TAG_MAX;
+}
+
 /** The tags added and removed in the sheet, worked out against the list it opened with. Removed tags exactly as shown. */
 export function tagDifference(opened: readonly string[], now: readonly string[]): { added: string[]; removed: string[] } {
   const before = new Set(opened);
@@ -178,8 +190,7 @@ export function parseCorrection(value: unknown): { correction: Correction } | { 
   if (title === undefined && added.length === 0 && removed.length === 0) return { code: "no_change" };
   if (title !== undefined && !isPlainTitle(title)) return { code: "invalid_title" };
   if (added.length > TAGS_MAX || !added.every(isOwnerTag) || new Set(added).size !== added.length) return { code: "invalid_tags" };
-  const removedOk = removed.every((tag) => tag.isWellFormed() && codePoints(tag).length >= 1 && codePoints(tag).length <= TAG_MAX);
-  if (removed.length > REMOVED_MAX || !removedOk || new Set(removed).size !== removed.length) return { code: "invalid_tags" };
+  if (removed.length > REMOVED_MAX || !removed.every(isRemovableTag) || new Set(removed).size !== removed.length) return { code: "invalid_tags" };
   if (added.some((tag) => removed.includes(tag))) return { code: "invalid_tags" };
 
   const correction: Correction = {};

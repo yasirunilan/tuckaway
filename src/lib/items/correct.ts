@@ -1,4 +1,6 @@
+import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { parseCorrection, type Correction } from "./corrections";
 import { isUuid } from "./cursor";
@@ -69,6 +71,13 @@ async function correct(request: Request, id: unknown, deps: ItemDetailDeps): Pro
   /** What is left of the budget for the next call, or 0 when it is spent. */
   const left = () => Math.max(0, Math.min(BACKEND_TIMEOUT_MS, started + CORRECT_BUDGET_MS - deps.now()));
   try {
+    // A capture token can never correct, not even beside a session cookie:
+    // a request that names the Bearer scheme gets the signed-out reply, and
+    // the session is not even read.
+    if (namesBearerScheme(request.headers.get("authorization"))) {
+      log("bearer_refused");
+      return Response.json(UNAUTHORIZED_BODY, { status: 401, headers: NO_STORE });
+    }
     // Session, origin, account, no query parameter, JSON, size, a JSON object: in that order.
     const checked = await check(request, deps, "PATCH");
     if ("response" in checked) {

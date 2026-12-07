@@ -22,7 +22,8 @@
 -- (threat 163, accepted).
 --
 -- Rollback: drop correct_item; restore search_items from 20261205170000;
--- restore the service role's table-level insert and update on item_content;
+-- restore the service role's table-level insert, update, delete, truncate,
+-- references and trigger on item_content;
 -- restore the trigger on every update and the old search_text expression;
 -- drop the four checks, the four columns and the five rule functions.
 
@@ -103,9 +104,10 @@ as $$
 $$;
 
 -- The tags the owner removed: one dimension or empty, at most 40, no null, no
--- repeat, each 1 to 40 characters. No other rule: a removed tag is one the
--- AI wrote, exactly as it wrote it, or one of the owner's own, and it is
--- never drawn.
+-- repeat, each passing the title rule (no control, invisible or direction
+-- character, no space at either end) and 1 to 40 characters. Not the added
+-- tags' list of characters: a removed tag is matched exactly against what the
+-- AI wrote, which may be in another case, script or normal form.
 create function private.are_removed_tags(p_tags text[])
 returns boolean
 language sql
@@ -117,7 +119,7 @@ as $$
      and coalesce(pg_catalog.array_ndims(p_tags), 1) = 1
      and pg_catalog.cardinality(p_tags) <= 40
      and pg_catalog.array_position(p_tags, null) is null
-     and not exists (select 1 from pg_catalog.unnest(p_tags) as t(tag) where pg_catalog.char_length(t.tag) not between 1 and 40)
+     and not exists (select 1 from pg_catalog.unnest(p_tags) as t(tag) where not (private.is_plain_title(t.tag) and pg_catalog.char_length(t.tag) <= 40))
      and (select pg_catalog.count(distinct t.tag) from pg_catalog.unnest(p_tags) as t(tag)) = pg_catalog.cardinality(p_tags)
 $$;
 
@@ -210,7 +212,9 @@ create trigger item_content_touch_updated_at
 --
 -- Signed-in users keep select only. They correct through correct_item.
 -- ---------------------------------------------------------------------------
-revoke insert, update on public.item_content from service_role;
+-- Nor may it delete or empty the table, or hang anything on it: a content row
+-- goes only with its item, through the foreign key (threat 161).
+revoke insert, update, delete, truncate, references, trigger on public.item_content from service_role;
 grant insert (item_id, user_id, title, summary, item_type, tags, extracted_text, model)
   on public.item_content to service_role;
 grant update (title, summary, item_type, tags, extracted_text, model)

@@ -6,6 +6,7 @@ import {
   effectiveTags,
   isOwnerTag,
   isPlainTitle,
+  isRemovableTag,
   normalizeTitle,
   parseCorrection,
   readTag,
@@ -170,5 +171,14 @@ describe("parseCorrection", () => {
     expect(parseCorrection({ tagsRemoved: Array.from({ length: 41 }, (_, at) => `t${at}`) })).toEqual({ code: "invalid_tags" });
     expect(parseCorrection({ tagsAdded: ["a"], tagsRemoved: ["a"] })).toEqual({ code: "invalid_tags" });
     expect(parseCorrection({ tagsRemoved: [`a${String.fromCharCode(0xd800)}`] })).toEqual({ code: "invalid_tags" });
+  });
+});
+
+describe("isRemovableTag", () => {
+  it("accepts a tag as the AI wrote it, in any case, script or normal form", () => {
+    for (const tag of ["recipe", "Recipe", "Ćevapi", "cafe\u0301", "x".repeat(40), "c++ / ok!"]) expect(isRemovableTag(tag), tag).toBe(true);
+  });
+  it("refuses what Postgres or the screen cannot take: NUL, controls, invisible and direction characters, lone surrogates, spaces at the ends, over 40", () => {
+    for (const tag of ["", "ab\u0000cd", "a\tb", "a\u200bb", "a\u202eb", "\u2066x", "a\ud800", " a", "a ", "\u3164", "x".repeat(41)]) expect(isRemovableTag(tag), JSON.stringify(tag)).toBe(false);
   });
 });

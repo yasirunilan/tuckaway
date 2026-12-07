@@ -151,6 +151,9 @@ describe("the sheet", () => {
     const add = tags.find((tag) => tag.name === "input")!;
     expect(Object.fromEntries(add.attributes)).toMatchObject({ name: "tag", type: "text", enterKeyHint: "enter", autoCapitalize: "none", autoComplete: "off", spellCheck: "true" });
     expect(add.attributes.has("maxLength")).toBe(false);
+    // At 320px and 200% text the field gives way instead of making the sheet scroll sideways; "Add" then drops below it.
+    expect(add.attributes.get("class")).toContain("min-w-[min(10rem,100%)]");
+    expect(add.attributes.get("class")).not.toMatch(/(^| )min-w-40( |$)/);
     const dialog = tags.find((tag) => tag.name === "dialog")!;
     const heading = tags.find((tag) => tag.name === "h2")!;
     expect(dialog.attributes.get("aria-labelledby")).toBe(heading.attributes.get("id"));

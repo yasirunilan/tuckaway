@@ -330,7 +330,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                     event.preventDefault();
                     setSheet((now) => (now ? addTyped(now) : now));
                   }}
-                  className={`min-h-[3.25rem] min-w-40 flex-1 ${FIELD} ${tagMessage ? FIELD_ERROR : FIELD_BORDER}`}
+                  className={`min-h-[3.25rem] min-w-[min(10rem,100%)] flex-1 ${FIELD} ${tagMessage ? FIELD_ERROR : FIELD_BORDER}`}
                 />
                 <Button
                   variant="outlined"

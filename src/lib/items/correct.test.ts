@@ -138,6 +138,22 @@ describe("PATCH /api/items/[id]", () => {
     }
   });
 
+  it("refuses a Bearer header with the signed-out reply, even beside a session, and asks for nothing", async () => {
+    for (const authorization of ["Bearer tka_" + "a".repeat(43), "bearer x", "  BEARER y"]) {
+      let asked = false;
+      const { deps, calls } = fake();
+      const response = await ask({ ...deps, authenticate: async () => ((asked = true), deps.authenticate()) }, { headers: { authorization } });
+      expect(response.status, authorization).toBe(401);
+      expect(await response.json()).toEqual(UNAUTHORIZED_BODY);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(asked).toBe(false);
+      expect(calls).toEqual([]);
+    }
+    // Another scheme is not a capture token, and is left to the session check.
+    const { deps } = fake();
+    expect((await ask(deps, { headers: { authorization: "Basic dXNlcjpwYXNz" } })).status).toBe(200);
+  });
+
   it("refuses another account's page with 409 and reads nothing", async () => {
     const { deps, calls } = fake();
     const response = await ask(deps, { headers: { [ACCOUNT]: OTHER } });
@@ -187,6 +203,10 @@ describe("PATCH /api/items/[id]", () => {
       [{ tagsAdded: ["Upper"] }, "invalid_tags"],
       [{ tagsAdded: ["a"], tagsRemoved: ["a"] }, "invalid_tags"],
       [{ tagsRemoved: ["x".repeat(41)] }, "invalid_tags"],
+      [{ tagsRemoved: ["ab\u0000cd"] }, "invalid_tags"],
+      [{ tagsRemoved: ["a\u202eb"] }, "invalid_tags"],
+      [{ tagsRemoved: ["\ud800"] }, "invalid_tags"],
+      [{ title: "a\u0000b" }, "invalid_title"],
     ];
     for (const [body, code] of cases) {
       const { deps, calls } = fake();

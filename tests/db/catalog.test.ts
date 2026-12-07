@@ -77,7 +77,8 @@ describe("every table, including ones added in future", () => {
     const table = await sql`
       select privilege_type from information_schema.role_table_grants
       where table_schema = 'public' and table_name = 'item_content' and grantee = 'service_role' order by 1`;
-    expect(table.map((row) => row.privilege_type)).toEqual(["DELETE", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE"]);
+    // It reads, and writes the AI's columns below; it never deletes or empties the table: a row goes with its item.
+    expect(table.map((row) => row.privilege_type)).toEqual(["SELECT"]);
     const columns = await sql`
       select privilege_type, array_agg(column_name::text order by column_name) as columns from information_schema.role_column_grants
       where table_schema = 'public' and table_name = 'item_content' and grantee = 'service_role' and privilege_type in ('INSERT', 'UPDATE')
