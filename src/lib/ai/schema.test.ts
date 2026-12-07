@@ -60,6 +60,24 @@ describe("normalizeDescription", () => {
     expect(result.tags).toHaveLength(20);
   });
 
+  it("cleans invisible, control and direction characters out of the tags, and drops a tag left empty (USE-50)", () => {
+    const c = (...points: number[]) => String.fromCodePoint(...points);
+    const tags = [
+      `zero${c(0x200b)}width`,
+      `right${c(0x202e)}left`,
+      `soft${c(0xad)}hyphen`,
+      `bell${c(0x07)}`,
+      `${c(0x2066)}isolate${c(0x2069)}`,
+      `${c(0x200b)}edges${c(0x200b)}`,
+      `two${c(0x200b)} ${c(0xfeff)} words`,
+      `tab${c(0x09)}parts`,
+      c(0x200b, 0x200d, 0x2060),
+      `joined${c(0x200d)}word`,
+    ];
+    expect(normalizeDescription(reply({ tags })).tags).toEqual(["zerowidth", "rightleft", "softhyphen", "bell", "isolate", "edges", "two words", "tab parts", "joinedword"]);
+    for (const tag of normalizeDescription(reply({ tags })).tags) expect(tag).toMatch(/^[\x20-\x7e]+$/);
+  });
+
   // The owner's rule of 5 December 2026: tags are in English. A tag with a
   // letter of another script is dropped, never translated.
   it("drops a tag that holds a letter of a script other than Latin, and keeps the rest in their order", () => {

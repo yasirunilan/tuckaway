@@ -69,10 +69,13 @@ function useAdded(owner: string): ListItem[] {
  */
 export function StaleNotice({
   notDeleted = false,
+  notChanged = false,
   notSignedOut = false,
   authenticator = null,
 }: {
   notDeleted?: boolean;
+  /** When saving a correction was what found out (USE-50). */
+  notChanged?: boolean;
   notSignedOut?: boolean;
   /** When turning the authenticator app on or off was what found out (USE-49). */
   authenticator?: "not_turned_on" | "not_turned_off" | null;
@@ -84,6 +87,8 @@ export function StaleNotice({
         You&apos;re signed in to a different account now. Reload to see that account&apos;s items.
         {/* When a delete was what found out: it must never look like it worked. */}
         {notDeleted ? " This item wasn't deleted." : null}
+        {/* When saving a correction was what found out (USE-50). */}
+        {notChanged ? " This item wasn't changed." : null}
         {/* When "Sign out everywhere" was what found out. */}
         {notSignedOut ? " No device was signed out." : null}
         {authenticator === "not_turned_on" ? " The authenticator app wasn't turned on." : null}

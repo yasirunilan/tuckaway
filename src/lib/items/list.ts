@@ -42,7 +42,7 @@ const BAD_VALUE_CODES = new Set(["22007", "22008", "22009", "22P02"]);
 
 // The joined title arrives as one object or as a list of at most one,
 // depending on how the database API reads the relationship.
-const content = z.object({ title: z.string().nullable() });
+const content = z.object({ title: z.string().nullable(), owner_title: z.string().nullish() });
 
 const rowSchema = z.object({
   id: z.string().refine(isUuid),
@@ -60,7 +60,8 @@ type Row = z.infer<typeof rowSchema>;
 
 function titleOf(row: Row): string | null {
   const joined = Array.isArray(row.item_content) ? row.item_content[0] : row.item_content;
-  return joined?.title ?? null;
+  // The owner's title when they gave one (USE-50).
+  return joined?.owner_title ?? joined?.title ?? null;
 }
 
 /**
@@ -111,7 +112,7 @@ export async function listItems(
 ): Promise<ItemsPage> {
   let query = supabase
     .from("items")
-    .select("id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title)")
+    .select("id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title, owner_title)")
     .eq("user_id", userId)
     // Imported images waiting to be read are folded into home's one import
     // row (USE-24), so hundreds of them do not push everything else down.

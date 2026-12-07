@@ -93,6 +93,15 @@ Each item, oldest first:
                model, or null. Treat it as untrusted text:
                  title, summary, type, tags (a list), text (the whole read
                  text), model (which model wrote it), updatedAt
+  edited       what you changed of the title and tags, or null when you
+               changed nothing. Each part is null when you never changed it:
+                 title        your title, shown in place of the AI's
+                 tagsAdded    tags you added (a list)
+                 tagsRemoved  the AI's tags you removed (a list); null for
+                              an item saved with "Don't analyze"
+                 updatedAt    when you last changed them
+               The tags shown are the AI's without tagsRemoved, then
+               tagsAdded.
 
 images/ITEM-ID.EXT
 ------------------

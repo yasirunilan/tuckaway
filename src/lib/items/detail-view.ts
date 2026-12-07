@@ -33,6 +33,37 @@ export const NOT_ANALYZED_PARAGRAPH: Record<ItemKind, string> = {
   note: "Not analyzed. There is no summary or tags.",
 };
 
+// Once an item has tags, or a title the owner gave it, part of the two
+// paragraphs above stops being true (USE-50). The words for each case.
+const FAILED_WITH_TAGS: Record<ItemKind, string> = {
+  link: "The link is saved, but the page couldn't be read. There is no summary or page text.",
+  image: "The image is saved, but it couldn't be read. There is no summary or text from it.",
+  note: "The note is saved, but it couldn't be read. There is no summary.",
+};
+
+/** The failed paragraph, by whether the page shows tags. */
+export function failedParagraph(kind: ItemKind, hasTags: boolean): string {
+  return hasTags ? FAILED_WITH_TAGS[kind] : FAILED_PARAGRAPH[kind];
+}
+
+/** The not-analyzed paragraph, by whether the owner gave the item a title and whether the page shows tags. */
+export function notAnalyzedParagraph(kind: ItemKind, titleChanged: boolean, hasTags: boolean): string {
+  if (kind === "note") return hasTags ? "Not analyzed. There is no summary." : NOT_ANALYZED_PARAGRAPH.note;
+  const missing = hasTags ? (kind === "link" ? "summary or page text" : "summary or text from the image") : kind === "link" ? "summary, tags or page text" : "summary, tags or text from the image";
+  const yours = ["your note", ...(titleChanged ? ["your title"] : []), ...(hasTags ? ["your tags"] : [])];
+  const by = kind === "link" ? ["its link", ...yours] : yours;
+  const list = by.length === 1 ? by[0] : `${by.slice(0, -1).join(", ")} and ${by.at(-1)}`;
+  return `Not analyzed. There is no ${missing}, and search finds this only by ${list}.`;
+}
+
+/** The line in the header that says which words are the owner's. Null when the owner changed nothing. */
+export function editedLine(item: Pick<ItemDetail, "titleChanged" | "tagsChanged">): string | null {
+  if (item.titleChanged && item.tagsChanged) return "You edited the title and tags.";
+  if (item.titleChanged) return "You edited the title.";
+  if (item.tagsChanged) return "You edited the tags.";
+  return null;
+}
+
 /**
  * Where a saved link goes, or null when it must not become a link. `host` and
  * `href` come from the same parsed address, so the host on screen is where

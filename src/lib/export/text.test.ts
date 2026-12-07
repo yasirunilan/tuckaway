@@ -86,7 +86,7 @@ describe("the export's own words and names", () => {
   });
 
   it("writes items.json as one valid document, a piece per item", () => {
-    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, note: "a \"quoted\"\nnote", analyze: true, image: null, description: null } as const;
+    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, note: "a \"quoted\"\nnote", analyze: true, image: null, description: null, edited: null } as const;
     const pieces = itemsJson({ exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true }, [record, record]);
     expect(pieces).toHaveLength(4);
     expect(JSON.parse(pieces.join(""))).toEqual({ format: "tuckaway-export", version: 1, exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true, items: [record, record] });

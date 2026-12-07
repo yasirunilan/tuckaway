@@ -1,11 +1,13 @@
 import { connection } from "next/server";
 
+import { handleCorrect } from "@/lib/items/correct";
 import { handleDelete } from "@/lib/items/delete";
 import { itemDetailDeps } from "@/lib/items/deps";
 import { handleItemDetail } from "@/lib/items/detail-handlers";
 
 // GET: one indexed read and at most one signed link. DELETE: one read, one
-// storage call and one database call, each bounded at 5 seconds.
+// storage call and one database call, each bounded at 5 seconds. PATCH: one
+// read, one database call and one read again, within one 10-second budget.
 export const maxDuration = 15;
 
 export async function GET(request: Request, context: RouteContext<"/api/items/[id]">): Promise<Response> {
@@ -18,4 +20,10 @@ export async function GET(request: Request, context: RouteContext<"/api/items/[i
 export async function DELETE(request: Request, context: RouteContext<"/api/items/[id]">): Promise<Response> {
   const { id } = await context.params;
   return handleDelete(request, id, itemDetailDeps);
+}
+
+/** The owner corrects the item's title and tags (USE-50). */
+export async function PATCH(request: Request, context: RouteContext<"/api/items/[id]">): Promise<Response> {
+  const { id } = await context.params;
+  return handleCorrect(request, id, itemDetailDeps);
 }

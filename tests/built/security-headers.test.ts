@@ -200,6 +200,15 @@ describe("every route, signed out and as two accounts", () => {
     },
   );
 
+  // The correction endpoint (USE-50): PATCH on one item, which the walk above does not send.
+  it.each(visitors)("PATCH /api/items/[id], %s, carries the policy and each companion header once, and is never cached", async (who) => {
+    // A body that is not JSON, so nothing is ever saved by this test.
+    const reply = await send(`/api/items/${owner.itemId}`, { method: "PATCH", cookie: cookieOf(who), headers: { "content-type": "application/json" }, body: "{" });
+    expect([400, 401, 403]).toContain(reply.status);
+    expectSecurityHeaders(reply, true);
+    expect(reply.headers.get("cache-control")).toEqual(["private, no-store"]);
+  });
+
   it("sends both accounts the same policy, apart from the nonce", async () => {
     const policies = await Promise.all([owner, other].map(async (user) => (await send("/", { cookie: cookieHeader(user.jar) })).headers.get("content-security-policy")?.[0]));
     expect(policies.map((policy) => policy?.replace(NONCE, "'nonce-…'"))).toEqual([withNonce("x".repeat(24)).replace(NONCE, "'nonce-…'"), withNonce("x".repeat(24)).replace(NONCE, "'nonce-…'")]);

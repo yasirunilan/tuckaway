@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { collapsed, detailTitle, linkTarget, savedAt, shortAddress, writtenAddress } from "./detail-view";
+import { collapsed, detailTitle, editedLine, failedParagraph, linkTarget, notAnalyzedParagraph, savedAt, shortAddress, writtenAddress } from "./detail-view";
 
 describe("linkTarget", () => {
   it("gives the host and the address from one parse", () => {
@@ -142,5 +142,43 @@ describe("shortAddress", () => {
     expect(shortAddress("https://example.com/")).toBeNull();
     expect(shortAddress("a".repeat(200))).toBeNull();
     expect(shortAddress("a".repeat(201))).toBe(`${"a".repeat(200)}…`);
+  });
+});
+
+// docs/DESIGN.md, "Words that change with the owner's title and tags" (USE-50): every variant, word for word.
+describe("the paragraphs that follow the owner's title and tags", () => {
+  it.each([
+    ["link", false, false, "Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note."],
+    ["link", true, false, "Not analyzed. There is no summary, tags or page text, and search finds this only by its link, your note and your title."],
+    ["link", false, true, "Not analyzed. There is no summary or page text, and search finds this only by its link, your note and your tags."],
+    ["link", true, true, "Not analyzed. There is no summary or page text, and search finds this only by its link, your note, your title and your tags."],
+    ["image", false, false, "Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note."],
+    ["image", true, false, "Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note and your title."],
+    ["image", false, true, "Not analyzed. There is no summary or text from the image, and search finds this only by your note and your tags."],
+    ["image", true, true, "Not analyzed. There is no summary or text from the image, and search finds this only by your note, your title and your tags."],
+    ["note", false, false, "Not analyzed. There is no summary or tags."],
+    ["note", true, false, "Not analyzed. There is no summary or tags."],
+    ["note", false, true, "Not analyzed. There is no summary."],
+    ["note", true, true, "Not analyzed. There is no summary."],
+  ] as const)("not analyzed, a %s, title %s, tags %s", (kind, title, tags, words) => {
+    expect(notAnalyzedParagraph(kind, title, tags)).toBe(words);
+  });
+
+  it.each([
+    ["link", false, "The link is saved, but the page couldn't be read. There is no summary, tags or page text."],
+    ["link", true, "The link is saved, but the page couldn't be read. There is no summary or page text."],
+    ["image", false, "The image is saved, but it couldn't be read. There is no summary, tags or text from it."],
+    ["image", true, "The image is saved, but it couldn't be read. There is no summary or text from it."],
+    ["note", false, "The note is saved, but it couldn't be read. There is no summary or tags."],
+    ["note", true, "The note is saved, but it couldn't be read. There is no summary."],
+  ] as const)("failed, a %s, tags %s", (kind, tags, words) => {
+    expect(failedParagraph(kind, tags)).toBe(words);
+  });
+
+  it("says which words are the owner's", () => {
+    expect(editedLine({ titleChanged: false, tagsChanged: false })).toBeNull();
+    expect(editedLine({ titleChanged: true, tagsChanged: false })).toBe("You edited the title.");
+    expect(editedLine({ titleChanged: false, tagsChanged: true })).toBe("You edited the tags.");
+    expect(editedLine({ titleChanged: true, tagsChanged: true })).toBe("You edited the title and tags.");
   });
 });

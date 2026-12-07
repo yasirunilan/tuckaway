@@ -1,0 +1,210 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { openSheet, saveFailed, startSave, typeAdd, typeTitle, type EditSheet } from "@/lib/items/correct-state";
+import type { ItemDetail } from "@/lib/items/detail";
+import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+
+import { SaveProvider } from "../../save-provider";
+import { EditTitleAndTags } from "./edit-sheet";
+import { ItemScreen } from "./item-view";
+
+// "Edit title and tags" and its sheet (USE-50), rendered as the server
+// renders them. Saved titles and tags must reach the page as text nodes only:
+// never markup, never an attribute, never a name or a live region. The title
+// field's text is the one place a saved title is a form value.
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh() {}, back() {} }),
+  notFound: () => {
+    throw new Error("NEXT_NOT_FOUND");
+  },
+}));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
+const c = (...points: number[]) => String.fromCodePoint(...points);
+
+function detail(change: Partial<ItemDetail> = {}): ItemDetail {
+  return {
+    id: ID,
+    kind: "link",
+    status: "ready",
+    createdAt: "2026-11-12T14:05:09.000000Z",
+    skipAi: false,
+    title: "A title",
+    titleChanged: false,
+    tagsChanged: false,
+    url: "https://www.example.com/page",
+    note: null,
+    summary: null,
+    tags: [],
+    text: null,
+    tokenLabel: null,
+    image: null,
+    ...change,
+  };
+}
+
+const noop = () => {};
+const control = (item: ItemDetail, initial?: EditSheet) =>
+  renderToStaticMarkup(createElement(EditTitleAndTags, { item, owner: OWNER, onSaved: noop, onItem: noop, onAccountChanged: noop, onGone: noop, initial }));
+const page = (item: ItemDetail) => renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemScreen, { owner: OWNER, initial: item })));
+const visibleText = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+
+type Tag = { name: string; attributes: Map<string, string> };
+const tagsOf = (html: string): Tag[] =>
+  [...html.matchAll(/<([^\s>/!]+)((?:\s+[^\s="/>]+(?:="[^"]*")?)*)\s*\/?>/g)].map(([, name, rest]) => ({
+    name,
+    attributes: new Map([...rest.matchAll(/([^\s="/]+)(?:="([^"]*)")?/g)].map(([, attribute, value]) => [attribute, value ?? ""])),
+  }));
+
+const OWN_TAGS = new Set(["button", "svg", "path", "rect", "circle", "dialog", "div", "h2", "p", "span", "bdi", "label", "textarea", "fieldset", "legend", "ul", "li", "input", "a"]);
+const MARKER = "MARKER";
+const HOSTILE = [`<script>alert("${MARKER}")</script>`, `"><img src=x onerror=alert(1) ${MARKER}>`, `${MARKER}${c(0x202e)}gnp.exe`, `${c(0xdc1, 0xdca, 0x200d, 0xdbb, 0xdd3)} ${MARKER}`, `${MARKER}${"W".repeat(60)}`];
+
+function expectOwnMarkup(html: string) {
+  expect(html.replace(/<\/?[^\s>/]+[^>]*>/g, "")).not.toContain("<");
+  for (const tag of tagsOf(html)) expect(OWN_TAGS.has(tag.name), `<${tag.name}>`).toBe(true);
+}
+
+function expectNotInAttributes(html: string) {
+  for (const tag of tagsOf(html)) {
+    for (const [attribute, value] of tag.attributes) expect(value.includes(MARKER), `${attribute} on <${tag.name}>`).toBe(false);
+  }
+}
+
+describe("Edit title and tags, on the item page", () => {
+  it.each([
+    ["ready", detail()],
+    ["pending", detail({ status: "pending" })],
+    ["failed", detail({ status: "failed" })],
+    ["not analyzed", detail({ skipAi: true })],
+    ["a failed image whose picture could not be shown", detail({ kind: "image", status: "failed", url: null, image: { url: null } })],
+  ])("is there once, under the header, when the item is %s", (_name, item) => {
+    const html = page(item);
+    expect(html.match(/Edit title and tags/g)).toHaveLength(1);
+    expect(html.indexOf("Edit title and tags")).toBeGreaterThan(html.indexOf("</header>"));
+    // Before the status block and the rest of the page.
+    for (const later of ["Check now", "Try again", "Delete item"]) {
+      if (html.includes(later)) expect(html.indexOf("Edit title and tags")).toBeLessThan(html.indexOf(later));
+    }
+  });
+
+  it("is a text button named by its words, with a pencil, and draws nothing of the sheet until pressed", () => {
+    const html = control(detail());
+    expect(html).toMatch(/^<button type="button" class="[^"]*text-accent[^"]*"><svg[^>]*aria-hidden="true"[^>]*>.*<\/svg><span>Edit title and tags<\/span><\/button><dialog/);
+    expect(html).not.toContain("Save");
+  });
+
+  it.each([
+    [{ titleChanged: true }, "You edited the title."],
+    [{ tagsChanged: true }, "You edited the tags."],
+    [{ titleChanged: true, tagsChanged: true }, "You edited the title and tags."],
+  ] as const)("says which words are the owner's: %j", (change, words) => {
+    expect(visibleText(page(detail(change)))).toContain(words);
+  });
+
+  it("says nothing of editing when the owner changed nothing, and keeps the line when every tag was removed", () => {
+    expect(visibleText(page(detail()))).not.toMatch(/You edited/);
+    const html = page(detail({ tagsChanged: true, tags: [] }));
+    expect(visibleText(html)).toContain("You edited the tags.");
+    expect(html).not.toMatch(/>Tags</);
+  });
+
+  it("shows the tags in every status, and the not-analyzed and failed paragraphs follow them", () => {
+    const notAnalyzed = visibleText(page(detail({ skipAi: true, titleChanged: true, tags: ["mine"] })));
+    expect(notAnalyzed).toContain("mine");
+    expect(notAnalyzed).toContain("Not analyzed. There is no summary or page text, and search finds this only by its link, your note, your title and your tags.");
+    const failed = visibleText(page(detail({ status: "failed", tags: ["mine"] })));
+    expect(failed).toContain("mine");
+    expect(failed).toContain("The link is saved, but the page couldn't be read. There is no summary or page text.");
+  });
+});
+
+describe("the sheet", () => {
+  const opened = (item: ItemDetail, change: (sheet: EditSheet) => EditSheet = (sheet) => sheet) => control(item, change(openSheet(item)));
+
+  it("has the design's words, labels and order", () => {
+    const html = opened(detail({ tags: ["recipe"] }));
+    const text = visibleText(html);
+    const order = ["Edit title and tags", "Title", "Tags", "recipe", "Remove recipe", "Add a tag", "Add tag", HELPER, PRIVACY, "Save", "Cancel"];
+    let at = 0;
+    for (const words of order) {
+      const found = text.indexOf(words, at);
+      expect(found, words).toBeGreaterThanOrEqual(0);
+      at = found;
+    }
+    expect(html).not.toContain("placeholder");
+  });
+
+  it("says No tags. when there are none", () => {
+    expect(visibleText(opened(detail()))).toContain("No tags.");
+  });
+
+  it("gives the fields the design's attributes", () => {
+    const tags = tagsOf(opened(detail()));
+    const title = tags.find((tag) => tag.name === "textarea")!;
+    expect(Object.fromEntries(title.attributes)).toMatchObject({ name: "title", rows: "1", dir: "auto", autoCapitalize: "sentences", autoComplete: "off", spellCheck: "true", enterKeyHint: "next" });
+    expect(title.attributes.has("maxLength")).toBe(false);
+    const add = tags.find((tag) => tag.name === "input")!;
+    expect(Object.fromEntries(add.attributes)).toMatchObject({ name: "tag", type: "text", enterKeyHint: "enter", autoCapitalize: "none", autoComplete: "off", spellCheck: "true" });
+    expect(add.attributes.has("maxLength")).toBe(false);
+    // At 320px and 200% text the field gives way instead of making the sheet scroll sideways; "Add" then drops below it.
+    expect(add.attributes.get("class")).toContain("min-w-[min(10rem,100%)]");
+    expect(add.attributes.get("class")).not.toMatch(/(^| )min-w-40( |$)/);
+    const dialog = tags.find((tag) => tag.name === "dialog")!;
+    const heading = tags.find((tag) => tag.name === "h2")!;
+    expect(dialog.attributes.get("aria-labelledby")).toBe(heading.attributes.get("id"));
+    expect(heading.attributes.get("tabindex")).toBe("-1");
+  });
+
+  it.each(HOSTILE)("draws a hostile title and tags as text, in bdi, and in no attribute: %s", (hostile) => {
+    const html = opened(detail({ title: hostile, tags: [hostile, `${hostile} two`] }));
+    expectOwnMarkup(html);
+    expectNotInAttributes(html);
+    // The title is the text of its field; each tag is a text node in a bdi, and in its cross's name.
+    expect(html).toMatch(/<textarea[^>]*>[^<]*MARKER[^<]*<\/textarea>/);
+    expect(html.match(/<bdi[^>]*>[^<]*MARKER[^<]*<\/bdi>/g)?.length).toBe(4);
+    expect(html).toMatch(/<span class="sr-only">Remove <bdi>[^<]*MARKER/);
+  });
+
+  it("draws every message as fixed words, the named character in a bdi", () => {
+    const html = opened(detail(), (sheet) => {
+      const step = startSave(typeAdd(typeTitle(sheet, ""), "Łódź", true));
+      return step.step === "stay" ? step.sheet : sheet;
+    });
+    const text = visibleText(html);
+    expect(text).toContain("Enter a title.");
+    expect(text).toContain("Tags can't use “Ł”. Write the tag in English, or put this word in the title instead.");
+    expect(html).toContain("<bdi>Ł</bdi>");
+    expect(text).not.toContain(HELPER);
+    expect(html.match(/aria-invalid="true"/g)).toHaveLength(2);
+  });
+
+  it.each([
+    ["failed", "Couldn't save your changes. Check your connection and try again."],
+    ["server_error", "Couldn't save your changes. Something went wrong on our side. Try again."],
+    ["refused", "Couldn't save these changes. The item may have changed while you were editing. Cancel, then edit it again."],
+    ["signed_out", "You've been signed out, so your changes weren't saved. Sign in again to continue."],
+  ] as const)("says %s in the error area above Save, keeping everything typed", (problem, words) => {
+    const html = opened(detail(), (sheet) => saveFailed(typeTitle(sheet, "Typed title"), problem));
+    expect(visibleText(html)).toContain(words);
+    expect(html).toContain(">Typed title</textarea>");
+    if (problem === "signed_out") expect(html).toMatch(/<a href="\/sign-in"[^>]*>Sign in again<\/a>/);
+  });
+
+  it("while saving reads Saving…, marks every control busy and keeps the fields read-only", () => {
+    const html = opened(detail({ tags: ["a"] }), (sheet) => {
+      const step = startSave(typeTitle(sheet, "New"));
+      return step.step === "send" ? step.sheet : sheet;
+    });
+    expect(visibleText(html)).toContain("Saving…");
+    expect(html.match(/aria-disabled="true"/g)?.length).toBe(5);
+    expect(html.match(/readOnly=""/g)?.length).toBe(2);
+  });
+});
+
+const HELPER = "Use English words. Tags become lower case when you add them. To add several, separate them with commas.";
+const PRIVACY = "Changes you make here are never sent to an AI provider.";

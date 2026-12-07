@@ -16,10 +16,15 @@ const contentSchema = z.object({
   extracted_text: z.string().nullable(),
   model: z.string().nullable(),
   updated_at: z.string(),
+  // The owner's corrections (USE-50). Null: not changed by the owner.
+  owner_title: z.string().nullable(),
+  owner_tags_added: z.array(z.string()).nullable(),
+  owner_tags_removed: z.array(z.string()).nullable(),
+  owner_changed_at: z.string().nullable(),
 });
 
 /** The columns the items endpoint reads. Named, so a new column is never exported by accident. */
-export const EXPORT_COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, updated_at, item_content(title, summary, item_type, tags, extracted_text, model, updated_at)";
+export const EXPORT_COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, updated_at, item_content(title, summary, item_type, tags, extracted_text, model, updated_at, owner_title, owner_tags_added, owner_tags_removed, owner_changed_at)";
 
 export const exportRowSchema = z.object({
   id: z.string().refine(isUuid),
@@ -46,6 +51,18 @@ export type Description = {
   updatedAt: string;
 };
 
+/**
+ * What the owner corrected (USE-50, the owner's decision 93). Each part is
+ * null when the owner never changed it. `tagsRemoved` is null for an item
+ * marked "don't analyze", whose AI tags are not exported (threat 64).
+ */
+export type Edited = {
+  title: string | null;
+  tagsAdded: string[] | null;
+  tagsRemoved: string[] | null;
+  updatedAt: string;
+};
+
 /** What the items endpoint sends for one item. */
 export type ExportRow = {
   id: string;
@@ -58,6 +75,8 @@ export type ExportRow = {
   /** False when the item was saved with "Don't analyze". */
   analyze: boolean;
   description: Description | null;
+  /** Null when the owner never corrected the item. */
+  edited: Edited | null;
 };
 
 /**
@@ -69,7 +88,7 @@ export type ExportRow = {
 export type ImagePlace = { part: number | null; bytes: number | null; missing: boolean; leftOut: boolean };
 
 /** One entry of items.json. */
-export type ExportRecord = Omit<ExportRow, "description"> & { image: ImagePlace | null; description: Description | null };
+export type ExportRecord = Omit<ExportRow, "description" | "edited"> & { image: ImagePlace | null; description: Description | null; edited: Edited | null };
 
 /** The time as the export writes every time: ISO 8601 in UTC, with the six digits the database keeps. */
 function isoTime(value: string): string {
@@ -84,7 +103,11 @@ const filled = (text: string | null | undefined): string | null => (text ? text 
  * item page.
  */
 export function toExportRow(row: StoredExportRow): ExportRow {
-  const content = row.skip_ai ? null : ((Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null);
+  const stored = (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
+  // A content row can hold the owner's corrections only, for an item that
+  // was never described: that is no description.
+  const described = stored !== null && (stored.title !== null || stored.summary !== null || stored.item_type !== null || stored.extracted_text !== null || stored.model !== null || (stored.tags ?? []).length > 0);
+  const content = row.skip_ai || !described ? null : stored;
   return {
     id: row.id,
     kind: row.kind,
@@ -105,6 +128,15 @@ export function toExportRow(row: StoredExportRow): ExportRow {
           updatedAt: isoTime(content.updated_at),
         }
       : null,
+    edited:
+      stored && stored.owner_changed_at !== null
+        ? {
+            title: stored.owner_title,
+            tagsAdded: stored.owner_tags_added,
+            tagsRemoved: row.skip_ai ? null : stored.owner_tags_removed,
+            updatedAt: isoTime(stored.owner_changed_at),
+          }
+        : null,
   };
 }
 
@@ -129,6 +161,14 @@ export const exportRowReply = z.strictObject({
       updatedAt: z.string(),
     })
     .nullable(),
+  edited: z
+    .strictObject({
+      title: z.string().nullable(),
+      tagsAdded: z.array(z.string()).nullable(),
+      tagsRemoved: z.array(z.string()).nullable(),
+      updatedAt: z.string(),
+    })
+    .nullable(),
 });
 
 /** The entry for items.json, given where the plan put the item's image. */
@@ -144,5 +184,6 @@ export function toExportRecord(row: ExportRow, image: ImagePlace | null): Export
     analyze: row.analyze,
     image: row.kind === "image" ? image : null,
     description: row.description,
+    edited: row.edited,
   };
 }

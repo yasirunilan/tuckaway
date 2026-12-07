@@ -1,0 +1,395 @@
+"use client";
+
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+
+import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
+import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import {
+  addTyped,
+  openSheet,
+  removeTag,
+  saveFailed,
+  savedWords,
+  startSave,
+  tagMessageParts,
+  titleMessageText,
+  typeAdd,
+  typeTitle,
+  type EditSheet,
+  type SaveProblem,
+} from "@/lib/items/correct-state";
+import type { ItemDetail } from "@/lib/items/detail";
+import { correctItem, type Fetcher } from "@/lib/items/detail-client";
+
+// "Edit title and tags" under the item page's header, and its sheet (USE-50,
+// docs/DESIGN.md "Correcting an item's title and tags"). The rules are in
+// `src/lib/items/correct-state.ts`; this draws them.
+//
+// Saved text is drawn as text nodes only. The title field's value is the one
+// place where saved text is a form value. No placeholder, and nothing saved
+// in an attribute, a live region or a name: "Remove {tag}" is a visually
+// hidden "Remove " and the tag as text inside the button.
+
+const browserFetch: Fetcher = (input, init) => fetch(input, init);
+const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+
+/** A busy button keeps focus: it is marked aria-disabled, never disabled. */
+const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
+const FIELD = "w-full rounded-control bg-surface text-body text-foreground";
+const FIELD_BORDER = "border border-border-strong px-4 outline-none focus:border-2 focus:border-accent focus:px-[15px]";
+const FIELD_ERROR = "border-2 border-danger px-[15px] outline-accent focus:outline-2 focus:outline-offset-2";
+
+const PROBLEM_TEXT: Record<Exclude<SaveProblem, "signed_out">, string> = {
+  failed: "Couldn't save your changes. Check your connection and try again.",
+  server_error: "Couldn't save your changes. Something went wrong on our side. Try again.",
+  refused: "Couldn't save these changes. The item may have changed while you were editing. Cancel, then edit it again.",
+};
+
+const HELPER = "Use English words. Tags become lower case when you add them. To add several, separate them with commas.";
+const PRIVACY = "Changes you make here are never sent to an AI provider.";
+
+function ErrorLine({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 text-label text-danger">
+      <ErrorIcon className="mt-0.5" />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+type EditTitleAndTagsProps = {
+  item: ItemDetail;
+  owner: string;
+  /** Saved: the item as stored, and the words the page says once the sheet has closed. */
+  onSaved(item: ItemDetail, words: string): void;
+  /** The page behind read the item again after a refusal or a lost answer. */
+  onItem(item: ItemDetail): void;
+  /** The session is another account's now. Nothing was changed. */
+  onAccountChanged(): void;
+  /** The item is not there any more. */
+  onGone(): void;
+  /** For tests: the sheet as it is drawn at a given moment. */
+  initial?: EditSheet;
+};
+
+export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChanged, onGone, initial }: EditTitleAndTagsProps) {
+  const [sheet, setSheet] = useState<EditSheet | null>(initial ?? null);
+  const working = useRef(false);
+  const composing = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const titleField = useRef<HTMLTextAreaElement>(null);
+  const addField = useRef<HTMLInputElement>(null);
+  const save = useRef<HTMLButtonElement>(null);
+  const crosses = useRef<(HTMLButtonElement | null)[]>([]);
+  // Hidden pages stay in the document, so every id is this sheet's own.
+  const ids = { heading: useId(), title: useId(), titleNote: useId(), tags: useId(), add: useId(), addNote: useId() };
+  const open = sheet !== null;
+
+  // Whether the dialog is open follows the state and nothing else.
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (open && !element.open) element.showModal();
+    else if (!open && element.open) element.close();
+  }, [open]);
+
+  // Leaving the page (it is kept, hidden, by the router) closes the sheet and drops what was typed.
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    return () => {
+      setSheet(null);
+      element?.close();
+    };
+  }, []);
+
+  const focus = sheet?.focus;
+  useLayoutEffect(() => {
+    if (!focus) return;
+    const target = { heading: heading.current, title: titleField.current, add: addField.current, save: save.current, cross: crosses.current[focus.index] ?? null }[focus.to];
+    target?.focus();
+  }, [focus]);
+
+  // The title field and the add field act on line breaks that arrive as
+  // text, with no key event, as some Android keyboards send them.
+  useEffect(() => {
+    const title = titleField.current;
+    const add = addField.current;
+    if (!title || !add) return;
+    const breaks = (event: InputEvent) => event.inputType === "insertLineBreak" || event.inputType === "insertParagraph";
+    const onTitle = (event: InputEvent) => {
+      if (!breaks(event)) return;
+      event.preventDefault();
+      addField.current?.focus();
+    };
+    const onAdd = (event: InputEvent) => {
+      if (!breaks(event)) return;
+      event.preventDefault();
+      setSheet((now) => (now ? addTyped(now) : now));
+    };
+    title.addEventListener("beforeinput", onTitle);
+    add.addEventListener("beforeinput", onAdd);
+    return () => {
+      title.removeEventListener("beforeinput", onTitle);
+      add.removeEventListener("beforeinput", onAdd);
+    };
+  }, [open]);
+
+  function openIt() {
+    setSheet(openSheet(item));
+  }
+
+  /** Cancel, the close button, Escape and the scrim: every change is dropped, without asking. */
+  function close() {
+    if (working.current) return;
+    setSheet(null);
+    opener.current?.focus();
+  }
+
+  async function saveIt() {
+    if (working.current || !sheet) return;
+    const step = startSave(sheet);
+    if (step.step === "close") {
+      close();
+      return;
+    }
+    if (step.step === "stay") {
+      setSheet(step.sheet);
+      return;
+    }
+    working.current = true;
+    setSheet(step.sheet);
+    const answer = await correctItem(browserFetch, item.id, STORAGE_BASE, owner, step.change);
+    working.current = false;
+    switch (answer.result) {
+      case "saved":
+        setSheet(null);
+        opener.current?.focus();
+        onSaved(answer.item, savedWords(step.titleSaid, step.tagsSaid));
+        return;
+      case "account_changed":
+        setSheet(null);
+        onAccountChanged();
+        return;
+      case "not_found":
+        setSheet(null);
+        onGone();
+        return;
+      case "signed_out":
+        setSheet((now) => (now ? saveFailed(now, "signed_out") : now));
+        return;
+      default:
+        // The page behind shows what the read found; the sheet keeps the list it opened with.
+        if (answer.item) onItem(answer.item);
+        setSheet((now) => (now ? saveFailed(now, answer.result) : now));
+    }
+  }
+
+  const busy = sheet?.busy ?? false;
+  const titleMessage = sheet?.titleMessage ? titleMessageText(sheet.titleMessage) : null;
+  const tagMessage = sheet?.tagMessage ? tagMessageParts(sheet.tagMessage) : null;
+
+  return (
+    <>
+      <button ref={opener} type="button" onClick={openIt} className={`mt-1 inline-flex min-h-11 items-start gap-1.5 py-3 text-left text-label font-medium text-accent hover:text-accent-hover active:text-accent-hover ${FOCUS}`}>
+        <PencilIcon className="mt-0.5" />
+        <span>Edit title and tags</span>
+      </button>
+
+      <dialog
+        ref={dialog}
+        aria-labelledby={ids.heading}
+        onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
+          if (event.key !== "Escape") return;
+          // Handled here, so the browser does not close the dialog on its own.
+          event.preventDefault();
+          close();
+        }}
+        onCancel={(event) => {
+          event.preventDefault();
+          close();
+        }}
+        onClose={(event) => {
+          // The browser closed it while it may not be closed: it comes back.
+          if (open && working.current) event.currentTarget.showModal();
+          else if (open) close();
+        }}
+        // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
+        onClick={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+      >
+        {sheet ? (
+          <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+            <div className="flex items-center justify-between gap-3">
+              <h2 ref={heading} id={ids.heading} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
+                Edit title and tags
+              </h2>
+              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+                <CloseIcon size={20} />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-col">
+              <label htmlFor={ids.title} className="text-label font-medium">
+                Title
+              </label>
+              <textarea
+                ref={titleField}
+                id={ids.title}
+                name="title"
+                rows={1}
+                dir="auto"
+                autoCapitalize="sentences"
+                autoComplete="off"
+                spellCheck
+                enterKeyHint="next"
+                value={sheet.title}
+                readOnly={busy}
+                aria-invalid={titleMessage ? true : undefined}
+                aria-describedby={titleMessage ? ids.titleNote : undefined}
+                onChange={(event) => setSheet((now) => (now ? typeTitle(now, event.target.value) : now))}
+                onKeyDown={(event) => {
+                  // Enter never saves: on Android the action key is often pressed only to close the keyboard.
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  event.preventDefault();
+                  addField.current?.focus();
+                }}
+                className={`mt-2 field-sizing-content max-h-[calc(5lh+1.5rem)] min-h-[3.25rem] resize-none py-3 ${FIELD} ${titleMessage ? FIELD_ERROR : FIELD_BORDER} focus:py-[11px]`}
+              />
+              {/* Always present, so a screen reader announces a message when it appears. */}
+              <div id={ids.titleNote} role={titleMessage ? "alert" : undefined} className="mt-2 empty:hidden">
+                {titleMessage ? <ErrorLine>{titleMessage}</ErrorLine> : null}
+              </div>
+            </div>
+
+            <fieldset className="mt-6">
+              <legend id={ids.tags} className="text-label font-medium">
+                Tags
+              </legend>
+              {sheet.tags.length === 0 ? (
+                <p className="mt-2 text-body-sm text-muted">No tags.</p>
+              ) : (
+                <ul aria-labelledby={ids.tags} className="mt-2 flex flex-wrap text-body-sm">
+                  {sheet.tags.map((tag, index) => (
+                    <li key={`${index}:${tag}`} className="flex max-w-full items-start">
+                      <bdi className="py-3 wrap-anywhere">{tag}</bdi>
+                      <button
+                        ref={(element) => {
+                          crosses.current[index] = element;
+                        }}
+                        type="button"
+                        onClick={() => setSheet((now) => (now ? removeTag(now, index) : now))}
+                        aria-disabled={busy || undefined}
+                        className={`flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:bg-sunken active:text-foreground ${FOCUS}`}
+                      >
+                        <span className="sr-only">
+                          Remove <bdi>{tag}</bdi>
+                        </span>
+                        <CloseIcon />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <label htmlFor={ids.add} className="sr-only">
+                  Add a tag
+                </label>
+                <input
+                  ref={addField}
+                  id={ids.add}
+                  name="tag"
+                  type="text"
+                  enterKeyHint="enter"
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  spellCheck
+                  value={sheet.add}
+                  readOnly={busy}
+                  aria-invalid={tagMessage ? true : undefined}
+                  aria-describedby={ids.addNote}
+                  onChange={(event) => {
+                    const text = event.target.value;
+                    setSheet((now) => (now ? typeAdd(now, text, composing.current) : now));
+                  }}
+                  onCompositionStart={() => {
+                    composing.current = true;
+                  }}
+                  onCompositionEnd={(event) => {
+                    composing.current = false;
+                    const text = event.currentTarget.value;
+                    setSheet((now) => (now ? typeAdd(now, text) : now));
+                  }}
+                  onKeyDown={(event) => {
+                    // Enter adds, and never saves. Backspace only ever edits the text.
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    setSheet((now) => (now ? addTyped(now) : now));
+                  }}
+                  className={`min-h-[3.25rem] min-w-[min(10rem,100%)] flex-1 ${FIELD} ${tagMessage ? FIELD_ERROR : FIELD_BORDER}`}
+                />
+                <Button
+                  variant="outlined"
+                  onClick={() => setSheet((now) => (now ? addTyped(now) : now))}
+                  aria-disabled={busy || undefined}
+                  className="min-h-[3.25rem] w-auto! shrink-0 aria-disabled:text-muted"
+                >
+                  Add<span className="sr-only"> tag</span>
+                </Button>
+              </div>
+              {/* A message replaces the helper, as the Text field's error does. */}
+              <div id={ids.addNote} role={tagMessage ? "alert" : undefined} className="mt-2">
+                {tagMessage ? (
+                  <ErrorLine>
+                    {tagMessage.before}
+                    {tagMessage.character !== undefined ? <bdi>{tagMessage.character}</bdi> : null}
+                    {tagMessage.after ?? null}
+                  </ErrorLine>
+                ) : (
+                  <p className="text-meta text-muted">{sheet.repeat ? "Already a tag." : HELPER}</p>
+                )}
+              </div>
+            </fieldset>
+
+            <p className="mt-4 flex items-start gap-2 text-meta text-muted">
+              <PadlockIcon className="mt-px" />
+              <span>{PRIVACY}</span>
+            </p>
+
+            <div className="mt-6">
+              {/* Always present, so a screen reader announces a problem when it appears. */}
+              <div role="alert" className="mb-3 empty:hidden">
+                {sheet.problem === "signed_out" ? (
+                  <>
+                    <ErrorLine>You&apos;ve been signed out, so your changes weren&apos;t saved. Sign in again to continue.</ErrorLine>
+                    {/* A plain link, so the sign-in page loads as a new document. */}
+                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+                      Sign in again
+                    </a>
+                  </>
+                ) : sheet.problem ? (
+                  <ErrorLine>{PROBLEM_TEXT[sheet.problem]}</ErrorLine>
+                ) : null}
+              </div>
+              <Button ref={save} variant="primary" onClick={() => void saveIt()} aria-disabled={busy || undefined} className={BUSY}>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+            </div>
+            <Button variant="outlined" onClick={close} aria-disabled={busy || undefined} className="mt-3 aria-disabled:text-muted">
+              Cancel
+            </Button>
+            {/* The sheet's own status region, inside the dialog so it is heard while the dialog is modal. Fixed words only. */}
+            <p role="status" className="sr-only">
+              {/* Every second time the same words end in a no-break space, so they are read out again. */}
+              {sheet.said ? (sheet.said.times % 2 === 1 ? `${sheet.said.text}\u00a0` : sheet.said.text) : null}
+            </p>
+          </div>
+        ) : null}
+      </dialog>
+    </>
+  );
+}
