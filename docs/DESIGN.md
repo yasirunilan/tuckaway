@@ -4,7 +4,7 @@ Status: 7 December 2026. The design system is set and the sign-in, home, search,
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
-Also designed but not built: the authenticator app as a second step at sign-in (USE-49), see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49); and correcting an item's title and tags (USE-50), see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
+Also designed but not built: the authenticator app as a second step at sign-in (USE-49), see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49); big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56); and correcting an item's title and tags (USE-50), see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
 ## How to use this file
 
@@ -107,6 +107,12 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Settings - Add to authenticator app, desktop | `dd2b8a1cf5ce460abedf8e5b7ab0bf2b` | USE-49 (desktop, 1280px) |
 | Settings - Enter the code from your app, wrong code | `335e97088e9d4c1a839154e4edc97066` | USE-49 |
 | Settings - Turn off authenticator app | `b85b31b77c264080a7379428205fb6c9` | USE-49 |
+| Import - Chosen, may take several days | `b17db21707f54cd29e42816b4acd6642` | USE-56 |
+| Import - Finished, reading, may take about 2 days | `3067e40278cb428b966b4f73e7e5e998` | USE-56 |
+| Import - Reading paused for imports | `4f80363784914f1b9a840383ab0d9b83` | USE-56 |
+| Home - Imports paused, other saves still read | `9f1513be4baa4f59bbd4d66f3e0f7fb6` | USE-56 |
+| Home - Imports paused, dark | `c4642cab6e7e44eab6de2701c91dbb84` | USE-56 (dark theme) |
+| Home - Imports paused, estimate in line 2 (variant, not taken) | `57ee208d73f846d0b3f95ad1ebe77524` | USE-56 (variant, not taken) |
 | Item - Link, ready, edited | `20bbf516de554ba980760dde46fa990b` | USE-50 |
 | Item - Edit title and tags | `cc859a53d5eb4a2291ff29322fef4ce2` | USE-50 |
 | Item - Edit title and tags, errors | `8098844e764c4264b2df6830579cd779` | USE-50 |
@@ -2024,6 +2030,7 @@ Variants considered (Stitch: Home - Importing, folded; Home - Importing, every r
 | Geometry | The item row's: 16px side padding, 14px top and bottom, at least 64px, hairline below |
 | Line 1 | "Reading 292 imported images", Geist `body` weight 500, `foreground` (app text, so not the serif) |
 | Line 2 | spinner (clock icon with reduced motion), then "96 of 388 read · Imported today" in `meta`, `pending`. The time follows home's wording ("Imported 2 hours ago", "Imported yesterday", "Imported 3 Dec") |
+| Line 3 (USE-56) | When reading the waiting images is expected to go past today: "The rest may take about 2 days", in `meta`, `muted`. See [11 and 12. Home, the import row](#11-and-12-home-the-import-row) |
 | Right | 56px `sunken` square, 6px radius, 20px stacked-images icon in `muted` |
 | Target | The whole row is a link to `/import`, as item rows are. Accessible name: line 1; then line 2 is read |
 | Position | Always the first row under "Recent" while any imported image waits to be read |
@@ -2116,7 +2123,7 @@ Stitch: Home - Reading paused, daily limit, and Import - Reading paused. Both ph
 - **The person's own use is shown, as an amount of money against their own limit.** "$0.30 of your $0.30" is what the ceiling is. Prices and other accounts are never shown.
 - **Search shows nothing.** This follows Search's existing rule, "Meaning search off, capped or failing: there is no state for this" ([States](#states-1) under Search). Results come back by keyword in the same shape, with no banner, badge or different wording.
 - **Nothing to press.** Waiting is the only action, and it needs nobody. The notice has no button, no link and no close button.
-- **Motion stops while paused.** Pending rows on home show the still clock icon in place of the spinner, as with "reduce motion". The wording is unchanged. A spinner would say that something is happening when nothing is.
+- **Motion stops while paused.** Pending rows on home show the still clock icon in place of the spinner, as with "reduce motion". The wording is unchanged. A spinner would say that something is happening when nothing is. When only imports are paused (`"imports"`, USE-56), only the import row shows the clock: everything else is still read.
 
 Variants considered for home:
 
@@ -2139,8 +2146,9 @@ The server reads the account's verdict with the user's own session (`ai_budget_f
 | `"user"` | This account reached its own daily limit | User, below |
 | `"off"` | The daily limit is set to 0, so reading never starts | Off, below |
 | `"credit"` | The Tuckaway's AI account has run out of credit | Credit, below |
+| `"imports"` (USE-56) | This account's use today has reached 80% of its limit, and is under 100%: imported images wait, everything else is still read | Imports, shown only while imported images wait. See [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) |
 
-**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. "off" comes first, then "credit", then "user".
+**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. "off" comes first, then "credit", then "user", then "imports" (USE-56).
 
 Not shown: while home is loading (skeleton), in the empty state (there is nothing pending, and nothing to search), in "Couldn't load your items", and in "This tab is out of date". While the search box holds a query, the notice stays where it is, so nothing jumps under the person's thumb as they type.
 
@@ -2202,12 +2210,13 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - "You can close this screen" replaces the old line's advice to keep it open, which is wrong while paused: keeping it open reads nothing faster.
 - When a later check says reading can go on, the old line comes back.
 - The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
+- Since USE-56, the user case ends its second sentence with the estimate when there is one ("… are read after that by themselves, which may take about 2 days."), and `"imports"` has its own case. See [7. Reading block, imports paused](#7-reading-block-imports-paused).
 
 **Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
 
 **Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
 
-**Home's import row** while paused: the still clock icon in place of the spinner, as for every pending row. Wording unchanged: "96 of 388 read · Imported today".
+**Home's import row** while paused: the still clock icon in place of the spinner, as for every pending row. Wording unchanged: "96 of 388 read · Imported today". Under `"imports"` (USE-56) the import row is the only row with the clock.
 
 **Announcements** (the import page's status region, see [Announcements](#announcements)):
 
@@ -2238,12 +2247,233 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - **The item page** of a pending item while paused. It says "Reading this page…" as now, because the item page does not get the verdict. If the developer can send it cheaply, the item's status block can take line 1 of the notice below its status; otherwise it waits for a later issue.
 - **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
 - **Showing today's use when not paused**, for example in settings. Not asked for.
-- **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: moved to a follow-up issue (the owner's decision of 6 December 2026).
+- **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: designed in USE-56, see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
 - **Messages to the owner** when a ceiling is reached: out of scope in the issue.
 
 ### Awaiting the owner's decision
 
 - **The wording "limit"** in the copy where the settings and documents say "ceiling". "Limit" is the plainer word for the owner; the developer keeps "ceiling" in code and documents.
+
+## Big imports leave room for new saves (USE-56)
+
+Imported screenshots are now read only until the owner's AI use for the day reaches 80% of their daily limit. The last 20% is kept for everything else they save, which is still read up to the whole limit. So a big import is read over several days, a share each day, with nothing for the owner to do. Before an import that won't all be read today, the import page says how many days it may take. While imports wait at 80%, the import page and home say so, without suggesting that anything went wrong. The owner decided on 6 December 2026 that imports stop at 80% of the user's limit and that the owner is told before a large import. The architect's plan is in USE-56 ("Agent notes: architect's plan"); its section 6 lists the twelve states covered here, and the numbers in the headings below are its state numbers.
+
+Designed for the recommended answers to the plan's three open questions, all awaiting the owner's decision:
+
+1. The estimate comes from the owner's own tokens per described item over the last 7 days, with a typical screenshot until 20 items are described.
+2. A held import keeps its place and is checked again by every run, so it goes on as soon as there is room.
+3. The remaining risks (threats 105, 110, 171 and 172) are accepted, so every estimate says "about".
+
+The words below stay true under the other answer to question 1. Under the other answer to question 2, a limit raised during the day would take the notice away while imports still wait for the next day, which is the plan's reason for not recommending it.
+
+Stitch: Import - Chosen, may take several days; Import - Finished, reading, may take about 2 days; Import - Reading paused for imports; Home - Imports paused, other saves still read; Home - Imports paused, dark; Home - Imports paused, estimate in line 2 (variant, not taken). All phone width and light theme unless marked. The other states are in the tables below, in words.
+
+Copy in the tables is exact. Its numbers are examples: 400 chosen, 292 waiting, $0.24 of $0.30, about 2 days.
+
+### Decisions
+
+- **One way to say how long: days, after "may" and "about".** Every estimate is "about a day", "about 2 days" or, with no number, "several days", and always follows "may". It never names a date, a weekday or a clock time for when reading ends. The estimate can be off, the limit and the prices can change during the day, and imports get only what other saves leave under 80%.
+- **Before starting, a note, not a step.** The owner can always start. The note sits between the chosen count and the buttons, and the Import button carries it as its description. There is no checkbox, no second confirmation and no change to the button.
+- **The 80% pause is a fourth case of the USE-38 notice**, with its layout, icon and colour, and it is ranked last: `"off"`, then `"credit"`, then `"user"`, then `"imports"`.
+- **Under `"imports"`, only the import row's spinner stops.** Everything else is still read, so its spinner keeps turning. A still clock on a link saved a minute ago would say it waits when it doesn't.
+- **On home, the `"imports"` notice shows only while imported images wait.** With only other items waiting, nothing that waits is paused.
+- **The only clock time shown is when the pause ends**: the end of the limit's day, shown as USE-38 shows it. Nothing ever says when reading will end.
+- **Amounts only where the USE-38 notice already shows them**: in the notice, as "Today's AI use: $0.24 of your $0.30." Never in the note before starting, the estimate line or the import row.
+- **"Large" is 150 images** (designer's decision). It is used only when the page could not read the status, and so has no estimate. At the default daily limit ($0.30) and the default prices, a typical screenshot costs about $0.0016, so 80% of the limit reads about 150 a day.
+- **Reading turned off, or the AI credit run out, is said before starting** (designer's choice for the plan's state 3). Otherwise 400 images would be uploaded to be described, and nothing would say why none of them will be.
+- **The note stays while uploading** (designer's choice for state 5), word for word. "Keep this screen open" under Running is then never read as "for days".
+- **On home, the estimate is a line of its own** in the import row:
+
+| Variant for the import row | Verdict |
+|---|---|
+| A. A third line, "The rest may take about 2 days", in `muted` | **Taken** (designer's recommendation). Line 2 keeps its two facts, the forecast is set apart from the status by its colour and place, and it wraps on its own |
+| B. Added to line 2: "96 of 388 read · Imported today · about 2 days to go". Stitch: Home - Imports paused, estimate in line 2 (variant, not taken) | Not taken. Line 2 wraps at 390px and splits "2" from "days", and the forecast takes the status colour as if it were the status |
+
+### The estimate
+
+Worked out in the browser from the reply's `importPace` and a waiting count, with the plan's `daysLeft(waiting, pace)`: the UTC days after today that the waiting images need, 0 when they fit in today's room.
+
+- **Shown** only when `importPace` is present and `daysLeft` is 1 or more.
+- **The number** is `daysLeft` itself, read as days from now: today's room is already in it. 1 reads "about a day"; 2 or more reads "about 2 days", the number written as elsewhere ("about 1,250 days"). There is no upper bound and no rounding: a limit that reads one image a day makes 1,000 images "about 1,000 days", which is what the owner needs to know.
+- **A no-break space** joins the number and "days", so they never fall on different lines.
+- **Worked out again** for every page drawn and every check. Never stored, and never counted down.
+
+| Place | Waiting count |
+|---|---|
+| Chosen | The usable images chosen, plus the imported images still waiting from earlier imports, as read when the page loaded (none when that read failed) |
+| Continue your last import | The images to import now (with "Also import the 12 that weren't in it" when it is on), plus the imported images still waiting, this import's saved ones included |
+| Running, Paused, Connection lost | Not counted again: the note from the moment the import started |
+| Reading block (Finished, Cancelled) | Every imported image still waiting, this import's and earlier ones', since earlier ones are read first. See [For the developer and the architect (USE-56)](#for-the-developer-and-the-architect-use-56) |
+| Home, the import row | The number in its line 1 |
+
+### 1 to 4. Before starting: Chosen, and "Continue your last import"
+
+Stitch: Import - Chosen, may take several days.
+
+**Where.** Chosen: 12px below the summary line ("400 images chosen"), or below the "aren't JPEG, PNG or WebP" line when it shows; the alert region and the buttons follow as today. Continue your last import: 8px below the analyze note, before the buttons. "Your last import didn't finish", before the images are chosen again, has no note. The note uses the page's Note style: 16px icon, 8px gap, `meta`, the icon top-aligned with the first line.
+
+| Case | Icon and colour | Text |
+|---|---|---|
+| State 1: an estimate | clock, `muted` | With your daily AI limit, reading these may take about 2 days. It goes on by itself after the upload, and what you save meanwhile is still read. |
+| State 1, earlier imports still waiting | clock, `muted` | With your daily AI limit and the 292 imported images still waiting, reading these may take about 5 days. It goes on by itself after the upload, and what you save meanwhile is still read. |
+| State 2: no estimate because the status could not be read, and a waiting count of 150 or more | clock, `muted` | With your daily AI limit, reading these may take several days. It goes on by itself after the upload, and what you save meanwhile is still read. |
+| State 2, earlier imports still waiting | clock, `muted` | With your daily AI limit and the 292 imported images still waiting, reading these may take several days. It goes on by itself after the upload, and what you save meanwhile is still read. |
+| State 3: `paused` is `"off"` | crossed eye, `muted` | Reading is turned off, so these won't be described. They'll be in your list. |
+| State 3: `paused` is `"credit"` | pause-circle, `pending` | Reading is paused: this Tuckaway's AI credit has run out. These are read once credit is added. |
+| State 4: not analyzed. The switch is on, or the import being continued is not analyzed or was stopped by the setting (USE-54) | | No note |
+| Anything else: everything fits today, no estimate while the status was read, or fewer than 150 while it was not | | No note |
+
+- With one earlier image: "the 1 imported image still waiting".
+- **Which case.** Checked in this order: not analyzed, `"off"`, `"credit"`, an estimate, the status unknown with 150 or more, none. Under `"user"` and `"imports"` the estimate case applies as usual. Today's room is 0 then, so the estimate already starts from the next day.
+- **"The status could not be read"** means the page has no `budget` at all. With a `budget` and no `importPace`, either `paused` says why (`"off"` or `"credit"`, above), or an image costs nothing and the limit never holds imports back. Neither gets the "several days" note.
+- **The note follows the choices.** Turning "Don't analyze" on removes it, and turning it off brings it back. In Continue, "Also import the 12 that weren't in it" changes the count, so the number can change.
+- **Nothing is asked of the server** when files are chosen. The page uses the `budget`, `importPace` and earlier imports' count it loaded with.
+- **Not a step.** "Import 400 images" and "Choose again" are unchanged, and the Import button starts the import at once.
+- **Screen readers.** The primary Import button's description (`aria-describedby`) is the note, so it is heard at the moment of choosing. The summary line keeps describing only the "aren't JPEG, PNG or WebP" line, as today. The note is not a live region.
+
+### 5. While uploading
+
+- Running, Paused (by the owner) and Connection lost show the note of states 1 to 4 word for word, as it stood when the Import button was pressed. It is the last of the notes under the counts, 8px after the analyze note.
+- It is not worked out again during the uploads, even when a check answers meanwhile: it says what was true when the import started.
+- It is not shown in Signed out or Account changed. In Finished and Cancelled the Reading block takes over, and the note does not come back for the rest of the visit, also after "Try 9 again".
+- After a reload, the page shows "Your last import didn't finish". Once the same images are chosen again, Continue works the note out afresh.
+
+### 6. Reading block, reading goes on
+
+Stitch: Import - Finished, reading, may take about 2 days.
+
+In Finished and Cancelled, for an analyzed batch not stopped by the setting, while Waiting is above 0, `paused` is null and there is an estimate:
+
+| Element | Text |
+|---|---|
+| Line under the counts (unchanged) | Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly. |
+| New line, 4px below, `meta`, `muted`, no icon | With your daily AI limit, the rest may take about 2 days. |
+
+- Each check (every 30 seconds) updates it quietly. It is never announced.
+- It goes when the rest fit in today. Once none wait, both lines give way to "All 388 are read.", as today.
+
+### 7. Reading block, imports paused
+
+Stitch: Import - Reading paused for imports.
+
+Under `"imports"`, while any image waits, the line under the counts is replaced by the notice, 12px below the counts, in the layout of the USE-38 notice ([Notice layout](#notice-layout)):
+
+| Element | Text |
+|---|---|
+| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 01:00 tomorrow |
+| Line 2 (`meta`, `muted`) | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
+
+- One waiting: "The 1 waiting is read after that by itself, which may take about a day."
+- With no estimate, ", which may take about 2 days" is left out.
+- **The time** is worked out and drawn exactly as for the USE-38 notice (its Copy, "The time" and "Before the browser's clock is known"): the browser's own time zone and clock style, "today" or "tomorrow" from the browser's calendar, and on the server's render line 1 stops at "Reading imported images is paused".
+- **The amounts** follow the USE-38 rules: two decimals, or as many as the limit needs up to four, rounded half up and never clamped.
+- **The `"user"` case gains the same estimate**, so the page says how long the wait may be whatever pauses it: "Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen." `"off"` and `"credit"` have no estimate and are unchanged.
+- The Waiting count keeps its clock icon, and nothing turns `danger`.
+- When a later check says reading goes on, the lines of state 6 come back.
+
+### 8. Start page, the note about earlier imports
+
+Under `"imports"`, with the pause-circle in `pending` in place of the spinner, as for the USE-38 pause:
+
+| Waiting | Text |
+|---|---|
+| 292 | 292 imported images are waiting. Reading them is paused until 01:00 tomorrow. |
+| 1 | 1 imported image is waiting. Reading it is paused until 01:00 tomorrow. |
+
+On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 01:00 tomorrow" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
+
+### 9. Announcements
+
+| Moment | Region | Text |
+|---|---|---|
+| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 01:00 tomorrow. |
+| The pause lifts, or later becomes another kind | none | |
+
+- One pause announcement per visit, whatever its kind, as in USE-38. After the `"imports"` one, a later `"user"` changes the notice on screen and says nothing.
+- As built for USE-38, the check also runs while images upload, so the announcement can come while Running shows. The notice itself appears with the Reading block. That is accepted: it is said once, and it is true.
+- The estimate, and every change to it, is never announced.
+
+### 10. Home, the notice
+
+Stitch: Home - Imports paused, other saves still read; Home - Imports paused, dark.
+
+Shown when `paused` is `"imports"` and imported images wait, so the import row is there. With only other items waiting there is no notice: they are still read. It is not shown where the USE-38 notice isn't: while loading, in the empty state, in "Couldn't load your items" and in "This tab is out of date". Layout and place: the USE-38 [Notice layout](#notice-layout).
+
+| Element | Text |
+|---|---|
+| Line 1 | Reading imported images is paused until 01:00 tomorrow |
+| Line 2 | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. They're read after that, with nothing for you to do. |
+
+- The time, the server's render and the amounts are as in state 7 above.
+- When the time passes with home open, the notice goes and the import row's spinner comes back, with no announcement, as in USE-38.
+- The notice has no estimate: the import row has it.
+
+### 11 and 12. Home, the import row
+
+| Part | Spec |
+|---|---|
+| Line 2's icon | The still clock while `paused` is `"imports"`, `"user"`, `"off"` or `"credit"`. Otherwise the spinner (the clock with "reduce motion"), as today |
+| Every other pending row | Under `"imports"`, its spinner, as with no pause. Under `"user"`, `"off"` and `"credit"`, the still clock, as in USE-38 |
+| Line 3 (new) | Shown when there is an estimate for the row's waiting count. 4px below line 2, from the left edge of the text (under line 2's icon), `meta`, `muted`, no icon, and no full stop, like the row's other lines: "The rest may take about 2 days" (for one day, "The rest may take about a day") |
+| Accessible name | Unchanged: line 1. Lines 2 and 3 are read after it |
+| Height | One more line, about 22px at the default text size |
+
+### Words that are always true
+
+| Words | Why they stay true |
+|---|---|
+| "may take about 2 days", "may take several days" | An estimate, said as one. It names no date and no end time, so an estimate that is off, a limit or price changed during the day, or other saves using the room cannot turn it into a broken promise. It is worked out again on every view and check |
+| "Imported images are read up to 80% of your daily AI limit" | The rule itself. "Up to": imports get what other saves leave under 80%, which can be nothing |
+| "what you save is still read", "what you save meanwhile is still read" | Other saves keep the whole limit. While the `"imports"` notice shows, today's use is under 100%; at 100% the `"user"` notice replaces it |
+| "paused until 01:00 tomorrow" | 01:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It ends sooner only if the limit is raised or a price falls during the day, and the next check then removes the notice. It says when the pause ends, never when reading ends |
+| "are read after that by themselves", "They're read after that, with nothing for you to do" | After the pause, with no action from anyone. No time and no pace is promised |
+| "It goes on by itself after the upload" | Reading runs in the background whether the page is open or not |
+
+### Phone, desktop, dark, 320px and 200% text
+
+- **Phone, 375px and 390px.** The note before starting takes three or four lines, and "Import 400 images" follows it directly, in the lower half of the screen for one hand; at 390 by 844 the note and both buttons are on screen together once images are chosen. Home's notice line 1 takes two lines, and the import row's line 3 one line.
+- **Desktop.** The 640px column. The buttons sit side by side, and the note keeps the column's width. Home's notice lines up with "Recent", 12px inside the column.
+- **320px.** Everything wraps under its own indent. Icons keep their size (16px in notes and rows, 20px in the notice) and stay top-aligned with the first line. Nothing scrolls sideways. Line 1 of home's notice takes two or three lines.
+- **200% text.** Notes, notices and row lines grow and wrap, and the icons keep their size. At 320px and 200%, home's notice can reach about ten lines. That is accepted, as USE-38's five lines were: it shows only while imported images wait at 80%, and it is the one place that says why the import row waits.
+- **Dark theme.** Tokens only. Stitch: Home - Imports paused, dark.
+
+### Accessibility
+
+- **Contrast.** `muted` on `background` is 5.6 to 1 light and 6.9 dark; `pending` is 6.7 and 9.3. On the import row's hover fill (`sunken`), `muted` is 5.1 and 5.5, and `pending` 6.1 and 7.5.
+- **Nothing by colour alone.** The pause-circle, the clock and the crossed eye always come with words.
+- **No new controls**, so no new touch targets and nothing new to focus. Focus moves exactly as today.
+- **No new motion.** Under any pause the still clock stands in for a spinner that has stopped.
+- **Not live:** the notes, the notices, the estimate line and line 3. The one announcement is in state 9.
+- **The Import button's description** is the note (states 1 to 4).
+
+### Do not approximate
+
+- Estimates only as "about a day", "about 2 days" or "several days", always after "may". Never a date, a weekday or a clock time for when reading ends, never a countdown, and never a pace such as "150 a day".
+- A no-break space between the number and "days".
+- The only clock time is when the pause ends, worked out as for the USE-38 notice. Never "midnight" or "UTC", and never a time drawn on the server.
+- No price, token count or cost of an image. Amounts only in the notice: "Today's AI use: $0.24 of your $0.30."
+- No `danger`, error icon or warning triangle, and no "failed", "stopped", "error" or "limit reached", in any of these states.
+- Under `"imports"`, only the import row's icon becomes the clock, and home's notice shows only while imported images wait.
+- The order is `"off"`, `"credit"`, `"user"`, `"imports"`.
+- The note before starting never blocks, asks or changes the Import button.
+- "Large" is 150, counted as in [The estimate](#the-estimate), and applies only when the status could not be read.
+- While uploading, the note is the one shown at the start, word for word.
+
+### For the developer and the architect (USE-56)
+
+- **The Reading block's count.** Its estimate counts every imported image still waiting, since earlier imports are read first. The import check's reply counts this import only, so it must also carry the account's waiting imported images (the `waiting` of `import_backlog`) next to `importPace`. This is a small addition to the plan's check reply, for the developer to confirm with the architect.
+- **The words** go in `src/lib/budget/notice.ts`, beside the USE-38 words: the `"imports"` case of `noticeText`, `backlogNote` and `pauseAnnouncement`, the estimate added to the `"user"` case on the import page, and the note before starting, the estimate line and the row's line 3.
+- **"Large"** is decided by `budget` being null, not by `importPace` being null (states 1 to 4).
+
+### Not designed in this issue
+
+- **The item page** of an imported image that waits. It says "Reading this image…", as under USE-38.
+- **Settings** shows nothing new: its "Import" section is unchanged.
+
+### Awaiting the owner's decision (USE-56)
+
+- The plan's three questions: the estimate's basis, held imports checked again by every run, and accepting the remaining risks in threats 105, 110, 171 and 172. Designed for the recommended answers, as said at the top of this section.
+- The word "limit" for "ceiling" (the open point under USE-38) applies to these words too.
 
 ## Delete an item (USE-45)
 
@@ -4144,6 +4374,8 @@ Designer's decisions the owner may change: the control's place and words; the sh
 - Switching to another app and back never loses what a screen showed or what was typed.
 - A code that changes every 30 seconds is never asked for "again": after busy or a failed request, the words ask for the newest one.
 - A time limit is said, in minutes, before the step it limits starts, and its end is said plainly with one way to start again. Nothing counts down.
+- An estimate of how long something will take says "may" and "about" and counts whole days. It never names a date or a clock time for the end, and the number never falls on a different line from its unit.
+- A pause that holds back one kind of work stops only that kind's spinner, and its notice shows only while that kind waits.
 - A message about what was typed says exactly what is wrong, with the number of characters or the one character at fault. It never lists allowed characters or ranges, and never shows or reads out a hidden character.
 - A control that removes one of several saved things, such as a tag, is named by its action and the thing, as text: "Remove baking". Never an `aria-label` holding saved text.
 - Saved text is a form value only in a field the owner opened to edit it. Never a placeholder.
@@ -4201,6 +4433,12 @@ Differences between the renders and this specification. Build to the specificati
   - "Settings - Turn off authenticator app" draws the focused field with a blue ring; a focused field has the 2px `accent` border.
   - "Sign in - App code, service busy, dark" draws a dark line inside the focus ring of "Sign in"; the focus style is the 2px `accent` outline, 2px outside, alone.
   - "Settings - Add to authenticator app, QR first (variant, not taken)": build nothing from it for phones.
+
+- The USE-56 renders, all six checked by eye. Each was made as a variant of an existing screen, so the background renders `#FCF9F4` as everywhere.
+  - "Import - Chosen, may take several days" keeps "on this phone" from "Import - Start"; the text is "on this device". Its note breaks between "about 2" and "days"; a no-break space keeps them together.
+  - On the three home renders the hairlines under "Recent" and between rows run to the screen edges, as on every home render; they follow home.
+  - "Home - Imports paused, estimate in line 2 (variant, not taken)" shows the split "about 2 / days to go" on purpose: it is the reason the variant was not taken. Build nothing from it.
+  - "Home - Imports paused, dark" matches the dark tokens by eye; the dark theme still needs a look on a real screen.
 
 - The USE-50 renders, all six checked by eye. The background renders `#FCF9F4`, as everywhere.
   - Behind the three sheet renders the dimmed page is invented: the title "How to keep a sourdough starter alive through winter", a "www.example.com" line, page text, and "Back" without its arrow. The page is "Item - Link, ready, edited".
