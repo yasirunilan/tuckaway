@@ -17,8 +17,10 @@ export type StartedRun = WorkerResult | { status: "config_error" };
 export async function startWorkerRun(): Promise<StartedRun> {
   const log = createWorkerLogger();
   try {
+    const queue = createQueue();
+    // Every run of the deployment also cleans stored images (USE-58).
     return await runWorker(
-      { queue: createQueue(), createAi: createAiAdapterFromConfig, readBudget: readBudgetSettings, now: Date.now, log },
+      { queue, cleanups: queue, createAi: createAiAdapterFromConfig, readBudget: readBudgetSettings, now: Date.now, log },
       readWorkerOptions(),
     );
   } catch {

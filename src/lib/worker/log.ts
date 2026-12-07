@@ -31,6 +31,11 @@ export type LogFields = {
   jobId?: string;
   itemId?: string;
   kind?: string;
+  /**
+   * How a run, a job or a clean-up ended. For `image_cleanup` (USE-58):
+   * `cleaned`, `already_clean`, `retry`, `failed`, `stale`, `gone` or
+   * `error`, or `claim_failed` for the lane. Never a path, a size or a byte.
+   */
   outcome?: string;
   errorCode?: string;
   /** How the describe step ended, for a finished job: `ok`, `cut` or `fallback`. */

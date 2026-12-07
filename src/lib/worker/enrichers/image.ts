@@ -41,8 +41,10 @@ export const enrichImage: Enricher<FileEnrichContext> = async (item, { readFile 
     throw new EnrichError("file_unreadable", true);
   }
   if (file.status === "refused") throw new EnrichError("file_outside_folder", false);
-  // Capture saves an item only after its file exists, and files cannot be
-  // replaced, so a file that is gone or too large will stay that way.
+  // Capture saves an item only after its file exists, and a file is replaced
+  // only by its own clean copy (USE-58), which is never larger, so a file
+  // that is gone or too large will stay that way. Whether this read the
+  // original or the clean copy, the model is sent the same bytes.
   if (file.status === "missing") throw new EnrichError("file_missing", false);
   if (file.status === "too_large") throw new EnrichError("file_too_large", false);
 
