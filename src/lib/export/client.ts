@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PAGE_ACCOUNT_HEADER, SESSION_CHECK_PATH } from "@/lib/auth/page-account";
 import { isUuid } from "@/lib/items/cursor";
 import { safeStorageUrl } from "@/lib/items/url";
+import { cleanStoredImage, WEBP_PADDING } from "@/lib/worker/enrichers/image-bytes";
 
 import type { DayCount } from "./allowance";
 import { exportRowReply, type ExportRow } from "./record";
@@ -157,15 +158,29 @@ export async function checkExportSession(fetcher: Fetcher, owner: string): Promi
   }
 }
 
-export type Downloaded ={ blob: Blob; crc: number; bytes: number; sniffed: Sniffed };
-export type DownloadFailure = "refused" | "failed" | "network";
+export type Downloaded = { blob: Blob; crc: number; bytes: number; sniffed: Sniffed };
+/**
+ * `failed`: the download did not arrive whole, or was refused; another try
+ * may help. `not_clean`: the whole file arrived and is not a whole JPEG, PNG
+ * or WebP, so its details cannot be removed; another try would fetch the
+ * same bytes (USE-58).
+ */
+export type DownloadFailure = "refused" | "failed" | "network" | "not_clean";
 
 /**
- * One image, straight from storage. The link must point at the configured
- * storage service; it is fetched with no cookies, no referrer and no cache.
- * The body must be exactly the size the plan recorded: it is read with that
- * limit, so a longer body is cut off and left out rather than trusted. The
- * CRC is worked out while reading, and the bytes are kept as a Blob.
+ * One image, straight from storage, as its clean copy (USE-58). The link must
+ * point at the configured storage service; it is fetched with no cookies, no
+ * referrer and no cache. The body is read with the size the plan recorded as
+ * its limit, so a longer body is cut off and left out rather than trusted.
+ * The worker may have cleaned the file since the plan was made, so a body of
+ * another size is taken when it is a whole image: shorter, or a WebP whose
+ * clean copy gained its padding byte (`WEBP_PADDING`).
+ *
+ * Every body goes through the worker's own cleaner before it is kept, so an
+ * image the worker has not reached yet still leaves without its location,
+ * time or device details. The CRC, the size and the extension are those of
+ * the clean bytes, which are kept as a Blob. A file that cannot be cleaned is
+ * never exported as it is (the owner's decision of 7 December 2026).
  */
 export async function downloadImage(fetcher: Fetcher, link: string, expected: number, storageBase: string, signal?: AbortSignal): Promise<Downloaded | DownloadFailure> {
   const url = safeStorageUrl(link, storageBase);
@@ -178,32 +193,34 @@ export async function downloadImage(fetcher: Fetcher, link: string, expected: nu
   }
   if (!response.ok || !response.body) return "failed";
   const reader = response.body.getReader();
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const chunks: Uint8Array[] = [];
+  const limit = expected + WEBP_PADDING;
   let size = 0;
-  let crc = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > expected) {
+      if (size > limit) {
         await reader.cancel().catch(() => {});
         return "failed";
       }
-      crc = crc32(value, crc);
-      chunks.push(value as Uint8Array<ArrayBuffer>);
+      chunks.push(value);
     }
   } catch {
     return "network";
   }
-  if (size !== expected) return "failed";
-  const head = new Uint8Array(Math.min(16, size));
-  let filled = 0;
-  for (const chunk of chunks) {
-    if (filled >= head.length) break;
-    const take = chunk.subarray(0, head.length - filled);
-    head.set(take, filled);
-    filled += take.length;
+  // One buffer for the cleaner, and the pieces let go.
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks.splice(0)) {
+    body.set(chunk, at);
+    at += chunk.byteLength;
   }
-  return { blob: new Blob(chunks), crc, bytes: size, sniffed: sniffImage(head) };
+  const clean = cleanStoredImage(body);
+  // Cut short and not a whole image: a download that broke off, tried again.
+  if (clean.status !== "ok") return size === expected ? "not_clean" : "failed";
+  // Only a WebP's clean copy is ever longer than its file.
+  if (size > expected && clean.mediaType !== "image/webp") return "failed";
+  return { blob: new Blob([clean.data as Uint8Array<ArrayBuffer>]), crc: crc32(clean.data), bytes: clean.data.length, sniffed: sniffImage(clean.data.subarray(0, 16)) };
 }

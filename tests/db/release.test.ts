@@ -63,6 +63,7 @@ const releaseArgs = (job: Running, overrides: Record<string, unknown> = {}) => (
   p_ai_output_tokens: 0,
   p_embedding_tokens: 0,
   p_next_utc_day: false,
+  p_count_config_answer: false,
   ...overrides,
 });
 
@@ -76,11 +77,13 @@ async function release(job: Running, overrides: Record<string, unknown> = {}) {
 const dueIn = (row: JobRow) => (Date.parse(row.run_after) - Date.now()) / 1000;
 
 describe("release_job, giving the attempt back", () => {
-  it("puts the job back due now, with the attempt its claim counted returned and the item still pending", async () => {
+  it("puts the job back with its run_after unchanged (USE-52: it keeps its place in line), with the attempt its claim counted returned and the item still pending", async () => {
     const job = await runningNote(a, 1);
+    const before = await getJob(job.jobId);
     expect(await release(job)).toBe("released");
     const row = await getJob(job.jobId);
     expect(row).toMatchObject({ status: "queued", attempts: 0, lock_token: null, locked_at: null, last_error: "ai_config" });
+    expect(row.run_after).toBe(before.run_after);
     expect(dueIn(row)).toBeLessThanOrEqual(1);
     expect(await itemStatus(job.itemId)).toBe("pending");
   });
@@ -103,9 +106,11 @@ describe("release_job, giving the attempt back", () => {
     expect(wait).toBeGreaterThan(3_590);
     expect(wait).toBeLessThanOrEqual(3_600);
 
+    // Less than nothing is no wait: run_after is left as it was (USE-52).
     const negative = await runningNote(a);
+    const before = await getJob(negative.jobId);
     await release(negative, { p_not_before_seconds: -500 });
-    expect(Math.abs(dueIn(await getJob(negative.jobId)))).toBeLessThanOrEqual(2);
+    expect((await getJob(negative.jobId)).run_after).toBe(before.run_after);
   });
 
   it("adds the tokens spent before the failure to the owner's usage", async () => {
@@ -170,7 +175,7 @@ describe("release_job to the next UTC day (USE-38, a daily AI ceiling)", () => {
       const other = await runningNote(a);
       const [answer] = await sql.begin(async (tx) => {
         await tx`set local time zone 'Pacific/Kiritimati'`;
-        return tx`select public.release_job(${other.jobId}, ${a.id}, ${other.lockToken}, 'ai_ceiling_user', true, 0, 0, 0, 0, true) as outcome`;
+        return tx`select public.release_job(${other.jobId}, ${a.id}, ${other.lockToken}, 'ai_ceiling_user', true, 0, 0, 0, 0, true, false) as outcome`;
       });
       expect(answer.outcome).toBe("released");
       expect(Date.parse((await getJob(other.jobId)).run_after)).toBe(nextUtcMidnight());
@@ -310,10 +315,11 @@ describe("the worker with the real queue functions", () => {
     const result = await runWorker({ queue: queueFor(jobs), createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: (line) => lines.push(line), enrichers: NOTES_ONLY }, { runConcurrency: 1 });
 
     expect(result).toMatchObject({ status: "ai_config", claimed: 1, released: 1, failed: 0 });
-    expect(meter.failed).toHaveLength(1);
+    // The saved item, then the two settings probes (USE-52), each refused.
+    expect(meter.failed).toHaveLength(3);
     expect(lines.filter((line) => line.event === "ai_settings_wrong")).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "key" }]);
-    // The one claimed is back with its attempt; the two never claimed still hold theirs as made here.
-    expect(await getJob(jobs[0].jobId)).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_config" });
+    // The one claimed is back with its attempt and uncounted; the two never claimed still hold theirs as made here.
+    expect(await getJob(jobs[0].jobId)).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_config", config_answers: 0 });
     expect(await itemStatus(jobs[0].itemId)).toBe("pending");
     expect(await usageTotal(a)).toEqual(usageBefore);
     // Not claimed in this run, so left to the cleanup.

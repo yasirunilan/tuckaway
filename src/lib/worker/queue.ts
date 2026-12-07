@@ -7,10 +7,11 @@ import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
 
 // The only worker module that touches the service-key client. The client
-// bypasses row-level security, so every call here carries the job's user_id:
-// the database functions match on it, loadItem filters by it, and readFile
-// reads only inside that user's folder. Nothing else in the worker can reach
-// the client.
+// bypasses row-level security, so every call here carries the user of the
+// job or clean-up it is for: the database functions match on it, loadItem
+// filters by it, and every storage call (read, look up, write, remove) is
+// refused before storage is asked unless its path is in that user's folder.
+// Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
@@ -24,6 +25,18 @@ const claimedJobSchema = z.object({
   max_attempts: z.number().int(),
   lock_token: z.uuid(),
 });
+
+const claimedCleanupSchema = z.object({
+  item_id: z.uuid(),
+  user_id: z.uuid(),
+  lock_token: z.uuid(),
+  attempts: z.number().int(),
+});
+
+// What storage recorded for a file. The type and the cache setting are sent
+// back unchanged when the file is replaced, so they must be header-safe.
+const headerValue = z.string().regex(/^[\x20-\x7e]{1,255}$/);
+const fileInfoSchema = z.object({ version: z.string().min(1).max(100), contentType: headerValue, cacheControl: headerValue });
 
 const itemSchema = z.object({
   id: z.uuid(),
@@ -61,7 +74,16 @@ export type ClaimOptions = {
   perUserMax: number;
   visibilitySeconds: number;
   itemKinds: ItemKind[];
+  /**
+   * Jobs this run has already given back for a wrong-setting answer (USE-52):
+   * left out of this claim only, so the run never takes one twice. At most
+   * `MAX_SKIPPED_JOBS`.
+   */
+  skipJobIds: string[];
 };
+
+/** The most jobs one claim may be told to leave out. The database refuses more. */
+export const MAX_SKIPPED_JOBS = 100;
 
 export type TokenUsage = { aiInputTokens: number; aiOutputTokens: number; embeddingTokens: number };
 
@@ -94,8 +116,13 @@ export type FailOutcome = "retry" | "failed" | "stale" | "not_analyzed";
  * `notBeforeSeconds` (at most an hour), and fails when no attempt is left.
  * With `nextUtcDay` (which needs `giveBackAttempt`) the database holds the
  * job until the next UTC midnight and ignores `notBeforeSeconds`.
+ * A give-back with no wait keeps the job's place in line: it is due at once,
+ * behind the jobs that were due before it. With `countConfigAnswer` (which
+ * needs a give-back with no wait) the database counts a wrong-setting answer
+ * that was about the item, and fails the job and its item at the fifth
+ * (USE-52).
  */
-export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean };
+export type JobRelease = TokenUsage & { code: string; giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean; countConfigAnswer?: true };
 
 /** `released`: back in the queue with its attempt given back. `not_analyzed`: as for `FailOutcome`. */
 export type ReleaseOutcome = "released" | "retry" | "failed" | "stale" | "not_analyzed";
@@ -110,13 +137,51 @@ export type FileRead =
 
 export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
 
+/** Whose item, and which one: a job's or a clean-up's. */
+export type ItemOwner = { itemId: string; userId: string };
+/** Whose folder a storage call is confined to. */
+export type FileOwner = { userId: string };
+
+/** One stored image to clean (USE-58), claimed with a lease of its own. */
+export type ClaimedCleanup = { itemId: string; userId: string; lockToken: string; attempts: number };
+
 /**
- * A database call failed. The message names the operation and nothing more:
- * Postgres puts the failing row, including note text, into an error's
- * details, so the original error is never kept, rethrown or logged.
+ * How `finish_image_cleanup` recorded a clean-up. `gone`: the item was
+ * deleted by its owner while the clean-up ran, and no other item of theirs
+ * names the file, so a file put back by the clean-up's write is removed.
+ */
+export type CleanupFinish = "done" | "retry" | "failed" | "stale" | "gone";
+
+export type FileInfo =
+  /** `version` changes whenever the file is written; the other two are sent back when it is replaced. */
+  | { status: "ok"; version: string; contentType: string; cacheControl: string }
+  /** The path is not in the owner's folder. Nothing was asked of storage. */
+  | { status: "refused" }
+  | { status: "missing" };
+
+/**
+ * A database or storage call failed. The message names the operation and
+ * nothing more: Postgres puts the failing row, including note text, into an
+ * error's details, and storage's errors can name a path, so the original
+ * error is never kept, rethrown or logged.
  */
 export class QueueError extends Error {
-  constructor(operation: "claim" | "load" | "complete" | "fail" | "release" | "read_file" | "budget" | "credit") {
+  constructor(
+    operation:
+      | "claim"
+      | "load"
+      | "complete"
+      | "fail"
+      | "release"
+      | "read_file"
+      | "budget"
+      | "credit"
+      | "claim_cleanups"
+      | "finish_cleanup"
+      | "file_info"
+      | "replace_file"
+      | "remove_file",
+  ) {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
   }
@@ -153,6 +218,37 @@ export type Queue = {
    * answered (`!out`). Throws `QueueError` when it cannot be written.
    */
   recordCredit(state: { out: boolean; job: ClaimedJob }): Promise<void>;
+};
+
+/**
+ * What the clean-up of stored images uses (USE-58), apart from the AI queue.
+ * Every storage call is confined to the owner's folder, as `readFile` is,
+ * and has a time limit of its own. `replaceFile` is the worker's only write
+ * to storage, and `removeFile` its only removal.
+ */
+export type CleanupQueue = {
+  /** Up to `limit` due clean-ups, each with its own user and lease. Throws `QueueError`. */
+  claimCleanups(options: { limit: number; visibilitySeconds: number }): Promise<ClaimedCleanup[]>;
+  /** The item, read with its owner, or null when it no longer exists. Throws `QueueError`. */
+  loadItem(owner: ItemOwner): Promise<WorkerItem | null>;
+  /** What storage recorded for the file. Throws `QueueError` when storage fails or takes too long. */
+  fileInfo(owner: FileOwner, path: string): Promise<FileInfo>;
+  /** As `Queue.readFile`. */
+  readFile(owner: FileOwner, path: string, options: ReadFileOptions): Promise<FileRead>;
+  /**
+   * Write `data` over the file, with the type and cache setting storage
+   * recorded for it. Throws `QueueError` when storage fails or takes too
+   * long; the write may still have happened.
+   */
+  replaceFile(owner: FileOwner, path: string, data: Uint8Array, recorded: { contentType: string; cacheControl: string }): Promise<"replaced" | "refused">;
+  /** Remove the file. Removing one that is not there is not an error. Throws `QueueError`. */
+  removeFile(owner: FileOwner, path: string): Promise<"removed" | "refused">;
+  /**
+   * Record how a clean-up ended: `failure` null when the file is clean.
+   * `filePath` is the path of the item the clean-up loaded, or null when it
+   * loaded none. Throws `QueueError`.
+   */
+  finishCleanup(claim: ClaimedCleanup, filePath: string | null, failure: { code: string; retryable: boolean } | null): Promise<CleanupFinish>;
 };
 
 /** The one bucket that holds saved images. */
@@ -197,13 +293,18 @@ async function bounded<T>(operation: Operation, timeoutMs: number, call: (signal
   }
 }
 
+/**
+ * The worker's queue. `timeoutMs` bounds each database call, and the storage
+ * calls that move no file (looking a file up, removing one); `fileTimeoutMs`
+ * bounds each read or write of a whole file.
+ */
 export function createQueue(
   client: SupabaseClient = createServiceClient(),
   {
     timeoutMs = DEFAULT_DB_TIMEOUT_MS,
     fileTimeoutMs = DEFAULT_FILE_TIMEOUT_MS,
   }: { timeoutMs?: number; fileTimeoutMs?: number } = {},
-): Queue {
+): Queue & CleanupQueue {
   return {
     async claimJobs(options) {
       const { data, error } = await bounded("claim", timeoutMs, (signal) => client.rpc("claim_jobs", {
@@ -212,6 +313,7 @@ export function createQueue(
         p_per_user_max: options.perUserMax,
         p_visibility_seconds: options.visibilitySeconds,
         p_item_kinds: options.itemKinds,
+        p_skip_job_ids: options.skipJobIds,
       }).abortSignal(signal));
       const rows = z.array(claimedJobSchema).safeParse(data);
       if (error || !rows.success) throw new QueueError("claim");
@@ -226,13 +328,13 @@ export function createQueue(
       }));
     },
 
-    async loadItem(job) {
+    async loadItem(owner: ItemOwner) {
       const { data, error } = await bounded("load", timeoutMs, (signal) =>
         client
           .from("items")
           .select("id, user_id, kind, source_url, file_path, user_note, skip_ai")
-          .eq("id", job.itemId)
-          .eq("user_id", job.userId)
+          .eq("id", owner.itemId)
+          .eq("user_id", owner.userId)
           .abortSignal(signal)
           .maybeSingle(),
       );
@@ -301,6 +403,7 @@ export function createQueue(
         p_ai_output_tokens: release.aiOutputTokens,
         p_embedding_tokens: release.embeddingTokens,
         p_next_utc_day: release.nextUtcDay === true,
+        p_count_config_answer: release.countConfigAnswer === true,
       }).abortSignal(signal));
       const outcome = z.enum(["released", "retry", "failed", "stale", "not_analyzed"]).safeParse(data);
       if (error || !outcome.success) throw new QueueError("release");
@@ -329,11 +432,11 @@ export function createQueue(
       if (error) throw new QueueError("credit");
     },
 
-    async readFile(job, path, { maxBytes, signal }) {
+    async readFile(owner: FileOwner, path: string, { maxBytes, signal }: ReadFileOptions) {
       // The service key can read every user's files. This check is what
       // confines a job to its own user's folder, so it comes before anything
       // is asked of storage, whatever the caller has already checked.
-      if (!isInOwnFolder(job.userId, path)) return { status: "refused" };
+      if (!isInOwnFolder(owner.userId, path)) return { status: "refused" };
 
       return bounded("read_file", fileTimeoutMs, async (timeout): Promise<FileRead> => {
         const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
@@ -367,6 +470,75 @@ export function createQueue(
         }
         return { status: "ok", data: bytes };
       });
+    },
+
+    // --- The clean-up of stored images (USE-58) ---------------------------
+    //
+    // The storage client takes no cancel signal for these calls, so each is
+    // given up at its time limit; a write given up that way may still land,
+    // and then holds the clean copy (threat 136).
+
+    async claimCleanups({ limit, visibilitySeconds }) {
+      const { data, error } = await bounded("claim_cleanups", timeoutMs, (signal) =>
+        client.rpc("claim_image_cleanups", { p_limit: limit, p_visibility_seconds: visibilitySeconds }).abortSignal(signal),
+      );
+      const rows = z.array(claimedCleanupSchema).safeParse(data);
+      if (error || !rows.success) throw new QueueError("claim_cleanups");
+      return rows.data.map((row) => ({ itemId: row.item_id, userId: row.user_id, lockToken: row.lock_token, attempts: row.attempts }));
+    },
+
+    async fileInfo(owner, path) {
+      // As for a read: the folder first, before storage is asked anything.
+      if (!isInOwnFolder(owner.userId, path)) return { status: "refused" };
+      return bounded("file_info", timeoutMs, async (): Promise<FileInfo> => {
+        const { data, error } = await client.storage.from(BUCKET).info(path);
+        if (error) {
+          if (isNotFound(error)) return { status: "missing" };
+          throw new QueueError("file_info");
+        }
+        const recorded = fileInfoSchema.safeParse(data);
+        if (!recorded.success) throw new QueueError("file_info");
+        return { status: "ok", ...recorded.data };
+      });
+    },
+
+    async replaceFile(owner, path, data, recorded) {
+      // The worker's one write. Only into the owner's folder, and only with
+      // the type and cache setting storage recorded for the file, sent back
+      // as they were.
+      if (!isInOwnFolder(owner.userId, path)) return "refused";
+      return bounded("replace_file", fileTimeoutMs, async () => {
+        const { error } = await client.storage.from(BUCKET).update(path, data, { contentType: recorded.contentType, headers: { "cache-control": recorded.cacheControl } });
+        if (error) throw new QueueError("replace_file");
+        return "replaced" as const;
+      });
+    },
+
+    async removeFile(owner, path) {
+      if (!isInOwnFolder(owner.userId, path)) return "refused";
+      return bounded("remove_file", timeoutMs, async () => {
+        const { error } = await client.storage.from(BUCKET).remove([path]);
+        if (error) throw new QueueError("remove_file");
+        return "removed" as const;
+      });
+    },
+
+    async finishCleanup(claim, filePath, failure) {
+      const { data, error } = await bounded("finish_cleanup", timeoutMs, (signal) =>
+        client
+          .rpc("finish_image_cleanup", {
+            p_item_id: claim.itemId,
+            p_user_id: claim.userId,
+            p_lock_token: claim.lockToken,
+            p_file_path: filePath,
+            p_error_code: failure?.code ?? null,
+            p_retryable: failure?.retryable ?? false,
+          })
+          .abortSignal(signal),
+      );
+      const outcome = z.enum(["done", "retry", "failed", "stale", "gone"]).safeParse(data);
+      if (error || !outcome.success) throw new QueueError("finish_cleanup");
+      return outcome.data;
     },
   };
 }

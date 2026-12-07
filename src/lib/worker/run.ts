@@ -3,19 +3,24 @@ import { z } from "zod";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
 
-import { createRunState, enrichers as defaultEnrichers, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
+import { runCleanupLane } from "./cleanup";
+import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
-import type { Queue } from "./queue";
+import { MAX_SKIPPED_JOBS, type CleanupQueue, type Queue } from "./queue";
 
 /**
  * Fixed time limits. They depend on each other:
  *   the last round can start when the stop-claiming margin is all that is
  *   left of the budget, and then takes at most one claim, one job timeout and
  *   two more database calls (store the result; record a failure if that
- *   fails). That worst case must end before the route's maxDuration, and
- *   maxDuration < visibility timeout, so a lock can only expire after the
- *   run that took it is certainly over. A unit test checks these relations.
+ *   fails). The clean-up lane stops claiming at the same moment, and its last
+ *   clean-up takes at most one claim, one job timeout and two more calls
+ *   (record the outcome; remove a file the owner deleted meanwhile). Then
+ *   the run records what it learned about the AI credit, one more call. That
+ *   worst case must end before the route's maxDuration, and maxDuration <
+ *   visibility timeout, so a lock can only expire after the run that took it
+ *   is certainly over. A unit test checks these relations.
  */
 export const WORKER_LIMITS = {
   /** A run stops starting work after this long. */
@@ -117,20 +122,42 @@ export type WorkerDeps = {
    * enrichers. Tests pass their own so that no run reaches the network.
    */
   enrichers?: EnricherRegistry;
+  /**
+   * The clean-up of stored images (USE-58): given, the run cleans them one at
+   * a time beside its AI rounds. The deployment's run always gives it (see
+   * start.ts). A test that is not about clean-up leaves it out, so its runs
+   * never take clean-ups from the queue the whole local stack shares.
+   */
+  cleanups?: CleanupQueue;
 };
 
 /**
  * `released`: jobs handed back with their attempt, because the AI settings
  * are wrong or a daily AI ceiling is reached (or could not be checked).
+ * `cleaned`: stored images found clean, or made clean, by the clean-up lane.
+ * `cleanupFailed`: clean-ups that ended without a clean file (tried again
+ * later or failed for good), or whose outcome could not be recorded.
  */
-export type WorkerCounts = { claimed: number; done: number; retried: number; failed: number; stale: number; released: number; errors: number };
+export type WorkerCounts = {
+  claimed: number;
+  done: number;
+  retried: number;
+  failed: number;
+  stale: number;
+  released: number;
+  errors: number;
+  cleaned: number;
+  cleanupFailed: number;
+};
 
 export type WorkerResult = WorkerCounts & {
   /**
    * `ai_config`: the AI settings are wrong. Either they could not be read and
    * nothing was claimed, or the provider said so and the run stopped after
    * the round in which it did: the jobs of that round that could not be
-   * described were handed back with their attempt.
+   * described were handed back with their attempt. Also when a settings
+   * probe found one input type's settings wrong, after the run went on with
+   * the other type, and when a probe could not tell (USE-52).
    * `ai_busy`: the provider was rate-limiting or overloaded; the run stopped
    * claiming after that round.
    * `queue_error`: claiming failed; jobs already claimed were still finished.
@@ -151,14 +178,25 @@ const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
 
 /**
  * One worker run: claim due jobs in small rounds and process them until the
- * queue is empty or the time budget is nearly used. Jobs it does not reach
- * stay queued for the next run.
+ * queue is empty or the time budget is nearly used, and beside them clean
+ * stored images one at a time. Work it does not reach stays queued for the
+ * next run.
  */
 export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions> = {}): Promise<WorkerResult> {
   const settings = { ...DEFAULT_WORKER_OPTIONS, ...options };
-  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 };
+  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0 };
   const started = deps.now();
-  const finish = (status: WorkerResult["status"]): WorkerResult => {
+  // Whether the run still starts work: the rounds and the clean-up lane stop
+  // claiming at the same moment.
+  const open = () => settings.runBudgetMs - (deps.now() - started) >= settings.minRemainingMs;
+  // The clean-up lane starts with the run and makes no AI call, so it runs
+  // whatever the AI settings, a daily ceiling or the provider's state: a run
+  // that stops for any of them still cleans until its window closes.
+  const lane = deps.cleanups
+    ? runCleanupLane({ queue: deps.cleanups, log: deps.log, now: deps.now }, { open, timeoutMs: settings.jobTimeoutMs, visibilitySeconds: settings.visibilitySeconds }, counts)
+    : Promise.resolve();
+  const finish = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
+    await lane;
     deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });
     return { status, ...counts };
   };
@@ -194,7 +232,8 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   // for its user. Whether the credit has
   // run out is worked out from all users' latest times, in the database
   // function signed-in users call, never here. A write that fails is said in
-  // the log and changes nothing else: the next run tries again.
+  // the log and changes nothing else: the next run tries again. The run then
+  // waits for the clean-up lane (`finish`).
   const settle = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
     const state = run.creditOut ? { out: true, job: run.creditOut } : run.answered ? { out: false, job: run.answered } : null;
     if (state) {
@@ -207,7 +246,13 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     }
     return finish(status);
   };
-  while (settings.runBudgetMs - (deps.now() - started) >= settings.minRemainingMs) {
+  while (open()) {
+    // USE-52: no kind whose input type a probe found wrong, and no job this
+    // run already gave back for a wrong-setting answer, is claimed again.
+    // Stopping here stops the AI rounds only: the clean-up lane goes on
+    // until the window closes, and `settle` waits for it.
+    const kinds = itemKinds.filter((kind) => !run.brokenTypes.has(INPUT_TYPES[kind]));
+    if (kinds.length === 0 || run.suspects.size > MAX_SKIPPED_JOBS) break;
     let jobs;
     try {
       jobs = await deps.queue.claimJobs({
@@ -215,7 +260,8 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
         globalMax: settings.globalConcurrency,
         perUserMax: settings.perUserConcurrency,
         visibilitySeconds: settings.visibilitySeconds,
-        itemKinds,
+        itemKinds: kinds,
+        skipJobIds: [...run.suspects],
       });
     } catch {
       return settle("queue_error");
@@ -227,9 +273,9 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
       jobs.map((job) => processJob(job, { queue: deps.queue, ai, budget, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
     );
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
-    if (run.describeSetting) return settle("ai_config");
+    if (run.describeSetting || run.undecided) return settle("ai_config");
     if (run.busy) return settle("ai_busy");
   }
 
-  return settle("ok");
+  return settle(run.brokenTypes.size > 0 ? "ai_config" : "ok");
 }

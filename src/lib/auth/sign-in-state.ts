@@ -45,9 +45,11 @@ export const INVALID_EMAIL_MESSAGE = "Enter a valid email address, like name@exa
 export const REQUEST_FAILED_MESSAGE = "Something went wrong. Check your connection and try again.";
 // The same words for every answer the service gives, so the screen cannot be
 // used to find out which addresses have an account, or whether an email was
-// just sent: while a code is live, a request sends none (USE-31).
+// just sent: while a code is live, a request sends none (USE-31). Requests
+// sent at the same moment can each send one, and only one of those codes
+// works, so the last sentence names them too (threat 149).
 export const CODE_SENT_MESSAGE =
-  "If this address has an account, you'll find a code in your email. A code works for 30 minutes, and no new one is sent while an earlier one still works. Use the newest code you have.";
+  "If this address has an account, you'll find a code in your email. A code works for 60 minutes, and no new one is sent while an earlier one still works. Try the newest code you have first, then any that arrived at the same time.";
 export const WRONG_CODE_MESSAGE = "That code is wrong or has expired.";
 export const CODE_FORMAT_MESSAGE = "Enter the 10-digit code from the email.";
 // The sign-in service turned the check away before looking at the code
@@ -80,9 +82,9 @@ export function codeStepView(
  * service saves a code's time before it answers, so this wait, counted from
  * the answer, never ends before the service's. The real limit is the service's.
  */
-export const RESEND_WAIT_SECONDS = 1800;
+export const RESEND_WAIT_SECONDS = 3600;
 
-/** "Send a new code" while it waits: the whole minutes left, rounded up, so 30 for the first minute and 1 for the last. */
+/** "Send a new code" while it waits: the whole minutes left, rounded up, so 60 for the first minute and 1 for the last. */
 export function resendLabel(secondsLeft: number): string {
   if (secondsLeft <= 0) return "Send a new code";
   const minutes = Math.ceil(secondsLeft / 60);

@@ -88,7 +88,8 @@ describe("one worker run with the fake AI setting and no AI key", () => {
     expect(await itemStatus(note.itemId)).toBe("pending");
 
     const { result } = run(fakeAi(DESCRIBE_ONLY));
-    expect(await result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 });
+    // The run is given no clean-up queue (USE-58), so it cleans nothing.
+    expect(await result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0 });
 
     expect(await itemStatus(note.itemId)).toBe("ready");
     const content = await admin.from("item_content").select("*").eq("item_id", note.itemId).single();

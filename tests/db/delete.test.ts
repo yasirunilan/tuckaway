@@ -79,6 +79,7 @@ async function snapshot(user: TestUser): Promise<string> {
     item_content: await sql`select * from public.item_content where user_id = ${user.id} order by item_id`,
     item_embeddings: await sql`select item_id, user_id, model, dimensions from public.item_embeddings where user_id = ${user.id} order by item_id`,
     jobs: await sql`select * from public.jobs where user_id = ${user.id} order by id`,
+    image_cleanups: await sql`select * from public.image_cleanups where user_id = ${user.id} order by item_id`,
     usage: await sql`select * from public.usage where user_id = ${user.id} order by day`,
     capture_tokens: await sql`select * from public.capture_tokens where user_id = ${user.id} order by id`,
     item_deletions: await sql`select * from public.item_deletions where user_id = ${user.id} order by item_id`,
@@ -107,12 +108,13 @@ async function traces(itemId: string, filePath?: string | null) {
            (select count(*)::int from public.item_content where item_id = ${itemId}) as content,
            (select count(*)::int from public.item_embeddings where item_id = ${itemId}) as vectors,
            (select count(*)::int from public.jobs where item_id = ${itemId}) as jobs,
+           (select count(*)::int from public.image_cleanups where item_id = ${itemId}) as cleanups,
            (select count(*)::int from storage.objects where bucket_id = 'items' and name = ${filePath ?? ""}) as files,
            (select count(*)::int from public.item_deletions where item_id = ${itemId}) as tombstones`;
-  return row as { items: number; content: number; vectors: number; jobs: number; files: number; tombstones: number };
+  return row as { items: number; content: number; vectors: number; jobs: number; cleanups: number; files: number; tombstones: number };
 }
 
-const GONE = { items: 0, content: 0, vectors: 0, jobs: 0, files: 0, tombstones: 1 };
+const GONE = { items: 0, content: 0, vectors: 0, jobs: 0, cleanups: 0, files: 0, tombstones: 1 };
 
 /** A note of `user`'s, saved "don't analyze" (no job is queued), then set as a test needs. */
 async function note(user: TestUser, change: Record<string, unknown> = {}, words = `note ${randomUUID()}`): Promise<string> {
@@ -214,10 +216,10 @@ describe("the owner deletes an item through the app", () => {
     expect(await traces(id)).toEqual(GONE);
   });
 
-  it("an image: its file is removed from storage, then the item", async () => {
+  it("an image: its file is removed from storage, then the item, and its clean-up row with it (USE-58)", async () => {
     const { id, path } = await image(a);
     await describe_(a, id, "picture");
-    expect((await traces(id, path)).files).toBe(1);
+    expect(await traces(id, path)).toMatchObject({ files: 1, cleanups: 1 });
     expect((await ask(a, id)).status).toBe(200);
     expect(await traces(id, path)).toEqual(GONE);
   });

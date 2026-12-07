@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import { readWeeklyImageCap } from "./config";
-import { aboutSize, cancelText, leaveText, savedSentence, shortDay, size, sizeOf } from "./copy";
+import {
+  aboutSize,
+  cancelText,
+  cantExportLine,
+  couldntDownloadLine,
+  finishedAnnouncement,
+  leaveText,
+  notIncludedLine,
+  partReadyAnnouncement,
+  savedSentence,
+  shortDay,
+  size,
+  sizeOf,
+} from "./copy";
+import { README_TEXT } from "./format";
 import { itemsJson, partFileName } from "./format";
 import { exportLogLine } from "./log";
 
@@ -77,5 +91,57 @@ describe("the export's own words and names", () => {
     expect(pieces).toHaveLength(4);
     expect(JSON.parse(pieces.join(""))).toEqual({ format: "tuckaway-export", version: 1, exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true, items: [record, record] });
     expect(JSON.parse(itemsJson({ exportedAt: "t", parts: 1, imagesIncluded: false }, []).join("")).items).toEqual([]);
+  });
+});
+
+// docs/DESIGN.md, "Export: files that couldn't be cleaned (USE-58)": the words exactly.
+describe("the words for images left out of an export (USE-58)", () => {
+  const REASON_THEM = "damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed";
+  const REASON_IT = "damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed";
+
+  it("says in a ready part how many couldn't be downloaded, unchanged", () => {
+    expect(couldntDownloadLine(1)).toBe("1 image couldn't be downloaded. Save the part as it is, or try it again first.");
+    expect(couldntDownloadLine(3)).toBe("3 images couldn't be downloaded. Save the part as it is, or try them again first.");
+  });
+
+  it("says in a ready part how many can't be exported, and that trying again won't help", () => {
+    expect(cantExportLine(1)).toBe(`1 image can't be exported. Its file is ${REASON_IT}. Trying again won't help.`);
+    expect(cantExportLine(2)).toBe(`2 images can't be exported. Their files are ${REASON_THEM}. Trying again won't help.`);
+    expect(cantExportLine(1200)).toBe(`1,200 images can't be exported. Their files are ${REASON_THEM}. Trying again won't help.`);
+  });
+
+  it("names at Done only the reasons that apply", () => {
+    expect(notIncludedLine(4, 0)).toBe("4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image.");
+    expect(notIncludedLine(1, 0)).toBe("1 image couldn't be included: its file was missing or didn't download completely. Its item is in the export, marked as missing an image.");
+    expect(notIncludedLine(0, 2)).toBe(`2 images couldn't be included: their files are ${REASON_THEM}. Their items are in the export, marked as missing an image.`);
+    expect(notIncludedLine(0, 1)).toBe(`1 image couldn't be included: its file is ${REASON_IT}. Its item is in the export, marked as missing an image.`);
+    expect(notIncludedLine(3, 2)).toBe(`5 images couldn't be included. 3 files were missing or didn't download completely. 2 files are ${REASON_THEM}. Their items are in the export, marked as missing an image.`);
+    // Each sentence takes its own number.
+    expect(notIncludedLine(1, 1)).toBe(`2 images couldn't be included. 1 file was missing or didn't download completely. 1 file is ${REASON_IT}. Their items are in the export, marked as missing an image.`);
+  });
+
+  it("never says clean, corrupt, unsupported, invalid or unsafe, and at Done never offers to try again", () => {
+    const all = [cantExportLine(1), cantExportLine(2), notIncludedLine(0, 1), notIncludedLine(0, 2), notIncludedLine(1, 1), notIncludedLine(3, 2), partReadyAnnouncement(2, 5, 3, 2)].join(" ");
+    expect(all).not.toMatch(/clean|corrupt|unsupported|invalid|unsafe/i);
+    for (const line of [notIncludedLine(0, 1), notIncludedLine(3, 2)]) expect(line).not.toContain("Trying again");
+  });
+
+  it("announces a ready part with both counts, each only above zero, in order", () => {
+    expect(partReadyAnnouncement(2, 5, 3, 2)).toBe("Part 2 of 5 is ready to save. 3 images couldn't be downloaded. 2 images can't be exported.");
+    expect(partReadyAnnouncement(1, 1, 0, 1)).toBe("Your export is ready to save. 1 image can't be exported.");
+    expect(partReadyAnnouncement(1, 1, 1, 0)).toBe("Your export is ready to save. 1 image couldn't be downloaded.");
+    expect(partReadyAnnouncement(3, 5, 0, 0)).toBe("Part 3 of 5 is ready to save.");
+  });
+
+  it("announces the end with the Images not included total", () => {
+    expect(finishedAnnouncement(0)).toBe("Export finished.");
+    expect(finishedAnnouncement(1)).toBe("Export finished. 1 image couldn't be included.");
+    expect(finishedAnnouncement(5)).toBe("Export finished. 5 images couldn't be included.");
+  });
+
+  it("tells a reader of README.txt what the images are, and why one may be left out", () => {
+    expect(README_TEXT).toContain("Each image as it was stored, without location, time or device details,\ncomments or thumbnails. The picture itself is not recompressed.");
+    expect(README_TEXT).toContain("missing.json, in a part where images were left out");
+    expect(README_TEXT).not.toContain("bin for anything else");
   });
 });

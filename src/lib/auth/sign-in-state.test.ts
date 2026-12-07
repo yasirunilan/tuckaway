@@ -85,7 +85,7 @@ describe("the code field's rule", () => {
 describe("the code step's words", () => {
   it("says where the code is, and not that one was just sent", () => {
     expect(CODE_SENT_MESSAGE).toBe(
-      "If this address has an account, you'll find a code in your email. A code works for 30 minutes, and no new one is sent while an earlier one still works. Use the newest code you have.",
+      "If this address has an account, you'll find a code in your email. A code works for 60 minutes, and no new one is sent while an earlier one still works. Try the newest code you have first, then any that arrived at the same time.",
     );
   });
 
@@ -105,14 +105,15 @@ describe("the code step's words", () => {
 });
 
 describe("the wait before another code", () => {
-  it("is the service's whole interval, 30 minutes", () => {
-    expect(RESEND_WAIT_SECONDS).toBe(1800);
+  it("is the service's whole interval, 60 minutes", () => {
+    expect(RESEND_WAIT_SECONDS).toBe(3600);
   });
 
-  it("counts down in whole minutes, rounded up: 30 for the first minute and 1 for the last", () => {
+  it("counts down in whole minutes, rounded up: 60 for the first minute and 1 for the last", () => {
+    expect(resendLabel(3600)).toBe("Send a new code in 60 minutes");
+    expect(resendLabel(3541)).toBe("Send a new code in 60 minutes");
+    expect(resendLabel(3540)).toBe("Send a new code in 59 minutes");
     expect(resendLabel(1800)).toBe("Send a new code in 30 minutes");
-    expect(resendLabel(1741)).toBe("Send a new code in 30 minutes");
-    expect(resendLabel(1740)).toBe("Send a new code in 29 minutes");
     expect(resendLabel(121)).toBe("Send a new code in 3 minutes");
     expect(resendLabel(120)).toBe("Send a new code in 2 minutes");
     expect(resendLabel(61)).toBe("Send a new code in 2 minutes");
@@ -125,10 +126,10 @@ describe("the wait before another code", () => {
     expect(resendLabel(-5)).toBe("Send a new code");
   });
 
-  it("shows each number for one minute, from 30 down to 1", () => {
+  it("shows each number for one minute, from 60 down to 1", () => {
     const shown = new Map<string, number>();
     for (let left = RESEND_WAIT_SECONDS; left > 0; left -= 1) shown.set(resendLabel(left), (shown.get(resendLabel(left)) ?? 0) + 1);
-    expect(shown.size).toBe(30);
+    expect(shown.size).toBe(60);
     expect([...shown.values()].every((seconds) => seconds === 60)).toBe(true);
   });
 });

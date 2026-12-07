@@ -10,6 +10,7 @@ const isCode = (value: unknown): value is string => typeof value === "string" &&
 const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
+const isTrue = (value: unknown): value is true => value === true;
 
 const ALLOWED = {
   event: isCode,
@@ -22,6 +23,8 @@ const ALLOWED = {
   vector: isCode,
   step: isCode,
   setting: isCode,
+  input: isCode,
+  counted: isTrue,
   attempt: isCount,
   ms: isCount,
 } as const;
@@ -31,6 +34,11 @@ export type LogFields = {
   jobId?: string;
   itemId?: string;
   kind?: string;
+  /**
+   * How a run, a job or a clean-up ended. For `image_cleanup` (USE-58):
+   * `cleaned`, `already_clean`, `retry`, `failed`, `stale`, `gone` or
+   * `error`, or `claim_failed` for the lane. Never a path, a size or a byte.
+   */
   outcome?: string;
   errorCode?: string;
   /** How the describe step ended, for a finished job: `ok`, `cut` or `fallback`. */
@@ -41,6 +49,10 @@ export type LogFields = {
   step?: string;
   /** Which kind of AI setting a provider said is wrong: `key`, `model`, `permission`, `account` or `terms`. Never its value. */
   setting?: string;
+  /** Which input type a settings probe, or a setting found wrong for one type only, is about: `text` or `image` (USE-52). */
+  input?: string;
+  /** A job's release counted a wrong-setting answer as being about its item (USE-52). Only ever `true`. */
+  counted?: true;
   attempt?: number;
   ms?: number;
 };
@@ -48,8 +60,8 @@ export type LogFields = {
 export type WorkerLogger = (fields: LogFields) => void;
 
 /** Keep only the allow-listed fields whose values have the expected shape. */
-export function safeLogFields(fields: Record<string, unknown>): Record<string, string | number> {
-  const safe: Record<string, string | number> = {};
+export function safeLogFields(fields: Record<string, unknown>): Record<string, string | number | true> {
+  const safe: Record<string, string | number | true> = {};
   for (const [name, accepts] of Object.entries(ALLOWED)) {
     const value = fields[name];
     if (accepts(value)) safe[name] = value;

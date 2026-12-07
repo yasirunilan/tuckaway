@@ -42,7 +42,31 @@ function template(name: string): string {
   return readFileSync(join(root, JSON.parse(section(`auth.email.template.${name}`).content_path) as string), "utf8");
 }
 
-/** A duration as the configuration writes it, such as "1800s" or "30m", in seconds. */
+/**
+ * The text left once every bare `<p>` and `</p>` is taken out. Any other
+ * markup, in any case, leaves an angle bracket behind: an image, a link, a
+ * style or another attribute that could load something when the email opens.
+ */
+function withoutBareParagraphs(html: string): string {
+  return html.replace(/<\/?p>/g, "");
+}
+
+// The code's paragraph, exactly as designed (docs/DESIGN.md, "5. Sign-in
+// email"). Its style loads nothing and sets no colour, so the mail app's own
+// text colour works in light and dark.
+const CODE_PARAGRAPH = `<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>`;
+
+/** What is wrong with the markup of an email that carries the code: one designed paragraph, the rest bare. */
+function codeEmailMarkupProblems(html: string): string[] {
+  const problems: string[] = [];
+  // In any case or spacing: QA on PR #60 found a check of lower case only.
+  if ((html.match(/style\s*=/gi)?.length ?? 0) !== 1) problems.push("not exactly one style");
+  if (html.split(CODE_PARAGRAPH).length !== 2) problems.push("not exactly one code paragraph as designed");
+  if (/[<>]/.test(withoutBareParagraphs(html.replace(CODE_PARAGRAPH, "")))) problems.push("markup other than bare paragraphs");
+  return problems;
+}
+
+/** A duration as the configuration writes it, such as "3600s" or "60m", in seconds. */
 function seconds(duration: string): number {
   const match = JSON.parse(duration).match(/^(\d+)(s|m|h)$/);
   if (!match) throw new Error(`Not a duration this test reads: ${duration}`);
@@ -79,11 +103,12 @@ describe("sign-in settings in supabase/config.toml", () => {
 
   // Anyone can make the sign-in service send these. With a code or a link in
   // them they would be a second way in, or a way to set a password.
-  it.each(NOTICES)("sends a %s email that carries no code and no link", (name) => {
+  it.each(NOTICES)("sends a %s email that carries no code and no link, as bare paragraphs", (name) => {
     const html = template(name);
     expect(html.length).toBeGreaterThan(40);
     expect(html).not.toContain("{{");
     expect(html).not.toMatch(/href|https?:/i);
+    expect(withoutBareParagraphs(html)).not.toMatch(/[<>]/);
   });
 
   // A type left out of the configuration is sent with the sign-in service's
@@ -148,6 +173,7 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(html.length).toBeGreaterThan(40);
     expect(html).not.toContain("{{");
     expect(html).not.toMatch(/href|https?:/i);
+    expect(withoutBareParagraphs(html)).not.toMatch(/[<>]/);
   });
 
   it("uses codes of the length the sign-in screen asks for", () => {
@@ -157,33 +183,43 @@ describe("sign-in settings in supabase/config.toml", () => {
 
   // USE-31, threat 36. While a code is live, the service refuses every code
   // and reset request for that address before it makes or sends anything, so
-  // the live code is never replaced. At 30 minutes or more an address gets at
-  // most 2 emails an hour, the built-in mail service's whole allowance.
-  it("sends no new code to an address while its last one still works", () => {
-    expect(Number(email.otp_expiry)).toBe(1800);
+  // the live code is never replaced. Requests sent together can each send one,
+  // up to the project's hourly email allowance, and only one of those codes
+  // works (threat 149). A code that lives the allowance's whole hour leaves the
+  // owner a working one until more can be sent: 60 minutes, decided by the
+  // owner on 7 December 2026.
+  it("sends no new code to an address while its last one still works, and keeps a code for a whole hour", () => {
+    expect(Number(email.otp_expiry)).toBe(3600);
     expect(seconds(email.max_frequency)).toBe(Number(email.otp_expiry));
-    expect(seconds(email.max_frequency)).toBeGreaterThanOrEqual(1800);
+    expect(seconds(email.max_frequency)).toBeGreaterThanOrEqual(3600);
   });
 
   it("waits on the sign-in screen as long as the service does before offering another code", () => {
     expect(RESEND_WAIT_SECONDS).toBe(seconds(email.max_frequency));
   });
 
-  it.each(CODE_EMAILS)("sends the %s email as paragraphs, with the code's own paragraph styled and nothing loaded", (name) => {
+  it.each(CODE_EMAILS)("sends the %s email as bare paragraphs, with the code's paragraph styled exactly as designed", (name) => {
     const html = template(name);
     expect(html).not.toContain("ConfirmationURL");
     expect(html).not.toContain("SiteURL");
     expect(html).not.toMatch(/href|https?:/i);
-    // Paragraphs only: no image, link, table or other block.
-    expect(html).not.toMatch(/<img|<a\b|<table|<div|<span|<strong|<h\d|<link|<style/i);
-    const tags = [...html.matchAll(/<([a-z]+)\b/gi)].map((match) => match[1].toLowerCase());
-    expect(new Set(tags)).toEqual(new Set(["p"]));
-    // One style, on the paragraph that holds the code. It loads nothing and
-    // sets no colour, so the mail app's own text colour works in light and dark.
-    const styled = [...html.matchAll(/<p style="([^"]*)">([^<]*)<\/p>/g)];
-    expect(styled.map((match) => match[2])).toEqual(["{{ .Token }}"]);
-    expect(html.match(/style=/g)).toHaveLength(1);
-    expect(styled[0][1]).not.toMatch(/url\(|@import|expression|color|background/i);
+    expect(codeEmailMarkupProblems(html)).toEqual([]);
+  });
+
+  // The two changes QA on PR #60 got past the first version of this check, and more of their kind.
+  it.each([
+    [`<P STYLE="background:url(//tracker.example/pixel.gif)">x</P>`, "not exactly one style"],
+    [`<p Style = "color:red">x</p>`, "not exactly one style"],
+    [`<p><img src=x></p>`, "markup other than bare paragraphs"],
+    [`<p><!-- x --></p>`, "markup other than bare paragraphs"],
+    [`<p>x</P>`, "markup other than bare paragraphs"],
+  ])("would refuse a code email that also held %s", (extra, problem) => {
+    expect(codeEmailMarkupProblems(`${template("recovery")}${extra}\n`)).toContain(problem);
+  });
+
+  it("would refuse the code's paragraph with any other style", () => {
+    const tracked = template("magic_link").replace("font-size: 28px;", "font-size: 28px; list-style-image: image-set('//tracker.example/p.png' 1x);");
+    expect(codeEmailMarkupProblems(tracked)).toContain("not exactly one code paragraph as designed");
   });
 });
 

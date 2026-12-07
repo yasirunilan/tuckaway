@@ -233,16 +233,19 @@ secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
 # Equal to otp_expiry below, so an address has at most one live code (USE-31, threat 36). While a
 # code is live, every code or reset request for that address is refused before anything is made or
-# sent, so nobody can replace the code the owner is waiting for. It also holds an address to 2
-# emails an hour, the whole hourly allowance of the hosted project's built-in mail service. Using a
-# code reopens the interval at once (a trigger in 20261207030000_reopen_code_window.sql). The
-# hosted project must have the same values: README, "On a hosted Supabase project".
-max_frequency = "1800s"
+# sent, so nobody can replace the code the owner is waiting for. Requests sent at the same moment
+# can each send one, up to the project's hourly email allowance, and only one of those codes works
+# (threat 149). A code lives as long as that hour, so even when such a burst uses the allowance up,
+# the owner still holds a working code until the next hour's emails can be sent. 60 minutes,
+# decided by the owner on 7 December 2026. Using a code reopens the interval at once (a trigger in
+# 20261207050000_reopen_code_window.sql). The hosted project must have the same values: README,
+# "On a hosted Supabase project".
+max_frequency = "3600s"
 # Number of characters used in the email OTP.
 # 10, decided by the owner on 7 December 2026: a code can be kept live all the time (threat 147).
 otp_length = 10
 # Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 1800
+otp_expiry = 3600
 
 # The sign-in email carries a code and no link. A link would open outside the installed app and
 # can be used up by a mail scanner that opens links.

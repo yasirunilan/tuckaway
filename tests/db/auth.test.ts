@@ -67,6 +67,20 @@ function expectNoCodeAndNoLink(mail: Mail) {
   }
 }
 
+/**
+ * The designed email that carries a code (docs/DESIGN.md, "5. Sign-in email"
+ * and "6. Reset email"), as plain text and as HTML with its spacing collapsed.
+ */
+function codeEmail(code: string, middle: string[], last: string): { text: string; html: string } {
+  const style = "font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;";
+  const expiry = "It works once and expires 60 minutes after it was sent. If you have more than one code, try the newest first, then any that arrived at the same time.";
+  const paragraphs = ["Your Tuckaway sign-in code is", code, expiry, ...middle, last];
+  return {
+    text: paragraphs.join("\n\n"),
+    html: paragraphs.map((words) => (words === code ? `<p style="${style}">${words}</p>` : `<p>${words}</p>`)).join(" "),
+  };
+}
+
 /** A sign-in code for an existing account, without sending mail. */
 async function codeFor(email: string): Promise<string> {
   const { data, error } = await admin.auth.admin.generateLink({ type: "magiclink", email });
@@ -261,20 +275,9 @@ describe("the owner, whose account has no password", () => {
     await visitor().auth.signInWithOtp({ email: owner.email, options: { shouldCreateUser: false } });
     const [mail] = await waitForMail(owner.email);
     const code = mail.text.match(/\b\d{10}\b/)![0];
-    expect(mail.text.trim()).toBe(
-      [
-        "Your Tuckaway sign-in code is",
-        code,
-        "It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.",
-        "If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.",
-      ].join("\n\n"),
-    );
-    expect(mail.html.replace(/\s+/g, " ").trim()).toBe(
-      "<p>Your Tuckaway sign-in code is</p> " +
-        `<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">${code}</p> ` +
-        "<p>It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.</p> " +
-        "<p>If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.</p>",
-    );
+    const designed = codeEmail(code, [], "If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.");
+    expect(mail.text.trim()).toBe(designed.text);
+    expect(mail.html.replace(/\s+/g, " ").trim()).toBe(designed.html);
   });
 
   it("has the old refresh token rejected after signing out", async () => {
@@ -528,15 +531,14 @@ describe("the sign-in service, called directly", () => {
     const codes = mail[0].text.match(/\b\d{10}\b/g);
     expect(codes).toHaveLength(1);
     // The designer's words (docs/DESIGN.md, "6. Reset email"). They name nobody.
-    expect(mail[0].text.trim()).toBe(
-      [
-        "Your Tuckaway sign-in code is",
-        codes![0],
-        "It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.",
-        "This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.",
-        "If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.",
-      ].join("\n\n"),
+    // The HTML too, whole, so nothing that loads or tracks can ride along.
+    const designed = codeEmail(
+      codes![0],
+      ["This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset."],
+      "If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.",
     );
+    expect(mail[0].text.trim()).toBe(designed.text);
+    expect(mail[0].html.replace(/\s+/g, " ").trim()).toBe(designed.html);
 
     // It signs in on the sign-in screen, which checks a code as type "email".
     const signedIn = await visitor().auth.verifyOtp({ email: owner.email, token: codes![0], type: "email" });

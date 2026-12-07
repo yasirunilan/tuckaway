@@ -13,11 +13,13 @@ import { mailAfter, waitForMail, type Mail } from "./mail";
 // owner from signing in by asking for codes or password resets.
 //
 // The local sign-in service runs with supabase/config.toml: codes of 10 digits
-// that live 30 minutes, and 30 minutes between codes for one address, so an
+// that live 60 minutes, and 60 minutes between codes for one address, so an
 // address has at most one live code. Every request for an address with a live
 // code is refused before anything is made or sent, and a trigger on
-// auth.users reopens the interval when a code is used. Each request that is
-// not refused sends real local mail, so these tests make few.
+// auth.users reopens the interval when a code is used. Requests sent at the
+// same moment can each send a code, and only one of them works (threat 149).
+// Each request that is not refused sends real local mail, so these tests make
+// few.
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
@@ -138,22 +140,48 @@ describe("a stranger asking for codes for the owner's address", () => {
     expect(await mailAfter(a.email, 0)).toHaveLength(2);
   });
 
-  it("is refused for the code's whole 30 minutes, and gets a new code once the old one has expired", async () => {
+  it("is refused for the code's whole 60 minutes, and gets a new code once the old one has expired", async () => {
     const owner = await account("owner");
     const old = await codeWithoutMail(owner.email);
 
-    // 29 minutes on, the code is still live: nothing is sent.
-    await sql`update auth.users set recovery_sent_at = now() - interval '29 minutes' where id = ${owner.id}`;
+    // 59 minutes on, the code is still live: nothing is sent.
+    await sql`update auth.users set recovery_sent_at = now() - interval '59 minutes' where id = ${owner.id}`;
     expectRefusedBeforeSending(await askForCode(owner.email));
     expect(await mailAfter(owner.email, 500)).toEqual([]);
 
-    // 31 minutes on, it has expired, and the interval is over.
-    await sql`update auth.users set recovery_sent_at = now() - interval '31 minutes' where id = ${owner.id}`;
+    // 61 minutes on, it has expired, and the interval is over.
+    await sql`update auth.users set recovery_sent_at = now() - interval '61 minutes' where id = ${owner.id}`;
     expect(await signsIn(owner.email, old)).toBeNull();
     expect((await askForCode(owner.email)).error).toBeNull();
     const fresh = codeIn((await waitForMail(owner.email))[0]);
     expect(fresh).not.toBe(old);
     expect(await signsIn(owner.email, fresh)).toBe(owner.id);
+  });
+
+  // Threat 149, accepted by the owner on 7 December 2026 (decision 74).
+  // Requests sent at the same moment, while no code is live, can each pass
+  // the service's check before any of them saves its code, so each can send
+  // an email. The service saves a code only after its email is accepted, so
+  // the one code that works is always in one of them. The screen and both
+  // emails say to try the newest first, then any that arrived at the same time.
+  it("puts a working code in exactly one email when several requests arrive at once", async () => {
+    const owner = await account("owner");
+    const asks = [askForCode, askForReset, askForCode];
+
+    await Promise.all(asks.map((ask) => ask(owner.email)));
+    await waitForMail(owner.email);
+    const mail = await mailAfter(owner.email, 1000);
+    expect(mail.length).toBeGreaterThanOrEqual(1);
+    expect(mail.length).toBeLessThanOrEqual(asks.length);
+    for (const each of mail) expect(each.subject).toBe("Your Tuckaway sign-in code");
+
+    // Once they are done, a code is live, and the next request sends nothing.
+    expectRefusedBeforeSending(await askForCode(owner.email));
+    expect(await mailAfter(owner.email, 500)).toHaveLength(mail.length);
+
+    const signedIn: (string | null)[] = [];
+    for (const code of mail.map(codeIn)) signedIn.push(await signsIn(owner.email, code));
+    expect(signedIn.filter((id) => id !== null)).toEqual([owner.id]);
   });
 });
 

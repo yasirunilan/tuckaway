@@ -99,7 +99,7 @@ describe("requestCode", () => {
     [200, {}],
     [400, { code: 400, error_code: "validation_failed", msg: "Unable to validate email address: invalid format" }],
     [422, { code: 422, error_code: "otp_disabled", msg: "Signups not allowed for otp" }],
-    [429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 1799 seconds." }],
+    [429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 3599 seconds." }],
     [429, { code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" }],
     [429, { code: 429, error_code: "over_email_rate_limit", msg: "Email rate limit exceeded" }],
     [500, { code: 500, error_code: "unexpected_failure", msg: "Error sending magic link email" }],
