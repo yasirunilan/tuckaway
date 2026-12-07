@@ -83,7 +83,7 @@ function countingEnricher() {
   const calls: string[] = [];
   const enricher: Enricher = async (item) => {
     calls.push(item.id);
-    return { input: { kind: "text", text: "a note" }, embedText: "a note", fallback: { title: "Note", itemType: "note" } };
+    return { input: { kind: "text", source: "note", text: "a note" }, embedText: "a note", fallback: { title: "Note", itemType: "note" } };
   };
   return { enricher, calls };
 }
