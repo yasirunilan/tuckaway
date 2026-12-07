@@ -1,7 +1,17 @@
+import postgres from "postgres";
+import { inject } from "vitest";
+
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
 
 import { admin, type TestUser } from "./helpers";
+
+// For times set by the database's own clock, which the queue compares them
+// with, so "due" and "locked N seconds ago" hold however far this machine's
+// clock is from the database's. The database API takes only literal values,
+// so these go as the database owner on a direct connection. It connects only
+// when used, and never keeps the test process alive.
+const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {}, unref_sockets: true });
 
 /**
  * A worker that handles notes only. The tests of the queue and the worker
@@ -111,14 +121,14 @@ export const failArgs = (job: Pick<Claimed, "job_id" | "user_id" | "lock_token">
 
 /** Make a queued job due now, as if its wait had passed. */
 export async function makeDue(jobId: string) {
-  const { error } = await admin.from("jobs").update({ run_after: new Date(Date.now() - 1000).toISOString() }).eq("id", jobId);
-  if (error) throw new Error(`make due: ${error.message}`);
+  const updated = await sql`update public.jobs set run_after = now() - interval '1 second' where id = ${jobId}`;
+  if (updated.count !== 1) throw new Error("make due: no such job");
 }
 
 /** Age a running job's lock, as if its worker had died that long ago. */
 export async function ageLock(jobId: string, seconds: number) {
-  const { error } = await admin.from("jobs").update({ locked_at: new Date(Date.now() - seconds * 1000).toISOString() }).eq("id", jobId);
-  if (error) throw new Error(`age lock: ${error.message}`);
+  const updated = await sql`update public.jobs set locked_at = now() - make_interval(secs => ${seconds}) where id = ${jobId}`;
+  if (updated.count !== 1) throw new Error("age lock: no such job");
 }
 
 const OWNED = [

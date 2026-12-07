@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { admin, createAccount, signInWithCode } from "./helpers";
+import { admin, createAccount, deleteAccount, signInWithCode } from "./helpers";
 
 // Users and items for the search tests. The local stack is shared, and worker
 // tests elsewhere claim whatever job is waiting. So nothing here ever queues
@@ -22,7 +22,7 @@ export async function createSearchUser(name: string): Promise<SearchUser> {
 /** Deleting a user takes their items, content, vectors and usage with it. */
 export async function deleteSearchUser(user: SearchUser | undefined) {
   if (!user) return;
-  await admin.auth.admin.deleteUser(user.id);
+  await deleteAccount(user.id);
 }
 
 export type Seed = {
