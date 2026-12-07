@@ -23,7 +23,24 @@ import {
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
 import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
-import { aboutSize, cancelText, images, items, leaveText, n, partOf, savedSentence, shortDay, size, sizeOf } from "@/lib/export/copy";
+import {
+  aboutSize,
+  cancelText,
+  cantExportLine,
+  couldntDownloadLine,
+  finishedAnnouncement,
+  images,
+  items,
+  leaveText,
+  n,
+  notIncludedLine,
+  partOf,
+  partReadyAnnouncement,
+  savedSentence,
+  shortDay,
+  size,
+  sizeOf,
+} from "@/lib/export/copy";
 import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/export/limits";
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
 
@@ -31,7 +48,9 @@ import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, Progres
 import { useSave } from "../save-provider";
 
 // The export page below the top bar (USE-46). Wording, measurements and the
-// order of things are in docs/DESIGN.md, "Export (USE-46)". The run itself is
+// order of things are in docs/DESIGN.md, "Export (USE-46)", and for images
+// that can't be cleaned "Export: files that couldn't be cleaned (USE-58)",
+// which wins where the two differ. The run itself is
 // src/lib/export/run.ts. Nothing on this page names an item: no id, title,
 // address or file name of saved content is drawn, announced or put in an
 // attribute. The only file names shown are the export's own.
@@ -249,19 +268,18 @@ export function ExportScreen({ owner }: { owner: string }) {
         if (before.phase !== "building") focusHeading();
         break;
       case "part_ready":
-        announce(parts === 1 ? "Your export is ready to save." : `${partOf(current.part, parts)} is ready to save.`);
+        // Focus moves past the lines under the rows, so what was left out is said here.
+        announce(partReadyAnnouncement(current.part, parts, current.failedIds.length, current.notCleanIds.length));
         requestAnimationFrame(() => saveButton.current?.focus());
         break;
       case "part_saved":
         announce(`${partOf(current.part, parts)} sent to your downloads.`);
         requestAnimationFrame(() => buildButton.current?.focus());
         break;
-      case "done": {
-        const missing = current.plan.missingIds.length + current.sent.failed;
-        announce(missing > 0 ? `Export finished. ${images(missing)} couldn't be included.` : "Export finished.");
+      case "done":
+        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean));
         focusHeading();
         break;
-      }
       case "limit":
         alarm(`Weekly image limit reached. ${savedSentence(current.sent.parts)}`);
         focusHeading();
@@ -531,7 +549,9 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
     }
     case "part_ready": {
       const last = state.part >= parts;
+      // Only images that couldn't be downloaded can be tried again; those that can't be exported never are.
       const failed = state.failedIds.length;
+      const notClean = state.notCleanIds.length;
       const fileName = state.file.name;
       return (
         <>
@@ -547,11 +567,17 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
               { label: "This part", value: size(state.file.bytes) },
               { label: "Images in it", value: n(state.counts.images) },
               { label: "Couldn't download", value: n(failed), danger: failed > 0 },
+              ...(notClean > 0 ? [{ label: "Can't be exported", value: n(notClean), danger: true }] : []),
             ]}
           />
           {failed > 0 ? (
             <Note icon={<ErrorIcon />} className="mt-3">
-              {failed === 1 ? "1 image couldn't be downloaded. Save the part as it is, or try it again first." : `${images(failed)} couldn't be downloaded. Save the part as it is, or try them again first.`}
+              {couldntDownloadLine(failed)}
+            </Note>
+          ) : null}
+          {notClean > 0 ? (
+            <Note icon={<ErrorIcon />} className={failed > 0 ? "mt-2" : "mt-3"}>
+              {cantExportLine(notClean)}
             </Note>
           ) : null}
           <div className={`${BUTTONS} md:items-start`}>
@@ -591,6 +617,7 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
               { label: "Parts saved", value: `${n(state.sent.parts)} of ${n(parts)}` },
               { label: "Images exported", value: `${n(state.sent.images)} of ${n(state.plan.images)}` },
               { label: "Couldn't download", value: n(state.sent.failed), danger: state.sent.failed > 0 },
+              ...(state.sent.notClean > 0 ? [{ label: "Can't be exported", value: n(state.sent.notClean), danger: true }] : []),
             ]}
           />
           <div className={BUTTONS}>
@@ -608,7 +635,10 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
         </>
       );
     case "done": {
+      // The plan's missing images and those that couldn't be downloaded; and apart, those that can't be exported.
       const missing = state.plan.missingIds.length + state.sent.failed;
+      const notClean = state.sent.notClean;
+      const notIncluded = missing + notClean;
       // The first part's name: the export's own, from the date it was started.
       const first = state.file.name.replace(/-part-\d+-of-/, "-part-1-of-");
       return (
@@ -629,14 +659,12 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
               { label: "Items", value: n(state.plan.items) },
               ...(state.withImages ? [{ label: "Images", value: n(state.sent.images) }] : []),
               { label: "Files", value: n(parts) },
-              ...(missing > 0 ? [{ label: "Images missing", value: n(missing), danger: true }] : []),
+              ...(notIncluded > 0 ? [{ label: "Images not included", value: n(notIncluded), danger: true }] : []),
             ]}
           />
-          {missing > 0 ? (
+          {notIncluded > 0 ? (
             <Note icon={<ErrorIcon />} className="mt-3">
-              {missing === 1
-                ? "1 image couldn't be included: its file was missing or didn't download completely. Its item is in the export, marked as missing an image."
-                : `${images(missing)} couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image.`}
+              {notIncludedLine(missing, notClean)}
             </Note>
           ) : null}
           <NotEncrypted>These files aren&apos;t encrypted. Keep them somewhere only you can open, and delete copies you don&apos;t need.</NotEncrypted>
@@ -773,7 +801,7 @@ export function ExportIntro({ counting = false, headingRef, children }: { counti
       <div className="mt-4 flex flex-col gap-2">
         <Note icon={<ListIcon />}>Your items, with links, notes, titles, summaries, tags, read text and dates</Note>
         <Note icon={<BookmarkIcon />}>Your links as a bookmarks file most browsers can import</Note>
-        <Note icon={<ImageIcon />}>Every image, as it was saved</Note>
+        <Note icon={<ImageIcon />}>Every image as it was saved, without location, time or device details</Note>
       </div>
       <NotEncrypted>These files aren&apos;t encrypted. Anyone who opens them can read everything you&apos;ve saved, including your notes and images.</NotEncrypted>
       <p className={`mt-8 ${SECTION_LABEL}`}>Your export</p>

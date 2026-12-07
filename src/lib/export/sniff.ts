@@ -1,10 +1,9 @@
 // The type of an exported image, from its first bytes (threat 18). Storage
 // believes the type a file was labelled with, so the label and the stored
 // file name are never used. Only the file's signature is read here: this
-// decides an extension, nothing is decoded or sent anywhere. The worker's
-// full container check (`checkImage` in src/lib/worker/enrichers/) is not
-// used, because it refuses whole pictures above the size sent to a model,
-// which the export must still carry as they are.
+// decides an extension, nothing is decoded or sent anywhere. It is read from
+// the clean copy the export writes (`cleanStoredImage`, USE-58), which is
+// always a whole JPEG, PNG or WebP; a file that is not one is left out.
 
 export type Sniffed = { extension: "jpg" | "png" | "webp" | "bin"; type: "image/jpeg" | "image/png" | "image/webp" | "application/octet-stream" };
 

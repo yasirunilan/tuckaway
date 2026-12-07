@@ -18,7 +18,9 @@ import { createZipWriter } from "./zip";
 // item page, and the first images. Each image is downloaded straight from
 // storage with a link that works for a minute; one that fails is tried twice
 // more, after 2 and 10 seconds, with a new link, and is then left out and
-// named in the part's missing.json.
+// named in the part's missing.json. Every image is cleaned as it arrives
+// (USE-58); one whose whole file cannot be cleaned is left out at once, never
+// tried again, and named in missing.json too.
 //
 // A reply for another account, or a refusal saying the session belongs to
 // another account, stops everything at once and drops every part held
@@ -43,9 +45,13 @@ export type RunDeps = {
   revokeUrl(url: string): void;
 };
 
-/** What has been handed to the browser's downloads so far. */
-export type Sent = { parts: number; images: number; failed: number; bytes: number };
-/** This part, while it is built. */
+/**
+ * What has been handed to the browser's downloads so far. `failed`: images
+ * that could not be downloaded. `notClean`: images whose files cannot be
+ * cleaned, so are not exported (USE-58).
+ */
+export type Sent = { parts: number; images: number; failed: number; notClean: number; bytes: number };
+/** This part, while it is built. Images and bytes are counted at their planned sizes. */
 export type PartCounts = { images: number; imagesTotal: number; bytes: number; bytesTotal: number; failed: number };
 /** A built part, held until it is let go. `name` is the export's own file name, nothing more. */
 export type HeldFile = { url: string; name: string; bytes: number };
@@ -59,7 +65,8 @@ export type ExportState =
   | { phase: "too_large" }
   | { phase: "ready"; plan: ExportPlan }
   | (Running & { phase: "building"; gathered: number | null; counts: PartCounts; offline: boolean })
-  | (Running & { phase: "part_ready"; file: HeldFile; counts: PartCounts; failedIds: string[] })
+  /** `failedIds`: could not be downloaded, and can be tried again. `notCleanIds`: cannot be cleaned, and never are. */
+  | (Running & { phase: "part_ready"; file: HeldFile; counts: PartCounts; failedIds: string[]; notCleanIds: string[] })
   | (Running & { phase: "part_saved"; file: HeldFile })
   | (Running & { phase: "done"; file: HeldFile })
   | (Running & { phase: "stopped" })
@@ -78,7 +85,7 @@ class Stop extends Error {
   }
 }
 
-const NO_SENT: Sent = { parts: 0, images: 0, failed: 0, bytes: 0 };
+const NO_SENT: Sent = { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0 };
 
 export type ExportRun = {
   get(): ExportState;
@@ -121,6 +128,8 @@ export function createExportRun(deps: RunDeps): ExportRun {
   let records: ExportRow[] | null = null;
   // The images of the part being built or held, so a retry fetches only the failed ones.
   let partImages = new Map<string, Downloaded>();
+  // The part's images whose files cannot be cleaned: kept across a retry, which never fetches them.
+  let partNotClean = new Set<string>();
   let online = true;
   let wake: (() => void) | null = null;
   let startedAt = 0;
@@ -134,6 +143,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
     if (held) deps.revokeUrl(held.url);
     held = null;
     partImages = new Map();
+    partNotClean = new Set();
   }
 
   function abort() {
@@ -184,7 +194,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
   function remainingImages(run: Running): number {
     let left = 0;
     for (const part of run.plan.parts) if (part.number >= run.part) left += part.images.length;
-    return Math.max(0, left - partImages.size);
+    return Math.max(0, left - partImages.size - partNotClean.size);
   }
 
   /** Links for `ids`, from the app, a batch at a time. Absent ids are not the owner's images any more. */
@@ -215,7 +225,11 @@ export function createExportRun(deps: RunDeps): ExportRun {
     set({ ...state, counts: { ...now, images: now.images + (change.images ?? 0), bytes: now.bytes + (change.bytes ?? 0), failed: now.failed + (change.failed ?? 0) } });
   }
 
-  /** Download `wanted` two at a time. Returns the ids that could not be downloaded. */
+  /**
+   * Download `wanted` two at a time. Returns the ids that could not be
+   * downloaded; those whose files cannot be cleaned go into `partNotClean`,
+   * and are not tried again.
+   */
   async function downloadAll(run: Running, wanted: readonly { id: string; bytes: number }[], signal: AbortSignal): Promise<string[]> {
     const lost: string[] = [];
     let pending: { id: string; bytes: number }[] = [...wanted];
@@ -238,10 +252,14 @@ export function createExportRun(deps: RunDeps): ExportRun {
             const got: Downloaded | DownloadFailure = link ? await deps.download(link, image.bytes, signal) : "failed";
             if (signal.aborted) throw new Stop("aborted");
             if (got === "network" && !online) deferred.push(image);
+            // The whole file arrived and cannot be cleaned: another try would fetch the same bytes.
+            else if (got === "not_clean") partNotClean.add(image.id);
             else if (typeof got === "string") failed.push(image);
             else {
               partImages.set(image.id, got);
-              bump({ images: 1, bytes: got.bytes });
+              // At its planned size, as "Size" and the bar count it: a clean
+              // copy is often a little smaller, and the bar must still fill.
+              bump({ images: 1, bytes: image.bytes });
             }
           }
         };
@@ -290,7 +308,8 @@ export function createExportRun(deps: RunDeps): ExportRun {
     };
   }
 
-  function writePart(run: Running, failedIds: readonly string[]): HeldFile {
+  /** `left`: the part's images that are not in it, whatever the reason. */
+  function writePart(run: Running, left: readonly string[]): HeldFile {
     const { plan, part } = run;
     const zip = createZipWriter(new Date(startedAt));
     const parts = run.withImages ? plan.parts.length : 1;
@@ -308,7 +327,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
     });
     for (const { id, got } of written) zip.addStored(imageEntryName(id, got.sniffed), { crc: got.crc, length: got.bytes, data: [got.blob] });
     if (written.length > 0) zip.addText("images.json", imagesJson(part, written.map(({ id, got }) => ({ id, sniffed: got.sniffed, bytes: got.bytes }))));
-    if (failedIds.length > 0) zip.addText("missing.json", missingJson(part, failedIds));
+    if (left.length > 0) zip.addText("missing.json", missingJson(part, left));
     const blob = zip.finish();
     return { url: deps.createUrl(blob), name: partFileName(localDate(startedAt), part, parts), bytes: blob.size };
   }
@@ -342,7 +361,10 @@ export function createExportRun(deps: RunDeps): ExportRun {
     const signal = own.signal;
     if (held) deps.revokeUrl(held.url);
     held = null;
-    if (!only) partImages = new Map();
+    if (!only) {
+      partImages = new Map();
+      partNotClean = new Set();
+    }
     const inPart = run.withImages ? run.plan.parts[run.part - 1].images : [];
     const wanted = only ? inPart.filter((image) => only.includes(image.id)) : inPart;
     const already = inPart.filter((image) => partImages.has(image.id));
@@ -364,9 +386,11 @@ export function createExportRun(deps: RunDeps): ExportRun {
       if (state.phase === "building") set({ ...state, gathered: null });
       const failedIds = await downloadAll(run, wanted, signal);
       if (signal.aborted) return;
-      const file = writePart(run, failedIds);
+      // In the plan's order, as missing.json names them.
+      const notCleanIds = inPart.filter((image) => partNotClean.has(image.id)).map((image) => image.id);
+      const file = writePart(run, [...failedIds, ...notCleanIds]);
       held = file;
-      set({ ...run, phase: "part_ready", file, counts: { ...counts(), failed: failedIds.length }, failedIds });
+      set({ ...run, phase: "part_ready", file, counts: { ...counts(), failed: failedIds.length }, failedIds, notCleanIds });
     } catch (error) {
       if (signal.aborted && !(error instanceof Stop && error.reason !== "aborted")) return;
       stopWith(run, error instanceof Stop ? error : new Stop("server"));
@@ -443,9 +467,15 @@ export function createExportRun(deps: RunDeps): ExportRun {
     },
     sent() {
       if (state.phase !== "part_ready") return;
-      const { file, counts: built, failedIds } = state;
+      const { file, counts: built, failedIds, notCleanIds } = state;
       const run = runOf(state)!;
-      const sent: Sent = { parts: run.part, images: run.sent.images + built.images, failed: run.sent.failed + failedIds.length, bytes: run.sent.bytes + built.bytesTotal };
+      const sent: Sent = {
+        parts: run.part,
+        images: run.sent.images + built.images,
+        failed: run.sent.failed + failedIds.length,
+        notClean: run.sent.notClean + notCleanIds.length,
+        bytes: run.sent.bytes + built.bytesTotal,
+      };
       if (run.part === 1) records = null;
       const last = !run.withImages || run.part >= run.plan.parts.length;
       set({ ...run, sent, phase: last ? "done" : "part_saved", file });

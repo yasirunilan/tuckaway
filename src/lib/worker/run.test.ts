@@ -8,7 +8,8 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { AiCallError } from "@/lib/ai/errors";
 
-import { QueueError, type ClaimedJob, type JobFailure, type JobRelease, type JobResult, type Queue, type WorkerItem } from "./queue";
+import { cameraPng, PNG_SAMPLE } from "./enrichers/image-samples";
+import { QueueError, type ClaimedCleanup, type ClaimedJob, type CleanupQueue, type JobFailure, type JobRelease, type JobResult, type Queue, type WorkerItem } from "./queue";
 import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -125,6 +126,18 @@ describe.each([
     const slowestRound = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
     expect(lastStart + slowestRound).toBeLessThan(maxDuration * 1000);
   });
+
+  it("ends even the slowest possible last clean-up, and the run's last write, before maxDuration (USE-58)", () => {
+    // The lane stops claiming when the rounds do. Its last clean-up then
+    // takes at most: one claim, the clean-up cut off at the job timeout, one
+    // call to record it and one to remove a file the owner deleted meanwhile.
+    // The run waits for the lane and the rounds, and writes what it learned
+    // about the AI credit: one more call, which may overlap the lane.
+    const lastStart = WORKER_LIMITS.runBudgetMs - WORKER_LIMITS.minRemainingMs;
+    const slowestCleanup = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
+    const slowestRound = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
+    expect(lastStart + Math.max(slowestCleanup, slowestRound) + DEFAULT_DB_TIMEOUT_MS).toBeLessThan(maxDuration * 1000);
+  });
 });
 
 describe("readWorkerOptions", () => {
@@ -162,7 +175,8 @@ describe("runWorker", () => {
     const memory = memoryQueue(["one", "two", "three"]);
     const { deps: workerDeps } = deps(memory.queue, okAi());
     const result = await runWorker(workerDeps);
-    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, released: 0, errors: 0 });
+    // No clean-up queue was given, so the clean-up counts stay at zero (USE-58).
+    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0 });
     expect(memory.completed).toHaveLength(3);
     expect(memory.completed[0].result).toMatchObject({ content: { title: "T", model: "test/describe" }, embedding: null, aiInputTokens: 10, aiOutputTokens: 5 });
   });
@@ -470,5 +484,190 @@ describe("a job whose item was marked \"don't analyze\" while it ran (USE-54)", 
     const { deps: wired } = deps(stopped.queue, ai);
     const result = await runWorker(wired, { runConcurrency: 1 });
     expect(result).toMatchObject({ claimed: 2, done: 2, retried: 0, failed: 0, released: 0, errors: 0 });
+  });
+});
+
+/**
+ * A clean-up queue in memory: `count` stored images of USER, each holding
+ * `file`. Every call is recorded; `overrides` change any step.
+ */
+function memoryCleanups(count: number, { file = PNG_SAMPLE, overrides = {} }: { file?: Uint8Array; overrides?: Partial<CleanupQueue> } = {}) {
+  const pending: ClaimedCleanup[] = Array.from({ length: count }, (_, index) => ({ itemId: uuid(500 + index), userId: USER, lockToken: uuid(600 + index), attempts: 1 }));
+  const limits: number[] = [];
+  const written: Uint8Array[] = [];
+  const finished: { claim: ClaimedCleanup; failure: { code: string; retryable: boolean } | null }[] = [];
+  const queue: CleanupQueue = {
+    async claimCleanups({ limit }) {
+      limits.push(limit);
+      return pending.splice(0, limit);
+    },
+    async loadItem(owner) {
+      return { id: owner.itemId, userId: owner.userId, kind: "image", sourceUrl: null, filePath: `${owner.userId}/${owner.itemId}.png`, userNote: null, skipAi: false };
+    },
+    async fileInfo() {
+      return { status: "ok", version: "v1", contentType: "image/png", cacheControl: "max-age=3600" };
+    },
+    async readFile() {
+      return { status: "ok", data: file };
+    },
+    async replaceFile(_owner, _path, data) {
+      written.push(data);
+      return "replaced";
+    },
+    async removeFile() {
+      return "removed";
+    },
+    async finishCleanup(claim, _path, failure) {
+      finished.push({ claim, failure });
+      return failure ? (failure.retryable ? "retry" : "failed") : "done";
+    },
+    ...overrides,
+  };
+  return { queue, pending, limits, written, finished };
+}
+
+describe("the clean-up lane of a run (USE-58)", () => {
+  const events = (lines: Record<string, unknown>[]) => lines.map((line) => `${line.event}:${line.outcome}`);
+
+  it("cleans stored images one at a time beside the rounds, and reports what it did", async () => {
+    const memory = memoryQueue(["one"]);
+    const cleanups = memoryCleanups(3, { file: cameraPng({ marker: "SENTINEL" }) });
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({ ...workerDeps, cleanups: cleanups.queue });
+    expect(result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 3, cleanupFailed: 0 });
+    expect(cleanups.limits.every((limit) => limit === 1)).toBe(true);
+    expect(cleanups.written).toHaveLength(3);
+    expect(events(lines).filter((event) => event.startsWith("image_cleanup"))).toEqual(["image_cleanup:cleaned", "image_cleanup:cleaned", "image_cleanup:cleaned"]);
+    expect(JSON.stringify(lines)).not.toContain("SENTINEL");
+    expect(JSON.stringify(lines)).not.toContain(".png");
+  });
+
+  it.each([
+    [
+      "the AI settings cannot be read",
+      (workerDeps: ReturnType<typeof deps>["deps"]) => ({
+        ...workerDeps,
+        createAi: () => {
+          throw new Error("AI_DESCRIBE_API_KEY is not set.");
+        },
+      }),
+    ],
+    [
+      "the ceiling's settings cannot be read",
+      (workerDeps: ReturnType<typeof deps>["deps"]) => ({
+        ...workerDeps,
+        readBudget: () => {
+          throw new Error("no ceiling");
+        },
+      }),
+    ],
+  ])("still cleans when %s, claims no AI job and ends ai_config", async (_name, change) => {
+    const memory = memoryQueue(["one"]);
+    const cleanups = memoryCleanups(2);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({ ...change(workerDeps), cleanups: cleanups.queue });
+    expect(result).toMatchObject({ status: "ai_config", claimed: 0, cleaned: 2 });
+    expect(memory.claims()).toBe(0);
+    expect(events(lines).at(-1)).toBe("run_finished:ai_config");
+  });
+
+  it.each([
+    ["a wrong setting", new AiCallError({ kind: "config", setting: "key" }), "ai_config"],
+    ["a busy provider", new AiCallError({ kind: "busy", retryAfterMs: 1000 }), "ai_busy"],
+  ])("goes on cleaning after the rounds stop for %s, and the run waits for it", async (_name, failure, status) => {
+    let stopped!: () => void;
+    const roundsStopped = new Promise<void>((resolve) => (stopped = resolve));
+    const memory = memoryQueue(["one", "two"]);
+    const all = Array.from({ length: 3 }, (_, index) => ({ itemId: uuid(700 + index), userId: USER, lockToken: uuid(800 + index), attempts: 1 }));
+    let given = 0;
+    const cleanups = memoryCleanups(0, {
+      overrides: {
+        // The second and third images are claimed only once the rounds have stopped.
+        async claimCleanups() {
+          if (given > 0) await roundsStopped;
+          return all.slice(given, ++given);
+        },
+      },
+    });
+    const ai = okAi({
+      async describe() {
+        stopped();
+        throw failure;
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, ai);
+    const result = await runWorker({ ...workerDeps, cleanups: cleanups.queue }, { runConcurrency: 1 });
+    expect(result).toMatchObject({ status, claimed: 1, cleaned: 3 });
+    // Three clean-ups, then the end of the run: it waited for the lane.
+    const ends = events(lines).filter((event) => event.startsWith("image_cleanup") || event.startsWith("run_finished"));
+    expect(ends).toEqual(["image_cleanup:already_clean", "image_cleanup:already_clean", "image_cleanup:already_clean", `run_finished:${status}`]);
+  });
+
+  it("goes on cleaning when the rounds stop before claiming, with no kind of item left to claim (USE-52)", async () => {
+    // No enricher leaves no kind to claim, as when every input type's
+    // settings were found wrong: the rounds stop before their first claim.
+    const memory = memoryQueue(["one"]);
+    const cleanups = memoryCleanups(2);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({ ...workerDeps, enrichers: {}, cleanups: cleanups.queue });
+    expect(result).toMatchObject({ status: "ok", claimed: 0, cleaned: 2 });
+    expect(memory.claims()).toBe(0);
+    const ends = events(lines).filter((event) => event.startsWith("image_cleanup") || event.startsWith("run_finished"));
+    expect(ends).toEqual(["image_cleanup:already_clean", "image_cleanup:already_clean", "run_finished:ok"]);
+  });
+
+  it("stops claiming clean-ups when the rounds' window closes, leaving the rest queued", async () => {
+    const memory = memoryQueue([]);
+    const cleanups = memoryCleanups(100);
+    let clock = 0;
+    const { deps: workerDeps } = deps(memory.queue, okAi());
+    // Each look at the clock moves it on by 10 ms: the window shuts after a few clean-ups.
+    const result = await runWorker({ ...workerDeps, cleanups: cleanups.queue, now: () => (clock += 10) }, { runBudgetMs: 300, minRemainingMs: 100 });
+    expect(result.cleaned).toBeGreaterThan(0);
+    expect(result.cleaned).toBeLessThan(100);
+    expect(cleanups.pending).toHaveLength(100 - result.cleaned);
+  });
+
+  it("waits for a slow clean-up before it ends, however fast the rounds were", async () => {
+    const memory = memoryQueue(["one"]);
+    const cleanups = memoryCleanups(1, {
+      overrides: {
+        readFile: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return { status: "ok", data: PNG_SAMPLE };
+        },
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({ ...workerDeps, cleanups: cleanups.queue });
+    expect(result).toMatchObject({ status: "ok", done: 1, cleaned: 1 });
+    expect(events(lines).slice(-2)).toEqual(["image_cleanup:already_clean", "run_finished:ok"]);
+  });
+
+  it("counts a clean-up that did not end clean, and goes on with the next", async () => {
+    const memory = memoryQueue([]);
+    let reads = 0;
+    const cleanups = memoryCleanups(2, {
+      overrides: {
+        readFile: async () => (++reads === 1 ? { status: "missing" } : { status: "ok", data: PNG_SAMPLE }),
+      },
+    });
+    const { deps: workerDeps } = deps(memory.queue, okAi());
+    expect(await runWorker({ ...workerDeps, cleanups: cleanups.queue })).toMatchObject({ status: "ok", cleaned: 1, cleanupFailed: 1 });
+    expect(cleanups.finished.map(({ failure }) => failure)).toEqual([{ code: "file_missing", retryable: false }, null]);
+  });
+
+  it("says so when the lane cannot claim, and the run's status stays the rounds'", async () => {
+    const memory = memoryQueue(["one"]);
+    const cleanups = memoryCleanups(1, {
+      overrides: {
+        claimCleanups: async () => {
+          throw new QueueError("claim_cleanups");
+        },
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    expect(await runWorker({ ...workerDeps, cleanups: cleanups.queue })).toMatchObject({ status: "ok", done: 1, cleaned: 0 });
+    expect(events(lines)).toContain("image_cleanup:claim_failed");
   });
 });

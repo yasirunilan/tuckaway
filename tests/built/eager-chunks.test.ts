@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 // Needs `pnpm build`.
 
 const SERVER = path.join(process.cwd(), ".next/server");
-const WORKER_CODE = /parse5|@ai-sdk|node_modules\/\.pnpm\/ai@|src\/lib\/ai\/|src\/lib\/worker\/(start|run|enrich|queue)\.ts/;
+const WORKER_CODE = /parse5|@ai-sdk|node_modules\/\.pnpm\/ai@|src\/lib\/ai\/|src\/lib\/worker\/(start|run|enrich|queue|cleanup)\.ts/;
 
 /** The source files of every chunk a route's entry loads before it runs. */
 function eagerSources(route: string): string[] {

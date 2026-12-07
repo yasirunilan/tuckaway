@@ -67,3 +67,61 @@ export function leaveText(saved: number, parts: number): string {
 export function cancelText(saved: number): string {
   return saved === 0 ? "Nothing has been saved yet." : `${savedSentence(saved)} The rest of the export won't be built.`;
 }
+
+// Images left out of the export (docs/DESIGN.md, "Export: files that couldn't
+// be cleaned (USE-58)"). Two reasons, counted apart: a download that did not
+// arrive whole, which another try may fix, and a file that cannot be cleaned,
+// which no try will. Counts and reasons only: never an id, title or name.
+
+/** Part ready's line for images that couldn't be downloaded. */
+export function couldntDownloadLine(count: number): string {
+  return count === 1
+    ? "1 image couldn't be downloaded. Save the part as it is, or try it again first."
+    : `${images(count)} couldn't be downloaded. Save the part as it is, or try them again first.`;
+}
+
+/** Part ready's line for images whose files can't be cleaned. */
+export function cantExportLine(count: number): string {
+  return count === 1
+    ? "1 image can't be exported. Its file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed. Trying again won't help."
+    : `${images(count)} can't be exported. Their files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. Trying again won't help.`;
+}
+
+/**
+ * Done's line under "Images not included", naming only the reasons that
+ * apply. `missing`: the plan's missing images and those that couldn't be
+ * downloaded. `notClean`: those that can't be exported.
+ */
+export function notIncludedLine(missing: number, notClean: number): string {
+  const whose = (count: number) => (count === 1 ? "Its item is in the export, marked as missing an image." : "Their items are in the export, marked as missing an image.");
+  if (notClean === 0) {
+    return missing === 1
+      ? `1 image couldn't be included: its file was missing or didn't download completely. ${whose(1)}`
+      : `${images(missing)} couldn't be included: their files were missing or didn't download completely. ${whose(missing)}`;
+  }
+  if (missing === 0) {
+    return notClean === 1
+      ? `1 image couldn't be included: its file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed. ${whose(1)}`
+      : `${images(notClean)} couldn't be included: their files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. ${whose(notClean)}`;
+  }
+  // Both reasons: the total first, then each with its own number.
+  const lost = missing === 1 ? "1 file was missing or didn't download completely." : `${n(missing)} files were missing or didn't download completely.`;
+  const unclean =
+    notClean === 1
+      ? "1 file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed."
+      : `${n(notClean)} files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed.`;
+  return `${images(missing + notClean)} couldn't be included. ${lost} ${unclean} ${whose(missing + notClean)}`;
+}
+
+/** What a screen reader hears when a part is ready: then how many images couldn't be downloaded, and how many can't be exported. */
+export function partReadyAnnouncement(part: number, parts: number, failed: number, notClean: number): string {
+  const ready = parts === 1 ? "Your export is ready to save." : `${partOf(part, parts)} is ready to save.`;
+  const lost = failed > 0 ? ` ${images(failed)} couldn't be downloaded.` : "";
+  const unclean = notClean > 0 ? ` ${images(notClean)} can't be exported.` : "";
+  return `${ready}${lost}${unclean}`;
+}
+
+/** What a screen reader hears when the export is finished. `notIncluded`: the "Images not included" total. */
+export function finishedAnnouncement(notIncluded: number): string {
+  return notIncluded > 0 ? `Export finished. ${images(notIncluded)} couldn't be included.` : "Export finished.";
+}

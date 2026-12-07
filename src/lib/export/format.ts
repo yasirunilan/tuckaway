@@ -83,7 +83,9 @@ Each item, oldest first:
   analyze      false when it was saved with "Don't analyze"
   image        null for links and notes. For an image:
                  part      the part that holds the file, or null
-                 bytes     the file's size, or null
+                 bytes     the stored file's size when the export started,
+                           or null. The exported file's size can differ:
+                           it is in images.json
                  missing   true when the file was not in storage
                  leftOut   true in an export made without images
                The file itself is named in that part's images.json.
@@ -94,16 +96,20 @@ Each item, oldest first:
 
 images/ITEM-ID.EXT
 ------------------
-Each image exactly as it was stored. The extension comes from the file's own
-bytes: jpg, png or webp, or bin for anything else.
+Each image as it was stored, without location, time or device details,
+comments or thumbnails. The picture itself is not recompressed. The extension
+comes from the file's own bytes: jpg, png or webp.
 
 images.json, in each part with images
 -------------------------------------
 { "part": n, "images": [ { "id", "file", "type", "bytes" } ] }
 
-missing.json, in a part where images could not be downloaded
-------------------------------------------------------------
-{ "part": n, "missing": [ item ids ] }. Those items are still in items.json.
+missing.json, in a part where images were left out
+--------------------------------------------------
+{ "part": n, "missing": [ item ids ] }: images planned for this part that are
+not in it, because their files didn't download completely, or are damaged or
+not in JPEG, PNG or WebP format, so any location, time or device details in
+them couldn't be removed. Those items are still in items.json.
 
 bookmarks.html
 --------------

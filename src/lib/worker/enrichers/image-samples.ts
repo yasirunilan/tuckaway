@@ -198,6 +198,219 @@ export function makeAnimatedWebp({
   return webpFile(webpExtendedHeader(0x02, 16, 8), animation, ...Array.from({ length: frames }, () => frame), ...extra);
 }
 
+// --- Photos that carry every kind of detail (USE-58) -------------------------
+//
+// Made-up metadata in the places cameras, phones and editors put it, each
+// holding `marker` so a test can tell that none of it is left. Never a real
+// photo, place or device.
+
+/** The three times a camera records, as EXIF writes them. Made up. */
+export const CAMERA_TIMES = ["2019:07:04 13:37:42", "2019:07:04 13:37:43", "2019:07:04 13:37:44"] as const;
+
+/** A latitude of 51 degrees, 30 minutes and 26.17 seconds, as three big-endian RATIONALs. Made up. */
+export const CAMERA_LATITUDE = Uint8Array.of(0, 0, 0, 51, 0, 0, 0, 1, 0, 0, 0, 30, 0, 0, 0, 1, 0, 0, 0x0a, 0x39, 0, 0, 0, 0x64);
+
+type TiffValue = { ascii: string } | { short: number } | { long: number } | { raw: Uint8Array; type: number; count: number };
+type TiffEntry = [tag: number, value: TiffValue];
+
+/** One directory at `at`, its values that do not fit in an entry right after it. */
+function tiffDirectory(entries: TiffEntry[], at: number, next: number, little: boolean): number[] {
+  const u16 = (value: number) => (little ? [value & 0xff, value >> 8] : [value >> 8, value & 0xff]);
+  const u32 = (value: number) => (little ? [...u16(value & 0xffff), ...u16(value >>> 16)] : [...u16(value >>> 16), ...u16(value & 0xffff)]);
+  const sorted = [...entries].sort((x, y) => x[0] - y[0]);
+  const head: number[] = [...u16(sorted.length)];
+  const tail: number[] = [];
+  let dataAt = at + 2 + sorted.length * 12 + 4;
+  const outOfLine = (bytes: number[]) => {
+    head.push(...u32(dataAt));
+    tail.push(...bytes, ...(bytes.length % 2 ? [0] : []));
+    dataAt += bytes.length + (bytes.length % 2);
+  };
+  for (const [tagId, value] of sorted) {
+    head.push(...u16(tagId));
+    if ("ascii" in value) {
+      const text = [...Buffer.from(`${value.ascii}\0`, "latin1")];
+      head.push(...u16(2), ...u32(text.length));
+      if (text.length <= 4) head.push(...text, ...new Array(4 - text.length).fill(0));
+      else outOfLine(text);
+    } else if ("short" in value) {
+      head.push(...u16(3), ...u32(1), ...u16(value.short), 0, 0);
+    } else if ("long" in value) {
+      head.push(...u16(4), ...u32(1), ...u32(value.long));
+    } else {
+      head.push(...u16(value.type), ...u32(value.count));
+      outOfLine([...value.raw]);
+    }
+  }
+  head.push(...u32(next));
+  return [...head, ...tail];
+}
+
+/**
+ * A TIFF block as a camera writes one: make, model, the time and the
+ * orientation in the main directory; the times the photo was taken and
+ * digitised and the body's serial number in the EXIF directory; a latitude
+ * and a map datum in the GPS directory; and a second directory pointing at a
+ * thumbnail, a JPEG of its own. Each text holds `marker`.
+ */
+export function cameraTiff({ marker, orientation, littleEndian = false }: { marker: string; orientation?: number; littleEndian?: boolean }): Uint8Array {
+  const thumbnail = jpegWith(jpegSegment(0xfe, `THUMBNAIL ${marker}`));
+  // Stored as written, whatever the byte order: a test looks for these bytes, and nothing here reads them.
+  const latitude = CAMERA_LATITUDE;
+  const build = (exifAt: number, gpsAt: number, nextAt: number, thumbAt: number) => {
+    const main: TiffEntry[] = [
+      [0x010f, { ascii: `Make ${marker}` }],
+      [0x0110, { ascii: `Model ${marker}` }],
+      [0x0132, { ascii: CAMERA_TIMES[0] }],
+      [0x8769, { long: exifAt }],
+      [0x8825, { long: gpsAt }],
+      ...(orientation === undefined ? [] : [[0x0112, { short: orientation }] as TiffEntry]),
+    ];
+    const ifd0 = tiffDirectory(main, 8, nextAt, littleEndian);
+    const exif = tiffDirectory([[0x9003, { ascii: CAMERA_TIMES[1] }], [0x9004, { ascii: CAMERA_TIMES[2] }], [0xa431, { ascii: `Serial ${marker}` }]], exifAt, 0, littleEndian);
+    const gps = tiffDirectory([[0x0001, { ascii: "N" }], [0x0002, { raw: latitude, type: 5, count: 3 }], [0x0012, { ascii: `Datum ${marker}` }]], gpsAt, 0, littleEndian);
+    const ifd1 = tiffDirectory([[0x0201, { long: thumbAt }], [0x0202, { long: thumbnail.length }]], nextAt, 0, littleEndian);
+    return [ifd0, exif, gps, ifd1];
+  };
+  // Measured once with any offsets: the sizes do not depend on them.
+  const [ifd0, exif, gps, ifd1] = build(0, 0, 0, 0).map((part) => part.length);
+  const exifAt = 8 + ifd0;
+  const gpsAt = exifAt + exif;
+  const nextAt = gpsAt + gps;
+  const thumbAt = nextAt + ifd1;
+  const header = littleEndian ? [0x49, 0x49, 0x2a, 0, 8, 0, 0, 0] : [0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8];
+  return bytes(header, ...build(exifAt, gpsAt, nextAt, thumbAt).map((part) => Uint8Array.from(part)), thumbnail);
+}
+
+/** A colour profile split into ICC_PROFILE blocks of at most `size` bytes, numbered 1 of n, 2 of n and so on. */
+export function iccSegments(profile: Uint8Array, size = 65_519): Uint8Array[] {
+  const count = Math.ceil(profile.length / size);
+  return Array.from({ length: count }, (_, index) => jpegSegment(0xe2, bytes("ICC_PROFILE\0", [index + 1, count], profile.subarray(index * size, (index + 1) * size))));
+}
+
+/** A made-up colour profile of `length` bytes that names `name`. */
+export function fakeProfile(name: string, length = 600): Uint8Array {
+  const profile = new Uint8Array(length);
+  for (let index = 0; index < length; index++) profile[index] = (index * 7 + 3) & 0xff;
+  profile.set(Buffer.from(`desc ${name}`, "latin1"), 32);
+  return profile;
+}
+
+/**
+ * The sample JPEG as a phone or camera would save it, with `marker` in every
+ * kind of detail: EXIF (with the orientation), XMP and extended XMP, IPTC, a
+ * comment, a JFXX thumbnail, a multi-picture index with a second picture after
+ * the end of the first, and more bytes after that (`trailing: false` leaves
+ * those two out). Plus a colour profile, in `profileParts` blocks, which a
+ * clean copy keeps.
+ */
+export function cameraJpeg({
+  marker,
+  orientation = 6,
+  profile = fakeProfile("Display P3"),
+  profileParts = 1,
+  trailing = true,
+}: { marker: string; orientation?: number; profile?: Uint8Array; profileParts?: number; trailing?: boolean }): Uint8Array {
+  const second = trailing ? jpegWith(jpegSegment(0xfe, `SECOND PICTURE ${marker}`)) : new Uint8Array();
+  return bytes(
+    JPEG_SAMPLE.subarray(0, JPEG_HEADER_BYTES),
+    jpegSegment(0xe0, bytes("JFXX\0", [0x10], jpegWith(jpegSegment(0xfe, `JFXX THUMBNAIL ${marker}`)))),
+    jpegSegment(0xe1, bytes("Exif\0\0", cameraTiff({ marker, orientation }))),
+    jpegSegment(0xe1, `http://ns.adobe.com/xap/1.0/\0<x:xmpmeta><rdf:Description exif:GPSLatitude="51,30.43N" photoshop:DateCreated="2019-07-04">${marker}</rdf:Description></x:xmpmeta>`),
+    jpegSegment(0xe1, bytes("http://ns.adobe.com/xmp/extension/\0", "0123456789ABCDEF0123456789ABCDEF", [0, 0, 0, 40, 0, 0, 0, 0], `<rdf:li>extended ${marker}</rdf:li>`)),
+    ...iccSegments(profile, Math.ceil(profile.length / profileParts)),
+    jpegSegment(0xe2, bytes("MPF\0", "MM\0*", [0, 0, 0, 8], `index of the second picture ${marker}`)),
+    jpegSegment(0xed, bytes("Photoshop 3.0\0", "8BIM", [0x04, 0x04, 0, 0, 0, 0, 0, 20], `IPTC caption ${marker}`)),
+    jpegSegment(0xeb, `JP\0\0content credentials ${marker}`),
+    jpegSegment(0xfe, `comment ${marker}`),
+    JPEG_SAMPLE.subarray(JPEG_HEADER_BYTES),
+    second,
+    trailing ? `MotionPhoto_Data trailing video ${marker}` : "",
+  );
+}
+
+/** A PNG chunk whose data is deflated, as zTXt and iCCP hold theirs. */
+const deflated = (text: string | Uint8Array) => new Uint8Array(deflateSync(typeof text === "string" ? Buffer.from(text, "latin1") : Buffer.from(text)));
+
+/**
+ * A PNG with `marker` in every kind of detail a PNG carries: text, compressed
+ * text, international text holding XMP, the time, an EXIF chunk with a place
+ * and the orientation, the density and a private chunk. Plus a colour profile
+ * and the colour space's primaries, which a clean copy keeps.
+ */
+export function cameraPng({ marker, orientation = 6, profile = fakeProfile("Display P3"), seed }: { marker: string; orientation?: number; profile?: Uint8Array; seed?: Uint8Array }): Uint8Array {
+  return makePng({
+    seed,
+    extra: [
+      pngChunk("iCCP", bytes("Display P3\0", [0], deflated(profile))),
+      pngChunk("cHRM", new Uint8Array([0, 0, 0x7a, 0x26, 0, 0, 0x80, 0x84, 0, 0, 0xfa, 0, 0, 0, 0x80, 0xe8, 0, 0, 0x75, 0x30, 0, 0, 0xea, 0x60, 0, 0, 0x3a, 0x98, 0, 0, 0x17, 0x6f])),
+      pngChunk("tEXt", `Comment\0${marker}`),
+      pngChunk("zTXt", bytes("Author\0", [0], deflated(`compressed ${marker}`))),
+      pngChunk("iTXt", `XML:com.adobe.xmp\0\0\0\0\0<x:xmpmeta><rdf:Description exif:GPSLatitude="51,30.43N">${marker}</rdf:Description></x:xmpmeta>`),
+      pngChunk("tIME", new Uint8Array([0x07, 0xe3, 7, 4, 13, 37, 42])),
+      pngChunk("eXIf", cameraTiff({ marker, orientation })),
+      pngChunk("pHYs", new Uint8Array([0, 0, 0x0b, 0x13, 0, 0, 0x0b, 0x13, 1])),
+      pngChunk("prVt", `private ${marker}`),
+    ],
+  });
+}
+
+/**
+ * The sample WebP in the extended layout with `marker` in EXIF (with the
+ * orientation), XMP, an unknown chunk and bytes after the file's end
+ * (`trailing: false` leaves those out). Plus a colour profile, which a clean
+ * copy keeps.
+ */
+export function cameraWebp({ marker, orientation = 6, profile = fakeProfile("Display P3"), trailing = true }: { marker: string; orientation?: number; profile?: Uint8Array; trailing?: boolean }): Uint8Array {
+  const file = webpFile(
+    webpExtendedHeader(0x20 | 0x08 | 0x04, 16, 8),
+    webpChunk("ICCP", profile),
+    WEBP_SAMPLE.subarray(12),
+    webpChunk("EXIF", cameraTiff({ marker, orientation })),
+    webpChunk("XMP ", `<x:xmpmeta><rdf:Description exif:GPSLatitude="51,30.43N">${marker}</rdf:Description></x:xmpmeta>`),
+    webpChunk("UNKN", `unknown ${marker}`),
+  );
+  return trailing ? bytes(file, `trailing ${marker}`) : file;
+}
+
+/** A WebP as the app's own pages save one: drawn again by the browser, with only the browser's colour profile. */
+export function redrawnWebp(profile = fakeProfile("sRGB IEC61966-2.1")): Uint8Array {
+  return webpFile(webpExtendedHeader(0x20, 16, 8), webpChunk("ICCP", profile), WEBP_SAMPLE.subarray(12));
+}
+
+/**
+ * An animated PNG of `frames` frames: the sample picture is the first, and
+ * each further frame holds the same pixels again. `extra` chunks go before
+ * the animation control.
+ */
+export function makeAnimatedPng({ frames = 2, extra = [] }: { frames?: number; extra?: Uint8Array[] } = {}): Uint8Array {
+  const png = makePng();
+  const header = png.subarray(8, 33);
+  const pixels = png.subarray(33, png.length - 12);
+  const idat = Buffer.from(pixels).subarray(8, pixels.length - 4); // the pixel chunk's data
+  let sequence = 0;
+  const control = () => {
+    const data = Buffer.alloc(26);
+    data.writeUInt32BE(sequence++, 0);
+    data.writeUInt32BE(16, 4);
+    data.writeUInt32BE(8, 8);
+    data.writeUInt16BE(1, 20); // a delay of 1/10 s
+    data.writeUInt16BE(10, 22);
+    return pngChunk("fcTL", data);
+  };
+  const animation = Buffer.alloc(8);
+  animation.writeUInt32BE(frames, 0);
+  const first = control();
+  const rest: Uint8Array[] = [];
+  for (let frame = 1; frame < frames; frame++) {
+    rest.push(control());
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(sequence++, 0);
+    rest.push(pngChunk("fdAT", bytes(head, idat)));
+  }
+  return bytes(PNG_SIGNATURE, header, ...extra, pngChunk("acTL", animation), first, pixels, ...rest, pngChunk("IEND"));
+}
+
 // --- Things that are not images ---------------------------------------------
 
 /** Files that capture stores today when they are labelled image/png. */

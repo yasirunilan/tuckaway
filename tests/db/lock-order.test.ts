@@ -361,6 +361,113 @@ describe("races between a claim, the owner's delete and the worker", () => {
 });
 
 // ---------------------------------------------------------------------------
+// USE-58: finishing a clean-up takes the item, then its clean-up row, as every
+// writer of a job takes the item, then the job. The owner's delete reaches the
+// row through the cascade. A claim takes clean-up rows only, skipping any that
+// are held. None of them may deadlock with any other writer of the item.
+
+describe("finishing a clean-up against every other writer of the same image", () => {
+  const CLEANUP_RACES = 25;
+  type RunningImage = Running & { cleanupToken: string; path: string };
+
+  /** A pending image whose AI job and clean-up are both running, each with a token of its own. */
+  async function runningImage(): Promise<RunningImage> {
+    const itemId = randomUUID();
+    const path = `${a.id}/${itemId}.png`;
+    // "Don't analyze" at insert queues no AI job; it is switched back off at once.
+    const item = await admin.from("items").insert({ id: itemId, user_id: a.id, kind: "image", file_path: path, skip_ai: true });
+    if (item.error) throw new Error(`image: ${item.error.message}`);
+    await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", itemId).eq("user_id", a.id);
+    const lockToken = randomUUID();
+    const now = new Date().toISOString();
+    const job = await admin.from("jobs").insert({ user_id: a.id, item_id: itemId, kind: "enrich", status: "running", attempts: 1, max_attempts: 5, locked_at: now, claimed_at: now, lock_token: lockToken }).select("id").single();
+    if (job.error) throw new Error(`job: ${job.error.message}`);
+    const cleanupToken = randomUUID();
+    await sql`update public.image_cleanups set status = 'running', attempts = 1, locked_at = now(), lock_token = ${cleanupToken} where item_id = ${itemId}`;
+    return { itemId, jobId: job.data.id, lockToken, cleanupToken, path };
+  }
+
+  const finishCleanup = (image: RunningImage) =>
+    rpcOutcome(admin.rpc("finish_image_cleanup", { p_item_id: image.itemId, p_user_id: a.id, p_lock_token: image.cleanupToken, p_file_path: image.path, p_error_code: null, p_retryable: false }));
+
+  async function endOf(image: RunningImage) {
+    const [item] = await sql`select status, skip_ai from public.items where id = ${image.itemId}`;
+    const jobs = await sql`select status from public.jobs where item_id = ${image.itemId} order by created_at, id`;
+    const [cleanup] = await sql`select status, lock_token from public.image_cleanups where item_id = ${image.itemId}`;
+    return { item: item ? `${item.status}${item.skip_ai ? "/skip" : ""}` : null, jobs: jobs.map((job) => job.status).join(","), cleanup: cleanup ? `${cleanup.status}${cleanup.lock_token ? "/locked" : ""}` : null };
+  }
+
+  const OTHERS: { name: string; prepare?: (image: RunningImage) => Promise<void>; call: (image: RunningImage) => PromiseLike<string>; results: string[]; ends: string[] }[] = [
+    { name: "the owner's delete", call: (image) => ownerDelete(image.itemId), results: ["deleted:1"], ends: ['{"item":null,"jobs":"","cleanup":null}'] },
+    {
+      name: "complete_enrich_job",
+      call: (image) => rpcOutcome(admin.rpc("complete_enrich_job", { ...completeArgs(image), p_item_type: "image" })),
+      results: ["true"],
+      ends: ['{"item":"ready","jobs":"done","cleanup":"done"}'],
+    },
+    { name: "a retryable fail_job", call: (image) => rpcOutcome(admin.rpc("fail_job", failArgs(image, true))), results: ["retry"], ends: ['{"item":"pending","jobs":"queued","cleanup":"done"}'] },
+    {
+      name: "turning \"Don't analyze new items\" on",
+      call: () => a.client.from("user_settings").upsert({ skip_ai_by_default: true }, { onConflict: "user_id" }).then(({ error }) => (error ? `error:${error.code}` : "on")),
+      results: ["on"],
+      // The sweep leaves a running job to the worker.
+      ends: ['{"item":"ready/skip","jobs":"running","cleanup":"done"}'],
+    },
+    {
+      name: "a retry",
+      // A failed image whose last job failed in a way that can pass.
+      prepare: async (image) => {
+        await sql`update public.jobs set status = 'failed', locked_at = null, lock_token = null, last_error = 'ai_error' where id = ${image.jobId}`;
+        await sql`update public.items set status = 'failed' where id = ${image.itemId}`;
+        await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
+      },
+      call: (image) => rpcOutcome(a.client.rpc("retry_item", { p_item_id: image.itemId })),
+      results: ["queued"],
+      ends: ['{"item":"pending","jobs":"failed,queued","cleanup":"done"}'],
+    },
+  ];
+
+  it.each(OTHERS)(`with $name, ${CLEANUP_RACES} times: no deadlock, and one consistent end`, async (other) => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < CLEANUP_RACES; round++) {
+      await sql`delete from public.user_settings where user_id = ${a.id}`;
+      const image = await runningImage();
+      await other.prepare?.(image);
+      const [finished, theirs] = await Promise.all([finishCleanup(image), other.call(image)]);
+      const end = JSON.stringify(await endOf(image));
+      tally(outcomes, `${finished}/${theirs} -> ${end}`);
+      // Before the delete: done. After it: the item is gone, and so is the row.
+      expect(other.name === "the owner's delete" ? ["done", "gone"] : ["done"]).toContain(finished);
+      expect(other.results).toContain(theirs);
+      expect(other.ends).toContain(end);
+      await removeItem(image.itemId);
+    }
+    await sql`delete from public.user_settings where user_id = ${a.id}`;
+    console.info(`[race] finish_image_cleanup + ${other.name}: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it(`a claim and the owner's delete, ${CLEANUP_RACES} times: no deadlock, nothing left`, async () => {
+    const outcomes: Outcomes = {};
+    // Only this test's row is due: the account's other clean-ups wait.
+    await sql`update public.image_cleanups set run_after = now() + interval '1 year' where user_id = ${a.id} and status = 'queued'`;
+    for (let round = 0; round < CLEANUP_RACES; round++) {
+      const itemId = randomUUID();
+      const item = await admin.from("items").insert({ id: itemId, user_id: a.id, kind: "image", file_path: `${a.id}/${itemId}.png`, skip_ai: true });
+      if (item.error) throw new Error(`image: ${item.error.message}`);
+      const [claimed, deleted] = await Promise.all([
+        sql`select item_id from public.claim_image_cleanups(1, 300)`.then((rows) => `claimed:${rows.filter((row) => row.item_id === itemId).length}`).catch((error: { code?: string }) => `error:${error.code}`),
+        ownerDelete(itemId),
+      ]);
+      tally(outcomes, `${claimed}/${deleted}`);
+      expect(["claimed:0", "claimed:1"]).toContain(claimed);
+      expect(deleted).toBe("deleted:1");
+      expect((await sql`select count(*)::int as n from public.image_cleanups where item_id = ${itemId}`)[0].n).toBe(0);
+    }
+    console.info(`[race] claim_image_cleanups + delete: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+});
+
+// ---------------------------------------------------------------------------
 // USE-54: turning "Don't analyze new items" on takes the account's lock, then
 // the owner's waiting items, their queued jobs and their batches. Saves and
 // retries take the same lock, shared, before anything else; the worker's
