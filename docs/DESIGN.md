@@ -1,10 +1,12 @@
 # Tuckaway design
 
-Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the authenticator app as a second step at sign-in (USE-49, see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49)), the sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)), the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the authenticator app as a second step at sign-in (USE-49, see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49)), the sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)), the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24) and its big imports that leave room for new saves (USE-56, see [Built in USE-56](#built-in-use-56)), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
-Also designed but not built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56); and correcting an item's title and tags (USE-50), see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
+Also built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) and [Built in USE-56](#built-in-use-56).
+
+Also designed but not built: correcting an item's title and tags (USE-50), see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
 ## How to use this file
 
@@ -2248,7 +2250,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - **The item page** of a pending item while paused. It says "Reading this page…" as now, because the item page does not get the verdict. If the developer can send it cheaply, the item's status block can take line 1 of the notice below its status; otherwise it waits for a later issue.
 - **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
 - **Showing today's use when not paused**, for example in settings. Not asked for.
-- **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: designed in USE-56, see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
+- **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: designed and built in USE-56, see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
 - **Messages to the owner** when a ceiling is reached: out of scope in the issue.
 
 ### Awaiting the owner's decision
@@ -2259,11 +2261,11 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 Imported screenshots are now read only until the owner's AI use for the day reaches 80% of their daily limit. The last 20% is kept for everything else they save, which is still read up to the whole limit. So a big import is read over several days, a share each day, with nothing for the owner to do. Before an import that won't all be read today, the import page says how many days it may take. While imports wait at 80%, the import page and home say so, without suggesting that anything went wrong. The owner decided on 6 December 2026 that imports stop at 80% of the user's limit and that the owner is told before a large import. The architect's plan is in USE-56 ("Agent notes: architect's plan"); its section 6 lists the twelve states covered here, and the numbers in the headings below are its state numbers.
 
-Designed for the recommended answers to the plan's three open questions, all awaiting the owner's decision:
+Designed for the recommended answers to the plan's three questions, which the owner chose on 7 December 2026 ("go with recommended", decisions 87 to 89, recorded on USE-56):
 
-1. The estimate comes from the owner's own tokens per described item over the last 7 days, with a typical screenshot until 20 items are described.
-2. A held import keeps its place and is checked again by every run, so it goes on as soon as there is room.
-3. The remaining risks (threats 105, 110, 171 and 172) are accepted, so every estimate says "about".
+1. Decision 87: the estimate comes from the owner's own tokens per described item over the last 7 days, with a typical screenshot until 20 items are described.
+2. Decision 88: a held import keeps its place and is checked again by every run, so it goes on as soon as there is room.
+3. Decision 89: the remaining risks (threats 105, 110, 171 and 172) are accepted, so every estimate says "about".
 
 The words below stay true under the other answer to question 1. Under the other answer to question 2, a limit raised during the day would take the notice away while imports still wait for the next day, which is the plan's reason for not recommending it.
 
@@ -2462,7 +2464,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 
 ### For the developer and the architect (USE-56)
 
-- **The Reading block's count.** Its estimate counts every imported image still waiting, since earlier imports are read first. The import check's reply counts this import only, so it must also carry the account's waiting imported images (the `waiting` of `import_backlog`) next to `importPace`. This is a small addition to the plan's check reply, for the developer to confirm with the architect.
+- **The Reading block's count.** Its estimate counts every imported image still waiting, since earlier imports are read first. The import check's reply counts this import only, so it must also carry the account's waiting imported images (the `waiting` of `import_backlog`) next to `importPace`. Confirmed in the plan's Revision 2: `importsWaiting` sits at the top level of the check's reply, beside `pending` and `budget`.
 - **The words** go in `src/lib/budget/notice.ts`, beside the USE-38 words: the `"imports"` case of `noticeText`, `backlogNote` and `pauseAnnouncement`, the estimate added to the `"user"` case on the import page, and the note before starting, the estimate line and the row's line 3.
 - **"Large"** is decided by `budget` being null, not by `importPace` being null (states 1 to 4).
 
@@ -2471,10 +2473,24 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 - **The item page** of an imported image that waits. It says "Reading this image…", as under USE-38.
 - **Settings** shows nothing new: its "Import" section is unchanged.
 
+### Decided by the owner (USE-56)
+
+- The plan's three questions, decided on 7 December 2026 as recommended: decision 87, the estimate's basis; decision 88, held imports keep their place and are checked again by every run; decision 89, the remaining risks in threats 105, 110, 171 and 172 are accepted.
+
 ### Awaiting the owner's decision (USE-56)
 
-- The plan's three questions: the estimate's basis, held imports checked again by every run, and accepting the remaining risks in threats 105, 110, 171 and 172. Designed for the recommended answers, as said at the top of this section.
 - The word "limit" for "ceiling" (the open point under USE-38) applies to these words too.
+
+### Built in USE-56
+
+Built to this section. These are the places where the build settles something the section left open. Each needs the designer's review.
+
+- **Home's import row estimate comes from the counts home loaded with.** The row does not refresh on its own, so neither does line 3; a "Show more" reply's status does not replace the pace it was drawn from.
+- **The Reading block's estimate starts with the first check.** The count it needs (`importsWaiting`) comes only in a check's reply, so in the moment between Finished and that reply there is no estimate line.
+- **While uploading, the note goes if the setting stops the batch's analysis** (USE-54). The stopped note then says nothing more is read, and a note about days of reading would contradict it.
+- **A batch the server made "don't analyze" when it started** carries no note into the upload, whatever the switch showed.
+- **Continue's count** is the images uploaded when Import is pressed: those to import, plus "the 12 that weren't in it" when that switch is on and they fit.
+- **Whole images, rounded up.** A day's 80% and today's room are counted in whole images, each rounded up, because the worker lets through the last image that starts under the line (threat 110). So the estimate can be short by that one image a day, which "about" covers.
 
 ## Delete an item (USE-45)
 
