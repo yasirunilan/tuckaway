@@ -219,6 +219,13 @@ describe("a picture as PNG", () => {
     expect(hex(copyOf(late))).toBe(hex(join(PNG_SAMPLE.subarray(0, end), pngOrientation(5), PNG_SAMPLE.subarray(end))));
   });
 
+  it.each([2, 3, 4, 5, 6, 7, 8])("carries orientation %i in a minimal EXIF chunk, in both byte orders", (orientation) => {
+    for (const littleEndian of [true, false]) {
+      const copy = copyOf(makePng({ extra: [pngChunk("eXIf", cameraTiff({ marker: MARKER, orientation, littleEndian }))] }));
+      expect(hex(copy)).toBe(hex(makePng({ extra: [pngOrientation(orientation)] })));
+    }
+  });
+
   it("carries nothing from an EXIF chunk without an orientation, and reads only the first EXIF chunk", () => {
     expect(same(copyOf(makePng({ extra: [pngChunk("eXIf", cameraTiff({ marker: MARKER }))] })), PNG_SAMPLE)).toBe(true);
     const two = makePng({ extra: [pngChunk("eXIf", cameraTiff({ marker: MARKER })), pngChunk("eXIf", cameraTiff({ marker: MARKER, orientation: 6 }))] });
@@ -268,6 +275,15 @@ describe("a picture as WebP", () => {
     const expected = webpFile(webpExtendedHeader(0x20 | 0x08, 16, 8), webpChunk("ICCP", profile), WEBP_SAMPLE.subarray(12), webpOrientation(6));
     expect(hex(result.data)).toBe(hex(expected));
     expect(Buffer.from(result.data).readUInt32LE(4)).toBe(result.data.length - 8);
+  });
+
+  it.each([2, 3, 4, 5, 6, 7, 8])("carries orientation %i in a minimal EXIF chunk after the picture, in both byte orders", (orientation) => {
+    for (const littleEndian of [true, false]) {
+      const withExif = webpFile(webpExtendedHeader(0x08, 16, 8), WEBP_SAMPLE.subarray(12), webpChunk("EXIF", cameraTiff({ marker: MARKER, orientation, littleEndian })));
+      expect(hex(copyOf(withExif))).toBe(hex(webpFile(webpExtendedHeader(0x08, 16, 8), WEBP_SAMPLE.subarray(12), webpOrientation(orientation))));
+    }
+    // Upright: nothing is carried, and the header no longer announces EXIF.
+    expect(hex(copyOf(webpFile(webpExtendedHeader(0x08, 16, 8), WEBP_SAMPLE.subarray(12), webpChunk("EXIF", cameraTiff({ marker: MARKER, orientation: 1 })))))).toBe(hex(makeExtendedWebp()));
   });
 
   it("announces the profile only when it keeps one, and EXIF only when it writes the orientation", () => {
