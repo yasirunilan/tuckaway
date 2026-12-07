@@ -71,7 +71,7 @@ function reclaim(lockTimeout?: string): Promise<string> {
 type Running = { itemId: string; jobId: string; lockToken: string };
 
 /** A pending note whose job a worker that died in 2000 still holds. Nothing else can claim it. */
-async function expiredItem(maxAttempts: number): Promise<Running> {
+async function expiredItem(maxAttempts: number, configAnswers = 0): Promise<Running> {
   // "Don't analyze" at insert queues no job; it is switched back off at once.
   const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "lock order note", skip_ai: true }).select("id").single();
   if (item.error) throw new Error(`item: ${item.error.message}`);
@@ -80,7 +80,7 @@ async function expiredItem(maxAttempts: number): Promise<Running> {
   const lockToken = randomUUID();
   const job = await admin
     .from("jobs")
-    .insert({ user_id: a.id, item_id: item.data.id, kind: "enrich", status: "running", attempts: 1, max_attempts: maxAttempts, locked_at: LOCKED_AT, claimed_at: LOCKED_AT, lock_token: lockToken })
+    .insert({ user_id: a.id, item_id: item.data.id, kind: "enrich", status: "running", attempts: 1, max_attempts: maxAttempts, locked_at: LOCKED_AT, claimed_at: LOCKED_AT, lock_token: lockToken, config_answers: configAnswers })
     .select("id")
     .single();
   if (job.error) throw new Error(`job: ${job.error.message}`);
@@ -160,7 +160,7 @@ const failArgs = (running: Running, retryable: boolean) => ({
   p_embedding_tokens: 0,
 });
 
-const releaseArgs = (running: Running, giveBack: boolean) => ({
+const releaseArgs = (running: Running, giveBack: boolean, count = false) => ({
   p_job_id: running.jobId,
   p_user_id: a.id,
   p_lock_token: running.lockToken,
@@ -171,6 +171,7 @@ const releaseArgs = (running: Running, giveBack: boolean) => ({
   p_ai_output_tokens: 0,
   p_embedding_tokens: 0,
   p_next_utc_day: false,
+  p_count_config_answer: count,
 });
 
 // ---------------------------------------------------------------------------
@@ -235,7 +236,7 @@ describe("a claim never waits for a row lock", () => {
 
 // ---------------------------------------------------------------------------
 
-type Op = { name: string; maxAttempts: number; call: (running: Running) => Promise<string>; results: string[] };
+type Op = { name: string; maxAttempts: number; configAnswers?: number; call: (running: Running) => Promise<string>; results: string[] };
 
 // Each worker call, with the job either out of attempts (the claim fails it)
 // or with attempts left (the claim puts it back). The results each call may
@@ -246,6 +247,9 @@ const OPS: Op[] = [1, 5].flatMap((maxAttempts) => [
   { name: `retryable fail_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("fail_job", failArgs(r, true))), results: ["retry", "failed", "stale"] },
   { name: `release_job giving the attempt back (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, true))), results: ["released", "stale"] },
   { name: `release_job keeping the attempt (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, false))), results: ["retry", "failed", "stale"] },
+  // USE-52: a count below the limit gives the job back; the fifth fails the job and its item.
+  { name: `release_job counting a wrong-setting answer (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, true, true))), results: ["released", "stale"] },
+  { name: `release_job counting the fifth wrong-setting answer (max ${maxAttempts})`, maxAttempts, configAnswers: 4, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, true, true))), results: ["failed", "stale"] },
 ]);
 
 /** The owner deletes the item through their own session, as the app does: with delete_item (USE-45). */
@@ -304,7 +308,7 @@ describe("races between a claim, the owner's delete and the worker", () => {
   it.each(OPS)(`claim, the owner's delete and $name together, ${RACES / 2} times: no deadlock, nothing left`, async (op) => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES / 2; round++) {
-      const running = await expiredItem(op.maxAttempts);
+      const running = await expiredItem(op.maxAttempts, op.configAnswers);
       const [claimed, deleted, worker] = await heldQueue(() => Promise.all([reclaim(), ownerDelete(running.itemId), op.call(running)]));
       tally(outcomes, `${claimed}/${deleted}/${worker}`);
       expect(claimed).toBe("claimed:0");
@@ -319,7 +323,7 @@ describe("races between a claim, the owner's delete and the worker", () => {
   it.each(OPS)(`claim and $name together, ${RACES / 2} times: one consistent pair`, async (op) => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES / 2; round++) {
-      const running = await expiredItem(op.maxAttempts);
+      const running = await expiredItem(op.maxAttempts, op.configAnswers);
       const [claimed, worker] = await heldQueue(() => Promise.all([reclaim(), op.call(running)]));
       const state = await stateOf(running);
       const pair = `${state.item}/${state.jobs.map((job) => job.status).join(",")}`;
@@ -494,7 +498,7 @@ describe("turning the setting on, against every other writer at once", () => {
     for (let round = 0; round < RACES; round++) {
       await sql`delete from public.user_settings where user_id = ${a.id}`;
       await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
-      const running = await expiredItem(op.maxAttempts);
+      const running = await expiredItem(op.maxAttempts, op.configAnswers);
       const toDelete = await expiredItem(5);
       const failed = await failedNote();
       const batch = randomUUID();

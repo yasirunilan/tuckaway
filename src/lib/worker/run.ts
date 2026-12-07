@@ -4,10 +4,10 @@ import type { AiAdapter } from "@/lib/ai/adapter";
 import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
 
 import { runCleanupLane } from "./cleanup";
-import { createRunState, enrichers as defaultEnrichers, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
+import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
-import type { CleanupQueue, Queue } from "./queue";
+import { MAX_SKIPPED_JOBS, type CleanupQueue, type Queue } from "./queue";
 
 /**
  * Fixed time limits. They depend on each other:
@@ -155,7 +155,9 @@ export type WorkerResult = WorkerCounts & {
    * `ai_config`: the AI settings are wrong. Either they could not be read and
    * nothing was claimed, or the provider said so and the run stopped after
    * the round in which it did: the jobs of that round that could not be
-   * described were handed back with their attempt.
+   * described were handed back with their attempt. Also when a settings
+   * probe found one input type's settings wrong, after the run went on with
+   * the other type, and when a probe could not tell (USE-52).
    * `ai_busy`: the provider was rate-limiting or overloaded; the run stopped
    * claiming after that round.
    * `queue_error`: claiming failed; jobs already claimed were still finished.
@@ -245,6 +247,12 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     return finish(status);
   };
   while (open()) {
+    // USE-52: no kind whose input type a probe found wrong, and no job this
+    // run already gave back for a wrong-setting answer, is claimed again.
+    // Stopping here stops the AI rounds only: the clean-up lane goes on
+    // until the window closes, and `settle` waits for it.
+    const kinds = itemKinds.filter((kind) => !run.brokenTypes.has(INPUT_TYPES[kind]));
+    if (kinds.length === 0 || run.suspects.size > MAX_SKIPPED_JOBS) break;
     let jobs;
     try {
       jobs = await deps.queue.claimJobs({
@@ -252,7 +260,8 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
         globalMax: settings.globalConcurrency,
         perUserMax: settings.perUserConcurrency,
         visibilitySeconds: settings.visibilitySeconds,
-        itemKinds,
+        itemKinds: kinds,
+        skipJobIds: [...run.suspects],
       });
     } catch {
       return settle("queue_error");
@@ -264,9 +273,9 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
       jobs.map((job) => processJob(job, { queue: deps.queue, ai, budget, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
     );
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
-    if (run.describeSetting) return settle("ai_config");
+    if (run.describeSetting || run.undecided) return settle("ai_config");
     if (run.busy) return settle("ai_busy");
   }
 
-  return settle("ok");
+  return settle(run.brokenTypes.size > 0 ? "ai_config" : "ok");
 }

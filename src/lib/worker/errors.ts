@@ -34,8 +34,11 @@ export type WorkerErrorCode =
  * `notBeforeSeconds`: the job is not claimed again sooner than this.
  * `nextUtcDay`: the job waits for the next UTC midnight, when a daily AI
  * ceiling lifts; the database picks the time.
+ * `countConfigAnswer`: the run found the wrong-setting answer to be about
+ * the item (USE-52), and the database counts it; at the fifth the job and its
+ * item fail. Only with the attempt given back and no wait.
  */
-export type ReleaseRequest = { giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean };
+export type ReleaseRequest = { giveBackAttempt: boolean; notBeforeSeconds: number; nextUtcDay?: boolean; countConfigAnswer?: true };
 
 /**
  * The only error an enricher may throw on purpose. It carries a fixed code and

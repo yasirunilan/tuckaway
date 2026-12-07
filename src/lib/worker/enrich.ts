@@ -1,6 +1,7 @@
-import type { AiAdapter, CallOptions, EmbedResult } from "@/lib/ai/adapter";
+import type { AiAdapter, CallOptions, DescribeResult, EmbedResult } from "@/lib/ai/adapter";
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 import { AiCallError, type AiSetting } from "@/lib/ai/errors";
+import { probeDescribe, type InputType, type ProbeOutcome } from "@/lib/ai/probe";
 
 import { enrichImage } from "./enrichers/image";
 import { enrichLink } from "./enrichers/link";
@@ -22,6 +23,11 @@ export const enrichers: EnricherRegistry = {
 
 export const supportedItemKinds = (registry: EnricherRegistry = enrichers) => Object.keys(registry) as ItemKind[];
 
+/** The describe input each kind of item becomes, which is what a settings probe stands in for (USE-52). */
+export const INPUT_TYPES: Readonly<Record<ItemKind, InputType>> = { note: "text", link: "text", image: "image" };
+
+const OTHER_TYPE: Readonly<Record<InputType, InputType>> = { text: "image", image: "text" };
+
 /**
  * `released`: back in the queue with the attempt its claim counted given
  * back. `not_analyzed`: the job ended early, and its item was marked "don't
@@ -34,11 +40,34 @@ export type JobOutcome = "done" | "retry" | "failed" | "stale" | "released" | "n
 /**
  * What one worker run has learned about its AI provider, shared by every job
  * in the run. A wrong setting fails every call made with it, whatever the
- * item, so the first call that meets one decides for the rest of the run.
+ * item, so once the run knows of one it decides for the rest of the run.
+ *
+ * A describe call answered as if the key, the model, the permission or the
+ * terms were wrong may also be about that one item (USE-52, threat 86). The
+ * run tells the two apart by evidence: a usable description for a call of the
+ * same input type, from this run's own calls or from its settings probe.
  */
 export type RunState = {
-  /** The describe settings are wrong: no describe call is made after this in the run. */
+  /**
+   * The describe settings are wrong, for every input type: no describe call
+   * is made after this in the run, and the run stops. Set by "the account
+   * cannot pay", and by settings probes that found the settings wrong.
+   */
   describeSetting: AiSetting | null;
+  /**
+   * Input types whose settings probe met a wrong setting: no describe call
+   * of that type is made after this in the run, and the run claims none of
+   * its kinds. When the other type works, the run goes on with it.
+   */
+  brokenTypes: Set<InputType>;
+  /** Input types for which a describe call of this run, or its probe, got a usable description (`status: "ok"`). */
+  evidence: Set<InputType>;
+  /** The run's settings probe of each input type. Sent at most once in a run. */
+  probes: Map<InputType, Promise<ProbeOutcome>>;
+  /** Jobs given back for a wrong-setting answer to their own call: no later claim of the run takes them again. */
+  suspects: Set<string>;
+  /** A probe could not tell whether the settings work: the run claims nothing more. */
+  undecided: boolean;
   /** The embed settings are wrong: no embed call is made after this in the run. */
   embedSetting: AiSetting | null;
   /** A describe call met a busy provider: the run claims no more jobs. */
@@ -60,7 +89,19 @@ export type RunState = {
   answered: ClaimedJob | null;
 };
 
-export const createRunState = (): RunState => ({ describeSetting: null, embedSetting: null, busy: false, ceilingUsers: new Set(), creditOut: null, answered: null });
+export const createRunState = (): RunState => ({
+  describeSetting: null,
+  brokenTypes: new Set(),
+  evidence: new Set(),
+  probes: new Map(),
+  suspects: new Set(),
+  undecided: false,
+  embedSetting: null,
+  busy: false,
+  ceilingUsers: new Set(),
+  creditOut: null,
+  answered: null,
+});
 
 export type EnrichDeps = {
   queue: Queue;
@@ -78,14 +119,38 @@ export type EnrichDeps = {
 /** Longest a busy provider can hold a job back. The database caps the wait at the same hour. */
 const MAX_HOLD_SECONDS = 3600;
 
-/** Wrong describe settings: the job goes back with its attempt, due at once, so the first run after the fix takes it. */
-const settingsWrong = () => new EnrichError("ai_config", false, { giveBackAttempt: true, notBeforeSeconds: 0 });
+/**
+ * A wrong-setting answer, or a job of a run that knows of one: the job goes
+ * back with its attempt and keeps its place in line, so the first run after
+ * the fix takes the oldest first. `counted`: the run found the answer to be
+ * about the item, and the database counts it (USE-52).
+ */
+const settingsWrong = (counted = false) =>
+  new EnrichError("ai_config", false, { giveBackAttempt: true, notBeforeSeconds: 0, ...(counted ? { countConfigAnswer: true as const } : {}) });
 
 /** The user's ceiling is reached: the job waits for the next UTC day with its attempt given back. */
 const atCeiling = () => new EnrichError("ai_ceiling_user", true, { giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true });
 
 /** How long a job waits when the ceiling could not be checked: the same hold as a lost lock. */
 export const CEILING_UNKNOWN_HOLD_SECONDS = 300;
+
+/** The ceiling could not be checked: no paid call, and the job waits the short hold with its attempt. */
+const ceilingUnknown = () => new EnrichError("ai_ceiling_unknown", true, { giveBackAttempt: true, notBeforeSeconds: CEILING_UNKNOWN_HOLD_SECONDS });
+
+/** Whether the run already knows that a describe call of this input type cannot be answered. */
+const knownWrong = (run: RunState, type: InputType) => run.describeSetting !== null || run.brokenTypes.has(type);
+
+/**
+ * The run met "the account cannot pay" (USE-37's `account`), on a call or a
+ * probe. The run records that the AI credit has run out (USE-38), for every
+ * user's screen and for search. It is not anyone's spending, so it counts
+ * against no ceiling. Said once per run, never with a value.
+ */
+function cannotPay(run: RunState, job: ClaimedJob, log: WorkerLogger) {
+  if (!run.describeSetting) log({ event: "ai_settings_wrong", step: "describe", setting: "account" });
+  run.describeSetting ??= "account";
+  run.creditOut ??= job;
+}
 
 /**
  * Whether a paid call may be made for this job now. A user found at their
@@ -121,6 +186,12 @@ export type JobNotes = { description?: "ok" | "cut" | "fallback"; vector?: "stor
 export const EMBED_RESERVE_MS = 3_000;
 /** The longest the embed step may take, its own retries included. A live embed call took under a second. */
 export const EMBED_MAX_MS = 15_000;
+/**
+ * The longest a settings probe may take, its own retries included (USE-52).
+ * It ends no later than the embed step would, so a slow probe means "cannot
+ * tell" and never turns the job that sent it into a timeout.
+ */
+export const PROBE_MAX_MS = 15_000;
 
 async function buildResult(
   job: ClaimedJob,
@@ -128,7 +199,7 @@ async function buildResult(
   spent: TokenUsage,
   notes: JobNotes,
   signal: AbortSignal,
-  /** When the embed step must be over, on the clock of `deps.now`. */
+  /** When the embed step, or a settings probe, must be over, on the clock of `deps.now`. */
   embedBy: number,
 ): Promise<JobResult> {
   // Every request a provider reports tokens for is added the moment its
@@ -156,9 +227,11 @@ async function buildResult(
   const withoutAi = (): JobResult => ({ content: null, embedding: null, ...spent });
   const item = await loadCurrent();
   if (item.skipAi) return withoutAi();
-  // Another job of this run already met a wrong setting: nothing is fetched
-  // or read for a description that cannot be asked for.
-  if (deps.run.describeSetting) throw settingsWrong();
+  const type = INPUT_TYPES[item.kind];
+  // Another job of this run already found the settings, or this type of
+  // input, wrong: nothing is fetched or read for a description that cannot
+  // be asked for.
+  if (knownWrong(deps.run, type)) throw settingsWrong();
 
   // The daily ceiling, checked before every paid call. Here first, so that no
   // page is fetched and no file is read for a job that cannot be described.
@@ -166,7 +239,7 @@ async function buildResult(
     const verdict = await budgetVerdict(job, deps, spent);
     if (verdict === "open") return;
     // Fail closed: a check that cannot be made allows no call.
-    if (verdict === "unknown") throw new EnrichError("ai_ceiling_unknown", true, { giveBackAttempt: true, notBeforeSeconds: CEILING_UNKNOWN_HOLD_SECONDS });
+    if (verdict === "unknown") throw ceilingUnknown();
     throw atCeiling();
   };
   await ensureUnderCeiling();
@@ -179,32 +252,125 @@ async function buildResult(
     readFile: (path, maxBytes) => deps.queue.readFile(job, path, { maxBytes, signal }),
   });
 
+  // With nothing yet answered for this type in the run, a probe of it that
+  // is on its way is waited for: if it meets a wrong setting, this job makes
+  // no call (USE-52). The probe ends before the deadline of the job that sent
+  // it, and the jobs of a round start together.
+  const pending = deps.run.evidence.has(type) ? undefined : deps.run.probes.get(type);
+  if (pending) {
+    await pending;
+    if (signal.aborted) throw new EnrichError("timeout", true);
+  }
+
   if ((await loadCurrent()).skipAi) return withoutAi();
 
   // Checked again: a job beside this one may have met the wrong setting
-  // while this one fetched its page or read its file.
-  if (deps.run.describeSetting) throw settingsWrong();
+  // while this one fetched its page, read its file or waited.
+  if (knownWrong(deps.run, type)) throw settingsWrong();
   // And the ceiling again: spend moves while a page is fetched.
   await ensureUnderCeiling();
 
+  /**
+   * The run's settings probe of `probeType`, sent by this job or by another
+   * one before it (USE-52). The job that sends it reads its item again and
+   * checks its user's ceiling first, as before any paid call; it pays for
+   * the probe, and its release writes the tokens for its own user (rule 2).
+   * `skip_ai`: the item became "don't analyze", and nothing was sent.
+   */
+  const probeOf = async (probeType: InputType): Promise<{ outcome: ProbeOutcome; sentHere: boolean } | "skip_ai"> => {
+    const sent = deps.run.probes.get(probeType);
+    if (sent) return { outcome: await sent, sentHere: false };
+    if ((await loadCurrent()).skipAi) {
+      deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome: "skipped" });
+      return "skip_ai";
+    }
+    const verdict = await budgetVerdict(job, deps, spent);
+    if (verdict !== "open") {
+      // Another suspect may send it instead.
+      deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome: "skipped" });
+      throw verdict === "user" ? atCeiling() : ceilingUnknown();
+    }
+    // Sent by another job while this one checked: at most one per type.
+    const sentMeanwhile = deps.run.probes.get(probeType);
+    if (sentMeanwhile) return { outcome: await sentMeanwhile, sentHere: false };
+    const started = deps.now();
+    const probe = probeDescribe(deps.ai, probeType, { timeoutMs: Math.min(PROBE_MAX_MS, embedBy - deps.now()), signal, onUsage }).then((outcome) => {
+      // What the probe found holds for the whole run, and is set before any
+      // job waiting for it goes on.
+      deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome, ms: deps.now() - started });
+      if (outcome === "ok") deps.run.evidence.add(probeType);
+      if (outcome === "wrong_setting") deps.run.brokenTypes.add(probeType);
+      if (outcome === "account") cannotPay(deps.run, job, deps.log);
+      if (outcome === "busy") deps.run.busy = true;
+      if (outcome === "unknown") deps.run.undecided = true;
+      return outcome;
+    });
+    deps.run.probes.set(probeType, probe);
+    return { outcome: await probe, sentHere: true };
+  };
+
+  /**
+   * The probe of `brokenType` met a wrong setting. Whether that is this type
+   * only, or the settings, is decided by the other type: evidence of it in
+   * the run, or else its probe, sent once. Run by the job that sent the
+   * first probe, so the conclusion is reached, and said, once.
+   */
+  const decideBrokenType = async (brokenType: InputType, setting: AiSetting): Promise<"skip_ai" | undefined> => {
+    const other = OTHER_TYPE[brokenType];
+    let otherWorks = deps.run.evidence.has(other);
+    if (!otherWorks) {
+      const second = await probeOf(other);
+      if (second === "skip_ai") return "skip_ai";
+      otherWorks = second.outcome === "ok";
+    }
+    // "Cannot pay" was met meanwhile, and has been said.
+    if (deps.run.describeSetting) return;
+    // Named once per run, by the kind of setting and never its value.
+    if (otherWorks) {
+      deps.log({ event: "ai_settings_wrong", step: "describe", setting, input: brokenType });
+    } else {
+      deps.log({ event: "ai_settings_wrong", step: "describe", setting });
+      deps.run.describeSetting = setting;
+    }
+  };
+
+  /**
+   * Whether a wrong-setting answer to this job's own call is about its item
+   * (USE-52). `count`: the run has evidence that calls of this type are
+   * answered, so it was. `keep`: it may be the settings; the job keeps its
+   * place and is not counted. Nothing is counted once the run met "cannot
+   * pay" (on describe or embed) or found the settings wrong.
+   */
+  const judge = async (setting: AiSetting): Promise<"count" | "keep" | "skip_ai"> => {
+    const settled = () => deps.run.describeSetting !== null || deps.run.creditOut !== null;
+    if (settled()) return "keep";
+    if (deps.run.evidence.has(type)) return "count";
+    const probe = await probeOf(type);
+    if (probe === "skip_ai") return "skip_ai";
+    if (probe.outcome === "wrong_setting") {
+      // The job that sent the probe works out what it means for the run.
+      if (probe.sentHere && (await decideBrokenType(type, setting)) === "skip_ai") return "skip_ai";
+      return "keep";
+    }
+    return probe.outcome === "ok" && !settled() ? "count" : "keep";
+  };
+
   // The adapter has already reduced the provider's error to its kind, and
-  // the kind decides what becomes of the job.
-  const describeItem = async () => {
+  // the kind decides what becomes of the job. A wrong setting other than
+  // "cannot pay" comes back as a value, for `judge`.
+  const describeItem = async (): Promise<DescribeResult | { status: "wrong_setting"; setting: AiSetting }> => {
     try {
-      return await deps.ai.describe(enriched.input, { signal, onUsage });
+      const reply = await deps.ai.describe(enriched.input, { signal, onUsage });
+      if (reply.status === "ok") deps.run.evidence.add(type);
+      return reply;
     } catch (error) {
       if (signal.aborted) throw new EnrichError("timeout", true);
       if (!(error instanceof AiCallError)) throw new EnrichError("ai_error", true);
       const failure = error.failure;
       switch (failure.kind) {
         case "config":
-          // Said once per run, naming the kind of setting and never its value.
-          if (!deps.run.describeSetting) deps.log({ event: "ai_settings_wrong", step: "describe", setting: failure.setting });
-          deps.run.describeSetting ??= failure.setting;
-          // The account cannot pay: the AI credit has run out (USE-38). The
-          // run records it, for every user's screen and for search. It is
-          // not anyone's spending, so it counts against no ceiling.
-          if (failure.setting === "account") deps.run.creditOut ??= job;
+          if (failure.setting !== "account") return { status: "wrong_setting", setting: failure.setting };
+          cannotPay(deps.run, job, deps.log);
           throw settingsWrong();
         case "busy":
           deps.run.busy = true;
@@ -222,6 +388,13 @@ async function buildResult(
   };
 
   const described = await describeItem();
+  if (described.status === "wrong_setting") {
+    // Whatever the verdict, this run does not take the job again.
+    deps.run.suspects.add(job.jobId);
+    const verdict = await judge(described.setting);
+    if (verdict === "skip_ai") return withoutAi();
+    throw settingsWrong(verdict === "count");
+  }
   // What the enricher read wins, even when it read nothing: text a model
   // returns for a page is not the page's text.
   const ownText = enriched.extractedText;
@@ -343,6 +516,7 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
 
   let outcome: JobOutcome;
   let errorCode: string | undefined;
+  let counting = false;
   try {
     let result: JobResult;
     try {
@@ -362,6 +536,7 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
       // A failure that says nothing about the item, or that the provider
       // asked to be held back, goes through release_job.
       const release = error instanceof EnrichError ? error.release : undefined;
+      counting = release?.countConfigAnswer === true;
       outcome = release
         ? await deps.queue.releaseJob(job, { code: failure.code, ...release, ...spent })
         : await deps.queue.failJob(job, { ...failure, ...spent });
@@ -380,6 +555,9 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
     // Only for a job that stored a result: a failed job's steps say nothing
     // about the item, which is described again on the next try.
     ...(outcome === "done" ? notes : {}),
+    // The database counted a wrong-setting answer as the item's (USE-52):
+    // `released` below the limit, `failed` at it.
+    ...(counting && (outcome === "released" || outcome === "failed") ? { counted: true as const } : {}),
     attempt: job.attempts,
     ms: deps.now() - started,
   });
