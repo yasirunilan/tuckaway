@@ -6,6 +6,8 @@ import { openSheet, saveFailed, startSave, typeAdd, typeTitle, type EditSheet } 
 import type { ItemDetail } from "@/lib/items/detail";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
+import { classesOf, sideInset, TEXT_FIELD_INSET } from "../../../../../tests/side-inset";
+
 import { SaveProvider } from "../../save-provider";
 import { EditTitleAndTags } from "./edit-sheet";
 import { ItemScreen } from "./item-view";
@@ -181,6 +183,27 @@ describe("the sheet", () => {
     expect(html).toContain("<bdi>Ł</bdi>");
     expect(text).not.toContain(HELPER);
     expect(html.match(/aria-invalid="true"/g)).toHaveLength(2);
+  });
+
+  // USE-75: the title and add fields are the Text field, whose text is 17px from
+  // the edge in every state, in px, so it does not move sideways on focus at 200% text.
+  describe("the fields' side inset", () => {
+    const plain = opened(detail());
+    const inError = opened(detail(), (sheet) => {
+      const step = startSave(typeAdd(typeTitle(sheet, ""), "Łódź", true));
+      return step.step === "stay" ? step.sheet : sheet;
+    });
+    it.each([
+      ["the title field", "textarea", false],
+      ["the add field", "input", false],
+      ["the title field in error", "textarea", true],
+      ["the add field in error", "input", true],
+    ] as const)("is 17px in px for %s, at rest and focused", (_name, tag, error) => {
+      const classes = classesOf(error ? inError : plain, tag);
+      expect(classes.includes("border-danger")).toBe(error);
+      expect(sideInset(classes, false)).toEqual(TEXT_FIELD_INSET);
+      expect(sideInset(classes, true)).toEqual(TEXT_FIELD_INSET);
+    });
   });
 
   it.each([

@@ -2,13 +2,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { TextField } from "./text-field";
+import { classesOf, sideInset, TEXT_FIELD_INSET } from "../../tests/side-inset";
+
+import { TextArea, TextField } from "./text-field";
 
 // The field's three messages (docs/DESIGN.md, Text field). A notice, such as
 // the sign-in service being busy (USE-31), sits where an error goes but is no
 // verdict on what was typed: never red, never marked invalid.
 
-const draw = (props: { helper?: string; error?: string; notice?: string }) =>
+const draw = (props: { helper?: string; error?: string; notice?: string; inputClassName?: string }) =>
   renderToStaticMarkup(createElement(TextField, { id: "code", label: "10-digit code", value: "1234567890", onChange: () => {}, ...props }));
 
 const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
@@ -37,9 +39,31 @@ describe("TextField", () => {
     expect(html).not.toContain("text-pending");
   });
 
+  // USE-75. With rem padding, 200% text doubled the resting padding to 32px a
+  // side, and on a 320px screen the app code's sixth digit was hidden until
+  // the field took focus.
+  describe.each([
+    ["a plain field", {}],
+    ["a field with a notice", { notice: BUSY }],
+    ["a field in error", { error: "That code is wrong or has expired." }],
+  ])("the side inset of %s", (_name, props) => {
+    const classes = classesOf(draw({ ...props, inputClassName: "font-mono text-code tracking-[0.12em]" }), "input");
+    it.each([false, true])("is 17px in px, focused: %s", (focused) => {
+      expect(sideInset(classes, focused)).toEqual(TEXT_FIELD_INSET);
+    });
+  });
+
   it("shows the helper, not as an alert, when there is neither", () => {
     const html = draw({ helper: "A helper" });
     expect(html).toContain('<div id="code-note" class="mt-2 empty:hidden"><p class="text-meta text-muted">A helper</p></div>');
     expect(html).not.toContain('role="alert"');
+  });
+});
+
+describe("TextArea", () => {
+  // USE-75: the add sheet's text area moved its text 16px sideways on focus at 200% text.
+  const classes = classesOf(renderToStaticMarkup(createElement(TextArea, { id: "add", label: "Link or note", value: "", onChange: () => {} })), "textarea");
+  it.each([false, true])("has a side inset of 17px in px, focused: %s", (focused) => {
+    expect(sideInset(classes, focused)).toEqual(TEXT_FIELD_INSET);
   });
 });

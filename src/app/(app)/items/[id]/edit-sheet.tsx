@@ -37,7 +37,9 @@ const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 const FIELD = "w-full rounded-control bg-surface text-body text-foreground";
-const FIELD_BORDER = "border border-border-strong px-4 outline-none focus:border-2 focus:border-accent focus:px-[15px]";
+// The Text field's borders. Side padding in px, so the text is 17px from the
+// edge in every state and does not move sideways on focus at large text sizes (USE-75).
+const FIELD_BORDER = "border border-border-strong px-[16px] outline-none focus:border-2 focus:border-accent focus:px-[15px]";
 const FIELD_ERROR = "border-2 border-danger px-[15px] outline-accent focus:outline-2 focus:outline-offset-2";
 
 const PROBLEM_TEXT: Record<Exclude<SaveProblem, "signed_out">, string> = {

@@ -21,12 +21,14 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
 export function TextField({ id, label, helper, error, notice, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
   const message = error || notice;
+  // The side padding is in px, not rem, so it does not double with the text
+  // size: at 200% text on a 320px screen a 6-digit code still fits (USE-75).
   // One pixel less padding with the 2px border, so the text does not move. A
   // field in error keeps its red border when focused, so focus shows as an
   // outline around it instead.
   const border = error
     ? "border-2 border-danger px-[15px] outline-accent focus:outline-2 focus:outline-offset-2"
-    : "border border-border-strong px-4 outline-none focus:border-2 focus:border-accent focus:px-[15px]";
+    : "border border-border-strong px-[16px] outline-none focus:border-2 focus:border-accent focus:px-[15px]";
 
   return (
     <div className="flex flex-col">
@@ -76,10 +78,11 @@ export function TextArea({ id, label, helper, className, ...props }: TextAreaPro
       <label htmlFor={id} className="text-label font-medium">
         {label}
       </label>
+      {/* Side padding in px, as in TextField, so the text does not move sideways on focus at large text sizes (USE-75). */}
       <textarea
         id={id}
         aria-describedby={noteId}
-        className={`mt-2 field-sizing-content max-h-[40dvh] min-h-24 w-full resize-none rounded-control border border-border-strong bg-surface px-4 py-3 text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:px-[15px] focus:py-[11px] ${className ?? ""}`}
+        className={`mt-2 field-sizing-content max-h-[40dvh] min-h-24 w-full resize-none rounded-control border border-border-strong bg-surface px-[16px] py-3 text-body text-foreground outline-none placeholder:text-muted focus:border-2 focus:border-accent focus:px-[15px] focus:py-[11px] ${className ?? ""}`}
         {...props}
       />
       <p id={noteId} aria-live="polite" className="mt-2 text-meta text-muted empty:hidden">
