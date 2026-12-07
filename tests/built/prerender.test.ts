@@ -1,0 +1,118 @@
+import { readFileSync, statSync } from "node:fs";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+
+import { clientWithJar, cookieHeader, signIn, type Jar, type SessionUser } from "../db/app-session";
+import { createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "../db/helpers";
+import { totp } from "../db/totp";
+
+// Every page of the build, opened by each kind of visitor, renders without
+// Next.js logging a prerender error. Such an error does not stop the page,
+// so only the server's log shows it: the app-code step logged one on every
+// load (USE-49), from a clock read that came before `await io()`.
+// The visitors: signed out; an account without the authenticator app; the
+// owner signed in with both codes; and the owner signed in with the email
+// code only, for whom only the app-code step is drawn.
+// Needs `pnpm build` and the local Supabase stack.
+
+const BASE = inject("builtApp");
+const LOG = inject("builtAppLog");
+const ROOT = process.cwd();
+// What Next.js writes for an unstable value (the clock, randomness) read
+// while prerendering, with the route, and the pages of its docs its other
+// prerender errors point to.
+const PRERENDER_ERROR = /Route "[^"]*": Next\.js encountered the unstable value[^\n]*|nextjs\.org\/docs\/messages\/(?:blocking-prerender|next-prerender)-[a-z-]+/g;
+
+/** The pages of the build, from its own manifest, so a new page is covered without being listed. */
+function builtPages(): string[] {
+  const manifest = JSON.parse(readFileSync(path.join(ROOT, ".next", "app-path-routes-manifest.json"), "utf8")) as Record<string, string>;
+  return Object.entries(manifest)
+    .filter(([file, route]) => file.endsWith("/page") && !route.startsWith("/_"))
+    .map(([, route]) => route)
+    .sort();
+}
+
+const PAGES = builtPages();
+const APP_CODE = "/sign-in/app-code?next=%2Fsettings";
+const VISITORS = ["signed out", "without the authenticator app", "with both codes", "with the email code only"] as const;
+type Visitor = (typeof VISITORS)[number];
+
+let other: TestUser;
+let owner: TestUser;
+let sessions: Record<Exclude<Visitor, "signed out">, SessionUser>;
+let logStart = 0;
+const replies = new Map<string, { status: number; location: string | null; body: string }>();
+
+beforeAll(async () => {
+  other = await createUserWithData("render-other");
+  owner = await createUserWithData("render-owner");
+  await parkQueuedJobs(other, owner);
+  const complete = await signIn(owner);
+  // The owner turns the authenticator app on from this sign-in, through the
+  // sign-in service itself; the raised session lands in its jar.
+  const service = clientWithJar(complete.jar);
+  const enrolled = await service.auth.mfa.enroll({ factorType: "totp" });
+  if (enrolled.error) throw new Error(`enrol: ${enrolled.error.message}`);
+  const verified = await service.auth.mfa.challengeAndVerify({ factorId: enrolled.data.id, code: totp(enrolled.data.totp.secret) });
+  if (verified.error) throw new Error(`verify: ${verified.error.message}`);
+  sessions = {
+    "without the authenticator app": await signIn(other),
+    "with both codes": complete,
+    // A new sign-in after the authenticator app is on, stopped after the email code.
+    "with the email code only": await signIn(owner),
+  };
+
+  logStart = statSync(LOG).size;
+  for (const who of VISITORS) {
+    const jar: Jar | undefined = who === "signed out" ? undefined : sessions[who].jar;
+    for (const page of [...PAGES, APP_CODE, "/no/such/page"]) {
+      const address = page.replace("[id]", owner.itemId);
+      const reply = await fetch(new URL(address, BASE), { redirect: "manual", headers: jar ? { cookie: cookieHeader(jar) } : {} });
+      replies.set(`${who} ${page}`, { status: reply.status, location: reply.headers.get("location"), body: await reply.text() });
+    }
+  }
+}, 120_000);
+
+afterAll(async () => {
+  await deleteUser(owner);
+  await deleteUser(other);
+});
+
+/** The log once the server has written nothing more for half a second (at most 5 seconds). */
+async function settledLog(): Promise<string> {
+  let size = -1;
+  for (let waited = 0; waited < 5_000 && statSync(LOG).size !== size; waited += 500) {
+    size = statSync(LOG).size;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return readFileSync(LOG).subarray(logStart).toString("utf8");
+}
+
+describe("every page, for every kind of visitor", () => {
+  it("covers the pages of the build, the app-code step among them", () => {
+    expect(PAGES).toEqual(expect.arrayContaining(["/", "/settings", "/items/[id]", "/sign-in", "/sign-in/app-code"]));
+  });
+
+  it("draws what each visitor may see, so the pages that read the clock were rendered", () => {
+    const reply = (who: Visitor, page: string) => replies.get(`${who} ${page}`)!;
+    expect(reply("signed out", "/sign-in").status).toBe(200);
+    expect(reply("signed out", "/settings").status).toBe(307);
+    for (const who of ["without the authenticator app", "with both codes"] as const) {
+      expect(reply(who, "/settings").status, who).toBe(200);
+      expect(reply(who, "/settings").body, who).toContain("Authenticator app");
+    }
+    expect(reply("with both codes", "/items/[id]").status).toBe(200);
+    // The app-code step, drawn with its form, for the sign-in it is for.
+    for (const page of [APP_CODE, "/sign-in/app-code"]) {
+      expect(reply("with the email code only", page).status, page).toBe(200);
+      expect(reply("with the email code only", page).body, page).toContain("Check your authenticator app");
+    }
+    expect(new URL(reply("with the email code only", "/settings").location ?? "", BASE).pathname).toBe("/sign-in/app-code");
+  });
+
+  it("logs no prerender error", async () => {
+    const found = (await settledLog()).match(PRERENDER_ERROR) ?? [];
+    expect(found).toEqual([]);
+  });
+});

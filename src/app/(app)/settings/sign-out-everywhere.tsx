@@ -3,10 +3,22 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, KeyIcon, UploadIcon } from "@/components/icons";
+import { ClockIcon, CloseIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
 import { signOutEverywhere } from "@/lib/auth/actions";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
-import { IMPORT_LINE, PROBLEM_TEXT, runSignOutEverywhere, SHEET_PARAGRAPH, SIGNED_OUT_TEXT, tokenLine, WHEN_LINE, type Problem } from "@/lib/auth/sign-out-everywhere";
+import {
+  AUTHENTICATOR_LINE,
+  IMPORT_LINE,
+  pageParagraph,
+  PROBLEM_TEXT,
+  runSignOutEverywhere,
+  sheetParagraph,
+  SIGNED_OUT_TEXT,
+  tokenLine,
+  WHEN_LINE,
+  type AuthenticatorState,
+  type Problem,
+} from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 import { explainFailure } from "@/lib/tokens/call";
@@ -20,7 +32,6 @@ import { ErrorLine } from "./messages";
 // Nothing about the account or a session is put in an attribute or a live
 // region: the sheet says how many tokens there are, never their labels.
 
-const PARAGRAPH = "Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email.";
 const PARAGRAPH_CLASS = "mt-6 px-4 text-body-sm text-muted md:px-0";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
@@ -31,7 +42,8 @@ const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 export function SignOutEverywhereLoading() {
   return (
     <>
-      <p className={PARAGRAPH_CLASS}>{PARAGRAPH}</p>
+      {/* Whether the authenticator app is on is not known yet, so the words promise neither. */}
+      <p className={PARAGRAPH_CLASS}>{pageParagraph("unknown")}</p>
       <div aria-hidden="true" className="mx-4 mt-3 h-12 w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full" />
     </>
   );
@@ -43,6 +55,8 @@ type SignOutEverywhereProps = {
   activeTokens: number | null;
   /** An import is running or paused on this device. */
   importOnDevice: boolean;
+  /** Whether the authenticator app is on (USE-49): signing back in then needs its code too. */
+  authenticator: AuthenticatorState;
   /** The session is another account's now. No device was signed out. */
   onAccountChanged(): void;
   /** "See your capture tokens": the sheet has closed; show the token section. */
@@ -51,7 +65,7 @@ type SignOutEverywhereProps = {
   initial?: { open: boolean; busy?: boolean; problem?: Problem };
 };
 
-export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccountChanged, onSeeTokens, initial }: SignOutEverywhereProps) {
+export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authenticator, onAccountChanged, onSeeTokens, initial }: SignOutEverywhereProps) {
   const [open, setOpen] = useState(initial?.open ?? false);
   const [busy, setBusy] = useState(initial?.busy ?? false);
   const [problem, setProblem] = useState<Problem | null>(initial?.problem ?? null);
@@ -64,8 +78,8 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccou
   const cancel = useRef<HTMLButtonElement>(null);
   const danger = useRef<HTMLButtonElement>(null);
   // Hidden pages stay in the document, so every id is this sheet's own.
-  const ids = { heading: useId(), text: useId(), when: useId(), tokens: useId(), importing: useId() };
-  const describedBy = [ids.text, ids.when, ids.tokens, importOnDevice ? ids.importing : null].filter(Boolean).join(" ");
+  const ids = { heading: useId(), text: useId(), when: useId(), tokens: useId(), authenticator: useId(), importing: useId() };
+  const describedBy = [ids.text, ids.when, ids.tokens, authenticator === "on" ? ids.authenticator : null, importOnDevice ? ids.importing : null].filter(Boolean).join(" ");
   const tokens = tokenLine(activeTokens);
 
   // The message pushes the button down: keep the focused button in view.
@@ -134,7 +148,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccou
 
   return (
     <>
-      <p className={PARAGRAPH_CLASS}>{PARAGRAPH}</p>
+      <p className={PARAGRAPH_CLASS}>{pageParagraph(authenticator)}</p>
       <div className="mt-3 px-4 md:px-0">
         {/* Outlined, not red: a safety control that loses nothing saved. Red is kept for the sheet. */}
         <Button ref={opener} variant="outlined" onClick={() => setOpen(true)} className="w-auto!">
@@ -183,7 +197,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccou
               </button>
             </div>
             <p id={ids.text} className="mt-3 text-body-sm">
-              {SHEET_PARAGRAPH}
+              {sheetParagraph(authenticator)}
             </p>
             <div className="mt-3 space-y-2 text-meta text-muted">
               <p id={ids.when} className="flex items-start gap-2">
@@ -202,6 +216,13 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, onAccou
                   ) : null}
                 </div>
               </div>
+              {/* Read when the sheet opens: it matters most to someone who has lost the phone that holds the app. */}
+              {authenticator === "on" ? (
+                <p id={ids.authenticator} className="flex items-start gap-2">
+                  <PhoneIcon className="mt-px" />
+                  <span>{AUTHENTICATOR_LINE}</span>
+                </p>
+              ) : null}
               {importOnDevice ? (
                 <p id={ids.importing} className="flex items-start gap-2">
                   <UploadIcon className="mt-px" />

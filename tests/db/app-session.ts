@@ -49,7 +49,8 @@ export function withJar<T>(jar: Jar | undefined, run: () => T, headers: Record<s
   return requests.run({ jar: jar ?? new Map(), headers: new Headers(headers) }, run);
 }
 
-function clientWithJar(jar: Jar) {
+/** The sign-in service's own client on the jar's session, as the app's server makes it: what it changes lands in the jar. */
+export function clientWithJar(jar: Jar) {
   return createServerClient(local.url, local.anonKey, {
     cookieOptions,
     cookies: {

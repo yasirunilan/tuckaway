@@ -165,6 +165,26 @@ export function PhoneIcon(props: IconProps) {
   );
 }
 
+/** Points down; a disclosure turns it to point up while open. */
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="m5.5 8 4.5 4.5L14.5 8" />
+    </Icon>
+  );
+}
+
+/** A box with an arrow out of it: opens another app on the device. */
+export function OpenInAppIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="7" width="10" height="10" rx="1.5" />
+      <path d="M10 3.5h6.5V10" />
+      <path d="m16.5 3.5-7 7" />
+    </Icon>
+  );
+}
+
 export function ArrowLeftIcon(props: IconProps) {
   return (
     <Icon {...props}>

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { ACCOUNT_CHANGED_BODY, PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { decodeCursor, isCursorTime, isUuid, toCursorTime } from "@/lib/items/cursor";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -32,6 +33,12 @@ export type ExportDeps = {
   weeklyImageCap(): number | null;
   log(line: string): void;
   now(): number;
+  /**
+   * Whether the request's session is one the database refuses (ended, or
+   * not past the authenticator app), asked only before a server error is
+   * sent: it is then answered as signed out (src/lib/auth/session-ended.ts).
+   */
+  sessionEnded?(): Promise<boolean>;
 };
 
 /** `{"ids":[20 uuids]}` is under 800 bytes. */
@@ -110,7 +117,8 @@ async function handle(request: Request, deps: ExportDeps, event: ExportLogFields
     }
     // The error is not logged: a database error can quote a row.
     log({ outcome: "server_error" });
-    return refuse(500, "server_error");
+    // A session the database refuses gets the signed-out answer, never a server error.
+    return signedOutIfEnded(refuse(500, "server_error"), deps.sessionEnded);
   }
 }
 

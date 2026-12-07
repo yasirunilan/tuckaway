@@ -7,7 +7,7 @@ import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { isSameOrigin } from "./origin";
 import { getUser, type SessionUser } from "./session";
-import { sessionIsLive } from "./session-ended";
+import { sessionState } from "./session-ended";
 
 /**
  * Why a server function would not act.
@@ -38,12 +38,15 @@ export type CallerRefusal = "forbidden" | "signed_out" | "account_changed";
  *    account header, so the page passes it as an argument. Like the header it
  *    grants nothing: whose data is read or written is still decided by the
  *    session alone, and naming another account only gets a refusal.
- * 5. The database must not say the session has ended. The cookie's token is
- *    checked by its signature only, which stays good for up to an hour after
- *    "Sign out everywhere" (threat 121). `live` is the database's answer:
- *    true, or null when there was no usable answer, which is let through
- *    because the database still refuses the ended session's reads and
- *    writes. A function that acts with the service key must require `true`.
+ * 5. The database must not say the session has ended, or that it has given
+ *    only the email code on an account with an authenticator app (USE-49):
+ *    either is `signed_out`. The cookie's token is checked by its signature
+ *    only, which stays good for up to an hour after "Sign out everywhere"
+ *    (threat 121) and says nothing of the second step. `live` is the
+ *    database's answer: true for a clean `live`, or null when there was no
+ *    usable answer, which is let through because the database still refuses
+ *    such a session's reads and writes. A function that acts with the service
+ *    key, or changes the sign-in itself, must require `true`.
  */
 export async function checkCaller(owner: unknown): Promise<{ user: SessionUser; live: true | null } | { refused: CallerRefusal }> {
   const request = { headers: await headers() };
@@ -52,7 +55,7 @@ export async function checkCaller(owner: unknown): Promise<{ user: SessionUser; 
   const user = await getUser();
   if (!user) return { refused: "signed_out" };
   if (typeof owner !== "string" || owner !== user.id) return { refused: "account_changed" };
-  const live = await sessionIsLive(await createClient());
-  if (live === false) return { refused: "signed_out" };
-  return { user, live };
+  const state = await sessionState(await createClient());
+  if (state === "ended" || state === "second_factor_required") return { refused: "signed_out" };
+  return { user, live: state === "live" ? true : null };
 }

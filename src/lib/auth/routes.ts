@@ -1,5 +1,22 @@
 export const SIGN_IN_PATH = "/sign-in";
+/**
+ * The second step of sign-in, for an account with an authenticator app
+ * (USE-49). Not public: only a session that has given the email code and not
+ * yet the app code is let in.
+ */
+export const APP_CODE_PATH = "/sign-in/app-code";
 export const WORKER_RUN_PATH = "/api/worker/run";
+
+/**
+ * The request's session, as the proxy found it.
+ * - `none`: no session, or one that has ended.
+ * - `complete`: a session that reaches the account's data. A session the
+ *   database gave no usable answer about counts as this; the database still
+ *   refuses its data (threat 124).
+ * - `email_code`: a session that has given only the email code, on an account
+ *   with an authenticator app. It reaches the app-code step and nothing else.
+ */
+export type SessionKind = "none" | "complete" | "email_code";
 
 /**
  * Paths a signed-out visitor may open. Everything else needs a session.
@@ -49,6 +66,12 @@ export type RouteDecision =
 const ORIGIN = "http://tuckaway.invalid";
 const MAX_PATH_LENGTH = 2048;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+/**
+ * The only fragment a path after sign-in keeps: one section of a page, such
+ * as `#sign-in` on settings. It never reaches the server, and the page that
+ * reads it compares it with a fixed list (USE-49).
+ */
+const SECTION_FRAGMENT = /^#[a-z][a-z0-9-]{0,39}$/;
 
 function withoutTrailingSlash(pathname: string): string {
   return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
@@ -101,10 +124,17 @@ export function isFrameworkPage(pathname: string): boolean {
   return FRAMEWORK_PAGE_PATHS.includes(withoutTrailingSlash(decodeURIComponent(pathname)));
 }
 
+/** A path under the sign-in page: the email step itself, the app-code step, or any address beneath them. */
+function isSignInPath(pathname: string): boolean {
+  return pathname === SIGN_IN_PATH || pathname.startsWith(`${SIGN_IN_PATH}/`);
+}
+
 /**
  * Where to send someone after sign-in. Only a path on this site is accepted;
  * anything else becomes the home page, so a crafted link cannot send the owner
- * to another site.
+ * to another site, and nothing under the sign-in page is a place to land. A
+ * fragment is kept only when it names a section (`#sign-in`); any other is
+ * dropped and the path kept.
  */
 export function safeNextPath(input: unknown): string {
   if (typeof input !== "string" || input.length === 0 || input.length > MAX_PATH_LENGTH) return "/";
@@ -123,34 +153,67 @@ export function safeNextPath(input: unknown): string {
   // An encoded "//host" or backslash is harmless to this app but may not be to
   // whatever decodes the address next, so it is refused as well.
   if (decodedPath.includes("//") || decodedPath.includes("\\") || CONTROL_CHARACTERS.test(decodedPath)) return "/";
-  if (isPublicPath(url.pathname)) return "/";
+  if (isPublicPath(url.pathname) || isSignInPath(url.pathname) || isSignInPath(withoutTrailingSlash(decodedPath))) return "/";
 
-  return url.pathname + url.search;
+  return url.pathname + url.search + (SECTION_FRAGMENT.test(url.hash) ? url.hash : "");
+}
+
+/** The email step, leading back to `next` (already checked with safeNextPath). */
+export function signInPathFor(next: string): string {
+  return next === "/" ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`;
 }
 
 /**
- * The gate, as a pure function. Deny by default: a path needs a session
- * unless it is listed in PUBLIC_PATHS.
+ * Set on the email step by "Sign in again", "Use a different account" and
+ * "Start again" (USE-49), whose design has the email field take focus. It
+ * carries nothing else, so a link that sets it only moves the cursor.
  */
-export function decideRoute(pathname: string, signedIn: boolean, search = ""): RouteDecision {
+export const SIGN_IN_AGAIN_PARAM = "again";
+
+/** The email step after "Sign in again" and its kin: leading back to `next`, with the email field focused. */
+export function signInAgainPathFor(next: string): string {
+  const path = signInPathFor(next);
+  return `${path}${path.includes("?") ? "&" : "?"}${SIGN_IN_AGAIN_PARAM}=1`;
+}
+
+/** The app-code step, leading back to `next` (already checked with safeNextPath). */
+export function appCodePathFor(next: string): string {
+  return next === "/" ? APP_CODE_PATH : `${APP_CODE_PATH}?next=${encodeURIComponent(next)}`;
+}
+
+/** Where the page at this address leads after sign-in: its own `next`, checked. */
+function nextOf(search: string): string {
+  return safeNextPath(new URLSearchParams(search).get("next"));
+}
+
+/**
+ * The gate, as a pure function. Deny by default: a path needs a complete
+ * session unless it is listed in PUBLIC_PATHS. A session that has given only
+ * the email code reaches the app-code step and the public paths, and nothing
+ * else; the proxy passes it on to a public path without its cookies.
+ */
+export function decideRoute(pathname: string, session: SessionKind, search = ""): RouteDecision {
+  const page = !isApiPath(pathname) && withoutTrailingSlash(pathname);
+  if (page === APP_CODE_PATH) {
+    if (session === "email_code") return { action: "continue" };
+    // Finished: where the sign-in was leading. Not started: the email step first.
+    return { action: "redirect", to: session === "complete" ? nextOf(search) : signInPathFor(nextOf(search)) };
+  }
   if (isPublicPath(pathname)) {
     // Only the sign-in page is pointless with a session. A public endpoint
     // answers the same whoever calls it.
-    const isSignIn = withoutTrailingSlash(pathname) === SIGN_IN_PATH;
-    return signedIn && isSignIn ? { action: "redirect", to: "/" } : { action: "continue" };
+    if (page !== SIGN_IN_PATH || session === "none") return { action: "continue" };
+    return { action: "redirect", to: session === "complete" ? "/" : appCodePathFor(nextOf(search)) };
   }
   // No route can have an address that cannot be decoded. A signed-in caller
   // gets the answer any unknown address gets; a signed-out one gets, below,
   // what every other address gets, so the two cannot be told apart.
-  if (signedIn) {
+  if (session === "complete") {
     return isDecodablePath(pathname) && !isFrameworkPage(pathname) ? { action: "continue" } : { action: "not_found", api: isApiPath(pathname) };
   }
   // A program calling an endpoint needs a status code, not a sign-in page.
   if (isApiPath(pathname)) return { action: "unauthorized" };
 
   const next = safeNextPath(pathname + search);
-  return {
-    action: "redirect",
-    to: next === "/" ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`,
-  };
+  return { action: "redirect", to: session === "email_code" ? appCodePathFor(next) : signInPathFor(next) };
 }

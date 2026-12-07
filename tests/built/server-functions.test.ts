@@ -19,6 +19,17 @@ describe("the build's server functions", () => {
     expect(onSignIn.map((entry) => [entry.filename, entry.exportedName])).toEqual([["src/lib/auth/actions.ts", "verifyCode"]]);
   });
 
+  // USE-49: the app-code step checks the code from the authenticator app, and
+  // "Use a different account" and "Start again" end what is left of the
+  // sign-in. Nothing there asks for a code either.
+  it("give the app-code step exactly two: checking an app code, and starting again", () => {
+    const onStep = functions.filter((entry) => Object.keys(entry.workers ?? {}).includes("app/sign-in/app-code/page"));
+    expect(onStep.map((entry) => [entry.filename, entry.exportedName]).sort()).toEqual([
+      ["src/lib/auth/actions.ts", "signInAgain"],
+      ["src/lib/auth/actions.ts", "verifyAppCode"],
+    ]);
+  });
+
   it("include none that asks for a code", () => {
     // Fails closed: the list is read and has entries.
     expect(functions.length).toBeGreaterThan(0);
