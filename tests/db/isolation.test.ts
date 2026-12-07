@@ -102,6 +102,10 @@ describe("a signed-in user", () => {
     const attempts = await Promise.all([
       a.client.from("item_content").update({ title: "forged" }).eq("item_id", a.itemId),
       a.client.from("item_content").delete().eq("item_id", a.itemId),
+      // The owner's own corrections go through correct_item alone (USE-50).
+      a.client.from("item_content").update({ owner_title: "forged" }).eq("item_id", a.itemId),
+      a.client.from("item_content").update({ owner_tags_added: ["forged"], owner_tags_removed: [] }).eq("item_id", a.itemId),
+      a.client.from("item_content").update({ owner_changed_at: new Date().toISOString() }).eq("item_id", a.itemId),
       a.client.from("item_embeddings").insert({ item_id: a.imageItemId, user_id: a.id, model: "m", dimensions: 1, embedding: "[1]" }),
       // A hash of the right shape, so it is the missing privilege that refuses this and not the format check.
       a.client.from("capture_tokens").insert({ user_id: a.id, token_hash: "f".repeat(64), label: "forged" }),

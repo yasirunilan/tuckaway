@@ -63,6 +63,48 @@ describe("every table, including ones added in future", () => {
     expect(updatable.map((row) => row.column_name)).toEqual(["attempts", "last_error", "lock_token", "locked_at", "run_after", "status"]);
   });
 
+  it("lets signed-in users only read item_content, and the service role write the AI's columns only (USE-50)", async () => {
+    // The owner's corrections go through correct_item alone, and the worker's
+    // key can never replace one (threats 10 and 161).
+    const users = await sql`
+      select privilege_type from information_schema.role_table_grants
+      where table_schema = 'public' and table_name = 'item_content' and grantee = 'authenticated' order by 1`;
+    expect(users.map((row) => row.privilege_type)).toEqual(["SELECT"]);
+    const userColumns = await sql`
+      select column_name, privilege_type from information_schema.role_column_grants
+      where table_schema = 'public' and table_name = 'item_content' and grantee = 'authenticated' and privilege_type <> 'SELECT'`;
+    expect(userColumns).toEqual([]);
+    const table = await sql`
+      select privilege_type from information_schema.role_table_grants
+      where table_schema = 'public' and table_name = 'item_content' and grantee = 'service_role' order by 1`;
+    expect(table.map((row) => row.privilege_type)).toEqual(["DELETE", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE"]);
+    const columns = await sql`
+      select privilege_type, array_agg(column_name::text order by column_name) as columns from information_schema.role_column_grants
+      where table_schema = 'public' and table_name = 'item_content' and grantee = 'service_role' and privilege_type in ('INSERT', 'UPDATE')
+      group by privilege_type order by 1`;
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      { privilege_type: "INSERT", columns: ["extracted_text", "item_id", "item_type", "model", "summary", "tags", "title", "user_id"] },
+      { privilege_type: "UPDATE", columns: ["extracted_text", "item_type", "model", "summary", "tags", "title"] },
+    ]);
+  });
+
+  it("keeps the owner's title and tag rules as table checks, run by functions only the service role may call (USE-50)", async () => {
+    const checks = await sql`
+      select conname from pg_constraint where conrelid = 'public.item_content'::regclass and conname like 'item_content_owner_%' order by 1`;
+    expect(checks.map((row) => row.conname)).toEqual(["item_content_owner_tags_added_are_plain", "item_content_owner_tags_apart", "item_content_owner_tags_removed_bounded", "item_content_owner_title_is_plain"]);
+    const rules = await sql`
+      select p.proname as name, p.provolatile = 'i' as immutable, p.prosecdef as definer,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('anon', p.oid, 'execute') as anon
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'private' and p.proname in ('is_plain_title', 'is_owner_tag', 'are_owner_tags', 'are_removed_tags', 'effective_tags')
+      order by 1`;
+    expect(rules.map((row) => ({ ...row }))).toEqual(
+      ["are_owner_tags", "are_removed_tags", "effective_tags", "is_owner_tag", "is_plain_title"].map((name) => ({ name, immutable: true, definer: false, service_role: true, authenticated: false, anon: false })),
+    );
+  });
+
   it("only has policies that compare user_id with the signed-in user", async () => {
     const policies = await sql`
       select tablename, policyname, roles::text[] as roles, coalesce(qual, with_check) as rule
@@ -92,6 +134,7 @@ describe("the rest of the schema", () => {
   const API_FUNCTIONS = [
     { name: "ai_budget_for_me", arguments: "", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
+    { name: "correct_item", arguments: "p_item_id uuid, p_title text, p_tags_added text[], p_tags_removed text[]", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
@@ -102,8 +145,8 @@ describe("the rest of the schema", () => {
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
-  // tests/db/imports.test.ts, tests/db/delete.test.ts). Never a user.
-  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], check_import: ["p_import_id"], delete_item: ["p_item_id"] };
+  // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts). Never a user.
+  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], check_import: ["p_import_id"], delete_item: ["p_item_id"], correct_item: ["p_item_id"] };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
     const functions = await sql`

@@ -3950,7 +3950,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 
 The owner can change an item's title and add or remove its tags, from the item page. The AI's title and tags are kept; the owner's are stored beside them, and the item page, home and search show the owner's wherever there are any. A correction never calls an AI provider, so it works the same on every item and in every state: on items not analyzed, while "Don't analyze new items" is on, at the daily AI limit and with the AI credit run out. The mechanics are in the architect's plan in USE-50 ("Agent notes: architect's plan"). This section follows the plan as the architect revised it on 7 December 2026, after this design was first merged.
 
-Designed, not built.
+Built in USE-50. Not yet checked on the owner's Android phone (see [Open points (USE-50)](#open-points-use-50)).
 
 Updated the same day for that revision: a save sends the tags added and the tags removed, never the whole list ([2d](#2d-save-cancel-and-leaving)); after a server error or no usable answer, the page reads the item once before it says "Couldn't save" ([section 3](#3-saving-and-the-answers)); the title and each tag are made NFC before they are compared or checked ([2a](#2a-the-title-field), [2b](#2b-the-tags)); and the sheet can open with more than 20 tags, so the 20-tag message has new words ([2c](#2c-messages-before-sending)).
 
