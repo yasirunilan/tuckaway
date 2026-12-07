@@ -4,7 +4,7 @@ Status: 7 December 2026. The design system is set and the sign-in, home, search,
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
-Also designed but not built: the authenticator app as a second step at sign-in (USE-49), see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49); and big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
+Also designed but not built: the authenticator app as a second step at sign-in (USE-49), see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49); big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56); and correcting an item's title and tags (USE-50), see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
 ## How to use this file
 
@@ -113,6 +113,13 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Home - Imports paused, other saves still read | `9f1513be4baa4f59bbd4d66f3e0f7fb6` | USE-56 |
 | Home - Imports paused, dark | `c4642cab6e7e44eab6de2701c91dbb84` | USE-56 (dark theme) |
 | Home - Imports paused, estimate in line 2 (variant, not taken) | `57ee208d73f846d0b3f95ad1ebe77524` | USE-56 (variant, not taken) |
+| Item - Link, ready, edited | `20bbf516de554ba980760dde46fa990b` | USE-50 |
+| Item - Edit title and tags | `cc859a53d5eb4a2291ff29322fef4ce2` | USE-50 |
+| Item - Edit title and tags, errors | `8098844e764c4264b2df6830579cd779` | USE-50 |
+| Item - Edit title and tags, couldn't save, dark | `a94464b04e21423693b04fa9b3811d7d` | USE-50 (dark theme) |
+| Item - Link, not analyzed, your title and tags | `54ca06edba344dcf8f3c307250cd3d5d` | USE-50 |
+| Item - Edit at the end of the page (variant, not taken) | `e153d1df43d545e5b339f6f2ed35cd59` | USE-50 (variant, not taken) |
+| Item - Edit title and tags, more than 20 tags | `6201b5cfbfa245d8bbcd0dc4923c0361` | USE-50 |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -126,6 +133,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - The first generation of "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" (USE-58) timed out on 7 December 2026 and returned no id. The screen in the table above was then made as a variant of "Export - Part 2 of 5 ready to save", which is unchanged. If a second screen with the USE-58 title appears later, it can be deleted; `84e2aecf8939416a8707cdab77308e16` is the one to use.
 - Three generations of "Sign in - Code, service busy" (USE-31) timed out on 7 December 2026 and returned no id; the one in the table above was then made as a variant of "Sign in - Code, 10 digits, wait 30 minutes". Up to three more screens with that title may appear later and can be deleted.
 - Five USE-49 generations timed out on 7 December 2026 and returned no id: "Sign in - App code" three times, "Settings - Sign-in, authenticator app off" once and "Settings - Enter the code from your app, wrong code" once. The screens in the table above were then made as variants of existing screens. Copies with those titles may appear later and can be deleted; the ids in the table are the ones to use. Two older USE-49 screens can be deleted too: `7764aea3848748c39b96efbb61596ba6` ("Settings - Sign-in, authenticator app off") and `9dfc94f42e3d461fbbc7659b91a6087b` ("Sign in - App code, timed out") have older words, and were edited into the screens in the table.
+- Three USE-50 generations timed out on 7 December 2026 and returned no id: "Item - Edit title and tags" (a first try, from a prompt), "Item - Image, not analyzed, your title and tags" and "Item - Edit title and tags, desktop". The sheet in the table above was then made as a variant of "Item - Delete confirm", and the not-analyzed state as a link instead of an image. If screens with those three titles appear later: the sheet copy can be deleted (`cc859a53d5eb4a2291ff29322fef4ce2` is the one to use); the image and desktop ones may be kept and added to the table if they match [the USE-50 section](#correcting-an-items-title-and-tags-use-50), which specifies both in words either way.
 
 ## Design system
 
@@ -992,7 +1000,7 @@ On this device: the same clean-up as "Sign out" (marker, import records, share i
 
 ## Item detail (USE-21)
 
-One page per saved item, at `/items/<id>`. It is a reading page: everything the app knows about the item, top to bottom in one column, with two actions (open the link, copy the link). Trying a failed item again is a separate issue; its design is under [Trying again](#trying-again-separate-issue). Nothing on it can be edited. "Delete item" at the end of the page is under [Delete an item](#delete-an-item-use-45).
+One page per saved item, at `/items/<id>`. It is a reading page: everything the app knows about the item, top to bottom in one column, with two actions (open the link, copy the link). Trying a failed item again is a separate issue; its design is under [Trying again](#trying-again-separate-issue). Nothing on it can be edited but the title and tags, through "Edit title and tags" under the header (USE-50, designed, not built; see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50)). "Delete item" at the end of the page is under [Delete an item](#delete-an-item-use-45).
 
 Everything that came from a page, a picture or a model is shown as plain text. That is the title, the summary, the tags, the read text, and also the address. The owner's note and a token label are treated the same way.
 
@@ -1028,6 +1036,8 @@ Order for every kind:
 | Link | 1, 4, 5, 6, 7, 8. Stitch: Item - Link, ready | 1, 2, 4, 5 | 1, 2, 4, 5. Stitch: Item - Link, failed, without its "Try again" button | 1, 4, 5, 9 |
 | Image | 1, 3, 5, 6, 7, 8. Stitch: Item - Image, ready | 1, 2, 3, 5 | 1, 2, 3, 5 | 1, 3, 5, 9 |
 | Note | 1, 5, 6, 7 | 1, 2, 5 | 1, 2, 5 | 1, 5, 9 |
+
+USE-50 (designed, not built) adds the edited line and "Edit title and tags" to the header, and shows the tags (7) in every status when there are any; the not-analyzed line then takes the place of 6 and 8 only. See [1. The item page](#1-the-item-page).
 
 ### Header
 
@@ -1185,10 +1195,12 @@ Every block of saved text sets its own reading direction from its content, and l
 | Signed out, message | You've been signed out. Sign in again to continue. |
 | Signed out, action | Sign in again |
 
+The failed and not-analyzed paragraphs change once the owner gives the item a title or tags (USE-50): see [Words that change with the owner's title and tags](#words-that-change-with-the-owners-title-and-tags).
+
 ### Headings, names and focus
 
 - Headings: the title is the only `h1`. Each section label is an `h2`. The link block and the image block each start with a visually hidden `h2`, "Link" and "Image".
-- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45).
+- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45). USE-50 (designed, not built) puts "Edit title and tags" straight after "Back".
 
 | Control | Name a screen reader hears |
 |---|---|
@@ -1247,11 +1259,11 @@ Not rendered. From 768px the page sits in the same 640px centred column as home.
 - No control is shown that does nothing on the page it is on. Save shows on home only.
 - No attribute ever carries saved data.
 - The tab title never holds the item's title.
-- No edit, share or "don't analyze" control, and no menu that would hold one. The one delete control is "Delete item" at the end of the page, as in [Delete an item](#delete-an-item-use-45).
+- No share or "don't analyze" control, and no menu that would hold one. The one edit control is "Edit title and tags" under the header, for the title and tags only (USE-50, designed, not built). The one delete control is "Delete item" at the end of the page, as in [Delete an item](#delete-an-item-use-45).
 
 ### Not designed in this issue
 
-Deleting an item (designed since in [Delete an item](#delete-an-item-use-45)); editing the note, title, summary or tags; changing "don't analyze" after saving; sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
+Deleting an item (designed since in [Delete an item](#delete-an-item-use-45)); editing the note, title, summary or tags (the title and tags designed since in [USE-50](#correcting-an-items-title-and-tags-use-50)); changing "don't analyze" after saving; sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
 
 ### Open points for this issue
 
@@ -1370,12 +1382,13 @@ Rules, applied in this order:
 |---|---|
 | note | your note |
 | description | the description |
+| description, on a row that is pending, failed or marked "Not analyzed" (USE-50, designed, not built) | your tags |
 | text, on a link | the page text |
 | text, on an image | the text in the image |
 | text, on anything else | the saved text |
 | link | the link |
 
-Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning".
+Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning". With USE-50: "Found in your tags", "Found in your note and your tags".
 
 ### Copy
 
@@ -3933,6 +3946,431 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - **"Remember this device"** is not designed: every sign-in asks for both codes, and sessions last until they are signed out.
 - **Passkeys** are out of scope; they would close threat 153.
 
+## Correcting an item's title and tags (USE-50)
+
+The owner can change an item's title and add or remove its tags, from the item page. The AI's title and tags are kept; the owner's are stored beside them, and the item page, home and search show the owner's wherever there are any. A correction never calls an AI provider, so it works the same on every item and in every state: on items not analyzed, while "Don't analyze new items" is on, at the daily AI limit and with the AI credit run out. The mechanics are in the architect's plan in USE-50 ("Agent notes: architect's plan"). This section follows the plan as the architect revised it on 7 December 2026, after this design was first merged.
+
+Designed, not built.
+
+Updated the same day for that revision: a save sends the tags added and the tags removed, never the whole list ([2d](#2d-save-cancel-and-leaving)); after a server error or no usable answer, the page reads the item once before it says "Couldn't save" ([section 3](#3-saving-and-the-answers)); the title and each tag are made NFC before they are compared or checked ([2a](#2a-the-title-field), [2b](#2b-the-tags)); and the sheet can open with more than 20 tags, so the 20-tag message has new words ([2c](#2c-messages-before-sending)).
+
+The owner decided the plan's five questions on 7 December 2026, all as recommended (recorded on USE-50 in the comment "Owner's decisions, 7 December 2026"). This design follows them; see [Decided by the owner (USE-50)](#decided-by-the-owner-use-50).
+
+1. A correction does not remake the item's search-by-meaning vector (decision 90).
+2. Tags the owner adds are English only; the title can be in any language (decision 91).
+3. When the item is described again, the owner's title stays, the tags they added stay, the tags they removed stay removed, and the AI's new tags join them (decision 92).
+4. The export keeps the AI's description and adds an `edited` field (decision 93). Nothing on screen.
+5. No "use the original" in this issue (decision 94).
+
+Stitch, phone width and light theme unless the title says otherwise: Item - Link, ready, edited; Item - Edit title and tags; Item - Edit title and tags, errors; Item - Edit title and tags, couldn't save, dark; Item - Edit title and tags, more than 20 tags; Item - Link, not analyzed, your title and tags; Item - Edit at the end of the page (variant, not taken). All seven were checked by eye; where they differ from this section is under [Stitch drift](#stitch-drift). The other states, desktop included, are in the tables below, in words.
+
+Copy in the tables is exact. `{n}` is a number in digits, with a comma for thousands (1,250). `{tag}` is a tag as the sheet shows it. `{c}` is one character as the owner typed it. `{k}` is how many tags to remove before one can be added, in digits: the tags in the sheet's list less 19.
+
+### Decisions
+
+- **One control for both, under the header, in every status.** "Edit title and tags" sits directly under the title and its metadata, so the way to fix a title is beside the title, and its words say the tags are fixed there too. It is there for ready, pending, failed and not-analyzed items alike: the owner may want to name an item the AI never read. Never on home rows or search rows: a row is one link (USE-32).
+- **A sheet, not editing in place.** The title is at the top of the page and the tags far below it. One sheet holds both, with "Save" at the bottom, in thumb reach. It is the house Sheet, as for saving and for tokens.
+- **The owner's words are marked by one quiet line.** "You edited the title and tags." in the header, like the token line "Added with …". Months later it says which words are the owner's, and why "Try again" did not change a title they wrote. "Written automatically. It may be wrong." stays under the summary only.
+- **Tags are plain words in the sheet, as on the page.** Only the small cross after each tag is a control. No chips and no pills anywhere.
+- **Checked before sending, in plain words.** Checks run when a tag is added and when "Save" is pressed. Each message says exactly what is wrong: the empty title, the number of characters, or the one character a tag can't use. Never a list of allowed characters or ranges.
+- **Leaving without "Save" changes nothing and asks nothing.** "Cancel", the close button, Escape and a tap on the scrim close the sheet and drop the changes. What is lost is a few words; a "Discard changes?" question would add a step to every cancel.
+- **Nothing in the sheet mentions analysis, limits or credit.** One line says the opposite: changes are never sent to an AI provider.
+- **Search says "your tags" where there is no description.** On a row that is pending, failed or not analyzed, a match in the tags can only be in the owner's tags, and "Found in the description" would contradict the item page, which says there is none.
+- **Adding stops at 20 tags in the list, and nothing else does.** After a later description the sheet can open with up to 40 tags: up to 20 from the AI and up to 20 of the owner's (decision 92). Such a list can be saved as it is, with tags removed, or with a new title. A tag can be added only while the list has fewer than 20, and the message says how many to remove. The page cannot tell the owner's tags from the AI's, so it counts them all. Then a save it allows never asks the database to keep more than 20 tags of the owner's, the most the plan keeps.
+
+Where the control sits:
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Under the header | A text button "Edit title and tags" with a pencil icon, under the metadata. Stitch: Item - Link, ready, edited | **Taken** (designer's recommendation). Beside the title, the part most often wrong; the same place in every status; one stop in the tab order |
+| B. At the end of the page | An outlined button "Edit title and tags" above "Delete item". Stitch: Item - Edit at the end of the page (variant, not taken) | Not taken. On a long page it is screens away from the title it changes. Its one advantage is a quieter top of the page |
+| C. A pencil beside the title | A 44px icon button at the right of the title | Not taken. An icon alone does not say that tags are edited there too, and at 320px and 200% text it takes width from the title |
+| D. One control each | "Edit" by the title and "Edit tags" under the tags | Not taken. The tags section is not shown in every status, so the controls would change with the status, and two controls would open one sheet |
+
+Where the editing happens:
+
+| Variant | Verdict |
+|---|---|
+| A sheet; from 768px the 480px dialog | **Taken** (designer's recommendation). Both parts together, "Save" in thumb reach, the house pattern |
+| In place: the title turns into a field and the tags into an editor where they are | Not taken. The two are far apart, so one "Save" would be far from one of them, and the page would show the old tags and the editor at once |
+| A page of its own, `/items/<id>/edit` | Not taken. It puts a history step between the item and home, which breaks "Back returns to where the person was" (USE-21) |
+
+Marking the owner's words:
+
+| Variant | Verdict |
+|---|---|
+| One line in the header: "You edited the title and tags." | **Taken** (designer's decision; the owner may change it) |
+| Nothing | Not taken. After "Try again", or a later "Analyze this" (USE-61), the owner could not tell why the title did not change |
+| A mark on each tag the owner added | Not possible. The item reply says only whether the title and the tags were changed (`titleChanged`, `tagsChanged`), never which tag came from whom |
+
+A sheet that opens with more than 20 tags:
+
+| Variant | Verdict |
+|---|---|
+| Adding waits until the list has fewer than 20; removing, the title and "Save" never wait. Stitch: Item - Edit title and tags, more than 20 tags | **Taken** (designer's decision; the owner may change it). It counts what the owner can see, so the message can say exactly how many to remove, and a save the sheet allows is not refused for its number of tags |
+| Count only the owner's own tags, as the database does | Not possible. The item reply does not say which tags are the owner's, so the sheet could not count them, and the owner could not tell which to remove |
+| Allow up to 40 in the sheet, and let the database refuse a save that passes its limit | Not taken. The refusal could not say why, or which tag to remove |
+| The list must come down to 20 before any save | Not taken. Fixing a title would wait on tags the AI added |
+
+### 1. The item page
+
+Stitch: Item - Link, ready, edited; Item - Link, not analyzed, your title and tags.
+
+#### The header
+
+[The header of USE-21](#header) gains two parts at its end:
+
+| Part | Spec |
+|---|---|
+| Title, metadata line, token line | Unchanged. The title is the owner's when they set one, else the AI's, else the host or the kind word, as today. For an item marked "don't analyze", never the AI's |
+| Edited line | Only when the owner has changed the title or the tags (`titleChanged`, `tagsChanged`). 4px below the line above it. `meta`, `muted`, no icon. A text node in a `p` |
+| "Edit title and tags" | In every status of a loaded item. 4px below the header's last line. A text button: a 16px outline pencil icon, 6px gap, then the words in `label` size, weight 500, `accent`. At least 44px tall, as wide as its content, left aligned with the title, not underlined. Hover and pressed: `accent-hover`. Focus: the usual 2px `accent` outline with 2px offset. Its accessible name is its visible words |
+
+| Element | Text |
+|---|---|
+| Edited line, the title changed | You edited the title. |
+| Edited line, the tags changed | You edited the tags. |
+| Edited line, both | You edited the title and tags. |
+| The control | Edit title and tags |
+
+- Not shown where the page shows no item: loading, "Couldn't load this item", "Page not found" and the out-of-date notice, as for "Delete item".
+- The status block of a pending or failed item follows 20px below the control.
+- "You edited the tags." stays when the owner has removed every tag; the tags section is then left out, as any part with nothing to show.
+
+#### Tags in every status
+
+Today the tags section shows on ready, analyzed items only. It now shows whenever the item has tags to show, in every status. The order of USE-21 becomes:
+
+1. Header: title, metadata line, token line, edited line, "Edit title and tags"
+2. Status block (pending or failed)
+3. Image block
+4. Link block
+5. Your note
+6. Summary
+7. Tags, in every status, when there are any
+8. Read text
+9. Not-analyzed paragraph, in place of 6 and 8 (no longer of 7)
+10. "Delete item"
+
+| Kind | Ready | Pending | Failed | Not analyzed |
+|---|---|---|---|---|
+| Link | 1, 4, 5, 6, 7, 8 | 1, 2, 4, 5, 7 | 1, 2, 4, 5, 7 | 1, 4, 5, 7, 9 |
+| Image | 1, 3, 5, 6, 7, 8 | 1, 2, 3, 5, 7 | 1, 2, 3, 5, 7 | 1, 3, 5, 7, 9 |
+| Note | 1, 5, 6, 7 | 1, 2, 5, 7 | 1, 2, 5, 7 | 1, 5, 7, 9 |
+
+"Delete item" (10) ends every column, as today. The tags section is as [Text sections](#text-sections) has it: plain words separated by " · ", a list named "Tags", nothing that looks pressable.
+
+#### Words that change with the owner's title and tags
+
+The failed paragraph and the not-analyzed paragraph say what is missing. Once the item has tags, or a title the owner gave it, part of that stops being true. The pending paragraph ("The summary and tags will show here when it's done. That can take a few minutes.") stays: the AI's tags join the owner's when it is done.
+
+The failed paragraph, in the status block:
+
+| Kind | No tags to show (unchanged) | Tags to show |
+|---|---|---|
+| Link | The link is saved, but the page couldn't be read. There is no summary, tags or page text. | The link is saved, but the page couldn't be read. There is no summary or page text. |
+| Image | The image is saved, but it couldn't be read. There is no summary, tags or text from it. | The image is saved, but it couldn't be read. There is no summary or text from it. |
+| Note | The note is saved, but it couldn't be read. There is no summary or tags. | The note is saved, but it couldn't be read. There is no summary. |
+
+The not-analyzed paragraph. The first row of each kind is [USE-54's words](#6-item-page-the-not-analyzed-paragraph), unchanged. Stitch: Item - Link, not analyzed, your title and tags.
+
+| Kind | The owner gave it | Text |
+|---|---|---|
+| Link | Nothing | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. |
+| Link | A title | Not analyzed. There is no summary, tags or page text, and search finds this only by its link, your note and your title. |
+| Link | Tags | Not analyzed. There is no summary or page text, and search finds this only by its link, your note and your tags. |
+| Link | A title and tags | Not analyzed. There is no summary or page text, and search finds this only by its link, your note, your title and your tags. |
+| Image | Nothing | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. |
+| Image | A title | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note and your title. |
+| Image | Tags | Not analyzed. There is no summary or text from the image, and search finds this only by your note and your tags. |
+| Image | A title and tags | Not analyzed. There is no summary or text from the image, and search finds this only by your note, your title and your tags. |
+| Note | Nothing, or a title | Not analyzed. There is no summary or tags. |
+| Note | Tags, with or without a title | Not analyzed. There is no summary. |
+
+- "A title" means `titleChanged`. "Tags" means the page has tags to show; on an item marked "don't analyze" those are only ever the owner's.
+- A failed item marked "don't analyze" shows both paragraphs, each by its own table.
+- "Written automatically. It may be wrong." stays under the summary only, never under the title or the tags, whoever wrote them.
+
+#### Other places the title shows
+
+- **Home and search rows** show the owner's title as they show any title, cut at two lines. Nothing on a row says it was edited.
+- **The tab title** stays "Saved item".
+- **Back to home or search.** After a save, the row shows the new title when the owner goes back, without loading again (the plan's `noteSeen`). Search results on screen keep their rows, with the new title, until the next search, even if the item no longer matches.
+
+### 2. The edit sheet
+
+Stitch: Item - Edit title and tags; Item - Edit title and tags, errors; Item - Edit title and tags, couldn't save, dark.
+
+"Edit title and tags" opens the Sheet; from 768px, the 480px dialog. Top to bottom:
+
+| Element | Measurement and style |
+|---|---|
+| Header row | The heading on the left in `heading`; the 44px close button on the right. The heading is focusable from code (`tabindex="-1"`, no outline) |
+| Title label | 16px below. `label`, weight 500, `foreground` |
+| Title field | 8px below. The [wrapping title field](#10-new-parts): `surface`, 1px `border-strong`, 6px radius, 16px side padding, `body`, at least 3.25rem tall, growing with its text |
+| Title message | 8px below the field, when there is one: the Text field's error |
+| Tags label | 24px below the field or its message. `label`, weight 500, `foreground`. It is the `legend` of the tags `fieldset` |
+| Tag list | 8px below. The [tag editor list](#10-new-parts). With no tags, "No tags." in `body-sm`, `muted`, in its place |
+| Add row | 8px below. The add field (the Text field, at least 3.25rem tall, no visible label) taking the width that is left, and 8px to its right "Add": **Button, outlined**, at the field's height, as wide as its label plus 16px side padding. When the field would be narrower than 10rem, "Add" drops below it, 8px down, left aligned |
+| Tags helper or message | 8px below the add row. The helper in `meta`, `muted`. A message replaces it, as the Text field's error replaces its helper, and the add field takes the 2px `danger` border |
+| Privacy line | 16px below. A 16px padlock icon in `muted`, aligned with the first line, 8px gap, text in `meta`, `muted` |
+| Error area | Empty until a save fails. 24px below the privacy line, then 12px above "Save". Error icon and the message in `label`, `danger`. An alert region |
+| "Save" | 24px below the privacy line, or 12px below the error area. **Button, primary**, full width |
+| "Cancel" | 12px below. **Button, outlined**, 48px tall, full width |
+| Bottom | 16px plus the safe area, as every sheet |
+
+| Element | Text |
+|---|---|
+| Heading | Edit title and tags |
+| Close button, accessible name | Close |
+| Title label | Title |
+| Tags label | Tags |
+| No tags | No tags. |
+| A tag's remove button, accessible name | Remove {tag} |
+| Add field, accessible name (a visually hidden label) | Add a tag |
+| Add button | Add |
+| Add button, accessible name | Add tag |
+| Tags helper | Use English words. Tags become lower case when you add them. To add several, separate them with commas. |
+| Tags helper, after a repeat | Already a tag. |
+| Privacy line | Changes you make here are never sent to an AI provider. |
+| Primary button | Save |
+| Primary button while saving | Saving… |
+| Outlined button | Cancel |
+
+- **No placeholder anywhere in the sheet**, and no saved text in any attribute. The title field's value is the one place where saved text is a form value.
+- **"Add tag"** is the visible "Add" and a visually hidden " tag" inside the button. **"Remove {tag}"** is a visually hidden "Remove " and the tag, as text, inside the button, which shows only its cross. Never an `aria-label` with a tag in it.
+
+#### 2a. The title field
+
+| Behaviour | Spec |
+|---|---|
+| Starts with | The title the page shows, when it is a title: the owner's or the AI's. Empty when the page shows the host or a kind word ("Note", "Image", "Link") because there is no title. On an item marked "don't analyze", the owner's title or nothing |
+| Shape | One line of text that wraps so all of it shows: a one-row `textarea` that grows with its text up to five lines, then scrolls inside. At 320px a 200-character title can be read whole while it is edited. Not resizable by hand |
+| Line breaks | It never holds one. Line breaks and tabs that are pasted become single spaces as they arrive |
+| Enter | Moves focus to the add field (`enterkeyhint="next"`). It never saves: on Android the keyboard's action key is often pressed only to close the keyboard |
+| Length | Not limited while typing (no `maxlength`). A title over 200 characters gets its message when "Save" is pressed |
+| Attributes | `dir="auto"`, `autocapitalize="sentences"`, `autocomplete="off"`, spell checking on, `name="title"` |
+| Changed | When the title as it would be saved differs from the text the field started with, after the same steps on both: made NFC, each run of line breaks and tabs turned into one space, then trimmed. Only a changed title is checked and sent |
+
+- A title that started empty and is still empty has not changed: nothing about the title is sent.
+- An AI title over 200 characters, or one holding a hidden character, can stay as it is. Once the owner edits it, it must meet the rules and gets the message.
+- **NFC** joins an accent typed as a separate mark to its letter. Two titles that differ only in that look exactly alike, so they count as the same: an AI title the owner did not touch is never sent, whatever form it is stored in.
+
+#### 2b. The tags
+
+| Behaviour | Spec |
+|---|---|
+| The list | The tags the page shows, in its order. A new tag goes at the end |
+| Adding | "Add", Enter in the add field, a comma typed or pasted, or "Save" with text in the add field. Each part between commas becomes one tag. The field empties, and focus is in it, also after a press on "Add", so the next tag can be typed |
+| Before checking | Each part is made NFC, so an accent typed as a separate mark joins its letter ("e" followed by U+0301 becomes "é"). Then runs of white space become one space, and it is trimmed and made lower case. Empty parts are skipped without a message |
+| Lower case | Seen at once: "Recipe" joins the list as "recipe" when it is added, before anything is saved. The helper says so before it happens |
+| A repeat | Not added again. The field empties, the helper reads "Already a tag." until the field changes, and "Already a tag." is said. Not an error: no red and no border |
+| Several at once | Parts are added in order. At the first that fails a check, it and everything after it stay in the field, joined by ", ", with its message |
+| Removing | The cross after a tag takes it off the list. Nothing is saved until "Save". Focus moves to the cross of the tag that took its place, or of the tag before it when it was the last, or to the add field when no tag is left |
+| Backspace | Only edits the add field. It never removes a tag, also when the field is empty |
+| Tags from the AI | Kept exactly as the AI wrote them and not checked again (plan 2.5), even one a typed tag could not be, such as "ćevapi". Removing it and typing it back gets the character message |
+| Add field attributes | `type="text"`, `enterkeyhint="enter"`, `autocapitalize="none"`, `autocomplete="off"`, spell checking on, no `maxlength`, `name="tag"` |
+
+#### 2c. Messages before sending
+
+Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pressed. Each message is the Text field's error under its field: the 2px `danger` border, the error icon, `label` size, `danger`, read out as it appears. A message goes when its field is changed; either 20-tag message also goes when a tag is removed.
+
+| Problem | Under | Text |
+|---|---|---|
+| The title was emptied | Title field | Enter a title. |
+| The title is over 200 characters | Title field | This title has {n} characters. Use 200 or fewer. |
+| The title has a character that can't be seen or that changes the direction of text (threat 59's rule) | Title field | This title has a hidden character in it, which can't be saved. Clear the field and type the title again. |
+| A tag has a character that can't be seen | Add field | This tag has a hidden character in it, which can't be saved. Clear the field and type the tag again. |
+| A tag has any other character tags can't use | Add field | Tags can't use “{c}”. Write the tag in English, or put this word in the title instead. |
+| A tag is over 40 characters | Add field | This tag has {n} characters. Use 40 or fewer. |
+| A tag added while the list has 20 tags | Add field | You can add tags until an item has 20. Remove one to add another. |
+| A tag added while the list has more than 20 tags (after a later description) | Add field | You can add tags until an item has 20. This one has {n}, so remove {k} to add another. |
+
+- **Which tag message.** The first character of the tag, in typing order, that the tag rule does not allow decides it. When that character is one of threat 59's invisible ones (controls, invisible format characters, direction marks, joiners, fillers, variation selectors), the hidden-character message. Otherwise the named message, where `{c}` is the whole character as it shows on screen (one grapheme, such as "ł", "€" or "🍕"), as it was typed, in a `bdi`. The checks run in this order: hidden, named, length, repeat, 20 tags.
+- **Counts** are characters as the database counts them (code points), of the text as it would be saved.
+- **The 20-tag count** is every tag in the sheet's list at that moment, whoever wrote it: `{n}` in the message, and `{k}` is `{n}` less 19. Only adding is counted. A list of 20 or more is never an error in itself: it can be saved as it is, with tags removed, or with a new title, and "Save" with nothing in the add field shows no message about it. As at 20, the message goes when a tag is removed; adding again before the list is under 20 brings it back with the new numbers.
+- **After "Save"** every check runs, every message shows, and focus goes to the first field with a message, the title first. Nothing is sent.
+- **Nothing in a message comes from saved text.** `{c}` comes from what the owner has just typed, and a hidden character is never shown or read out.
+- The comma has no message: it always separates.
+
+#### 2d. Save, Cancel and leaving
+
+- **"Save"** first adds what is in the add field, then checks, then sends only what changed: the title if it changed (2a), and the tags added and the tags removed if there are any. Never the whole list.
+- **Tags added and removed** are worked out against the list the sheet opened with. A tag added is in the sheet's list now and was not when the sheet opened; a tag removed was in the list when the sheet opened and is not now. A removed tag is sent exactly as the page showed it, also an AI tag the owner could not have typed. A tag removed and typed back in the same sitting is neither, and the order of the list is never sent.
+- **The list the sheet opened with does not change while the sheet is open,** also when the page behind it reads the item again. So a save never removes tags the AI added meanwhile; they show on the page after it.
+- **Nothing changed:** the title has not changed and no tag was added or removed. The sheet closes as "Cancel" closes it. Nothing is sent and nothing is said.
+- **"Cancel", the close button, Escape and a tap on the scrim** close the sheet and drop every change, without asking. Focus returns to "Edit title and tags". The next opening starts from the item as the page shows it.
+- **While "Saving…" shows** nothing closes the sheet and nothing in it changes (section 3).
+
+### 3. Saving and the answers
+
+**Saving.** "Save" reads "Saving…" in the house busy style, as "Deleting…" does, is `aria-disabled` and keeps focus. Both fields are read-only. The crosses, "Add", "Cancel" and the close button are `aria-disabled` and do nothing; Escape and the scrim do nothing. A second press sends nothing. All of this lasts until the outcome is known, through the read after a failed answer (below) too.
+
+Where the table says **the sheet stays**: the sheet stays open with everything as typed, the error area shows the words given, and "Save" reads "Save" again and keeps focus.
+
+| Answer | What shows |
+|---|---|
+| Saved | The sheet closes. The page shows the item from the reply, which is what was stored, so it can differ a little from the sheet: spaces, the order of the tags, and tags the AI added while the sheet was open. Focus returns to "Edit title and tags". "Title saved.", "Tags saved." or "Title and tags saved." is said once, by what was sent |
+| No usable answer, or none in time | First the read below. If it does not find the change, the sheet stays: "Couldn't save your changes. Check your connection and try again." |
+| A server error (5xx) | First the read below. If it does not find the change, the sheet stays: "Couldn't save your changes. Something went wrong on our side. Try again." |
+| Refused (any other 4xx than those below) | The sheet stays: "Couldn't save these changes. The item may have changed while you were editing. Cancel, then edit it again." Meanwhile the page reads the item again behind the sheet, so the next opening starts from what is stored |
+| Signed out, or (with USE-49) a sign-in that has given only the email code | The sheet stays: "You've been signed out, so your changes weren't saved. Sign in again to continue." and the text link "Sign in again" directly below it |
+| Account changed | Home's out-of-date notice replaces everything below the top bar, and the sheet goes with it. Its paragraph gains "This item wasn't changed." |
+| Not found: deleted in another tab or on another device meanwhile | The not-found screen, as for every press on the item page. The sheet goes with the page |
+
+**The read before "Couldn't save".** After a server error or no usable answer, the page reads the item once, with its usual wait, before it shows anything.
+
+- **The change is already stored** when the item the read brings back shows it: the title as sent, if one was sent; every tag added; none of the tags removed. The answer is then Saved, with the item from the read: the sheet closes, focus returns to "Edit title and tags", and "Title saved.", "Tags saved." or "Title and tags saved." is said once, by what was sent.
+- **The change is not there:** the sheet stays, with the words of the save's own answer. The page behind shows the item from the read; the sheet keeps the list it opened with, so "Save" sends the same change again.
+- **The read fails, or brings back no item:** the sheet stays, with the words of the save's own answer. The read's own answer is never shown: if it met an ended session, another account or a deleted item, the next "Save" meets the same answer and shows it as the table says.
+- "Saving…" can then show through two waits of 15 seconds, when neither the save nor the read answers in time.
+
+- **"Couldn't save" is said of a save that worked** only when its answer was lost and the read after it failed too. Saving again sends the same change and stores the same thing, so trying again is safe.
+- **Nothing says "saved" before the server confirms it,** in its answer or in the item the read brings back.
+- **Offline** is "no usable answer", and the read fails too. There is no offline state of its own, as everywhere else.
+
+### 4. Every status, setting and limit
+
+| Situation | What changes |
+|---|---|
+| Ready | As above |
+| Pending | The control works. The title field starts empty unless the owner has set a title. The owner's tags show at once; the pending paragraph is unchanged. When the item has been read, the owner's title stays and the AI's tags join theirs |
+| Failed | The control works, also while "Try again" is paused (USE-54) and after "This can't be read, and trying again won't help." The failed paragraph follows its table |
+| Not analyzed, when saved or stopped by the setting | The control works. The page shows the owner's title and tags; the not-analyzed paragraph follows its table |
+| "Don't analyze new items" is on | No change: a correction is sent nowhere |
+| The daily AI limit is reached, or the AI credit has run out | No change, and the sheet says nothing about either. Keyword search finds the new words at once, and that is all search does then |
+| An image whose picture couldn't be shown | No change |
+| The item is read while the sheet is open | The page behind can update when the tab comes back to the front; the sheet keeps what the owner typed and the list it opened with. The save sends only the tags added and removed (2d), so the AI's new tags stay and show on the page after saving (decision 92) |
+| The sheet opens with more than 20 tags, after a later description | All of them show, each with its cross. The title, removing and "Save" work as always. Adding waits until the list has fewer than 20, with the message in 2c. Stitch: Item - Edit title and tags, more than 20 tags |
+| Two tabs edit the same item | Changes to different tags are both kept. When both save the title, or one adds a tag the other removes, the later save wins; neither tab is warned (the plan's residual). When the two together would keep more than 20 tags of the owner's, the later save gets the refused words of section 3 |
+
+### 5. Search
+
+- **Keyword search** finds the item by its new title and tags as soon as the save is confirmed, and no longer by a tag that was removed, unless the same word is in the summary or the text.
+- **Meaning search** keeps the item's vector (the owner's decision 90). An item can still come up as "Similar in meaning" for a word the owner removed: threat 163, accepted by the owner in the same decision. Nothing on screen says how a row was found beyond the reason line, as today.
+- **The reason line** ([Why a row matched](#why-a-row-matched)) gains one wording:
+
+| Reason from the server | Wording |
+|---|---|
+| description, on a row that is pending, failed or marked "Not analyzed" | your tags |
+| description, on any other row | the description (unchanged) |
+
+Examples: "Found in your tags", "Found in your note and your tags". A match in the title still shows no line, whoever wrote the title. Matching does not change: tags keep the summary's weight (plan 2.4), and an added tag matches "in the description" like the AI's tags. The words "the description" are confirmed for analyzed rows: there the tags sit among the AI's, under its summary. A separate reason for tags would need the architect and is not asked for.
+
+### 6. Focus and announcements
+
+- **Opening.** Focus goes to the heading, so the keyboard does not cover the tags on a phone. The dialog is named by its heading. Tab order inside: close button, title field, each tag's cross in order, add field, "Add", "Save", "Cancel".
+- **Closing without saving.** Focus returns to "Edit title and tags".
+- **Saved.** Focus returns to "Edit title and tags", and the page's status region says "Title saved.", "Tags saved." or "Title and tags saved." once, after the sheet has closed.
+- **In the sheet**, a visually hidden polite status region of its own, inside the dialog so it is heard while the dialog is modal, says: "Tag added." for one tag; "{n} tags added." for several at once; "Tag removed."; "Already a tag."
+- **More than 20 tags.** Nothing is said when the sheet opens with them. An add the count refuses is said as its message, word for word, like every message: "You can add tags until an item has 20. This one has {n}, so remove {k} to add another." Each removal is said "Tag removed." as always, and the message goes; nothing else is said when the list falls under 20.
+- **Messages** under a field and in the error area are said as alerts when they appear, as on every form here.
+- **Never in an announcement or an attribute:** a title, a tag or anything else saved. `{c}` is part of a message's text, which is read out with it; it is what the owner typed, never a hidden character.
+- **Tab order on the page:** wordmark, "Back", "Edit title and tags", then the rest as today. "Check now", "Try again" and "Open Settings" come one stop later than USE-21, USE-33 and USE-54 say.
+
+### 7. Keyboard
+
+Everything works without a pointer.
+
+| Key | Where | Does |
+|---|---|---|
+| Tab, Shift+Tab | The sheet | Moves through the order above. Focus stays in the sheet |
+| Enter, Space | "Edit title and tags", a cross, "Add", "Save", "Cancel", the close button | Presses it |
+| Enter | Title field | Moves to the add field |
+| Enter | Add field | Adds what is typed. With nothing typed, nothing happens |
+| , (comma) | Add field | Adds what is before it |
+| Backspace | Add field | Edits the text only |
+| Escape | The sheet | Closes it and drops the changes, except while "Saving…" shows |
+
+### 8. Phone, desktop, dark theme, 320px and 200% text
+
+- **Phone.** "Edit title and tags" is near the top of the page; "Save" and "Cancel" are at the bottom of the sheet, in thumb reach. With the keyboard up, the sheet scrolls inside its frame and keeps the focused field in view. With many tags (up to 40 after a later description) the sheet is taller than the screen less 24px: a 24px strip of the dimmed page shows above it, and it scrolls inside its frame, header row included. Stitch: Item - Edit title and tags, more than 20 tags, drawn scrolled to its end.
+- **Desktop.** From 768px the page is in its 640px column, and the sheet is the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, appearing at once, buttons full width inside it. "Add" sits beside the add field. Not rendered (the Stitch generation timed out; see the housekeeping list under [Stitch project](#stitch-project)).
+- **Dark theme.** Tokens only. Stitch: Item - Edit title and tags, couldn't save, dark.
+- **320px.** The title field wraps the whole title. Tags wrap, and a 40-character tag breaks across lines with its cross after its last line. "Add" stays beside the field at the default text size. Nothing scrolls sideways.
+- **200% text.** "Edit title and tags" wraps, its icon aligned with the first line. The title field grows to five lines, then scrolls inside. "Add" drops below the add field, which would be narrower than 10rem. The crosses stay 44px targets with 16px icons. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
+
+### 9. Accessibility
+
+- **Contrast**, from the colour tokens, light then dark: text in the fields, `foreground` on `surface`, 17.1 and 13.4 to 1; tags, `foreground` on `background`, 16.0 and 14.8; the helper, the edited line and the privacy line, `muted`, 5.6 and 6.9; the cross, `muted`, 5.6 and 6.9 (an icon needs 3 to 1); "Edit title and tags" and "Add", `accent`, 7.0 and 9.4; messages, `danger`, 6.9 and 9.1; field borders, `border-strong` on `surface`, 3.8 and 4.3.
+- **The busy label.** "Saving…" in the house busy style, `muted` on `disabled`, is 4.4 to 1 in light and 4.7 in dark. A control that is not active is exempt from the contrast rule, but this label says what is happening. See [Open points (USE-50)](#open-points-use-50).
+- **Targets.** Every control at least 44 by 44px. The smallest are the crosses, "Edit title and tags", "Add" and the close button.
+- **Not by colour alone.** A message has its icon, its words and the thicker border; the edited line is words; removing is a cross with a name.
+- **Names.** The visible words come first; saved text is only ever a text node. No two crosses share a name, because each carries its tag.
+- **Larger text and reflow.** Section 8.
+
+### 10. New parts
+
+**Pencil icon.** 16px, outline, with the stroke of the other icons, in the colour of the text beside it. Ships with the app.
+
+**Tag editor list.** A `ul` named by the "Tags" legend. Each tag is an `li` holding the tag in `body-sm`, `foreground`, in a `bdi`, and directly after it a 44 by 44px button with a 16px outline cross in `muted`, centred on the tag's first line. The items wrap; the space between them is the buttons' own. A tag too long for the line breaks anywhere, and its cross follows its last line. Hover and pressed: the cross turns `foreground` on a `sunken` square with a 6px radius. Focus: the 2px `accent` outline with 2px offset around the 44px square. Nothing around the tag itself: no fill, no border, no pill.
+
+**Wrapping title field.** The Text field's look and states, holding one line of text that wraps to show all of it (section 2a).
+
+No other new components. The sheet is the Sheet; the add field is the Text field; "Add" and "Cancel" are outlined buttons; "Save" is the primary button.
+
+### 11. Do not approximate
+
+- One control, "Edit title and tags", under the header, in every status of a loaded item, and nowhere else: not on rows, not in a menu.
+- Tags stay plain words on the page and in the sheet. Only the cross after a tag is a control, and its name is "Remove" and the tag.
+- Tags turn lower case as they are added, before saving, and the helper says so first.
+- Enter in the title field never saves. Backspace never removes a tag.
+- Messages say exactly what is wrong, with the number or the character, and never list allowed characters or ranges.
+- Leaving without "Save" changes nothing and asks nothing.
+- The sheet never mentions analysis, a limit or credit. The privacy line, word for word.
+- Every failure says the changes were not saved. An account change adds "This item wasn't changed." Not found is the existing screen.
+- After a server error or no usable answer, the page reads the item once before it says "Couldn't save"; a change already stored is reported as saved.
+- A save sends the tags added and the tags removed, never the whole list, so tags the AI added while the sheet was open stay.
+- Adding a tag stops while the sheet's list has 20 or more, and nothing else does: a longer list is saved as it is, with tags removed, or with a new title. The message gives the number to remove.
+- The edited line, word for word. "Written automatically. It may be wrong." under the summary only.
+- The failed and not-analyzed paragraphs follow the owner's title and tags.
+- No saved text in a placeholder, `aria-label`, `title`, tooltip or announcement. The title field's value is the only saved form value.
+
+### 12. Where the words go
+
+| Words | Where |
+|---|---|
+| The control, the edited line, the sheet, its messages and its announcements | The edit view under `src/app/(app)/items/[id]/`, with its rules in `src/lib/items/correct-state.ts` (plan section 3) |
+| The failed and not-analyzed paragraphs | `src/lib/items/detail-view.ts`, beside `FAILED_PARAGRAPH` and `NOT_ANALYZED_PARAGRAPH` |
+| The checks behind the messages | `src/lib/items/corrections.ts`, the plan's shared rules |
+| "your tags" | `src/lib/search/reason.ts` |
+| "This item wasn't changed." | `StaleNotice` in `src/app/(app)/item-list.tsx`, beside its other sentences |
+| The pencil icon | `src/components/icons.tsx` |
+
+### For the architect and developer (USE-50)
+
+The plan's revision of 7 December 2026 settles points 1, 2, 3, 6 and 7 as this list first gave them, and points 4, 5, 8 and 9 were already in the plan. Each point now says where.
+
+1. **Tags are sent as a difference** (plan 2.3). The page sends the tags added and the tags removed, worked out against the list the sheet opened with (2d), and `correct_item` applies them to the owner's own lists without reading the AI's. So AI tags that arrive while the sheet is open stay (decision 92), and two tabs that change different tags both keep their changes.
+2. **NFC** (plan 2.5). The title and each tag are made NFC before they are compared, checked or sent (2a, 2b), so "é" typed as "e" and a separate accent counts as "é" and is allowed. The database does not normalise, and still agrees with the app.
+3. **Timing** (plan 2.3). The route's database calls share one 10-second budget inside the page's 15-second wait, and `maxDuration` stays 15. After a 5xx or no usable answer the page reads the item once before it says "Couldn't save" (section 3).
+4. **Read the item again after a refusal** (plan 2.3), so the next opening of the sheet starts from what is stored. The open sheet keeps the list it opened with.
+5. **The reason line** needs the row's status and its "not analyzed" flag in `reasonLine` (plan 2.4); both are on the row already.
+6. **Search rows on return** (plan 2.6). `SeenRow` carries the title's source with the title, so a search row whose title was its note keeps "your note" in its reason line once the owner gives the item a title.
+7. **Android keyboards** (plan 2.7). Gboard's comma and Enter can arrive as `input` events (`insertText` ",", `insertLineBreak`) with no matching `keydown`. Watch the fields' text, not only keys.
+8. **The sheet's status region** sits inside the dialog. The page's own region says "Title saved." after the dialog has closed.
+9. **What drives each part:** the edited line by `titleChanged` and `tagsChanged`; the failed paragraph by whether `tags` is empty; the not-analyzed paragraph by `titleChanged` and whether `tags` is empty.
+10. **The 20-tag count is the sheet's whole list** (2c). Every stored tag of the owner's shows in that list, so a save that adds only while the list has fewer than 20 cannot ask `correct_item` to keep more than 20 of the owner's own. Only another tab adding tags meanwhile can pass the limit; that save gets the refused words of section 3.
+
+### Decided by the owner (USE-50)
+
+The owner answered the plan's five questions on 7 December 2026, all as recommended (recorded on USE-50 in the comment "Owner's decisions, 7 December 2026"). Nothing from them is left open.
+
+- **90: a correction does not remake the search vector.** Keyword search follows a correction at once; search by meaning keeps the vector made when the item was described. Threat 163 is accepted: an item can still show under "Similar in meaning" for a removed tag. On screen this keeps the privacy line true.
+- **91: tags the owner adds are English only.** 1 to 40 characters, at most 20 tags; titles stay in any language. On screen: the tags helper and the tag messages in [2c](#2c-messages-before-sending), where adding stops at 20 tags in the sheet's list.
+- **92: after a new description, the owner's title stays, added tags stay, removed tags stay removed, and the AI's new tags join them.** On screen: the pending paragraph stays as it is, and the edited line says why a title did not change. Since the plan's revision a save sends only the tags added and removed ([2d](#2d-save-cancel-and-leaving)), so this holds while the sheet is open too. It also means the sheet can open with more than 20 tags ([2c](#2c-messages-before-sending)).
+- **93: `items.json` gains `edited`, and `description` stays as the AI wrote it.** `bookmarks.html` uses the corrected title and tags. Nothing on screen.
+- **94: no "use the original" in this issue.** It can come later, in the sheet; not designed.
+
+Designer's decisions, which the owner may still change: the control's place and words; the sheet; the edited line; the privacy line; "your tags" in the reason line; Enter moving to the next field instead of saving; adding a tag only while the sheet's list has fewer than 20, and the words of the 20-tag message.
+
+### Open points (USE-50)
+
+- **The busy label, house-wide.** Every busy primary button ("Saving…", "Deleting…", "Revoking…") is `muted` on `disabled`: 4.4 to 1 in light. Proposed for all of them at once: `foreground` on `disabled`, 12.7 to 1 in light and 10.2 in dark. Not changed here, so "Saving…" stays like the others until it is decided.
+- **The back gesture with a sheet open.** On Android, Back leaves the page and drops the sheet's changes, as with every sheet in the app. Making Back close a sheet is a change for all of them.
+- **Focus after a press ends in "Page not found".** Nothing is focused, for "Save" as for "Try again" and "Check now" today. A later accessibility pass could focus its heading.
+- **On the owner's Android phone:** Gboard's comma key and Enter in the add field; the sheet with the keyboard up; TalkBack reading the tag list and the crosses.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -3972,6 +4410,10 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - A time limit is said, in minutes, before the step it limits starts, and its end is said plainly with one way to start again. Nothing counts down.
 - An estimate of how long something will take says "may" and "about" and counts whole days. It never names a date or a clock time for the end, and the number never falls on a different line from its unit.
 - A pause that holds back one kind of work stops only that kind's spinner, and its notice shows only while that kind waits.
+- A message about what was typed says exactly what is wrong, with the number of characters or the one character at fault. It never lists allowed characters or ranges, and never shows or reads out a hidden character.
+- A control that removes one of several saved things, such as a tag, is named by its action and the thing, as text: "Remove baking". Never an `aria-label` holding saved text.
+- Saved text is a form value only in a field the owner opened to edit it. Never a placeholder.
+- In a form with more than one part, Enter in a field that is not the last moves to the next field; it never saves the form.
 
 ## Stitch drift
 
@@ -4032,6 +4474,15 @@ Differences between the renders and this specification. Build to the specificati
   - "Home - Imports paused, estimate in line 2 (variant, not taken)" shows the split "about 2 / days to go" on purpose: it is the reason the variant was not taken. Build nothing from it.
   - "Home - Imports paused, dark" matches the dark tokens by eye; the dark theme still needs a look on a real screen.
 
+- The USE-50 renders, all seven checked by eye. The background renders `#FCF9F4`, as everywhere.
+  - "Item - Edit title and tags, more than 20 tags" was made as a variant of "Item - Edit title and tags, errors". It pins the sheet to the bottom and lets it run past the top of the screen, so its header row is out of view and no dimmed strip shows. A sheet taller than the screen less 24px leaves a 24px strip of the dimmed page above it and scrolls inside its frame, header row included (USE-50 section 8).
+  - In that render and in "Item - Edit title and tags, errors", the tag list adds 8px between tags and 4px between lines. The space between tags is the crosses' own 44px squares (USE-50 section 10).
+  - The same two renders' code names each cross and the add field with an `aria-label` ("Remove sourdough", "New tag"). The names are text inside each button and a visually hidden label, "Add a tag" (USE-50 section 2).
+  - Behind the three sheet renders the dimmed page is invented: the title "How to keep a sourdough starter alive through winter", a "www.example.com" line, page text, and "Back" without its arrow. The page is "Item - Link, ready, edited".
+  - In the sheet renders the gap between the "Tags" label and the first tag looks larger than 8px: that is the 44px height of the crosses' targets, which is right.
+  - "Item - Link, ready, edited" and "Item - Link, not analyzed, your title and tags" draw no hairline between "Edit title and tags" and the link block, as the USE-21 renders draw none under the header. Blocks after the header are separated by hairlines (USE-21 Layout).
+  - "Item - Edit at the end of the page (variant, not taken)": build nothing from it.
+
 ## Directions considered
 
 Three looks were shown on the same home screen before Quiet Paper was taken.
@@ -4050,7 +4501,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - Passkeys, Google sign-in, text-message codes, and a "remember this device" choice for the authenticator app (out of scope in USE-49).
 - Settings other than "Don't analyze new items", the install section, capture tokens, the authenticator app and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - "Analyze this" on a single "Not analyzed" item (USE-61), the way back for items the setting stopped.
-- On an item: editing, changing "don't analyze", sharing, tags as filters, and the page updating by itself when an item becomes ready.
+- On an item: editing the note, summary, read text or link (the title and tags are designed in USE-50), a "use the original" for a corrected title or tags, changing "don't analyze", sharing, tags as filters, a list of tags, tagging many items at once, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.
 - Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.
