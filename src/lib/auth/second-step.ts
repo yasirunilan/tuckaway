@@ -273,8 +273,9 @@ export type TurnOffSecondStepResult =
  * signed out, and the authenticator is removed (decision 96). The database
  * lets the service remove it only for the account's one live session, and
  * only within 5 minutes of a code that session gave itself (threat 154). If
- * another device signs in between the steps, this answers "failed", and it
- * can be tried again.
+ * another device signs in between the steps, the removal is refused after
+ * the other sessions were signed out, so this answers "failed_after_signout",
+ * and it can be tried again.
  */
 export async function turnOffSecondStep(owner: unknown, code: unknown): Promise<TurnOffSecondStepResult> {
   const caller = await checkCaller(owner);
