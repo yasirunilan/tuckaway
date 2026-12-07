@@ -407,6 +407,36 @@ describe("signing in with both codes", () => {
     expect((await withToken(sessionOf(b.jar).access_token).from("items").select("id")).data?.length).toBe(2);
   });
 
+  it("renews the session after the app code, so a copy of its refresh token from before is refused once the reuse interval is over (threat 150)", async () => {
+    // A copy of a half-finished sign-in's refresh token, as someone with the device could take.
+    const half = await signIn(a);
+    const copy = sessionOf(half.jar).refresh_token;
+    const session = claimsOf(sessionOf(half.jar).access_token).session_id as string;
+    expect(await redirectOf(() => withJar(half.jar, () => verifyAppCode({}, form({ code: totp(a.key), next: "/" }))))).toBe("/");
+    const kept = sessionOf(half.jar);
+    expect(claimsOf(kept.access_token).aal).toBe("aal2");
+    expect(kept.refresh_token).not.toBe(copy);
+    // The copy is presented after the service's 10 seconds for reuse.
+    await sql`update auth.refresh_tokens set updated_at = updated_at - interval '11 seconds' where token = ${copy}`;
+    const stolen = await createClient(local.url, local.anonKey, options).auth.refreshSession({ refresh_token: copy });
+    expect(stolen.error?.code).toBe("refresh_token_already_used");
+    expect(stolen.data.session).toBeNull();
+    // The service then ends every refresh token of the session, so the owner's browser is signed out at its next renewal: seen, not silent.
+    expect((await sql`select count(*)::int as n from auth.refresh_tokens where session_id = ${session} and not revoked`)[0].n).toBe(0);
+    expect((await sql`select count(*)::int as n from auth.refresh_tokens where session_id = ${session}`)[0].n).toBeGreaterThanOrEqual(3);
+
+    // The control, the check without the renewal: the copy gets the session the
+    // check raised. If this fails, the service has changed how it treats a
+    // used token, and the renewal should be looked at again.
+    const control = await signIn(a);
+    const controlCopy = sessionOf(control.jar).refresh_token;
+    expect((await serviceClient(control.jar).auth.mfa.challengeAndVerify({ factorId: a.factorId, code: totp(a.key) })).error).toBeNull();
+    await sql`update auth.refresh_tokens set updated_at = updated_at - interval '11 seconds' where token = ${controlCopy}`;
+    const followed = await createClient(local.url, local.anonKey, options).auth.refreshSession({ refresh_token: controlCopy });
+    expect(followed.error).toBeNull();
+    expect(claimsOf(followed.data.session!.access_token).aal).toBe("aal2");
+  });
+
   it("refuses an app code given more than 15 minutes after the email code: the database for a direct caller, the app before asking", async () => {
     // Someone calling the sign-in service directly: the trigger refuses, and nothing changes.
     const direct = await signedInClient(a);

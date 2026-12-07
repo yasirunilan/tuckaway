@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   assuranceLevel: vi.fn(),
   listFactors: vi.fn(),
   challengeAndVerify: vi.fn(),
+  refreshSession: vi.fn(),
+  setSession: vi.fn(),
   rpc: vi.fn(),
   headers: { value: new Headers() },
   checkCaller: vi.fn(),
@@ -29,6 +31,8 @@ vi.mock("@/lib/supabase/server", () => ({
       signOut: mocks.signOut,
       getSession: mocks.getSession,
       getClaims: mocks.getClaims,
+      refreshSession: mocks.refreshSession,
+      setSession: mocks.setSession,
       admin: { signOut: mocks.adminSignOut },
       mfa: { getAuthenticatorAssuranceLevel: mocks.assuranceLevel, listFactors: mocks.listFactors, challengeAndVerify: mocks.challengeAndVerify },
     },
@@ -216,13 +220,67 @@ describe("verifyAppCode", () => {
   const minutesAgo = (minutes: number) => [{ method: "otp", timestamp: Math.floor((Date.now() - minutes * 60_000) / 1000) }];
   const verify = (fields: Record<string, string>) => verifyAppCode({}, form(fields));
   const authError = (status: number, code?: string) => ({ __isAuthError: true, name: status >= 500 || status === 0 ? "AuthRetryableFetchError" : "AuthApiError", status, code });
+  // The session the check returns. Made up, and built from parts so nothing mistakes it for a real one.
+  const CHECKED = { access_token: ["head", "body", "sign"].join("."), refresh_token: ["after", "code"].join("-") };
+  const ROTATED = { access_token: ["head", "body2", "sign2"].join("."), refresh_token: ["rotated", "once"].join("-") };
 
   beforeEach(() => {
     mocks.headers.value = new Headers(PAGE);
     mocks.getClaims.mockResolvedValue({ data: { claims: { sub: OWNER, amr: minutesAgo(1) } }, error: null });
     mocks.rpc.mockResolvedValue({ data: "second_factor_required", error: null });
     mocks.listFactors.mockResolvedValue({ data: { all: [{ id: FACTOR, factor_type: "totp", status: "verified", created_at: "2026-12-07T10:00:00Z" }] }, error: null });
-    mocks.challengeAndVerify.mockResolvedValue({ data: {}, error: null });
+    mocks.challengeAndVerify.mockResolvedValue({ data: { ...CHECKED, token_type: "bearer", expires_in: 3600, user: { id: OWNER } }, error: null });
+    mocks.refreshSession.mockResolvedValue({ data: { session: ROTATED, user: { id: OWNER } }, error: null });
+    mocks.setSession.mockResolvedValue({ data: { session: CHECKED, user: { id: OWNER } }, error: null });
+  });
+
+  describe("after the code is checked (threat 150)", () => {
+    it("renews the session once, with the refresh token the check returned, never one read from the cookies", async () => {
+      await expect(verify({ code: APP_CODE, next: "/settings" })).rejects.toThrow("REDIRECT:/settings");
+      expect(mocks.refreshSession).toHaveBeenCalledExactlyOnceWith({ refresh_token: CHECKED.refresh_token });
+      expect(mocks.getSession).not.toHaveBeenCalled();
+      expect(mocks.setSession).not.toHaveBeenCalled();
+      expect(logged).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["refused", () => mocks.refreshSession.mockResolvedValue({ data: { session: null, user: null }, error: authError(429, "over_request_rate_limit") }), "over_request_rate_limit"],
+      ["lost on the network", () => mocks.refreshSession.mockResolvedValue({ data: { session: null, user: null }, error: authError(0) }), "unknown"],
+      ["thrown", () => mocks.refreshSession.mockRejectedValue(new Error("boom")), "unknown"],
+    ])("when the renewal is %s: logs rotate_failed, puts the checked session back, and the sign-in stands", async (_how, fail, code) => {
+      fail();
+      await expect(verify({ code: APP_CODE, next: "/settings" })).rejects.toThrow("REDIRECT:/settings");
+      expect(mocks.setSession).toHaveBeenCalledExactlyOnceWith(CHECKED);
+      expect(logged).toHaveBeenCalledWith(`App-code sign-in: rotate_failed (${code})`);
+      // No token in the log.
+      const output = JSON.stringify(logged.mock.calls);
+      for (const token of [...Object.values(CHECKED), ...Object.values(ROTATED)]) expect(output).not.toContain(token);
+    });
+
+    it("still goes on when the session cannot be put back either, and logs that too", async () => {
+      mocks.refreshSession.mockResolvedValue({ data: { session: null, user: null }, error: authError(500, "unexpected_failure") });
+      mocks.setSession.mockResolvedValue({ data: { session: null, user: null }, error: authError(500, "unexpected_failure") });
+      await expect(verify({ code: APP_CODE, next: "/x" })).rejects.toThrow("REDIRECT:/x");
+      expect(logged).toHaveBeenCalledWith("App-code sign-in, keeping the session failed: unexpected_failure");
+    });
+
+    it("renews nothing when the reply holds no session, and logs rotate_failed", async () => {
+      mocks.challengeAndVerify.mockResolvedValue({ data: { token_type: "bearer" }, error: null });
+      await expect(verify({ code: APP_CODE, next: "/x" })).rejects.toThrow("REDIRECT:/x");
+      expect(mocks.refreshSession).not.toHaveBeenCalled();
+      expect(mocks.setSession).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith("App-code sign-in: rotate_failed (unknown)");
+    });
+
+    it("renews nothing when no code was checked: a complete sign-in, or an account with no authenticator app", async () => {
+      mocks.rpc.mockResolvedValueOnce({ data: "live", error: null });
+      await expect(verify({ code: APP_CODE, next: "/a" })).rejects.toThrow("REDIRECT:/a");
+      mocks.listFactors.mockResolvedValueOnce({ data: { all: [] }, error: null });
+      await expect(verify({ code: APP_CODE, next: "/b" })).rejects.toThrow("REDIRECT:/b");
+      mocks.challengeAndVerify.mockResolvedValueOnce({ data: null, error: authError(422, "mfa_verification_failed") });
+      expect(await verify({ code: APP_CODE })).toEqual({ answer: "wrong" });
+      expect(mocks.refreshSession).not.toHaveBeenCalled();
+    });
   });
 
   it("checks the code with the account's authenticator, in one call, and goes on to next", async () => {
@@ -270,7 +328,7 @@ describe("verifyAppCode", () => {
     expect(mocks.challengeAndVerify).toHaveBeenCalledTimes(2);
     // The retry can succeed.
     mocks.challengeAndVerify.mockReset();
-    mocks.challengeAndVerify.mockResolvedValueOnce({ data: null, error: authError(422, code) }).mockResolvedValueOnce({ data: {}, error: null });
+    mocks.challengeAndVerify.mockResolvedValueOnce({ data: null, error: authError(422, code) }).mockResolvedValueOnce({ data: { ...CHECKED }, error: null });
     await expect(verify({ code: APP_CODE, next: "/x" })).rejects.toThrow("REDIRECT:/x");
   });
 

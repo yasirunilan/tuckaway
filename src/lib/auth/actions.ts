@@ -1,7 +1,9 @@
 "use server";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
@@ -119,8 +121,9 @@ export async function verifyAppCode(_previous: VerifyAppCodeState, formData: For
         // The challenge and the check in this one call, so both leave from the
         // same address, as the service requires; tried once more if not.
         for (let attempt = 0; !done; attempt += 1) {
-          const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: code.data });
+          const { data, error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: code.data });
           if (!error) {
+            await rotateAfterAppCode(supabase, data);
             done = true;
             break;
           }
@@ -142,6 +145,44 @@ export async function verifyAppCode(_previous: VerifyAppCodeState, formData: For
   // The library has stored the session that gave both codes in the cookies.
   if (done) redirect(next);
   return { answer: "failed" };
+}
+
+/** What is used of the service's reply to a checked app code: the session it now holds. */
+const checkedSessionSchema = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1) });
+
+/**
+ * The refresh token from before the app code would still return this
+ * session, now complete, until its next refresh: the service gives a used
+ * token's successor back to it (threat 150). One refresh straight away, with
+ * the token the check returned, never one read back from the cookies, leaves
+ * it nothing to give back once the service's 10 seconds for reuse are over.
+ * If that fails, the sign-in stands: the client drops its session when a
+ * refresh is refused, so the checked one is put back.
+ */
+async function rotateAfterAppCode(supabase: SupabaseClient, reply: unknown): Promise<void> {
+  const checked = checkedSessionSchema.safeParse(reply);
+  if (!checked.success) {
+    logRotateFailed(null);
+    return;
+  }
+  try {
+    const { error } = await supabase.auth.refreshSession({ refresh_token: checked.data.refresh_token });
+    if (!error) return;
+    logRotateFailed(error);
+  } catch (error) {
+    logRotateFailed(error);
+  }
+  try {
+    const { error } = await supabase.auth.setSession(checked.data);
+    if (error) logFailure("App-code sign-in, keeping the session", error);
+  } catch (error) {
+    logFailure("App-code sign-in, keeping the session", error);
+  }
+}
+
+function logRotateFailed(error: unknown) {
+  const code = (error as { code?: unknown } | null)?.code;
+  console.error(`App-code sign-in: rotate_failed (${typeof code === "string" ? code : "unknown"})`);
 }
 
 /**
