@@ -603,6 +603,19 @@ describe("the clean-up lane of a run (USE-58)", () => {
     expect(ends).toEqual(["image_cleanup:already_clean", "image_cleanup:already_clean", "image_cleanup:already_clean", `run_finished:${status}`]);
   });
 
+  it("goes on cleaning when the rounds stop before claiming, with no kind of item left to claim (USE-52)", async () => {
+    // No enricher leaves no kind to claim, as when every input type's
+    // settings were found wrong: the rounds stop before their first claim.
+    const memory = memoryQueue(["one"]);
+    const cleanups = memoryCleanups(2);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({ ...workerDeps, enrichers: {}, cleanups: cleanups.queue });
+    expect(result).toMatchObject({ status: "ok", claimed: 0, cleaned: 2 });
+    expect(memory.claims()).toBe(0);
+    const ends = events(lines).filter((event) => event.startsWith("image_cleanup") || event.startsWith("run_finished"));
+    expect(ends).toEqual(["image_cleanup:already_clean", "image_cleanup:already_clean", "run_finished:ok"]);
+  });
+
   it("stops claiming clean-ups when the rounds' window closes, leaving the rest queued", async () => {
     const memory = memoryQueue([]);
     const cleanups = memoryCleanups(100);

@@ -5,9 +5,10 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
-import type { AiAdapter } from "@/lib/ai/adapter";
+import type { AiAdapter, DescribeInput } from "@/lib/ai/adapter";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { AiCallError } from "@/lib/ai/errors";
+import { probeInput } from "@/lib/ai/probe";
 import { cleanOne } from "@/lib/worker/cleanup";
 import { enrichImage } from "@/lib/worker/enrichers/image";
 import { checkImage, cleanStoredImage } from "@/lib/worker/enrichers/image-bytes";
@@ -930,10 +931,10 @@ describe("a run's clean-up lane", () => {
     const note = await a.client.from("items").insert({ kind: "note", user_note: "a note that meets the provider" }).select("id").single();
     addedItems.push(note.data!.id);
     const image = await storeImage(a, cameraPng({ marker: MARKER }), { skipAi: true });
-    const sent: string[] = [];
+    const sent: DescribeInput[] = [];
     const ai: AiAdapter = {
       async describe(input) {
-        sent.push(input.kind);
+        sent.push(input);
         throw failure;
       },
       async embed() {
@@ -942,7 +943,13 @@ describe("a run's clean-up lane", () => {
     };
     const { result } = await runWithLane({ createAi: () => ai, enrichers: IMAGES_AND_NOTES });
     expect(result).toMatchObject({ status, cleaned: 1 });
-    expect(sent).not.toContain("image");
+    expect(sent.some((input) => input.kind === "text")).toBe(true);
+    // Since USE-52 a wrong setting sends a settings probe of each input type,
+    // and the image probe sends a picture of its own. The stored image, which
+    // is not to be analyzed, is never sent.
+    const probe = probeInput("image");
+    if (probe.kind !== "image") throw new Error("the image probe sends a picture");
+    for (const input of sent) if (input.kind === "image") expect(Buffer.from(input.data).equals(Buffer.from(probe.data))).toBe(true);
     expect((await storedAt(image.path))!.toString("latin1")).not.toContain(MARKER);
   });
 
