@@ -1,3 +1,4 @@
+import { effectiveTags } from "@/lib/items/corrections";
 import { safeHttpUrl } from "@/lib/items/url";
 
 import type { ExportRecord } from "./record";
@@ -59,9 +60,11 @@ export function bookmarkLine(record: ExportRecord): string | null {
   const url = safeHttpUrl(record.url);
   if (!url) return null;
   const href = url.href;
-  const title = record.description?.title || href;
+  // The owner's title and tags as shown, when they corrected them (USE-50, decision 93).
+  const title = record.edited?.title || record.description?.title || href;
+  const shown = effectiveTags(record.description?.tags ?? [], record.edited?.tagsAdded ?? null, record.edited?.tagsRemoved ?? null);
   // Commas separate tags in this format, so a comma inside a tag becomes a space.
-  const tags = (record.description?.tags ?? []).map((tag) => tag.replace(/,/g, " ").trim()).filter((tag) => tag !== "");
+  const tags = shown.map((tag) => tag.replace(/,/g, " ").trim()).filter((tag) => tag !== "");
   const attributes = [
     `HREF="${escapeHtml(href)}"`,
     `ADD_DATE="${unixSeconds(record.createdAt)}"`,

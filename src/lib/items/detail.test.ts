@@ -108,6 +108,8 @@ describe("toItemDetail", () => {
       createdAt: "2026-11-12T14:05:09.500000Z",
       skipAi: false,
       title: "A title",
+      titleChanged: false,
+      tagsChanged: false,
       url: "https://example.com/page",
       note: "my note",
       summary: "A summary",
@@ -135,7 +137,7 @@ describe("toItemDetail", () => {
     expect(sent).not.toContain("file_path");
     expect(detail.text).toEqual({ start: "x".repeat(1200), more: true });
     expect(detail.image).toEqual({ url: `${STORAGE}/signed` });
-    expect(Object.keys(detail).sort()).toEqual(["createdAt", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "text", "title", "tokenLabel", "url"]);
+    expect(Object.keys(detail).sort()).toEqual(["createdAt", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "url"]);
   });
 
   it("gives an image item its picture entry even when no link could be made, and no other kind one", () => {
@@ -297,5 +299,36 @@ describe("the item code", () => {
     const users = files.filter((file) => /lib\/worker/.test(codeOf(file))).map((file) => file.slice(root.length));
     expect(users).toEqual([RETRY_ROUTE]);
     expect(codeOf(join(root, RETRY_ROUTE))).toContain(RUN_AFTER_REPLY);
+  });
+});
+
+describe("toItemDetail with the owner's corrections (USE-50)", () => {
+  const content = (change: Record<string, unknown>) => ({ title: "AI title", summary: "S", tags: ["ai one", "ai two"], extracted_text: "text", owner_title: null, owner_tags_added: null, owner_tags_removed: null, ...change });
+
+  it("shows the owner's title over the AI's, and the AI's tags without the removed ones, then the added ones", () => {
+    const detail = toItemDetail(stored({ item_content: content({ owner_title: "Mine", owner_tags_added: ["mine"], owner_tags_removed: ["ai one"] }) }));
+    expect(detail).toMatchObject({ title: "Mine", titleChanged: true, tagsChanged: true, tags: ["ai two", "mine"], summary: "S" });
+    // Which tags were removed is never sent.
+    expect(JSON.stringify(detail)).not.toContain("ai one");
+  });
+
+  it("says nothing changed when the owner has not corrected the item", () => {
+    expect(toItemDetail(stored({ item_content: content({}) }))).toMatchObject({ title: "AI title", titleChanged: false, tagsChanged: false, tags: ["ai one", "ai two"] });
+  });
+
+  it("says the tags changed when every tag was removed", () => {
+    expect(toItemDetail(stored({ item_content: content({ owner_tags_added: [], owner_tags_removed: ["ai one", "ai two"] }) }))).toMatchObject({ tagsChanged: true, tags: [] });
+  });
+
+  it("for an item marked don't analyze, shows only the owner's title and added tags, never the AI's", () => {
+    const detail = toItemDetail(stored({ skip_ai: true, item_content: content({ owner_title: "Mine", owner_tags_added: ["mine"], owner_tags_removed: [] }) }));
+    expect(detail).toMatchObject({ title: "Mine", tags: ["mine"], summary: null, text: null });
+    expect(JSON.stringify(detail)).not.toMatch(/AI title|ai one|ai two/);
+    expect(toItemDetail(stored({ skip_ai: true, item_content: content({}) }))).toMatchObject({ title: null, tags: [], titleChanged: false });
+  });
+
+  it("shows a content row that holds only the owner's columns, for an item not yet described", () => {
+    const row = { title: null, summary: null, tags: [], extracted_text: null, owner_title: "Named", owner_tags_added: ["x"], owner_tags_removed: [] };
+    expect(toItemDetail(stored({ status: "pending", item_content: row }))).toMatchObject({ title: "Named", tags: ["x"], summary: null, text: null });
   });
 });

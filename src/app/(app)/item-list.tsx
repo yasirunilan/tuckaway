@@ -67,7 +67,7 @@ function useAdded(owner: string): ListItem[] {
  * either account is drawn beside it. The button loads the page again, as a
  * new document, for whoever is signed in now.
  */
-export function StaleNotice({ notDeleted = false, notSignedOut = false }: { notDeleted?: boolean; notSignedOut?: boolean }) {
+export function StaleNotice({ notDeleted = false, notChanged = false, notSignedOut = false }: { notDeleted?: boolean; notChanged?: boolean; notSignedOut?: boolean }) {
   return (
     <section className="px-6 pt-[120px] md:px-0" role="alert">
       <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
@@ -75,6 +75,8 @@ export function StaleNotice({ notDeleted = false, notSignedOut = false }: { notD
         You&apos;re signed in to a different account now. Reload to see that account&apos;s items.
         {/* When a delete was what found out: it must never look like it worked. */}
         {notDeleted ? " This item wasn't deleted." : null}
+        {/* When saving a correction was what found out (USE-50). */}
+        {notChanged ? " This item wasn't changed." : null}
         {/* When "Sign out everywhere" was what found out. */}
         {notSignedOut ? " No device was signed out." : null}
       </p>

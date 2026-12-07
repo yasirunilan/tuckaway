@@ -318,6 +318,22 @@ describe("why a row matched", () => {
     expect(line({ kind: "link", titleFrom: "link", match: { in: ["note"], meaning: false } })).toBe("Found in your note");
   });
 
+  it("says your tags for a row with no description: pending, failed or not analyzed (USE-50)", () => {
+    const found = { in: ["description"], meaning: false } as SearchItem["match"];
+    expect(line({ status: "pending", match: found })).toBe("Found in your tags");
+    expect(line({ status: "failed", match: found })).toBe("Found in your tags");
+    expect(line({ status: "ready", notAnalyzed: true, match: found })).toBe("Found in your tags");
+    expect(line({ status: "failed", match: { in: ["note", "description"], meaning: false } })).toBe("Found in your note and your tags");
+    expect(line({ status: "ready", notAnalyzed: false, match: found })).toBe("Found in the description");
+  });
+
+  it("keeps your note once the owner gives a note-titled row a title of its own", () => {
+    // Before: the title was the note's opening words, so "your note" was left out.
+    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: false } })).toBeNull();
+    // After the item page noted the owner's title, with where it came from.
+    expect(line({ titleFrom: "title", match: { in: ["note"], meaning: false } })).toBe("Found in your note");
+  });
+
   it("says Similar in meaning only when no field matched at all", () => {
     expect(line({ match: { in: [], meaning: true } })).toBe("Similar in meaning");
     expect(line({ match: { in: ["note"], meaning: true } })).toBe("Found in your note");

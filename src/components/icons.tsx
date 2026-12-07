@@ -340,3 +340,13 @@ export function UploadIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** "Edit title and tags" on the item page (USE-50). */
+export function PencilIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M13.5 3.5l3 3L7 16H4v-3z" />
+      <path d="M11.5 5.5l3 3" />
+    </Icon>
+  );
+}

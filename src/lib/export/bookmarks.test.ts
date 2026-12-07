@@ -17,6 +17,7 @@ function link(change: Partial<ExportRecord> = {}, description: Partial<NonNullab
     analyze: true,
     image: null,
     description: description === null ? null : { title: "Title", summary: null, type: null, tags: [], text: null, model: null, updatedAt: "2026-12-05T09:24:52.000000Z", ...description },
+    edited: null,
     ...change,
   };
 }
@@ -57,5 +58,19 @@ describe("bookmarks.html", () => {
     expect(bookmarkLine(link({}, null))).toContain(">https://example.com/a</A>");
     expect(bookmarkLine(link({ kind: "note", url: null, note: "x" }))).toBeNull();
     expect(bookmarkLine(link({ kind: "image", url: null }))).toBeNull();
+  });
+});
+
+describe("bookmarks.html with the owner's corrections (USE-50)", () => {
+  it("uses the owner's title and the tags as shown, escaped as before", () => {
+    const line = bookmarkLine(link({ edited: { title: "Mine <b>", tagsAdded: ["mine"], tagsRemoved: ["one"], updatedAt: "2026-12-07T08:00:00.000000Z" } }, { title: "AI", tags: ["one", "two"] }));
+    expect(line).toContain(">Mine &lt;b&gt;</A>");
+    expect(line).toContain('TAGS="two,mine"');
+  });
+
+  it("uses the owner's added tags alone for an item with no description", () => {
+    const line = bookmarkLine(link({ edited: { title: null, tagsAdded: ["mine"], tagsRemoved: null, updatedAt: "2026-12-07T08:00:00.000000Z" } }, null));
+    expect(line).toContain('TAGS="mine"');
+    expect(line).toContain('>https://example.com/a</A>');
   });
 });

@@ -6,6 +6,7 @@ import { CaptureBackendError, type CaptureContext } from "@/lib/capture/context"
 import { handleCaptureRequest, handleUpload, type CaptureDeps } from "@/lib/capture/handlers";
 import { createCaptureLogger } from "@/lib/capture/log";
 import { handleCheckImport, handleCreateImport, type ImportDeps } from "@/lib/import/handlers";
+import { handleCorrect } from "@/lib/items/correct";
 import { handleDelete } from "@/lib/items/delete";
 import { handleImageLink, handleItemDetail, handleItemText, type ItemDetailDeps } from "@/lib/items/detail-handlers";
 import { handleList, type ItemsDeps } from "@/lib/items/handlers";
@@ -73,6 +74,7 @@ const ITEM_CALLS: [string, (deps: ItemDetailDeps & ItemsDeps) => Promise<Respons
   ["POST /api/items/[id]/image-link", (deps) => handleImageLink(post(`/api/items/${ITEM}/image-link`, {}), ITEM, deps)],
   ["POST /api/items/[id]/retry", (deps) => handleRetry(post(`/api/items/${ITEM}/retry`, {}), ITEM, deps)],
   ["DELETE /api/items/[id]", (deps) => handleDelete(post(`/api/items/${ITEM}`, {}, "DELETE"), ITEM, deps)],
+  ["PATCH /api/items/[id]", (deps) => handleCorrect(post(`/api/items/${ITEM}`, { title: "A title" }, "PATCH"), ITEM, deps)],
 ];
 
 describe("the item endpoints", () => {

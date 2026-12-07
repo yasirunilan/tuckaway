@@ -29,6 +29,7 @@ function row(n: number, kind: ExportRow["kind"]): ExportRow {
     note: kind === "note" ? `note ${n}` : null,
     analyze: true,
     description: null,
+    edited: null,
   };
 }
 

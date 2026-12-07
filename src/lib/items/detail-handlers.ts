@@ -47,10 +47,17 @@ function isJson(request: Request): boolean {
   return type.split(";")[0].trim().toLowerCase() === "application/json";
 }
 
-/** The body must be an empty JSON object. The size is counted while reading: Content-Length is only the sender's claim. */
-async function checkEmptyBody(request: Request): Promise<Code | null> {
+/**
+ * The largest body a correction may have (USE-50). The largest valid one, a
+ * 200-character title and 20 added and 40 removed tags of 40 characters with
+ * every character written as a JSON escape, is about 17,100 bytes.
+ */
+export const MAX_CORRECTION_BYTES = 20_480;
+
+/** The body as a JSON object of at most `max` bytes. The size is counted while reading: Content-Length is only the sender's claim. */
+async function readJsonObject(request: Request, max: number): Promise<{ object: Record<string, unknown> } | Code> {
   const declared = Number(request.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return "body_too_large";
+  if (Number.isFinite(declared) && declared > max) return "body_too_large";
   if (!request.body) return "invalid_json";
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -59,7 +66,7 @@ async function checkEmptyBody(request: Request): Promise<Code | null> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {
+    if (size > max) {
       await reader.cancel().catch(() => {});
       return "body_too_large";
     }
@@ -72,7 +79,14 @@ async function checkEmptyBody(request: Request): Promise<Code | null> {
     return "invalid_json";
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "invalid_json";
-  return Object.keys(parsed).length === 0 ? null : "unknown_field";
+  return { object: parsed as Record<string, unknown> };
+}
+
+/** The body must be an empty JSON object. */
+async function checkEmptyBody(request: Request): Promise<Code | null> {
+  const read = await readJsonObject(request, MAX_BODY_BYTES);
+  if (typeof read === "string") return read;
+  return Object.keys(read.object).length === 0 ? null : "unknown_field";
 }
 
 /**
@@ -80,7 +94,11 @@ async function checkEmptyBody(request: Request): Promise<Code | null> {
  * who is asking, where the request came from, whether the page that sent it
  * was drawn for this account, and that it carries nothing it should not.
  */
-export async function check(request: Request, deps: ItemDetailDeps, method: "GET" | "POST" | "DELETE"): Promise<{ who: Who } | Refused | { response: Response; outcome: string }> {
+export async function check(
+  request: Request,
+  deps: ItemDetailDeps,
+  method: "GET" | "POST" | "DELETE" | "PATCH",
+): Promise<{ who: Who; body?: Record<string, unknown> } | Refused | { response: Response; outcome: string }> {
   const who = await deps.authenticate();
   // The same body the proxy sends, so a signed-out caller sees one reply
   // whichever of the two turned it away.
@@ -91,7 +109,7 @@ export async function check(request: Request, deps: ItemDetailDeps, method: "GET
     const site = request.headers.get("sec-fetch-site");
     if (site !== null && site !== "same-origin") return { status: 403, code: "forbidden_origin" };
   } else if (!isSameOrigin(request)) {
-    // A POST or a DELETE with the session cookie must prove it came from the app's own pages.
+    // A POST, a PATCH or a DELETE with the session cookie must prove it came from the app's own pages.
     return { status: 403, code: "forbidden_origin" };
   }
 
@@ -103,6 +121,13 @@ export async function check(request: Request, deps: ItemDetailDeps, method: "GET
   // No parameter is accepted, so none can come to name a user, a path or a size.
   if (new URL(request.url).search !== "") return { status: 400, code: "unknown_parameter" };
 
+  if (method === "PATCH") {
+    // A JSON object; which fields it may hold is the handler's to check.
+    if (!isJson(request)) return { status: 415, code: "unsupported_media_type" };
+    const read = await readJsonObject(request, MAX_CORRECTION_BYTES);
+    if (typeof read === "string") return { status: read === "body_too_large" ? 413 : 400, code: read };
+    return { who, body: read.object };
+  }
   if (method !== "GET") {
     if (!isJson(request)) return { status: 415, code: "unsupported_media_type" };
     const problem = await checkEmptyBody(request);

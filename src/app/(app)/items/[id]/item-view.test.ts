@@ -37,6 +37,8 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     createdAt: "2026-11-12T14:05:09.000000Z",
     skipAi: false,
     title: "A title",
+    titleChanged: false,
+    tagsChanged: false,
     url: "https://www.example.com/page?x=1",
     note: null,
     summary: null,
@@ -302,11 +304,13 @@ describe("the item page, rendered", () => {
     ["image", "Reading this image…", "The summary and tags will show here"],
     ["note", "Reading this note…", "The summary and tags will show here"],
   ] as const)("says a pending %s is being read, offers to check, and shows no description", (kind, words, paragraph) => {
-    const html = render(detail({ kind, status: "pending", url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", summary: "LEFTOVER", tags: ["LEFTOVER"], text: { start: "LEFTOVER", more: false }, image: kind === "image" ? { url: STORAGE_LINK } : null }));
+    const html = render(detail({ kind, status: "pending", url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", summary: "LEFTOVER", tags: ["own tag"], text: { start: "LEFTOVER", more: false }, image: kind === "image" ? { url: STORAGE_LINK } : null }));
     expect(html).toContain(words);
     expect(html).toContain(paragraph);
     expect(html).toContain("Check now");
     expect(html).toContain("kept");
+    // The tags show in every status (USE-50): on a pending item they can be the owner's.
+    expect(html).toContain("<bdi>own tag</bdi>");
     expect(html).not.toContain("LEFTOVER");
     expect(html).not.toContain("Not analyzed");
     expectOnlyOwnMarkup(html);

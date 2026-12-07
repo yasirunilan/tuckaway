@@ -1,6 +1,7 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 
 import { isCursorTime, isUuid } from "./cursor";
+import { showsCorrection, type Correction } from "./corrections";
 import type { ItemDetail } from "./detail";
 import { safeStorageUrl } from "./url";
 
@@ -40,6 +41,7 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
   if (!isUuid(item.id) || !isCursorTime(item.createdAt) || typeof item.skipAi !== "boolean") return null;
   if (typeof item.kind !== "string" || !KINDS.includes(item.kind)) return null;
   if (typeof item.status !== "string" || !STATUSES.includes(item.status)) return null;
+  if (typeof item.titleChanged !== "boolean" || typeof item.tagsChanged !== "boolean") return null;
   if (!textOrNull(item.title) || !textOrNull(item.url) || !textOrNull(item.note) || !textOrNull(item.summary) || !textOrNull(item.tokenLabel)) return null;
   if (!Array.isArray(item.tags) || !item.tags.every((tag) => typeof tag === "string")) return null;
 
@@ -62,6 +64,8 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
     createdAt: item.createdAt,
     skipAi: item.skipAi,
     title: item.title,
+    titleChanged: item.titleChanged,
+    tagsChanged: item.tagsChanged,
     url: item.url,
     note: item.note,
     summary: item.summary,
@@ -85,7 +89,15 @@ type Reply<Own extends string> = { body: Record<string, unknown> } | Refusal | O
  * only as a checked UUID. `own` are the endpoint's own refusal codes the
  * caller wants told apart; any other refusal is `failed`.
  */
-async function ask<Own extends string = never>(fetcher: Fetcher, method: "GET" | "POST" | "DELETE", id: string, suffix: "" | "/text" | "/image-link" | "/retry", owner: string, own: readonly Own[] = []): Promise<Reply<Own>> {
+async function ask<Own extends string = never>(
+  fetcher: Fetcher,
+  method: "GET" | "POST" | "DELETE" | "PATCH",
+  id: string,
+  suffix: "" | "/text" | "/image-link" | "/retry",
+  owner: string,
+  own: readonly Own[] = [],
+  payload = "{}",
+): Promise<Reply<Own>> {
   if (!isUuid(id)) return "not_found";
   try {
     const headers: Record<string, string> = { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner };
@@ -93,7 +105,7 @@ async function ask<Own extends string = never>(fetcher: Fetcher, method: "GET" |
     const response = await fetcher(`/api/items/${id}${suffix}`, {
       method,
       headers,
-      body: method !== "GET" ? "{}" : undefined,
+      body: method !== "GET" ? payload : undefined,
       cache: "no-store",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -102,8 +114,10 @@ async function ask<Own extends string = never>(fetcher: Fetcher, method: "GET" |
     if (response.status === 409 || response.status === 429) {
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       if (response.status === 409 && refusal?.error === "account_changed") return "account_changed";
-      return own.find((code) => code === refusal?.error) ?? "failed";
+      return own.find((code) => code === refusal?.error) ?? own.find((code) => code === "refused") ?? "failed";
     }
+    // Any other refusal, told apart only where the caller asks for it.
+    if (response.status >= 400 && response.status <= 499) return own.find((code) => code === "refused") ?? "failed";
     // Told apart from "no usable answer" only where the caller asks for it.
     if (response.status >= 500 && response.status <= 599) return own.find((code) => code === "server_error") ?? "failed";
     if (response.status !== 200) return "failed";
@@ -168,4 +182,40 @@ export async function deleteItem(fetcher: Fetcher, id: string, owner: string): P
   if (reply === "not_found") return "deleted";
   if (typeof reply === "string") return reply;
   return reply.body.result === "deleted" ? "deleted" : "failed";
+}
+
+/**
+ * How a save of the title and tags ended (USE-50).
+ * - `saved`: stored, with the item as stored: from the reply, or from the
+ *   read after a lost answer that found the change already there.
+ * - `refused`: the server would not store it (a 4xx other than the refusals
+ *   every request can get). `item` is the item read again behind the sheet,
+ *   or null when that read gave nothing.
+ * - `failed` (no usable answer) and `server_error` (a 5xx): the read after
+ *   it did not find the change. `item` is what that read brought, or null.
+ */
+export type CorrectionResult =
+  | { result: "saved"; item: ItemDetail }
+  | { result: "refused" | "failed" | "server_error"; item: ItemDetail | null }
+  | { result: "signed_out" | "account_changed" | "not_found" };
+
+/**
+ * Save the owner's title and tags. The page reads the item once after a
+ * server error or no usable answer, so a save that worked is reported as
+ * saved, and once after a refusal, so the next opening starts from what is
+ * stored. Never throws.
+ */
+export async function correctItem(fetcher: Fetcher, id: string, storageBase: string, owner: string, change: Correction): Promise<CorrectionResult> {
+  const reply = await ask<"refused" | "server_error">(fetcher, "PATCH", id, "", owner, ["refused", "server_error"], JSON.stringify(change));
+  if (reply === "signed_out" || reply === "account_changed" || reply === "not_found") return { result: reply };
+  if (typeof reply !== "string") {
+    const item = toDetail(reply.body.item, storageBase);
+    if (reply.body.result === "saved" && item && item.id === id) return { result: "saved", item };
+  }
+  const outcome = typeof reply === "string" ? reply : "failed";
+  const fresh = await fetchItem(fetcher, id, storageBase, owner);
+  // The read's own refusal is never shown: the next save meets the same and shows it.
+  const item = isRefusal(fresh) ? null : fresh;
+  if (outcome !== "refused" && item && showsCorrection(item, change)) return { result: "saved", item };
+  return { result: outcome, item };
 }
