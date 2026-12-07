@@ -1,11 +1,6 @@
-import { realpathSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { afterAll, beforeAll, inject } from "vitest";
 
-import alone from "./db/stack-alone.json";
-import { startAlone, takeStackLock, type StackLock } from "./db/stack-lock";
+import { lockModeOf, OtherWorkError, recordStop, startAlone, takeStackLock, testFileOf, type StackLock } from "./db/stack-lock";
 
 // Every database and built-app test file holds the lock on the local stack
 // while it runs (tests/db/stack-lock.ts, USE-44): shared, or alone for the
@@ -13,8 +8,6 @@ import { startAlone, takeStackLock, type StackLock } from "./db/stack-lock";
 // beforeAll and its last afterAll (vitest's default `sequence.hooks`,
 // "stack"), so a file makes its accounts after it has the lock and deletes
 // them before it lets go. tests/db/stack-lock.test.ts checks that order.
-
-const ROOT = realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 
 // Up to 20 minutes for other runs' files, and one more for other accounts'
 // work: the lock's own messages come before vitest's timeout.
@@ -25,10 +18,26 @@ let lock: StackLock | undefined;
 // The first argument is the fixtures, which vitest reads only from a
 // destructuring pattern; this file uses none. The second is the file.
 beforeAll(async ({}, suite) => {
-  const file = path.relative(ROOT, realpathSync(suite.file.filepath)).split(path.sep).join("/");
-  const mode = file in alone ? "exclusive" : "shared";
+  const file = testFileOf(suite.file.filepath);
+  const mode = lockModeOf(file);
   lock = await takeStackLock({ dbUrl: inject("supabase").dbUrl, mode, file });
-  if (mode === "exclusive") await startAlone(lock.sql);
+  if (mode === "exclusive") {
+    try {
+      await startAlone(lock.sql);
+    } catch (error) {
+      // The run's later files that run alone are skipped, without waiting
+      // for that work again (tests/stack-runner.ts, USE-68).
+      if (error instanceof OtherWorkError) {
+        try {
+          recordStop(inject("stackRun"), { file, ...error.counts });
+        } catch {
+          // Unrecorded, they wait for it each, as before. This file's own
+          // message is what matters, so nothing here may replace it.
+        }
+      }
+      throw error;
+    }
+  }
 }, TIMEOUT);
 
 afterAll(async () => {

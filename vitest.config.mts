@@ -30,6 +30,9 @@ export default defineConfig({
           // (tests/db/stack-lock.ts), so test runs that share a stack keep
           // out of each other's queues.
           setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
+          // Vitest's own runner, which also skips the files that run alone
+          // once one of them stopped for other accounts' work.
+          runner: "tests/stack-runner.ts",
           fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 60_000,
@@ -45,6 +48,7 @@ export default defineConfig({
           environment: "node",
           globalSetup: ["tests/db/global-setup.ts", "tests/built/global-setup.ts"],
           setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
+          runner: "tests/stack-runner.ts",
           fileParallelism: false,
           testTimeout: 30_000,
           hookTimeout: 60_000,
