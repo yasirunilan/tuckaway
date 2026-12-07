@@ -67,7 +67,16 @@ function useAdded(owner: string): ListItem[] {
  * either account is drawn beside it. The button loads the page again, as a
  * new document, for whoever is signed in now.
  */
-export function StaleNotice({ notDeleted = false, notSignedOut = false }: { notDeleted?: boolean; notSignedOut?: boolean }) {
+export function StaleNotice({
+  notDeleted = false,
+  notSignedOut = false,
+  authenticator = null,
+}: {
+  notDeleted?: boolean;
+  notSignedOut?: boolean;
+  /** When turning the authenticator app on or off was what found out (USE-49). */
+  authenticator?: "not_turned_on" | "not_turned_off" | null;
+}) {
   return (
     <section className="px-6 pt-[120px] md:px-0" role="alert">
       <h2 className="font-serif text-heading font-medium">This tab is out of date</h2>
@@ -77,6 +86,8 @@ export function StaleNotice({ notDeleted = false, notSignedOut = false }: { notD
         {notDeleted ? " This item wasn't deleted." : null}
         {/* When "Sign out everywhere" was what found out. */}
         {notSignedOut ? " No device was signed out." : null}
+        {authenticator === "not_turned_on" ? " The authenticator app wasn't turned on." : null}
+        {authenticator === "not_turned_off" ? " The authenticator app wasn't turned off." : null}
       </p>
       <Button variant="outlined" onClick={() => window.location.reload()} className="mt-6">
         Reload

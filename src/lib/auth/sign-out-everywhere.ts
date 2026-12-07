@@ -79,7 +79,39 @@ export function tokenLine(count: number | null): { text: string; link: boolean }
   return { text: `Your ${count} active capture tokens keep working. Revoke any you don't recognize.`, link: true };
 }
 
-export const SHEET_PARAGRAPH = "Every browser and the installed app, this one included, will need a new code from your email to get back in.";
+/**
+ * Whether the account's authenticator app is on, as the settings page read
+ * it (USE-49): signing back in then needs its code too. `unknown` when it
+ * could not be read, and the words then promise neither.
+ */
+export type AuthenticatorState = "on" | "off" | "unknown";
+
+const PAGE_PARAGRAPHS: Record<AuthenticatorState, string> = {
+  off: "Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email.",
+  on: "Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need a new code from your email and a code from your authenticator app.",
+  unknown: "Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need to sign in again.",
+};
+
+const SHEET_PARAGRAPHS: Record<AuthenticatorState, string> = {
+  off: "Every browser and the installed app, this one included, will need a new code from your email to get back in.",
+  on: "Every browser and the installed app, this one included, will need a new code from your email and a code from your authenticator app to get back in.",
+  unknown: "Every browser and the installed app, this one included, will need to sign in again.",
+};
+
+/** The paragraph on the settings page, above the button. */
+export function pageParagraph(state: AuthenticatorState): string {
+  return PAGE_PARAGRAPHS[state];
+}
+
+/** The confirmation's paragraph. */
+export function sheetParagraph(state: AuthenticatorState): string {
+  return SHEET_PARAGRAPHS[state];
+}
+
+export const SHEET_PARAGRAPH = SHEET_PARAGRAPHS.off;
+
+/** The confirmation's line after the token line, only while the authenticator app is on. Part of its description; it does not advise against pressing. */
+export const AUTHENTICATOR_LINE = "Without your authenticator app, or a backup of it, you can't sign back in until whoever runs this Tuckaway removes it from your account.";
 // With the per-request session check, awaiting the owner's decision (USE-48,
 // question 1). Without it the line is "Other devices may stay signed in for up to an hour."
 export const WHEN_LINE = "Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes.";

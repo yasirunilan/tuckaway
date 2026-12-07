@@ -48,7 +48,8 @@ async function verifyCodeFromBrowser(previous: VerifyState, formData: FormData):
 /** The notice never changes while the page is open: there is nothing to subscribe to. */
 const noSubscription = () => () => {};
 
-export function SignInForm({ next }: { next: string }) {
+/** `focusEmail`: the email field takes focus as the page loads, after "Use a different account" or "Start again" (USE-49). */
+export function SignInForm({ next, focusEmail = false }: { next: string; focusEmail?: boolean }) {
   const [request, requestAction, requesting] = useActionState(requestCodeFromBrowser, INITIAL_STATE);
   const [verify, verifyAction, verifying] = useActionState(verifyCodeFromBrowser, INITIAL_VERIFY);
 
@@ -86,6 +87,12 @@ export function SignInForm({ next }: { next: string }) {
   useEffect(() => {
     if (request.step === "email" && request.error) emailField.current?.focus();
   }, [request]);
+  // After "Use a different account" or "Start again" the email field takes
+  // focus (USE-49). An effect, not autoFocus: it runs once the page is shown,
+  // however the router brought it in.
+  useEffect(() => {
+    if (focusEmail) emailField.current?.focus();
+  }, [focusEmail]);
   useEffect(() => {
     if (verify.error) codeField.current?.focus();
     // Busy is not about what was typed: nothing in the field needs changing,

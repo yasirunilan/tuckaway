@@ -22,7 +22,7 @@ describe("the sign-in page's line", () => {
   it("on a device whose session was ended elsewhere: an info icon and the ended line, not in danger", () => {
     const html = draw("ended");
     expect(html).toContain("You were signed out on this device.");
-    expect(html).toContain("Sign in again to continue. If you didn&#x27;t do this, sign in and check your capture tokens in Settings.");
+    expect(html).toContain("Sign in again to continue. If you didn&#x27;t expect this, sign in and check your capture tokens in Settings.");
     expect(html).not.toContain("danger");
     expect(html).not.toContain("Signed out on every device");
   });

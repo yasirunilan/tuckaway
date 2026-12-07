@@ -14,7 +14,9 @@ const LINES: Record<Exclude<SignInNotice, null>, { first: string; second: string
   },
   ended: {
     first: "You were signed out on this device.",
-    second: "Sign in again to continue. If you didn't do this, sign in and check your capture tokens in Settings.",
+    // "expect", not "do" (USE-49): turning the authenticator app on elsewhere
+    // signs this device out too, and the owner did do that.
+    second: "Sign in again to continue. If you didn't expect this, sign in and check your capture tokens in Settings.",
   },
 };
 

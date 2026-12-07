@@ -5,6 +5,8 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { Button, FOCUS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { signOut } from "@/lib/auth/actions";
+import { initialSecondStepScreen, secondStepReducer, type SecondStepScreen } from "@/lib/auth/second-step-screen";
+import type { SecondStepStatus } from "@/lib/auth/second-step-state";
 import { activeTokenCount } from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
@@ -33,12 +35,14 @@ import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
+import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
 import { SignOutEverywhere, SignOutEverywhereLoading } from "./sign-out-everywhere";
 import { TokenSheet } from "./token-sheet";
 
 // The settings page below the top bar: the "New items" section (./new-items.tsx),
 // "Save from other apps" (see ../install-guidance.tsx), the capture-token
-// section and the account section. The wording and measurements are in docs/DESIGN.md,
+// section, the "Sign-in" section (./second-step.tsx, USE-49) and the account
+// section. The wording and measurements are in docs/DESIGN.md,
 // "Settings and capture tokens". The rules for the token section are in
 // src/lib/tokens/screen.ts; this draws them and makes the calls.
 //
@@ -164,6 +168,7 @@ export function SettingsLoading() {
           </ul>
         </div>
       </section>
+      <SecondStepLoading headingClassName={SECTION_LABEL} />
       <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
     </>
   );
@@ -179,6 +184,10 @@ type SettingsScreenProps = {
   skipAiByDefault: boolean | null;
   /** Whether search sends what is typed to the AI provider (`searchSendsQueries`). */
   searchSendsQueries: boolean;
+  /** Whether the authenticator app is on, or null when it could not be read (USE-49). */
+  secondStep: SecondStepStatus | null;
+  /** When this session's email sign-in happened, or null when not known: a setup asks for a recent one. */
+  signedInAt: number | null;
   serverNow: number;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
@@ -188,6 +197,10 @@ type SettingsScreenProps = {
   everywhereState?: Parameters<typeof SignOutEverywhere>[0]["initial"];
   /** For tests: whether this device holds an unfinished import. In the app it is read from the device. */
   importOnDevice?: boolean;
+  /** For tests: the "Sign-in" section as it is drawn at a given moment. */
+  secondStepState?: SecondStepScreen;
+  /** For tests: whether this is a phone. In the app it is read from the device. */
+  phone?: boolean;
 };
 
 /** The settings, or the out-of-date notice in their place. */
@@ -195,14 +208,38 @@ export function SettingsScreen(props: SettingsScreenProps) {
   const { state } = useSave();
   // Kept here, above the screen that goes: "Sign out everywhere" found out, and must never look like it worked.
   const [notSignedOut, setNotSignedOut] = useState(false);
+  // The same for the authenticator app: what was not done.
+  const [authenticator, setAuthenticator] = useState<AccountChangedWhat>(null);
   // The notice takes the whole screen down, the sheet and anything it held with it.
-  return state.stale ? <StaleNotice notSignedOut={notSignedOut} /> : <Settings {...props} onEverywhereRefused={() => setNotSignedOut(true)} />;
+  return state.stale ? (
+    <StaleNotice notSignedOut={notSignedOut} authenticator={authenticator} />
+  ) : (
+    <Settings {...props} onEverywhereRefused={() => setNotSignedOut(true)} onAuthenticatorRefused={setAuthenticator} />
+  );
 }
 
-function Settings({ owner, email, initial, skipAiByDefault, searchSendsQueries, serverNow, state, skipAiState, everywhereState, importOnDevice, onEverywhereRefused }: SettingsScreenProps & { onEverywhereRefused(): void }) {
+function Settings({
+  owner,
+  email,
+  initial,
+  skipAiByDefault,
+  searchSendsQueries,
+  secondStep,
+  signedInAt,
+  serverNow,
+  state,
+  skipAiState,
+  everywhereState,
+  importOnDevice,
+  secondStepState,
+  phone,
+  onEverywhereRefused,
+  onAuthenticatorRefused,
+}: SettingsScreenProps & { onEverywhereRefused(): void; onAuthenticatorRefused(what: AccountChangedWhat): void }) {
   const { dispatch: tell } = useSave();
   const unfinished = useUnfinishedImport(owner);
   const [screen, act] = useReducer(tokenScreenReducer, state ?? initialTokenScreen(initial));
+  const [second, actSecond] = useReducer(secondStepReducer, secondStepState ?? initialSecondStepScreen(secondStep));
   const timeZone = useTimeZone();
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -263,6 +300,15 @@ function Settings({ owner, email, initial, skipAiByDefault, searchSendsQueries, 
     onEverywhereRefused();
     tell({ type: "account_changed" });
   }, [onEverywhereRefused, tell]);
+
+  // The same for the authenticator app: the notice says what was not done.
+  const authenticatorAccountChanged = useCallback(
+    (what: AccountChangedWhat) => {
+      onAuthenticatorRefused(what);
+      tell({ type: "account_changed" });
+    },
+    [onAuthenticatorRefused, tell],
+  );
 
   /** A refusal that is not the section's own to show. */
   function changed(error: string): boolean {
@@ -334,6 +380,20 @@ function Settings({ owner, email, initial, skipAiByDefault, searchSendsQueries, 
         <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} />
       </section>
 
+      <SecondStep
+        owner={owner}
+        screen={second}
+        act={actSecond}
+        signedInAt={signedInAt}
+        activeTokens={activeTokenCount(screen.tokens)}
+        importOnDevice={importOnDevice ?? unfinished !== null}
+        timeZone={timeZone}
+        headingClassName={SECTION_LABEL}
+        onAccountChanged={authenticatorAccountChanged}
+        onSeeTokens={showTokens}
+        phone={phone}
+      />
+
       <Account
         email={
           email ? (
@@ -349,6 +409,7 @@ function Settings({ owner, email, initial, skipAiByDefault, searchSendsQueries, 
             owner={owner}
             activeTokens={activeTokenCount(screen.tokens)}
             importOnDevice={importOnDevice ?? unfinished !== null}
+            authenticator={second.section.kind}
             onAccountChanged={accountChanged}
             onSeeTokens={showTokens}
             initial={everywhereState}

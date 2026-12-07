@@ -37,7 +37,17 @@ async function Settings() {
       {/* Another account's import records on this device go (threat 106). */}
       <ImportRecordGuard owner={page.owner} />
       {/* Keyed by the account: another account's settings are a new screen, never this one updated. */}
-      <SettingsScreen key={page.owner} owner={page.owner} email={page.email} initial={page.tokens} skipAiByDefault={page.skipAiByDefault} searchSendsQueries={page.searchSendsQueries} serverNow={page.loadedAt} />
+      <SettingsScreen
+        key={page.owner}
+        owner={page.owner}
+        email={page.email}
+        initial={page.tokens}
+        skipAiByDefault={page.skipAiByDefault}
+        searchSendsQueries={page.searchSendsQueries}
+        secondStep={page.secondStep}
+        signedInAt={page.signedInAt}
+        serverNow={page.loadedAt}
+      />
     </>
   );
 }

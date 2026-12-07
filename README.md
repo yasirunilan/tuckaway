@@ -83,6 +83,8 @@ The project URL is also written into the app's content security policy, as the o
 
 There are no passwords. You type your email address, receive a 10-digit code that works once and expires 60 minutes after it was sent, and type it in. While a code still works, asking again sends nothing. If you have more than one code, try the newest first, then any that arrived at the same time. You stay signed in on that browser until you sign out.
 
+You can also turn on an authenticator app in Settings > Sign-in (USE-49). Signing in then needs the code from your email and, within 15 minutes of it, the 6-digit code from the app on your phone, so someone who can read your email still cannot get in. Until both codes are given, the session reaches nothing, through the app or the database. Turning it on signs out your other devices; capture tokens keep working. Turning it off needs a current code from the app, and signs out your other devices too. There are no backup codes: if you lose the app, whoever runs the deployment removes it in the Supabase dashboard (see "If you lose your authenticator app" below), so keep a backup of the setup key on a second device or in a password manager.
+
 Nobody can create an account from the sign-in screen. Sign-ups are switched off, and the screen gives the same reply for every address. The deployer creates each account from a terminal:
 
 ```sh
@@ -125,6 +127,11 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | "Change Email Address" email template | Subject and body from `supabase/templates/email_change.html`. No code and no link |
 | "Reauthentication" email template | Subject and body from `supabase/templates/reauthentication.html`. No code |
 | "Password changed" and "Email address changed" notification emails | On, with the subjects from `supabase/config.toml` and the bodies from `password_changed.html` and `email_changed.html` |
+| Multi-factor authentication: authenticator app (TOTP) | On, for enrolling and for verifying. It is on by default on hosted projects and free on every plan. The optional second step at sign-in uses it (USE-49) |
+| Multi-factor authentication: phone (SMS) | Off. A paid add-on, and Tuckaway accounts have no phone number (threat 12) |
+| Multi-factor authentication: WebAuthn, and passkeys | Off, if the dashboard shows them |
+| Multi-factor authentication: recovery codes | Off, if the dashboard shows them. Tuckaway uses none; see "If you lose your authenticator app" |
+| "MFA method added" and "MFA method removed" notification emails | Off on Supabase's own mail service, where each would use one of the two emails an hour that sign-in codes need. On with your own mail provider, with the subjects from `supabase/config.toml` and the bodies from `mfa_factor_enrolled.html` and `mfa_factor_unenrolled.html`, which carry no code and no link. Decided by the owner on 7 December 2026 (decision 79) |
 | Site URL | The address of your deployed app |
 | Redirect URLs | Empty, or the exact address of your deployed app. Never a wildcard |
 | Rate limits | Leave the defaults. `supabase/config.toml` raises the code-verification limit to 1,000 for the local database tests only (threat 35) |
@@ -143,17 +150,21 @@ unset TOKEN
 
 The token reaches curl on its standard input (`-H @-`), never on a command line that other programs on the computer can list. The first command prints only the status of the reply, which should be `200`: the reply is the whole sign-in configuration, an SMTP password included if you use your own mail provider, so it is thrown away. The second prints three values only: `"mailer_otp_exp":3600`, `"mailer_otp_length":10` and `"smtp_max_frequency":3600`, in any order. If the first does not print `200` or the values differ, stop and tell the team: without them a stranger can keep you from signing in (threats 36 and 148).
 
-Apply the migrations to the hosted database too (`supabase db push`). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, adds a second trigger, which lets you ask for a new code as soon as one is used (USE-31). Afterwards, check in the SQL editor:
+Apply the migrations to the hosted database too (`supabase db push`). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, adds a second trigger, which lets you ask for a new code as soon as one is used (USE-31). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. Afterwards, check in the SQL editor:
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
-select tgname from pg_trigger where tgrelid = 'auth.users'::regclass and not tgisinternal order by 1; -- expect 2 rows: refuse_account_password, reopen_code_window
+select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass) and not tgisinternal order by 2, 1; -- expect 5 rows: refuse_account_password, reopen_code_window, second_step_in_time, one_authenticator, removal_needs_code
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
+select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 9 rows: the eight *_guard policies and items_files_guard
+select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
-If the hosted project refuses either trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Without `reopen_code_window` a second device waits up to 60 minutes after every sign-in (threat 148).
+If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Without `reopen_code_window` a second device waits up to 60 minutes after every sign-in (threat 148). Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158).
 
-The third check is the session check from `20261206230000_session_liveness.sql` (USE-48): the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later. If the setting is missing, the app still sends an ended session to sign-in, but the database API answers a stolen token until it expires; tell the team (threat 124).
+The third check is the session check from `20261206230000_session_liveness.sql` (USE-48), which USE-49 extends: the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later, and once you have an authenticator app it refuses a session that has given only the email code. If the setting is missing, the app still sends such a session to sign-in or to the app-code step, and the guard policies of the fourth check still refuse it on every table and in storage, but the database's functions answer it; tell the team (threats 124 and 158).
+
+The last check matters because the authenticator app is on by default on hosted projects: anyone with a session could have added one through Supabase directly before the app had this screen. A row that is not yours, or one you did not add, is worth telling the team about.
 
 Set the hosted values in the dashboard and with the Management API, as above. Do not use `supabase config push`: it would copy `supabase/config.toml` to the hosted project, including the local-only code-verification limit of 1,000 and the localhost addresses. If you ever do, check and change those values first.
 
@@ -276,7 +287,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    supabase migration list                     # every migration should now be listed on both sides
    ```
    Never run `supabase config push`. It would copy the local test settings to the hosted project (threat 90).
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the three checks under "On a hosted Supabase project" above. The first should give `0`, the second two rows, `refuse_account_password` and `reopen_code_window`, the third a list that contains `pgrst.db_pre_request=guard.check_request`.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second five rows, `refuse_account_password`, `reopen_code_window`, `second_step_in_time`, `one_authenticator` and `removal_needs_code`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth nine rows, the eight `*_guard` policies and `items_files_guard`; the fifth no rows yet.
 4. **Make sure the sign-in email can reach you.** Supabase's own mail service (the default) delivers only to members of your Supabase organisation. Open Organization > Team and check that the email address you will sign in with is listed. See "Sign-in emails" below for the limits and the other choices.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run the Management API commands below the table and check what they print. Leave Site URL and Redirect URLs until step B4, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026.
@@ -294,7 +305,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
 5. **Finish step A5.** In Supabase, Authentication > URL Configuration: Site URL `https://<name>.vercel.app`. Redirect URLs: empty, or exactly that address. Never a wildcard.
 6. **Check the schedule.** In the Vercel project, open the Schedules tab. `worker-backstop` should be listed and active in Production. Do not press "Run now" often: manual runs count towards the 5,000 a month.
 7. **Leave Deployment Protection at its default:** previews behind Vercel sign-in, production public. Phones need the production address to be public. Do not turn on Web Analytics or Speed Insights (threat 24).
-8. **Add one rate-limit rule for the sign-in page** (threat 146). The app checks every sign-in code from its server, and Supabase allows one address about 6 code checks a minute, so a flood of wrong codes through the page could hold up yours. In the Vercel project, open Firewall and add a rule: if the request method is `POST` and the request path is `/sign-in`, rate limit with a fixed window of 60 seconds, 5 requests, keyed on the IP address, and answer `429`. Save it and publish the change. Hobby includes one such rule for free. One source then cannot do it alone; for several, see "If you get codes you didn't ask for".
+8. **Add one rate-limit rule for the sign-in pages** (threats 146 and 157). The app checks every sign-in code and every code from an authenticator app from its server, and Supabase allows one address about 6 email-code checks and 15 app-code checks a minute, so a flood of wrong codes through the pages could hold up yours. In the Vercel project, open Firewall and add a rule: if the request method is `POST` and the request path starts with `/sign-in` (so it covers `/sign-in` and the app-code step, `/sign-in/app-code`), rate limit with a fixed window of 60 seconds, 5 requests, keyed on the IP address, and answer `429`. Save it and publish the change. Hobby includes one such rule for free. One source then cannot do it alone; for several, see "If you get codes you didn't ask for".
 9. **Run the health checks** under "After deploying" below.
 
 The app's own repository holds none of these settings. Supabase holds the sign-in settings and any SMTP password. Vercel holds the settings below. Your shell holds the secret key only while `pnpm owner:create` runs.
@@ -366,6 +377,8 @@ The 10-digit sign-in code is sent by email, by Supabase. The project's own deplo
   
   The SMTP password is a secret. It lives only in Supabase's settings.
 
+The notices for an authenticator app added or removed (USE-49) count against the same hourly limit as sign-in codes. On Supabase's own mail service they stay off, so they never take one of the two emails an hour that sign-in codes need; with your own mail provider, turn them on (decision 79).
+
 ### If you get codes you didn't ask for
 
 - Someone may have typed your address, by mistake or on purpose. You can ignore those emails.
@@ -373,6 +386,30 @@ The 10-digit sign-in code is sent by email, by Supabase. The project's own deplo
 - While this goes on, a second device, or each device after "Sign out everywhere", can wait up to an hour for its code.
 - Nothing can be read or changed without a code from your inbox.
 - If the code step keeps saying "Sign-in is busy right now", someone is sending wrong codes through your sign-in page faster than the rule from step B8 lets one source do (threat 146). In the Vercel project, open Firewall and turn on Attack Mode for an hour, from the ⋯ menu; it is free. Devices that save with a capture token may be refused while it is on, so turn it off afterwards.
+- With the authenticator app on, a code from your email is not enough to get in: the app's code is needed too, within 15 minutes of the email code. Each successful sign-in of yours ends every sign-in that has given only an email code.
+
+### If you lose your authenticator app
+
+There are no backup codes. If you kept the setup key on a second device or in a password manager, use the code from there. If not, whoever runs this Tuckaway removes the authenticator app from your account in the Supabase dashboard:
+
+1. Open SQL Editor and find the account's id. Use your own address:
+   ```sql
+   select id from auth.users where email = 'you@example.com';
+   ```
+2. Remove the account's authenticator app and end every session of the account, in one go. Put the id from step 1 in both places:
+   ```sql
+   begin;
+   delete from auth.mfa_factors where user_id = '<id>';
+   delete from auth.sessions where user_id = '<id>';
+   commit;
+   ```
+3. Sign in with a code from your email. A code from your email is now enough.
+4. Turn the authenticator app on again in Settings > Sign-in, with the new phone.
+5. If a capture token was on the lost phone, revoke it in Settings.
+
+Supabase's own "delete factor" call with the secret key does not work here: removing an authenticator app through Supabase needs the account's only session to have given a code from it in the last 5 minutes, which is the point (threat 154). The SQL Editor runs as the database's owner and is not held back. Since the dashboard is now the way back into your account, turn on multi-factor authentication for your own Supabase account (your account's settings in the Supabase dashboard), decided by the owner on 7 December 2026 (decision 83).
+
+To move to a new phone while you still have the old one, you need none of this: turn the authenticator app off in Settings with a code from the old phone, then turn it on again with the new one.
 
 ### Which AI setting to start with
 
@@ -433,7 +470,7 @@ Do these after the first deployment and after any change to the settings. Use on
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
-10. **The hosted project matches the repository.** Run the three SQL checks from step A3 again: `0`, the two triggers, and the pre-request setting. Run the Management API read-back under "On a hosted Supabase project" again: 3600, 10 and 3600.
+10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the nine guard policies, and only your own authenticator app, if any. Run the Management API read-back under "On a hosted Supabase project" again: 3600, 10 and 3600.
 11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise wait at least an hour after step 6, so that the hour's emails are there, and sign in on two browsers; the built-in mail sends at most two codes an hour, so signing in again at the end of this step may have to wait for the next hour. In the second, open the browser's developer tools, find the `sb-...-auth-token` cookie, and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
 12. **Stored images are cleaned (USE-58, threats 48 and 134).** In the Supabase dashboard's SQL editor run:
     ```sql
@@ -447,7 +484,12 @@ Do these after the first deployment and after any change to the settings. Use on
       -H "apikey: <publishable key>" -H "Content-Type: application/json" -d '{"email": "<your address>"}'
     ```
     It should print `{}`. An email with the subject "Your Tuckaway sign-in code", a 10-digit code and no link should arrive. Sign in with that code in a private window. An email that offers a link instead means the "Reset Password" template is not set.
-15. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
+15. **The authenticator app** (USE-49, threats 150 to 158). Turn it on soon after deploying: until you do, anyone who gets a fresh code from your email could turn it on first (threat 151). Each sign-in below uses one of the built-in mail service's two emails an hour, so spread this step over an hour or two.
+    1. In Settings > Sign-in, press "Turn on" and follow the sheet. If it asks you to sign in again first, do so. Add the setup key to your authenticator app, and keep a backup of it on a second device or in a password manager. Your other devices are signed out; capture tokens keep saving.
+    2. On a second browser, sign in: after the email code the page asks for the code from your app. Before you give it, copy the `access_token` from the `sb-...-auth-token` cookie as in step 11 and run `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id`. It should print `401`. Then give the app code: the second browser is signed in.
+    3. In Settings, press "Turn off", give a current code, and check that signing in then needs only the email code. Turn it on again with the same app.
+    4. If a correct app code is answered "Sign-in is busy right now" when nobody else is signing in, Vercel may have used two different outbound addresses for one check, which Supabase refuses (threat 157). Tell the team.
+16. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
 
 ### Phones
 
@@ -464,7 +506,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
 ## Owner decisions for the first deployment
 
-These were open for the project's own deployment and were decided by the owner on 6 December 2026, and item 8 on 7 December 2026. Nothing in the code decides them.
+These were open for the project's own deployment and were decided by the owner on 6 December 2026, and items 8 and 9 on 7 December 2026. Nothing in the code decides them.
 
 1. **Which AI setting to start with:** `fake` for the first checks, then delete the test items and switch to a real key. With no key at all items wait; they do not fail.
 2. **The gateway settings:** the owner has bought gateway credit, so per-request zero data retention is free. `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and `AI_GATEWAY_ONLY_PROVIDERS` lists a company offering zero data retention for each model (`azure` for the embedding model). The USE-39 live check recommends `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure`; adding `bedrock`, `claudeaws` or `vertexAnthropic` gives describe fallbacks but sends content to more companies, so they are not added: `anthropic,azure` only, with no fallbacks.
@@ -474,6 +516,7 @@ These were open for the project's own deployment and were decided by the owner o
 6. **The daily AI ceiling (USE-38):** one ceiling for each user and none for the whole deployment; the few cents a ceiling can be passed by (threat 110) are accepted; an already-described item still gets its vector at the ceiling; the direct Anthropic provider uses the gateway's published prices by default. Pausing imports early and a warning before a large import move to a follow-up issue.
 7. **Screenshot import (USE-24):** the import page's check starts worker runs (threat 104), imported images count apart from captures (threat 108), at most 1,000 files an import (threat 109), imports use one of the account's worker slots (threat 105), imported images are dated by the import, and "Cancel import" stops uploads only. Large imports with a live model wait until the AI spending ceiling (USE-38) has merged; it now has.
 8. **Sign-in codes (USE-31):** a code works for 60 minutes and the interval between emails to one address is also 60 minutes, with Supabase's own mail service kept (60 replaced the first decision's 30); codes have 10 digits; no CAPTCHA. Accepted for now: a flood of wrong codes through the sign-in page (threat 146); a code readable in email previews and notifications for up to 60 minutes (threat 35); guessing from many network addresses, until the authenticator-app second step of USE-49 (threat 147); and for requests sent together, several emails with one working code, a second device waiting up to an hour, and protection for one account only (threats 36 and 149).
+9. **The authenticator app (USE-49):** the rule lives in the database and the app (decision 76); the app code must follow the email code within 15 minutes, and turning it on needs a sign-in in the last 15 minutes (decision 77); one authenticator app per account, and removing it needs a code from the last 5 minutes, so the README's recovery uses the SQL Editor (decision 78); that code must come from the session that removes it, the account's only one, so turning it off signs your other devices out (decision 96, which amends decision 78); the notice emails only with your own mail provider (decision 79); capture tokens keep working, and creating, listing or revoking them needs both codes (decision 82); the setup suggests a backup of the key, and you turn on MFA for your Supabase account (decision 83); the one-tap "Add to authenticator app" link on phones (decision 85). Accepted: no lockout after wrong app codes on the free plan (threat 152, for now); a fake page relaying both codes (threat 153); app-code checks sharing one allowance per network address on the host (threat 157, for now); someone with an email code signing you out everywhere through Supabase directly (threat 159); a copy of a half-finished sign-in, taken by someone with access to the device, becoming complete with it when it is used within 10 seconds of the app code or kept refreshed (threat 150, decision 95).
 
 ## Checks
 

@@ -5,6 +5,7 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { CaptureBackendError, type CaptureContext } from "@/lib/capture/context";
 import { handleCaptureRequest, handleUpload, type CaptureDeps } from "@/lib/capture/handlers";
 import { createCaptureLogger } from "@/lib/capture/log";
+import { handleItems, handleLinks, handlePlan, type ExportDeps } from "@/lib/export/handlers";
 import { handleCheckImport, handleCreateImport, type ImportDeps } from "@/lib/import/handlers";
 import { handleDelete } from "@/lib/items/delete";
 import { handleImageLink, handleItemDetail, handleItemText, type ItemDetailDeps } from "@/lib/items/detail-handlers";
@@ -25,12 +26,15 @@ const ITEM = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const ORIGIN = "https://tuckaway.example";
 const ENDED = { code: "session_ended", message: "This session has ended. Sign in again.", details: null, hint: null };
 
+// USE-49: a session that has given only the email code on an account with an authenticator app.
+const SECOND_STEP = { code: "second_factor_required", message: "Give the code from your authenticator app first.", details: null, hint: null };
+
 /**
  * A session client the database refuses: every query, function call and
  * storage call answers with the pre-request's error, whatever is chained.
  */
-function refusedClient(): SupabaseClient {
-  const answer = { data: null, error: ENDED, count: null, status: 401, statusText: "Unauthorized" };
+function refusedClient(refusal: typeof ENDED | typeof SECOND_STEP = ENDED): SupabaseClient {
+  const answer = { data: null, error: refusal, count: null, status: 401, statusText: "Unauthorized" };
   const chain: unknown = new Proxy(function () {}, {
     get(_target, name) {
       if (name === "then") return (resolve: (value: unknown) => void) => resolve(answer);
@@ -124,6 +128,39 @@ describe("the import endpoints", () => {
     await expectSignedOut(reply.response);
     expect(reply.startsRun).toBe(false);
     expect((await handleCheckImport(post(`/api/imports/${ITEM}/check`, {}), ITEM, deps(false))).response.status).toBe(500);
+  });
+});
+
+// The export endpoints relied on the proxy alone before USE-49; they now map
+// a refused session as the others do, whichever of the two refusals it was.
+describe("the export endpoints", () => {
+  const exportDeps = (ended: boolean, refusal: typeof ENDED | typeof SECOND_STEP): ExportDeps => ({
+    authenticate: async () => ({ userId: USER, supabase: refusedClient(refusal) }),
+    storageBase: () => "http://127.0.0.1:54321",
+    weeklyImageCap: () => 100,
+    log: () => {},
+    now: () => Date.parse("2026-12-07T12:00:00Z"),
+    sessionEnded: async () => ended,
+  });
+  const withAccount = (request: Request) => {
+    request.headers.set("x-tuckaway-account", USER);
+    return request;
+  };
+  const EXPORT_CALLS: [string, (deps: ExportDeps) => Promise<Response>][] = [
+    ["GET /api/export", (deps) => handlePlan(withAccount(get("/api/export")), deps)],
+    ["GET /api/export/items", (deps) => handleItems(withAccount(get("/api/export/items?asOf=2026-12-07T12:00:00.000000Z")), deps)],
+    ["POST /api/export/links", (deps) => handleLinks(withAccount(post("/api/export/links", { ids: [ITEM] })), deps)],
+  ];
+
+  it.each(EXPORT_CALLS.flatMap(([name, call]) => [ENDED, SECOND_STEP].map((refusal) => [name, refusal.code, call, refusal] as const)))(
+    "%s answers signed out for a session refused with %s",
+    async (_name, _code, call, refusal) => {
+      await expectSignedOut(await call(exportDeps(true, refusal)));
+    },
+  );
+
+  it.each(EXPORT_CALLS)("%s still answers 500 when the session is live", async (_name, call) => {
+    expect((await call(exportDeps(false, ENDED))).status).toBe(500);
   });
 });
 
