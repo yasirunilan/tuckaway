@@ -266,6 +266,9 @@ describe("a saved image, with the fake AI setting", () => {
     // The one value carried over is the orientation, in a block of its own.
     expect(Buffer.from(cleaned).toString("latin1")).toContain("Exif\0\0MM");
 
+    // The AI step never writes the stored file. These runs have no clean-up
+    // lane; the lane that replaces the file with its clean copy (USE-58) is
+    // tested in image-cleanup.test.ts.
     const stored = await admin.storage.from("items").download(image.path);
     expect(Buffer.from(await stored.data!.arrayBuffer()).equals(Buffer.from(withMetadata))).toBe(true);
   });
@@ -567,6 +570,8 @@ describe("an image marked \"don't analyze\"", () => {
     const { ai, wasSent } = recordingAi();
     const { queue, reads } = watchedQueue();
     await run(ai, { queue }).result;
+    // No AI step reads it. (The clean-up lane, not part of these runs, does
+    // read and clean it, with no model call: image-cleanup.test.ts, USE-58.)
     expect(reads).not.toContain(image.path);
     expect(wasSent(image.bytes)).toBe(false);
     expect(await contentOf(image.itemId)).toBeNull();

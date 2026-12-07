@@ -35,18 +35,32 @@ describe("every table, including ones added in future", () => {
     expect([...tables, ...columns]).toEqual([]);
   });
 
-  it("gives signed-in users no privilege on the job queue or on when an account was last served", async () => {
-    // Either would let a user forge their place in the queue (threats 10 and 91).
+  it("gives signed-in users no privilege on the job queue, on when an account was last served, or on the clean-up queue", async () => {
+    // Any would let a user forge their place in a queue (threats 10 and 91),
+    // or mark a stored image clean that is not (USE-58, threat 135).
     const tables = await sql`
       select table_name, privilege_type from information_schema.role_table_grants
-      where table_schema = 'public' and table_name in ('jobs', 'queue_served') and grantee = 'authenticated'`;
+      where table_schema = 'public' and table_name in ('jobs', 'queue_served', 'image_cleanups') and grantee = 'authenticated'`;
     const columns = await sql`
       select table_name, column_name from information_schema.role_column_grants
-      where table_schema = 'public' and table_name in ('jobs', 'queue_served') and grantee = 'authenticated'`;
+      where table_schema = 'public' and table_name in ('jobs', 'queue_served', 'image_cleanups') and grantee = 'authenticated'`;
     expect([...tables, ...columns]).toEqual([]);
-    // Both tables exist, so the empty lists above are about privileges.
-    const [{ n }] = await sql`select count(*)::int as n from pg_class where oid in ('public.jobs'::regclass, 'public.queue_served'::regclass)`;
-    expect(n).toBe(2);
+    // The tables exist, so the empty lists above are about privileges.
+    const [{ n }] = await sql`select count(*)::int as n from pg_class where oid in ('public.jobs'::regclass, 'public.queue_served'::regclass, 'public.image_cleanups'::regclass)`;
+    expect(n).toBe(3);
+  });
+
+  it("lets the service role read the clean-up queue and change six of its columns, and nothing more", async () => {
+    // Rows are added only by the insert trigger and the migration, and go
+    // only with their item (USE-58).
+    const tables = await sql`
+      select privilege_type from information_schema.role_table_grants
+      where table_schema = 'public' and table_name = 'image_cleanups' and grantee = 'service_role' order by 1`;
+    expect(tables.map((row) => row.privilege_type)).toEqual(["SELECT"]);
+    const updatable = await sql`
+      select column_name from information_schema.role_column_grants
+      where table_schema = 'public' and table_name = 'image_cleanups' and grantee = 'service_role' and privilege_type = 'UPDATE' order by 1`;
+    expect(updatable.map((row) => row.column_name)).toEqual(["attempts", "last_error", "lock_token", "locked_at", "run_after", "status"]);
   });
 
   it("only has policies that compare user_id with the signed-in user", async () => {
@@ -137,10 +151,12 @@ describe("the rest of the schema", () => {
     "ai_budget_for_job",
     "capture_id_deleted",
     "capture_with_token",
+    "claim_image_cleanups",
     "claim_jobs",
     "complete_enrich_job",
     "create_capture_token",
     "fail_job",
+    "finish_image_cleanup",
     "record_ai_credit",
     "release_job",
     "verify_capture_token",
@@ -154,6 +170,19 @@ describe("the rest of the schema", () => {
         and not has_function_privilege('authenticated', p.oid, 'execute')
       order by p.proname`;
     expect(functions.map((row) => row.proname)).toEqual(SERVICE_FUNCTIONS);
+  });
+
+  it("gives the clean-up's two functions exactly their reviewed parameters, with the caller's rights", async () => {
+    // tests/db/image-cleanup.test.ts holds their cross-account tests (USE-58).
+    const functions = await sql`
+      select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, p.prosecdef as definer
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname in ('claim_image_cleanups', 'finish_image_cleanup')
+      order by p.proname`;
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      { name: "claim_image_cleanups", arguments: "p_limit integer, p_visibility_seconds integer", definer: false },
+      { name: "finish_image_cleanup", arguments: "p_item_id uuid, p_user_id uuid, p_lock_token uuid, p_file_path text, p_error_code text, p_retryable boolean", definer: false },
+    ]);
   });
 
   it("pins the search path of every privileged function", async () => {

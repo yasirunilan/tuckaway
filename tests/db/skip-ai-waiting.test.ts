@@ -5,6 +5,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
+import { enrichImage } from "@/lib/worker/enrichers/image";
+import { cameraPng } from "@/lib/worker/enrichers/image-samples";
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
 import { createWorkerLogger } from "@/lib/worker/log";
@@ -416,6 +418,36 @@ describe("the worker, with fake AI only", () => {
     expect(await contentCount(note)).toEqual({ content: 0, vectors: 0 });
     expect(await jobRows(note)).toEqual([expect.objectContaining({ status: "done" })]);
     expect(await usageTokens(a)).toMatchObject({ input: 11, output: 3, embed: 0 });
+  });
+
+  // USE-58: what the setting stops is the AI step. The stored file still
+  // loses its location, time and device details.
+  it("leaves a waiting image's clean-up queued, and the next run cleans its file with no AI call", async () => {
+    const image = await pendingItem(a, "image");
+    const path = `${a.id}/${image}.png`;
+    const marker = `PRIVATE-${randomUUID()}`;
+    const uploaded = await admin.storage.from("items").upload(path, Buffer.from(cameraPng({ marker })), { contentType: "image/png" });
+    expect(uploaded.error).toBeNull();
+    try {
+      await setSetting(a, true);
+      await expectStopped(image);
+      const [row] = await sql`select status from public.image_cleanups where item_id = ${image}`;
+      expect(row.status).toBe("queued");
+
+      // Only this image's clean-up is due; the seeded images of both accounts wait.
+      await sql`update public.image_cleanups set run_after = now() + interval '1 year' where user_id in (${a.id}, ${b.id}) and item_id <> ${image}`;
+      const { ai, calls } = countingAi();
+      const queue = createQueue(admin);
+      const result = await runWorker({ queue, cleanups: queue, createAi: () => ai, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger(() => {}), enrichers: { image: enrichImage } });
+      expect(result).toMatchObject({ claimed: 0, cleaned: 1 });
+      expect(calls).toEqual({ describe: 0, embed: 0 });
+      const stored = await admin.storage.from("items").download(path);
+      expect(Buffer.from(await stored.data!.arrayBuffer()).toString("latin1")).not.toContain(marker);
+      expect((await sql`select status from public.image_cleanups where item_id = ${image}`)[0].status).toBe("done");
+      await expectStopped(image);
+    } finally {
+      await admin.storage.from("items").remove([path]);
+    }
   });
 });
 
