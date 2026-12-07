@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 6 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed, and the export page (USE-46) is designed but not built. Built so far: the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. The export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)) is designed but not built. Built so far: the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -87,6 +87,8 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Settings - New items, covers waiting items | `63ed902e811549c6b8dd5e6969d1a3ee` | USE-54 |
 | Item - Image, not analyzed | `21dce4e8579f4439b39bbc230e87d24b` | USE-54 |
 | Import - Running, analysis stopped | `d37fee154549472586609852d8e813aa` | USE-54 |
+| Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported | `84e2aecf8939416a8707cdab77308e16` | USE-58 |
+| Export - Finished, 5 images not included | `1ce696bb74ec4112b9c3dd27311952c8` | USE-58 |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -97,6 +99,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - Two earlier generations of "Settings - Create token sheet" timed out on 5 December 2026 before a third succeeded. One or two extra copies may appear in the project later and can be deleted.
 - The first generation of the import paused screen, titled "Import - Finished, reading paused", timed out on 6 December 2026. If it appears later it can be deleted; "Import - Reading paused" is the one to use.
 - Two generations of "Item - Link, failed, trying again paused" (USE-54) timed out on 6 December 2026 and returned no id. If one or both appear later, keep one and add it to the table above; the state is specified in words under [USE-54](#turning-dont-analyze-on-stops-waiting-items-use-54) either way. "Item - Image, not analyzed" also left a stand-alone picture screen (`7ea8ff9fecdc49d5b1c50bb19d6fa243`) that is not a design.
+- The first generation of "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" (USE-58) timed out on 7 December 2026 and returned no id. The screen in the table above was then made as a variant of "Export - Part 2 of 5 ready to save", which is unchanged. If a second screen with the USE-58 title appears later, it can be deleted; `84e2aecf8939416a8707cdab77308e16` is the one to use.
 
 ## Design system
 
@@ -2381,6 +2384,8 @@ The owner downloads everything they have saved, as zip files other tools can rea
 
 Stitch: Settings - Export section; Export - Ready, 5 parts; Export - Building part 2 of 5; Export - Part 2 of 5 ready to save; Export - Part 2 saved, next part; Export - Finished, 4 images missing; Export - Weekly image limit; Export - Leave confirm; Export - Stopped, account changed; Export - Building part 2 of 5, dark; Export - Ready, one part, desktop. The other states are in the tables below, in words.
 
+USE-58 changes this page in five places: the image line of the explanation, the rows and lines for images left out of a part, the Done total and its line, and two announcements. The changed copy is marked "(USE-58)" below. The full spec is [Export: files that couldn't be cleaned (USE-58)](#export-files-that-couldnt-be-cleaned-use-58), and where the two differ it wins.
+
 ### Decisions
 
 - **A page, not a sheet.** `/export`, a page of the signed-in app, laid out as the import page is. An export can take many minutes, comes in parts, and must ask before it is left; a sheet suits none of that.
@@ -2432,7 +2437,7 @@ The section shows the same way in every state of the settings page; it reads not
 |---|---|---|
 | Heading | `heading`, 24px below the top bar | Download everything |
 | Paragraph | 12px below. `body-sm`, `muted` | Everything you've saved, as files other apps can open. Your browser saves them where it saves downloads. |
-| What's in it | 16px below. Three quiet lines: 16px icon, 8px gap, `meta`, `muted`, 8px apart | (list icon) Your items, with links, notes, titles, summaries, tags, read text and dates / (bookmark icon) Your links as a bookmarks file most browsers can import / (image icon) Every image, as it was saved |
+| What's in it | 16px below. Three quiet lines: 16px icon, 8px gap, `meta`, `muted`, 8px apart | (list icon) Your items, with links, notes, titles, summaries, tags, read text and dates / (bookmark icon) Your links as a bookmarks file most browsers can import / (image icon) Every image as it was saved, without location, time or device details (USE-58; was "Every image, as it was saved") |
 | Not encrypted | 20px below. 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`. No box, no fill, no colour: the icon and the words carry it, as the token warning does | These files aren't encrypted. Anyone who opens them can read everything you've saved, including your notes and images. |
 | Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Your export |
 | Then | The plan block for the state, below | |
@@ -2490,7 +2495,7 @@ The architect's state numbers are in brackets.
 | Heading | Part 2 of 5 is ready (one part: "Your export is ready") |
 | Paragraph | Save it now. The next part is built after this one is saved. (last part: "Save it now. It's the last part." One part: "Save it now.") |
 | Progress bar | As while building |
-| Summary rows | This part 246 MB / Images in it 610 / Couldn't download 0 (above zero: `danger` with the error icon). Part 1 adds a first row "Items 3,012" |
+| Summary rows | This part 246 MB / Images in it 610 / Couldn't download 0 (above zero: `danger` with the error icon). Part 1 adds a first row "Items 3,012". Since USE-58, a row "Can't be exported 2" follows "Couldn't download" when above zero |
 | Primary button, 20px download icon | Save part 2 of 5 (one part: "Save export") |
 | File name, 8px below, `meta`, `muted`, left aligned, wrapping anywhere | tuckaway-export-2026-12-06-part-2-of-5.zip (one part: tuckaway-export-2026-12-06.zip) |
 | Outlined button | Cancel export |
@@ -2498,7 +2503,7 @@ The architect's state numbers are in brackets.
 - The press is a plain download of the built file. The file name's date is the device's own date when the export started.
 - Sizes here are exact: the part is built.
 
-**Some images missing in a part** [9]. Part ready, with a count above zero. Under the summary rows, 12px below, a line with a 16px error icon in `meta` `muted`: "3 images couldn't be downloaded. Save the part as it is, or try them again first." Between the primary and the cancel button, an outlined button "Try the 3 again", which fetches only those images and builds the part again (status and heading return to Building). Saving as it is lists them in the part's `missing.json`, as the plan says.
+**Some images missing in a part** [9]. Part ready, with a count above zero. Under the summary rows, 12px below, a line with a 16px error icon in `meta` `muted`: "3 images couldn't be downloaded. Save the part as it is, or try them again first." Between the primary and the cancel button, an outlined button "Try the 3 again", which fetches only those images and builds the part again (status and heading return to Building). Saving as it is lists them in the part's `missing.json`, as the plan says. Since USE-58, "Try the 3 again" counts and fetches only images that couldn't be downloaded. Images whose files can't be cleaned are counted apart, as "Can't be exported", have their own line, and are never tried again: see [USE-58](#export-files-that-couldnt-be-cleaned-use-58).
 
 **Part saved** [7]. Stitch: Export - Part 2 saved, next part. Shown after "Save part n of M" for every part but the last.
 
@@ -2508,7 +2513,7 @@ The architect's state numbers are in brackets.
 | Heading | Ready for part 3 of 5 |
 | Paragraph | If your browser asked where to save part 2, finish that first. Part 2 is let go when part 3 starts, so this device doesn't hold both. |
 | Progress bar | The whole export's share done |
-| Summary rows | Parts saved 2 of 5 / Images exported 1,210 of 2,980 / Couldn't download 0 (whole export so far) |
+| Summary rows | Parts saved 2 of 5 / Images exported 1,210 of 2,980 / Couldn't download 0 (whole export so far) / Can't be exported 2 (whole export so far, only above zero; USE-58) |
 | Primary button | Build part 3 of 5 |
 | Outlined button, 20px download icon | Save part 2 again |
 | Outlined button | Cancel export |
@@ -2522,13 +2527,13 @@ The page cannot know whether the file reached the disk (a save dialog can be can
 | Status line (check-circle, `foreground`) | Done |
 | Heading | Export finished |
 | Paragraph | 3,012 items and 2,976 images in 5 files, named tuckaway-export-2026-12-06-part-1-of-5.zip and so on. (one part: "214 items and 38 images in tuckaway-export-2026-12-06.zip.") |
-| Summary rows | Items / Images / Files / Images missing (only above zero, `danger` with the error icon) |
-| Missing line, only above zero (16px error icon, `meta`, `muted`) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. |
+| Summary rows | Items / Images / Files / Images not included (only above zero, `danger` with the error icon; USE-58, was "Images missing") |
+| Missing line, only above zero (16px error icon, `meta`, `muted`) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. Since USE-58 the line names only the reasons that apply, including files that can't be cleaned: see [USE-58](#export-files-that-couldnt-be-cleaned-use-58) |
 | Not encrypted, 20px below (warning-triangle, `body-sm` weight 500, `foreground`) | These files aren't encrypted. Keep them somewhere only you can open, and delete copies you don't need. |
 | Primary button | Done (goes to Settings and drops everything held) |
 | Outlined button, 20px download icon | Save part 5 again (one part: "Save again") |
 
-"Images missing" adds the plan's missing images and those that could not be downloaded. The reason is said in words; no id, title or list is shown.
+"Images not included" adds the plan's missing images, those that could not be downloaded and those that can't be exported (USE-58). The reason is said in words; no id, title or list is shown.
 
 **Weekly image limit** [10]. Stitch: Export - Weekly image limit (before starting).
 
@@ -2614,9 +2619,9 @@ One polite status region and one alert region, as on the import page. Nothing el
 |---|---|---|
 | Counting finished | status | Ready to export: 3,012 items and 2,980 images, in 5 parts. (one part: "…, in one file.") |
 | Export starts | status | Export started. |
-| A part is ready to save | status | Part 2 of 5 is ready to save. (one part: "Your export is ready to save.") |
+| A part is ready to save | status | Part 2 of 5 is ready to save. (one part: "Your export is ready to save.") Since USE-58, followed by how many images couldn't be downloaded and how many can't be exported, each only above zero: see [USE-58](#export-files-that-couldnt-be-cleaned-use-58) |
 | Part sent to downloads | status | Part 2 of 5 sent to your downloads. |
-| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero) |
+| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero; the number is the "Images not included" total, USE-58) |
 | Connection lost | alert, once | Connection lost. The export carries on when you're back online. |
 | Back online | status | Export resumed. |
 | Weekly limit reached part-way | alert | Weekly image limit reached. Parts 1 and 2 are saved. |
@@ -2676,6 +2681,162 @@ Two places where this design asks for something the plan does not yet say:
 - **Starting again after a stop** begins from part 1, so images of parts already saved count again against the weekly limit. Kept as planned, decided by the owner on 6 December 2026.
 - **The token label per item** ("saved with") is not exported, as the plan proposes; decided by the owner on 6 December 2026. Nothing on the screen depends on it.
 - **Build the next part by a press** (variant B) is the designer's recommendation, decided by the owner on 6 December 2026; variant A is listed above.
+
+## Export: files that couldn't be cleaned (USE-58)
+
+Since USE-58 every image in an export is a clean copy. The browser removes location, time and device details from each image before writing it into the zip, with the same cleaner the worker uses on stored images (the architect's plan in USE-58, "Agent notes: architect's plan", step 7). A file that is damaged, or whose bytes are not really JPEG, PNG or WebP, can't be cleaned. The owner decided on 7 December 2026 (question 54) that such a file is left out of the export and named in the part's `missing.json`, never exported as it is. The app's own pages redraw every picture they save, so only another client (one using a capture token, or a direct upload) can store such a file. These states are rare.
+
+Only the export page changes. Everything else in [Export (USE-46)](#export-use-46) stands, and the copy this section changes is marked "(USE-58)" there. Where the two differ, this section wins.
+
+Stitch: Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported; Export - Finished, 5 images not included. Both phone width, light theme. The other states are in the tables below, in words.
+
+Copy in the tables is exact. Counts have thousands separators, as everywhere on the page.
+
+### Decisions
+
+- **Two kinds of left-out image, counted apart.** "Couldn't download" stays for images that another try can fetch. "Can't be exported" is new, for an image whose whole file arrived but can't be cleaned: another try would fetch the same bytes. It is the same split as the import page's "Couldn't upload" and "Can't be imported".
+- **"Try the N again" counts and fetches only images that couldn't be downloaded.** When every image left out of a part can't be exported, there is no try button. An image that can't be exported is never fetched again, so it never counts against the weekly image limit a second time (architect's plan).
+- **"Can't be exported" shows only above zero.** "Couldn't download 0" keeps showing, as today. A "Can't be exported 0" row on every part would raise a question that almost never applies.
+- **The reason is said plainly, privacy first:** "damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed". "Any", because the page can't tell whether such a file holds any. The page never uses the words "clean", "corrupt", "unsupported" or "invalid". The owner knows the result as "location removed" (the add box) and as "no location, time or device details" (this issue).
+- **Done keeps one total, renamed "Images not included".** An image left out on purpose is not missing. The line under the total names only the reasons that apply. Plan ready keeps "Images missing", where it means files that weren't found.
+- **The explanation says what the images are now.** "Every image, as it was saved" becomes "Every image as it was saved, without location, time or device details". The architect offered this line as optional (plan section 6, item 4). It is taken because the old line no longer describes what is exported, and because the owner should learn it before starting, not from README.txt.
+- **Part ready's announcement says what was left out.** When a part is ready, focus moves to "Save part n of M", past the lines under the rows. So the announcement now says how many images couldn't be downloaded and how many can't be exported. This covers download failures too, which USE-46 announced only at Done, so a screen reader user hears of them while "Try the N again" can still help.
+- **Building doesn't change.** A file that can't be cleaned is known after its first download, but nothing shows it while the part builds, and the three columns stay three. It first shows when the part is ready, with its reason.
+- **No list of the images**, as in USE-46: counts and reasons only, never an item id, title or file name. The ids are in `missing.json`.
+
+### 1. The explanation
+
+| Element | Text |
+|---|---|
+| What's in it, third line (image icon, `meta`, `muted`) | Every image as it was saved, without location, time or device details |
+
+- Was "Every image, as it was saved". The other two lines, the "not encrypted" warning and the Settings section are unchanged.
+- The line ships with the export's cleaning and never before it: until then it would be untrue.
+- It makes the same promise as the issue's title. A colour profile, kept whole by the owner's decision of 7 December 2026 (question 55), describes the colour space, not the photo, though an unusual camera or editor can write its own name in it. The plan's update to threat 48 records that.
+
+### 2. Building part n of M
+
+No change. "Couldn't download" counts only images that couldn't be downloaded, and "Images" and "Size" count only images put in the part. An image that can't be exported is neither counted nor announced while the part builds.
+
+### 3. Part ready
+
+Stitch: Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported.
+
+Summary rows, in this order:
+
+| Row | Shown | Value |
+|---|---|---|
+| Items | Part 1 only | 3,012 |
+| This part | Always | 246 MB |
+| Images in it | Always | 605 |
+| Couldn't download | Always | 3. Above zero: `danger`, with the 16px error icon after it |
+| Can't be exported | Only above zero | 2, `danger`, with the 16px error icon after it |
+
+Lines under the rows. Each is a 16px error icon, 8px gap, `meta`, `muted`, as today. The first is 12px below the last hairline; the second, when both show, is 8px below the first.
+
+| Line | Count | Text |
+|---|---|---|
+| Couldn't download (unchanged) | Several | 3 images couldn't be downloaded. Save the part as it is, or try them again first. |
+| | One | 1 image couldn't be downloaded. Save the part as it is, or try it again first. |
+| Can't be exported (new) | Several | 2 images can't be exported. Their files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. Trying again won't help. |
+| | One | 1 image can't be exported. Its file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed. Trying again won't help. |
+
+Buttons, stacked on a phone and side by side from 768px, as today:
+
+| Left out of this part | Buttons, in order |
+|---|---|
+| Nothing | Save part 2 of 5 (the file name under it), Cancel export. Unchanged |
+| Some couldn't be downloaded, whether or not some can't be exported | Save part 2 of 5, Try the 3 again (one: "Try it again"), Cancel export. The number is "Couldn't download" only |
+| Only images that can't be exported | Save part 2 of 5, Cancel export. No try button |
+
+- "Try the 3 again" fetches only the images that couldn't be downloaded and builds the part again, as today. Images that can't be exported are not fetched again. After the build they are still counted under "Can't be exported" and still named in the part's `missing.json`.
+- An image that is tried again, arrives whole and can't be cleaned moves from "Couldn't download" to "Can't be exported".
+- One part: the same rows, lines and buttons, under "Your export is ready", with "Save export".
+- The status line and heading don't change: the part is ready.
+
+### 4. Part saved
+
+| Row | Shown | Value |
+|---|---|---|
+| Parts saved | Always | 2 of 5 |
+| Images exported | Always | 1,210 of 2,980 |
+| Couldn't download | Always | 3: the whole export so far, as today |
+| Can't be exported | Only above zero | 2: the whole export so far, `danger` with the error icon |
+
+No line and no new button: Part ready has just explained both counts.
+
+### 5. Done
+
+Stitch: Export - Finished, 5 images not included.
+
+| Element | Text |
+|---|---|
+| Summary rows | Items 3,012 / Images 2,975 / Files 5 / Images not included 5 |
+| Images not included | Only above zero, `danger` with the error icon. The plan's missing images, plus those that couldn't be downloaded, plus those that can't be exported. Was "Images missing" |
+| Paragraph | Unchanged. Its image count is the images in the export |
+
+The line under the rows (16px error icon, `meta`, `muted`, 12px below the rows) names the reasons that apply. Below, "missing" means the plan's missing images plus those that couldn't be downloaded, as in USE-46's line.
+
+| Left out | Text |
+|---|---|
+| Only missing, several (unchanged) | 4 images couldn't be included: their files were missing or didn't download completely. Their items are in the export, marked as missing an image. |
+| Only missing, one (unchanged) | 1 image couldn't be included: its file was missing or didn't download completely. Its item is in the export, marked as missing an image. |
+| Only can't be exported, several | 2 images couldn't be included: their files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. Their items are in the export, marked as missing an image. |
+| Only can't be exported, one | 1 image couldn't be included: its file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed. Its item is in the export, marked as missing an image. |
+| Both | 5 images couldn't be included. 3 files were missing or didn't download completely. 2 files are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed. Their items are in the export, marked as missing an image. |
+
+- In "Both" each sentence takes its own number, so either can be singular: "1 file was missing or didn't download completely." and "1 file is damaged or not in JPEG, PNG or WebP format, so any location, time or device details in it can't be removed." The first number is the total, at least 2.
+- "Trying again won't help." is not said at Done: nothing there offers a try.
+- An export without images is unchanged: it downloads no image.
+
+### 6. Announcements
+
+Two rows of the USE-46 table change. Every other row, and every rule about the two regions, stays.
+
+| Moment | Region | Text |
+|---|---|---|
+| A part is ready to save | status | "Part 2 of 5 is ready to save." (one part: "Your export is ready to save."), then, each only above zero and in this order, " 3 images couldn't be downloaded." (one: " 1 image couldn't be downloaded.") and " 2 images can't be exported." (one: " 1 image can't be exported."). One announcement |
+| Finished | status | "Export finished.", then, above zero, " 5 images couldn't be included." (one: " 1 image couldn't be included."). The number is the "Images not included" total |
+
+Examples: "Part 2 of 5 is ready to save. 3 images couldn't be downloaded. 2 images can't be exported." and "Your export is ready to save. 1 image can't be exported."
+
+- Never announced: an image found not to clean while the part builds, as no single image is.
+- Focus is unchanged. A ready part puts focus on "Save part n of M"; "Try the N again" puts it on the `h1`. Tab goes from "Save part n of M" to "Try the N again", then "Cancel export".
+
+### 7. Phone, desktop, 320px, 200% text and dark theme
+
+- **Phone.** With both lines showing, the top of "Save part 2 of 5" is about 590px down (about 640px on part 1, which adds the Items row): still in the lower half of a 390 by 844 screen, in thumb reach. Buttons stay in the page flow, never pinned.
+- **Desktop.** The 640px column. "Save part 2 of 5", "Try the 3 again" and "Cancel export" side by side, as today.
+- **320px.** "Can't be exported" and its number stay one row; the lines wrap; nothing scrolls sideways.
+- **200% text.** The number drops under "Can't be exported" when the two don't fit, as in every summary row. The can't-be-exported line runs to about ten lines at 320px, and is never cut short or folded away. Icons keep their size and stay level with the first line.
+- **Dark theme.** Tokens only. `danger` on `background` is 6.9 to 1 light and 9.1 dark; `muted` 5.6 and 6.9.
+- **Not by colour alone.** Each count has its label and the error icon; each line has the icon and words.
+
+### 8. Do not approximate
+
+- "Try the N again" counts and fetches only images that couldn't be downloaded. An image that can't be exported is never in its number and never fetched again.
+- No try button when every image left out of a part can't be exported.
+- "Can't be exported" in Part ready and Part saved only above zero; "Couldn't download" always, as today.
+- The reason exactly: "damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them can't be removed". Never "clean", "corrupt", "unsupported", "invalid" or "unsafe".
+- "Trying again won't help." in Part ready's can't-be-exported line, and nowhere at Done.
+- Done's row is "Images not included". Plan ready's stays "Images missing".
+- The Done line names only the reasons that apply.
+- Part ready's announcement carries both counts when they are above zero.
+- No item id, title, address or file name of a left-out image on the page, in an announcement or in an attribute.
+- "Without location, time or device details" in the explanation only once the export cleans every image.
+
+### 9. For the developer
+
+- **Progress while building.** Count each image toward "Size" and the bar by its planned size, as now, not by the size of its clean copy. Cleaning makes most files a little smaller, and the bar should still reach the end of the part when every image is in. An image left out adds nothing, as now.
+- **README.txt** is the developer's (the plan's section 2). Suggested words, so it matches the page:
+  - For `images/ITEM-ID.EXT`: "Each image as it was stored, without location, time or device details, comments or thumbnails. The picture itself is not recompressed. The extension comes from the file's own bytes: jpg, png or webp."
+  - For `missing.json`, headed "missing.json, in a part where images were left out": "{ "part": n, "missing": [ item ids ] }: images planned for this part that are not in it, because their files didn't download completely, or are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them couldn't be removed. Those items are still in items.json."
+- Whether `missing.json` gives a reason for each id is the architect's choice. The page needs only the two counts.
+
+### Decided by the owner (USE-58)
+
+- **A file that can't be cleaned is left out of the export and named in `missing.json`**, never exported as it is: decided by the owner on 7 December 2026 (question 54).
+- What the clean-up drops (question 53) and keeping colour profiles whole (question 55): decided by the owner on 7 December 2026. Nothing on the page depends on them.
 
 ## Turning "Don't analyze" on stops waiting items (USE-54)
 
@@ -2868,6 +3029,8 @@ Nothing new to draw.
 - A file that holds the owner's data unencrypted says so in plain words before it is made, while it is made, and after.
 - The app never says a file was saved when it only handed it to the browser.
 - A control that a setting pauses is replaced by a sentence that names the setting and links to it. It is never shown disabled, and the sentence never promises what changing the setting would do.
+- A failure that another try can't fix is counted and explained apart from one that it can, and no try is offered for it.
+- When a finished step moves focus to its next action, past the lines that explain the step, its announcement carries what those lines count.
 
 ## Stitch drift
 
@@ -2911,6 +3074,8 @@ Differences between the renders and this specification. Build to the specificati
 
 - "Import - Running, analysis stopped" (USE-54), checked by eye: it draws a bookmark icon before the wordmark and "Back" at the right of the top bar; neither is there. The line "Keep this screen open until it finishes." is invented; Running's own lines are the text. "Settings - New items, covers waiting items", checked by eye, matches apart from the usual `#FCF9F4` background. "Item - Image, not analyzed" was checked against Stitch's own description, not by eye.
 
+- The USE-58 renders, checked by eye. "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" was made as a variant of "Export - Part 2 of 5 ready to save" and keeps that screen's drift: row labels lighter than `foreground`, the red brighter than `danger`, grey-green hairlines, the `#FCF9F4` background. Otherwise it matches. "Export - Finished, 5 images not included" matches apart from the same red, hairlines and background. The USE-46 render "Export - Finished, 4 images missing" shows the older row label and line; "Images not included" and the tables under USE-58 are the text.
+
 ## Directions considered
 
 Three looks were shown on the same home screen before Quiet Paper was taken.
@@ -2924,6 +3089,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 ## Not designed yet
 
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
+- Showing on an item that its stored file couldn't be cleaned and still holds whatever details it had. Since USE-58 the owner learns of such files only in the export, as counts.
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Settings other than "Don't analyze new items", the install section, capture tokens and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - "Analyze this" on a single "Not analyzed" item (USE-61), the way back for items the setting stopped.
