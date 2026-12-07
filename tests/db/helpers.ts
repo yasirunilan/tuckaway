@@ -101,5 +101,16 @@ export async function parkQueuedJobs(...users: TestUser[]) {
 export async function deleteUser(user: TestUser | undefined) {
   if (!user) return;
   await admin.storage.from("items").remove([user.filePath]);
-  await admin.auth.admin.deleteUser(user.id);
+  await deleteAccount(user.id);
+}
+
+/**
+ * Delete an account and everything it owns. A failure is not ignored: an
+ * account left behind keeps its queued work, which later files' claims would
+ * meet. An account that is already gone counts as deleted.
+ */
+export async function deleteAccount(id: string) {
+  const { error } = await admin.auth.admin.deleteUser(id);
+  // The status only: the message can name the account.
+  if (error && error.status !== 404) throw new Error(`delete account: status ${error.status ?? "unknown"}`);
 }

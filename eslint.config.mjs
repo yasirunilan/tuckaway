@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
@@ -58,6 +60,16 @@ const TOKEN_PATTERN = {
   group: ["**/capture/token-context", "**/capture/token-context.*", "**/capture/authenticate", "**/capture/authenticate.*"],
   message: "Only the capture endpoints accept a capture token. Do not import this module outside src/lib/capture/ and src/app/api/capture/.",
 };
+
+// The test files that run alone on the local stack (USE-44), each with its
+// reason. tests/stack-setup.ts reads the same list.
+const STACK_ALONE = Object.keys(JSON.parse(readFileSync(new URL("./tests/db/stack-alone.json", import.meta.url), "utf8")));
+const STACK_ALONE_MESSAGE =
+  "Claiming from the job or clean-up queue, taking the claim lock or changing the AI-credit record reaches every account on the stack, so another test run on it would meet this. Only the files in tests/db/stack-alone.json run alone: add this one there, with its reason.";
+// The functions, by their names in a call through the database API.
+const QUEUE_FUNCTIONS = "/^(claim_jobs|claim_image_cleanups|record_ai_credit)$/";
+// The same functions called from SQL text, and the claim lock's name.
+const QUEUE_SQL = String.raw`/claim_jobs\(|claim_image_cleanups\(|record_ai_credit\(|tuckaway\.claim_jobs/`;
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -150,6 +162,31 @@ const eslintConfig = defineConfig([
       },
     },
     rules: { "no-undef": "error" },
+  },
+  {
+    // A test file that claims from a queue, takes the claim lock or changes
+    // the AI-credit record must not run beside another test run's files on
+    // the same stack (USE-44). tests/stack-setup.ts runs the listed files
+    // alone, and this rule keeps the list complete. It is a first notice, not
+    // the enforcement: it sees these calls written in a test file, not one
+    // made inside a helper under another name or built at run time.
+    files: ["tests/**/*.test.ts"],
+    ignores: STACK_ALONE,
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        // admin.rpc("claim_jobs", …), with the name as a string or a template.
+        { selector: `CallExpression[callee.property.name='rpc'] > Literal[value=${QUEUE_FUNCTIONS}]`, message: STACK_ALONE_MESSAGE },
+        { selector: `CallExpression[callee.property.name='rpc'] > TemplateLiteral > TemplateElement[value.raw=${QUEUE_FUNCTIONS}]`, message: STACK_ALONE_MESSAGE },
+        // A worker run, the queue's claims, and claim() from queue-helpers.ts.
+        { selector: "CallExpression[callee.name='runWorker']", message: STACK_ALONE_MESSAGE },
+        { selector: "CallExpression[callee.property.name=/^(claimJobs|claimCleanups)$/]", message: STACK_ALONE_MESSAGE },
+        { selector: "CallExpression[callee.name='claim']", message: STACK_ALONE_MESSAGE },
+        // SQL text, as in sql`select * from public.claim_jobs(…)` or the claim lock's hashtext('tuckaway.claim_jobs').
+        { selector: `TemplateElement[value.raw=${QUEUE_SQL}]`, message: STACK_ALONE_MESSAGE },
+        { selector: `Literal[value=${QUEUE_SQL}]`, message: STACK_ALONE_MESSAGE },
+      ],
+    },
   },
   // Override default ignores of eslint-config-next.
   globalIgnores([
