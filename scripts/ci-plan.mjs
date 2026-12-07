@@ -20,7 +20,6 @@
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 // What test:db and test:built depend on.
@@ -41,8 +40,6 @@ const DOCS = /\.md$|^docs\/|^\.github\/ISSUE_TEMPLATE\//;
 // ...but never a file that lint and the type check read, wherever it is.
 const LINTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
-const RANK = { docs: 0, code: 1, tested: 2 };
-
 /** What a changed file asks for: "tested" (every check), "code" (all but the database tests) or "docs" (none). */
 export function kindOf(file) {
   // The tested folders come first, so Markdown in them counts as tested.
@@ -51,40 +48,15 @@ export function kindOf(file) {
   return "code";
 }
 
-/**
- * The same, for a file that symlinks may reach: a change to a link's target is
- * also a change at the link, so a link in src/ to a file in docs/ counts as
- * src/. Links to links are followed, a few deep.
- */
-export function kindWithLinks(file, links) {
-  let kind = kindOf(file);
-  const seen = new Set([file]);
-  const reached = [file];
-  for (let i = 0; i < reached.length && i < 20; i++) {
-    const at = reached[i];
-    for (const { link, target } of links) {
-      // A target of "" is the repository's root: every file is under it.
-      const under = target === "" || at === target || at.startsWith(`${target}/`);
-      if (!under) continue;
-      const through = target === "" ? `${link}/${at}` : link + at.slice(target.length);
-      if (seen.has(through)) continue;
-      seen.add(through);
-      reached.push(through);
-      if (RANK[kindOf(through)] > RANK[kind]) kind = kindOf(through);
-    }
-  }
-  return kind;
-}
-
 /** Every check runs. */
 function everything(why, warning = false) {
   return { code: true, database: true, whyCode: why, whyDatabase: why, warning, files: [] };
 }
 
-/** The plan for a list of changed files. */
-export function decide(changed, links = []) {
+/** The plan for a list of changed files, in a repository without symlinks. */
+export function decide(changed) {
   if (changed.length === 0) return everything("No changed file was found, so every check runs to be safe.");
-  const files = changed.map((file) => ({ file, kind: kindWithLinks(file, links) }));
+  const files = changed.map((file) => ({ file, kind: kindOf(file) }));
   const notDocs = files.filter(({ kind }) => kind !== "docs").length;
   const tested = files.filter(({ kind }) => kind === "tested").length;
   if (notDocs === 0) {
@@ -121,42 +93,31 @@ export function changedFiles(git, base, head) {
   }
 }
 
-/**
- * The symlinks in a commit, each with its target as a path in the repository.
- * A target of "" is the repository's root.
- */
+/** The symlinks in a commit. */
 export function symlinks(git, rev) {
-  const links = [];
-  for (const entry of git(["ls-tree", "-r", "-z", rev]).split("\0").filter(Boolean)) {
-    const tab = entry.indexOf("\t");
-    const [mode, , object] = entry.slice(0, tab).split(" ");
-    if (mode !== "120000") continue;
-    const link = entry.slice(tab + 1);
-    const pointsTo = git(["cat-file", "blob", object]);
-    // "folder/" is the same folder as "folder"; "." is the repository's root.
-    const target = path.posix.normalize(path.posix.join(path.posix.dirname(link), pointsTo.replace(/\/+$/, "") || "."));
-    // A target that leaves the repository can lead back into it: out of the
-    // checkout and in again through its folder's own name, or by an absolute
-    // path to the checkout, as on the runner. Where it lands is not known, so
-    // it counts as the root, which reaches every file.
-    const leaves = path.posix.isAbsolute(pointsTo) || target === ".." || target.startsWith("../");
-    links.push({ link, target: leaves || target === "." ? "" : target });
-  }
-  return links;
+  return git(["ls-tree", "-r", "-z", rev])
+    .split("\0")
+    .filter((entry) => entry.startsWith("120000 "))
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
 }
 
 /** The plan for a pull request. */
 export function pullRequestPlan(git, base, head) {
   const changed = changedFiles(git, base, head);
-  let links = null;
+  let linked = null;
   try {
-    // Main's links as well as the branch's: either can reach a changed file once merged.
-    links = [...symlinks(git, base), ...symlinks(git, head)];
+    // Main's as well as the branch's: either can reach a changed file once merged.
+    linked = symlinks(git, base).length + symlinks(git, head).length > 0;
   } catch {
     // Handled below with the rest.
   }
-  if (changed === null || links === null) return everything("The changed files could not be worked out, so every check runs.", true);
-  return decide(changed, links);
+  if (changed === null || linked === null) return everything("The changed files could not be worked out, so every check runs.", true);
+  // A symlink can lead to any file: within the repository, through another
+  // link, or out of the checkout and back in through its folder's own name. So
+  // where a change reaches is not worked out while there is one. The repository
+  // has none today.
+  if (linked) return everything("Main or this branch has a symlink, which can lead to any file, so every check runs.");
+  return decide(changed);
 }
 
 /**

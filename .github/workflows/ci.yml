@@ -53,6 +53,11 @@ jobs:
           node-version-file: .nvmrc
       - name: Work out which checks this change needs
         id: plan
+        # A plan that is slow for any reason must not hold the secret scan to
+        # the job's limit. A step that times out counts as failed, so the scan
+        # still runs, and with no plan every check runs. A push's look-up of its
+        # pull request takes at most about 90 seconds.
+        timeout-minutes: 3
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

@@ -46,15 +46,15 @@ GitHub Actions minutes are limited while the repository is private, so each run 
   - `src/`, `supabase/`, `tests/`, `scripts/` and `public/`;
   - `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc` and `.nvmrc`;
   - the Next.js, TypeScript and Vitest configuration, and what else Next.js reads at the root: Babel, PostCSS and browserslist configuration, and `.env` files;
-  - `.github/workflows/` and `.github/actions/`;
-  - a file that a symlink in one of these places reaches. A symlink whose target is outside the repository, or an absolute path, can lead back into it, so it counts as reaching every file.
+  - `.github/workflows/` and `.github/actions/`.
+- **A pull request while main or its branch has any symlink:** every check runs. A symlink can lead to any file, through another link or out of the checkout and back in, so the plan does not work out where one leads. The repository has none today.
 - **A push to main:** the secret scan only, when the files on main are those of the merged pull request's branch. Otherwise every check runs.
-- **When the changed files cannot be worked out:** every check runs.
+- **When the changed files cannot be worked out, or the plan takes more than 3 minutes:** every check runs.
 
 A file under `docs/` that code imports or reads is not covered by these rules, so keep anything the code needs out of `docs/`.
 
 The rules are in `scripts/ci-plan.mjs`, and `scripts/ci-plan.test.ts` tests each case. When the database tests start to depend on a file outside these places, add it to both. A pull request is planned with main's copy of the script, run on its own from a temporary folder. So a change to the rules applies from the next pull request on, and the script may import nothing but Node's own modules; its tests run a copy the same way.
 
-Renaming the repository needs no change to the plan, which asks GitHub under the name each run is given. A push whose run was already under way at the rename asks under the old name. GitHub answers with a redirect, which the plan does not follow, so that push runs every check. This is safe, but it costs minutes. After a rename, update the repository name in the merge rule above.
+Renaming the repository needs no change to the plan, which asks GitHub under the name each run is given. A push whose run was already under way at the rename asks under the old name. GitHub answers with a redirect, which the plan does not follow, so that push runs every check. This is safe, but it costs minutes. After a rename, update the repository name in the merge rule above and in step 7 of the team skill (`.claude/skills/team/SKILL.md`), the only two places that name it.
 
 Before it starts anything else, the job that runs the database tests reserves the local stack's ports (54320 to 54329), so that no connection or test server takes one while the stack starts in the background. If you give a port in `supabase/config.toml` a number outside that range but inside the one Linux hands out (32768 to 60999), the plan tests fail until the workflow reserves it too.
