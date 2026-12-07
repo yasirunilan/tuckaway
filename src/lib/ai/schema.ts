@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { withoutInvisible } from "@/lib/plain-text";
 import { cutText } from "@/lib/text";
 
 /**
@@ -101,7 +102,12 @@ export function normalizeDescription(raw: Description): Description {
   const seen = new Set<string>();
   const tags: string[] = [];
   for (const tag of raw.tags) {
-    const clean = cutText(storable(tag).trim().toLowerCase().replace(/\s+/g, " "), LIMITS.tag).trim();
+    // Runs of white space become one space first, so a tab or a line break
+    // still parts two words; then every invisible, control or direction
+    // character goes (threat 162): a tag is a short word on one line, the
+    // owner may remove it by its exact text, and nothing in it may hide or
+    // reorder what is around it.
+    const clean = cutText(withoutInvisible(storable(tag).replace(/\s+/g, " ")).replace(/ {2,}/g, " ").trim().toLowerCase(), LIMITS.tag).trim();
     if (clean && !OTHER_SCRIPT.test(clean) && !seen.has(clean)) {
       seen.add(clean);
       tags.push(clean);

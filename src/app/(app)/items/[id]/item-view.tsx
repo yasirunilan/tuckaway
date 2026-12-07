@@ -11,23 +11,25 @@ import { fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, type Fetche
 import {
   collapsed,
   detailTitle,
-  FAILED_PARAGRAPH,
+  editedLine,
+  failedParagraph,
   KIND_WORD,
   linkTarget,
   writtenAddress,
-  NOT_ANALYZED_PARAGRAPH,
+  notAnalyzedParagraph,
   PENDING_PARAGRAPH,
   READ_TEXT_LABEL,
   savedAt,
   shortAddress,
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
-import { rowView, toListItem } from "@/lib/items/summary";
+import { displayTitle, rowView, toListItem, type ItemSource } from "@/lib/items/summary";
 
 import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
 import { useSave } from "../../save-provider";
 import { DeleteItem } from "./delete-item";
+import { EditTitleAndTags } from "./edit-sheet";
 
 // The item page. Everything saved is untrusted, whoever wrote it: a person, a
 // fetched page or a model (threats 17 and 19). The rules, which the render
@@ -131,6 +133,8 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
   const [gone, setGone] = useState(false);
   // The account changed when a delete was asked for: the notice says nothing was deleted.
   const [deleteRefused, setDeleteRefused] = useState(false);
+  // The account changed when a correction was saved: the notice says the item wasn't changed.
+  const [correctRefused, setCorrectRefused] = useState(false);
 
   // The router keeps this page, hidden, after it is left. Shown again (by
   // Forward, say) after its item was deleted, it is a missing item. While
@@ -161,10 +165,17 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
   const say = (text: string) => setAnnouncement((before) => said(before, text));
 
   // The list, if the person came from it, shows this item as it is now.
+  // Where the title came from goes with it, so a search row keeps the reason
+  // its new title does not show (USE-50).
   useEffect(() => {
-    const row = toListItem({ id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title });
-    noteSeen(owner, item.id, { status: row.status, title: row.title, site: row.site, notAnalyzed: row.notAnalyzed });
+    const source: ItemSource = { id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title };
+    const row = toListItem(source);
+    noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom: displayTitle(source).from, site: row.site, notAnalyzed: row.notAnalyzed });
   }, [owner, item]);
+
+  // An item from a reply after a correction. That reply makes no new link to
+  // the picture, so the one on screen stays.
+  const takeItem = (next: ItemDetail) => setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
 
   const settle: Settle = (refusal) => {
     if (refusal === "account_changed") {
@@ -181,12 +192,27 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
 
   // The item is not there any more: the same screen as for any other missing item.
   if (gone || (deleted && !leaving)) notFound();
-  if (state.stale) return <StaleNotice notDeleted={deleteRefused} />;
+  if (state.stale) return <StaleNotice notDeleted={deleteRefused} notChanged={correctRefused} />;
 
   const waiting = item.status === "pending" || item.status === "failed";
   return (
     <article className="px-4 pt-6 md:px-0">
       <Header item={item} focus={focusTo?.target === "title" ? focusTo : null} />
+      {/* In every status of a loaded item, directly under the header (USE-50). */}
+      <EditTitleAndTags
+        item={item}
+        owner={owner}
+        onSaved={(saved, words) => {
+          takeItem(saved);
+          say(words);
+        }}
+        onItem={takeItem}
+        onAccountChanged={() => {
+          setCorrectRefused(true);
+          dispatch({ type: "account_changed" });
+        }}
+        onGone={() => setGone(true)}
+      />
       <p role="status" className="sr-only">
         {announcement}
       </p>
@@ -199,13 +225,13 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
           <LongText label="Your note" what="of your note" start={item.note} more={false} bodyClass="text-body" settle={settle} />
         </section>
       ) : null}
+      {/* The summary and the read text once described; the tags in every status (USE-50). */}
+      <Described item={item} owner={owner} settle={settle} described={!item.skipAi && !waiting} />
       {item.skipAi ? (
-        // In place of the summary, the tags and the read text. No label and no
-        // icon: the metadata line already carries both.
-        <p className={`${BLOCK} text-body-sm text-muted`}>{NOT_ANALYZED_PARAGRAPH[item.kind]}</p>
-      ) : waiting ? null : (
-        <Described item={item} owner={owner} settle={settle} />
-      )}
+        // In place of the summary and the read text. No label and no icon:
+        // the metadata line already carries both.
+        <p className={`${BLOCK} text-body-sm text-muted`}>{notAnalyzedParagraph(item.kind, item.titleChanged, item.tags.length > 0)}</p>
+      ) : null}
       {/* Last on the page, in every status. */}
       <DeleteItem
         item={item}
@@ -249,6 +275,7 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
     () => false,
   );
   const saved = savedAt(item.createdAt, inBrowser ? undefined : "UTC");
+  const edited = editedLine(item);
   return (
     <header>
       {/* Focusable from script only, for when the item becomes ready under a control that had focus. */}
@@ -285,6 +312,8 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
           Added with <bdi>{item.tokenLabel}</bdi>
         </p>
       ) : null}
+      {/* Which words are the owner's (USE-50). Fixed words. */}
+      {edited ? <p className="mt-1 text-meta text-muted">{edited}</p> : null}
     </header>
   );
 }
@@ -487,7 +516,7 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
   return (
     <section className="mt-5">
       <StatusWords tone="danger">{failedWords(item.kind)}</StatusWords>
-      <p className="mt-2 text-body-sm text-muted">{FAILED_PARAGRAPH[item.kind]}</p>
+      <p className="mt-2 text-body-sm text-muted">{failedParagraph(item.kind, item.tags.length > 0)}</p>
       {item.skipAi ? null : phase === "not_retryable" ? (
         <div ref={cannot} tabIndex={-1} className="mt-4 outline-none">
           <ErrorLine>{CANNOT_RETRY}</ErrorLine>
@@ -518,13 +547,17 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
   );
 }
 
-/** Summary, tags and read text: what a description produced. Parts with nothing to show are left out. */
-function Described({ item, owner, settle }: { item: ItemDetail; owner: string; settle: Settle }) {
+/**
+ * Summary, tags and read text. Parts with nothing to show are left out. The
+ * summary and the read text are a description's, shown once the item is
+ * described; the tags can be the owner's, and show in every status.
+ */
+function Described({ item, owner, settle, described }: { item: ItemDetail; owner: string; settle: Settle; described: boolean }) {
   const tagsLabel = useId();
   const readLabel = item.kind === "note" ? null : READ_TEXT_LABEL[item.kind];
   return (
     <>
-      {item.summary ? (
+      {described && item.summary ? (
         <section className={BLOCK}>
           <SectionLabel>Summary</SectionLabel>
           <p dir="auto" className={`mt-2 text-body ${SAVED_TEXT}`}>
@@ -551,7 +584,7 @@ function Described({ item, owner, settle }: { item: ItemDetail; owner: string; s
           </div>
         </section>
       ) : null}
-      {item.text && readLabel ? (
+      {described && item.text && readLabel ? (
         <section className={BLOCK}>
           <LongText
             label={readLabel}

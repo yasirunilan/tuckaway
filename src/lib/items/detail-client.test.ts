@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
+import { correctItem, deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -15,6 +15,8 @@ const sent = (change: Record<string, unknown> = {}) => ({
   createdAt: "2026-11-12T14:05:09.000000Z",
   skipAi: false,
   title: "T",
+  titleChanged: false,
+  tagsChanged: false,
   url: "https://example.com/",
   note: null,
   summary: null,
@@ -240,5 +242,80 @@ describe("retryItem while the setting is on (USE-54)", () => {
   it("tells setting_on apart, and a server error is still a failure", async () => {
     expect(await retryItem(reply({ error: "setting_on" }, 409), ID, USER)).toBe("setting_on");
     expect(await retryItem(reply({ error: "setting_on" }, 500), ID, USER)).toBe("failed");
+  });
+});
+
+describe("correctItem (USE-50)", () => {
+  const change = { title: "New", tagsAdded: ["b"], tagsRemoved: ["a"] };
+  const stored = sent({ title: "New", tags: ["b"], titleChanged: true, tagsChanged: true });
+
+  /** Answers each request in turn; records them. */
+  function answers(...replies: (Response | "throws")[]): { fetcher: Fetcher; seen: Seen } {
+    const seen: Seen = [];
+    const fetcher: Fetcher = async (input, init) => {
+      seen.push({ input, init });
+      const next = replies.shift() ?? new Response("", { status: 500 });
+      if (next === "throws") throw new TypeError("network");
+      return next;
+    };
+    return { fetcher, seen };
+  }
+
+  it("is one PATCH of the change to the item's own address, naming the page's account", async () => {
+    const { fetcher, seen } = answers(Response.json({ result: "saved", item: stored, owner: USER }));
+    expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "saved", item: { title: "New", tags: ["b"] } });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].input).toBe(`/api/items/${ID}`);
+    expect(seen[0].init.method).toBe("PATCH");
+    expect(JSON.parse(String(seen[0].init.body))).toEqual(change);
+    expect(new Headers(seen[0].init.headers).get("x-tuckaway-account")).toBe(USER);
+    expect(new Headers(seen[0].init.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("after no usable answer or a server error, reads the item once and reports a change already stored as saved", async () => {
+    for (const first of ["throws" as const, new Response("", { status: 502 }), Response.json({ error: "server_error" }, { status: 500 })]) {
+      const { fetcher, seen } = answers(first, Response.json({ item: stored, owner: USER }));
+      expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "saved", item: { title: "New" } });
+      expect(seen.map((request) => request.init.method)).toEqual(["PATCH", "GET"]);
+    }
+  });
+
+  it("keeps the save's own words when the read does not find the change, or fails", async () => {
+    const old = sent({ title: "Old", tags: ["a"] });
+    const lost = answers("throws", Response.json({ item: old, owner: USER }));
+    expect(await correctItem(lost.fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "failed", item: { title: "Old" } });
+    const broken = answers(Response.json({}, { status: 500 }), "throws");
+    expect(await correctItem(broken.fetcher, ID, STORAGE, USER, change)).toEqual({ result: "server_error", item: null });
+    // The read's own refusal is never shown.
+    const ended = answers(Response.json({}, { status: 500 }), new Response("", { status: 401 }));
+    expect(await correctItem(ended.fetcher, ID, STORAGE, USER, change)).toEqual({ result: "server_error", item: null });
+  });
+
+  it("reads the item again after a refusal, and never calls a refusal saved", async () => {
+    for (const status of [400, 403, 413, 415]) {
+      const { fetcher, seen } = answers(Response.json({ error: "invalid_correction" }, { status }), Response.json({ item: stored, owner: USER }));
+      expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "refused", item: { title: "New" } });
+      expect(seen).toHaveLength(2);
+    }
+  });
+
+  it("tells signed out, another account and not found apart, and reads nothing after them", async () => {
+    const cases: [Response, string][] = [
+      [new Response("", { status: 401 }), "signed_out"],
+      [Response.json({ error: "account_changed" }, { status: 409 }), "account_changed"],
+      [Response.json({ error: "not_found" }, { status: 404 }), "not_found"],
+      [Response.json({ result: "saved", item: stored, owner: OTHER }), "account_changed"],
+    ];
+    for (const [response, result] of cases) {
+      const { fetcher, seen } = answers(response);
+      expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toEqual({ result });
+      expect(seen).toHaveLength(1);
+    }
+  });
+
+  it("never builds an address from an id that is not a UUID", async () => {
+    const { fetcher, seen } = answers();
+    expect(await correctItem(fetcher, `${ID}/../x`, STORAGE, USER, change)).toEqual({ result: "not_found" });
+    expect(seen).toEqual([]);
   });
 });

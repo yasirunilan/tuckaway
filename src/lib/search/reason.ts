@@ -6,12 +6,22 @@ import type { MatchField, SearchItem } from "./types";
 
 type Reason = Exclude<MatchField, "title">;
 
-function wording(reason: Reason, kind: SearchItem["kind"]): string {
+type Row = Pick<SearchItem, "kind" | "titleFrom" | "match" | "status" | "notAnalyzed">;
+
+/**
+ * A row that has no description: waiting to be read, failed, or not
+ * analyzed. A match "in the description" there can only be in the owner's own
+ * tags (USE-50), and the item page says there is no description.
+ */
+const undescribed = (row: Row) => row.status === "pending" || row.status === "failed" || row.notAnalyzed;
+
+function wording(reason: Reason, row: Row): string {
+  const kind = row.kind;
   switch (reason) {
     case "note":
       return "your note";
     case "description":
-      return "the description";
+      return undescribed(row) ? "your tags" : "the description";
     case "text":
       return kind === "link" ? "the page text" : kind === "image" ? "the text in the image" : "the saved text";
     case "link":
@@ -20,7 +30,7 @@ function wording(reason: Reason, kind: SearchItem["kind"]): string {
 }
 
 /** The reason line of one result, or null when the row needs none. */
-export function reasonLine(item: Pick<SearchItem, "kind" | "titleFrom" | "match">): string | null {
+export function reasonLine(item: Row): string | null {
   // The title is on screen and shows the match itself.
   if (item.match.in.includes("title")) return null;
   // `match.in` arrives in the order note, description, text, link. A reason
@@ -30,7 +40,7 @@ export function reasonLine(item: Pick<SearchItem, "kind" | "titleFrom" | "match"
   if (reasons.length > 0) {
     return `Found in ${reasons
       .slice(0, 2)
-      .map((reason) => wording(reason, item.kind))
+      .map((reason) => wording(reason, item))
       .join(" and ")}`;
   }
   // Said only when no field matched at all: with a field, the words explain the row.

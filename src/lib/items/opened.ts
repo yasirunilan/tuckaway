@@ -1,5 +1,5 @@
 import { isUuid } from "./cursor";
-import type { ListItem } from "./summary";
+import type { ListItem, TitleSource } from "./summary";
 
 // What the list and the item page tell each other, in this document's memory
 // and nowhere else: never in the address, never in storage. A reload, a
@@ -48,8 +48,12 @@ export function takeReturnFocus(): string | null {
   return opened.path;
 }
 
-/** What a row shows that can change while its item is open. Not the picture link. */
-export type SeenRow = Pick<ListItem, "status" | "title" | "site" | "notAnalyzed">;
+/**
+ * What a row shows that can change while its item is open. Not the picture
+ * link. `titleFrom` goes with the title, so a search row's reason line keeps
+ * saying what its new title does not show (USE-50).
+ */
+export type SeenRow = Pick<ListItem, "status" | "title" | "site" | "notAnalyzed"> & { titleFrom: TitleSource };
 
 type Seen = { owner: string; rows: ReadonlyMap<string, SeenRow> };
 
@@ -60,7 +64,7 @@ const watchers = new Set<() => void>();
 export function noteSeen(owner: string, id: string, row: SeenRow): void {
   const rows = new Map(seen?.owner === owner ? seen.rows : []);
   const before = rows.get(id);
-  if (before && before.status === row.status && before.title === row.title && before.site === row.site && before.notAnalyzed === row.notAnalyzed) return;
+  if (before && before.status === row.status && before.title === row.title && before.titleFrom === row.titleFrom && before.site === row.site && before.notAnalyzed === row.notAnalyzed) return;
   rows.set(id, row);
   seen = { owner, rows };
   changed();
@@ -78,12 +82,18 @@ export function seenFor(owner: string): ReadonlyMap<string, SeenRow> {
   return seen?.owner === owner ? seen.rows : NOTHING;
 }
 
-/** The rows with what the item page has since seen of them laid over. An image still uploading is left alone. */
+/**
+ * The rows with what the item page has since seen of them laid over. An image
+ * still uploading is left alone. Where the title came from is laid over only
+ * the rows that carry it: search results.
+ */
 export function withSeen<Row extends ListItem>(rows: Row[], seenRows: ReadonlyMap<string, SeenRow>): Row[] {
   if (seenRows.size === 0) return rows;
   return rows.map((row) => {
     const now = seenRows.get(row.id);
-    return now && row.status !== "uploading" ? { ...row, ...now } : row;
+    if (!now || row.status === "uploading") return row;
+    const { titleFrom, ...shown } = now;
+    return "titleFrom" in row ? { ...row, ...shown, titleFrom } : { ...row, ...shown };
   });
 }
 

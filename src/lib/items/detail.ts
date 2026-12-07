@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { isInOwnFolder } from "@/lib/storage-path";
 
+import { effectiveTags } from "./corrections";
 import { isUuid, toCursorTime } from "./cursor";
 import { BACKEND_TIMEOUT_MS, ItemsBackendError } from "./list";
 import type { ItemKind } from "./summary";
@@ -25,6 +26,11 @@ const contentSchema = z.object({
   summary: z.string().nullable(),
   tags: z.array(z.string()).nullable(),
   extracted_text: z.string().nullable(),
+  // The owner's corrections (USE-50). Null: not changed by the owner. Always
+  // read (see COLUMNS); absent only in rows made up by unit tests.
+  owner_title: z.string().nullish(),
+  owner_tags_added: z.array(z.string()).nullish(),
+  owner_tags_removed: z.array(z.string()).nullish(),
 });
 
 // Named columns only. Of the capture token that added an item, the label and
@@ -32,7 +38,7 @@ const contentSchema = z.object({
 // times and whether it is revoked are not the item page's to show. The token
 // row is read through the caller's own session like the item, so row-level
 // security decides that it exists; the item can only name its owner's token.
-const COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title, summary, tags, extracted_text), capture_tokens(label)";
+const COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title, summary, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed), capture_tokens(label)";
 
 const tokenSchema = z.object({ label: z.string().nullable() });
 
@@ -61,8 +67,12 @@ export type ItemDetail = {
   /** In the one form `toCursorTime` writes: UTC with six digits of fraction. */
   createdAt: string;
   skipAi: boolean;
-  /** From enrichment, or null. The page picks what to show when there is none. */
+  /** The owner's title, else the description's, or null. The page picks what to show when there is none. */
   title: string | null;
+  /** The owner has set the title (USE-50). */
+  titleChanged: boolean;
+  /** The owner has added or removed tags (USE-50). Which tags are whose is never sent. */
+  tagsChanged: boolean;
   /** The stored address exactly as saved. Link items only. Untrusted: only `safeHttpUrl` may turn it into a link. */
   url: string | null;
   note: string | null;
@@ -88,11 +98,16 @@ export function takeCodePoints(text: string, count: number): { start: string; mo
   return { start: text.slice(0, end), more: end < text.length };
 }
 
+function rowContent(row: StoredItem) {
+  return (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
+}
+
 function contentOf(row: StoredItem) {
   // "Don't analyze" hides whatever a description left behind, so the page
-  // matches its own sentence "There is no summary".
+  // matches its own sentence "There is no summary". The owner's own title and
+  // added tags are not a description, and stay.
   if (row.skip_ai) return null;
-  return (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
+  return rowContent(row);
 }
 
 const filled = (text: string | null | undefined): string | null => (text ? text : null);
@@ -108,9 +123,9 @@ const filled = (text: string | null | undefined): string | null => (text ? text 
  * or an answer of the wrong shape throws `ItemsBackendError` and is never
  * turned into "not found": an outage must not look like a deleted item.
  */
-export async function loadItem(supabase: SupabaseClient, userId: string, id: unknown): Promise<StoredItem | null> {
+export async function loadItem(supabase: SupabaseClient, userId: string, id: unknown, timeoutMs: number = BACKEND_TIMEOUT_MS): Promise<StoredItem | null> {
   if (!isUuid(id)) return null;
-  const { data, error } = await supabase.from("items").select(COLUMNS).eq("id", id).eq("user_id", userId).limit(1).abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS));
+  const { data, error } = await supabase.from("items").select(COLUMNS).eq("id", id).eq("user_id", userId).limit(1).abortSignal(AbortSignal.timeout(timeoutMs));
   // The error is dropped, not passed on: it can quote a row.
   if (error) throw new ItemsBackendError();
   const parsed = z.array(rowSchema).max(1).safeParse(data);
@@ -133,18 +148,25 @@ export function readTextOf(row: StoredItem): string | null {
  */
 export function toItemDetail(row: StoredItem, imageUrl: string | null = null): ItemDetail {
   const content = contentOf(row);
+  const owner = rowContent(row);
   const text = readTextOf(row);
+  // The owner's title over the AI's. The AI's tags without those the owner
+  // removed, then those the owner added; for "don't analyze", only the
+  // owner's added tags. The removed list itself never leaves the server.
+  const tags = effectiveTags(content?.tags ?? [], owner?.owner_tags_added ?? null, owner?.owner_tags_removed ?? null);
   return {
     id: row.id,
     kind: row.kind,
     status: row.status,
     createdAt: toCursorTime(row.created_at) ?? "",
     skipAi: row.skip_ai,
-    title: filled(content?.title),
+    title: filled(owner?.owner_title) ?? filled(content?.title),
+    titleChanged: owner?.owner_title != null,
+    tagsChanged: owner?.owner_tags_added != null || owner?.owner_tags_removed != null,
     url: row.kind === "link" ? filled(row.source_url) : null,
     note: filled(row.user_note),
     summary: filled(content?.summary),
-    tags: (content?.tags ?? []).filter((tag) => tag !== ""),
+    tags: tags.filter((tag) => tag !== ""),
     text: text === null ? null : takeCodePoints(text, TEXT_START_CODE_POINTS),
     tokenLabel: filled((Array.isArray(row.capture_tokens) ? row.capture_tokens[0] : row.capture_tokens)?.label?.trim()),
     image: row.kind === "image" ? { url: imageUrl } : null,

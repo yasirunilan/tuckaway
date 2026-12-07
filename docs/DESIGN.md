@@ -4,7 +4,7 @@ Status: 7 December 2026. The design system is set and the sign-in, home, search,
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
-Also designed but not built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56); and correcting an item's title and tags (USE-50), see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
+Also designed but not built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56). Correcting an item's title and tags (USE-50) is built, and not yet checked on the owner's phone; see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
 ## How to use this file
 
@@ -1000,7 +1000,7 @@ On this device: the same clean-up as "Sign out" (marker, import records, share i
 
 ## Item detail (USE-21)
 
-One page per saved item, at `/items/<id>`. It is a reading page: everything the app knows about the item, top to bottom in one column, with two actions (open the link, copy the link). Trying a failed item again is a separate issue; its design is under [Trying again](#trying-again-separate-issue). Nothing on it can be edited but the title and tags, through "Edit title and tags" under the header (USE-50, designed, not built; see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50)). "Delete item" at the end of the page is under [Delete an item](#delete-an-item-use-45).
+One page per saved item, at `/items/<id>`. It is a reading page: everything the app knows about the item, top to bottom in one column, with two actions (open the link, copy the link). Trying a failed item again is a separate issue; its design is under [Trying again](#trying-again-separate-issue). Nothing on it can be edited but the title and tags, through "Edit title and tags" under the header (USE-50, built, not yet checked on the owner's phone; see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50)). "Delete item" at the end of the page is under [Delete an item](#delete-an-item-use-45).
 
 Everything that came from a page, a picture or a model is shown as plain text. That is the title, the summary, the tags, the read text, and also the address. The owner's note and a token label are treated the same way.
 
@@ -1037,7 +1037,7 @@ Order for every kind:
 | Image | 1, 3, 5, 6, 7, 8. Stitch: Item - Image, ready | 1, 2, 3, 5 | 1, 2, 3, 5 | 1, 3, 5, 9 |
 | Note | 1, 5, 6, 7 | 1, 2, 5 | 1, 2, 5 | 1, 5, 9 |
 
-USE-50 (designed, not built) adds the edited line and "Edit title and tags" to the header, and shows the tags (7) in every status when there are any; the not-analyzed line then takes the place of 6 and 8 only. See [1. The item page](#1-the-item-page).
+USE-50 (built, not yet checked on the owner's phone) adds the edited line and "Edit title and tags" to the header, and shows the tags (7) in every status when there are any; the not-analyzed line then takes the place of 6 and 8 only. See [1. The item page](#1-the-item-page).
 
 ### Header
 
@@ -3965,7 +3965,7 @@ Built as specified above, with these differences:
 
 The owner can change an item's title and add or remove its tags, from the item page. The AI's title and tags are kept; the owner's are stored beside them, and the item page, home and search show the owner's wherever there are any. A correction never calls an AI provider, so it works the same on every item and in every state: on items not analyzed, while "Don't analyze new items" is on, at the daily AI limit and with the AI credit run out. The mechanics are in the architect's plan in USE-50 ("Agent notes: architect's plan"). This section follows the plan as the architect revised it on 7 December 2026, after this design was first merged.
 
-Designed, not built.
+Built in USE-50. Not yet checked on the owner's Android phone (see [Open points (USE-50)](#open-points-use-50)).
 
 Updated the same day for that revision: a save sends the tags added and the tags removed, never the whole list ([2d](#2d-save-cancel-and-leaving)); after a server error or no usable answer, the page reads the item once before it says "Couldn't save" ([section 3](#3-saving-and-the-answers)); the title and each tag are made NFC before they are compared or checked ([2a](#2a-the-title-field), [2b](#2b-the-tags)); and the sheet can open with more than 20 tags, so the 20-tag message has new words ([2c](#2c-messages-before-sending)).
 

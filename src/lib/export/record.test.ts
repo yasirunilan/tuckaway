@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { exportRowReply, exportRowSchema, toExportRecord, toExportRow, type StoredExportRow } from "./record";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
+const OWNER_NONE = { owner_title: null, owner_tags_added: null, owner_tags_removed: null, owner_changed_at: null };
 
 function row(change: Partial<StoredExportRow> = {}): StoredExportRow {
   return {
@@ -14,7 +15,7 @@ function row(change: Partial<StoredExportRow> = {}): StoredExportRow {
     skip_ai: false,
     created_at: "2026-12-05T09:24:52.464123+00:00",
     updated_at: "2026-12-05T10:00:00+00:00",
-    item_content: { title: "A title", summary: "A summary", item_type: "article", tags: ["one", "", "two"], extracted_text: "The text", model: "fake/describe", updated_at: "2026-12-05T09:30:00.5+00:00" },
+    item_content: { title: "A title", summary: "A summary", item_type: "article", tags: ["one", "", "two"], extracted_text: "The text", model: "fake/describe", updated_at: "2026-12-05T09:30:00.5+00:00", ...OWNER_NONE },
     ...change,
   };
 }
@@ -22,7 +23,7 @@ function row(change: Partial<StoredExportRow> = {}): StoredExportRow {
 describe("an item as the export writes it", () => {
   it("names exactly these fields, and nothing about the owner, the file, tokens or the worker", () => {
     const record = toExportRecord(toExportRow(row()), null);
-    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "note", "analyze", "image", "description"]);
+    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "note", "analyze", "image", "description", "edited"]);
     expect(Object.keys(record.description!)).toEqual(["title", "summary", "type", "tags", "text", "model", "updatedAt"]);
     expect(record).toEqual({
       id: ID,
@@ -35,6 +36,7 @@ describe("an item as the export writes it", () => {
       analyze: true,
       image: null,
       description: { title: "A title", summary: "A summary", type: "article", tags: ["one", "two"], text: "The text", model: "fake/describe", updatedAt: "2026-12-05T09:30:00.500000Z" },
+      edited: null,
     });
   });
 
@@ -63,5 +65,40 @@ describe("an item as the export writes it", () => {
     // The browser accepts exactly the fields the server sends, so nothing more can ride along.
     expect(exportRowReply.safeParse({ ...toExportRow(row()), user_id: ID }).success).toBe(false);
     expect(exportRowReply.safeParse(toExportRow(row())).success).toBe(true);
+  });
+});
+
+describe("the owner's corrections in the export (USE-50, decision 93)", () => {
+  const corrected = { owner_title: "Mine", owner_tags_added: ["mine"], owner_tags_removed: ["one"], owner_changed_at: "2026-12-07T08:00:00+00:00" };
+  const content = { title: "A title", summary: "A summary", item_type: "article", tags: ["one", "two"], extracted_text: "The text", model: "fake/describe", updated_at: "2026-12-05T09:30:00.5+00:00" };
+
+  it("adds edited beside the AI's description, which stays as the AI wrote it", () => {
+    const exported = toExportRow(row({ item_content: { ...content, ...corrected } }));
+    expect(exported.description).toMatchObject({ title: "A title", tags: ["one", "two"] });
+    expect(exported.edited).toEqual({ title: "Mine", tagsAdded: ["mine"], tagsRemoved: ["one"], updatedAt: "2026-12-07T08:00:00.000000Z" });
+  });
+
+  it("writes each part null when it was never changed", () => {
+    const exported = toExportRow(row({ item_content: { ...content, ...corrected, owner_tags_added: null, owner_tags_removed: null } }));
+    expect(exported.edited).toEqual({ title: "Mine", tagsAdded: null, tagsRemoved: null, updatedAt: "2026-12-07T08:00:00.000000Z" });
+  });
+
+  it("for an item marked don't analyze, has no description and leaves the removed tags out", () => {
+    const exported = toExportRow(row({ skip_ai: true, item_content: { ...content, ...corrected } }));
+    expect(exported.description).toBeNull();
+    expect(exported.edited).toEqual({ title: "Mine", tagsAdded: ["mine"], tagsRemoved: null, updatedAt: "2026-12-07T08:00:00.000000Z" });
+  });
+
+  it("gives no description for a content row that holds only the owner's columns", () => {
+    const only = { title: null, summary: null, item_type: null, tags: [], extracted_text: null, model: null, updated_at: "2026-12-07T08:00:00+00:00", ...corrected };
+    const exported = toExportRow(row({ status: "pending", item_content: only }));
+    expect(exported.description).toBeNull();
+    expect(exported.edited?.title).toBe("Mine");
+  });
+
+  it("is accepted by the browser's strict check, and nothing else is", () => {
+    const exported = toExportRow(row({ item_content: { ...content, ...corrected } }));
+    expect(exportRowReply.safeParse(exported).success).toBe(true);
+    expect(exportRowReply.safeParse({ ...exported, edited: { ...exported.edited, owner_tags_removed: [] } }).success).toBe(false);
   });
 });
