@@ -292,6 +292,20 @@ enabled = true
 subject = "The email address of your Tuckaway account was changed"
 content_path = "./templates/email_changed.html"
 
+# An authenticator app added to or removed from the account (USE-49). Off here because this stack
+# has no mail provider of its own, like Supabase's built-in mail, where each notice would use one
+# of the two emails an hour that sign-in codes need. On with the deployer's own mail provider,
+# decided by the owner on 7 December 2026 (decision 79): README, "Sign-in emails".
+[auth.email.notification.mfa_factor_enrolled]
+enabled = false
+subject = "An authenticator app was added to your Tuckaway account"
+content_path = "./templates/mfa_factor_enrolled.html"
+
+[auth.email.notification.mfa_factor_unenrolled]
+enabled = false
+subject = "The authenticator app was removed from your Tuckaway account"
+content_path = "./templates/mfa_factor_unenrolled.html"
+
 # Use a production-ready SMTP server
 # [auth.email.smtp]
 # enabled = true
@@ -363,17 +377,22 @@ message_service_sid = ""
 # DO NOT commit your Twilio auth token to git. Use environment variable substitution instead:
 auth_token = "env(SUPABASE_AUTH_SMS_TWILIO_AUTH_TOKEN)"
 
-# Multi-factor-authentication is available to Supabase Pro plan.
+# The optional second step at sign-in (USE-49): after the email code, a 6-digit code from an
+# authenticator app. The app-code factor (TOTP) is free on every plan and on by default on hosted
+# projects; phone factors are a paid add-on and stay off. The database adds what the service does
+# not ask for (supabase/migrations/20261207060000_second_step.sql): a session that has given only
+# the email code reaches nothing, the app code must follow the email code within 15 minutes, an
+# account has one authenticator, and removing it needs a code from the last 5 minutes.
 [auth.mfa]
 # Control how many MFA factors can be enrolled at once per user.
 max_enrolled_factors = 10
 
 # Control MFA via App Authenticator (TOTP)
 [auth.mfa.totp]
-enroll_enabled = false
-verify_enabled = false
+enroll_enabled = true
+verify_enabled = true
 
-# Configure MFA via Phone Messaging
+# Configure MFA via Phone Messaging. Off: Tuckaway accounts have no phone number (threat 12).
 [auth.mfa.phone]
 enroll_enabled = false
 verify_enabled = false

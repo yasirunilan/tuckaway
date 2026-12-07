@@ -1,12 +1,18 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
+import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { checkCaller, type CallerRefusal } from "./caller";
-import { safeNextPath, SIGN_IN_PATH } from "./routes";
+import { isSameOrigin } from "./origin";
+import { appCodePathFor, safeNextPath, SIGN_IN_PATH, signInPathFor } from "./routes";
+import { isAuthenticatorApp, listOwnFactors } from "./second-step-read";
+import { APP_CODE_WINDOW_MS, appCodeSchema, isSessionGone, NEAR_LIMIT_MS, readCheckError, RETRY_ONCE, signInAge, type VerifyAppCodeState } from "./second-step-state";
 import { requireUser } from "./session";
+import { sessionState } from "./session-ended";
 import {
   CODE_FORMAT_MESSAGE,
   codeSchema,
@@ -38,6 +44,7 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
   // Says nothing about the account: the code was never sent anywhere to be checked.
   if (!code.success) return { error: CODE_FORMAT_MESSAGE };
 
+  let needsAppCode = false;
   try {
     const supabase = await createClient();
     const { data, error } = await supabase.auth.verifyOtp({ email: email.data, token: code.data, type: "email" });
@@ -49,13 +56,110 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
       if (error?.code === "over_request_rate_limit") return { notice: SIGN_IN_BUSY_MESSAGE };
       return { error: WRONG_CODE_MESSAGE };
     }
+    // Which level the account needs, asked with the new access token: the
+    // service then reads the account's authenticators itself, not the
+    // cookie's copy of the user (USE-49). If it cannot say, the proxy sends
+    // the session to the app-code step anyway.
+    const level = await supabase.auth.mfa.getAuthenticatorAssuranceLevel(data.session.access_token);
+    if (level.error) logFailure("Sign-in level check", level.error);
+    needsAppCode = level.data?.currentLevel === "aal1" && level.data.nextLevel === "aal2";
   } catch (error) {
     logFailure("Sign-in code check", error);
     return { error: WRONG_CODE_MESSAGE };
   }
 
   // Checked here, at the moment of redirecting, not only where the link was built.
-  redirect(safeNextPath(field(formData, "next")));
+  const next = safeNextPath(field(formData, "next"));
+  redirect(needsAppCode ? appCodePathFor(next) : next);
+}
+
+/**
+ * The app-code step of sign-in (USE-49): the code from the owner's
+ * authenticator app, after the email code. Success is a redirect to `next`,
+ * as it is when the sign-in turns out to be complete already or the account
+ * no longer has an authenticator. Anything else is one of the answers in
+ * `AppCodeAnswer`, which the page words.
+ *
+ * Reachable by a direct POST, so it checks for itself: no capture token, the
+ * app's own pages, a session that has given only the email code (asked of the
+ * database), within 15 minutes of the email code (by the token's `amr`; the
+ * database's trigger is the final rule), and six digits.
+ */
+export async function verifyAppCode(_previous: VerifyAppCodeState, formData: FormData): Promise<VerifyAppCodeState> {
+  const request = { headers: await headers() };
+  if (namesBearerScheme(request.headers.get("authorization")) || !isSameOrigin(request)) return { answer: "failed" };
+  const code = appCodeSchema.safeParse(field(formData, "code"));
+  if (!code.success) return { answer: "format" };
+  const next = safeNextPath(field(formData, "next"));
+
+  let done = false;
+  try {
+    const supabase = await createClient();
+    const { data: claimed, error: claimError } = await supabase.auth.getClaims();
+    if (!claimed?.claims) {
+      if (claimError) logFailure("App-code sign-in, session", claimError);
+      return { answer: !claimError || isSessionGone(claimError) ? "ended" : "failed" };
+    }
+    const state = await sessionState(supabase);
+    if (state === "ended") return { answer: "ended" };
+    if (state === null) return { answer: "failed" };
+    if (state === "live") {
+      // Complete already (another tab), or the authenticator was removed.
+      done = true;
+    } else {
+      const age = signInAge(claimed.claims.amr, Date.now());
+      // Checked here first: the database's refusal would come back as a server error.
+      if (age !== null && age > APP_CODE_WINDOW_MS) return { answer: "too_late" };
+      const listed = await listOwnFactors(supabase);
+      if (!listed.ok) return { answer: listed.error === "signed_out" ? "ended" : "failed" };
+      const factor = listed.factors.find(isAuthenticatorApp);
+      if (!factor) {
+        done = true;
+      } else {
+        // The challenge and the check in this one call, so both leave from the
+        // same address, as the service requires; tried once more if not.
+        for (let attempt = 0; !done; attempt += 1) {
+          const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: code.data });
+          if (!error) {
+            done = true;
+            break;
+          }
+          if (attempt === 0 && typeof error.code === "string" && RETRY_ONCE.has(error.code)) continue;
+          logFailure("App-code sign-in", error);
+          const answer = readCheckError(error);
+          if (answer === "wrong" || answer === "busy") return { answer };
+          if (answer === "gone" || answer === "factor_gone") return { answer: "ended" };
+          // The database refused the session as too late; the service only says it failed.
+          return { answer: answer === "server_error" && (age === null || age >= NEAR_LIMIT_MS) ? "too_late" : "failed" };
+        }
+      }
+    }
+  } catch (error) {
+    logFailure("App-code sign-in", error);
+    return { answer: "failed" };
+  }
+
+  // The library has stored the session that gave both codes in the cookies.
+  if (done) redirect(next);
+  return { answer: "failed" };
+}
+
+/**
+ * "Sign in again" in Settings, and "Use a different account" and "Start
+ * again" on the app-code step: this browser's session, if anything is left of
+ * it, ends ("local", as "Sign out" does), and the email step loads leading to
+ * `next`. A form post, never a link: a link can be prefetched or opened from
+ * another site.
+ */
+export async function signInAgain(formData: FormData): Promise<void> {
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (error && error.name !== "AuthSessionMissingError") logFailure("Sign-in again", error);
+  } catch (error) {
+    logFailure("Sign-in again", error);
+  }
+  redirect(signInPathFor(safeNextPath(field(formData, "next"))));
 }
 
 export async function signOut(): Promise<void> {

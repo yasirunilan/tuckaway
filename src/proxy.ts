@@ -2,8 +2,8 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/ended-marker";
-import { decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY } from "@/lib/auth/routes";
-import { sessionIsLive } from "@/lib/auth/session-ended";
+import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
+import { sessionState } from "@/lib/auth/session-ended";
 import { contentSecurityPolicy, CSP_HEADER, storageOrigin } from "@/lib/security/headers";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -17,6 +17,9 @@ type CookieToSet = { name: string; value: string; options: Parameters<NextRespon
 function newNonce(): string {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
 }
+
+/** The session's cookies: `sb-<project>-auth-token`, whole or in numbered chunks. */
+const SESSION_COOKIE = /^sb-.+-auth-token(?:\.\d+)?$/;
 
 /**
  * Runs before every page and endpoint. It keeps the session fresh, turns
@@ -69,26 +72,34 @@ export async function proxy(request: NextRequest) {
     signedIn = false;
   }
 
-  if (signedIn && (await sessionIsLive(supabase)) === false) {
-    // A good signature on a session the database says has ended ("Sign out
-    // everywhere" on another device, the account deleted). The visitor is
-    // signed out from here on: this browser's session cookies are cleared,
-    // on the reply and on the request, so no page or endpoint behind this
-    // proxy sees them. Any other answer, including none within the probe's
-    // 1.5 seconds, lets the request through: the database still refuses its
-    // data, and an outage must neither sign everyone out nor hold every
-    // request up (threat 124).
-    signedIn = false;
-    ended = true;
-    try {
-      // "local": the service has nothing left to end. Never without a scope.
-      await supabase.auth.signOut({ scope: "local" });
-    } catch {
-      // The cookies stay; the next request is turned away the same way.
+  let session: SessionKind = "none";
+  if (signedIn) {
+    const state = await sessionState(supabase);
+    if (state === "ended") {
+      // A good signature on a session the database says has ended ("Sign out
+      // everywhere" on another device, the account deleted). The visitor is
+      // signed out from here on: this browser's session cookies are cleared,
+      // on the reply and on the request, so no page or endpoint behind this
+      // proxy sees them.
+      ended = true;
+      try {
+        // "local": the service has nothing left to end. Never without a scope.
+        await supabase.auth.signOut({ scope: "local" });
+      } catch {
+        // The cookies stay; the next request is turned away the same way.
+      }
+    } else {
+      // A session that has given only the email code, on an account with an
+      // authenticator app, reaches the app-code step and nothing else (USE-49).
+      // Any other answer, including none within the probe's 1.5 seconds, lets
+      // the request through: the database still refuses such a session's data,
+      // and an outage must neither sign everyone out nor hold every request up
+      // (threat 124).
+      session = state === "second_factor_required" ? "email_code" : "complete";
     }
   }
 
-  const decision = decideRoute(request.nextUrl.pathname, signedIn, request.nextUrl.search);
+  const decision = decideRoute(request.nextUrl.pathname, session, request.nextUrl.search);
   const slashless = trailingSlashTarget(request.nextUrl.pathname);
   let response: NextResponse;
   if (slashless !== null) {
@@ -111,6 +122,13 @@ export async function proxy(request: NextRequest) {
     // on it the same way.
     response = decision.api ? NextResponse.json(NOT_FOUND_BODY, { status: 404 }) : NextResponse.redirect(new URL(NOT_FOUND_PATH, request.url));
   } else {
+    if (session === "email_code" && request.nextUrl.pathname !== APP_CODE_PATH) {
+      // A public path (capture, upload) passed on for a session that has given
+      // only the email code sees no session: its cookies are taken off the
+      // request passed on, never off the browser, which still needs them for
+      // the app-code step. A capture token on the same request still saves.
+      for (const { name } of request.cookies.getAll()) if (SESSION_COOKIE.test(name)) request.cookies.delete(name);
+    }
     response = NextResponse.next({ request });
   }
 

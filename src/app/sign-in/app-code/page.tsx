@@ -1,0 +1,42 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { Suspense } from "react";
+
+import { safeNextPath, signInPathFor } from "@/lib/auth/routes";
+import { appCodeTimedOut } from "@/lib/auth/second-step-state";
+import { createClient } from "@/lib/supabase/server";
+
+import { AppCodeForm } from "./app-code-form";
+
+export const metadata: Metadata = { title: "Sign in · Tuckaway" };
+
+// The second step of sign-in (USE-49). The proxy lets only a session that has
+// given the email code, and not yet the app code, in here: a finished sign-in
+// goes on to `next`, and a visitor with no session to the email step. Under
+// the sign-in root layout, so nothing of the signed-in area is in it.
+export default function AppCodePage({ searchParams }: PageProps<"/sign-in/app-code">) {
+  return (
+    <main className="mx-auto w-full px-6 pt-24 pb-10 md:w-[400px] md:px-0 md:pt-[20vh]">
+      <p className="font-serif text-display font-medium">Tuckaway</p>
+      <p className="mt-2 text-body-sm text-muted">Save it now, find it later.</p>
+      <Suspense fallback={null}>
+        <Step searchParams={searchParams} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Step({ searchParams }: Pick<PageProps<"/sign-in/app-code">, "searchParams">) {
+  const { next } = await searchParams;
+  // Passed through as typed; the server checks it before redirecting.
+  const leadsTo = typeof next === "string" ? next : "";
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const claims = data?.claims;
+  // The proxy's gate missed: nothing is drawn for a request with no session.
+  if (!claims) redirect(signInPathFor(safeNextPath(leadsTo)));
+  // The address that was just typed and confirmed with its code, and nothing
+  // else about the account. The time limit is read once, as the page loads.
+  const email = typeof claims.email === "string" && claims.email.length > 0 ? claims.email : null;
+  return <AppCodeForm next={leadsTo} email={email} timedOut={appCodeTimedOut(claims.amr)} />;
+}

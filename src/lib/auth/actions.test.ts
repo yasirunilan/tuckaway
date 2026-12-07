@@ -4,7 +4,13 @@ const mocks = vi.hoisted(() => ({
   verifyOtp: vi.fn(),
   signOut: vi.fn(),
   getSession: vi.fn(),
+  getClaims: vi.fn(),
   adminSignOut: vi.fn(),
+  assuranceLevel: vi.fn(),
+  listFactors: vi.fn(),
+  challengeAndVerify: vi.fn(),
+  rpc: vi.fn(),
+  headers: { value: new Headers() },
   checkCaller: vi.fn(),
   requireUser: vi.fn(),
   redirect: vi.fn((to: string): never => {
@@ -13,17 +19,28 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
+vi.mock("next/headers", () => ({ headers: async () => mocks.headers.value }));
 vi.mock("./session", () => ({ requireUser: mocks.requireUser }));
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
-    auth: { verifyOtp: mocks.verifyOtp, signOut: mocks.signOut, getSession: mocks.getSession, admin: { signOut: mocks.adminSignOut } },
+    auth: {
+      verifyOtp: mocks.verifyOtp,
+      signOut: mocks.signOut,
+      getSession: mocks.getSession,
+      getClaims: mocks.getClaims,
+      admin: { signOut: mocks.adminSignOut },
+      mfa: { getAuthenticatorAssuranceLevel: mocks.assuranceLevel, listFactors: mocks.listFactors, challengeAndVerify: mocks.challengeAndVerify },
+    },
+    rpc: mocks.rpc,
   }),
 }));
 
 import * as actions from "./actions";
-import { signOut, signOutEverywhere, verifyCode } from "./actions";
+import { signInAgain, signOut, signOutEverywhere, verifyAppCode, verifyCode } from "./actions";
 import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
+
+const PAGE = { host: "tuckaway.example", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
 
 const EMAIL = "owner@example.test";
 const CODE = "1234567890";
@@ -50,8 +67,8 @@ describe("the sign-in server functions", () => {
   // An exported server function can be called by a direct POST even when no
   // page uses it. Asking for a code from the server would put every visitor's
   // request on the server's one address with the sign-in service (threat 145).
-  it("are exactly these three: none asks for a code", () => {
-    expect(Object.keys(actions).sort()).toEqual(["signOut", "signOutEverywhere", "verifyCode"]);
+  it("are exactly these five: none asks for a code", () => {
+    expect(Object.keys(actions).sort()).toEqual(["signInAgain", "signOut", "signOutEverywhere", "verifyAppCode", "verifyCode"]);
   });
 });
 
@@ -154,7 +171,9 @@ describe("verifyCode", () => {
 
   describe("after a correct code", () => {
     beforeEach(() => {
-      mocks.verifyOtp.mockResolvedValue({ data: { session: { access_token: "t" } }, error: null });
+      mocks.verifyOtp.mockResolvedValue({ data: { session: { access_token: "new-token" } }, error: null });
+      // An account without an authenticator app.
+      mocks.assuranceLevel.mockResolvedValue({ data: { currentLevel: "aal1", nextLevel: "aal1", currentAuthenticationMethods: [] }, error: null });
     });
 
     it("goes to the home page by default", async () => {
@@ -166,13 +185,154 @@ describe("verifyCode", () => {
       await expect(verify({ email: EMAIL, code: CODE, next: "/items/1?x=1" })).rejects.toThrow("REDIRECT:/items/1?x=1");
     });
 
-    it.each(["https://evil.example", "//evil.example", "/\\evil.example", "/%2F%2Fevil.example", "/sign-in"])(
+    it.each(["https://evil.example", "//evil.example", "/\\evil.example", "/%2F%2Fevil.example", "/sign-in", "/sign-in/app-code"])(
       "ignores the unsafe return address %j",
       async (next) => {
         await expect(verify({ email: EMAIL, code: CODE, next })).rejects.toThrow("REDIRECT:/");
         expect(mocks.redirect).toHaveBeenCalledExactlyOnceWith("/");
       },
     );
+
+    // USE-49: the account's level is asked with the new access token, so the
+    // service reads its authenticators itself and not the cookie's copy.
+    it("goes on to the app-code step, keeping where it leads, when the account has an authenticator app", async () => {
+      mocks.assuranceLevel.mockResolvedValue({ data: { currentLevel: "aal1", nextLevel: "aal2", currentAuthenticationMethods: [] }, error: null });
+      await expect(verify({ email: EMAIL, code: CODE, next: "/settings#sign-in" })).rejects.toThrow(`REDIRECT:/sign-in/app-code?next=${encodeURIComponent("/settings#sign-in")}`);
+      expect(mocks.assuranceLevel).toHaveBeenCalledExactlyOnceWith("new-token");
+      await expect(verify({ email: EMAIL, code: CODE })).rejects.toThrow("REDIRECT:/sign-in/app-code");
+    });
+
+    it("goes to next when the level cannot be asked: the proxy sends an unfinished sign-in to the app-code step anyway", async () => {
+      mocks.assuranceLevel.mockResolvedValue({ data: null, error: { code: "unexpected_failure", status: 500 } });
+      await expect(verify({ email: EMAIL, code: CODE, next: "/settings" })).rejects.toThrow("REDIRECT:/settings");
+    });
+  });
+});
+
+describe("verifyAppCode", () => {
+  const OWNER = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+  const FACTOR = "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f";
+  const APP_CODE = "123456";
+  const minutesAgo = (minutes: number) => [{ method: "otp", timestamp: Math.floor((Date.now() - minutes * 60_000) / 1000) }];
+  const verify = (fields: Record<string, string>) => verifyAppCode({}, form(fields));
+  const authError = (status: number, code?: string) => ({ __isAuthError: true, name: status >= 500 || status === 0 ? "AuthRetryableFetchError" : "AuthApiError", status, code });
+
+  beforeEach(() => {
+    mocks.headers.value = new Headers(PAGE);
+    mocks.getClaims.mockResolvedValue({ data: { claims: { sub: OWNER, amr: minutesAgo(1) } }, error: null });
+    mocks.rpc.mockResolvedValue({ data: "second_factor_required", error: null });
+    mocks.listFactors.mockResolvedValue({ data: { all: [{ id: FACTOR, factor_type: "totp", status: "verified", created_at: "2026-12-07T10:00:00Z" }] }, error: null });
+    mocks.challengeAndVerify.mockResolvedValue({ data: {}, error: null });
+  });
+
+  it("checks the code with the account's authenticator, in one call, and goes on to next", async () => {
+    await expect(verify({ code: APP_CODE, next: "/settings" })).rejects.toThrow("REDIRECT:/settings");
+    expect(mocks.challengeAndVerify).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR, code: APP_CODE });
+    expect(mocks.rpc).toHaveBeenCalledWith("session_state");
+  });
+
+  it("drops spaces from the code, and keeps nothing under the sign-in page as a place to land", async () => {
+    await expect(verify({ code: " 123 456 ", next: "/sign-in/app-code" })).rejects.toThrow("REDIRECT:/");
+    expect(mocks.challengeAndVerify).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR, code: APP_CODE });
+  });
+
+  it.each(["", "12345", "1234567", "12345a", "１２３４５６", "123-456"])("answers the format error for %j without asking the service", async (code) => {
+    expect(await verify({ code })).toEqual({ answer: "format" });
+    expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
+    expect(mocks.getClaims).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no Origin", { host: "tuckaway.example" }],
+    ["another site's Origin", { ...PAGE, origin: "https://evil.example", "sec-fetch-site": "cross-site" }],
+    ["a capture token", { ...PAGE, authorization: `Bearer ${["tka", "x".repeat(43)].join("_")}` }],
+  ])("refuses a request with %s before looking at anything", async (_name, headers) => {
+    mocks.headers.value = new Headers(headers);
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "failed" });
+    expect(mocks.getClaims).not.toHaveBeenCalled();
+    expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
+  });
+
+  it("answers a wrong code", async () => {
+    mocks.challengeAndVerify.mockResolvedValue({ data: null, error: authError(422, "mfa_verification_failed") });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "wrong" });
+  });
+
+  it("says busy when the service turns the check away", async () => {
+    mocks.challengeAndVerify.mockResolvedValue({ data: null, error: authError(429, "over_request_rate_limit") });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "busy" });
+    expect(mocks.challengeAndVerify).toHaveBeenCalledOnce();
+  });
+
+  it.each(["mfa_ip_address_mismatch", "mfa_challenge_expired"])("tries once more after %s, then says busy", async (code) => {
+    mocks.challengeAndVerify.mockResolvedValue({ data: null, error: authError(422, code) });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "busy" });
+    expect(mocks.challengeAndVerify).toHaveBeenCalledTimes(2);
+    // The retry can succeed.
+    mocks.challengeAndVerify.mockReset();
+    mocks.challengeAndVerify.mockResolvedValueOnce({ data: null, error: authError(422, code) }).mockResolvedValueOnce({ data: {}, error: null });
+    await expect(verify({ code: APP_CODE, next: "/x" })).rejects.toThrow("REDIRECT:/x");
+  });
+
+  it("answers too late after 15 minutes without asking the service", async () => {
+    mocks.getClaims.mockResolvedValue({ data: { claims: { sub: OWNER, amr: minutesAgo(16) } }, error: null });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "too_late" });
+    expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
+  });
+
+  it("reads a server error near the 15 minutes as the database's time limit, and an earlier one as a failure", async () => {
+    mocks.challengeAndVerify.mockResolvedValue({ data: null, error: authError(500) });
+    mocks.getClaims.mockResolvedValue({ data: { claims: { sub: OWNER, amr: minutesAgo(14.5) } }, error: null });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "too_late" });
+    mocks.getClaims.mockResolvedValue({ data: { claims: { sub: OWNER, amr: minutesAgo(2) } }, error: null });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "failed" });
+  });
+
+  it("answers ended when the sign-in is gone: no session, the database says ended, or the service no longer has it", async () => {
+    mocks.getClaims.mockResolvedValueOnce({ data: null, error: null });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "session_ended" } });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
+    mocks.challengeAndVerify.mockResolvedValueOnce({ data: null, error: authError(403, "session_not_found") });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "ended" });
+  });
+
+  it("goes on to next when the sign-in is already complete, or the account no longer has an authenticator app", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: "live", error: null });
+    await expect(verify({ code: APP_CODE, next: "/a" })).rejects.toThrow("REDIRECT:/a");
+    mocks.listFactors.mockResolvedValueOnce({ data: { all: [] }, error: null });
+    await expect(verify({ code: APP_CODE, next: "/b" })).rejects.toThrow("REDIRECT:/b");
+    expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
+  });
+
+  it("answers failed, and checks nothing, when the database gives no usable answer", async () => {
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: "PGRST000" } });
+    expect(await verify({ code: APP_CODE })).toEqual({ answer: "failed" });
+    expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
+  });
+
+  it("logs error codes only: never the code, the factor or the address", async () => {
+    mocks.challengeAndVerify.mockResolvedValue({ data: null, error: { ...authError(422, "mfa_verification_failed"), message: `${APP_CODE} ${FACTOR} ${EMAIL}` } });
+    await verify({ code: APP_CODE });
+    const output = JSON.stringify(logged.mock.calls);
+    expect(output).toContain("mfa_verification_failed");
+    for (const secret of [APP_CODE, FACTOR, EMAIL]) expect(output).not.toContain(secret);
+  });
+});
+
+describe("signInAgain", () => {
+  it("ends this browser's session only, and loads the email step leading back to next", async () => {
+    mocks.signOut.mockResolvedValue({ error: null });
+    await expect(signInAgain(form({ next: "/settings#sign-in" }))).rejects.toThrow(`REDIRECT:/sign-in?next=${encodeURIComponent("/settings#sign-in")}`);
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+  });
+
+  it("still loads the email step when nothing is left of the session, and checks next", async () => {
+    mocks.signOut.mockResolvedValue({ error: { name: "AuthSessionMissingError" } });
+    await expect(signInAgain(form({ next: "https://evil.example" }))).rejects.toThrow("REDIRECT:/sign-in");
+    expect(mocks.redirect).toHaveBeenCalledExactlyOnceWith("/sign-in");
+    mocks.signOut.mockRejectedValue(new TypeError("fetch failed"));
+    await expect(signInAgain(form({}))).rejects.toThrow("REDIRECT:/sign-in");
   });
 });
 

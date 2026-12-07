@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "./routes";
-import { isSessionEnded, PROBE_TIMEOUT_MS, sessionEnded, sessionIsLive, signedOutIfEnded, type ProbeClient } from "./session-ended";
+import { isSecondFactorRequired, isSessionEnded, PROBE_TIMEOUT_MS, sessionEnded, sessionState, signedOutIfEnded, type ProbeClient } from "./session-ended";
 
-// The answer PostgREST gives when guard.check_request refuses an ended session.
+// The answers PostgREST gives when guard.check_request refuses an ended session,
+// and a session that has given only the email code on an account with an
+// authenticator app (USE-49).
 const ENDED = { code: "session_ended", message: "This session has ended. Sign in again.", details: null, hint: null };
+const SECOND_STEP = { code: "second_factor_required", message: "Give the code from your authenticator app first.", details: null, hint: null };
 
 function client(answer: { data: unknown; error: unknown } | Error): ProbeClient & { asked: string[] } {
   const asked: string[] = [];
@@ -27,16 +30,31 @@ describe("isSessionEnded", () => {
   });
 });
 
-describe("sessionIsLive", () => {
+describe("isSecondFactorRequired", () => {
+  it("recognises the pre-request's refusal of an email-code session and nothing else", () => {
+    expect(isSecondFactorRequired(SECOND_STEP)).toBe(true);
+    for (const other of [null, undefined, ENDED, "second_factor_required", { code: "PGRST301" }, { message: "second_factor_required" }, new Error("second_factor_required")]) {
+      expect(isSecondFactorRequired(other), String(other)).toBe(false);
+    }
+  });
+});
+
+describe("sessionState", () => {
   it("asks the probe function and nothing else", async () => {
-    const probe = client({ data: true, error: null });
-    expect(await sessionIsLive(probe)).toBe(true);
-    expect(probe.asked).toEqual(["session_is_live"]);
+    const probe = client({ data: "live", error: null });
+    expect(await sessionState(probe)).toBe("live");
+    expect(probe.asked).toEqual(["session_state"]);
   });
 
-  it("is false when the rule says so, or when the pre-request refused the probe itself", async () => {
-    expect(await sessionIsLive(client({ data: false, error: null }))).toBe(false);
-    expect(await sessionIsLive(client({ data: null, error: ENDED }))).toBe(false);
+  it("gives each of the rule's three answers", async () => {
+    expect(await sessionState(client({ data: "live", error: null }))).toBe("live");
+    expect(await sessionState(client({ data: "ended", error: null }))).toBe("ended");
+    expect(await sessionState(client({ data: "second_factor_required", error: null }))).toBe("second_factor_required");
+  });
+
+  it("reads the pre-request's refusal of the probe itself", async () => {
+    expect(await sessionState(client({ data: null, error: ENDED }))).toBe("ended");
+    expect(await sessionState(client({ data: null, error: SECOND_STEP }))).toBe("second_factor_required");
   });
 
   // Only a clean answer counts: an outage must not sign everyone out, and a
@@ -45,13 +63,16 @@ describe("sessionIsLive", () => {
     for (const answer of [
       { data: null, error: { code: "PGRST000", message: "down" } },
       { data: null, error: { code: "42501", message: "permission denied" } },
-      { data: "true", error: null },
+      { data: "LIVE", error: null },
+      { data: "live ", error: null },
+      { data: true, error: null },
       { data: 1, error: null },
+      { data: ["live"], error: null },
       { data: null, error: null },
     ]) {
-      expect(await sessionIsLive(client(answer))).toBeNull();
+      expect(await sessionState(client(answer)), JSON.stringify(answer)).toBeNull();
     }
-    expect(await sessionIsLive(client(new TypeError("fetch failed")))).toBeNull();
+    expect(await sessionState(client(new TypeError("fetch failed")))).toBeNull();
   });
 
   it("gives up on a database that never answers: null within the timeout, with the call aborted", async () => {
@@ -59,11 +80,11 @@ describe("sessionIsLive", () => {
     const never = new Promise<never>(() => {});
     const hanging: ProbeClient = { rpc: () => Object.assign(never, { abortSignal: (given: AbortSignal) => ((signal = given), never) }) };
     const started = Date.now();
-    expect(await sessionIsLive(hanging, 50)).toBeNull();
+    expect(await sessionState(hanging, 50)).toBeNull();
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(signal?.aborted).toBe(true);
     // A client that cannot abort is still waited out.
-    expect(await sessionIsLive({ rpc: () => never }, 50)).toBeNull();
+    expect(await sessionState({ rpc: () => never }, 50)).toBeNull();
     expect(await sessionEnded(hanging)).toBe(false);
   });
 
@@ -71,9 +92,12 @@ describe("sessionIsLive", () => {
     expect(PROBE_TIMEOUT_MS).toBe(1_500);
   });
 
-  it("sessionEnded is true only for a definite end", async () => {
-    expect(await sessionEnded(client({ data: false, error: null }))).toBe(true);
-    expect(await sessionEnded(client({ data: true, error: null }))).toBe(false);
+  it("sessionEnded is true for an ended session and for one that has not given its app code, and nothing else", async () => {
+    expect(await sessionEnded(client({ data: "ended", error: null }))).toBe(true);
+    expect(await sessionEnded(client({ data: null, error: ENDED }))).toBe(true);
+    expect(await sessionEnded(client({ data: "second_factor_required", error: null }))).toBe(true);
+    expect(await sessionEnded(client({ data: null, error: SECOND_STEP }))).toBe(true);
+    expect(await sessionEnded(client({ data: "live", error: null }))).toBe(false);
     expect(await sessionEnded(client({ data: null, error: { code: "PGRST000" } }))).toBe(false);
   });
 });

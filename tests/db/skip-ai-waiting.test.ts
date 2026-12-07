@@ -225,8 +225,16 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   };
 }
 
-/** Act as `user`'s session inside a transaction on the other connection. */
-const asSession = (tx: postgres.TransactionSql, user: TestUser) => tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: user.id, role: "authenticated" })}, true)`;
+/**
+ * Act as `user`'s session inside a transaction on the other connection, with
+ * the claims the database API sets: a live session's id among them, as every
+ * token the sign-in service issues carries one. Since USE-49 a guard policy
+ * on every table refuses a signed-in token without a live session.
+ */
+async function asSession(tx: postgres.TransactionSql, user: TestUser) {
+  const [session] = await tx`select id from auth.sessions where user_id = ${user.id} order by created_at desc limit 1`;
+  return tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: user.id, role: "authenticated", session_id: session.id, aal: "aal1" })}, true)`;
+}
 
 /** Whether the promise settles within `ms`. */
 async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {

@@ -1,10 +1,8 @@
 # Tuckaway design
 
-Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)), the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the authenticator app as a second step at sign-in (USE-49, see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49)), the sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)), the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
-
-Also designed but not built: the authenticator app as a second step at sign-in (USE-49), see [Authenticator app second step (USE-49)](#authenticator-app-second-step-use-49).
 
 ## How to use this file
 
@@ -3249,7 +3247,7 @@ The owner can turn on a second step at sign-in: after the code from their email,
 
 The owner decided on 7 December 2026: the rule lives in the database and the app (76); the app code must follow the email code within 15 minutes, and turning it on needs a sign-in in the last 15 minutes (77); one authenticator per account, and turning it off needs a current code (78); notice emails only with the owner's own mail provider (79); threats 152, 153 and 159 accepted (80, 81 and 84); capture tokens keep working, and creating, listing or revoking them needs both codes (82); the setup suggests a second device or a password manager for the key (83).
 
-Designed, not built. It builds on USE-31's PR #60 (60-minute email codes) and changes nothing on its email step or code step.
+Built in USE-49 (see [Built in USE-49](#built-in-use-49)). It builds on USE-31's PR #60 (60-minute email codes) and changes nothing on its email step or code step.
 
 Stitch, phone width and light theme unless the title says otherwise: Sign in - App code; Sign in - App code, lost authenticator app open; Sign in - App code, timed out; Sign in - App code, service busy, dark; Settings - Sign-in, authenticator app off; Settings - Sign-in, authenticator app on, just turned on; Settings - Turn on authenticator app, sign in again first; Settings - Add to authenticator app, phone; Settings - Add to authenticator app, QR first (variant, not taken); Settings - Add to authenticator app, desktop; Settings - Enter the code from your app, wrong code; Settings - Turn off authenticator app. All twelve were checked by eye; where they differ from this section is under [Stitch drift](#stitch-drift). The other states are in the tables below, in words.
 
@@ -3678,7 +3676,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 
 ### For the architect and developer (USE-49)
 
-1. **The link on phones needs the `otpauth://` address.** The plan's `startSecondStep` returns the factor id, the QR code and the key. The link needs the address the QR code holds (the sign-in service returns it with them), or one built from the key, the issuer "Tuckaway" and the same account name, so that the link and the QR code add the same entry. Threat 156 says the key is never "put in an address"; this link is an address handed to another app on the phone. For the architect to agree and to word threat 156. Awaiting the owner's decision (below).
+1. **The link on phones needs the `otpauth://` address.** The plan's `startSecondStep` returns the factor id, the QR code and the key. The link needs the address the QR code holds (the sign-in service returns it with them), or one built from the key, the issuer "Tuckaway" and the same account name, so that the link and the QR code add the same entry. Threat 156 says the key is never "put in an address"; this link is an address handed to another app on the phone. For the architect to agree and to word threat 156. Decided by the owner on 7 December 2026 (decision 85, below).
 2. **10 minutes, not 15, before setup.** The browser and `startSecondStep` ask for a fresh sign-in when this session's email sign-in is more than 10 minutes old. The trigger's 15 minutes stay the rule.
 3. **"Sign in again".** How it replaces an old session is the architect's call. If this device signs out first, as "Sign out" does, its import records and share inbox are cleared and a running import stops; that is when the upload-icon line shows in 2a and 2d. After the email code, `next` must bring the owner to Settings with the "Sign-in" heading in view and focused; `safeNextPath` drops a `#` today.
 4. **The answers the screens need.** `startSecondStep`: ok (and whether it removed an unfinished setup), `too_old`, `already_on`, `signed_out`, `account_changed`, failed. `confirmSecondStep`: ok, `wrong`, `busy`, `too_late`, `setup_gone`, `already_on`, `signed_out`, `account_changed`, failed. `turnOffSecondStep`: ok, `wrong`, `busy`, `already_off`, `signed_out`, `account_changed`, failed. `verifyAppCode`: `wrong`, `busy`, `too_late`, `ended`, failed. "Not 6 digits" is checked before any request is sent.
@@ -3691,9 +3689,19 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 
 ### Awaiting decisions (USE-49)
 
-- **The one-tap "Add to authenticator app" link on phones** (point 1 above): awaiting the owner's decision. Recommended: yes. It turns setup on a phone into one tap and a code, instead of copying a 32-character key by hand. The key leaves the page inside the link, to whichever app on the phone handles authenticator links, which is where the owner is putting it anyway. If no, phones get variant A's order without the link.
-- **The 10-minute fresh sign-in before setup** (point 2): the designer's recommendation, for the architect to agree.
+- **The one-tap "Add to authenticator app" link on phones** (point 1 above): decided by the owner on 7 December 2026 (decision 85): yes, with the architect's four conditions (threat 156). It turns setup on a phone into one tap and a code, instead of copying a 32-character key by hand. The key leaves the page inside the link, to whichever app on the phone handles authenticator links, which is where the owner is putting it anyway.
+- **The 10-minute fresh sign-in before setup** (point 2): agreed by the architect (plan, section 10); the database's 15 minutes stay the rule.
 - **The section's name and place, the setup that adapts to the device, the ended line's "If you didn't expect this", and the new line in "Sign out everywhere":** designer's decisions; the owner may change them.
+
+### Built in USE-49
+
+Built as specified above, with these differences:
+
+- **A phone with no link from the sign-in service** gets the computer's order (variant A without the link): the link is offered only when the service's `otpauth://` address holds exactly the key returned with it (the architect's condition 2).
+- **"On" without a date.** When a sheet finds the authenticator app already on, the section shows "On" until the page has read the date it was turned on.
+- **2a has no error area:** it sends nothing. "Sign in again" there and in 2d is a form post that does what "Sign out" does, then loads the email step leading back to `/settings#sign-in`.
+- **After a lost reply to "Turn on"** whose state check finds the session gone, 2c shows the "Still not known" words, not "signed out, so still off": the server may have turned it on and rotated the session.
+- **"Sign in" and the sheets' primary buttons** are marked `aria-disabled` while they work, never `disabled`, and a second press sends nothing.
 
 ### Open points (USE-49)
 

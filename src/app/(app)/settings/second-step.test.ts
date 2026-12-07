@@ -1,0 +1,373 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+import { initialSecondStepScreen, secondStepReducer, type SecondStepAction, type SecondStepScreen, type Setup } from "@/lib/auth/second-step-screen";
+import { INITIAL_SAVE_STATE } from "@/lib/save/state";
+import { initialSkipAiSection } from "@/lib/settings/screen";
+import { initialTokenScreen } from "@/lib/tokens/screen";
+import type { TokenSummary } from "@/lib/tokens/types";
+
+import { SaveProvider } from "../save-provider";
+import { keyGroups } from "./second-step";
+import { SettingsLoading, SettingsScreen } from "./settings-screen";
+
+// The "Sign-in" section and its sheet (USE-49), as the browser is first sent
+// them, in every state of the design. Each state is a value
+// (src/lib/auth/second-step-screen.ts), drawn here from that value, and the
+// markup is read: the words are the designer's, and the setup key and the
+// one-tap address appear only where the design allows.
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {} }) }));
+// Server functions: never called while drawing.
+vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
+vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));
+vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn(), signOutEverywhere: vi.fn(), signInAgain: vi.fn() }));
+vi.mock("@/lib/auth/second-step", () => ({ readSecondStep: vi.fn(), startSecondStep: vi.fn(), confirmSecondStep: vi.fn(), cancelSecondStepSetup: vi.fn(), turnOffSecondStep: vi.fn() }));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+// Made up, and built from parts so that no secret scanner mistakes it for a key.
+const KEY = ["JBSW", "Y3DP", "EHPK", "3PXP", "MFRG", "GZDF", "MZTW", "Q2LK"].join("");
+const LINK = `otpauth://totp/Tuckaway:owner@example.com?issuer=Tuckaway&secret=${KEY}`;
+const SETUP: Setup = { factorId: "5f0c6c3e-1d2b-4a5c-9e8f-7a6b5c4d3e2f", key: KEY, qrUrl: "blob:http://localhost:3000/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", link: LINK, replacedUnfinished: false };
+const TOKEN: TokenSummary = { id: "00000000-0000-4000-8000-000000000001", label: "Phone", createdAt: "2026-11-28T09:00:00Z", lastUsedAt: null, revokedAt: null };
+
+type Options = { tokens?: TokenSummary[] | null; importOnDevice?: boolean; phone?: boolean; stale?: boolean };
+
+function render(state: SecondStepScreen, options: Options = {}): string {
+  const tokens = options.tokens === undefined ? [TOKEN] : options.tokens;
+  const props = {
+    owner: OWNER,
+    email: "owner@example.com",
+    initial: tokens,
+    skipAiByDefault: false,
+    searchSendsQueries: false,
+    secondStep: null,
+    signedInAt: null,
+    serverNow: Date.parse("2026-12-07T12:00:00Z"),
+    state: initialTokenScreen(tokens),
+    skipAiState: initialSkipAiSection(false),
+    importOnDevice: options.importOnDevice ?? false,
+    secondStepState: state,
+    phone: options.phone ?? false,
+  };
+  const html = renderToStaticMarkup(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, stale: options.stale ?? false } }, createElement(SettingsScreen, props)));
+  return html.replace(/<script>addEventListener\("submit",[^<]*<\/script>/g, "");
+}
+
+/** The "Sign-in" section, from its label to the end of its sheet. */
+function section(html: string): string {
+  const start = html.indexOf('<section aria-labelledby="sign-in-heading"');
+  expect(start).toBeGreaterThan(-1);
+  return html.slice(start, html.indexOf("</dialog>", start) + "</dialog>".length);
+}
+
+/** The sheet's content, or "" when it is closed. */
+function sheet(html: string): string {
+  return section(html).match(/<dialog[^>]*>([\s\S]*)<\/dialog>/)?.[1] ?? "";
+}
+
+/** The visible text, without markup. */
+const text = (html: string) => html.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+
+/** What a screen reader finds in the elements that read themselves out: live regions and the dialog's description. */
+function spoken(html: string): string {
+  const regions = [...html.matchAll(/<(p|div)[^>]*role="(status|alert)"[^>]*>([\s\S]*?)<\/\1>/g)].map((match) => match[3]);
+  const described = [...html.matchAll(/aria-describedby="([^"]+)"/g)].flatMap((match) => match[1].split(" ").map((id) => html.match(new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</(p|div)>`))?.[1] ?? ""));
+  return [...regions, ...described].join("\n");
+}
+
+/** Every attribute value in the markup. */
+const attributes = (html: string) => [...html.matchAll(/\s[a-zA-Z-]+="([^"]*)"/g)].map((match) => match[1]);
+
+const run = (state: SecondStepScreen, ...actions: SecondStepAction[]) => actions.reduce(secondStepReducer, state);
+const off = initialSecondStepScreen({ on: false, since: null });
+const on = initialSecondStepScreen({ on: true, since: "2026-12-01T10:00:00Z" });
+const withKey = (setup: Setup = SETUP) => run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_ready", request: 1, setup });
+const atCode = () => run(withKey(), { type: "next" });
+
+describe("the section", () => {
+  it("sits between capture tokens and the account, with its label", () => {
+    const html = render(off);
+    const tokens = html.indexOf('id="tokens-heading"');
+    const signIn = html.indexOf('id="sign-in-heading"');
+    const account = html.indexOf('id="account-heading"');
+    expect(tokens).toBeGreaterThan(-1);
+    expect(signIn).toBeGreaterThan(tokens);
+    expect(account).toBeGreaterThan(signIn);
+    expect(section(html)).toMatch(/<h2 id="sign-in-heading" tabindex="-1"[^>]*>Sign-in<\/h2>/);
+  });
+
+  it("off: what it does, and Turn on, named with the app", () => {
+    const words = text(section(render(off)));
+    expect(words).toContain("Authenticator app");
+    expect(words).toContain("Off");
+    expect(words).toContain("When it's on, signing in also asks for a 6-digit code from an authenticator app on your phone, after the code from your email, so your email alone isn't enough to get in.");
+    expect(section(render(off))).toMatch(/>Turn on<span class="sr-only"> authenticator app<\/span><\/button>/);
+    expect(words).not.toContain("Lost your authenticator app?");
+  });
+
+  it("on: since when, Turn off, the new phone line and the lost-app disclosure, closed", () => {
+    const html = section(render(on));
+    expect(html).toMatch(/On since <time dateTime="2026-12-01T10:00:00Z">1 Dec 2026<\/time>/);
+    expect(html).toMatch(/>Turn off<span class="sr-only"> authenticator app<\/span><\/button>/);
+    const words = text(html);
+    expect(words).toContain("Signing in needs the code from your email, then the 6-digit code from your authenticator app.");
+    expect(words).toContain("Moving to a new phone? Turn this off with a code from your old phone, then turn it on again with the new one.");
+    expect(html).toMatch(/<details class="group mt-1"><summary[^>]*>Lost your authenticator app\?<svg/);
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    expect(words).toContain('If not, whoever runs this Tuckaway can remove the authenticator app from your account. The README explains how, under "If you lose your authenticator app". Then a code from your email is enough to sign in. There are no backup codes.');
+  });
+
+  it("could not be read: the error and Try again, named for what it checks, and never drawn as off", () => {
+    const html = section(render(initialSecondStepScreen(null)));
+    expect(text(html)).toContain("Couldn't check whether the authenticator app is on. Check your connection and try again.");
+    expect(html).toMatch(/>Try again<span class="sr-only"> to check the authenticator app<\/span>/);
+    expect(text(html)).not.toMatch(/\bOff\b|Turn on|Turn off/);
+    const signedOut = section(render(run(initialSecondStepScreen(null), { type: "reload_start" }, { type: "reload_failed", signedOut: true })));
+    expect(text(signedOut)).toContain("You've been signed out. Sign in again to continue.");
+  });
+
+  it("while the page is read: the label and a 56px stand-in, no paragraph and no button", () => {
+    const html = renderToStaticMarkup(createElement(SettingsLoading));
+    const part = html.slice(html.indexOf('<section aria-labelledby="sign-in-heading"'), html.indexOf('<section aria-labelledby="account-heading"'));
+    expect(part).toContain(">Sign-in</h2>");
+    expect(part).toContain('class="mx-4 mt-4 h-14 rounded-control bg-sunken md:mx-0"');
+    expect(part).not.toContain("<button");
+  });
+
+  it.each([
+    ["turned on", run(atCode(), { type: "check_start" }, { type: "turned_on", since: "2026-12-07T12:00:00Z" }), "Turned on.", "Your other devices are signed out. Each one needs both codes to get back in."],
+    ["turned off", run(on, { type: "open_off" }, { type: "check_start" }, { type: "turned_off" }), "Turned off.", "Signing in needs only the code from your email again. You can delete the Tuckaway entry from your authenticator app."],
+    ["setup cancelled", run(withKey(), { type: "give_up" }), "Setup cancelled. Nothing changed.", "If you added Tuckaway to your authenticator app, delete that entry. Its codes won't work."],
+  ])("after %s: the done line, focusable, and said once", (_name, state, first, second) => {
+    const html = section(render(state));
+    expect(html).toMatch(/<div id="second-step-done" tabindex="-1"/);
+    expect(text(html)).toContain(first);
+    expect(text(html)).toContain(second);
+    expect(spoken(html)).toContain(first);
+  });
+
+  it("after turning on, the token line and the way to the list", () => {
+    const state = run(atCode(), { type: "check_start" }, { type: "turned_on", since: "2026-12-07T12:00:00Z" });
+    expect(text(section(render(state)))).toContain("Your 1 active capture token keeps working. Revoke it if you don't recognize it.See your capture tokens");
+    expect(text(section(render(state, { tokens: [] })))).toContain("You have no active capture tokens.");
+    expect(text(section(render(state, { tokens: [] })))).not.toContain("See your capture tokens");
+  });
+});
+
+describe("2a, turn on the authenticator app?", () => {
+  it("says what happens before any key exists, as an alert dialog described by its paragraph and lines", () => {
+    const html = section(render(run(off, { type: "open_on", old: false })));
+    expect(html).toMatch(/<dialog role="alertdialog" aria-labelledby="second-step-sheet-heading" aria-describedby="second-step-text second-step-when second-step-tokens"/);
+    const words = text(sheet(render(run(off, { type: "open_on", old: false }))));
+    expect(words).toContain("Turn on the authenticator app?");
+    expect(words).toContain("Once it's on, signing in needs the code from your email and then a 6-digit code from an authenticator app on your phone.");
+    expect(words).toContain("When you turn it on, your other devices are signed out the next time they load anything, and each needs both codes to get back in. An import running on one of them stops, and what it already saved stays.");
+    expect(words).toContain("Your 1 active capture token keeps working.");
+    expect(words).toContain("Continue");
+    expect(words).toContain("Cancel");
+    expect(words).not.toContain("Sign in again");
+  });
+
+  it("with an old sign-in: the sign-in paragraph and Sign in again, a form post back to this section", () => {
+    const html = sheet(render(run(off, { type: "open_on", old: true }), { importOnDevice: true }));
+    expect(text(html)).toContain("Turning it on needs a recent sign-in. You'll sign in again with a code from your email first, then come back here.");
+    expect(text(html)).toContain("The import running on this device stops. Items it already saved stay.");
+    expect(html).toMatch(/<form[^>]*><input type="hidden" name="next" value="\/settings#sign-in"\/><button type="submit"[^>]*id="second-step-sign-in-again">Sign in again<\/button><\/form>/);
+    expect(text(html)).not.toContain("Continue");
+    // The import line only shows with the sign-in paragraph, and only with an import on this device.
+    expect(text(sheet(render(run(off, { type: "open_on", old: true }))))).not.toContain("The import running on this device stops.");
+    expect(text(sheet(render(run(off, { type: "open_on", old: false }), { importOnDevice: true })))).not.toContain("The import running on this device stops.");
+  });
+});
+
+describe("2b, add Tuckaway to your authenticator app", () => {
+  it("while the key is made: the line and stand-ins, no copy and no Next", () => {
+    const html = sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 })));
+    expect(text(html)).toContain("Getting your setup key…");
+    expect(text(html)).not.toContain("Copy setup key");
+    expect(text(html)).not.toContain("Next");
+    expect(html).not.toContain("<img");
+  });
+
+  it("on a computer: the QR code first, as a blob: image on a white plate, then the key in groups of four", () => {
+    const html = sheet(render(withKey()));
+    expect(html).toContain(`<img src="${SETUP.qrUrl}" width="192" height="192" alt="QR code for adding Tuckaway to an authenticator app"`);
+    expect(html).toContain("bg-[#FFFFFF]");
+    expect(text(html)).toContain("Scan this code with the authenticator app on your phone. Any app that makes 6-digit sign-in codes will do.");
+    expect(text(html)).toContain("Can't scan? Add the setup key below in your app by hand.");
+    expect(html).toContain(`>${keyGroups(KEY)}</div>`);
+    expect(keyGroups(KEY)).toBe("JBSW Y3DP EHPK 3PXP MFRG GZDF MZTW Q2LK");
+    expect(text(html)).toContain("Keep a backup: add the same key to a second device or a password manager too. Then losing your phone won't lock you out.");
+    expect(html).not.toContain(LINK);
+    expect(text(html)).not.toContain("Add to authenticator app");
+    expect(html.indexOf("<img")).toBeLessThan(html.indexOf("Setup key"));
+  });
+
+  it("on a phone: the one-tap link first, a plain link with no target, then the key, with the QR code folded away", () => {
+    const html = sheet(render(withKey(), { phone: true }));
+    expect(html).toContain(`<a href="${LINK.replace(/&/g, "&amp;")}" class="`);
+    expect(html).not.toMatch(/<a [^>]*target=/);
+    expect(html).not.toMatch(/intent:/);
+    expect(text(html)).toContain("Use the authenticator app on your phone. Any app that makes 6-digit sign-in codes will do.");
+    expect(text(html)).toContain("If no app opens, copy the setup key below and add it in your app by hand.");
+    expect(html.indexOf(LINK)).toBeLessThan(html.indexOf("Setup key"));
+    expect(html).toMatch(/<details class="group mt-1 pl-6"><summary[^>]*>Show a QR code for another device<svg/);
+    expect(html.indexOf("<details")).toBeLessThan(html.indexOf("<img"));
+  });
+
+  it("on a phone without a link from the service: the computer's order, and no link", () => {
+    const html = sheet(render(withKey({ ...SETUP, link: null }), { phone: true }));
+    expect(html).not.toContain("otpauth:");
+    expect(text(html)).toContain("Can't scan? Add the setup key below in your app by hand.");
+  });
+
+  it("says when an unfinished setup was replaced", () => {
+    expect(text(sheet(render(withKey({ ...SETUP, replacedUnfinished: true }))))).toContain("If your app already has a Tuckaway entry from a setup you didn't finish, delete it. This is a new key, so that entry's codes won't work.");
+    expect(text(sheet(render(withKey())))).not.toContain("from a setup you didn't finish");
+  });
+
+  it.each([
+    ["offline", "Couldn't get a setup key. Nothing changed. Check your connection and try again.", true],
+    ["server_error", "Couldn't get a setup key. Nothing changed. Something went wrong on our side. Try again.", true],
+    ["signed_out", "You've been signed out, so the authenticator app is still off. Sign in again to continue.", false],
+  ] as const)("could not make the key (%s)", (problem, words, tryAgain) => {
+    const html = sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 }, { type: "key_failed", request: 1, problem })));
+    expect(text(html)).toContain(words);
+    expect(text(html).includes("Try again")).toBe(tryAgain);
+  });
+
+  it("the copy results", () => {
+    expect(text(sheet(render(run(withKey(), { type: "copied", ok: true }))))).toContain("Copied. Paste it into your authenticator app.");
+    expect(text(sheet(render(run(withKey(), { type: "copied", ok: false }))))).toContain("Couldn't copy. Press and hold the key to select it, then copy it yourself.");
+  });
+});
+
+describe("2c, enter the code from your app", () => {
+  const code = (...actions: SecondStepAction[]) => text(sheet(render(run(atCode(), ...actions))));
+
+  it("asks for the first code, and says turning it on signs out other devices", () => {
+    const html = sheet(render(atCode()));
+    expect(text(html)).toContain("Enter the 6-digit code your authenticator app now shows for Tuckaway. Turning it on signs out your other devices.");
+    expect(html).toMatch(/<input id="second-step-code"[^>]*inputMode="numeric"[^>]*autoComplete="one-time-code"/);
+    expect(html).not.toMatch(/<input id="second-step-code"[^>]*maxLength/i);
+    expect(text(html)).toContain("Turn on");
+    expect(text(html)).toContain("Back");
+  });
+
+  it.each([
+    [[{ type: "check_failed", field: "format" }], "Enter the 6-digit code from your authenticator app."],
+    [[{ type: "check_start" }, { type: "check_failed", field: "wrong" }], "That code is wrong or has expired. Enter the code your app shows now."],
+    [[{ type: "check_start" }, { type: "check_failed", field: "wrong" }, { type: "check_start" }, { type: "check_failed", field: "wrong" }], "That code is wrong or has expired too. Check that your phone sets its time automatically, and that the code is from the Tuckaway entry you just added."],
+    [[{ type: "check_start" }, { type: "check_failed", field: "busy" }], "Sign-in is busy right now, so your code wasn't checked. Wait a minute, then try the newest code from your app."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "server_error" }], "Couldn't turn on the authenticator app. Nothing changed. Something went wrong on our side. Try again."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "offline" }], "Couldn't turn on the authenticator app. Nothing changed. Check your connection, then try the newest code from your app."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "unknown" }], "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned on. When you're back online, reload this page to see."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "signed_out" }], "You've been signed out, so the authenticator app is still off. Sign in again to continue."],
+  ] as [SecondStepAction[], string][])("answers %j with its words", (actions, words) => {
+    expect(code(...actions)).toContain(words);
+  });
+
+  it("busy is never red and never marks the field", () => {
+    const html = sheet(render(run(atCode(), { type: "check_start" }, { type: "check_failed", field: "busy" })));
+    expect(html).not.toMatch(/aria-invalid/);
+    expect(html).toContain("text-pending");
+  });
+
+  it("while checking: Turning on…, with every way out marked disabled", () => {
+    const html = sheet(render(run(atCode(), { type: "code", code: "123456" }, { type: "check_start" })));
+    expect(text(html)).toContain("Turning on…");
+    expect(html).toMatch(/aria-label="Close" aria-disabled="true"/);
+    expect(html).toMatch(/aria-disabled="true"[^>]*>Back<\/button>/);
+  });
+});
+
+describe("2d, the setup cannot be finished", () => {
+  it("took too long: Sign in again, a form post, and Close", () => {
+    const html = sheet(render(run(atCode(), { type: "setup_over", reason: "too_late" }), { importOnDevice: true }));
+    expect(text(html)).toContain("Setup took too long");
+    expect(text(html)).toContain("Turning on the authenticator app has to be finished within 15 minutes of signing in, so it is still off.");
+    expect(text(html)).toContain("Delete the Tuckaway entry you just added to your app. The next setup gives you a new key.");
+    expect(text(html)).toContain("The import running on this device stops. Items it already saved stay.");
+    expect(html).toContain('value="/settings#sign-in"');
+    expect(html).not.toContain(KEY);
+  });
+
+  it("ended elsewhere: Start again and Close", () => {
+    const html = sheet(render(run(atCode(), { type: "setup_over", reason: "setup_gone" })));
+    expect(text(html)).toContain("Setup ended");
+    expect(text(html)).toContain("This setup can't be finished, because it was replaced by a newer one or cancelled. The authenticator app is still off.");
+    expect(text(html)).toContain("Delete the Tuckaway entry you added for it. The next setup gives you a new key.");
+    expect(text(html)).toContain("Start again");
+  });
+});
+
+describe("turning it off", () => {
+  it("asks for a current code and says nothing is signed out", () => {
+    const html = sheet(render(run(on, { type: "open_off" })));
+    expect(text(html)).toContain("Turn off the authenticator app?");
+    expect(text(html)).toContain("Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Nothing is signed out.");
+    // A primary button, not a danger one: it can be undone.
+    expect(html).not.toContain("bg-danger");
+  });
+
+  it.each([
+    [[{ type: "check_start" }, { type: "check_failed", field: "wrong" }, { type: "check_start" }, { type: "check_failed", field: "wrong" }], "That code is wrong or has expired too. Check that your phone sets its time automatically. If your app has more than one Tuckaway entry, try the newest."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "server_error" }], "Couldn't turn off the authenticator app. Nothing changed: it's still on. Something went wrong on our side. Try again."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "offline" }], "Couldn't turn off the authenticator app. Nothing changed: it's still on. Check your connection, then try the newest code from your app."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "unknown" }], "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "signed_out" }], "You've been signed out, so the authenticator app is still on. Sign in again to continue."],
+  ] as [SecondStepAction[], string][])("answers %j with its words", (actions, words) => {
+    expect(text(sheet(render(run(on, { type: "open_off" }, ...actions))))).toContain(words);
+  });
+});
+
+describe("what is never on screen, read out or put in an attribute", () => {
+  const states: [string, SecondStepScreen, Options?][] = [
+    ["off", off],
+    ["on", on],
+    ["2a", run(off, { type: "open_on", old: true })],
+    ["2b computer", withKey()],
+    ["2b phone", withKey(), { phone: true }],
+    ["2b copied", run(withKey(), { type: "copied", ok: true })],
+    ["2c", atCode()],
+    ["2d", run(atCode(), { type: "setup_over", reason: "setup_gone" })],
+    ["turn off", run(on, { type: "open_off" })],
+  ];
+
+  it.each(states)("%s: never the team's words for it", (_name, state, options) => {
+    const words = text(section(render(state, options)));
+    expect(words).not.toMatch(/2FA|MFA|TOTP|two-factor|factor|one-time password|second step/i);
+  });
+
+  it.each(states)("%s: the key and the one-tap address are never read out or described", (_name, state, options) => {
+    const said = spoken(section(render(state, options)));
+    expect(said).not.toContain(KEY);
+    expect(said).not.toContain(keyGroups(KEY));
+    expect(said).not.toContain("otpauth:");
+    expect(said).not.toContain("blob:");
+  });
+
+  it.each(states)("%s: the key is in no attribute but the one-tap link's href, and that address is nowhere else", (_name, state, options) => {
+    const html = section(render(state, options));
+    const hrefs = [...html.matchAll(/href="(otpauth:[^"]*)"/g)].map((match) => match[1]);
+    expect(hrefs.length).toBeLessThanOrEqual(1);
+    expect(html.split("otpauth:").length - 1).toBe(hrefs.length);
+    for (const value of attributes(html).filter((each) => !each.startsWith("otpauth:"))) expect(value).not.toContain(KEY.slice(0, 8));
+  });
+
+  it("the QR code is only ever an image from a blob: address", () => {
+    for (const [, state, options] of states) {
+      for (const match of section(render(state, options)).matchAll(/<img[^>]*src="([^"]*)"/g)) expect(match[1]).toMatch(/^blob:/);
+    }
+    expect(section(render(withKey()))).not.toContain("<svg xmlns");
+  });
+
+  it("the out-of-date notice replaces everything, the sheet and its key with it", () => {
+    const html = render(withKey(), { stale: true });
+    expect(html).toContain("This tab is out of date");
+    expect(html).not.toContain(KEY);
+    expect(html).not.toContain("blob:");
+  });
+});
