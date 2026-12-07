@@ -1,6 +1,6 @@
 # Tuckaway design
 
-Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. Built so far: the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
+Status: 7 December 2026. The design system is set and the sign-in, home, search, item detail and settings screens are designed. The sign-in code changes of USE-31 (see [Sign-in codes that can't be used against you](#sign-in-codes-that-cant-be-used-against-you-use-31)) are designed but not built. Built so far: the export page's wording for images whose files can't be cleaned (USE-58, see [its section](#export-files-that-couldnt-be-cleaned-use-58)), the export page (USE-46), the states for turning "Don't analyze new items" on over waiting items (USE-54, see [its section](#turning-dont-analyze-on-stops-waiting-items-use-54)), sign out everywhere (USE-48, see [Built in USE-48](#built-in-use-48)), deleting an item (USE-45, see [Built in USE-45](#built-in-use-45)), the screenshot import (USE-24), Android share and install (USE-22), "don't analyze" by default (USE-25), the theme, the fonts, the sign-in screens and the top bar (USE-12), home with its add control (USE-18), search on home (USE-20), the item page (USE-21), and the settings page with capture tokens, where "Sign out" now is (USE-17). Where the build differs from this file is listed under [Built in USE-18](#built-in-use-18), [Built in USE-21](#built-in-use-21) and [Built in USE-17](#built-in-use-17).
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
@@ -89,6 +89,10 @@ Screens, all at mobile width and light theme unless marked otherwise:
 | Import - Running, analysis stopped | `d37fee154549472586609852d8e813aa` | USE-54 |
 | Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported | `84e2aecf8939416a8707cdab77308e16` | USE-58 |
 | Export - Finished, 5 images not included | `1ce696bb74ec4112b9c3dd27311952c8` | USE-58 |
+| Sign in - Code, 10 digits, wait 30 minutes | `1d740fc0910b44f6b3b21971d4fe05d0` | USE-31 |
+| Sign in - Code, service busy | `efb63a850d8d4f2cb370243d2da2b4dd` | USE-31 |
+| Sign in - Code, service busy, dark | `df4a143dcde84f81bb959ca8024507b3` | USE-31 (dark theme) |
+| Sign in - Code, short wait (variant, not taken) | `fd2dec61c5a843fa9d2f38dc70fbb182` | USE-31 (variant, not taken) |
 
 Housekeeping in the Stitch project, for whoever next opens it:
 
@@ -100,6 +104,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - The first generation of the import paused screen, titled "Import - Finished, reading paused", timed out on 6 December 2026. If it appears later it can be deleted; "Import - Reading paused" is the one to use.
 - Two generations of "Item - Link, failed, trying again paused" (USE-54) timed out on 6 December 2026 and returned no id. If one or both appear later, keep one and add it to the table above; the state is specified in words under [USE-54](#turning-dont-analyze-on-stops-waiting-items-use-54) either way. "Item - Image, not analyzed" also left a stand-alone picture screen (`7ea8ff9fecdc49d5b1c50bb19d6fa243`) that is not a design.
 - The first generation of "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" (USE-58) timed out on 7 December 2026 and returned no id. The screen in the table above was then made as a variant of "Export - Part 2 of 5 ready to save", which is unchanged. If a second screen with the USE-58 title appears later, it can be deleted; `84e2aecf8939416a8707cdab77308e16` is the one to use.
+- Three generations of "Sign in - Code, service busy" (USE-31) timed out on 7 December 2026 and returned no id; the one in the table above was then made as a variant of "Sign in - Code, 10 digits, wait 30 minutes". Up to three more screens with that title may appear later and can be deleted.
 
 ## Design system
 
@@ -290,7 +295,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area.
 
-**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text.
+**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
 **Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
@@ -349,7 +354,7 @@ Stitch: Sign in - Email.
 | Heading | Sign in |
 | Field label | Email |
 | Field placeholder | name@example.com |
-| Helper | We'll email you an 8-digit code. There is no password. |
+| Helper | We'll email you a 10-digit code. There is no password. (USE-31; was "We'll email you an 8-digit code. …") |
 | Button | Send code |
 | Button while sending | Sending… |
 | Quiet line, padlock icon | Private by default. Only you can see what you save. |
@@ -363,20 +368,21 @@ Stitch: Sign in - Code, and Sign in - Code error.
 | Element | Text |
 |---|---|
 | Heading | Check your email |
-| Paragraph | If this address has an account, a code is on its way. Codes can be requested once a minute. |
+| Paragraph | Replaced in USE-31: see [1. Code step, the paragraph](#1-code-step-the-paragraph). Was "If this address has an account, a code is on its way. Codes can be requested once a minute." |
 | Address line | the address typed, in `muted`, then an underlined link: Change |
-| Field label | 8-digit code |
+| Field label | 10-digit code (USE-31; was "8-digit code") |
 | Button | Sign in |
 | Button while checking | Signing in… |
-| Second button, waiting | Send a new code in 0:42 |
+| Second button, waiting | Send a new code in 30 minutes, counted down in minutes (USE-31; was "Send a new code in 0:42"). See [2. "Send a new code" and the wait](#2-send-a-new-code-and-the-wait) |
 | Second button, ready | Send a new code |
 | Error, wrong or expired code | That code is wrong or has expired. |
-| Error, not 8 digits | Enter the 8-digit code from the email. |
+| Error, not 10 digits | Enter the 10-digit code from the email. (USE-31; was "Enter the 8-digit code from the email.") |
+| Notice, sign-in service busy | Added in USE-31: see [3. Code step, service busy](#3-code-step-service-busy) |
 
 - The paragraph is the same whether or not the address has an account. Do not add wording that confirms an email was sent.
-- The code is one field, not eight boxes, in the `code` style. Spaces typed or pasted are ignored.
+- The code is one field, not a box per digit, in the `code` style. Spaces typed or pasted are ignored; USE-31 also removes line breaks and invisible characters (see [4. Ten-digit codes and the field](#4-ten-digit-codes-and-the-field)).
 - "Change" returns to step 1 with the address still filled in.
-- The second button is disabled and counts down for 60 seconds after each request, then becomes "Send a new code". After it is used, the paragraph stays as it is and the countdown restarts.
+- The second button is disabled after each request, then becomes "Send a new code". The wait is 30 minutes since USE-31; it was 60 seconds. After it is used, the paragraph stays as it is and the wait restarts.
 - On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
 - Whenever a new code is requested, by "Send a new code" or by "Change" followed by "Send code", the code field is emptied and any error under it is removed. An old code and its error never show beside a newly sent code.
 
@@ -385,9 +391,9 @@ Stitch: Sign in - Code, and Sign in - Code error.
 | | |
 |---|---|
 | Subject | Your Tuckaway sign-in code |
-| Body | Your Tuckaway sign-in code is {code}. It works once and expires in 10 minutes. If you didn't ask for it, you can ignore this email. |
+| Body | Replaced in USE-31: see [5. Sign-in email](#5-sign-in-email). Was "Your Tuckaway sign-in code is {code}. It works once and expires in 10 minutes. If you didn't ask for it, you can ignore this email." |
 
-Plain text, the code on its own line in a large size, no link and no image.
+Plain text, the code on its own line in a large size, no link and no image. Since USE-31 the password-reset email carries the code too, with the same subject: see [6. Reset email](#6-reset-email).
 
 ### Desktop
 
@@ -3001,6 +3007,222 @@ Nothing new to draw.
 - The "Not analyzed" paragraphs without "as you chose when saving", and without a claim that nothing was sent.
 - An import the setting stopped shows no Read, Waiting or Couldn't read counts.
 
+## Sign-in codes that can't be used against you (USE-31)
+
+Anyone who knows the owner's address can ask the sign-in service for a code or a password reset for it. From USE-31 an address has at most one live code: while a code is live, every request for that address is refused before anything is made or sent, so the code the owner holds keeps working. Every email such a request can cause carries a working code, the password-reset email included. Codes are 10 digits and work for 30 minutes, and a new one can be sent 30 minutes after the last. The architect's plan is in USE-31 ("Agent notes: architect's plan"); its section 6 lists the six states covered here.
+
+The owner decided on 7 December 2026: a code lives 30 minutes and the request interval is also 30 minutes (59); codes are 10 digits (60); no CAPTCHA (61).
+
+Stitch: Sign in - Code, 10 digits, wait 30 minutes; Sign in - Code, service busy; Sign in - Code, service busy, dark; Sign in - Code, short wait (variant, not taken). All phone width. The email step, the wrong-length error and the two emails change words only and are specified here.
+
+Copy in the tables and the email blocks is exact. In the emails, `{code}` stands for the 10 digits; the templates write `{{ .Token }}`.
+
+### Decisions
+
+- **One reply for every outcome of a code request.** Unchanged from USE-12, and still the rule now that the browser asks the sign-in service itself. Sent, already live, no such account, too many requests or any other refusal: the code step shows the same paragraph. Only a request that never reached the service shows "Something went wrong. Check your connection and try again." on the email step, as today.
+- **The paragraph says where the code is, not that one was just sent.** While a code is live a new request sends nothing, so "a code is on its way" would be untrue for an owner who asks twice. "You'll find a code in your email" is true either way.
+- **Nobody else is mentioned.** No screen and no email says or suggests that someone other than the reader asked for a code. The emails say "If you didn't ask for it", which leaves the judgement to the reader.
+- **"Send a new code" waits the full 30 minutes, counted in minutes.** See the variant table under [2](#2-send-a-new-code-and-the-wait).
+- **"Busy" is not a verdict on the code.** The code was never checked, so the field is not marked wrong: no red, no error icon, the clock icon and `pending` instead, and focus goes to "Sign in", the next thing to press.
+- **Ten digits as one unbroken run,** in the email and in the field. Copying with a long press, the mail app's code detection and the browser's code autofill all need one run; a space would make it two words.
+- **Both emails have the subject "Your Tuckaway sign-in code".** The newest code can be in either, and "use the newest code" must lead the owner to it. The reset email says in its body why it came.
+- **"Use the newest code", without "or the one before if that fails".** The plan proposes the longer wording as a measure for threat 149 (two requests at the moment the interval opens each send a code, and only the one saved last works). The service saves each code just after its email is accepted, so the newest email nearly always holds the code that works. The extra clause would put doubt into every sign-in for a race that needs two requests within about a second, and a person holding two codes sent at the same moment can try both. For the architect to agree and to reflect in threat 149.
+
+### 1. Code step, the paragraph
+
+Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as before: 16px below "Check your email", `body-sm`, `foreground`.
+
+| Element | Text |
+|---|---|
+| Paragraph | If this address has an account, you'll find a code in your email. A code works for 30 minutes, and no new one is sent while an earlier one still works. Use the newest code you have. |
+
+- Shown after every code request that reached the sign-in service, whatever it answered: after "Send code", after "Send a new code", and after "Change" then "Send code". Nothing on the step changes with the answer.
+- It replaces "If this address has an account, a code is on its way. Codes can be requested once a minute."
+- It is text only. At 320px and at 200% text it wraps onto many lines; the field and buttons move down and the page scrolls.
+
+### 2. "Send a new code" and the wait
+
+| Variant | What shows | Verdict |
+|---|---|---|
+| A. Wait 30 minutes | Disabled for 30 minutes after this page's request, counting down in minutes. Stitch: Sign in - Code, 10 digits, wait 30 minutes | **Taken** (designer's recommendation). A press during the wait would almost always send nothing, because the live code keeps working until it is used or expires. The 30 matches "A code works for 30 minutes" just above it |
+| B. Wait 60 seconds, then explain | Usable after 60 seconds as before, with a line under it: "Pressing this sends nothing until 30 minutes after the last code." Stitch: Sign in - Code, short wait (variant, not taken) | Not taken. It offers a press that is known to do nothing for most of half an hour, and the screen after such a press looks the same as after a press that sent a code |
+
+| Moment | Label | State |
+|---|---|---|
+| Right after a request | Send a new code in 30 minutes | Disabled, `muted` label |
+| Every minute after that | Send a new code in 29 minutes, … Send a new code in 2 minutes | Disabled |
+| Last minute | Send a new code in 1 minute | Disabled |
+| Wait over | Send a new code | Usable, `accent` label |
+| While sending | Sending… | As before |
+
+- **Minutes, not seconds.** The number is the minutes left, rounded up: 30 for the first minute, 1 for the last. It changes once a minute. A count of seconds ticking for half an hour is noise on a calm screen.
+- **The wait is 1,800 seconds (`RESEND_WAIT_SECONDS`), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
+- **It restarts with every request from this page,** as before, including "Change" then "Send code". The email step's "Send code" is never held back, so a mistyped address can always be put right. A request for an address whose code is still live sends nothing, and the step says the same paragraph.
+- **A reload starts afresh** on the email step, as before.
+- **Said once, when the wait ends:** "You can send a new code now." through the existing status region. The changing label is not announced.
+- **A code used on another device** reopens the service's interval at once, so that device or this one can get a new code straight away. A page that asked before the other device signed in still counts down; "Change" then "Send code" on it, or a reload, sends a new code sooner. Nothing on screen says so: it is rare and the owner is already signed in on the other device.
+
+### 3. Code step, service busy
+
+Stitch: Sign in - Code, service busy; Sign in - Code, service busy, dark.
+
+Shown when the code check is answered `over_request_rate_limit`: the service turned the check away before looking at the code. Every other failure of the check still shows "That code is wrong or has expired."
+
+| Part | Spec |
+|---|---|
+| Place | Under the code field, where its error goes: 8px below the field. It is the field's Notice (see Text field under [Components](#components)) |
+| Look | 16px clock icon, top-aligned with the first line; 8px gap; text in `label` size, weight 400. Icon and text in `pending`. Never `danger` |
+| Field | Keeps its border: 1px `border-strong`, or 2px `accent` while focused. Not marked invalid (`aria-invalid` not set). The code stays in it |
+| Announced | When it appears, from the field's alert region, as errors are |
+| Focus | Moves to "Sign in". It does not move to the field: nothing in it needs changing, and on a phone the keyboard would come back up over the message |
+| Cleared | By the next answer to "Sign in", and when a new code is requested, as errors are |
+
+| Element | Text |
+|---|---|
+| Notice, sign-in service busy | Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. |
+
+- "Try the same code again": a new code would not help, and none is sent while this one is live.
+- It does not say why the service is busy or who else is signing in. The README tells the owner what to do if it keeps happening (Attack Mode).
+- It is the same for every address and every code, so it reveals nothing about any account.
+
+### 4. Ten-digit codes and the field
+
+| Element | Text |
+|---|---|
+| Email step, helper | We'll email you a 10-digit code. There is no password. |
+| Code field, label | 10-digit code |
+| Error, not 10 digits | Enter the 10-digit code from the email. |
+
+The field stays one field in the `code` style (Geist Mono 20px, 0.12em letter spacing), full width, not a box per digit.
+
+| Behaviour | Spec |
+|---|---|
+| Grouping | None. The digits show as one run, as typed. No space or dash is ever added |
+| Spaces and invisible characters | Removed as they arrive, typed or pasted: spaces, tabs, line breaks, non-breaking spaces, zero-width spaces and joiners. The server removes the same before it checks the code. A code pasted with a space in the middle becomes one run |
+| Anything else pasted | Kept, so the "not 10 digits" error can say what is wrong. The field never guesses which digits were meant |
+| Length limit | None: no `maxlength`. A paste that starts with a space or ends with a line break must not be cut short before the spaces are removed |
+| Keyboard | `type="text"` and `inputmode="numeric"`: the number pad on a phone. Not `type="number"`, which drops leading zeros and adds arrows |
+| Autofill | `autocomplete="one-time-code"`, so a browser that offers codes from the mail app can fill it. `name="code"`, `autocapitalize="none"`, `spellcheck="false"`, as before |
+| When it is checked | When "Sign in" is pressed, as before. Nothing is said while typing |
+| Width | Ten digits are 144px wide at the default text size and fit every phone. At 200% text they are 288px, and on a phone the field's margins and padding grow with the text too, so the digits are wider than the field. The field keeps its width and its text scrolls inside it, as a long address does in the email field; the caret reaches every digit. In the 400px desktop column they fit |
+
+- An 8-digit code from an old email gets "Enter the 10-digit code from the email.", which points to the new email.
+
+### 5. Sign-in email
+
+Supabase sends HTML only. The plain text below is what the email reads as, and what a mail app that shows text only displays. The template is `supabase/templates/magic_link.html` and, on the hosted project, the "Magic Link" template.
+
+| | |
+|---|---|
+| Subject | Your Tuckaway sign-in code |
+
+Plain text:
+
+```text
+Your Tuckaway sign-in code is
+
+{code}
+
+It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.
+
+If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.
+```
+
+HTML:
+
+```html
+<p>Your Tuckaway sign-in code is</p>
+<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
+<p>It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.</p>
+<p>If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.</p>
+```
+
+- The code is `{{ .Token }}`, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app; copying it still gives one run of digits.
+- "Expires 30 minutes after it was sent", not "in 30 minutes": the email may be read later than it was sent, and the service counts from the sending.
+
+### 6. Reset email
+
+The password-reset email now carries the sign-in code, so a reset request from anyone puts a working code in the owner's inbox instead of only starting the wait. The template is `supabase/templates/recovery.html` and, on the hosted project, the "Reset Password" template. It replaces USE-29's notice, which had no code.
+
+| | |
+|---|---|
+| Subject | Your Tuckaway sign-in code (was "Tuckaway has no passwords to reset") |
+
+Plain text:
+
+```text
+Your Tuckaway sign-in code is
+
+{code}
+
+It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.
+
+This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.
+
+If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.
+```
+
+HTML:
+
+```html
+<p>Your Tuckaway sign-in code is</p>
+<p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
+<p>It works once and expires 30 minutes after it was sent. If you have more than one code, use the newest.</p>
+<p>This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.</p>
+<p>If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.</p>
+```
+
+- The first three paragraphs are the sign-in email's, word for word, so the two emails look alike in the inbox and in a notification: the code is what matters there.
+- "Was asked for" names nobody. The owner may have asked (the README's check after deploying does), or not.
+- A subject without "sign-in code" would hide the newest code from someone looking for it.
+
+### Where the words go
+
+| Words | Where |
+|---|---|
+| Paragraph, busy notice, "not 10 digits" error, the wait | `src/lib/auth/sign-in-state.ts` (`CODE_SENT_MESSAGE`, a new busy constant, `CODE_FORMAT_MESSAGE`, `RESEND_WAIT_SECONDS` = 1800) |
+| Email step helper, field label, the waiting label in minutes | `src/app/sign-in/sign-in-form.tsx` |
+| Sign-in email | `supabase/templates/magic_link.html`; subject unchanged in `supabase/config.toml` |
+| Reset email | `supabase/templates/recovery.html`; its subject in `supabase/config.toml`, where the comment that groups it with the notices that carry no code must change |
+| Hosted templates and "8-digit", "10 minutes" | The README's hosted settings table (the "Magic Link" and "Reset Password" rows), its line that only the sign-in email may contain a code, and the sign-in steps (architect's plan, section 7) |
+
+### Unchanged
+
+- The email step: heading, field, "Send code" and "Sending…", the padlock line, and its two errors.
+- "That code is wrong or has expired." for every failure of the check other than busy.
+- "Change", the address line, "Sign in" and "Signing in…", the USE-48 lines above the heading, and the line shown on the way to a share.
+- Layout, sizes, the `code` style and the desktop column.
+
+### Phone, desktop, dark, 320px and 200% text
+
+- **Desktop:** the 400px column, starting 20% down the window, as before.
+- **Dark:** tokens only. Stitch: Sign in - Code, service busy, dark. The busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1; the waiting label is `muted` `#A99F92`, 6.9 to 1.
+- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 30 minutes" wraps onto two lines and the button grows; it never clips its label. The code field scrolls its text, as above.
+
+### Accessibility
+
+- Contrast: the busy notice 6.7 to 1 light and 9.3 dark; the waiting label 5.6 and 6.9; the paragraph 16.0 and 14.8.
+- Not by colour alone: busy has the clock icon and its own words and leaves the field's border alone; the wrong-code error keeps its error icon, red border and words.
+- Focus: after busy, "Sign in"; after a wrong or wrong-length code, the field, as before. After a reply, focus is never left on the page itself.
+- Announcements: the busy notice once, from the alert region; "You can send a new code now." once, when the wait ends. The code is never announced and never written into any attribute other than the field's value.
+- Touch targets: unchanged, 52px and 48px buttons and the 44px "Change".
+
+### Do not approximate
+
+- The paragraph word for word. Nothing on the code step changes with the service's answer to a code request.
+- No words, on screen or in either email, that say or suggest that someone else asked for a code.
+- The busy notice is never red and never marks the field as wrong, and focus goes to "Sign in".
+- "Send a new code" waits the full 30 minutes, counted in whole minutes.
+- One run of 10 digits: no grouping in the field or the email, no `maxlength`, spaces and invisible characters removed.
+- Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own, no link, "expires 30 minutes after it was sent", "use the newest".
+
+### Open points (USE-31)
+
+- **Threat 149's fallback wording** is left out (see Decisions above). For the architect to agree.
+- **The code shows in the email's preview line and in phone notifications,** as it does today, now for 30 minutes instead of 10. That lets the owner read it without leaving Tuckaway, and lets anyone who can see the phone's lock screen read it too. Moving the code below a longer first paragraph would keep it out of previews, at the cost of opening the email at every sign-in. Not changed. For the architect to weigh in the threat model, awaiting the owner's decision.
+- **Ten digits in a row can look like a phone number** to some mail apps, which may underline the code and offer to call it. Copying still works with a long press. QA to check on the owner's Android phone, in Gmail.
+- **Noticed, not part of this issue:** the text field's side padding is 1rem until it is focused and 15px when focused or in error. At large text sizes the text jumps sideways when the field takes focus. A separate fix.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -3031,6 +3253,9 @@ Nothing new to draw.
 - A control that a setting pauses is replaced by a sentence that names the setting and links to it. It is never shown disabled, and the sentence never promises what changing the setting would do.
 - A failure that another try can't fix is counted and explained apart from one that it can, and no try is offered for it.
 - When a finished step moves focus to its next action, past the lines that explain the step, its announcement carries what those lines count.
+- A message that is not a verdict on what was typed, such as the sign-in service being busy, never marks the field as wrong. Focus goes to the control to press next.
+- A wait longer than a few minutes is counted in minutes, not seconds.
+- A screen that answers a request for a code says the same thing for every answer, and nothing on screen or in an email suggests that someone else asked.
 
 ## Stitch drift
 
@@ -3073,6 +3298,7 @@ Differences between the renders and this specification. Build to the specificati
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 
 - "Import - Running, analysis stopped" (USE-54), checked by eye: it draws a bookmark icon before the wordmark and "Back" at the right of the top bar; neither is there. The line "Keep this screen open until it finishes." is invented; Running's own lines are the text. "Settings - New items, covers waiting items", checked by eye, matches apart from the usual `#FCF9F4` background. "Item - Image, not analyzed" was checked against Stitch's own description, not by eye.
+- The USE-31 renders were checked by eye. The background renders `#FCF9F4` as everywhere. They draw the code with 0.08em letter spacing; it is 0.12em, the `code` style. "Sign in - Code, short wait (variant, not taken)" shows a typing cursor in the field; build nothing from it.
 
 - The USE-58 renders, checked by eye. "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" was made as a variant of "Export - Part 2 of 5 ready to save" and keeps that screen's drift: row labels lighter than `foreground`, the red brighter than `danger`, grey-green hairlines, the `#FCF9F4` background. Otherwise it matches. "Export - Finished, 5 images not included" matches apart from the same red, hairlines and background. The USE-46 render "Export - Finished, 4 images missing" shows the older row label and line; "Images not included" and the tables under USE-58 are the text.
 
