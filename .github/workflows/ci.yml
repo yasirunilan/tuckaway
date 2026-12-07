@@ -48,7 +48,7 @@ jobs:
           fetch-depth: 0
           # Nothing here fetches or pushes again, so the token is not kept.
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
       - name: Work out which checks this change needs
@@ -141,7 +141,7 @@ jobs:
         timeout-minutes: 10
         run: supabase start --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
