@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { createAccount, deleteAccount } from "./helpers";
 import alone from "./stack-alone.json";
@@ -61,6 +61,24 @@ async function until(condition: () => Promise<boolean>, what: string, timeoutMs 
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * What is written to stdout while `run` runs. The lock's own lines go there,
+ * not to the console, so that every reporter shows them.
+ */
+async function stdoutOf(run: () => Promise<void>): Promise<string[]> {
+  const written: string[] = [];
+  const spy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
+    written.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write);
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+  return written;
+}
 
 describe("the stack lock, while a file that runs alone is running", () => {
   it("is held before the file's own first hook runs", () => {
@@ -166,6 +184,19 @@ describe("takeStackLock, on a key of its own", () => {
     // Free again, it is taken at once.
     await (await take("exclusive", { lockTimeoutMs: 300 })).release();
   });
+
+  it("says that it is waiting on stdout when it is given nowhere else to say it", async () => {
+    const holder = await take("exclusive");
+    try {
+      const written = await stdoutOf(async () => {
+        const waiting = takeStackLock({ dbUrl: local.dbUrl, mode: "shared", file: "scratch stdout", key: SCRATCH, noticeAfterMs: 50, noticeEveryMs: 50, lockTimeoutMs: 400 });
+        await expect(waiting).rejects.toMatchObject({ code: "55P03" });
+      });
+      expect(written).toContain(`${WAITING}\n`);
+    } finally {
+      await holder.release();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -268,6 +299,17 @@ describe("setting aside what test runs left", () => {
       // Nothing claimable is left to set aside.
       expect(await setAsideLeftovers(sql, { own: [own.userId] })).toEqual({ jobs: 0, cleanups: 0 });
     });
+  });
+
+  it("says what it set aside on stdout when it is given nowhere else to say it", async () => {
+    const leftOver = await seedAccount("stack-left-over");
+    try {
+      // As the setup calls it: every test account on the stack is left over.
+      const written = await stdoutOf(() => startAlone(sql));
+      expect(written).toEqual(["set aside the work of test runs that stopped: 2 jobs and 2 image clean-ups\n"]);
+    } finally {
+      await deleteAccount(leftOver.userId);
+    }
   });
 });
 

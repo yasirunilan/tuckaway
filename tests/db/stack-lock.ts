@@ -34,6 +34,13 @@ export const WAITING = "waiting for another test run on this stack";
 const MINUTE = 60_000;
 
 /**
+ * Where the lock's lines go by default: straight to stdout, as the search
+ * timing line does. Vitest 5's reporter for AI agents hides console output
+ * from files that pass, so a console line would never be seen there.
+ */
+const say = (line: string) => void process.stdout.write(`${line}\n`);
+
+/**
  * The host and port of a database on this machine. Anything else is refused
  * before a connection is made: an exclusive file writes to other accounts'
  * rows. Both go to postgres.js as options of their own, so it connects there
@@ -83,7 +90,7 @@ export type StackLock = {
  */
 export async function takeStackLock(options: StackLockOptions): Promise<StackLock> {
   const { mode, file, key = STACK_LOCK, lockTimeoutMs = 20 * MINUTE, noticeAfterMs = 5000, noticeEveryMs = MINUTE } = options;
-  const notice = options.notice ?? ((line: string) => console.log(line));
+  const notice = options.notice ?? say;
   const sql = postgres(options.dbUrl, {
     ...localAddress(options.dbUrl),
     max: 1,
@@ -212,7 +219,7 @@ export type StartOptions = AccountRule & {
  * account, so if that work stays, the file stops.
  */
 export async function startAlone(sql: postgres.Sql, options: StartOptions = {}): Promise<void> {
-  const { waitMs = MINUTE, pollMs = 1000, log = (line: string) => console.log(line), ...rule } = options;
+  const { waitMs = MINUTE, pollMs = 1000, log = say, ...rule } = options;
   const setAside = await setAsideLeftovers(sql, rule);
   if (setAside.jobs > 0 || setAside.cleanups > 0) {
     // Counts only: never an account, an item or a path.

@@ -70,6 +70,9 @@ const STACK_ALONE_MESSAGE =
 const QUEUE_FUNCTIONS = "/^(claim_jobs|claim_image_cleanups|record_ai_credit)$/";
 // The same functions called from SQL text, and the claim lock's name.
 const QUEUE_SQL = String.raw`/claim_jobs\(|claim_image_cleanups\(|record_ai_credit\(|tuckaway\.claim_jobs/`;
+// The worker's entry points that claim: a run as the tests start it, a run as
+// the app starts it, and the clean-up lane on its own.
+const WORKER_CALLS = "/^(runWorker|startWorkerRun|runCleanupLane)$/";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -178,8 +181,10 @@ const eslintConfig = defineConfig([
         // admin.rpc("claim_jobs", …), with the name as a string or a template.
         { selector: `CallExpression[callee.property.name='rpc'] > Literal[value=${QUEUE_FUNCTIONS}]`, message: STACK_ALONE_MESSAGE },
         { selector: `CallExpression[callee.property.name='rpc'] > TemplateLiteral > TemplateElement[value.raw=${QUEUE_FUNCTIONS}]`, message: STACK_ALONE_MESSAGE },
-        // A worker run, the queue's claims, and claim() from queue-helpers.ts.
-        { selector: "CallExpression[callee.name='runWorker']", message: STACK_ALONE_MESSAGE },
+        // A worker run, however it is started, its clean-up lane, and the queue's
+        // claims: each claims through the real queue. And claim() from queue-helpers.ts.
+        { selector: `CallExpression[callee.name=${WORKER_CALLS}]`, message: STACK_ALONE_MESSAGE },
+        { selector: `CallExpression[callee.property.name=${WORKER_CALLS}]`, message: STACK_ALONE_MESSAGE },
         { selector: "CallExpression[callee.property.name=/^(claimJobs|claimCleanups)$/]", message: STACK_ALONE_MESSAGE },
         { selector: "CallExpression[callee.name='claim']", message: STACK_ALONE_MESSAGE },
         // SQL text, as in sql`select * from public.claim_jobs(…)` or the claim lock's hashtext('tuckaway.claim_jobs').
