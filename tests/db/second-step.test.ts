@@ -6,6 +6,7 @@ import { getRedirectUrl } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
+import { z } from "zod";
 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createAiAdapterFromConfig } from "@/lib/ai/adapter";
@@ -456,6 +457,76 @@ describe("signing in with both codes", () => {
     expect(error).toBeNull();
     expect(await withJar(app.jar, () => verifyAppCode({}, form({ code: totp(a.key), next: "/" })))).toEqual({ answer: "too_late" });
     expect((await sql`select aal::text from auth.sessions where id = ${appSession}`)[0].aal).toBe("aal1");
+  });
+});
+
+describe("a copy of a session's refresh token from before a later code check (threat 150)", () => {
+  // The service's check issues its token as the successor of the session's
+  // FIRST refresh token (`updateMFASessionAndClaims`, `FindTokenBySessionID`,
+  // oldest first), so every code check, not only the sign-in's, would let a
+  // copy of that first token back in. The app renews the session after each.
+
+  /** Present the copy as its holder would, after the service's 10 seconds for reuse. */
+  async function presentLater(copy: string) {
+    await sql`update auth.refresh_tokens set updated_at = updated_at - interval '11 seconds' where token = ${copy}`;
+    return createClient(local.url, local.anonKey, options).auth.refreshSession({ refresh_token: copy });
+  }
+
+  async function activeTokens(session: string): Promise<number> {
+    return (await sql`select count(*)::int as n from auth.refresh_tokens where session_id = ${session} and not revoked`)[0].n;
+  }
+
+  /** A sign-in with both codes through the app, and a copy of its email-code-era refresh token. */
+  async function completeWithCopy(user: TestUser, key: string): Promise<{ signedIn: SessionUser; copy: string; session: string }> {
+    const signedIn = await signIn(user);
+    const copy = sessionOf(signedIn.jar).refresh_token;
+    const session = claimsOf(sessionOf(signedIn.jar).access_token).session_id as string;
+    expect(await redirectOf(() => withJar(signedIn.jar, () => verifyAppCode({}, form({ code: totp(key), next: "/" }))))).toBe("/");
+    return { signedIn, copy, session };
+  }
+
+  it("is refused after turning the authenticator app on", async () => {
+    const nora = await account("nora");
+    const here = await signIn(nora);
+    const copy = sessionOf(here.jar).refresh_token;
+    const session = claimsOf(sessionOf(here.jar).access_token).session_id as string;
+    await turnOn(here);
+    const stolen = await presentLater(copy);
+    expect(stolen.error?.code).toBe("refresh_token_already_used");
+    expect(await activeTokens(session)).toBe(0);
+  });
+
+  it("is refused after turning it off", async () => {
+    const olive = await account("olive");
+    const on = await turnOn(await signIn(olive));
+    const { signedIn, copy, session } = await completeWithCopy(olive, on.key);
+    expect(await withJar(signedIn.jar, () => second.turnOffSecondStep(olive.id, totp(on.key)))).toEqual({ ok: true });
+    const stolen = await presentLater(copy);
+    expect(stolen.error?.code).toBe("refresh_token_already_used");
+    expect(await activeTokens(session)).toBe(0);
+  });
+
+  it("is refused after a turn-off whose removal failed once the other devices were signed out", async () => {
+    const pia = await account("pia");
+    const on = await turnOn(await signIn(pia));
+    const { signedIn, copy, session } = await completeWithCopy(pia, on.key);
+    expect(await counts(pia.id)).toMatchObject({ sessions: 2, verified: 1 });
+    // The removal refused for this one authenticator, as when another device signs in between the steps.
+    const factorId = z.uuid().parse(on.factorId);
+    await sql.unsafe(`create function private.use49_test_refuse_removal() returns trigger language plpgsql as $$ begin raise exception 'refused by the test'; end $$`);
+    try {
+      await sql.unsafe(`grant execute on function private.use49_test_refuse_removal() to supabase_auth_admin`);
+      await sql.unsafe(`create trigger use49_test_refuse_removal before delete on auth.mfa_factors for each row when (old.id = '${factorId}') execute function private.use49_test_refuse_removal()`);
+      expect(await withJar(signedIn.jar, () => second.turnOffSecondStep(pia.id, totp(on.key)))).toEqual({ ok: false, error: "failed_after_signout" });
+    } finally {
+      await sql.unsafe(`drop trigger if exists use49_test_refuse_removal on auth.mfa_factors`);
+      await sql.unsafe(`drop function if exists private.use49_test_refuse_removal()`);
+    }
+    // Still on, and the other device signed out.
+    expect(await counts(pia.id)).toMatchObject({ sessions: 1, verified: 1 });
+    const stolen = await presentLater(copy);
+    expect(stolen.error?.code).toBe("refresh_token_already_used");
+    expect(await activeTokens(session)).toBe(0);
   });
 });
 

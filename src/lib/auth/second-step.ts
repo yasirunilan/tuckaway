@@ -8,7 +8,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
 import { checkCaller, type CallerRefusal } from "./caller";
-import { isAuthenticatorApp, listOwnFactors, logSecondStepFailure, statusOf } from "./second-step-read";
+import { checkedSession, isAuthenticatorApp, listOwnFactors, logSecondStepFailure, renewAfterCodeCheck, statusOf, type CheckedSession } from "./second-step-read";
 import {
   APP_CODE_WINDOW_MS,
   appCodeSchema,
@@ -69,21 +69,20 @@ async function sessionClaims(supabase: SupabaseClient): Promise<Record<string, u
   }
 }
 
-/** What is used of the service's reply to a checked code: the raised session's access token. */
-const raisedSchema = z.object({ access_token: z.string().min(1) });
-
 /**
  * Ask the service for a challenge and check `code` against it, in one server
  * call, so both leave from the same address (the service requires it). A
- * mismatched address or an expired challenge is tried once more. On success,
- * the access token of the session the check raised, if the reply has one.
+ * mismatched address or an expired challenge is tried once more. On success
+ * the session is renewed at once (`renewAfterCodeCheck`, threat 150), and the
+ * session the check returned is given back, if the reply had one.
  */
-async function checkCode(supabase: SupabaseClient, factorId: string, code: string): Promise<{ answer: "ok"; accessToken: string | null } | { answer: CheckAnswer }> {
+async function checkCode(supabase: SupabaseClient, factorId: string, code: string, what: string): Promise<{ answer: "ok"; session: CheckedSession | null } | { answer: CheckAnswer }> {
   for (let attempt = 0; ; attempt += 1) {
     const { data, error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
     if (!error) {
-      const raised = raisedSchema.safeParse(data);
-      return { answer: "ok", accessToken: raised.success ? raised.data.access_token : null };
+      const session = checkedSession(data);
+      await renewAfterCodeCheck(supabase, session, what);
+      return { answer: "ok", session };
     }
     if (attempt === 0 && typeof error.code === "string" && RETRY_ONCE.has(error.code)) continue;
     logSecondStepFailure("Authenticator code check", error);
@@ -212,7 +211,7 @@ export async function confirmSecondStep(owner: unknown, factorId: unknown, code:
     if (listed.factors.some(isAuthenticatorApp)) return { ok: false, error: "already_on" };
     if (!listed.factors.some((factor) => factor.id === id.data)) return { ok: false, error: "setup_gone" };
 
-    const { answer: checked } = await checkCode(supabase, id.data, typed.data);
+    const { answer: checked } = await checkCode(supabase, id.data, typed.data, "Authenticator setup");
     if (checked === "ok") return { ok: true };
     if (checked === "wrong" || checked === "busy") return { ok: false, error: checked };
     if (checked === "factor_gone") return { ok: false, error: "setup_gone" };
@@ -293,14 +292,15 @@ export async function turnOffSecondStep(owner: unknown, code: unknown): Promise<
     const factor = listed.factors.find(isAuthenticatorApp);
     if (!factor) return { ok: false, error: "already_off" };
 
-    const checked = await checkCode(supabase, factor.id, typed.data);
+    const checked = await checkCode(supabase, factor.id, typed.data, "Authenticator removal");
     if (checked.answer === "wrong" || checked.answer === "busy") return { ok: false, error: checked.answer };
     if (checked.answer === "factor_gone") return { ok: false, error: "already_off" };
     if (checked.answer === "gone") return { ok: false, error: "signed_out" };
     if (checked.answer !== "ok") return { ok: false, error: "failed" };
 
     othersAsked = true;
-    const others = await signOutOtherSessions(supabase, checked.accessToken);
+    // The checked access token: its session is this one, renewed or not.
+    const others = await signOutOtherSessions(supabase, checked.session?.access_token ?? null);
     if (others === "lost") return { ok: false, error: "failed_after_signout" };
     if (others !== "ok") return { ok: false, error: others };
 

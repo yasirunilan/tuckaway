@@ -25,6 +25,58 @@ export function isAuthenticatorApp(factor: OwnFactor): boolean {
   return factor.verified && factor.type === "totp";
 }
 
+/** What is used of the service's reply to a checked code: the session it now holds. */
+const checkedSessionSchema = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1) });
+
+export type CheckedSession = z.infer<typeof checkedSessionSchema>;
+
+/** The session in the service's reply to a checked code, or null if the reply has none. */
+export function checkedSession(reply: unknown): CheckedSession | null {
+  const checked = checkedSessionSchema.safeParse(reply);
+  return checked.success ? checked.data : null;
+}
+
+/**
+ * Renew the session once, straight after a successful code check, with the
+ * refresh token the check returned, never one read back from the cookies
+ * (threat 150). The service's check issues its token as the successor of the
+ * session's first refresh token, not its current one (`FindTokenBySessionID`,
+ * oldest first, in `updateMFASessionAndClaims`; v2.188.1), and a used token
+ * gets its successor back from the service. Without this, a copy of the
+ * session's first token, such as one taken while the sign-in was half
+ * finished, would return the session after the code until its next refresh.
+ * After it, such a copy is refused once the service's 10 seconds for reuse
+ * are over.
+ *
+ * A failure is logged as `rotate_failed` and changes nothing else: the
+ * client drops its session when a refresh is refused, so the checked one is
+ * put back.
+ */
+export async function renewAfterCodeCheck(supabase: SupabaseClient, checked: CheckedSession | null, what: string): Promise<void> {
+  if (!checked) {
+    logRotateFailed(what, null);
+    return;
+  }
+  try {
+    const { error } = await supabase.auth.refreshSession({ refresh_token: checked.refresh_token });
+    if (!error) return;
+    logRotateFailed(what, error);
+  } catch (error) {
+    logRotateFailed(what, error);
+  }
+  try {
+    const { error } = await supabase.auth.setSession(checked);
+    if (error) logSecondStepFailure(`${what}, keeping the session`, error);
+  } catch (error) {
+    logSecondStepFailure(`${what}, keeping the session`, error);
+  }
+}
+
+function logRotateFailed(what: string, error: unknown) {
+  const code = (error as { code?: unknown } | null)?.code;
+  console.error(`${what}: rotate_failed (${typeof code === "string" ? code : "unknown"})`);
+}
+
 /** Only an error code is logged: never a code, a key, a factor id or an address. */
 export function logSecondStepFailure(what: string, error: unknown) {
   const code = (error as { code?: unknown } | null)?.code;

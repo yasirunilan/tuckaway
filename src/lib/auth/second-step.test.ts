@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   unenroll: vi.fn(),
   challengeAndVerify: vi.fn(),
   signOutSessions: vi.fn(),
+  refreshSession: vi.fn(),
+  setSession: vi.fn(),
 }));
 
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
@@ -19,6 +21,8 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: {
       getClaims: mocks.getClaims,
+      refreshSession: mocks.refreshSession,
+      setSession: mocks.setSession,
       admin: { signOut: mocks.signOutSessions },
       mfa: { listFactors: mocks.listFactors, enroll: mocks.enroll, unenroll: mocks.unenroll, challengeAndVerify: mocks.challengeAndVerify },
     },
@@ -36,8 +40,9 @@ const KEY = ["MZXW", "6YTB", "OI33", "QZLT"].join("").repeat(2);
 const SVG = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
 const URI = `otpauth://totp/Tuckaway:owner@example.com?algorithm=SHA1&digits=6&issuer=Tuckaway&period=30&secret=${KEY}`;
 const CODE = "123456";
-// The access token of the session a check raised: made up, and built from parts.
+// The session a check returns: made up, and built from parts.
 const RAISED = ["head", "raised", "sign"].join(".");
+const CHECKED_REFRESH = ["after", "check"].join("-");
 const minutesAgo = (minutes: number) => [{ method: "otp", timestamp: Math.floor((Date.now() - minutes * 60_000) / 1000) }];
 const factor = (id: string, status: "verified" | "unverified", type = "totp") => ({ id, factor_type: type, status, created_at: "2026-12-07T10:00:00Z", updated_at: "2026-12-07T10:00:00Z" });
 const authError = (status: number, code?: string) => ({ __isAuthError: true, name: status >= 500 || status === 0 ? "AuthRetryableFetchError" : "AuthApiError", status, code, message: `${CODE} ${KEY} ${FACTOR}` });
@@ -52,8 +57,10 @@ beforeEach(() => {
   mocks.listFactors.mockResolvedValue({ data: { all: [] }, error: null });
   mocks.enroll.mockResolvedValue({ data: { id: FACTOR, type: "totp", friendly_name: "Authenticator app", totp: { qr_code: `data:image/svg+xml;utf-8,${SVG}`, secret: KEY, uri: URI } }, error: null });
   mocks.unenroll.mockResolvedValue({ data: { id: FACTOR }, error: null });
-  mocks.challengeAndVerify.mockResolvedValue({ data: { access_token: RAISED, refresh_token: "r", token_type: "bearer", expires_in: 3600, user: { id: OWNER } }, error: null });
+  mocks.challengeAndVerify.mockResolvedValue({ data: { access_token: RAISED, refresh_token: CHECKED_REFRESH, token_type: "bearer", expires_in: 3600, user: { id: OWNER } }, error: null });
   mocks.signOutSessions.mockResolvedValue({ data: null, error: null });
+  mocks.refreshSession.mockResolvedValue({ data: { session: { access_token: "renewed" }, user: { id: OWNER } }, error: null });
+  mocks.setSession.mockResolvedValue({ data: { session: null, user: null }, error: null });
 });
 
 afterEach(() => {
@@ -169,6 +176,25 @@ describe("confirmSecondStep", () => {
     expect(mocks.challengeAndVerify).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR, code: CODE });
   });
 
+  it("renews the session once after the code, with the refresh token the check returned (threat 150)", async () => {
+    expect(await confirmSecondStep(OWNER, FACTOR, CODE)).toEqual({ ok: true });
+    expect(mocks.refreshSession).toHaveBeenCalledExactlyOnceWith({ refresh_token: CHECKED_REFRESH });
+    expect(mocks.challengeAndVerify.mock.invocationCallOrder[0]).toBeLessThan(mocks.refreshSession.mock.invocationCallOrder[0]);
+    // A wrong code renews nothing.
+    mocks.refreshSession.mockClear();
+    mocks.challengeAndVerify.mockResolvedValue({ data: null, error: authError(422, "mfa_verification_failed") });
+    expect(await confirmSecondStep(OWNER, FACTOR, CODE)).toEqual({ ok: false, error: "wrong" });
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("stays turned on when the renewal fails, puts the checked session back, and logs rotate_failed", async () => {
+    mocks.refreshSession.mockResolvedValue({ data: { session: null, user: null }, error: authError(429, "over_request_rate_limit") });
+    expect(await confirmSecondStep(OWNER, FACTOR, CODE)).toEqual({ ok: true });
+    expect(mocks.setSession).toHaveBeenCalledExactlyOnceWith({ access_token: RAISED, refresh_token: CHECKED_REFRESH });
+    expect(logged).toHaveBeenCalledWith("Authenticator setup: rotate_failed (over_request_rate_limit)");
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(CHECKED_REFRESH);
+  });
+
   it("answers a malformed code as wrong and a malformed setup as failed, asking nothing", async () => {
     expect(await confirmSecondStep(OWNER, FACTOR, "12345")).toEqual({ ok: false, error: "wrong" });
     expect(await confirmSecondStep(OWNER, "not-a-setup", CODE)).toEqual({ ok: false, error: "failed" });
@@ -238,15 +264,31 @@ describe("turnOffSecondStep", () => {
     mocks.listFactors.mockResolvedValue({ data: { all: [factor(FACTOR, "verified")] }, error: null });
   });
 
-  it("checks a current code, signs the other sessions out and removes the authenticator in this one call, in that order", async () => {
+  it("checks a current code, renews the session, signs the other sessions out and removes the authenticator in this one call, in that order", async () => {
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: true });
     expect(mocks.challengeAndVerify).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR, code: CODE });
+    // Renewed with the refresh token the check returned (threat 150).
+    expect(mocks.refreshSession).toHaveBeenCalledExactlyOnceWith({ refresh_token: CHECKED_REFRESH });
     // With the token of the session the check raised: the service ends that account's other sessions and no one else's.
     expect(mocks.signOutSessions).toHaveBeenCalledExactlyOnceWith(RAISED, "others");
     expect(mocks.unenroll).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR });
-    const [checked, signedOut, removed] = [mocks.challengeAndVerify, mocks.signOutSessions, mocks.unenroll].map((mock) => mock.mock.invocationCallOrder[0]);
-    expect(checked).toBeLessThan(signedOut);
+    const [checked, renewed, signedOut, removed] = [mocks.challengeAndVerify, mocks.refreshSession, mocks.signOutSessions, mocks.unenroll].map((mock) => mock.mock.invocationCallOrder[0]);
+    expect(checked).toBeLessThan(renewed);
+    expect(renewed).toBeLessThan(signedOut);
     expect(signedOut).toBeLessThan(removed);
+  });
+
+  it("renews the session even when the removal then fails (failed_after_signout)", async () => {
+    mocks.unenroll.mockResolvedValue({ data: null, error: authError(500, "unexpected_failure") });
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed_after_signout" });
+    expect(mocks.refreshSession).toHaveBeenCalledExactlyOnceWith({ refresh_token: CHECKED_REFRESH });
+  });
+
+  it("goes on when the renewal fails, logging rotate_failed", async () => {
+    mocks.refreshSession.mockRejectedValue(new Error("boom"));
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: true });
+    expect(logged).toHaveBeenCalledWith("Authenticator removal: rotate_failed (unknown)");
+    expect(mocks.setSession).toHaveBeenCalledOnce();
   });
 
   it("removes nothing without a right code", async () => {
@@ -282,7 +324,7 @@ describe("turnOffSecondStep", () => {
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed" });
     expect(mocks.signOutSessions).not.toHaveBeenCalled();
 
-    mocks.challengeAndVerify.mockResolvedValue({ data: { access_token: RAISED }, error: null });
+    mocks.challengeAndVerify.mockResolvedValue({ data: { access_token: RAISED, refresh_token: CHECKED_REFRESH }, error: null });
     mocks.signOutSessions.mockRejectedValueOnce(new Error("boom"));
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed_after_signout" });
     mocks.unenroll.mockRejectedValueOnce(new Error("boom"));
