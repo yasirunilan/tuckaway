@@ -38,7 +38,7 @@ A pull request is merged only when its branch contains the current main, that is
 
 ## Dependency updates
 
-Dependabot opens pull requests every week: one grouped pull request for minor and patch npm updates, one for each major npm update, and one for each GitHub Actions update. It does not offer major updates of `@types/node`, which follows the Node version in `.nvmrc` and moves with it. The owner looks at open dependency pull requests once a week. A grouped minor and patch update is merged when CI passes on a branch that contains current main. A major update gets a Linear issue and goes through the developer and QA like any other change, in one pull request that may cover several updates; the Dependabot pull requests it replaces are then closed with a one-line reason.
+Dependabot opens pull requests every week: one grouped pull request for minor and patch npm updates, one for each major npm update, and one for each GitHub Actions update. It does not offer major updates of `@types/node`, which follows the Node version in `.nvmrc` and moves with it. The team reviews open dependency pull requests once a week. The owner decides only when an update needs a choice (decision 97). A grouped minor and patch update is merged when CI passes on a branch that contains current main. A major update gets a Linear issue and goes through the developer and QA like any other change, in one pull request that may cover several updates; the Dependabot pull requests it replaces are then closed with a one-line reason.
 
 ## What CI runs
 
