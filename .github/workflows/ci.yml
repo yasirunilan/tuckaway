@@ -1,5 +1,21 @@
 name: CI
 
+# GitHub bills each job rounded up to a whole minute, and this private
+# repository has only the free plan's minutes (USE-63). So a run does only what
+# its change needs. scripts/ci-plan.mjs decides, and each run's summary page
+# says what ran and why:
+#
+# - A pull request that changes only documentation runs the secret scan only.
+# - Any other pull request also runs lint, type check, unit tests and build,
+#   and the tests against a local Supabase (test:db and test:built) when a file
+#   they depend on changed.
+# - A push to main runs the secret scan only when its files are those of the
+#   merged pull request's branch, whose run checked them: a pull request is
+#   merged only when its branch contains the current main (CONTRIBUTING.md,
+#   "Merging"). Otherwise every check runs.
+# - A check is skipped only when the plan says 'false'. When the plan cannot be
+#   made, every check runs.
+
 on:
   push:
     branches: [main]
@@ -13,12 +29,87 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: Lint, types, unit tests, build
+  # Runs every time. It also works out what else the change needs, so that a
+  # run with nothing else to do is this one job.
+  secrets:
+    name: Secret scan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # To find the pull request that a push to main came from.
+      pull-requests: read
+    outputs:
+      code: ${{ steps.plan.outputs.code }}
+      database: ${{ steps.plan.outputs.database }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # Nothing here fetches or pushes again, so the token is not kept.
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Work out which checks this change needs
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Only on a push to main, which runs main's own code.
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        # A pull request is planned by main's copy of the script, so a slip in
+        # the branch's copy cannot skip the tests that would catch it. A push
+        # runs main's own copy, which its pull request checked.
+        run: |
+          script=scripts/ci-plan.mjs
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -n "$BASE_SHA" ] &&
+            git cat-file -e "$BASE_SHA:scripts/ci-plan.mjs" 2>/dev/null; then
+            script=$RUNNER_TEMP/ci-plan-main.mjs
+            git show "$BASE_SHA:scripts/ci-plan.mjs" >"$script"
+          fi
+          node "$script"
+      # Runs even when the plan failed, so that every run scans the history.
+      - name: Scan the full history with gitleaks
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
+            git /repo --redact --no-banner --exit-code 1
+
+  # Every change that is not documentation only. One install and one build
+  # serve every check, and a local Supabase starts in the background while the
+  # checks that need no database run.
+  checks:
+    # The name says whether the database tests run, so `gh pr checks` shows it.
+    name: ${{ needs.secrets.outputs.code == 'false' && 'Code checks (not needed)' || needs.secrets.outputs.database == 'false' && 'Code checks (no database tests)' || 'Code checks and database tests' }}
+    needs: secrets
+    # Skipped only when the plan said 'false'; a missing answer runs it.
+    # !cancelled(): a failed secret scan does not hold back the other checks,
+    # so one run reports every problem.
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Nothing here fetches or pushes again, so the token is not kept
+          # where the pull request's own code runs.
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3
+        if: needs.secrets.outputs.database != 'false'
+        with:
+          version: 2.90.0
+      # Starts only what test:db and test:built use: the database, the API
+      # gateway (kong), sign-in (gotrue), the REST API (postgrest), storage, and
+      # the mail catcher (mailpit) that the tests read sign-in emails from.
+      # Image transformation (imgproxy), realtime, Studio and postgres-meta,
+      # edge functions, logs (logflare, vector) and the pooler (supavisor) are
+      # not used.
+      - name: Start local Supabase and apply migrations (in the background)
+        if: needs.secrets.outputs.database != 'false'
+        background: true
+        timeout-minutes: 10
+        run: supabase start --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
@@ -28,47 +119,21 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm build
-
-  isolation:
-    name: Cross-account isolation tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - uses: supabase/setup-cli@v3
-        with:
-          version: 2.90.0
-      - run: pnpm install --frozen-lockfile
-      - name: Start local Supabase and apply migrations
-        run: supabase start
-      - run: pnpm test:db
+      # Fails here if the start failed. Returns at once when there was none.
+      - name: Wait for local Supabase
+        wait-all:
       # The security-header test reads the replies of a real build, signed in
       # as two accounts, so it needs the local stack's public settings at
       # build time. They belong to the throwaway local stack only.
       - name: Point the build at the local stack
+        if: needs.secrets.outputs.database != 'false'
         run: |
           eval "$(supabase status -o env | grep -E '^(API_URL|PUBLISHABLE_KEY)=')"
           echo "::add-mask::$PUBLISHABLE_KEY"
           echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL" >> "$GITHUB_ENV"
           echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$PUBLISHABLE_KEY" >> "$GITHUB_ENV"
       - run: pnpm build
+      - run: pnpm test:db
+        if: needs.secrets.outputs.database != 'false'
       - run: pnpm test:built
-
-  secrets:
-    name: Secret scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Scan the full history with gitleaks
-        run: |
-          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
-            git /repo --redact --no-banner --exit-code 1
+        if: needs.secrets.outputs.database != 'false'

@@ -277,7 +277,7 @@ Isolation rules:
 - **No database views without caller-level security.** Views run as their creator by default and would bypass the rules.
 - **Files live under a per-user path.** Storage policies apply the same ownership rule as the tables.
 - **An ended session reaches nothing (USE-48).** The `guard` schema holds the one rule, `guard.session_live()`: a signed-in token's `session_id` must still be a live row of that user's in `auth.sessions`; anything that is not a signed-in user's token (signed-out visitors, the service role) passes. `guard.check_request()` is PostgREST's pre-request function (`pgrst.db_pre_request` on the `authenticator` role) and refuses with 401 `session_ended`; a restrictive policy on `storage.objects` applies the same rule to storage. Both read one row by primary key and never write. `guard` holds nothing else, and the catalog tests hold its two functions and their grants.
-- **Automated tests sign in as user A and try to read, change and delete user B's rows and files.** These run on every change and must all fail to access anything.
+- **Automated tests sign in as user A and try to read, change and delete user B's rows and files.** They must all fail to access anything. CI runs them for every pull request that changes the app, the schema, the tests or what builds the app, and for a push to main whose files are not those of the merged branch (CONTRIBUTING.md, "What CI runs").
 
 ## 4. Search
 
@@ -363,7 +363,7 @@ flowchart TB
 
 | Risk | Measure |
 |---|---|
-| Another user reads your items | Per-user access rules enforced inside the database for every table and file. Automated cross-account tests on every change. |
+| Another user reads your items | Per-user access rules enforced inside the database for every table and file. Automated cross-account tests on every pull request that changes the app, the schema, the tests or what builds the app, and on a push to main whose files were not tested together. |
 | A file link leaks | Storage is private. Images are served through links that expire in minutes. |
 | A capture token leaks from the iPhone Shortcut | Tokens can only add items, never read. They are stored hashed and can be revoked per device, at once. A daily ceiling bounds what a leaked token can add, and every item records which token saved it. |
 | Account takeover or strangers signing up | Sign-in by one-time email code, with Google as an optional addition and an optional second factor later. No passwords stored. Sign-ups off by default. |
