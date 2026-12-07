@@ -25,7 +25,7 @@ pnpm build && pnpm test:built   # security headers on every reply of the built a
 **Page tests.** A file named `*.page.test.ts` runs on a simulated page (happy-dom), where a test can mount a component, press and type as a person does, and see where focus is. `docs/ARCHITECTURE.md`, "How behaviour is tested", says what belongs there and what stays a check by hand. `tests/page-setup.ts` prepares each file:
 
 - It unmounts what a test drew.
-- It refuses the network: `fetch`, `XMLHttpRequest` and `WebSocket` throw, and a test that reached them fails. Each test passes its own fetch with `vi.stubGlobal("fetch", …)`.
+- It refuses the network: `fetch`, `XMLHttpRequest` and `WebSocket` throw, and a test that reached them fails. Each test passes its own fetch with `vi.stubGlobal("fetch", …)`, and the refusing stubs are put back after every test.
 - It lets Testing Library move fake timers. A test with `vi.useFakeTimers()` also passes `advanceTimers: vi.advanceTimersByTime` to `userEvent.setup`.
 
 Assert the cause, not only `document.activeElement`. happy-dom does not move focus off a control that becomes disabled, so a test of a busy button also checks that the focused button is the same element and has no `disabled` attribute. Module state, such as `src/lib/items/opened.ts`, lasts for the whole file: reset it before each test.

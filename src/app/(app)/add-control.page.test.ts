@@ -89,6 +89,35 @@ describe("the add sheet", () => {
     expect(document.activeElement).toBe(page[which]);
   });
 
+  it.each(OPENERS)("opened by %s, gives focus back to it when focus had left for the page itself as the dialog closed", async (_name, which) => {
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page[which]);
+    // As after a tap on the scrim: nothing in the sheet has focus.
+    act(() => {
+      (document.activeElement as HTMLElement).blur();
+    });
+    expect(document.activeElement).toBe(document.body);
+    act(() => {
+      page.dialog.close();
+    });
+    expect(document.activeElement).toBe(page[which]);
+  });
+
+  it.each(OPENERS)("opened by %s, gives focus back to it when no element has focus as the dialog closes", async (_name, which) => {
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page[which]);
+    // Some browsers report no focused element at all, rather than the body.
+    const nothing = vi.spyOn(document, "activeElement", "get").mockReturnValue(null);
+    act(() => {
+      page.dialog.close();
+    });
+    nothing.mockRestore();
+    expect(page.dialog.open).toBe(false);
+    expect(document.activeElement).toBe(page[which]);
+  });
+
   it.each(OPENERS)("opened by %s, gives focus back to it after a save", async (_name, which) => {
     const user = userEvent.setup();
     const saved = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ skipAi: false }), { status: 201, headers: { "content-type": "application/json" } }));

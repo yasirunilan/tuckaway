@@ -38,9 +38,13 @@ class NoWebSocket {
   }
 }
 
-for (const target of new Set([globalThis, window])) {
-  Object.assign(target, { fetch: noFetch, XMLHttpRequest: NoXMLHttpRequest, WebSocket: NoWebSocket });
+function refuseNetwork() {
+  for (const target of new Set([globalThis, window])) {
+    Object.assign(target, { fetch: noFetch, XMLHttpRequest: NoXMLHttpRequest, WebSocket: NoWebSocket });
+  }
 }
+
+refuseNetwork();
 
 // One hook, in this order, so that a test that reached the network still
 // leaves an empty page behind for the next one.
@@ -48,8 +52,10 @@ afterEach(() => {
   // Testing Library cleans up by itself only when vitest's globals are on,
   // and they are off here.
   cleanup();
-  // Back to the refusing stubs, whatever a test put in their place.
   vi.unstubAllGlobals();
+  // Back to the refusing stubs, whatever a test put in their place: also a
+  // fetch assigned directly, which `unstubAllGlobals` does not know about.
+  refuseNetwork();
   if (reached.length === 0) return;
   const what = reached.splice(0).join(", ");
   throw new Error(`A page test reached the network: ${what}. Stub it with vi.stubGlobal.`);

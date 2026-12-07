@@ -712,19 +712,20 @@ Each kind of behaviour has one place where it is tested (USE-35). `pnpm check` r
 
 | What | How | Where |
 |---|---|---|
-| Logic, and the markup the server sends | Node, with screens rendered to a string by `renderToStaticMarkup` | `pnpm test`, project `unit`: `src/**/*.test.ts` |
+| Logic, and the markup the server sends | Node, with screens rendered to a string by `renderToStaticMarkup` | `pnpm test`, project `unit`: `src/**/*.test.ts` and `scripts/**/*.test.ts` |
 | Focus, presses, typing, busy states and live-region text in one component | A simulated page: [happy-dom](https://github.com/capricorn86/happy-dom) with Testing Library, mounting the component and pressing it as a person does | `pnpm test`, project `page`: `src/**/*.page.test.ts` |
 | Database rules and isolation between accounts | Against the local database | `pnpm test:db` |
 | Replies of the built app: headers, prerendering, server functions | Against `pnpm build`, started, and the local database | `pnpm test:built` |
 
 The page tests cover the item page's "Check now" and "Show all" keeping focus while busy and after, and focus moving to what replaced a control an answer removed; focus going back to the opened row on returning from an item; search's "Try again" and every way of clearing putting focus in the box; the add sheet's first focus, its order, and focus going back to the Save button that opened it; and a sign-in field in error getting focus back, marked invalid and described by its error.
 
-A simulated page is not a browser. Checked by hand, each awaiting the owner's decision (99) on whether these stay by hand or a real-browser test pays for them:
+A simulated page is not a browser. These three behaviours stay checked by hand, with no real-browser test (decision 99, taken on the owner's behalf on 8 December 2026). A real-browser job is to be revisited when the repository is public, or if a bug gets past one of these checks:
 
 - **The native `<dialog>` keeping focus inside the add sheet, and Escape closing it.** happy-dom implements neither: Tab leaves a modal dialog, and Escape does not close it. The add sheet gives focus back to its opener itself, so that part is tested.
 - **Whether a focus outline can be seen**, as on a field in error. The tests load no stylesheet, and happy-dom's computed styles cannot be trusted for `:focus`. `src/components/text-field.test.ts` checks the classes that draw it.
 - **The router's Back, and home being shown again.** Component tests do not run the App Router. The app's own part is tested: the note that a row was opened, the history step away from the item, and the focus once home is drawn.
-- **Layout and scrolling.** happy-dom has no layout.
+
+Layout and scrolling are also checked by hand, for another reason: happy-dom has no layout, so no page test can tell where anything is drawn.
 
 The rule for page tests: assert the cause, not only `document.activeElement`. happy-dom does not move focus off a control that becomes disabled, so a test of a busy button also checks that the focused button is the same element and has no `disabled` attribute. How to write one is in CONTRIBUTING.md, "Page tests".
 
@@ -854,6 +855,6 @@ The rule for page tests: assert the cause, not only `document.activeElement`. ha
 | Tags the owner adds | English only: a fixed list of characters, 1 to 40, at most 20 of the owner's (decided by the owner on 7 December 2026, decision 91) | The list has no invisible or direction-changing character, so tags need no length limit for hiding text, and the app and the database apply exactly the same rule without Unicode classes. Titles stay in any language. |
 | Corrections in the export | `items.json` gains `edited`, `description` stays the AI's, `bookmarks.html` uses the corrected title and tags, version 1 (decided by the owner on 7 December 2026, decision 93) | Both versions leave with the owner, and readers of version 1 ignore one more field. |
 | "Use the original" | Not in USE-50 (decided by the owner on 7 December 2026, decision 94) | It can come later without a migration: the AI's values are kept. |
-| Page behaviour tests | happy-dom 21 with Testing Library, in `pnpm test`, no browser job (USE-35) | About 10 to 20 seconds per CI run at most, install included, against 1 to 2 minutes for Chromium. Measured on 8 December 2026 on a developer machine with two workers: `pnpm test` took 1.3 seconds longer (31.8 to 33.1 seconds). jsdom lacks `showModal`, `matchMedia` and `checkVisibility`, and needs Node 22.22.2 or later. Revisit a real browser when the repository is public. Which checks stay by hand awaits the owner's decision (99), section 8. |
+| Page behaviour tests | happy-dom 21 with Testing Library, in `pnpm test`, no browser job (USE-35) | About 10 to 20 seconds per CI run at most, install included, against 1 to 2 minutes for Chromium. Measured on 8 December 2026 on a developer machine with two workers: `pnpm test` took 1.3 seconds longer (31.8 to 33.1 seconds). jsdom lacks `showModal`, `matchMedia` and `checkVisibility`, and needs Node 22.22.2 or later. The three behaviours a simulated page cannot check stay checked by hand (decision 99, taken on the owner's behalf on 8 December 2026, section 8). Revisit a real browser when the repository is public, or if a bug gets past one of those checks. |
 | Chat features | None | Out of scope by decision. |
 | Relationship to similar tools | Independent design | Built only from this project's requirements. |
