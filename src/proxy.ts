@@ -167,7 +167,10 @@ export const config = {
   // The installable app's files in public/ are skipped too, each by its exact
   // name: the browser fetches the manifest and its icons without cookies, so
   // through the proxy they would be sent to sign-in and installing would fail.
-  // They get the fixed policy from next.config.ts. No route may ever live
-  // under /icons/: a page there would bypass the gate.
-  matcher: ["/((?!_next/static/[^%]*$|_next/image$|favicon\\.ico$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512)\\.png$).*)"],
+  // So is the Apple touch icon, src/app/apple-icon.png, like the favicon. They
+  // get the fixed policy from next.config.ts. No route may ever live under
+  // /icons/: a page there would bypass the gate.
+  matcher: [
+    "/((?!_next/static/[^%]*$|_next/image$|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512|monochrome-512)\\.png$).*)",
+  ],
 };
