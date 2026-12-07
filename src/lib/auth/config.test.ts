@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
+
+import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
 
 // Guards the local sign-in settings, which the hosted project is set up to mirror.
 const root = process.cwd();
@@ -29,8 +31,23 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-// Every email the sign-in service can send apart from the sign-in code itself.
-const NOTICES = ["confirmation", "invite", "recovery", "email_change", "reauthentication"];
+// The two emails that carry the sign-in code. A password reset makes the same
+// code as a sign-in request, so its email carries it too (USE-31).
+const CODE_EMAILS = ["magic_link", "recovery"];
+// Every other email the sign-in service can send.
+const NOTICES = ["confirmation", "invite", "email_change", "reauthentication"];
+
+/** The text of the email template configured for one type. */
+function template(name: string): string {
+  return readFileSync(join(root, JSON.parse(section(`auth.email.template.${name}`).content_path) as string), "utf8");
+}
+
+/** A duration as the configuration writes it, such as "1800s" or "30m", in seconds. */
+function seconds(duration: string): number {
+  const match = JSON.parse(duration).match(/^(\d+)(s|m|h)$/);
+  if (!match) throw new Error(`Not a duration this test reads: ${duration}`);
+  return Number(match[1]) * { s: 1, m: 60, h: 3600 }[match[2] as "s" | "m" | "h"];
+}
 
 describe("sign-in settings in supabase/config.toml", () => {
   const auth = section("auth");
@@ -63,8 +80,7 @@ describe("sign-in settings in supabase/config.toml", () => {
   // Anyone can make the sign-in service send these. With a code or a link in
   // them they would be a second way in, or a way to set a password.
   it.each(NOTICES)("sends a %s email that carries no code and no link", (name) => {
-    const template = section(`auth.email.template.${name}`);
-    const html = readFileSync(join(root, JSON.parse(template.content_path) as string), "utf8");
+    const html = template(name);
     expect(html.length).toBeGreaterThan(40);
     expect(html).not.toContain("{{");
     expect(html).not.toMatch(/href|https?:/i);
@@ -74,10 +90,10 @@ describe("sign-in settings in supabase/config.toml", () => {
   // default text, which holds a link and, for most types, a code.
   it("replaces every email the sign-in service can send", () => {
     const configured = [...config.matchAll(/^\[auth\.email\.template\.([a-z_]+)\]$/gm)].map((match) => match[1]);
-    expect(configured.sort()).toEqual(["magic_link", ...NOTICES].sort());
+    expect(configured.sort()).toEqual([...CODE_EMAILS, ...NOTICES].sort());
   });
 
-  it("puts a code in the sign-in email only, and a link in none", () => {
+  it("puts a code in the sign-in and reset emails only, and a link in none", () => {
     const directory = join(root, "supabase/templates");
     const files = readdirSync(directory).filter((name) => name.endsWith(".html"));
     // Six templates and two notifications.
@@ -85,9 +101,15 @@ describe("sign-in settings in supabase/config.toml", () => {
     for (const name of files) {
       const html = readFileSync(join(directory, name), "utf8");
       expect(html, name).not.toMatch(/href|https?:|ConfirmationURL|SiteURL|RedirectTo|TokenHash/i);
-      if (name === "magic_link.html") expect(html).toContain("{{ .Token }}");
+      if (CODE_EMAILS.includes(name.replace(/\.html$/, ""))) expect(html.match(/\{\{.*?\}\}/g), name).toEqual(["{{ .Token }}"]);
       else expect(html, name).not.toContain("{{");
     }
+  });
+
+  // USE-31: a stranger's request for either email must put a working code in
+  // the owner's inbox, and the newest code must be found under one subject.
+  it("sends the sign-in code under one subject, whether a sign-in or a password reset asked for it", () => {
+    for (const name of CODE_EMAILS) expect(section(`auth.email.template.${name}`).subject, name).toBe('"Your Tuckaway sign-in code"');
   });
 
   it("does not attach a phone number to an account without confirmation, and has no SMS provider to send one", () => {
@@ -128,21 +150,40 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(html).not.toMatch(/href|https?:/i);
   });
 
-  it("uses 8-digit codes that expire in 10 minutes", () => {
-    expect(email.otp_length).toBe("8");
-    expect(email.otp_expiry).toBe("600");
+  it("uses codes of the length the sign-in screen asks for", () => {
+    expect(Number(email.otp_length)).toBe(CODE_LENGTH);
+    expect(CODE_LENGTH).toBe(10);
   });
 
-  it("sends an email with the code and no link", () => {
-    const template = section("auth.email.template.magic_link");
-    const path = JSON.parse(template.content_path) as string;
-    const html = readFileSync(join(root, path), "utf8");
-    expect(html).toContain("{{ .Token }}");
+  // USE-31, threat 36. While a code is live, the service refuses every code
+  // and reset request for that address before it makes or sends anything, so
+  // the live code is never replaced. At 30 minutes or more an address gets at
+  // most 2 emails an hour, the built-in mail service's whole allowance.
+  it("sends no new code to an address while its last one still works", () => {
+    expect(Number(email.otp_expiry)).toBe(1800);
+    expect(seconds(email.max_frequency)).toBe(Number(email.otp_expiry));
+    expect(seconds(email.max_frequency)).toBeGreaterThanOrEqual(1800);
+  });
+
+  it("waits on the sign-in screen as long as the service does before offering another code", () => {
+    expect(RESEND_WAIT_SECONDS).toBe(seconds(email.max_frequency));
+  });
+
+  it.each(CODE_EMAILS)("sends the %s email as paragraphs, with the code's own paragraph styled and nothing loaded", (name) => {
+    const html = template(name);
     expect(html).not.toContain("ConfirmationURL");
     expect(html).not.toContain("SiteURL");
     expect(html).not.toMatch(/href|https?:/i);
-    // As plain as the template system allows: paragraphs only.
-    expect(html).not.toMatch(/style=|<img|<a\b|<table|<div|<span|<strong|<h\d/i);
+    // Paragraphs only: no image, link, table or other block.
+    expect(html).not.toMatch(/<img|<a\b|<table|<div|<span|<strong|<h\d|<link|<style/i);
+    const tags = [...html.matchAll(/<([a-z]+)\b/gi)].map((match) => match[1].toLowerCase());
+    expect(new Set(tags)).toEqual(new Set(["p"]));
+    // One style, on the paragraph that holds the code. It loads nothing and
+    // sets no colour, so the mail app's own text colour works in light and dark.
+    const styled = [...html.matchAll(/<p style="([^"]*)">([^<]*)<\/p>/g)];
+    expect(styled.map((match) => match[2])).toEqual(["{{ .Token }}"]);
+    expect(html.match(/style=/g)).toHaveLength(1);
+    expect(styled[0][1]).not.toMatch(/url\(|@import|expression|color|background/i);
   });
 });
 
@@ -170,6 +211,18 @@ describe("the app's source", () => {
     expect(files.length).toBeGreaterThan(5);
     const offenders = files.filter((file) => readFileSync(file, "utf8").includes("createBrowserClient"));
     expect(offenders).toEqual([]);
+  });
+
+  // USE-31, threat 145. Asked from the app's server, every visitor's request
+  // would count against the server's one address with the sign-in service,
+  // and a flood through the sign-in page would stop the owner's too.
+  it("asks the sign-in service for a code or a reset only from the browser, in request-code.ts", () => {
+    const askers = files.filter((file) =>
+      /signInWithOtp|resetPasswordForEmail|auth\.resend\b|\/auth\/v1\/(otp|magiclink|recover|resend)\b/.test(readFileSync(file, "utf8")),
+    );
+    expect(askers.map((file) => relative(root, file))).toEqual([join("src", "lib", "auth", "request-code.ts")]);
+    const asker = readFileSync(askers[0], "utf8");
+    expect(asker).not.toMatch(/["']use server["']|server-only|next\/headers|@supabase\//);
   });
 
   it("has no password field and never signs in with a password", () => {

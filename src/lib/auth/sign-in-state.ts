@@ -1,41 +1,90 @@
 // Kept apart from actions.ts, which may only export async functions.
 // The wording is the designer's and the architect's; see docs/DESIGN.md.
 
+import { z } from "zod";
+
 export type RequestCodeState =
   | { step: "email"; error?: string }
   | { step: "code"; email: string; message: string };
 
-export type VerifyCodeState = { error?: string };
+/** An error is a verdict on what was typed. A notice is not: the code was never checked. */
+export type VerifyCodeState = { error?: string; notice?: string };
 
 export const INITIAL_REQUEST_STATE: RequestCodeState = { step: "email" };
 export const INITIAL_VERIFY_STATE: VerifyCodeState = {};
 
+/** Digits in a sign-in code. The sign-in service's `otp_length` must match (config.test.ts). */
+export const CODE_LENGTH = 10;
+
+/**
+ * An address as it is sent to the sign-in service: trimmed, lower case, at most
+ * 254 characters, and valid. The browser checks it before it asks for a code,
+ * and the server again before it checks one.
+ */
+export const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+
+/**
+ * Drops what a mail app, a copy or a person puts around and inside a code:
+ * spaces, tabs, line breaks, and invisible formatting characters such as
+ * zero-width spaces and joiners. The field drops them as they arrive, and the
+ * server drops the same before it checks the code. Anything else is kept, so
+ * the format error can say what is wrong.
+ */
+export function removeCodeSpacing(value: string): string {
+  return value.replace(/[\s\p{Cf}]/gu, "");
+}
+
+export const codeSchema = z
+  .string()
+  .transform(removeCodeSpacing)
+  .pipe(z.string().regex(new RegExp(`^\\d{${CODE_LENGTH}}$`)));
+
 export const INVALID_EMAIL_MESSAGE = "Enter a valid email address, like name@example.com.";
-// Shown by the browser when the request never reached the server. The server
-// itself never sends it: once it has an address, every outcome gets CODE_SENT_MESSAGE.
+// Only for a code request that never reached the sign-in service. Every answer
+// the service gives gets CODE_SENT_MESSAGE.
 export const REQUEST_FAILED_MESSAGE = "Something went wrong. Check your connection and try again.";
-// The same words whether or not the address has an account, so the screen
-// cannot be used to find out which addresses do.
+// The same words for every answer the service gives, so the screen cannot be
+// used to find out which addresses have an account, or whether an email was
+// just sent: while a code is live, a request sends none (USE-31).
 export const CODE_SENT_MESSAGE =
-  "If this address has an account, a code is on its way. Codes can be requested once a minute.";
+  "If this address has an account, you'll find a code in your email. A code works for 30 minutes, and no new one is sent while an earlier one still works. Use the newest code you have.";
 export const WRONG_CODE_MESSAGE = "That code is wrong or has expired.";
-export const CODE_FORMAT_MESSAGE = "Enter the 8-digit code from the email.";
+export const CODE_FORMAT_MESSAGE = "Enter the 10-digit code from the email.";
+// The sign-in service turned the check away before looking at the code
+// (threat 146). The code may well be right, so this is a notice, not an error.
+export const SIGN_IN_BUSY_MESSAGE =
+  "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
 
 /**
  * What the code field shows for the code request that is current. Each request
- * has an id. A code typed for an earlier request, and the error it earned, are
- * dropped, so they never show beside a newly sent code.
+ * has an id. A code typed for an earlier request, and the message it earned,
+ * are dropped, so they never show beside a newly sent code.
  */
 export function codeStepView(
   requestId: number,
   typed: { requestId: number; code: string },
-  verified: { requestId: number; error?: string },
-): { code: string; error?: string } {
+  verified: VerifyCodeState & { requestId: number },
+): { code: string; error?: string; notice?: string } {
+  const current = verified.requestId === requestId;
   return {
     code: typed.requestId === requestId ? typed.code : "",
-    error: verified.requestId === requestId ? verified.error : undefined,
+    error: current ? verified.error : undefined,
+    notice: current ? verified.notice : undefined,
   };
 }
 
-/** How long the screen waits before offering another code. The real limit is in the sign-in service. */
-export const RESEND_WAIT_SECONDS = 60;
+/**
+ * How long the screen waits before offering another code: the sign-in
+ * service's interval between codes for one address (`max_frequency`). A press
+ * sooner would send nothing while the code just asked for still works. The
+ * service saves a code's time before it answers, so this wait, counted from
+ * the answer, never ends before the service's. The real limit is the service's.
+ */
+export const RESEND_WAIT_SECONDS = 1800;
+
+/** "Send a new code" while it waits: the whole minutes left, rounded up, so 30 for the first minute and 1 for the last. */
+export function resendLabel(secondsLeft: number): string {
+  if (secondsLeft <= 0) return "Send a new code";
+  const minutes = Math.ceil(secondsLeft / 60);
+  return `Send a new code in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
