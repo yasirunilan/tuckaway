@@ -539,35 +539,81 @@ describe("one authenticator per account", () => {
 });
 
 describe("removing the authenticator app", () => {
-  it("is refused through the sign-in service without a code from the last 5 minutes, and works after one, signing nobody out", async () => {
+  /** Every app code the account's sessions gave, made older than 5 minutes. */
+  async function ageAppCodes(userId: string) {
+    await sql`update auth.mfa_amr_claims c set updated_at = now() - interval '6 minutes'
+      from auth.sessions s where c.session_id = s.id and s.user_id = ${userId} and c.authentication_method = 'totp'`;
+  }
+
+  /** A plain client on the session a jar holds, as someone calling the sign-in service directly. */
+  async function directClient(jar: Jar): Promise<SupabaseClient> {
+    const client = createClient(local.url, local.anonKey, options);
+    const stored = sessionOf(jar);
+    const { error } = await client.auth.setSession({ access_token: stored.access_token, refresh_token: stored.refresh_token });
+    if (error) throw new Error(`set session: ${error.message}`);
+    return client;
+  }
+
+  it("is refused through the sign-in service unless the removing session is the account's only one and gave a code itself in the last 5 minutes", async () => {
     const frank = await account("frank");
     const on = await turnOn(await signIn(frank));
-    const client = createClient(local.url, local.anonKey, options);
-    const stored = sessionOf(on.jar);
-    await client.auth.setSession({ access_token: stored.access_token, refresh_token: stored.refresh_token });
-    // The code that turned it on was verified just now: make it older than 5 minutes.
-    await sql`update auth.mfa_challenges set verified_at = now() - interval '6 minutes' where factor_id = ${on.factorId}`;
+    const client = await directClient(on.jar);
+    // The code that turned it on was given just now: make it older than 5 minutes.
+    await ageAppCodes(frank.id);
     const refused = await client.auth.mfa.unenroll({ factorId: on.factorId });
     expect(refused.error?.status).toBe(500);
-    expect(await counts(frank.id)).toMatchObject({ verified: 1 });
+    expect(await counts(frank.id)).toMatchObject({ sessions: 1, verified: 1 });
 
+    // Positive case: the account's one session gives a code, then removes it.
     const before = await counts(frank.id);
     expect((await client.auth.mfa.challengeAndVerify({ factorId: on.factorId, code: totp(on.key) })).error).toBeNull();
     expect((await client.auth.mfa.unenroll({ factorId: on.factorId })).error).toBeNull();
     expect(await counts(frank.id)).toEqual({ ...before, factors: 0, verified: 0 });
   });
 
-  it("turns off through the app with a current code, and refuses a wrong one, signing nobody out", async () => {
+  it("is refused to a second complete session riding a code the owner gave elsewhere, before and after it signs the others out (QA's sequence)", async () => {
+    const olga = await account("olga");
+    const owner = await turnOn(await signIn(olga));
+    // A complete session taken from another device long ago: it gave its app code more than 5 minutes back.
+    const taken = await signIn(olga);
+    expect(await redirectOf(() => withJar(taken.jar, () => verifyAppCode({}, form({ code: totp(owner.key), next: "/" }))))).toBe("/");
+    await ageAppCodes(olga.id);
+    const thief = await directClient(taken.jar);
+
+    // The owner gives a code on their own device, then the other session tries to remove the authenticator.
+    expect((await serviceClient(owner.jar).auth.mfa.challengeAndVerify({ factorId: owner.factorId, code: totp(owner.key) })).error).toBeNull();
+    expect((await thief.auth.mfa.unenroll({ factorId: owner.factorId })).error?.status).toBe(500);
+    expect(await counts(olga.id)).toMatchObject({ sessions: 2, verified: 1 });
+
+    // It signs every other session out, the owner's included, and is the account's only one: still refused without a code of its own.
+    expect((await thief.auth.signOut({ scope: "others" })).error).toBeNull();
+    expect(await counts(olga.id)).toMatchObject({ sessions: 1, verified: 1 });
+    expect((await thief.auth.mfa.unenroll({ factorId: owner.factorId })).error?.status).toBe(500);
+    expect(await counts(olga.id)).toMatchObject({ sessions: 1, factors: 1, verified: 1 });
+  });
+
+  it("turns off through the app with a current code, signing the other sessions out, and refuses a wrong one", async () => {
     const gina = await account("gina");
     const on = await turnOn(await signIn(gina));
-    await sql`update auth.mfa_challenges set verified_at = now() - interval '6 minutes' where factor_id = ${on.factorId}`;
+    // Another device, signed in with both codes.
+    const other = await signIn(gina);
+    expect(await redirectOf(() => withJar(other.jar, () => verifyAppCode({}, form({ code: totp(on.key), next: "/" }))))).toBe("/");
+    // No code from either session in the last 5 minutes: the app must check one itself.
+    await ageAppCodes(gina.id);
+    const bBefore = { counts: await counts(b.id), rows: await rows(b.id) };
     expect(await withJar(on.jar, () => second.turnOffSecondStep(gina.id, wrongCode(on.key)))).toEqual({ ok: false, error: "wrong" });
     expect(await withJar(on.jar, () => second.turnOffSecondStep(gina.id, "12345"))).toEqual({ ok: false, error: "wrong" });
-    const before = await counts(gina.id);
-    expect(before.verified).toBe(1);
+    expect(await counts(gina.id)).toEqual({ sessions: 2, factors: 1, verified: 1 });
+
     expect(await withJar(on.jar, () => second.turnOffSecondStep(gina.id, totp(on.key)))).toEqual({ ok: true });
-    expect(await counts(gina.id)).toEqual({ sessions: before.sessions, factors: 0, verified: 0 });
+    // Only the session that turned it off is left; the other device is signed out.
+    expect(await counts(gina.id)).toEqual({ sessions: 1, factors: 0, verified: 0 });
+    expect((await withToken(sessionOf(other.jar).access_token).from("items").select("id")).error?.code).toBe("session_ended");
+    expect((await withToken(sessionOf(on.jar).access_token).from("items").select("id")).data?.length).toBe(2);
     expect(await withJar(on.jar, () => second.turnOffSecondStep(gina.id, totp(on.key)))).toEqual({ ok: false, error: "already_off" });
+    // Another account's sessions and rows are untouched.
+    expect(await counts(b.id)).toEqual(bBefore.counts);
+    expect(await rows(b.id)).toEqual(bBefore.rows);
     // A new email-code session reaches everything again.
     const fresh = await signIn(gina);
     expect((await withToken(sessionOf(fresh.jar).access_token).from("items").select("id")).data?.length).toBe(2);
@@ -578,7 +624,7 @@ describe("removing the authenticator app", () => {
     const on = await turnOn(await signIn(hank));
     const bBefore = await counts(b.id);
     // A lost phone: no code from it in the last 5 minutes.
-    await sql`update auth.mfa_challenges set verified_at = now() - interval '6 minutes' where factor_id = ${on.factorId}`;
+    await ageAppCodes(hank.id);
     const viaKey = await admin.auth.admin.mfa.deleteFactor({ id: on.factorId, userId: hank.id });
     expect(viaKey.error).not.toBeNull();
     expect(await counts(hank.id)).toMatchObject({ verified: 1 });
@@ -594,9 +640,11 @@ describe("removing the authenticator app", () => {
     const back = await signIn(hank);
     expect((await withToken(sessionOf(back.jar).access_token).from("items").select("id")).data?.length).toBe(2);
 
-    // An account with a verified authenticator can be deleted.
+    // An account with a verified authenticator can be deleted, with no recent code.
     const ivy = await account("ivy");
     await turnOn(await signIn(ivy));
+    await signIn(ivy);
+    await ageAppCodes(ivy.id);
     const deleted = await admin.auth.admin.deleteUser(ivy.id);
     expect(deleted.error).toBeNull();
     expect((await sql`select count(*)::int as n from auth.users where id = ${ivy.id}`)[0].n).toBe(0);

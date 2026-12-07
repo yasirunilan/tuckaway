@@ -1,5 +1,5 @@
 -- The authenticator app as a second step at sign-in (USE-49, threats 150 to
--- 158; decided by the owner on 7 December 2026, decisions 76 to 78).
+-- 158; decided by the owner on 7 December 2026, decisions 76 to 78 and 96).
 --
 --   * guard.second_factor_given: the rule. An account with a verified
 --     authenticator gets nothing until the session has given a code from it
@@ -11,12 +11,12 @@
 --   * public.session_state: the proxy's probe, in place of session_is_live
 --   * three triggers on the sign-in service's own tables: the app code must
 --     follow the email code within 15 minutes, an account has one
---     authenticator, and removing it through the service needs a code given in
---     the last 5 minutes
+--     authenticator, and removing it through the service needs the account's
+--     only live session to have given a code itself in the last 5 minutes
 --
 -- The rule reads the access token's `aal` claim, the documented interface,
--- and not auth.sessions.aal: a copy of a session's email-code token stays
--- refused after that session is raised. Rollback: drop the triggers and their
+-- and not auth.sessions.aal: a copy of a session's email-code access token
+-- stays refused after that session is raised. Rollback: drop the triggers and their
 -- functions, the guard policies, session_state, request_allowed and
 -- second_factor_given; restore items_files_live_session, session_is_live and
 -- the check_request of 20261206230000_session_liveness.sql.
@@ -236,22 +236,33 @@ create trigger one_authenticator
   before update of status on auth.mfa_factors
   for each row execute function private.one_authenticator();
 
--- A verified authenticator removed through the sign-in service without a code
--- of it verified in the last 5 minutes (decision 78, threat 154). The
--- service's secret-key "delete factor" call meets it too, so the README's
--- recovery uses the dashboard's SQL Editor, which runs as another role. The
--- account's own deletion cascades here after its row is gone, and is let
--- through. Unverified ones are never held back: the service removes those
--- itself.
+-- A verified authenticator removed through the sign-in service, unless the
+-- account has exactly one live session and that session gave an app code
+-- itself in the last 5 minutes (decision 96, which amends decision 78; threat
+-- 154). The service lets only a live session of the account remove a factor,
+-- so that one session is the caller: a stolen session cannot use a code the
+-- owner gave on another device. Turning it off in the app signs the other
+-- sessions out first. The service's secret-key "delete factor" call meets the
+-- rule too, so the README's recovery uses the dashboard's SQL Editor, which
+-- runs as another role. The account's own deletion cascades here after its
+-- row is gone, and is let through. Unverified ones are never held back: the
+-- service removes those itself.
 create function private.removal_needs_code() returns trigger
   language plpgsql set search_path = '' as $$
 begin
   if old.status::text = 'verified'
      and current_user = 'supabase_auth_admin'
      and exists (select 1 from auth.users u where u.id = old.user_id)
-     and not exists (
-       select 1 from auth.mfa_challenges c
-       where c.factor_id = old.id and c.verified_at > now() - interval '5 minutes') then
+     and not (
+       (select count(*) from auth.sessions s
+         where s.user_id = old.user_id and (s.not_after is null or s.not_after > now())) = 1
+       and exists (
+         select 1 from auth.sessions s
+         join auth.mfa_amr_claims c on c.session_id = s.id
+         where s.user_id = old.user_id
+           and (s.not_after is null or s.not_after > now())
+           and c.authentication_method = 'totp'
+           and c.updated_at > now() - interval '5 minutes')) then
     raise exception 'removal_needs_code';
   end if;
   return old;

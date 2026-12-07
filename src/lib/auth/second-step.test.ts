@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   enroll: vi.fn(),
   unenroll: vi.fn(),
   challengeAndVerify: vi.fn(),
+  signOutSessions: vi.fn(),
 }));
 
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
@@ -18,6 +19,7 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: {
       getClaims: mocks.getClaims,
+      admin: { signOut: mocks.signOutSessions },
       mfa: { listFactors: mocks.listFactors, enroll: mocks.enroll, unenroll: mocks.unenroll, challengeAndVerify: mocks.challengeAndVerify },
     },
   }),
@@ -34,6 +36,8 @@ const KEY = ["MZXW", "6YTB", "OI33", "QZLT"].join("").repeat(2);
 const SVG = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
 const URI = `otpauth://totp/Tuckaway:owner@example.com?algorithm=SHA1&digits=6&issuer=Tuckaway&period=30&secret=${KEY}`;
 const CODE = "123456";
+// The access token of the session a check raised: made up, and built from parts.
+const RAISED = ["head", "raised", "sign"].join(".");
 const minutesAgo = (minutes: number) => [{ method: "otp", timestamp: Math.floor((Date.now() - minutes * 60_000) / 1000) }];
 const factor = (id: string, status: "verified" | "unverified", type = "totp") => ({ id, factor_type: type, status, created_at: "2026-12-07T10:00:00Z", updated_at: "2026-12-07T10:00:00Z" });
 const authError = (status: number, code?: string) => ({ __isAuthError: true, name: status >= 500 || status === 0 ? "AuthRetryableFetchError" : "AuthApiError", status, code, message: `${CODE} ${KEY} ${FACTOR}` });
@@ -48,7 +52,8 @@ beforeEach(() => {
   mocks.listFactors.mockResolvedValue({ data: { all: [] }, error: null });
   mocks.enroll.mockResolvedValue({ data: { id: FACTOR, type: "totp", friendly_name: "Authenticator app", totp: { qr_code: `data:image/svg+xml;utf-8,${SVG}`, secret: KEY, uri: URI } }, error: null });
   mocks.unenroll.mockResolvedValue({ data: { id: FACTOR }, error: null });
-  mocks.challengeAndVerify.mockResolvedValue({ data: {}, error: null });
+  mocks.challengeAndVerify.mockResolvedValue({ data: { access_token: RAISED, refresh_token: "r", token_type: "bearer", expires_in: 3600, user: { id: OWNER } }, error: null });
+  mocks.signOutSessions.mockResolvedValue({ data: null, error: null });
 });
 
 afterEach(() => {
@@ -233,11 +238,15 @@ describe("turnOffSecondStep", () => {
     mocks.listFactors.mockResolvedValue({ data: { all: [factor(FACTOR, "verified")] }, error: null });
   });
 
-  it("checks a current code and removes the authenticator in this one call, in that order", async () => {
+  it("checks a current code, signs the other sessions out and removes the authenticator in this one call, in that order", async () => {
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: true });
     expect(mocks.challengeAndVerify).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR, code: CODE });
+    // With the token of the session the check raised: the service ends that account's other sessions and no one else's.
+    expect(mocks.signOutSessions).toHaveBeenCalledExactlyOnceWith(RAISED, "others");
     expect(mocks.unenroll).toHaveBeenCalledExactlyOnceWith({ factorId: FACTOR });
-    expect(mocks.challengeAndVerify.mock.invocationCallOrder[0]).toBeLessThan(mocks.unenroll.mock.invocationCallOrder[0]);
+    const [checked, signedOut, removed] = [mocks.challengeAndVerify, mocks.signOutSessions, mocks.unenroll].map((mock) => mock.mock.invocationCallOrder[0]);
+    expect(checked).toBeLessThan(signedOut);
+    expect(signedOut).toBeLessThan(removed);
   });
 
   it("removes nothing without a right code", async () => {
@@ -246,7 +255,33 @@ describe("turnOffSecondStep", () => {
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "wrong" });
     mocks.challengeAndVerify.mockResolvedValue({ data: null, error: authError(429, "over_request_rate_limit") });
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "busy" });
+    expect(mocks.signOutSessions).not.toHaveBeenCalled();
     expect(mocks.unenroll).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [401, "signed_out"],
+    [403, "signed_out"],
+    [404, "signed_out"],
+    [429, "failed"],
+    [500, "failed"],
+  ] as const)("removes nothing when signing the other sessions out answers %i, and says %s", async (status, error) => {
+    mocks.signOutSessions.mockResolvedValue({ data: null, error: authError(status, status === 429 ? "over_request_rate_limit" : undefined) });
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error });
+    expect(mocks.unenroll).not.toHaveBeenCalled();
+  });
+
+  it("signs nothing out and removes nothing when the check's reply holds no session", async () => {
+    mocks.challengeAndVerify.mockResolvedValue({ data: {}, error: null });
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed" });
+    expect(mocks.signOutSessions).not.toHaveBeenCalled();
+    expect(mocks.unenroll).not.toHaveBeenCalled();
+  });
+
+  it("logs no token", async () => {
+    mocks.signOutSessions.mockResolvedValue({ data: null, error: { ...authError(500, "unexpected_failure"), message: RAISED } });
+    await turnOffSecondStep(OWNER, CODE);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(RAISED);
   });
 
   it("says already off when there is no authenticator app", async () => {
@@ -255,7 +290,7 @@ describe("turnOffSecondStep", () => {
     expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
   });
 
-  it("says failed, still on, when the removal itself fails", async () => {
+  it("says failed, still on, when the removal itself fails, as when another device signs in between the steps", async () => {
     mocks.unenroll.mockResolvedValue({ data: null, error: authError(500, "unexpected_failure") });
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed" });
   });

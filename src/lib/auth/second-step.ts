@@ -69,19 +69,39 @@ async function sessionClaims(supabase: SupabaseClient): Promise<Record<string, u
   }
 }
 
+/** What is used of the service's reply to a checked code: the raised session's access token. */
+const raisedSchema = z.object({ access_token: z.string().min(1) });
+
 /**
  * Ask the service for a challenge and check `code` against it, in one server
  * call, so both leave from the same address (the service requires it). A
- * mismatched address or an expired challenge is tried once more.
+ * mismatched address or an expired challenge is tried once more. On success,
+ * the access token of the session the check raised, if the reply has one.
  */
-async function checkCode(supabase: SupabaseClient, factorId: string, code: string): Promise<"ok" | CheckAnswer> {
+async function checkCode(supabase: SupabaseClient, factorId: string, code: string): Promise<{ answer: "ok"; accessToken: string | null } | { answer: CheckAnswer }> {
   for (let attempt = 0; ; attempt += 1) {
-    const { error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
-    if (!error) return "ok";
+    const { data, error } = await supabase.auth.mfa.challengeAndVerify({ factorId, code });
+    if (!error) {
+      const raised = raisedSchema.safeParse(data);
+      return { answer: "ok", accessToken: raised.success ? raised.data.access_token : null };
+    }
     if (attempt === 0 && typeof error.code === "string" && RETRY_ONCE.has(error.code)) continue;
     logSecondStepFailure("Authenticator code check", error);
-    return readCheckError(error);
+    return { answer: readCheckError(error) };
   }
+}
+
+/**
+ * The account's other sessions end, with this session's own token: the
+ * service ends the sessions of whoever the token belongs to, and no one
+ * else's. Its answer is read as "Sign out everywhere" reads its own.
+ */
+async function signOutOtherSessions(supabase: SupabaseClient, accessToken: string | null): Promise<"ok" | "signed_out" | "failed"> {
+  if (!accessToken) return "failed";
+  const { error } = await supabase.auth.admin.signOut(accessToken, "others");
+  if (!error) return "ok";
+  logSecondStepFailure("Authenticator removal, other sessions", error);
+  return error.status === 401 || error.status === 403 || error.status === 404 ? "signed_out" : "failed";
 }
 
 export type ReadSecondStepResult = { ok: true; status: SecondStepStatus } | { ok: false; error: Refusal | "failed" };
@@ -190,7 +210,7 @@ export async function confirmSecondStep(owner: unknown, factorId: unknown, code:
     if (listed.factors.some(isAuthenticatorApp)) return { ok: false, error: "already_on" };
     if (!listed.factors.some((factor) => factor.id === id.data)) return { ok: false, error: "setup_gone" };
 
-    const checked = await checkCode(supabase, id.data, typed.data);
+    const { answer: checked } = await checkCode(supabase, id.data, typed.data);
     if (checked === "ok") return { ok: true };
     if (checked === "wrong" || checked === "busy") return { ok: false, error: checked };
     if (checked === "factor_gone") return { ok: false, error: "setup_gone" };
@@ -240,10 +260,13 @@ export async function cancelSecondStepSetup(owner: unknown, factorId: unknown): 
 export type TurnOffSecondStepResult = { ok: true } | { ok: false; error: Refusal | "wrong" | "busy" | "already_off" | "failed" };
 
 /**
- * Turn the authenticator app off with a current code from it: the code is
- * checked and the authenticator removed in this one call, because the
- * database lets the service remove it only within 5 minutes of a code.
- * Nothing is signed out.
+ * Turn the authenticator app off with a current code from it, in three steps
+ * in this one call: the code is checked, the account's other sessions are
+ * signed out, and the authenticator is removed (decision 96). The database
+ * lets the service remove it only for the account's one live session, and
+ * only within 5 minutes of a code that session gave itself (threat 154). If
+ * another device signs in between the steps, this answers "failed", and it
+ * can be tried again.
  */
 export async function turnOffSecondStep(owner: unknown, code: unknown): Promise<TurnOffSecondStepResult> {
   const caller = await checkCaller(owner);
@@ -259,10 +282,13 @@ export async function turnOffSecondStep(owner: unknown, code: unknown): Promise<
     if (!factor) return { ok: false, error: "already_off" };
 
     const checked = await checkCode(supabase, factor.id, typed.data);
-    if (checked === "wrong" || checked === "busy") return { ok: false, error: checked };
-    if (checked === "factor_gone") return { ok: false, error: "already_off" };
-    if (checked === "gone") return { ok: false, error: "signed_out" };
-    if (checked !== "ok") return { ok: false, error: "failed" };
+    if (checked.answer === "wrong" || checked.answer === "busy") return { ok: false, error: checked.answer };
+    if (checked.answer === "factor_gone") return { ok: false, error: "already_off" };
+    if (checked.answer === "gone") return { ok: false, error: "signed_out" };
+    if (checked.answer !== "ok") return { ok: false, error: "failed" };
+
+    const others = await signOutOtherSessions(supabase, checked.accessToken);
+    if (others !== "ok") return { ok: false, error: others };
 
     const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
     if (error) {
