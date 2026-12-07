@@ -21,12 +21,14 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
 export function TextField({ id, label, helper, error, notice, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
   const message = error || notice;
+  // The side padding is in px, not rem, so it does not double with the text
+  // size: at 200% text on a 320px screen a 6-digit code still fits (USE-75).
   // One pixel less padding with the 2px border, so the text does not move. A
   // field in error keeps its red border when focused, so focus shows as an
   // outline around it instead.
   const border = error
     ? "border-2 border-danger px-[15px] outline-accent focus:outline-2 focus:outline-offset-2"
-    : "border border-border-strong px-4 outline-none focus:border-2 focus:border-accent focus:px-[15px]";
+    : "border border-border-strong px-[16px] outline-none focus:border-2 focus:border-accent focus:px-[15px]";
 
   return (
     <div className="flex flex-col">
