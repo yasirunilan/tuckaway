@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
@@ -27,6 +28,11 @@ export default function AppCodePage({ searchParams }: PageProps<"/sign-in/app-co
 }
 
 async function Step({ searchParams }: Pick<PageProps<"/sign-in/app-code">, "searchParams">) {
+  // Reading the session and the time limit compares times with the clock, so
+  // they belong to a real request. Without this, Next.js also runs them while
+  // prerendering, where the cookies are already known, and logs the clock
+  // read as an error on every load (tests/built/prerender.test.ts).
+  await io();
   const { next } = await searchParams;
   // Passed through as typed; the server checks it before redirecting.
   const leadsTo = typeof next === "string" ? next : "";
