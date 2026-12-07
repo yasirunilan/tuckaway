@@ -105,7 +105,7 @@ Out of scope: an attacker who controls the deployer's own hosting accounts, and 
 
 ### Sign-in codes
 
-USE-31 makes every request for a code harmless instead of trying to tell the owner's requests from a stranger's (threat 36). An address has at most one live code; while it is live, a request is refused before anything is sent; every email a request can cause carries a working code; and the browser asks for codes itself. These are the threats that design brings, and its limits.
+USE-31 makes every request for a code harmless instead of trying to tell the owner's requests from a stranger's (threat 36). An address has at most one live code; while it is live, a request is refused before anything is sent; every email a request can cause carries a code, and when requests arrive together only one of their codes works (threat 149, accepted by the owner on 7 December 2026, decision 74); and the browser asks for codes itself. These are the threats that design brings, and its limits.
 
 | # | Threat | Measure | State |
 |---|---|---|---|
