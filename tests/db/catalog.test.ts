@@ -105,14 +105,41 @@ describe("every table, including ones added in future", () => {
     );
   });
 
-  it("only has policies that compare user_id with the signed-in user", async () => {
+  it("only has permissive policies that compare user_id with the signed-in user", async () => {
     const policies = await sql`
       select tablename, policyname, roles::text[] as roles, coalesce(qual, with_check) as rule
-      from pg_policies where schemaname = 'public'`;
+      from pg_policies where schemaname = 'public' and permissive = 'PERMISSIVE'`;
     expect(policies.length).toBeGreaterThan(0);
     for (const policy of policies) {
       expect(policy.roles, policy.policyname).toEqual(["authenticated"]);
       expect(policy.rule, policy.policyname).toMatch(/auth\.uid\(\).*= user_id/);
+    }
+  });
+
+  // USE-49 (and USE-48's session check): a second layer beside the Data API's
+  // pre-request, which is a role setting that a restore can lose. Every table
+  // a signed-in user can reach in any way carries exactly one restrictive
+  // policy asking both rules, for every command; a table nobody signed in can
+  // reach has none. A new table that gives signed-in users a privilege fails
+  // here until it has its guard.
+  it("guards every table a signed-in user can reach with exactly one restrictive policy, and no other table", async () => {
+    const tables = await sql`
+      select c.relname as table,
+             has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+               or has_any_column_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, REFERENCES') as reachable,
+             coalesce((select json_agg(json_build_object('name', p.policyname, 'cmd', p.cmd, 'roles', p.roles::text[], 'qual', p.qual, 'with_check', p.with_check) order by p.policyname)
+                         from pg_policies p
+                        where p.schemaname = 'public' and p.tablename = c.relname and p.permissive = 'RESTRICTIVE'), '[]'::json) as restrictive
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('r', 'p')
+      order by c.relname`;
+    const reachable = tables.filter((row) => row.reachable).map((row) => row.table);
+    // Positive case: the tables a signed-in user reads and writes are here.
+    expect(reachable).toEqual(["capture_tokens", "imports", "item_content", "item_deletions", "item_embeddings", "items", "usage", "user_settings"]);
+    const rule = "( SELECT guard.request_allowed() AS request_allowed)";
+    for (const row of tables) {
+      const expected = row.reachable ? [{ name: `${row.table}_guard`, cmd: "ALL", roles: ["authenticated"], qual: rule, with_check: rule }] : [];
+      expect(row.restrictive, row.table).toEqual(expected);
     }
   });
 });
@@ -141,7 +168,7 @@ describe("the rest of the schema", () => {
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer", definer: false },
-    { name: "session_is_live", arguments: "", definer: false },
+    { name: "session_state", arguments: "", definer: false },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
@@ -231,6 +258,37 @@ describe("the rest of the schema", () => {
     ]);
   });
 
+  // USE-49: the app code must follow the email code within 15 minutes, an
+  // account has one authenticator, and removing it through the sign-in
+  // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
+  it("has exactly the reviewed triggers on the sign-in service's sessions and authenticators, each for the service only", async () => {
+    const triggers = await sql`
+      select t.tgrelid::regclass::text as "table", t.tgname as name, p.oid::regprocedure::text as function,
+             pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid in ('auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.mfa_challenges'::regclass, 'auth.mfa_amr_claims'::regclass)
+        and not t.tgisinternal
+      order by 1, 2`;
+    expect(triggers.map((row) => ({ table: row.table, name: row.name, function: row.function }))).toEqual([
+      { table: "auth.mfa_factors", name: "one_authenticator", function: "private.one_authenticator()" },
+      { table: "auth.mfa_factors", name: "removal_needs_code", function: "private.removal_needs_code()" },
+      { table: "auth.sessions", name: "second_step_in_time", function: "private.second_step_in_time()" },
+    ]);
+    const definitions = triggers.map((row) => row.definition as string);
+    expect(definitions[0]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[1]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[2]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
+
+    const runners = await sql`
+      select f.name, r.rolname, has_function_privilege(r.rolname, f.name::regprocedure, 'execute') as allowed
+      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()']) as f(name)
+      cross join pg_roles r
+      where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin')
+      order by 1, 2`;
+    for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
+    expect(runners).toHaveLength(12);
+  });
+
   it("gives the clean-up's two functions exactly their reviewed parameters, with the caller's rights", async () => {
     // tests/db/image-cleanup.test.ts holds their cross-account tests (USE-58).
     const functions = await sql`
@@ -286,15 +344,17 @@ describe("the rest of the schema", () => {
     }
   });
 
-  // USE-48: storage does not run the Data API's pre-request, so one
-  // restrictive policy refuses an ended session's token for every command.
-  // Written with `(select ...)` so it runs once per statement, not per row.
-  it("refuses an ended session's token in storage, for every command, with exactly one restrictive policy", async () => {
+  // USE-48 and USE-49: storage does not run the Data API's pre-request, so one
+  // restrictive policy refuses an ended session's token, and one that has
+  // given only the email code on an account with an authenticator app, for
+  // every command. Written with `(select ...)` so it runs once per statement,
+  // not per row.
+  it("refuses an ended or email-code session's token in storage, for every command, with exactly one restrictive policy", async () => {
     const policies = await sql`
       select policyname, cmd, roles::text[] as roles, qual, with_check
       from pg_policies where schemaname = 'storage' and tablename = 'objects' and permissive = 'RESTRICTIVE'`;
     expect(policies.map((policy) => ({ ...policy }))).toEqual([
-      { policyname: "items_files_live_session", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.session_live() AS session_live)", with_check: "( SELECT guard.session_live() AS session_live)" },
+      { policyname: "items_files_guard", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
     ]);
   });
 });
@@ -305,7 +365,7 @@ describe("the session check (USE-48)", () => {
     expect(rolconfig).toContain("pgrst.db_pre_request=guard.check_request");
   });
 
-  it("keeps guard to exactly its two functions, with owner's rights and a pinned search path", async () => {
+  it("keeps guard to exactly its four functions, with owner's rights and a pinned search path", async () => {
     const functions = await sql`
       select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, p.prosecdef as definer,
              exists (select 1 from unnest(coalesce(p.proconfig, '{}')) setting where setting = 'search_path=""') as pinned
@@ -313,24 +373,31 @@ describe("the session check (USE-48)", () => {
       where n.nspname = 'guard' order by p.proname`;
     expect(functions.map((row) => ({ ...row }))).toEqual([
       { name: "check_request", arguments: "", definer: true, pinned: true },
+      { name: "request_allowed", arguments: "", definer: true, pinned: true },
+      { name: "second_factor_given", arguments: "", definer: true, pinned: true },
       { name: "session_live", arguments: "", definer: true, pinned: true },
     ]);
   });
 
-  it("lets each API role run the pre-request, only signed-in users ask the rule, and nobody else reaches the schema", async () => {
+  it("lets each API role run the pre-request, only signed-in users ask the rules, and nobody else reaches the schema", async () => {
     const rows = await sql`
       select r.role,
              has_schema_privilege(r.role, 'guard', 'usage') as usage,
              has_schema_privilege(r.role, 'guard', 'create') as create,
              has_function_privilege(r.role, 'guard.check_request()', 'execute') as check_request,
              has_function_privilege(r.role, 'guard.session_live()', 'execute') as session_live,
-             has_function_privilege(r.role, 'public.session_is_live()', 'execute') as probe
+             has_function_privilege(r.role, 'guard.second_factor_given()', 'execute') as second_factor_given,
+             has_function_privilege(r.role, 'guard.request_allowed()', 'execute') as request_allowed,
+             has_function_privilege(r.role, 'public.session_state()', 'execute') as probe
       from (values ('anon'), ('authenticated'), ('service_role')) as r(role) order by r.role`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
-      { role: "anon", usage: true, create: false, check_request: true, session_live: false, probe: false },
-      { role: "authenticated", usage: true, create: false, check_request: true, session_live: true, probe: true },
-      { role: "service_role", usage: true, create: false, check_request: true, session_live: false, probe: false },
+      { role: "anon", usage: true, create: false, check_request: true, session_live: false, second_factor_given: false, request_allowed: false, probe: false },
+      { role: "authenticated", usage: true, create: false, check_request: true, session_live: true, second_factor_given: true, request_allowed: true, probe: true },
+      { role: "service_role", usage: true, create: false, check_request: true, session_live: false, second_factor_given: false, request_allowed: false, probe: false },
     ]);
+    // The old probe is gone, not left beside the new one with its grants.
+    const [{ old }] = await sql`select count(*)::int as old from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'session_is_live'`;
+    expect(old).toBe(0);
     const open = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'guard'

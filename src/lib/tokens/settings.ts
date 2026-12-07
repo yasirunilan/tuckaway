@@ -4,6 +4,8 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { readSecondStepStatus } from "@/lib/auth/second-step-read";
+import { signedInAt, type SecondStepStatus } from "@/lib/auth/second-step-state";
 import { requireUser } from "@/lib/auth/session";
 import { signInIfEnded } from "@/lib/auth/session-live";
 import { searchSendsQueries } from "@/lib/search/meaning";
@@ -25,6 +27,10 @@ export type SettingsPage = {
   skipAiByDefault: boolean | null;
   /** Whether search sends what is typed to the embedding provider: "New items" says so when it does. */
   searchSendsQueries: boolean;
+  /** Whether the authenticator app is on (USE-49), or null when it could not be read. Never drawn as off when unknown. */
+  secondStep: SecondStepStatus | null;
+  /** When this session's email sign-in happened (milliseconds), or null when the session does not say: setup asks for a recent one. */
+  signedInAt: number | null;
   /** When the list was read: "Last used" is worded from this moment and does not tick. */
   loadedAt: number;
 };
@@ -44,15 +50,27 @@ export async function loadSettings(): Promise<SettingsPage> {
   const user = await requireUser();
   const supabase = await createClient();
   let email: string | null = null;
+  let since: number | null = null;
   try {
     const { data } = await supabase.auth.getClaims();
     const claimed = data?.claims.email;
     email = typeof claimed === "string" && claimed.length > 0 ? claimed : null;
+    since = signedInAt(data?.claims.amr);
   } catch {
-    // The address is a courtesy; the page works without it.
+    // The address is a courtesy; the page works without it. Without the
+    // sign-in's time, a setup asks for a fresh sign-in first.
   }
-  const [tokens, skipAiByDefault] = await Promise.all([readTokens(supabase, user.id), readSkipAiByDefault(supabase, user.id)]);
+  const [tokens, skipAiByDefault, secondStep] = await Promise.all([readTokens(supabase, user.id), readSkipAiByDefault(supabase, user.id), readSecondStepStatus(supabase)]);
   // A read that failed because the session ended goes to sign-in, not to the page's error states.
-  if (tokens === null || skipAiByDefault === null) await signInIfEnded();
-  return { owner: user.id, email, tokens, skipAiByDefault: skipAiByDefault?.skipAiByDefault ?? null, searchSendsQueries: searchSendsQueries(), loadedAt: Date.now() };
+  if (tokens === null || skipAiByDefault === null || secondStep === null) await signInIfEnded();
+  return {
+    owner: user.id,
+    email,
+    tokens,
+    skipAiByDefault: skipAiByDefault?.skipAiByDefault ?? null,
+    searchSendsQueries: searchSendsQueries(),
+    secondStep,
+    signedInAt: since,
+    loadedAt: Date.now(),
+  };
 }

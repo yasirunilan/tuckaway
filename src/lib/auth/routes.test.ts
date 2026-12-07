@@ -1,14 +1,35 @@
 import { describe, expect, it } from "vitest";
 
-import { decideRoute, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, trailingSlashTarget } from "./routes";
+import { APP_CODE_PATH, appCodePathFor, decideRoute, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, signInAgainPathFor, signInPathFor, trailingSlashTarget } from "./routes";
 
 describe("safeNextPath", () => {
   it.each([
     ["/", "/"],
     ["/items/1?x=1", "/items/1?x=1"],
     ["/search?q=a%20b", "/search?q=a%20b"],
-    ["/items/1#notes", "/items/1"],
+    // USE-49: a fragment that names a section is kept, so "Sign in again" comes back to it.
+    ["/settings#sign-in", "/settings#sign-in"],
+    ["/items/1#notes", "/items/1#notes"],
+    ["/settings?x=1#sign-in", "/settings?x=1#sign-in"],
+    [`/settings#a${"b".repeat(39)}`, `/settings#a${"b".repeat(39)}`],
   ])("keeps the same-site path %s", (input, expected) => {
+    expect(safeNextPath(input)).toBe(expected);
+  });
+
+  // Any other fragment is dropped and the path kept: the fragment is never
+  // sent to the server, and the page compares it with a fixed list.
+  it.each([
+    ["/settings#Sign-in", "/settings"],
+    ["/settings#1sign-in", "/settings"],
+    ["/settings#sign_in", "/settings"],
+    ["/settings#sign-in/x", "/settings"],
+    ["/settings#%3Cimg%3E", "/settings"],
+    ["/settings#", "/settings"],
+    ["/settings##sign-in", "/settings"],
+    ["/settings#sign in", "/settings"],
+    [`/settings#a${"b".repeat(40)}`, "/settings"],
+    ["/items/1?x=1#'onload", "/items/1?x=1"],
+  ])("drops the fragment of %s and keeps the path", (input, expected) => {
     expect(safeNextPath(input)).toBe(expected);
   });
 
@@ -22,6 +43,13 @@ describe("safeNextPath", () => {
     ["the sign-in page", "/sign-in"],
     ["the sign-in page with a query", "/sign-in?next=/"],
     ["the sign-in page with a trailing slash", "/sign-in/"],
+    // USE-49: nothing under the sign-in page is a place to land.
+    ["the app-code step", "/sign-in/app-code"],
+    ["the app-code step with its own next", "/sign-in/app-code?next=%2Fsettings"],
+    ["the app-code step with a trailing slash", "/sign-in/app-code/"],
+    ["an address under the sign-in page", "/sign-in/anything"],
+    ["the app-code step with an encoded slash", "/sign-in%2Fapp-code"],
+    ["the sign-in page with a fragment", "/sign-in#sign-in"],
     ["an empty string", ""],
     ["a tab", "/\t/evil.example"],
     ["a line break", "/items\n/1"],
@@ -51,47 +79,47 @@ describe("safeNextPath", () => {
 
 describe("decideRoute", () => {
   it("sends a signed-out visitor on the home page to sign-in", () => {
-    expect(decideRoute("/", false)).toEqual({ action: "redirect", to: "/sign-in" });
+    expect(decideRoute("/", "none")).toEqual({ action: "redirect", to: "/sign-in" });
   });
 
   // A device with a capture token has no session, so this is what it gets too.
   it("sends a signed-out visitor on the settings page to sign-in, and back to settings after", () => {
-    expect(decideRoute("/settings", false)).toEqual({ action: "redirect", to: "/sign-in?next=%2Fsettings" });
-    expect(decideRoute("/settings", true)).toEqual({ action: "continue" });
+    expect(decideRoute("/settings", "none")).toEqual({ action: "redirect", to: "/sign-in?next=%2Fsettings" });
+    expect(decideRoute("/settings", "complete")).toEqual({ action: "continue" });
   });
 
   it("sends a signed-out visitor on an unknown path to sign-in and remembers the path", () => {
-    expect(decideRoute("/anything/at/all", false, "?x=1")).toEqual({
+    expect(decideRoute("/anything/at/all", "none", "?x=1")).toEqual({
       action: "redirect",
       to: "/sign-in?next=%2Fanything%2Fat%2Fall%3Fx%3D1",
     });
   });
 
   it("does not remember a path that would leave the site", () => {
-    expect(decideRoute("//evil.example", false)).toEqual({ action: "redirect", to: "/sign-in" });
+    expect(decideRoute("//evil.example", "none")).toEqual({ action: "redirect", to: "/sign-in" });
   });
 
   it.each(["/api", "/api/x", "/api/items/1", "/api/export", "/api/export/items", "/api/export/links"])("answers a signed-out call to %s with 401, not a redirect", (path) => {
-    expect(decideRoute(path, false)).toEqual({ action: "unauthorized" });
+    expect(decideRoute(path, "none")).toEqual({ action: "unauthorized" });
   });
 
   it("does not treat a page that merely starts with /api as an endpoint", () => {
-    expect(decideRoute("/apiary", false).action).toBe("redirect");
+    expect(decideRoute("/apiary", "none").action).toBe("redirect");
   });
 
   it("lets a signed-out visitor open the sign-in page", () => {
-    expect(decideRoute("/sign-in", false)).toEqual({ action: "continue" });
-    expect(decideRoute("/sign-in/", false)).toEqual({ action: "continue" });
+    expect(decideRoute("/sign-in", "none")).toEqual({ action: "continue" });
+    expect(decideRoute("/sign-in/", "none")).toEqual({ action: "continue" });
   });
 
   it("sends a signed-in user away from the sign-in page", () => {
-    expect(decideRoute("/sign-in", true)).toEqual({ action: "redirect", to: "/" });
+    expect(decideRoute("/sign-in", "complete")).toEqual({ action: "redirect", to: "/" });
   });
 
   it.each(["/sign-in-extra", "/sign-in/extra", "/sign-inn", "/x/sign-in"])(
     "does not treat %s as public",
     (path) => {
-      expect(decideRoute(path, false).action).toBe("redirect");
+      expect(decideRoute(path, "none").action).toBe("redirect");
     },
   );
 
@@ -99,16 +127,16 @@ describe("decideRoute", () => {
   it.each(["/_next/staticfoo", "/_next/imagefoo", "/favicon.icoX", "/favicon.ico/extra"])(
     "sends a signed-out visitor on %s to sign-in",
     (path) => {
-      expect(decideRoute(path, false).action).toBe("redirect");
+      expect(decideRoute(path, "none").action).toBe("redirect");
     },
   );
 
   // The worker trigger is called by a scheduler with a secret, not by a
   // signed-in browser, and checks its caller itself.
   it("lets the worker trigger through, signed out or signed in, with or without a query string", () => {
-    expect(decideRoute("/api/worker/run", false)).toEqual({ action: "continue" });
-    expect(decideRoute("/api/worker/run", false, "?x=1")).toEqual({ action: "continue" });
-    expect(decideRoute("/api/worker/run", true)).toEqual({ action: "continue" });
+    expect(decideRoute("/api/worker/run", "none")).toEqual({ action: "continue" });
+    expect(decideRoute("/api/worker/run", "none", "?x=1")).toEqual({ action: "continue" });
+    expect(decideRoute("/api/worker/run", "complete")).toEqual({ action: "continue" });
   });
 
   it.each([
@@ -122,11 +150,11 @@ describe("decideRoute", () => {
     "/api/worker//run",
     "/API/worker/run",
   ])("still answers 401 for %s, which only looks like the worker trigger", (path) => {
-    expect(decideRoute(path, false)).not.toEqual({ action: "continue" });
+    expect(decideRoute(path, "none")).not.toEqual({ action: "continue" });
   });
 
   it.each(["/api/worker/run/", "/api/worker/run/x", "/api/worker/runx", "/api/worker"])("answers %s with 401", (path) => {
-    expect(decideRoute(path, false)).toEqual({ action: "unauthorized" });
+    expect(decideRoute(path, "none")).toEqual({ action: "unauthorized" });
   });
 
   // Changed with USE-17: a device with a capture token has no session, so the
@@ -140,19 +168,19 @@ describe("decideRoute", () => {
   });
 
   it("lets a share target POST through signed out, so it is not replayed to sign-in", () => {
-    expect(decideRoute("/share-target", false)).toEqual({ action: "continue" });
-    expect(decideRoute("/share-target", true)).toEqual({ action: "continue" });
+    expect(decideRoute("/share-target", "none")).toEqual({ action: "continue" });
+    expect(decideRoute("/share-target", "complete")).toEqual({ action: "continue" });
   });
 
   it.each(["/share-targets", "/share-target/x", "/x/share-target", "/Share-target"])("still sends a signed-out visitor on %s to sign-in", (path) => {
-    expect(decideRoute(path, false)).toEqual({ action: "redirect", to: expect.stringMatching(/^\/sign-in/) });
+    expect(decideRoute(path, "none")).toEqual({ action: "redirect", to: expect.stringMatching(/^\/sign-in/) });
   });
 
   it("keeps the share page gated, and its share id through sign-in", () => {
     const id = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
-    expect(decideRoute("/share", false, `?id=${id}`)).toEqual({ action: "redirect", to: `/sign-in?next=${encodeURIComponent(`/share?id=${id}`)}` });
+    expect(decideRoute("/share", "none", `?id=${id}`)).toEqual({ action: "redirect", to: `/sign-in?next=${encodeURIComponent(`/share?id=${id}`)}` });
     expect(safeNextPath(`/share?id=${id}`)).toBe(`/share?id=${id}`);
-    expect(decideRoute("/share", true, `?id=${id}`)).toEqual({ action: "continue" });
+    expect(decideRoute("/share", "complete", `?id=${id}`)).toEqual({ action: "continue" });
   });
 
   it("never sends the owner to the share target's fallback after sign-in", () => {
@@ -162,9 +190,9 @@ describe("decideRoute", () => {
   it.each(["/api/capture", "/api/capture/upload"])(
     "lets %s through, signed out or signed in, with or without a query string",
     (path) => {
-      expect(decideRoute(path, false)).toEqual({ action: "continue" });
-      expect(decideRoute(path, false, "?x=1")).toEqual({ action: "continue" });
-      expect(decideRoute(path, true)).toEqual({ action: "continue" });
+      expect(decideRoute(path, "none")).toEqual({ action: "continue" });
+      expect(decideRoute(path, "none", "?x=1")).toEqual({ action: "continue" });
+      expect(decideRoute(path, "complete")).toEqual({ action: "continue" });
     },
   );
 
@@ -185,7 +213,7 @@ describe("decideRoute", () => {
     "/api/items",
   ])("still turns a signed-out caller away from %s, which only looks like a capture endpoint", (path) => {
     // 401 for an endpoint; a path in capitals is not an endpoint and is sent to sign-in.
-    expect(decideRoute(path, false)).toEqual(path.startsWith("/api/") ? { action: "unauthorized" } : { action: "redirect", to: expect.stringMatching(/^\/sign-in/) });
+    expect(decideRoute(path, "none")).toEqual(path.startsWith("/api/") ? { action: "unauthorized" } : { action: "redirect", to: expect.stringMatching(/^\/sign-in/) });
   });
 
   it("never sends the owner to a capture endpoint after sign-in", () => {
@@ -198,7 +226,91 @@ describe("decideRoute", () => {
   });
 
   it.each(["/", "/items/1", "/api/x"])("lets a signed-in user through to %s", (path) => {
-    expect(decideRoute(path, true)).toEqual({ action: "continue" });
+    expect(decideRoute(path, "complete")).toEqual({ action: "continue" });
+  });
+});
+
+// USE-49: a session that has given only the email code, on an account with an
+// authenticator app, reaches the app-code step and the public paths, and
+// nothing else. The proxy passes it on to a public path without its cookies.
+describe("decideRoute for a session that has given only the email code", () => {
+  it.each([
+    ["/", APP_CODE_PATH],
+    ["/settings", `${APP_CODE_PATH}?next=%2Fsettings`],
+    ["/items/1", `${APP_CODE_PATH}?next=%2Fitems%2F1`],
+    ["/import", `${APP_CODE_PATH}?next=%2Fimport`],
+    ["/export", `${APP_CODE_PATH}?next=%2Fexport`],
+    ["/anything/at/all", `${APP_CODE_PATH}?next=%2Fanything%2Fat%2Fall`],
+  ])("sends the page %s to the app-code step, remembering it", (path, to) => {
+    expect(decideRoute(path, "email_code")).toEqual({ action: "redirect", to });
+  });
+
+  it("keeps a share's id through the app-code step", () => {
+    const id = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
+    expect(decideRoute("/share", "email_code", `?id=${id}`)).toEqual({ action: "redirect", to: `${APP_CODE_PATH}?next=${encodeURIComponent(`/share?id=${id}`)}` });
+  });
+
+  it("sends the sign-in page to the app-code step, with the sign-in's own next", () => {
+    expect(decideRoute("/sign-in", "email_code")).toEqual({ action: "redirect", to: APP_CODE_PATH });
+    expect(decideRoute("/sign-in", "email_code", "?next=%2Fsettings")).toEqual({ action: "redirect", to: `${APP_CODE_PATH}?next=%2Fsettings` });
+    expect(decideRoute("/sign-in", "email_code", "?next=https%3A%2F%2Fevil.example")).toEqual({ action: "redirect", to: APP_CODE_PATH });
+  });
+
+  it.each(["/api/items", "/api/items/1", "/api/search", "/api/session", "/api/export", "/api/export/items", "/api/export/links", "/api/imports", "/api", "/api/x"])(
+    "answers the endpoint %s with 401",
+    (path) => {
+      expect(decideRoute(path, "email_code")).toEqual({ action: "unauthorized" });
+    },
+  );
+
+  it.each(["/api/capture", "/api/capture/upload", "/api/worker/run", "/share-target"])("passes the public path %s on (without the session's cookies, in the proxy)", (path) => {
+    expect(decideRoute(path, "email_code")).toEqual({ action: "continue" });
+  });
+
+  it("lets it into the app-code step, and only it", () => {
+    expect(decideRoute(APP_CODE_PATH, "email_code")).toEqual({ action: "continue" });
+    expect(decideRoute(APP_CODE_PATH, "email_code", "?next=%2Fsettings")).toEqual({ action: "continue" });
+  });
+
+  it("does not let a look-alike of the app-code step through", () => {
+    for (const path of ["/sign-in/app-codes", "/sign-in/app-code/x", "/sign-in/App-code", "/sign-in/app-code%2Fx"]) {
+      expect(decideRoute(path, "email_code").action, path).toBe("redirect");
+    }
+  });
+
+  it("sends an address that cannot be decoded to the app-code step, as a signed-out visitor is sent to sign-in", () => {
+    expect(decideRoute("/%zz", "email_code")).toEqual({ action: "redirect", to: APP_CODE_PATH });
+    expect(decideRoute("/api/%zz", "email_code")).toEqual({ action: "unauthorized" });
+  });
+});
+
+describe("decideRoute for the app-code step itself", () => {
+  it("sends a complete session on to where the sign-in was leading, or home", () => {
+    expect(decideRoute(APP_CODE_PATH, "complete")).toEqual({ action: "redirect", to: "/" });
+    expect(decideRoute(APP_CODE_PATH, "complete", "?next=%2Fsettings%23sign-in")).toEqual({ action: "redirect", to: "/settings#sign-in" });
+    expect(decideRoute(APP_CODE_PATH, "complete", "?next=%2F%2Fevil.example")).toEqual({ action: "redirect", to: "/" });
+  });
+
+  it("sends a visitor with no session to the email step, keeping where it leads", () => {
+    expect(decideRoute(APP_CODE_PATH, "none")).toEqual({ action: "redirect", to: SIGN_IN_PATH });
+    expect(decideRoute(APP_CODE_PATH, "none", "?next=%2Fsettings")).toEqual({ action: "redirect", to: `${SIGN_IN_PATH}?next=%2Fsettings` });
+    expect(decideRoute(APP_CODE_PATH, "none", `?next=${encodeURIComponent(APP_CODE_PATH)}`)).toEqual({ action: "redirect", to: SIGN_IN_PATH });
+  });
+
+  it("is not a public path", () => {
+    expect(PUBLIC_PATHS).not.toContain(APP_CODE_PATH);
+  });
+
+  it("builds both steps' addresses from a checked next", () => {
+    expect(signInPathFor("/")).toBe(SIGN_IN_PATH);
+    expect(signInPathFor("/settings#sign-in")).toBe(`${SIGN_IN_PATH}?next=%2Fsettings%23sign-in`);
+    // After "Use a different account" or "Start again", the email field takes focus.
+    expect(signInAgainPathFor("/")).toBe(`${SIGN_IN_PATH}?again=1`);
+    expect(signInAgainPathFor("/settings#sign-in")).toBe(`${SIGN_IN_PATH}?next=%2Fsettings%23sign-in&again=1`);
+    expect(decideRoute(SIGN_IN_PATH, "none", "?next=%2Fsettings&again=1")).toEqual({ action: "continue" });
+    expect(decideRoute(SIGN_IN_PATH, "email_code", "?next=%2Fsettings&again=1")).toEqual({ action: "redirect", to: `${APP_CODE_PATH}?next=%2Fsettings` });
+    expect(appCodePathFor("/")).toBe(APP_CODE_PATH);
+    expect(appCodePathFor("/share?id=x")).toBe(`${APP_CODE_PATH}?next=%2Fshare%3Fid%3Dx`);
   });
 });
 
@@ -222,14 +334,14 @@ describe("trailingSlashTarget", () => {
 describe("the addresses of Next.js's prebuilt not-found and error pages", () => {
   // Served from the build, cacheable and without the nonce: never passed on.
   it.each(["/_not-found", "/_not-found/", "/_global-error", "/_global-error/", "/%5Fnot-found", "/_global%2Derror"])("a signed-in %s gets the not-found answer", (path) => {
-    expect(decideRoute(path, true)).toEqual({ action: "not_found", api: false });
+    expect(decideRoute(path, "complete")).toEqual({ action: "not_found", api: false });
   });
 
   it.each(["/_not-found", "/_global-error"])("a signed-out %s is sent to sign-in like any address", (path) => {
-    expect(decideRoute(path, false)).toEqual({ action: "redirect", to: `${SIGN_IN_PATH}?next=${encodeURIComponent(path)}` });
+    expect(decideRoute(path, "none")).toEqual({ action: "redirect", to: `${SIGN_IN_PATH}?next=${encodeURIComponent(path)}` });
   });
 
   it.each(["/_not-found-x", "/x/_not-found", "/_global-errors", "/not-found"])("%s is passed on", (path) => {
-    expect(decideRoute(path, true)).toEqual({ action: "continue" });
+    expect(decideRoute(path, "complete")).toEqual({ action: "continue" });
   });
 });

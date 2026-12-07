@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getUser } from "@/lib/auth/session";
+import { cookieSessionEnded } from "@/lib/auth/session-live";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -18,4 +19,5 @@ export const exportDeps: ExportDeps = {
   weeklyImageCap: () => readWeeklyImageCap(),
   log: (line) => console.log(line),
   now: Date.now,
+  sessionEnded: cookieSessionEnded,
 };

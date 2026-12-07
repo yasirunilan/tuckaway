@@ -121,8 +121,8 @@ describe("sign-in settings in supabase/config.toml", () => {
   it("puts a code in the sign-in and reset emails only, and a link in none", () => {
     const directory = join(root, "supabase/templates");
     const files = readdirSync(directory).filter((name) => name.endsWith(".html"));
-    // Six templates and two notifications.
-    expect(files).toHaveLength(8);
+    // Six templates and four notifications (two of them for the authenticator app, USE-49).
+    expect(files).toHaveLength(10);
     for (const name of files) {
       const html = readFileSync(join(directory, name), "utf8");
       expect(html, name).not.toMatch(/href|https?:|ConfirmationURL|SiteURL|RedirectTo|TokenHash/i);
@@ -168,6 +168,43 @@ describe("sign-in settings in supabase/config.toml", () => {
   it.each(["password_changed", "email_changed"])("tells the owner by email when the account's %s", (name) => {
     const notice = section(`auth.email.notification.${name}`);
     expect(notice.enabled).toBe("true");
+    // Unlike the templates, these paths are relative to the supabase directory.
+    const html = readFileSync(join(root, "supabase", JSON.parse(notice.content_path) as string), "utf8");
+    expect(html.length).toBeGreaterThan(40);
+    expect(html).not.toContain("{{");
+    expect(html).not.toMatch(/href|https?:/i);
+    expect(withoutBareParagraphs(html)).not.toMatch(/[<>]/);
+  });
+
+  // USE-49: the authenticator app as a second step. Codes from an app only:
+  // phone factors are refused by design (threat 12), and WebAuthn factors and
+  // passkeys are not offered.
+  it("lets an account add an authenticator app and sign in with its codes", () => {
+    const totp = section("auth.mfa.totp");
+    expect(totp.enroll_enabled).toBe("true");
+    expect(totp.verify_enabled).toBe("true");
+  });
+
+  it("keeps phone factors, WebAuthn factors and passkeys off", () => {
+    const phone = section("auth.mfa.phone");
+    expect(phone.enroll_enabled).toBe("false");
+    expect(phone.verify_enabled).toBe("false");
+    // Off by default; if a section is ever written, it must say off.
+    for (const name of ["auth.mfa.web_authn", "auth.passkey"]) {
+      if (!config.split("\n").includes(`[${name}]`)) continue;
+      const values = section(name);
+      for (const key of ["enroll_enabled", "verify_enabled", "enabled"]) if (key in values) expect(values[key], `${name}.${key}`).toBe("false");
+    }
+  });
+
+  // Decision 79: the notices go out only with the deployer's own mail
+  // provider. On Supabase's built-in mail each would use one of the two emails
+  // an hour that sign-in codes need. This stack has none of its own.
+  it.each(["mfa_factor_enrolled", "mfa_factor_unenrolled"])("sends the %s notice only with a mail provider of the deployment's own, with no code and no link", (name) => {
+    const notice = section(`auth.email.notification.${name}`);
+    const ownMail = config.split("\n").includes("[auth.email.smtp]") && section("auth.email.smtp").enabled === "true";
+    expect(notice.enabled).toBe(String(ownMail));
+    expect(JSON.parse(notice.subject)).toMatch(/authenticator app/);
     // Unlike the templates, these paths are relative to the supabase directory.
     const html = readFileSync(join(root, "supabase", JSON.parse(notice.content_path) as string), "utf8");
     expect(html.length).toBeGreaterThan(40);

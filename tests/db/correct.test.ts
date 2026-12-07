@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
@@ -13,10 +14,11 @@ import { runWorker } from "@/lib/worker/run";
 
 import { OWNER_TAGS, REFUSED_TAGS } from "../tag-cases";
 import { PLAIN_TITLES, REFUSED_TITLES } from "../title-cases";
-import { PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
+import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
 import { NOTES_ONLY } from "./queue-helpers";
 import { found, KEYWORD_ONLY } from "./search-helpers";
+import { totp } from "./totp";
 
 // Correcting an item's title and tags (USE-50): the database function
 // `correct_item`, called the way the app calls it (the owner's own session
@@ -43,6 +45,8 @@ delete process.env.SUPABASE_SECRET_KEY;
 const { PATCH: patchRoute, GET: getRoute } = await import("@/app/api/items/[id]/route");
 const { listItems } = await import("@/lib/items/list");
 const { readItemsPage } = await import("@/lib/export/read");
+const { proxy } = await import("@/proxy");
+const second = await import("@/lib/auth/second-step");
 
 // The database's owner, for what neither signed-in users nor the service role may read.
 const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
@@ -137,6 +141,18 @@ function ask(method: "GET" | "PATCH", user: SessionUser | null, id: string, opti
   });
   const handler = method === "PATCH" ? patchRoute : getRoute;
   return withJar(options.jar ?? user?.jar, () => handler(request, { params: Promise.resolve({ id }) }));
+}
+
+/** The access token of the session a jar's cookies hold. */
+function accessTokenOf(jar: Jar): string {
+  const names = [...jar.keys()].filter((name) => /-auth-token(\.\d+)?$/.test(name)).sort();
+  const encoded = names.map((name) => jar.get(name)).join("");
+  return (JSON.parse(Buffer.from(encoded.slice("base64-".length), "base64url").toString("utf8")) as { access_token: string }).access_token;
+}
+
+/** A client that sends exactly this access token and never renews it. */
+function clientWithToken(token: string): SupabaseClient {
+  return createClient(local.url, local.anonKey, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${token}` } } });
 }
 
 /** Status, body and every header but the date: all a caller could tell two replies apart by. */
@@ -290,8 +306,8 @@ describe("another account's items", () => {
     const own = await note(a, { content: { title: "Before" } });
     const ended = await signIn(a);
     const copy = new Map(ended.jar);
-    const token = JSON.parse(Buffer.from([...copy.entries()].filter(([name]) => /-auth-token(\.\d+)?$/.test(name)).sort().map(([, value]) => value).join("").slice("base64-".length), "base64url").toString("utf8")).access_token as string;
-    const stale = createClient(local.url, local.anonKey, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${token}` } } });
+    const token = accessTokenOf(copy);
+    const stale = clientWithToken(token);
     expect((await stale.auth.admin.signOut(token, "local")).error).toBeNull();
     const before = await snapshot(a);
     expect(await correct(stale, own, { title: "After" })).toBe("error:session_ended");
@@ -645,5 +661,52 @@ describe("corrections racing other writers", () => {
       expect(answers).toEqual(["saved", "saved", "saved"]);
       expect(await contentOf(id)).toMatchObject({ owner_title: `T${round}`, owner_tags_added: ["z"], owner_tags_removed: ["x"] });
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The authenticator app (USE-49)
+// ---------------------------------------------------------------------------
+
+describe("a session that has given only the email code, on an account with an authenticator app", () => {
+  let c: SessionUser;
+
+  beforeAll(async () => {
+    c = await signIn(await createUserWithData("correct-carol"));
+    await parkQueuedJobs(c);
+    // Turned on from C's session, which the app code then completes.
+    const started = await withJar(c.jar, () => second.startSecondStep(c.id));
+    if (!started.ok) throw new Error(`start: ${started.error}`);
+    const confirmed = await withJar(c.jar, () => second.confirmSecondStep(c.id, started.factorId, totp(started.key)));
+    if (!confirmed.ok) throw new Error(`confirm: ${confirmed.error}`);
+  }, 60_000);
+
+  afterAll(async () => {
+    await deleteUser(c);
+  });
+
+  it("cannot correct an item: the database refuses second_factor_required, the route and the proxy answer 401, and nothing changes", async () => {
+    const id = await note(c, { content: { title: "Before", tags: ["one"] } });
+    // A new sign-in with the email code only.
+    const c1 = await signIn(c);
+    const before = await snapshot(c);
+    // Through the database API, as the email-code session.
+    expect(await correct(clientWithToken(accessTokenOf(c1.jar)), id, { title: "After", added: ["two"], removed: ["one"] })).toBe("error:second_factor_required");
+    const response = await ask("PATCH", c, id, { jar: c1.jar, body: { title: "After" } });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "unauthorized", message: "Sign in first." });
+    const gate = await proxy(
+      new NextRequest(`http://localhost:3000/api/items/${id}`, {
+        method: "PATCH",
+        headers: { ...PAGE_HEADERS, cookie: cookieHeader(c1.jar), "content-type": "application/json", "x-tuckaway-account": c.id },
+        body: JSON.stringify({ title: "After" }),
+      }),
+    );
+    expect(gate.status).toBe(401);
+    expect(await snapshot(c)).toBe(before);
+    // C's complete session saves, so the refusals above mean something.
+    const saved = await ask("PATCH", c, id, { body: { title: "After" } });
+    expect(saved.status).toBe(200);
+    expect((await contentOf(id))?.owner_title).toBe("After");
   });
 });

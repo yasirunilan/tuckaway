@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import type { SecondStepStatus } from "@/lib/auth/second-step-state";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { initialSkipAiSection, skipAiReducer, type SkipAiAction, type SkipAiSection } from "@/lib/settings/screen";
 import { initialTokenScreen, tokenScreenReducer, type Sheet, type TokenScreenAction, type TokenScreenState } from "@/lib/tokens/screen";
@@ -18,7 +19,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {} 
 // Server functions: never called while drawing.
 vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
 vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));
-vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn(), signOutEverywhere: vi.fn() }));
+vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn(), signOutEverywhere: vi.fn(), signInAgain: vi.fn() }));
+vi.mock("@/lib/auth/second-step", () => ({ readSecondStep: vi.fn(), startSecondStep: vi.fn(), confirmSecondStep: vi.fn(), cancelSecondStepSetup: vi.fn(), turnOffSecondStep: vi.fn() }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const NOW = Date.parse("2026-12-05T12:00:00Z");
@@ -35,7 +37,10 @@ const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z"
 
 type Everywhere = { open: boolean; busy?: boolean; problem?: "offline" | "server_error" | "signed_out" };
 
-function render(state: TokenScreenState, options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection; everywhere?: Everywhere; importOnDevice?: boolean; searchSendsQueries?: boolean } = {}): string {
+function render(
+  state: TokenScreenState,
+  options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection; everywhere?: Everywhere; importOnDevice?: boolean; searchSendsQueries?: boolean; secondStep?: SecondStepStatus | null } = {},
+): string {
   const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
   const skipAiState = options.skipAi ?? initialSkipAiSection(false);
   const props = {
@@ -44,6 +49,8 @@ function render(state: TokenScreenState, options: { email?: string | null; stale
     initial: state.tokens,
     skipAiByDefault: skipAiState.held,
     searchSendsQueries: options.searchSendsQueries ?? false,
+    secondStep: options.secondStep === undefined ? { on: false, since: null } : options.secondStep,
+    signedInAt: null,
     serverNow: NOW,
     state,
     skipAiState,
@@ -656,7 +663,9 @@ describe("sign out everywhere", () => {
 
   it("loading the page: the paragraph, and a sunken 48 by 192px stand-in instead of a button that cannot work yet", () => {
     const html = account(withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading))));
-    expect(html).toContain(PARAGRAPH);
+    // USE-49: whether the authenticator app is on is not known yet, so the paragraph promises neither.
+    expect(html).toContain("Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need to sign in again.");
+    expect(html).not.toContain(PARAGRAPH);
     expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-3 h-12 w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full"></div>');
     expect(html).not.toContain(">Sign out everywhere</button>");
     expect(html).toContain(">Sign out</button>");
