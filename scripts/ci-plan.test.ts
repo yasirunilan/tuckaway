@@ -1,11 +1,13 @@
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { changedFiles, decide, githubApi, kindOf, pullRequestPlan, pushPlan, summary, symlinks } from "./ci-plan.mjs";
@@ -126,22 +128,6 @@ describe("what a change runs", () => {
     expect(decide([])).toMatchObject({ ...ALL, warning: false });
   });
 
-  it("counts a change to a symlink's target as a change at the link", () => {
-    const links = [{ link: "src/lib/linked.ts", target: "docs/linked.ts" }];
-    expect(decide(["docs/linked.ts"], links)).toMatchObject(ALL);
-    // A link to a folder, and a link to a link.
-    expect(decide(["docs/shared/x.png"], [{ link: "src/shared", target: "docs/shared" }])).toMatchObject(ALL);
-    const chain = [
-      { link: "src/lib/a.ts", target: "docs/b.ts" },
-      { link: "docs/b.ts", target: "docs/c.ts" },
-    ];
-    expect(decide(["docs/c.ts"], chain)).toMatchObject(ALL);
-    // A link to the repository's root reaches every file.
-    expect(decide(["docs/data.json"], [{ link: "src/root", target: "" }])).toMatchObject(ALL);
-    // A link that reaches nothing that changed changes nothing.
-    expect(decide(["docs/other.md"], links)).toMatchObject(NOTHING);
-  });
-
   it("tells documentation, code and tested files apart", () => {
     expect([kindOf("README.md"), kindOf("eslint.config.mjs"), kindOf("src/a.ts")]).toEqual(["docs", "code", "tested"]);
   });
@@ -183,8 +169,6 @@ describe("the changed files of a pull request", () => {
   let base = "";
   beforeAll(() => {
     for (const file of ["src/a.ts", "src/b.ts", "src/lib/x.ts", "docs/ARCHITECTURE.md", "README.md", "scripts/s.mjs", "supabase/migrations/1_init.sql"]) repo.write(file);
-    repo.write("docs/linked.ts", "export const v = 1;\n");
-    symlinkSync("../../docs/linked.ts", path.join(repo.dir, "src/lib/linked.ts"));
     base = repo.commit("base");
   });
 
@@ -213,13 +197,6 @@ describe("the changed files of a pull request", () => {
     const head = repo.commit("mode");
     expect(changedFiles(repo.git, base, head)).toEqual(["scripts/s.mjs"]);
     expect(plan(head)).toMatchObject(ALL);
-  });
-
-  it("follows a symlink in src/ to the file it points at in docs/", () => {
-    expect(symlinks(repo.git, base)).toEqual([{ link: "src/lib/linked.ts", target: "docs/linked.ts" }]);
-    repo.branch(base);
-    repo.write("docs/linked.ts", "export const v = 'changed';\n");
-    expect(plan(repo.commit("edit the target"))).toMatchObject(ALL);
   });
 
   it("counts what the branch changed, not what main changed since", () => {
@@ -268,6 +245,17 @@ describe("the changed files of a pull request", () => {
     expect(plan(repo.commit("orphan"))).toMatchObject(fallback);
   });
 
+  it("runs every check, with a warning, when the symlinks cannot be listed", () => {
+    // The diff works and only the listing fails, as it hardly ever would.
+    const git = (args: string[]) => {
+      if (args[0] === "ls-tree") throw new Error("ls-tree failed");
+      return repo.git(args);
+    };
+    repo.branch(base);
+    repo.write("README.md", "docs only\n");
+    expect(pullRequestPlan(git, base, repo.commit("docs only"))).toMatchObject({ ...ALL, warning: true });
+  });
+
   it("runs every check when the branch and main have several merge bases", () => {
     // Criss-cross merges: each side merged the other's first commit.
     repo.git(["checkout", "-q", "-B", "cc-main", base]);
@@ -302,31 +290,77 @@ describe("the changed files of a pull request", () => {
   });
 });
 
-describe("what a pull request changes through links and submodules", () => {
-  // Each in a repository of its own: a link to the root reaches every file,
-  // and would hide whether the others are followed.
-  it("follows a folder link written with a trailing slash", () => {
-    const repo = repository("slash-link");
+describe("what a pull request changes through symlinks and submodules", () => {
+  // A symlink can lead to any file: within the repository, through another
+  // link, or out of the checkout and back in through its folder's own name
+  // (the runner's is .../tuckaway/tuckaway). So while main or the branch has
+  // one, every check runs, however it is written.
+  const SYMLINK = { ...ALL, warning: false, whyCode: "Main or this branch has a symlink, which can lead to any file, so every check runs." };
+  type Link = [at: string, pointsTo: (dir: string) => string];
+
+  // Each case adds its links to a repository with none, beside a change only
+  // to docs/.
+  it.each<[string, string, Link[]]>([
+    ["a link from src/ into docs/", "into-docs", [["src/content", () => "../docs/content"]]],
+    ["a link to a file", "file", [["src/data.json", () => "../docs/content/data.json"]]],
+    ["a link out of the checkout and back in through its folder's own name", "out-and-in", [["src/content", (dir) => `../../${path.basename(dir)}/docs/content`]]],
+    ["an absolute link into the checkout", "absolute", [["src/content", (dir) => path.join(dir, "docs/content")]]],
+    ["a link to the repository's root", "root", [["src/root", () => ".."]]],
+    ["a link to the folder that holds the checkout", "parent", [["src/up", () => "../.."]]],
+    ["a link that leaves through another link", "through", [["docs/up", () => "../.."], ["src/content", (dir) => `../docs/up/${path.basename(dir)}/docs/content`]]],
+    ["a chain of links", "chain", [["docs/b", () => "c"], ["docs/c", () => "content"], ["src/a", () => "../docs/b"]]],
+    ["a link only in docs/", "docs-only", [["docs/up", () => "../.."]]],
+    ["a link at the top of the repository", "top", [["here", () => "."]]],
+    ["a link to nowhere", "nowhere", [["src/nowhere", () => "/nowhere"]]],
+  ])("runs every check when the branch adds %s", (_, name, links) => {
+    const repo = repository(`adds-${name}`);
     repo.write("src/a.ts");
     repo.write("docs/content/data.json");
-    symlinkSync("../docs/content/", path.join(repo.dir, "src/content"));
     const base = repo.commit("base");
-    expect(symlinks(repo.git, base)).toEqual([{ link: "src/content", target: "docs/content" }]);
     repo.branch(base);
     repo.write("docs/content/data.json", "changed\n");
-    expect(pullRequestPlan(repo.git, base, repo.commit("edit through the link"))).toMatchObject(ALL);
+    // Without the links, the same change runs only the secret scan.
+    expect(pullRequestPlan(repo.git, base, repo.commit("edit docs/ only"))).toMatchObject(NOTHING);
+    for (const [at, pointsTo] of links) {
+      mkdirSync(path.dirname(path.join(repo.dir, at)), { recursive: true });
+      symlinkSync(pointsTo(repo.dir), path.join(repo.dir, at));
+    }
+    const head = repo.commit("add the links");
+    expect(symlinks(repo.git, head)).toEqual(links.map(([at]) => at));
+    expect(pullRequestPlan(repo.git, base, head)).toMatchObject(SYMLINK);
   });
 
-  it("follows a link to the repository's root", () => {
-    const repo = repository("root-link");
+  it("runs every check while main has a symlink, even when the branch removes it", () => {
+    const repo = repository("main-has-a-link");
     repo.write("src/a.ts");
-    repo.write("docs/data.json");
-    symlinkSync("..", path.join(repo.dir, "src/root"));
+    repo.write("docs/notes.md");
+    symlinkSync("../..", path.join(repo.dir, "docs/up"));
     const base = repo.commit("base");
-    expect(symlinks(repo.git, base)).toEqual([{ link: "src/root", target: "" }]);
     repo.branch(base);
-    repo.write("docs/data.json", "changed\n");
-    expect(pullRequestPlan(repo.git, base, repo.commit("edit through the root link"))).toMatchObject(ALL);
+    repo.git(["rm", "-q", "docs/up"]);
+    repo.write("docs/notes.md", "changed\n");
+    const head = repo.commit("remove the link, edit docs/ only");
+    expect([symlinks(repo.git, base), symlinks(repo.git, head)]).toEqual([["docs/up"], []]);
+    // The changed files alone are documentation.
+    expect(decide(changedFiles(repo.git, base, head) ?? [])).toMatchObject(NOTHING);
+    expect(pullRequestPlan(repo.git, base, head)).toMatchObject(SYMLINK);
+  });
+
+  it("runs every check when a branch adds many links beside a chain that main has", () => {
+    // QA's case against the link follower this rule replaces: links enough to
+    // push a chain past the paths it visited.
+    const repo = repository("crowded");
+    repo.write("src/main.ts");
+    repo.write("docs/d/x.json");
+    symlinkSync("d", path.join(repo.dir, "docs/c"));
+    symlinkSync("c", path.join(repo.dir, "docs/b"));
+    symlinkSync("../docs/b", path.join(repo.dir, "src/a"));
+    const base = repo.commit("base");
+    repo.branch(base);
+    for (let i = 0; i < 50; i++) symlinkSync(`/nowhere/${i}`, path.join(repo.dir, `docs/a${String(i).padStart(2, "0")}`));
+    repo.write("docs/d/x.json", "changed\n");
+    expect(readFileSync(path.join(repo.dir, "src/a/x.json"), "utf8")).toBe("changed\n");
+    expect(pullRequestPlan(repo.git, base, repo.commit("links in docs/, and a change src/a reads"))).toMatchObject(SYMLINK);
   });
 
   it("sees a submodule move that a committed .gitmodules tells git to ignore", () => {
@@ -456,7 +490,14 @@ describe("the GitHub API reader", () => {
 });
 
 describe("the script as the workflow runs it", () => {
-  const SCRIPT = fileURLToPath(new URL("./ci-plan.mjs", import.meta.url));
+  // CI plans a pull request with main's copy of the script, run on its own from
+  // a temporary folder, so every test here runs a copy too: one that imports
+  // anything from the repository cannot start. By its real path, because the
+  // script runs only when started by its own path, and macOS reaches its
+  // temporary folder through a link.
+  const SCRIPT = path.join(realpathSync(folder), "alone", "ci-plan-main.mjs");
+  mkdirSync(path.dirname(SCRIPT));
+  copyFileSync(fileURLToPath(new URL("./ci-plan.mjs", import.meta.url)), SCRIPT);
   // Never a real token, not even a made-up one that looks like it.
   const token = ["test", "only"].join("-");
   const repo = repository("cli");
@@ -510,6 +551,15 @@ describe("the script as the workflow runs it", () => {
     });
     return { stdout, output: readFileSync(output, "utf8"), summary: readFileSync(summaryFile, "utf8") };
   }
+
+  it("imports nothing from the repository", async () => {
+    // Every import the source names, including one on a path no run here takes.
+    const imported = ts.preProcessFile(readFileSync(SCRIPT, "utf8"), true, true).importedFiles.map(({ fileName }) => fileName);
+    expect(imported).toContain("node:child_process");
+    expect(imported.filter((name) => !isBuiltin(name))).toEqual([]);
+    // And the copy, with nothing of the repository beside it, starts and answers.
+    expect((await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head })).output).toBe("code=true\ndatabase=true\n");
+  });
 
   it("writes the outputs and the summary, and keeps file names out of the log", async () => {
     const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head });
@@ -575,5 +625,104 @@ describe("the summary page", () => {
     expect(text).toContain("src/f499.ts");
     expect(text).not.toContain("src/f500.ts");
     expect(text).toContain("... and 1 more");
+  });
+});
+
+// How .github/workflows/ci.yml acts on the plan (USE-64), read from its text:
+// the jobs are the keys indented two spaces under `jobs:`, their settings four.
+describe("the workflow", () => {
+  const read = (file: string) => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
+  const workflow = read(".github/workflows/ci.yml");
+  const jobs = new Map(
+    workflow
+      .slice(workflow.indexOf("\njobs:\n"))
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .slice(1)
+      .map((text): [string, string] => [text.slice(2, text.indexOf(":")), text]),
+  );
+  const setting = (job: string, key: string) => jobs.get(job)?.match(new RegExp(`^ {4}${key}: (.*)$`, "m"))?.[1];
+
+  it("names every job that can be skipped in plain text", () => {
+    // GitHub does not work out the name of a job it skips: it showed the raw
+    // expression (run 47718992952).
+    expect([...jobs.keys()]).toEqual(["secrets", "checks", "checks-without-database"]);
+    expect(setting("checks", "name")).toBe("Code checks and database tests");
+    expect(setting("checks-without-database", "name")).toBe("Code checks (no database tests)");
+    for (const job of jobs.keys()) {
+      if (setting(job, "if")) expect(setting(job, "name"), job).not.toContain("${{");
+    }
+  });
+
+  // A code job's `if:`, worked out for the plan's outputs. It knows only the
+  // terms the workflow uses, and fails on any other.
+  function runs(job: string, outputs: { code: string; database: string }) {
+    const condition = setting(job, "if")?.match(/^\$\{\{ (.*) \}\}$/)?.[1];
+    if (!condition) throw new Error(`${job} has no condition`);
+    return condition.split(" && ").every((term) => {
+      if (term === "!cancelled()") return true;
+      const [, output, operator, value] = term.match(/^needs\.secrets\.outputs\.(code|database) (==|!=) '(\w+)'$/) ?? [];
+      if (!output) throw new Error(`${job} has a condition this test does not know: ${term}`);
+      return (outputs[output as "code" | "database"] === value) === (operator === "==");
+    });
+  }
+
+  it.each([
+    ["every check", "true", "true", ["checks"]],
+    ["no database tests", "true", "false", ["checks-without-database"]],
+    ["the secret scan only", "false", "false", []],
+    // A check is skipped only when the plan said 'false': no answer runs it.
+    ["no answer, as when the plan step failed", "", "", ["checks"]],
+    ["no answer about the database tests", "true", "", ["checks"]],
+    ["no answer about the code checks", "", "false", ["checks-without-database"]],
+  ])("runs the code job a plan of %s asks for", (_, code, database, expected) => {
+    expect(["checks", "checks-without-database"].filter((job) => runs(job, { code, database }))).toEqual(expected);
+  });
+
+  // QA (USE-64): what keeps a failed plan from skipping checks. Without
+  // !cancelled() a failed secret scan job skips the code jobs; without needs,
+  // the plan's outputs are empty and the job without database tests never runs.
+  it("QA: runs the code jobs after the secret scan job even when it failed, and the scan even when the plan failed", () => {
+    for (const job of ["checks", "checks-without-database"]) {
+      expect(setting(job, "needs"), job).toBe("secrets");
+      expect(setting(job, "if"), job).toMatch(/^\$\{\{ !cancelled\(\) && /);
+    }
+    expect(jobs.get("secrets")).toMatch(/\n {6}- name: Scan the full history with gitleaks\n {8}if: \$\{\{ !cancelled\(\) \}\}\n/);
+    // Every step that depends on the database tests skips only on an exact 'false'.
+    const conditions = [...(jobs.get("checks") ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
+    expect(conditions).toHaveLength(6);
+    for (const condition of conditions) expect(condition).toBe("needs.secrets.outputs.database != 'false'");
+  });
+
+  it("stops a slow plan before it can hold up the secret scan", () => {
+    const secrets = jobs.get("secrets") ?? "";
+    const start = secrets.indexOf("\n      - name: Work out which checks this change needs\n");
+    expect(start).toBeGreaterThan(-1);
+    const step = secrets.slice(start, secrets.indexOf("\n      - ", start + 1));
+    expect(step.match(/^ {8}timeout-minutes: (\d+)$/m)?.[1]).toBe("3");
+    // The job's own limit leaves the scan time after a plan that timed out.
+    expect(Number(setting("secrets", "timeout-minutes"))).toBeGreaterThanOrEqual(10);
+  });
+
+  it("reserves every port of the local stack that Linux could hand out, before anything else runs", () => {
+    // The code jobs share their steps, and this is the first.
+    const checks = jobs.get("checks") ?? "";
+    expect(checks.slice(checks.indexOf("steps: &checks")).match(/^ {6}- (.*)$/m)?.[1]).toBe("name: Reserve the local stack's ports");
+    expect(setting("checks-without-database", "steps")).toBe("*checks");
+    // It runs whenever the local stack starts.
+    const condition = (step: string) => {
+      const start = checks.indexOf(`\n      - name: ${step}\n`);
+      return start === -1 ? undefined : checks.slice(start, checks.indexOf("\n      - ", start + 1)).match(/^ {8}if: (.*)$/m)?.[1];
+    };
+    expect(condition("Reserve the local stack's ports")).toBe("needs.secrets.outputs.database != 'false'");
+    expect(condition("Start local Supabase and apply migrations (in the background)")).toBe("needs.secrets.outputs.database != 'false'");
+    expect(workflow).toContain('sudo sysctl -w "net.ipv4.ip_local_reserved_ports=$first-$last"');
+    const [first, last] = (workflow.match(/^ +first=(\d+) last=(\d+)$/m) ?? []).slice(1).map(Number);
+    expect(first).toBeLessThanOrEqual(last);
+    // Every port the stack's configuration sets, commented-out ones aside.
+    const ports = [...read("supabase/config.toml").matchAll(/^[ \t]*\w*port[ \t]*=[ \t]*(\d+)/gm)].map(([, port]) => Number(port));
+    expect(ports).toContain(54321);
+    // Linux's local range on the runner (Ubuntu's default).
+    const handedOut = ports.filter((port) => port >= 32768 && port <= 60999);
+    expect(handedOut.filter((port) => port < first || port > last)).toEqual([]);
   });
 });
