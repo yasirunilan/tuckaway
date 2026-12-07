@@ -2,41 +2,72 @@ import { z } from "zod";
 
 import { cutText } from "@/lib/text";
 
-/** The kinds of thing an item can turn out to be. Used as a search filter. */
+/**
+ * The kinds of thing an item can turn out to be, in the order that breaks a
+ * tie: when two fit equally well, the model is told to choose the earlier
+ * one. The values are stored, so they are never renamed or removed here; the
+ * order is free to change.
+ */
 export const ITEM_TYPES = [
-  "article",
-  "video",
-  "product",
-  "recipe",
-  "place",
-  "event",
   "receipt",
-  "conversation",
+  "event",
+  "recipe",
+  "product",
+  "place",
   "code",
-  "document",
+  "conversation",
   "social_post",
-  "image",
+  "video",
+  "article",
+  "document",
   "note",
+  "image",
   "other",
 ] as const;
 
+export type ItemType = (typeof ITEM_TYPES)[number];
+
+/** What each type means, one sentence each. Sent to the model in its instructions. */
+export const ITEM_TYPE_DEFINITIONS: Readonly<Record<ItemType, string>> = {
+  receipt: "A receipt, invoice or bill, or a payment or order confirmation.",
+  event: "Something at a set time: an event, a booking, a ticket, an invitation or an appointment.",
+  recipe: "A recipe or cooking instructions.",
+  product: "A product or service for sale: a shop page, a listing or a price list.",
+  place: "A place to go: a restaurant, shop, venue, address, map or travel destination.",
+  code: "Source code, terminal or command output, a configuration file, a log or a program's error message.",
+  conversation: "Messages between people: a chat, a text-message thread or an email.",
+  social_post: "A post on a social network or forum, with its author and perhaps replies.",
+  video: "A video, or a page whose main content is a video.",
+  article: "An article, blog post, news story, essay or guide.",
+  document: "A formal or reference document: a form, letter, manual, contract, certificate, statement or a page of a PDF.",
+  note: "A short personal note, list or reminder, including every note saved in the app.",
+  image: "A photo, drawing or other picture with little or no text.",
+  other: "Anything else, such as an app's screen or a settings page.",
+};
+
 /**
  * The fixed structure every describe reply must match. Field descriptions are
- * sent to the model, so they are written as instructions.
+ * sent to the model with the schema, so they are written as instructions and
+ * repeat the rules of the instructions: a provider may not pass them on.
  */
 export const describeSchema = z.object({
-  title: z.string().min(1).describe("A short, specific title of at most 12 words."),
+  title: z
+    .string()
+    .min(1)
+    .describe("A short, specific title of at most 12 words, in the language of the item's own main text and its script, never translated and with no translation added."),
   summary: z
     .string()
-    .describe("Two or three sentences saying what this is and why someone might have saved it."),
-  itemType: z.enum(ITEM_TYPES).describe("The single best category for the item."),
+    .describe(
+      "Two or three sentences in the language of the item's own main text and its script, never translated and with no translation added, saying what the item is and why someone might have saved it. Dates and amounts exactly as the item shows them. A note is a note: never call it an article or a web page.",
+    ),
+  itemType: z.enum(ITEM_TYPES).describe("The one type from the list in the instructions that says what the whole item is. A note saved in the app is always note."),
   tags: z
     .array(z.string())
-    .describe("Three to eight lowercase topic tags a person might search for later."),
+    .describe("Three to eight topic tags a person might search for later, in English whatever the item's language: lowercase, one to three words each."),
   extractedText: z
     .string()
     .describe(
-      "For an image: every piece of readable text in it, in reading order. For page text: an empty string.",
+      "For an image: every piece of readable text in it, in reading order, one line of the picture per line, with blank lines and indentation kept, copied as written and never translated. For a note or a web page: an empty string.",
     ),
 });
 
@@ -56,13 +87,22 @@ const LIMITS = { title: 500, summary: 4000, tag: 40, tags: 20, extractedText: 20
 // model read out of an image would otherwise fail the whole job on every try.
 const storable = (text: string) => text.toWellFormed().replaceAll("\u0000", "");
 
+// Tags are in English by the owner's rule (5 December 2026), so one topic has
+// one tag across the library. A letter of any other script means the model
+// did not follow it, and the tag is dropped rather than translated.
+const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u;
+
+// One kind of line break in what is stored, so a line counts the same however
+// the model wrote it.
+const oneLineBreak = (text: string) => text.replace(/\r\n?/g, "\n");
+
 /** Trim a validated reply to what the database accepts. */
 export function normalizeDescription(raw: Description): Description {
   const seen = new Set<string>();
   const tags: string[] = [];
   for (const tag of raw.tags) {
     const clean = cutText(storable(tag).trim().toLowerCase().replace(/\s+/g, " "), LIMITS.tag).trim();
-    if (clean && !seen.has(clean)) {
+    if (clean && !OTHER_SCRIPT.test(clean) && !seen.has(clean)) {
       seen.add(clean);
       tags.push(clean);
     }
@@ -70,9 +110,10 @@ export function normalizeDescription(raw: Description): Description {
   }
   return {
     title: cutText(storable(raw.title).trim(), LIMITS.title),
-    summary: cutText(storable(raw.summary).trim(), LIMITS.summary),
+    summary: cutText(oneLineBreak(storable(raw.summary)).trim(), LIMITS.summary),
     itemType: raw.itemType,
     tags,
-    extractedText: cutText(storable(raw.extractedText), LIMITS.extractedText),
+    // Never trimmed or collapsed: its lines and indentation are the item's.
+    extractedText: cutText(oneLineBreak(storable(raw.extractedText)), LIMITS.extractedText),
   };
 }

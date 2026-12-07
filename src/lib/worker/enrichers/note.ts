@@ -13,7 +13,8 @@ export const enrichNote: Enricher = async (item) => {
 
   const firstLine = cutText(note.split("\n", 1)[0].trim(), FALLBACK_TITLE_CHARS);
   return {
-    input: { kind: "text", text: note },
+    // Introduced to the model as a note, so it is not read as a web page.
+    input: { kind: "text", source: "note", text: note },
     embedText: note,
     fallback: { title: firstLine, itemType: "note" },
   };

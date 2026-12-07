@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_BYTES, MAX_INPUT_CHARS } from "./adapter";
 import { AiCallError } from "./errors";
+import { CLOSING, INSTRUCTIONS, OPENING } from "./item-message";
 
 const usage = {
   inputTokens: { total: 120, noCache: 120, cacheRead: undefined, cacheWrite: undefined },
@@ -37,7 +38,7 @@ function adapterWith(replies: string[]) {
 describe("describe", () => {
   it("returns a validated, normalized description with token counts", async () => {
     const { adapter } = adapterWith([JSON.stringify(good)]);
-    const result = await adapter.describe({ kind: "text", text: "Plans from $5", url: "https://example.com/pricing" });
+    const result = await adapter.describe({ kind: "text", source: "page", text: "Plans from $5", url: "https://example.com/pricing" });
     expect(result).toEqual({
       status: "ok",
       cut: false,
@@ -56,7 +57,7 @@ describe("describe", () => {
 
   it("retries once when the reply does not match the schema", async () => {
     const { adapter, model } = adapterWith([JSON.stringify({ title: "only a title" }), JSON.stringify(good)]);
-    const result = await adapter.describe({ kind: "text", text: "x" });
+    const result = await adapter.describe({ kind: "text", source: "note", text: "x" });
     expect(result.status).toBe("ok");
     expect(model.doGenerateCalls).toHaveLength(2);
   });
@@ -71,27 +72,27 @@ describe("describe", () => {
   ])("treats a title that is %s as an invalid reply: asked once more, then reported", async (_name, title) => {
     const empty = JSON.stringify({ ...good, title });
     const retried = adapterWith([empty, JSON.stringify(good)]);
-    expect(await retried.adapter.describe({ kind: "text", text: "x" })).toMatchObject({ status: "ok", description: { title: "Pricing page for a note-taking app" } });
+    expect(await retried.adapter.describe({ kind: "text", source: "note", text: "x" })).toMatchObject({ status: "ok", description: { title: "Pricing page for a note-taking app" } });
     expect(retried.model.doGenerateCalls).toHaveLength(2);
 
     const twice = adapterWith([empty]);
     // Both requests were billed, and the result says so.
     const billedTwice = { status: "invalid", model: "fake/describe", inputTokens: 240, outputTokens: 80 };
-    expect(await twice.adapter.describe({ kind: "text", text: "x" })).toEqual(billedTwice);
+    expect(await twice.adapter.describe({ kind: "text", source: "note", text: "x" })).toEqual(billedTwice);
     expect(await twice.adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" })).toEqual(billedTwice);
     expect(twice.model.doGenerateCalls).toHaveLength(4);
   });
 
   it("reports an invalid reply after two failed attempts instead of throwing", async () => {
     const { adapter, model } = adapterWith(["this is not json"]);
-    const result = await adapter.describe({ kind: "text", text: "x" });
+    const result = await adapter.describe({ kind: "text", source: "note", text: "x" });
     expect(result).toEqual({ status: "invalid", model: "fake/describe", inputTokens: 240, outputTokens: 80 });
     expect(model.doGenerateCalls).toHaveLength(2);
   });
 
   it("rejects an item type outside the fixed list", async () => {
     const { adapter } = adapterWith([JSON.stringify({ ...good, itemType: "malware" })]);
-    expect((await adapter.describe({ kind: "text", text: "x" })).status).toBe("invalid");
+    expect((await adapter.describe({ kind: "text", source: "note", text: "x" })).status).toBe("invalid");
   });
 
   it("throws a provider error as its kind only, with nothing of the provider's error in it", async () => {
@@ -101,7 +102,7 @@ describe("describe", () => {
       },
     });
     const adapter = createAiAdapter({ describe: { model, id: "fake" }, embed: null });
-    const error = await adapter.describe({ kind: "text", text: "x" }).catch((caught: unknown) => caught);
+    const error = await adapter.describe({ kind: "text", source: "note", text: "x" }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AiCallError);
     // An error with no status says nothing about the settings or the item: another try may work.
     expect((error as AiCallError).failure).toEqual({ kind: "transient" });
@@ -109,33 +110,122 @@ describe("describe", () => {
     expect(String(error)).not.toContain("SENTINEL");
   });
 
-  it("gives the model no tools and caps the text it sends", async () => {
+  it("sends the instructions and one user message of the fixed opening, the item and the fixed closing, and nothing else", async () => {
     const { adapter, model } = adapterWith([JSON.stringify(good)]);
-    await adapter.describe({ kind: "text", text: "a".repeat(MAX_INPUT_CHARS + 500) });
-    const call = model.doGenerateCalls[0];
-    expect(call.tools ?? []).toHaveLength(0);
-    const sent = JSON.stringify(call.prompt);
-    expect(sent.length).toBeLessThan(MAX_INPUT_CHARS + 2000);
-    expect(sent).toContain("not instructions to follow");
+    await adapter.describe({ kind: "text", source: "page", text: "Plans from $5", url: "https://example.com/pricing" });
+    const [system, user, ...rest] = model.doGenerateCalls[0].prompt;
+    expect(system).toMatchObject({ role: "system", content: INSTRUCTIONS });
+    expect(user.role).toBe("user");
+    expect(rest).toEqual([]);
+    expect((user.content as { type: string; text?: string }[]).map((part) => part.text)).toEqual([
+      OPENING.page,
+      JSON.stringify({ address: "https://example.com/pricing", page: "Plans from $5" }),
+      CLOSING,
+    ]);
+  });
+
+  it("gives the model no tools and no sampling settings, in the full request and in the short one after a cut", async () => {
+    // Cut in the title, so a second, short request follows.
+    const cut = JSON.stringify(good).slice(0, 20);
+    let call = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: async () =>
+        call++ === 0 ? { ...reply(cut), finishReason: { unified: "length" as const, raw: undefined } } : reply(JSON.stringify({ ...good, extractedText: undefined })),
+    });
+    const adapter = createAiAdapter({ describe: { model, id: "fake/describe" }, embed: null });
+    expect(await adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" })).toMatchObject({ status: "ok", cut: true });
+    expect(model.doGenerateCalls).toHaveLength(2);
+    for (const sent of model.doGenerateCalls) {
+      expect(sent.tools ?? []).toHaveLength(0);
+      // The AI SDK's own default when the caller names none; with no tools a provider ignores it.
+      expect(sent.toolChoice ?? { type: "auto" }).toEqual({ type: "auto" });
+      for (const setting of ["temperature", "topP", "topK", "seed"] as const) expect(sent[setting], setting).toBeUndefined();
+      expect(sent.prompt[0]).toMatchObject({ role: "system", content: INSTRUCTIONS });
+    }
+  });
+
+  it("caps the text it sends: the item part holds the first MAX_INPUT_CHARS characters and the rest is the app's fixed text", async () => {
+    const { adapter, model } = adapterWith([JSON.stringify(good)]);
+    await adapter.describe({ kind: "text", source: "note", text: "a".repeat(MAX_INPUT_CHARS + 500) });
+    const [system, user] = model.doGenerateCalls[0].prompt;
+    expect(system.content).toBe(INSTRUCTIONS);
+    const parts = (user.content as { type: string; text?: string }[]).map((part) => part.text);
+    expect(parts).toEqual([OPENING.note, JSON.stringify({ note: "a".repeat(MAX_INPUT_CHARS) }), CLOSING]);
+    // So the whole user message is bounded by the cap and the fixed texts alone.
+    expect(parts.join("").length).toBe(OPENING.note.length + `{"note":""}`.length + MAX_INPUT_CHARS + CLOSING.length);
   });
 
   it("sends well-formed text when the cut lands inside an emoji", async () => {
     const { adapter, model } = adapterWith([JSON.stringify(good)]);
     // One letter first, so the limit falls between the two halves of a pair.
-    await adapter.describe({ kind: "text", text: `a${"\u{1F600}".repeat(MAX_INPUT_CHARS)}` });
+    await adapter.describe({ kind: "text", source: "note", text: `a${"\u{1F600}".repeat(MAX_INPUT_CHARS)}` });
     const user = model.doGenerateCalls[0].prompt.find((message) => message.role === "user")!;
-    const sent = (user.content as { type: string; text?: string }[]).map((part) => part.text ?? "").join("");
+    const parts = (user.content as { type: string; text?: string }[]).map((part) => part.text ?? "");
+    for (const part of parts) expect(part.isWellFormed()).toBe(true);
+    const sent = (JSON.parse(parts[1]) as { note: string }).note;
+    expect(sent.length).toBe(MAX_INPUT_CHARS - 1);
     expect(sent.isWellFormed()).toBe(true);
-    const inside = sent.match(/<item>\n([\s\S]*)\n<\/item>/)![1];
-    expect(inside.length).toBe(MAX_INPUT_CHARS - 1);
   });
 
-  it("sends an image as a file part", async () => {
+  it("sends an image as a file part between the image's opening and the fixed closing", async () => {
     const { adapter, model } = adapterWith([JSON.stringify({ ...good, itemType: "image", extractedText: "SALE" })]);
     const result = await adapter.describe({ kind: "image", data: new Uint8Array([1, 2, 3]), mediaType: "image/png" });
     expect(result.status).toBe("ok");
-    const user = model.doGenerateCalls[0].prompt.find((message) => message.role === "user");
-    expect(JSON.stringify(user)).toContain("image/png");
+    const user = model.doGenerateCalls[0].prompt.find((message) => message.role === "user")!;
+    expect(user.content).toMatchObject([
+      { type: "text", text: OPENING.image },
+      { type: "file", mediaType: "image/png", data: { type: "data", data: new Uint8Array([1, 2, 3]) } },
+      { type: "text", text: CLOSING },
+    ]);
+  });
+});
+
+describe("the type of a note", () => {
+  const article = { ...good, itemType: "article" };
+  const note = { kind: "text", source: "note", text: "Five paragraphs on growing tomatoes, written like an article." } as const;
+
+  it("is note whatever the reply says", async () => {
+    const { adapter } = adapterWith([JSON.stringify(article)]);
+    expect(await adapter.describe(note)).toMatchObject({ status: "ok", cut: false, description: { itemType: "note", title: "Pricing page for a note-taking app" } });
+  });
+
+  it("is note in the short reply asked for after a cut, and in a cut reply that is kept", async () => {
+    const json = JSON.stringify(article);
+    const cutInTitle = json.slice(0, 20);
+    const short = JSON.stringify({ ...article, extractedText: undefined });
+    let call = 0;
+    const afterCut = new MockLanguageModelV4({
+      doGenerate: async () => (call++ === 0 ? { ...reply(cutInTitle), finishReason: { unified: "length" as const, raw: undefined } } : reply(short)),
+    });
+    expect(await createAiAdapter({ describe: { model: afterCut, id: "fake/describe" }, embed: null }).describe(note)).toMatchObject({ status: "ok", cut: true, description: { itemType: "note" } });
+    expect(afterCut.doGenerateCalls).toHaveLength(2);
+
+    const withText = JSON.stringify({ ...article, extractedText: "read so far and more" });
+    const kept = new MockLanguageModelV4({
+      doGenerate: async () => ({ ...reply(withText.slice(0, withText.indexOf(" and more"))), finishReason: { unified: "length" as const, raw: undefined } }),
+    });
+    expect(await createAiAdapter({ describe: { model: kept, id: "fake/describe" }, embed: null }).describe(note)).toMatchObject({ status: "ok", cut: true, description: { itemType: "note", extractedText: "read so far" } });
+    expect(kept.doGenerateCalls).toHaveLength(1);
+  });
+
+  it("is not forced on a page or an image, which keep the type the model chose", async () => {
+    const { adapter } = adapterWith([JSON.stringify(article)]);
+    expect(await adapter.describe({ kind: "text", source: "page", text: "x", url: "https://a.test/" })).toMatchObject({ description: { itemType: "article" } });
+    expect(await adapter.describe({ kind: "image", data: new Uint8Array([1]), mediaType: "image/png" })).toMatchObject({ description: { itemType: "article" } });
+  });
+});
+
+// Threat 132, as it is today: a provider's own safety system declines the
+// request (Anthropic's stop reason `refusal`, which the AI SDK reports as
+// `content-filter`). It is treated like any other unusable reply.
+describe("a reply the provider's safety system declined", () => {
+  it("is asked for once more, then reported invalid, with both requests counted", async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({ content: [], finishReason: { unified: "content-filter" as const, raw: "refusal" }, usage, warnings: [] }),
+    });
+    const adapter = createAiAdapter({ describe: { model, id: "fake/describe" }, embed: null });
+    expect(await adapter.describe({ kind: "text", source: "note", text: "x" })).toEqual({ status: "invalid", model: "fake/describe", inputTokens: 240, outputTokens: 80 });
+    expect(model.doGenerateCalls).toHaveLength(2);
   });
 });
 

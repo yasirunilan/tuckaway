@@ -43,7 +43,7 @@ export function createLinkEnricher(fetchSafely: FetchPage): Enricher {
     return {
       // The address the user saved, not the one the page redirected to: the
       // final address is chosen by the page.
-      input: { kind: "text", text: about, url },
+      input: { kind: "text", source: "page", text: about, url },
       // null, not left out: for a link the stored text is the page's own or
       // nothing. A reply from the model never fills that column.
       extractedText: text || null,
