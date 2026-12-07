@@ -273,6 +273,22 @@ describe("the item page, rendered", () => {
     expect(html).not.toContain("Show all");
   });
 
+  // USE-40: text read out of a screenshot keeps its lines. They are kept by
+  // the text itself and the element's white-space rule, never by markup.
+  it("draws ten lines of text read from a picture as one text node that keeps them, with no markup inside", () => {
+    const terminal = ["$ ls", "notes.txt  todo.txt", "", "$ cat todo.txt", "    buy oat milk", "\treturn the library books", "", "$ echo <done> & 'ok'", "<done> & 'ok'", "$"].join("\n");
+    expect(terminal.split("\n")).toHaveLength(10);
+    const summary = "A terminal session.\nIt lists two files.";
+    const html = render(detail({ kind: "image", url: null, image: { url: null }, summary, text: { start: terminal, more: false } }));
+
+    // Each is the whole content of one element styled to keep line breaks: one text node, nothing else inside.
+    const keepsLines = [...html.matchAll(/<p [^>]*class="[^"]*\bwhitespace-pre-wrap\b[^"]*"[^>]*>([^<]*)<\/p>/g)].map((match) => match[1]);
+    expect(keepsLines).toContain(escaped(terminal));
+    expect(keepsLines).toContain(escaped(summary));
+    expect(html).not.toMatch(/<br\b/);
+    expectOnlyOwnMarkup(html);
+  });
+
   it("shortens a long address on screen and still links to all of it", () => {
     const address = `https://example.com/${"segment-".repeat(100)}end`;
     const html = render(detail({ url: address }));

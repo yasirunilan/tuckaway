@@ -3,7 +3,8 @@ import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 
 import { utf8Length } from "@/lib/text";
 
-import type { Description } from "./schema";
+import { INSTRUCTIONS, readItemContent, type ItemPart } from "./item-message";
+import type { Description, ItemType } from "./schema";
 
 // Stand-in models for running Tuckaway with no AI key. They make no network
 // call and their output depends only on the input, so tests can rely on it.
@@ -66,24 +67,78 @@ export const fakeImageText = (image: FakeImage) =>
 const firstWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).slice(0, 8).join(" ").slice(0, 120);
 
 /**
- * The description the fake model gives for a piece of text or an image.
- * `imageText` is what a test says the image holds; the model then titles the
- * image by its first words, as it titles a note.
+ * What the fake model found in the item part of a request: a note's text, a
+ * page's address and text, or what it knows of an image.
  */
-export function fakeDescription(input: { text: string; image?: FakeImage; imageText?: string }): Description {
-  if (input.image) {
-    const read = input.imageText;
+export type FakeSeen = { source: "note"; text: string } | { source: "page"; address: string; text: string } | { source: "image"; image: FakeImage };
+
+/** What a test can make the fake answer, whatever the item. Made-up text only. */
+export type FakeAnswer = {
+  /** The text every image "holds", in place of the placeholder. */
+  imageText?: string;
+  /** The type every reply gives. */
+  itemType?: ItemType;
+  /** The tags every reply gives. */
+  tags?: string[];
+};
+
+/**
+ * The description the fake model gives for the item it read. A note and a
+ * page are titled by their first words; a page's text starts with its own
+ * title. `imageText` is what a test says the image holds; the model then
+ * titles the image by its first words, as it titles a note.
+ */
+export function fakeDescription(item: FakeSeen, answer: FakeAnswer = {}): Description {
+  const tags = answer.tags ?? TAGS;
+  if (item.source === "image") {
+    const read = answer.imageText;
     return {
       title: (read !== undefined && firstWords(read)) || "Saved image",
       summary: SUMMARY,
-      itemType: "image",
-      tags: TAGS,
-      extractedText: read ?? fakeImageText(input.image),
+      itemType: answer.itemType ?? "image",
+      tags,
+      extractedText: read ?? fakeImageText(item.image),
     };
   }
-  // The adapter wraps page text in markers; describe only what is inside.
-  const inside = input.text.match(/<item>\n([\s\S]*)\n<\/item>/)?.[1] ?? input.text;
-  return { title: firstWords(inside) || "Untitled", summary: SUMMARY, itemType: "note", tags: TAGS, extractedText: "" };
+  const itemType = answer.itemType ?? (item.source === "note" ? "note" : "other");
+  return { title: firstWords(item.text) || "Untitled", summary: SUMMARY, itemType, tags, extractedText: "" };
+}
+
+type Prompt = MockLanguageModelV4["doGenerateCalls"][number]["prompt"];
+
+// The SDK hands bytes over as they are or as base64 text.
+const bytesOf = (data: Uint8Array | string) => (typeof data === "string" ? new Uint8Array(Buffer.from(data, "base64")) : data);
+
+/**
+ * A request as the fake reads it: all the text the model is given, the bytes
+ * of any file, and the item. The item is read only from a request shaped
+ * exactly as the app writes one (the app's instructions, then one user
+ * message whose parts `readItemContent` accepts); for any other it is null.
+ */
+function readRequest(prompt: Prompt): { text: string; fileBytes: number; item: FakeSeen | null } {
+  let text = "";
+  let fileBytes = 0;
+  let readable = prompt.length === 2 && prompt[0].role === "system" && prompt[0].content === INSTRUCTIONS && prompt[1].role === "user";
+  const parts: ItemPart[] = [];
+  for (const message of prompt) {
+    if (message.role === "system") text += message.content;
+    if (message.role !== "user") continue;
+    for (const part of message.content) {
+      if (part.type === "text") {
+        text += part.text;
+        parts.push({ type: "text", text: part.text });
+      } else if (part.data.type === "data") {
+        const data = bytesOf(part.data.data);
+        fileBytes += data.length;
+        parts.push({ type: "file", mediaType: part.mediaType, data });
+      } else {
+        readable = false;
+      }
+    }
+  }
+  const read = readable ? readItemContent(parts) : null;
+  if (read?.source !== "image") return { text, fileBytes, item: read };
+  return { text, fileBytes, item: { source: "image", image: { mediaType: read.mediaType, bytes: read.data.length, fingerprint: fakeFingerprint(read.data) } } };
 }
 
 /**
@@ -299,12 +354,24 @@ export function fakeBilled(meter: FakeMeter) {
 
 /**
  * Ways to make the fake describe model behave like the awkward cases seen
- * with a live model (USE-36). None of them can be set from the environment:
- * the fake model of a running deployment always behaves the plain way.
+ * with a live model (USE-36), answer as a test needs, or show what it was
+ * sent. None of them can be set from the environment: the fake model of a
+ * running deployment always behaves the plain way.
  */
-export type FakeLanguageOptions = {
-  /** The text every image "holds", in place of the placeholder. Made-up text only. */
-  imageText?: string;
+export type FakeLanguageOptions = FakeAnswer & {
+  /**
+   * Filled with what the fake found in the item part of each request, failed
+   * ones included, or null for a request it could not read. It holds the
+   * test's made-up content in memory; the meter stays numbers only.
+   */
+  seen?: (FakeSeen | null)[];
+  /**
+   * Filled, one entry per request, with everything the request carried
+   * besides its prompt and its stop signal: the provider options, the
+   * headers, the response format and every other setting. A test can check
+   * that nothing of an item travels outside the item part.
+   */
+  settings?: Record<string, unknown>[];
   /** Hidden reasoning tokens spent on every call, unless the call asks for no reasoning. */
   reasoningTokens?: number;
   /**
@@ -330,10 +397,20 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
   const model = new MockLanguageModelV4({
     provider: "fake",
     modelId: "describe-v1",
-    doGenerate: async ({ prompt, maxOutputTokens, reasoning, responseFormat }) => {
+    doGenerate: async (received) => {
+      const { prompt, maxOutputTokens, reasoning, responseFormat } = received;
       // The mock keeps every call it receives. Drop them, so item content
       // does not pile up in memory.
       model.doGenerateCalls.length = 0;
+
+      const request = readRequest(prompt);
+      options.seen?.push(request.item);
+      if (options.settings) {
+        const settings: Record<string, unknown> = { ...received };
+        delete settings.prompt;
+        delete settings.abortSignal;
+        options.settings.push(settings);
+      }
 
       // A refused or failed request bills nothing and reports no usage.
       const failure = options.failures?.[requests++] ?? null;
@@ -342,29 +419,22 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
         throw fakeProviderError(failure, options);
       }
 
-      let text = "";
-      let image: FakeImage | undefined;
-      for (const message of prompt) {
-        if (message.role !== "user") continue;
-        for (const part of message.content) {
-          if (part.type === "text") text += part.text;
-          if (part.type === "file") {
-            // The SDK hands bytes over as they are or as base64 text.
-            const data = part.data.type === "data" ? part.data.data : "";
-            const bytes = typeof data === "string" ? new Uint8Array(Buffer.from(data, "base64")) : data;
-            image = { mediaType: part.mediaType, bytes: bytes.length, fingerprint: fakeFingerprint(bytes) };
-          }
-        }
-      }
-
       // Answer with the fields that were asked for, in the order they were
-      // asked for, as a model with structured output does.
+      // asked for, as a model with structured output does. A request the
+      // fake cannot read is answered with text that is not JSON: a broken
+      // request must fail the test that sent it, not pass on a guess.
       const schema = responseFormat?.type === "json" ? responseFormat.schema : undefined;
       const asked = schema && typeof schema === "object" && "properties" in schema ? Object.keys(schema.properties as object) : null;
-      const description: Record<string, unknown> = fakeDescription({ text, image, imageText: options.imageText });
       const form = asked && !asked.includes("extractedText") ? "short" : "full";
-      const fields = asked ? Object.fromEntries(asked.filter((key) => key in description).map((key) => [key, description[key]])) : description;
-      const whole = invalidLeft-- > 0 ? "This reply is not JSON. The built-in fake model was asked to answer badly." : JSON.stringify(fields);
+      let whole: string;
+      if (request.item === null) {
+        whole = "This reply is not JSON. The built-in fake model could not read the request.";
+      } else if (invalidLeft-- > 0) {
+        whole = "This reply is not JSON. The built-in fake model was asked to answer badly.";
+      } else {
+        const description: Record<string, unknown> = fakeDescription(request.item, options);
+        whole = JSON.stringify(asked ? Object.fromEntries(asked.filter((key) => key in description).map((key) => [key, description[key]])) : description);
+      }
 
       // Reasoning is spent first and comes out of the same output limit as
       // the reply, as with a real model. What is left may not fit the reply.
@@ -376,8 +446,10 @@ export function createFakeLanguageModel(options: FakeLanguageOptions = {}): Lang
       const reply = cut ? cutToTokens(whole, limit - reasoned) : whole;
       const written = fakeTokenCount(reply);
 
-      // An image costs tokens by its size, so usage tests have something to count.
-      const input = fakeTokenCount(text) + (image ? Math.ceil(image.bytes / 1024) : 0);
+      // Everything the model is given is billed: the instructions, the fixed
+      // texts and the item. An image costs tokens by its size, so usage tests
+      // have something to count.
+      const input = fakeTokenCount(request.text) + Math.ceil(request.fileBytes / 1024);
       const finish = cut ? ("length" as const) : ("stop" as const);
       options.meter?.describe.push({ form, finish, maxOutputTokens, inputTokens: input, outputTokens: reasoned + written, reasoningTokens: reasoned });
       return {

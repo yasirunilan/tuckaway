@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { ITEM_TYPES } from "@/lib/ai/schema";
+
 import { EnrichError } from "../errors";
 import type { FileRead, WorkerItem } from "../queue";
 import { enrichImage, FALLBACK_IMAGE_TITLE, MAX_IMAGE_BYTES } from "./image";
@@ -58,6 +60,7 @@ describe("the image enricher", () => {
     // Left out, so the text the model reads is what gets stored.
     expect("extractedText" in enriched).toBe(false);
     expect(enriched.fallback).toEqual({ title: FALLBACK_IMAGE_TITLE, itemType: "image" });
+    expect(ITEM_TYPES).toContain(enriched.fallback.itemType);
     expect(enriched.embedText).toBe("");
   });
 
