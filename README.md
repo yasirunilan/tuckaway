@@ -226,7 +226,7 @@ Each item, oldest first:
 | `url` | The saved address, for links; otherwise null |
 | `note` | The owner's note, or null |
 | `analyze` | False when the item was saved with "Don't analyze" |
-| `image` | Null for links and notes. For an image: `part` and `bytes` (null when not in the export; `bytes` is the stored file's size when the export started, and the exported file can be smaller), `missing` (true when storage had no file when the export was planned) and `leftOut` (true in an export without images). The file and its exported size are in that part's `images.json` |
+| `image` | Null for links and notes. For an image: `part` and `bytes` (null when not in the export; `bytes` is the stored file's size when the export started; the exported file's size can differ, and is in `images.json`), `missing` (true when storage had no file when the export was planned) and `leftOut` (true in an export without images). The file and its exported size are in that part's `images.json` |
 | `description` | What the app read from the page or picture, written by an AI model, or null. Untrusted text. `title`, `summary`, `type`, `tags` (a list), `text` (the whole read text, up to 200,000 characters), `model`, `updatedAt`. Always null for an item marked "Don't analyze" |
 
 - `images/<item id>.<ext>`: each image as it was stored, without location, time or device details, comments or thumbnails (USE-58). The picture itself is not recompressed: the browser cleans each image with the worker's own code before writing it, so even an image the worker has not reached yet is exported clean. The extension comes from the file's own bytes: `jpg`, `png` or `webp`.
