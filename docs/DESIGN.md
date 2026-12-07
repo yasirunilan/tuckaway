@@ -3951,13 +3951,13 @@ The owner can change an item's title and add or remove its tags, from the item p
 
 Designed, not built.
 
-This design follows the recommended answers to the owner's five questions in the plan, all awaiting the owner's decision. What would change with another answer is under [Awaiting decisions (USE-50)](#awaiting-decisions-use-50).
+The owner decided the plan's five questions on 7 December 2026, all as recommended (recorded on USE-50 in the comment "Owner's decisions, 7 December 2026"). This design follows them; see [Decided by the owner (USE-50)](#decided-by-the-owner-use-50).
 
-1. A correction does not remake the item's search-by-meaning vector.
-2. Tags the owner adds are in English; the title can be in any language.
-3. When the item is described again, the owner's title stays, the tags they added stay, the tags they removed stay removed, and the AI's new tags join them.
-4. The export keeps the AI's description and adds an `edited` field. Nothing on screen.
-5. No "use the original" in this issue.
+1. A correction does not remake the item's search-by-meaning vector (decision 90).
+2. Tags the owner adds are English only; the title can be in any language (decision 91).
+3. When the item is described again, the owner's title stays, the tags they added stay, the tags they removed stay removed, and the AI's new tags join them (decision 92).
+4. The export keeps the AI's description and adds an `edited` field (decision 93). Nothing on screen.
+5. No "use the original" in this issue (decision 94).
 
 Stitch, phone width and light theme unless the title says otherwise: Item - Link, ready, edited; Item - Edit title and tags; Item - Edit title and tags, errors; Item - Edit title and tags, couldn't save, dark; Item - Link, not analyzed, your title and tags; Item - Edit at the end of the page (variant, not taken). All six were checked by eye; where they differ from this section is under [Stitch drift](#stitch-drift). The other states, desktop included, are in the tables below, in words.
 
@@ -4219,7 +4219,7 @@ Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pres
 ### 5. Search
 
 - **Keyword search** finds the item by its new title and tags as soon as the save is confirmed, and no longer by a tag that was removed, unless the same word is in the summary or the text.
-- **Meaning search** keeps the item's vector (owner question 1). An item can still come up as "Similar in meaning" for a word the owner removed. Nothing on screen says how a row was found beyond the reason line, as today.
+- **Meaning search** keeps the item's vector (the owner's decision 90). An item can still come up as "Similar in meaning" for a word the owner removed: threat 163, accepted by the owner in the same decision. Nothing on screen says how a row was found beyond the reason line, as today.
 - **The reason line** ([Why a row matched](#why-a-row-matched)) gains one wording:
 
 | Reason from the server | Wording |
@@ -4307,7 +4307,7 @@ No other new components. The sheet is the Sheet; the add field is the Text field
 
 ### For the architect and developer (USE-50)
 
-1. **AI tags that arrive while the sheet is open are removed by the save.** The page sends the whole list it wants, and `correct_item` works out what was removed against the AI's tags as stored at that moment. A pending item that is read while its sheet is open, or one tried again from another tab, gets AI tags the owner never saw, and the save removes the ones not in the owner's list. That breaks owner question 3 ("the AI's new tags join"). For the architect: send with `tags` the list the sheet started from, and apply only the difference. Until then it is rare, and the result shows on the page after saving.
+1. **AI tags that arrive while the sheet is open are removed by the save.** The page sends the whole list it wants, and `correct_item` works out what was removed against the AI's tags as stored at that moment. A pending item that is read while its sheet is open, or one tried again from another tab, gets AI tags the owner never saw, and the save removes the ones not in the owner's list. That breaks the owner's decision 92 ("the AI's new tags join them"). For the architect: send with `tags` the list the sheet started from, and apply only the difference. Until then it is rare, and the result shows on the page after saving.
 2. **Accents typed as two characters.** Make each tag NFC before checking and sending, so "é" pasted as "e" plus a separate accent counts as "é" and is allowed.
 3. **Wait as long as the route.** The route may take 30 seconds (plan 2.3); the item client gives up after 15. A save that gives up early can work and still show "Couldn't save your changes."
 4. **Read the item again after a refusal** (the plan's own risk point), so the next opening of the sheet starts from what is stored.
@@ -4317,17 +4317,17 @@ No other new components. The sheet is the Sheet; the add field is the Text field
 8. **The sheet's status region** sits inside the dialog. The page's own region says "Title saved." after the dialog has closed.
 9. **What drives each part:** the edited line by `titleChanged` and `tagsChanged`; the failed paragraph by whether `tags` is empty; the not-analyzed paragraph by `titleChanged` and whether `tags` is empty.
 
-### Awaiting decisions (USE-50)
+### Decided by the owner (USE-50)
 
-The owner's five questions in the plan are awaiting the owner's decision. This design follows the recommended answers. With another answer:
+The owner answered the plan's five questions on 7 December 2026, all as recommended (recorded on USE-50 in the comment "Owner's decisions, 7 December 2026"). Nothing from them is left open.
 
-1. **Remake the vector on a correction:** the privacy line becomes untrue and must go. The sheet would then need to say that the title and tags go to the AI provider that makes search vectors (never for an item marked "don't analyze"), and that at the daily limit they wait until the next day.
-2. **Tags in any script:** the helper's first sentence and the named-character message go. The hidden-character message stays.
-3. **Once edited, only the owner's list shows:** the pending paragraph becomes untrue for an item whose tags were edited, and needs a version without "and tags".
-4. **The export:** nothing on screen either way.
-5. **A "use the original" control:** it would sit in the sheet. Not designed.
+- **90: a correction does not remake the search vector.** Keyword search follows a correction at once; search by meaning keeps the vector made when the item was described. Threat 163 is accepted: an item can still show under "Similar in meaning" for a removed tag. On screen this keeps the privacy line true.
+- **91: tags the owner adds are English only.** 1 to 40 characters, at most 20 tags; titles stay in any language. On screen: the tags helper and the tag messages in [2c](#2c-messages-before-sending).
+- **92: after a new description, the owner's title stays, added tags stay, removed tags stay removed, and the AI's new tags join them.** On screen: the pending paragraph stays as it is, and the edited line says why a title did not change. Point 1 under [For the architect and developer](#for-the-architect-and-developer-use-50) is needed for this to hold while the sheet is open.
+- **93: `items.json` gains `edited`, and `description` stays as the AI wrote it.** `bookmarks.html` uses the corrected title and tags. Nothing on screen.
+- **94: no "use the original" in this issue.** It can come later, in the sheet; not designed.
 
-Designer's decisions the owner may change: the control's place and words; the sheet; the edited line; the privacy line; "your tags" in the reason line; Enter moving to the next field instead of saving.
+Designer's decisions, which the owner may still change: the control's place and words; the sheet; the edited line; the privacy line; "your tags" in the reason line; Enter moving to the next field instead of saving.
 
 ### Open points (USE-50)
 
