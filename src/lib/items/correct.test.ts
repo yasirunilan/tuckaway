@@ -204,7 +204,6 @@ describe("PATCH /api/items/[id]", () => {
       [{ tagsAdded: ["a"], tagsRemoved: ["a"] }, "invalid_tags"],
       [{ tagsRemoved: ["x".repeat(41)] }, "invalid_tags"],
       [{ tagsRemoved: ["ab\u0000cd"] }, "invalid_tags"],
-      [{ tagsRemoved: ["a\u202eb"] }, "invalid_tags"],
       [{ tagsRemoved: ["\ud800"] }, "invalid_tags"],
       [{ title: "a\u0000b" }, "invalid_title"],
     ];

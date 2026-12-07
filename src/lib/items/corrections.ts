@@ -130,15 +130,22 @@ export function effectiveTags(ai: readonly string[] | null, added: readonly stri
 }
 
 /**
- * True for a tag that may be sent as removed: the title rule (threat 59: no
- * control, invisible or direction character, at least one visible character,
- * no space at either end) and 1 to 40 characters. The twin of
- * `private.are_removed_tags`. Case, script and normal form are not checked: a
- * removed tag is matched exactly against what the AI wrote, which can be in
- * any of them, and the design lets the owner remove such a tag.
+ * True for a tag that may be sent as removed: text Postgres can store (no
+ * U+0000, no half of a surrogate pair), 1 to 40 characters. The twin of
+ * `private.are_removed_tags`, which needs only the length: Postgres refuses
+ * the other two itself, with an error that would quote the value, so they are
+ * stopped here first (threat 164).
+ *
+ * Nothing else is checked. A removed tag is matched exactly against what the
+ * AI wrote, and stored AI tags can hold any other character: another case or
+ * script, another normal form, or an invisible or direction character from
+ * before descriptions were cleaned of them. The owner must be able to remove
+ * every one. A removed tag is never drawn.
  */
 export function isRemovableTag(tag: string): boolean {
-  return isPlainTitle(tag) && codePoints(tag).length <= TAG_MAX;
+  if (!tag.isWellFormed() || tag.includes("\u0000")) return false;
+  const count = codePoints(tag).length;
+  return count >= 1 && count <= TAG_MAX;
 }
 
 /** The tags added and removed in the sheet, worked out against the list it opened with. Removed tags exactly as shown. */

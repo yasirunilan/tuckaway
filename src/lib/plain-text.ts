@@ -62,6 +62,18 @@ export const within = (ranges: readonly Range[], point: number) => ranges.some((
 /** In none of the three lists. `undefined` is the place before the start or after the end. */
 const visible = (point: number | undefined) => point !== undefined && !within(REFUSED, point) && !within(BLANK, point) && !within(JOINERS, point);
 
+/**
+ * A character that draws nothing but can hide, join or reorder text: one of
+ * the three lists, the plain space alone excepted.
+ */
+export const isInvisible = (point: number) => point !== 0x20 && (within(REFUSED, point) || within(BLANK, point) || within(JOINERS, point));
+
+/** The text without its invisible characters (`isInvisible`). */
+export const withoutInvisible = (text: string): string =>
+  Array.from(text)
+    .filter((character) => !isInvisible(character.codePointAt(0) ?? 0))
+    .join("");
+
 /** The text's code points, as the database counts characters. */
 export const codePoints = (text: string): number[] => Array.from(text, (character) => character.codePointAt(0) ?? 0);
 

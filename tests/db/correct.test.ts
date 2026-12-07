@@ -316,14 +316,14 @@ describe("another account's items", () => {
     expect((await ask("PATCH", a, own, { body: { title: "With a token" } })).status).toBe(200);
   });
 
-  it("refuses a removed tag with a NUL, or a direction character, before the database: 400, and nothing logged or changed", async () => {
+  it("refuses a removed tag with a NUL or half a surrogate pair before the database: 400, and nothing logged or changed", async () => {
     const marker = word();
     const own = await note(a, { content: { title: "T", tags: ["kept"] } });
     const before = await snapshot(a);
     const lines: string[] = [];
     const spies = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")].map((spy) => spy.mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(" "))));
     try {
-      for (const tag of [`ab\u0000${marker}`, `a\u202e${marker}`, `${marker}\ud800`]) {
+      for (const tag of [`ab\u0000${marker}`, `${marker}\ud800`]) {
         const response = await ask("PATCH", a, own, { body: { tagsRemoved: [tag] } });
         expect(response.status, JSON.stringify(tag)).toBe(400);
         expect(await response.json()).toEqual({ error: "invalid_tags", message: "The tags can't be saved." });
@@ -336,8 +336,19 @@ describe("another account's items", () => {
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.join("\n")).not.toContain(marker);
     expect(await snapshot(a)).toBe(before);
-    // The database's own rule refuses a direction character too, without raising.
-    expect(await correct(a.client, own, { removed: [`a\u202e${marker}`] })).toBe("invalid");
+  });
+
+  it("removes an AI tag holding a direction override or a zero-width space through the route, keeping the title saved with it", async () => {
+    // As the worker could store them before descriptions were cleaned of such characters.
+    const override = `left\u202eright`;
+    const hidden = `\u200bzero\u200bwidth\u200b`;
+    const own = await note(a, { content: { title: "AI title", tags: [override, hidden, "kept"] } });
+    expect((await shown(a, own))?.tags).toEqual([override, hidden, "kept"]);
+    const response = await ask("PATCH", a, own, { body: { title: "Owner title", tagsRemoved: [override, hidden] } });
+    expect(response.status).toBe(200);
+    expect((await response.json()).item).toMatchObject({ title: "Owner title", tags: ["kept"] });
+    expect(await contentOf(own)).toMatchObject({ owner_title: "Owner title", owner_tags_removed: [override, hidden], tags: [override, hidden, "kept"] });
+    expect(await shown(a, own)).toMatchObject({ title: "Owner title", tags: ["kept"] });
   });
 
   it("refuses an ended session: nothing changes", async () => {

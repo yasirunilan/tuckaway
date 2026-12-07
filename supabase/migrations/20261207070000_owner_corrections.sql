@@ -104,10 +104,12 @@ as $$
 $$;
 
 -- The tags the owner removed: one dimension or empty, at most 40, no null, no
--- repeat, each passing the title rule (no control, invisible or direction
--- character, no space at either end) and 1 to 40 characters. Not the added
--- tags' list of characters: a removed tag is matched exactly against what the
--- AI wrote, which may be in another case, script or normal form.
+-- repeat, each 1 to 40 characters. No rule on the characters: a removed tag
+-- is matched exactly against what the AI wrote, which may be in another case,
+-- script or normal form, or hold an invisible character from before
+-- descriptions were cleaned of them, and it is never drawn. The app refuses
+-- U+0000 and half a surrogate pair before calling (Postgres cannot store
+-- either and would quote the value in its error).
 create function private.are_removed_tags(p_tags text[])
 returns boolean
 language sql
@@ -119,7 +121,7 @@ as $$
      and coalesce(pg_catalog.array_ndims(p_tags), 1) = 1
      and pg_catalog.cardinality(p_tags) <= 40
      and pg_catalog.array_position(p_tags, null) is null
-     and not exists (select 1 from pg_catalog.unnest(p_tags) as t(tag) where not (private.is_plain_title(t.tag) and pg_catalog.char_length(t.tag) <= 40))
+     and not exists (select 1 from pg_catalog.unnest(p_tags) as t(tag) where pg_catalog.char_length(t.tag) not between 1 and 40)
      and (select pg_catalog.count(distinct t.tag) from pg_catalog.unnest(p_tags) as t(tag)) = pg_catalog.cardinality(p_tags)
 $$;
 

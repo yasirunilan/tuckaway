@@ -175,10 +175,12 @@ describe("parseCorrection", () => {
 });
 
 describe("isRemovableTag", () => {
-  it("accepts a tag as the AI wrote it, in any case, script or normal form", () => {
-    for (const tag of ["recipe", "Recipe", "Ćevapi", "cafe\u0301", "x".repeat(40), "c++ / ok!"]) expect(isRemovableTag(tag), tag).toBe(true);
+  it("accepts any tag the AI may have stored: any case, script or normal form, and invisible, control or direction characters", () => {
+    for (const tag of ["recipe", "Recipe", "Ćevapi", "cafe\u0301", "x".repeat(40), "c++ / ok!", "a\u200bb", "a\u202eb", "\u2066x", "so\u00adft", "bell\u0007", "\u200bedge\u200b", " a", "\u3164"]) {
+      expect(isRemovableTag(tag), JSON.stringify(tag)).toBe(true);
+    }
   });
-  it("refuses what Postgres or the screen cannot take: NUL, controls, invisible and direction characters, lone surrogates, spaces at the ends, over 40", () => {
-    for (const tag of ["", "ab\u0000cd", "a\tb", "a\u200bb", "a\u202eb", "\u2066x", "a\ud800", " a", "a ", "\u3164", "x".repeat(41)]) expect(isRemovableTag(tag), JSON.stringify(tag)).toBe(false);
+  it("refuses only what Postgres cannot store, an empty tag and one over 40 characters", () => {
+    for (const tag of ["", "ab\u0000cd", "\u0000", "a\ud800", "\udc00b", "x".repeat(41)]) expect(isRemovableTag(tag), JSON.stringify(tag)).toBe(false);
   });
 });
