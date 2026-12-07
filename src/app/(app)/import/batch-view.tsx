@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { BUTTON_LINK, Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
-import { pauseAnnouncement, pausedNow } from "@/lib/budget/notice";
+import { estimateDays, pauseAnnouncement, pausedNow, readingEstimate, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { checkImport, type ReadCounts } from "@/lib/import/client";
 import { browserRecordStore } from "@/lib/import/manifest";
@@ -19,7 +19,7 @@ import { prepareImage } from "@/lib/save/prepare";
 import { shrinkImage } from "@/lib/save/shrink";
 
 import { PausedNotice, usePauseClock } from "../budget-notice";
-import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine, StoppedNote } from "./parts";
+import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StartNoteLine, StatusLine, StoppedNote } from "./parts";
 
 // A running import, and everything after it starts: paused, connection lost,
 // signed out, another account, cancelled and finished (docs/DESIGN.md,
@@ -38,7 +38,8 @@ const CHECK_MS = 30_000;
 const n = (value: number) => value.toLocaleString("en-GB");
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
 
-export type Started = { batch: Batch; files: readonly (File | null)[] };
+/** `note`: the note before starting as it stood when Import was pressed (USE-56), shown word for word while uploading. */
+export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null };
 
 /** The batch, redrawn at most every 250ms except when its phase changes. */
 function useBatch(store: ImportStore): Batch {
@@ -133,6 +134,8 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
   const [alert, alarm, clearAlert] = useRegion();
   const [reading, setReading] = useState<ReadCounts | null>(null);
   const [budget, setBudget] = useState<BudgetStatus | null>(firstBudget);
+  // Every imported image still waiting, from the latest check, for the estimate (USE-56).
+  const [importsWaiting, setImportsWaiting] = useState<number | null>(null);
   const clock = usePauseClock(serverNow);
   const paused = pausedNow(budget, clock.now);
   // A pause is said once in a visit, the first time a check reports one.
@@ -328,6 +331,8 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
             return;
           }
           setReading(result.counts);
+          // Null for this check when it could not be read: no estimate until the next.
+          setImportsWaiting(result.importsWaiting);
           if (result.budget) {
             setBudget(result.budget);
             const now = Date.now();
@@ -396,6 +401,11 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
   }
 
   const lists = failureLists(batch.entries);
+  // The note before starting stays while uploading, and goes for the rest of
+  // the visit once the Reading block takes over, "Try 9 again" included.
+  const [noteDone, setNoteDone] = useState(false);
+  if (done && !noteDone) setNoteDone(true);
+  const startNote = !noteDone && IN_PROGRESS.includes(phase) ? (started.note ?? null) : null;
 
   return (
     <Page>
@@ -427,6 +437,8 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
               </>
             ) : null}
             {done ? null : <AnalyzeNote skipAi={batch.skipAi} stopped={batch.analysisStopped} />}
+            {/* Not while the setting has stopped this batch's analysis: then nothing more is read. */}
+            {startNote && !batch.analysisStopped ? <StartNoteLine note={startNote} /> : null}
           </div>
         </>
       )}
@@ -438,6 +450,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
           saved={counts.saved}
           reading={reading}
           pause={budget && paused ? { budget, paused, now: clock.now, inBrowser: clock.inBrowser } : null}
+          days={estimateDays(importsWaiting, budget?.importPace)}
         />
       ) : null}
 
@@ -638,8 +651,25 @@ function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
 /** Reading, under the paragraph of Finished and Cancelled: from the server's check. */
 type Pause = { budget: BudgetStatus; paused: NonNullable<BudgetStatus["paused"]>; now: number; inBrowser: boolean };
 
-/** Exported for tests. */
-export function Reading({ skipAi, stopped = false, saved, reading, pause }: { skipAi: boolean; stopped?: boolean; saved: number; reading: ReadCounts | null; pause: Pause | null }) {
+/**
+ * Exported for tests. `days`: how long every imported image still waiting
+ * may take (USE-56), or null for no estimate.
+ */
+export function Reading({
+  skipAi,
+  stopped = false,
+  saved,
+  reading,
+  pause,
+  days = null,
+}: {
+  skipAi: boolean;
+  stopped?: boolean;
+  saved: number;
+  reading: ReadCounts | null;
+  pause: Pause | null;
+  days?: number | null;
+}) {
   if (saved === 0) return null;
   // The page cannot tell images read before the change from those it
   // stopped, so there are no Read, Waiting or Couldn't read counts (USE-54).
@@ -672,11 +702,15 @@ export function Reading({ skipAi, stopped = false, saved, reading, pause }: { sk
       />
       {waiting > 0 && pause ? (
         // While a daily AI ceiling holds reading back, keeping the screen open reads nothing faster (USE-38).
-        <PausedNotice budget={pause.budget} paused={pause.paused} now={pause.now} inBrowser={pause.inBrowser} where={{ place: "import", waiting }} className="mt-3" />
+        <PausedNotice budget={pause.budget} paused={pause.paused} now={pause.now} inBrowser={pause.inBrowser} where={{ place: "import", waiting, days }} className="mt-3" />
       ) : (
-        <p className="mt-3 text-meta text-muted">
-          {waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : `All ${n((reading?.ready ?? 0) + (reading?.failed ?? 0))} are read.`}
-        </p>
+        <>
+          <p className="mt-3 text-meta text-muted">
+            {waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : `All ${n((reading?.ready ?? 0) + (reading?.failed ?? 0))} are read.`}
+          </p>
+          {/* Updated quietly by each check, never announced (USE-56). */}
+          {waiting > 0 && days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{readingEstimate(days)}</p> : null}
+        </>
       )}
     </section>
   );

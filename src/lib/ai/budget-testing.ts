@@ -8,4 +8,5 @@ import type { BudgetSettings } from "./budget";
 export const FAR_CEILINGS: BudgetSettings = {
   userCeilingUsd: 1000,
   prices: { describeInput: 0, describeOutput: 0, embed: 0 },
+  typicalImageTokens: { input: 6000, output: 2000, embed: 1000 },
 };

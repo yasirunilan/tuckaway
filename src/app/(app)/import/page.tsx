@@ -70,8 +70,9 @@ async function readImportState(supabase: Awaited<ReturnType<typeof createClient>
   const [setting, backlog, budget] = await Promise.all([
     readSkipAiByDefault(supabase, userId),
     readImportBacklog(supabase),
-    // The daily AI ceiling (USE-38): the owner's own use and whether reading is paused.
-    readOwnBudgetStatus(supabase, Date.now()),
+    // The daily AI ceiling (USE-38): the owner's own use and whether reading
+    // is paused, and the import pace for the estimate before starting (USE-56).
+    readOwnBudgetStatus(supabase, Date.now(), { userId }),
   ]);
   return { setting, backlog, budget, loadedAt: Date.now() };
 }

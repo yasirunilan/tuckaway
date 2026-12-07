@@ -112,3 +112,61 @@ describe("home's paused notice", () => {
     expect(html).not.toContain("animate-spin");
   });
 });
+
+// USE-56: imports held at 80% of the limit (docs/DESIGN.md, "Big imports
+// leave room for new saves", states 10 to 12).
+describe("home while imported images wait at 80%", () => {
+  const imports: BudgetStatus = { spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: RESUMES, importPace: { today: 0, perDay: 150, basis: "typical" } };
+  const WAITING = { waiting: 292, total: 388, latest: "2026-12-05T11:59:30+00:00" };
+  /** The import row: the first row under "Recent". */
+  const importRow = (html: string) => html.slice(html.indexOf("Reading 292 imported images"), html.indexOf("</li>", html.indexOf("Reading 292 imported images")));
+  const spinners = (html: string) => html.split("animate-spin").length - 1;
+
+  it("says so under the search box, with the rule, today's use, and no estimate", () => {
+    const html = draw([pending()], imports, { importBacklog: WAITING });
+    expect(html).toContain("Reading imported images is paused</p>");
+    expect(html).toContain(
+      "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today&#x27;s AI use: $0.24 of your $0.30. They&#x27;re read after that, with nothing for you to do.",
+    );
+    expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("Reading imported images is paused"));
+    expect(html.indexOf("Reading imported images is paused")).toBeLessThan(html.indexOf(">Recent<"));
+    const notice = html.slice(html.indexOf("mt-4 mb-5"), html.indexOf(">Recent<"));
+    expect(notice).not.toMatch(/may take|midnight|UTC|\d:\d\d|text-danger/);
+  });
+
+  it("stops only the import row's spinner: every other waiting row is still read", () => {
+    const paused = draw([pending(), pending()], imports, { importBacklog: WAITING });
+    expect(importRow(paused)).not.toContain("animate-spin");
+    expect(spinners(paused)).toBe(2);
+    expect(spinners(draw([pending(), pending()], null, { importBacklog: WAITING }))).toBe(3);
+  });
+
+  it("is not shown, and nothing stops, while only other items wait", () => {
+    const html = draw([pending()], imports);
+    expect(html).not.toContain("Reading imported images is paused");
+    expect(html).not.toContain("Reading is paused");
+    expect(spinners(html)).toBe(1);
+  });
+
+  it("goes once its time has passed, and the import row's spinner comes back", () => {
+    const html = draw([pending()], { ...imports, resumesAt: "2026-12-05T11:00:00.000Z" }, { importBacklog: WAITING });
+    expect(html).not.toContain("Reading imported images is paused");
+    expect(importRow(html)).toContain("animate-spin");
+  });
+
+  it("gives the import row a third line with the estimate for its waiting count, in muted with no full stop", () => {
+    const html = draw([ready()], imports, { importBacklog: WAITING });
+    expect(importRow(html)).toContain('<p class="mt-1 text-meta text-muted">The rest may take about 2\u00a0days</p>');
+    // With room today for all of them, or with no pace, there is no line 3.
+    expect(importRow(draw([ready()], { ...imports, paused: null, resumesAt: null, importPace: { today: 300, perDay: 150, basis: "own" } }, { importBacklog: WAITING }))).not.toContain("may take");
+    expect(importRow(draw([ready()], { ...imports, importPace: null }, { importBacklog: WAITING }))).not.toContain("may take");
+    expect(importRow(draw([ready()], null, { importBacklog: WAITING }))).not.toContain("may take");
+  });
+
+  it("keeps the still clock on the import row under every other pause, with the estimate under the user's own", () => {
+    const user: BudgetStatus = { ...imports, spentUsd: 0.3, paused: "user" };
+    const html = draw([pending()], user, { importBacklog: WAITING });
+    expect(html).not.toContain("animate-spin");
+    expect(importRow(html)).toContain("The rest may take about 2\u00a0days");
+  });
+});

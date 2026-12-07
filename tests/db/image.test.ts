@@ -178,7 +178,7 @@ const finishedLine = (lines: string[], jobId: string) => lines.map((line) => JSO
 
 /** A job as the worker holds it, claimed by hand for one item. */
 async function claimedJob(image: { itemId: string; jobId: string }, user: TestUser): Promise<ClaimedJob> {
-  return { jobId: image.jobId, userId: user.id, itemId: image.itemId, kind: "enrich", attempts: 1, maxAttempts: 5, lockToken: randomUUID() };
+  return { jobId: image.jobId, userId: user.id, itemId: image.itemId, kind: "enrich", attempts: 1, maxAttempts: 5, lockToken: randomUUID(), priority: 0 };
 }
 
 describe("the app's own enrichers", () => {

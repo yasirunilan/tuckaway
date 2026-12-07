@@ -18,6 +18,7 @@ const job: ClaimedJob = {
   attempts: 1,
   maxAttempts: 5,
   lockToken: "00000000-0000-4000-8000-000000000004",
+  priority: 0,
 };
 
 const usage = { aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 };
@@ -43,7 +44,7 @@ function silentDatabase(honoursAbort: boolean, timeoutMs = 60) {
 }
 
 const CALLS: [name: string, call: (queue: Queue) => Promise<unknown>][] = [
-  ["claimJobs", (queue) => queue.claimJobs({ limit: 1, globalMax: 1, perUserMax: 1, visibilitySeconds: 300, itemKinds: ["note"], skipJobIds: [] })],
+  ["claimJobs", (queue) => queue.claimJobs({ limit: 1, globalMax: 1, perUserMax: 1, visibilitySeconds: 300, itemKinds: ["note"], skipJobIds: [], skipBackgroundUsers: [] })],
   ["loadItem", (queue) => queue.loadItem(job)],
   ["completeJob", (queue) => queue.completeJob(job, { content: null, embedding: null, ...usage })],
   ["failJob", (queue) => queue.failJob(job, { code: "internal", retryable: true, ...usage })],

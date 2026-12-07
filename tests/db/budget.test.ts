@@ -304,7 +304,7 @@ function fakeAi(failures: (FakeFailure | null)[] = []) {
 }
 
 /** $1 per million tokens of every kind, and a user ceiling of `user` dollars. */
-const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 1, describeOutput: 1, embed: 1 } });
+const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
 
 /** A note saved by its owner, as the app saves it, and its job. */
 async function saveNote(user: TestUser, text = "budget test note about a red bicycle") {
@@ -324,10 +324,10 @@ async function claimOnly(jobIds: string[]): Promise<ClaimedJob[]> {
       .update({ status: "running", attempts: 1, locked_at: now, claimed_at: now, lock_token: lockToken })
       .eq("id", id)
       .eq("status", "queued")
-      .select("id, user_id, item_id, kind, attempts, max_attempts")
+      .select("id, user_id, item_id, kind, attempts, max_attempts, priority")
       .single();
     if (error) throw new Error(`claim: ${error.message}`);
-    claimed.push({ jobId: data.id, userId: data.user_id, itemId: data.item_id, kind: data.kind, attempts: data.attempts, maxAttempts: data.max_attempts, lockToken });
+    claimed.push({ jobId: data.id, userId: data.user_id, itemId: data.item_id, kind: data.kind, attempts: data.attempts, maxAttempts: data.max_attempts, lockToken, priority: data.priority });
   }
   return claimed;
 }

@@ -1,5 +1,5 @@
 import { embedSettingsGiven, readDescribeModel, readEmbedModel } from "./config";
-import { defaultDescribePrice, defaultEmbedPrice, type DescribePrice } from "./prices";
+import { defaultDescribePrice, defaultEmbedPrice, TYPICAL_IMPORTED_IMAGE_TOKENS, type DescribePrice, type ItemTokens } from "./prices";
 
 // The daily AI ceiling (USE-38): one for each user, never one for the whole
 // deployment (the owner's decision of 6 December 2026: one user's spending
@@ -22,6 +22,12 @@ export type BudgetSettings = {
   /** US dollars one user may spend in a UTC day. */
   userCeilingUsd: number;
   prices: BudgetPrices;
+  /**
+   * The tokens of a typical imported screenshot, for the import estimate
+   * (USE-56). Here so that the screens, which load these settings lazily,
+   * get it without loading the AI code up front. Not a setting.
+   */
+  typicalImageTokens: Readonly<ItemTokens>;
 };
 
 /** What a check found. `user`: the user's own ceiling is reached. */
@@ -107,6 +113,7 @@ export function readBudgetSettings(env: Record<string, string | undefined> = pro
       describeOutput: readAmount(env, "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK", describe?.output ?? null),
       embed: embedSettingsGiven(env) ? readAmount(env, "AI_EMBED_PRICE_PER_MTOK", embed) : 0,
     },
+    typicalImageTokens: TYPICAL_IMPORTED_IMAGE_TOKENS,
   };
 }
 

@@ -1,15 +1,28 @@
+import { IMPORT_SHARE } from "./args";
+import { daysLeft, PACE_MAX, type ImportPace } from "./pace";
 import type { BudgetStatus } from "./status";
 
 // The words and rules of the "reading is paused" notice (docs/DESIGN.md, "AI
-// spending ceiling (USE-38)"). Pure, so the screens and their tests share
-// them. Nothing here comes from an item, and no amount but the user's own
-// use and limit reaches the browser to be shown.
+// spending ceiling (USE-38)", and "Big imports leave room for new saves
+// (USE-56)"). Pure, so the screens and their tests share them. Nothing here
+// comes from an item, and no amount but the user's own use and limit
+// reaches the browser to be shown.
 
-const PAUSED = [null, "user", "off", "credit"];
+const PAUSED = [null, "user", "off", "credit", "imports"];
 
 /** The words for an AI account out of credit, given by the owner on 6 December 2026. Line 1 and line 2 of the notice. */
 export const CREDIT_OUT = { line1: "Reading is paused: this Tuckaway's AI credit has run out.", line2: "What you save is kept and read once credit is added." } as const;
 const amount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1_000_000;
+const images = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= PACE_MAX;
+
+/** An `importPace` field: whole numbers of images, at least one a day, and its basis. Undefined when it is not one. */
+function parsePace(value: unknown): ImportPace | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "object") return undefined;
+  const pace = value as Record<string, unknown>;
+  if (!images(pace.today) || !images(pace.perDay) || pace.perDay < 1 || (pace.basis !== "own" && pace.basis !== "typical")) return undefined;
+  return { today: pace.today, perDay: pace.perDay, basis: pace.basis };
+}
 
 /** A `budget` field of a reply, checked field by field, or null when it is not one. */
 export function parseBudgetStatus(value: unknown): BudgetStatus | null {
@@ -18,13 +31,21 @@ export function parseBudgetStatus(value: unknown): BudgetStatus | null {
   if (!amount(budget.spentUsd) || !amount(budget.ceilingUsd) || !PAUSED.includes(budget.paused as string | null)) return null;
   const resumesAt = typeof budget.resumesAt === "string" && Number.isFinite(Date.parse(budget.resumesAt)) ? budget.resumesAt : null;
   if (budget.resumesAt !== null && resumesAt === null) return null;
-  return { spentUsd: budget.spentUsd, ceilingUsd: budget.ceilingUsd, paused: budget.paused as BudgetStatus["paused"], resumesAt };
+  const status: BudgetStatus = { spentUsd: budget.spentUsd, ceilingUsd: budget.ceilingUsd, paused: budget.paused as BudgetStatus["paused"], resumesAt };
+  // Left out when the reply did not carry it. One that is there and wrong
+  // spoils the whole field, as a wrong time does.
+  if (budget.importPace !== undefined) {
+    const pace = parsePace(budget.importPace);
+    if (pace === undefined) return null;
+    status.importPace = pace;
+  }
+  return status;
 }
 
 /**
- * Whether reading is held back right now. The user's own pause ends at
- * `resumesAt`, even before the page hears of it; "off" and "credit" last
- * until the server says otherwise.
+ * Whether reading is held back right now. The user's own pause, and the
+ * pause of imports at 80%, end at `resumesAt`, even before the page hears of
+ * it; "off" and "credit" last until the server says otherwise.
  */
 export function pausedNow(budget: BudgetStatus | null, now: number): BudgetStatus["paused"] {
   if (!budget?.paused) return null;
@@ -71,9 +92,59 @@ export function untilText(resumesAt: string, now: number, options: { timeZone?: 
 
 export type NoticeText = { icon: "pause" | "off"; line1: string; line2: string };
 
-type Where = { place: "home" } | { place: "import"; waiting: number };
+/**
+ * Home, or the import page's Reading block with this import's `waiting` and
+ * the estimate for every imported image still waiting (`days`, from
+ * `daysLeft`; null or below 1 for none).
+ */
+type Where = { place: "home" } | { place: "import"; waiting: number; days?: number | null };
 
 const n = (value: number) => value.toLocaleString("en-GB");
+
+/** "about a day", "about 2 days": the number and "days" joined by a no-break space. */
+export function aboutDays(days: number): string {
+  return days === 1 ? "about a day" : `about ${n(days)} days`;
+}
+
+/** The estimate for `waiting` imported images, or null when there is none to give. */
+export function estimateDays(waiting: number | null | undefined, pace: ImportPace | null | undefined): number | null {
+  if (waiting === null || waiting === undefined || !pace) return null;
+  const days = daysLeft(waiting, pace);
+  return days >= 1 ? days : null;
+}
+
+/** The Reading block's line while reading goes on and the rest won't all be read today. */
+export const readingEstimate = (days: number) => `With your daily AI limit, the rest may take ${aboutDays(days)}.`;
+
+/** Line 3 of home's import row. No full stop, like the row's other lines. */
+export const rowEstimate = (days: number) => `The rest may take ${aboutDays(days)}`;
+
+const SHARE = `${Math.round(IMPORT_SHARE * 100)}%`;
+
+/** How many images count as "large" when the status could not be read, so there is no estimate (designer's decision). */
+export const LARGE_IMPORT = 150;
+
+export type StartNote = { icon: "clock" | "off" | "pause"; text: string };
+
+/**
+ * The note before an import starts (states 1 to 4 of the design). `chosen`:
+ * the images this import will upload; `earlier`: imported images still
+ * waiting, as read when the page loaded, or null when that read failed.
+ * Never blocks: it is a note, and the owner can always start.
+ */
+export function startNote({ analyzed, budget, chosen, earlier }: { analyzed: boolean; budget: BudgetStatus | null; chosen: number; earlier: number | null }): StartNote | null {
+  if (!analyzed) return null;
+  if (budget?.paused === "off") return { icon: "off", text: "Reading is turned off, so these won't be described. They'll be in your list." };
+  if (budget?.paused === "credit") return { icon: "pause", text: `${CREDIT_OUT.line1} These are read once credit is added.` };
+  const waiting = chosen + (earlier ?? 0);
+  const days = budget ? estimateDays(waiting, budget.importPace) : null;
+  // "Large" only when the status could not be read at all: with a status and
+  // no pace, the limit never holds these back, or the note above says why.
+  const how = days !== null ? aboutDays(days) : !budget && waiting >= LARGE_IMPORT ? "several days" : null;
+  if (how === null) return null;
+  const also = earlier ? ` and the ${n(earlier)} imported ${earlier === 1 ? "image" : "images"} still waiting` : "";
+  return { icon: "clock", text: `With your daily AI limit${also}, reading these may take ${how}. It goes on by itself after the upload, and what you save meanwhile is still read.` };
+}
 
 /**
  * The notice for `paused`, or null when reading goes on. `inBrowser` is
@@ -89,10 +160,15 @@ export function noticeText(
   clock: { timeZone?: string; locale?: string } = {},
 ): NoticeText {
   const until = inBrowser && budget.resumesAt ? untilText(budget.resumesAt, now, clock) : "";
+  // On the import page, the user's pause and the imports' pause say how long
+  // the rest may take, when there is an estimate (USE-56).
+  const estimate = where.place === "import" && where.days && where.days >= 1 ? `, which may take ${aboutDays(where.days)}` : "";
   const after =
     where.place === "home"
-      ? "What you save is kept and read after that, with nothing for you to do."
-      : `The ${n(where.waiting)} waiting ${where.waiting === 1 ? "is read after that by itself" : "are read after that by themselves"}. You can close this screen.`;
+      ? paused === "imports"
+        ? "They're read after that, with nothing for you to do."
+        : "What you save is kept and read after that, with nothing for you to do."
+      : `The ${n(where.waiting)} waiting ${where.waiting === 1 ? "is read after that by itself" : "are read after that by themselves"}${estimate}. You can close this screen.`;
   if (paused === "off") {
     return {
       icon: "off",
@@ -107,6 +183,13 @@ export function noticeText(
     // No amount and no time: credit comes back when someone adds it.
     return { icon: "pause", line1: CREDIT_OUT.line1, line2: CREDIT_OUT.line2 };
   }
+  if (paused === "imports") {
+    return {
+      icon: "pause",
+      line1: `Reading imported images is paused${until}`,
+      line2: `Imported images are read up to ${SHARE} of your daily AI limit, so what you save is still read. Today's AI use: ${formatUsd(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)}. ${after}`,
+    };
+  }
   return {
     icon: "pause",
     line1: `Reading is paused${until}`,
@@ -120,6 +203,7 @@ export function backlogNote(waiting: number, budget: BudgetStatus, paused: NonNu
   if (paused === "off") return `${lead} Reading is turned off.`;
   if (paused === "credit") return `${lead} ${CREDIT_OUT.line1}`;
   const until = inBrowser && budget.resumesAt ? untilText(budget.resumesAt, now) : "";
+  if (paused === "imports") return `${lead} Reading ${waiting === 1 ? "it" : "them"} is paused${until}.`;
   return `${lead} Reading is paused${until}.`;
 }
 
@@ -128,5 +212,6 @@ export function pauseAnnouncement(budget: BudgetStatus, paused: NonNullable<Budg
   if (paused === "off") return "Reading is turned off.";
   if (paused === "credit") return CREDIT_OUT.line1;
   const until = budget.resumesAt ? untilText(budget.resumesAt, now) : "";
+  if (paused === "imports") return `Reading imported images paused${until}.`;
   return `Reading paused${until}.`;
 }

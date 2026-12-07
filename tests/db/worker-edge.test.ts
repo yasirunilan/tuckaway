@@ -74,6 +74,7 @@ describe("the worker's own read of an item", () => {
       attempts: 1,
       maxAttempts: 5,
       lockToken: randomUUID(),
+      priority: 0,
     };
     const queue = createQueue(admin);
 

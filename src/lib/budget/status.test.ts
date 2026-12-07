@@ -5,9 +5,10 @@ import type { BudgetSettings } from "@/lib/ai/budget";
 
 import { mayCall, readOwnBudget, toBudgetStatus } from "./status";
 
+const TYPICAL = { input: 6000, output: 2000, embed: 1000 };
 const NOW = Date.parse("2026-12-06T15:30:00Z");
 const MIDNIGHT = "2026-12-07T00:00:00.000Z";
-const budget = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 } });
+const budget = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 }, typicalImageTokens: TYPICAL });
 
 describe("toBudgetStatus", () => {
   it("is not paused while open, with the caller's own spend and ceiling", () => {
@@ -27,6 +28,27 @@ describe("toBudgetStatus", () => {
     expect(toBudgetStatus({ verdict: "open", spentUsd: 0.01, creditOut: true }, budget(0.3), NOW)).toEqual({ spentUsd: 0.01, ceilingUsd: 0.3, paused: "credit", resumesAt: null });
     // Their own ceiling is reached too: credit is what midnight will not lift.
     expect(toBudgetStatus({ verdict: "user", spentUsd: 0.3, creditOut: true }, budget(0.3), NOW).paused).toBe("credit");
+  });
+
+  // USE-56: imported images wait at 80% of the ceiling.
+  it("holds imports from exactly 80% of the ceiling until the next UTC midnight, and not just under it", () => {
+    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.24, creditOut: false }, budget(0.3), NOW)).toEqual({ spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: MIDNIGHT });
+    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.2399, creditOut: false }, budget(0.3), NOW).paused).toBeNull();
+  });
+
+  it("ranks the pauses off, credit, user, imports", () => {
+    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.25, creditOut: true }, budget(0.3), NOW).paused).toBe("credit");
+    expect(toBudgetStatus({ verdict: "user", spentUsd: 0.3, creditOut: false }, budget(0.3), NOW).paused).toBe("user");
+    expect(toBudgetStatus({ verdict: "user", spentUsd: 0, creditOut: false }, budget(0), NOW).paused).toBe("off");
+  });
+
+  it("carries the import pace only when it was asked for, as whole images and never a price", () => {
+    const own = { verdict: "open" as const, spentUsd: 0.1, creditOut: false };
+    expect(toBudgetStatus(own, budget(0.3), NOW)).not.toHaveProperty("importPace");
+    const status = toBudgetStatus(own, budget(0.3), NOW, { tokens: TYPICAL, basis: "typical" });
+    expect(status.importPace).toEqual({ today: 87, perDay: 149, basis: "typical" });
+    expect(toBudgetStatus({ ...own, creditOut: true }, budget(0.3), NOW, { tokens: TYPICAL, basis: "typical" }).importPace).toBeNull();
+    expect(toBudgetStatus(own, budget(0), NOW, { tokens: TYPICAL, basis: "typical" }).importPace).toBeNull();
   });
 });
 

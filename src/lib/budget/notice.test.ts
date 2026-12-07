@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backlogNote, formatUsd, noticeText, parseBudgetStatus, pauseAnnouncement, pausedNow, untilText } from "./notice";
+import { aboutDays, backlogNote, estimateDays, formatUsd, noticeText, parseBudgetStatus, pauseAnnouncement, pausedNow, readingEstimate, rowEstimate, startNote, untilText } from "./notice";
 import type { BudgetStatus } from "./status";
 
 const NOW = Date.parse("2026-12-06T15:30:00Z");
@@ -137,5 +137,139 @@ describe("parseBudgetStatus", () => {
     ["a time that is not one", { ...user, resumesAt: "soon" }],
   ])("refuses %s", (_name, value) => {
     expect(parseBudgetStatus(value)).toBeNull();
+  });
+});
+
+// USE-56: big imports leave room for new saves. The words are the design's,
+// docs/DESIGN.md, "Big imports leave room for new saves (USE-56)".
+describe("imports held at 80%", () => {
+  const imports: BudgetStatus = { spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: MIDNIGHT, importPace: { today: 0, perDay: 150, basis: "typical" } };
+  const NBSP = " ";
+
+  it("ends at resumesAt like the user's own pause", () => {
+    expect(pausedNow(imports, NOW)).toBe("imports");
+    expect(pausedNow(imports, Date.parse(MIDNIGHT))).toBeNull();
+  });
+
+  it("home's notice: the rule, today's use, and that imports are read after that", () => {
+    expect(noticeText(imports, "imports", { place: "home" }, NOW, true, LONDON)).toEqual({
+      icon: "pause",
+      line1: "Reading imported images is paused until 12:00 AM tomorrow",
+      line2: "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. They're read after that, with nothing for you to do.",
+    });
+    expect(noticeText(imports, "imports", { place: "home" }, NOW, false).line1).toBe("Reading imported images is paused");
+  });
+
+  it("the Reading block's notice, with the estimate, one or many, and without it when there is none", () => {
+    expect(noticeText(imports, "imports", { place: "import", waiting: 292, days: 2 }, NOW, false).line2).toBe(
+      `Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The 292 waiting are read after that by themselves, which may take about 2${NBSP}days. You can close this screen.`,
+    );
+    expect(noticeText(imports, "imports", { place: "import", waiting: 1, days: 1 }, NOW, false).line2).toContain("The 1 waiting is read after that by itself, which may take about a day. You can close this screen.");
+    expect(noticeText(imports, "imports", { place: "import", waiting: 292, days: null }, NOW, false).line2).toContain("The 292 waiting are read after that by themselves. You can close this screen.");
+  });
+
+  it("the user's own pause on the import page gains the same estimate", () => {
+    expect(noticeText(user, "user", { place: "import", waiting: 292, days: 2 }, NOW, false).line2).toBe(
+      `Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves, which may take about 2${NBSP}days. You can close this screen.`,
+    );
+    // Home's user notice is unchanged.
+    expect(noticeText(user, "user", { place: "home" }, NOW, false).line2).not.toContain("may take");
+  });
+
+  it("the start page's note and the announcement", () => {
+    expect(backlogNote(292, imports, "imports", NOW, false)).toBe("292 imported images are waiting. Reading them is paused.");
+    expect(backlogNote(1, imports, "imports", NOW, false)).toBe("1 imported image is waiting. Reading it is paused.");
+    expect(backlogNote(292, imports, "imports", NOW, true)).toMatch(/^292 imported images are waiting\. Reading them is paused until .+ (today|tomorrow)\.$/);
+    expect(pauseAnnouncement(imports, "imports", NOW)).toMatch(/^Reading imported images paused until .+ (today|tomorrow)\.$/);
+  });
+
+  it("never says midnight, UTC, failed or stopped", () => {
+    const all = [
+      noticeText(imports, "imports", { place: "home" }, NOW, true, LONDON),
+      noticeText(imports, "imports", { place: "import", waiting: 292, days: 2 }, NOW, true, LONDON),
+      backlogNote(292, imports, "imports", NOW, true),
+      pauseAnnouncement(imports, "imports", NOW),
+    ];
+    expect(JSON.stringify(all)).not.toMatch(/midnight|UTC|fail|stop|error|limit reached/i);
+  });
+
+  it("parses the pause and a pace of whole images, and refuses a pace that is not one", () => {
+    expect(parseBudgetStatus(imports)).toEqual(imports);
+    expect(parseBudgetStatus({ ...imports, importPace: null })).toEqual({ ...imports, importPace: null });
+    expect(parseBudgetStatus({ ...user })).not.toHaveProperty("importPace");
+    for (const importPace of [
+      { today: 0, perDay: 0, basis: "own" },
+      { today: -1, perDay: 1, basis: "own" },
+      { today: 0.5, perDay: 1, basis: "own" },
+      { today: 0, perDay: 1_000_001, basis: "own" },
+      { today: 0, perDay: "150", basis: "own" },
+      { today: 0, perDay: 150, basis: "guess" },
+      "fast",
+    ]) {
+      expect(parseBudgetStatus({ ...imports, importPace })).toBeNull();
+    }
+  });
+});
+
+describe("the estimate", () => {
+  const pace = { today: 0, perDay: 150, basis: "typical" as const };
+
+  it("is about a day, or about N days with a no-break space, and none when the rest fits today", () => {
+    expect(aboutDays(1)).toBe("about a day");
+    expect(aboutDays(2)).toBe("about 2 days");
+    expect(aboutDays(1250)).toBe("about 1,250 days");
+    expect(estimateDays(292, pace)).toBe(2);
+    expect(estimateDays(0, pace)).toBeNull();
+    expect(estimateDays(10, { ...pace, today: 10 })).toBeNull();
+    expect(estimateDays(null, pace)).toBeNull();
+    expect(estimateDays(292, null)).toBeNull();
+    expect(estimateDays(292, undefined)).toBeNull();
+  });
+
+  it("the Reading block's line and the import row's line 3", () => {
+    expect(readingEstimate(2)).toBe("With your daily AI limit, the rest may take about 2 days.");
+    expect(rowEstimate(1)).toBe("The rest may take about a day");
+  });
+});
+
+describe("the note before starting", () => {
+  const open: BudgetStatus = { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null, importPace: { today: 150, perDay: 150, basis: "typical" } };
+  const tail = "It goes on by itself after the upload, and what you save meanwhile is still read.";
+
+  it("says about how many days, counting earlier imports still waiting, which are read first", () => {
+    expect(startNote({ analyzed: true, budget: open, chosen: 400, earlier: 0 })).toEqual({ icon: "clock", text: `With your daily AI limit, reading these may take about 2 days. ${tail}` });
+    expect(startNote({ analyzed: true, budget: open, chosen: 400, earlier: 292 })).toEqual({
+      icon: "clock",
+      text: `With your daily AI limit and the 292 imported images still waiting, reading these may take about 4 days. ${tail}`,
+    });
+    expect(startNote({ analyzed: true, budget: open, chosen: 100, earlier: 51 })?.text).toBe(`With your daily AI limit and the 51 imported images still waiting, reading these may take about a day. ${tail}`);
+    expect(startNote({ analyzed: true, budget: open, chosen: 150, earlier: 1 })?.text).toContain("and the 1 imported image still waiting,");
+  });
+
+  it("has no note when everything fits today, or the batch is not analyzed", () => {
+    expect(startNote({ analyzed: true, budget: open, chosen: 150, earlier: null })).toBeNull();
+    expect(startNote({ analyzed: false, budget: open, chosen: 1000, earlier: 292 })).toBeNull();
+    expect(startNote({ analyzed: false, budget: { ...open, paused: "off" }, chosen: 1000, earlier: 0 })).toBeNull();
+  });
+
+  it("starts from the next day while paused, since today's room is already used", () => {
+    const paused: BudgetStatus = { ...open, spentUsd: 0.24, paused: "imports", resumesAt: MIDNIGHT, importPace: { today: 0, perDay: 150, basis: "typical" } };
+    expect(startNote({ analyzed: true, budget: paused, chosen: 5, earlier: 0 })?.text).toContain("may take about a day");
+  });
+
+  it("says reading is off, or the credit has run out, before the numbers", () => {
+    expect(startNote({ analyzed: true, budget: { ...off, importPace: null }, chosen: 5, earlier: 0 })).toEqual({ icon: "off", text: "Reading is turned off, so these won't be described. They'll be in your list." });
+    expect(startNote({ analyzed: true, budget: { ...credit, importPace: null }, chosen: 5, earlier: 0 })).toEqual({
+      icon: "pause",
+      text: "Reading is paused: this Tuckaway's AI credit has run out. These are read once credit is added.",
+    });
+  });
+
+  it("says several days only when the status could not be read and the count is 150 or more", () => {
+    expect(startNote({ analyzed: true, budget: null, chosen: 100, earlier: 50 })).toEqual({ icon: "clock", text: `With your daily AI limit and the 50 imported images still waiting, reading these may take several days. ${tail}` });
+    expect(startNote({ analyzed: true, budget: null, chosen: 149, earlier: null })).toBeNull();
+    // A status with no pace: images cost nothing, and the limit never holds them back.
+    expect(startNote({ analyzed: true, budget: { ...open, importPace: null }, chosen: 1000, earlier: 0 })).toBeNull();
+    expect(startNote({ analyzed: true, budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null }, chosen: 1000, earlier: 0 })).toBeNull();
   });
 });

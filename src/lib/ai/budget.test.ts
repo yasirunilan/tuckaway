@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { BudgetConfigError, budgetArgs, DEFAULT_CEILINGS_USD, nextUtcMidnight, readBudgetSettings } from "./budget";
 import { readDescribeModel, readEmbedModel } from "./config";
+import { TYPICAL_IMPORTED_IMAGE_TOKENS } from "./prices";
 
 const GATEWAY = {
   AI_DESCRIBE_PROVIDER: "gateway",
@@ -27,12 +28,13 @@ describe("readBudgetSettings", () => {
     expect(readBudgetSettings({})).toEqual({
       userCeilingUsd: DEFAULT_CEILINGS_USD.perUser,
       prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 },
+      typicalImageTokens: TYPICAL_IMPORTED_IMAGE_TOKENS,
     });
     expect(DEFAULT_CEILINGS_USD).toEqual({ perUser: 0.3 });
   });
 
   it("has no ceiling for the whole deployment, and ignores the old setting (the owner's decision of 6 December 2026)", () => {
-    expect(Object.keys(readBudgetSettings({ AI_DAILY_CEILING_DEPLOYMENT_USD: "not a number" })).sort()).toEqual(["prices", "userCeilingUsd"]);
+    expect(Object.keys(readBudgetSettings({ AI_DAILY_CEILING_DEPLOYMENT_USD: "not a number" })).sort()).toEqual(["prices", "typicalImageTokens", "userCeilingUsd"]);
   });
 
   it("takes the default prices of the gateway models, embed included", () => {
@@ -59,7 +61,7 @@ describe("readBudgetSettings", () => {
         AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK: "1000",
         AI_EMBED_PRICE_PER_MTOK: ".5",
       }),
-    ).toEqual({ userCeilingUsd: 1.5, prices: { describeInput: 0.25, describeOutput: 1000, embed: 0.5 } });
+    ).toEqual({ userCeilingUsd: 1.5, prices: { describeInput: 0.25, describeOutput: 1000, embed: 0.5 }, typicalImageTokens: TYPICAL_IMPORTED_IMAGE_TOKENS });
   });
 
   it("accepts 0 everywhere, which turns paid calls off", () => {

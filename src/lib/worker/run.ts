@@ -262,6 +262,9 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
         visibilitySeconds: settings.visibilitySeconds,
         itemKinds: kinds,
         skipJobIds: [...run.suspects],
+        // USE-56: imports held at 80% of their user's ceiling are not taken
+        // again in this run; their users' other jobs still are.
+        skipBackgroundUsers: [...run.heldImports],
       });
     } catch {
       return settle("queue_error");
