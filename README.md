@@ -213,7 +213,7 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
    For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
 3. In a browser tab the page asks Save or Discard. In the installed app's window (install it from Chrome's address bar), it saves at once.
 
-`node scripts/make-icons.mjs` redraws the app icons in `public/icons/`.
+`node scripts/make-icons.mjs` redraws every app icon: those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`.
 
 ## Importing screenshots
 
@@ -435,14 +435,15 @@ The project's own first deployment starts with `fake`, decided by the owner on 6
 Do these after the first deployment and after any change to the settings. Use only made-up content, such as `https://example.com/` and short notes, never anything real. Replace `<app>` with your address, for example `tuckaway-abc.vercel.app`. Write down what each step showed.
 
 1. **Security headers.** Run `curl -sI https://<app>/sign-in`. You should see `content-security-policy` with a `nonce-` in `script-src` and no `unsafe-inline` there, `x-content-type-options: nosniff`, `x-frame-options: DENY`, `referrer-policy: same-origin`, `permissions-policy`, and `strict-transport-security` (Vercel adds this one). The policy should name your Supabase address exactly, `https://<project ref>.supabase.co`.
-2. **Replies the app does not make itself (threats 77 and 78).** Run each of these and note the status line, whether the answer comes from Vercel (a `server: Vercel` header with no `content-security-policy`) or from the app (it carries `content-security-policy`), and which of the headers from step 1 come back:
+2. **Replies the app does not make itself (threats 77, 78 and 180).** Run each of these and note the status line, whether the answer comes from Vercel (a `server: Vercel` header with no `content-security-policy`) or from the app (it carries `content-security-policy`), and which of the headers from step 1 come back:
    ```sh
    curl -si 'https://<app>//sign-in' | head -20
    curl -si 'https://<app>/\sign-in' | head -20
    curl -si -X TRACE https://<app>/ | head -20
    curl -si -X FOO https://<app>/ | head -20
+   curl -si -X POST https://<app>/sw.js | head -20
    ```
-   On a local build, the first two get a 308 redirect to `/sign-in` with no policy, `TRACE` a bare 500 and `FOO` a bare 400. A different answer is fine if it carries no page content, but write it down and tell the team, so threats 77 and 78 can be updated.
+   On a local build, the first two get a 308 redirect to `/sign-in` with no policy, `TRACE` a bare 500, `FOO` a bare 400, and `POST` to `/sw.js` a plain-text 500 with `allow: GET, HEAD` and the policy. A different answer is fine if it carries no page content, but write it down and tell the team, so threats 77, 78 and 180 can be updated.
 3. **No secret in what browsers download.** Run, with your own values set in the shell for this one command only:
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>

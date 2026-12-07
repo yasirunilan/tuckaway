@@ -117,7 +117,8 @@ function concrete(route: string, itemId: string): string {
   return route.replace("[[...rest]]", "no/such/endpoint").replace("[id]", itemId);
 }
 
-const STATIC_ROUTES = new Set(["/favicon.ico"]);
+// The favicon and the Apple touch icon: files in src/app/ that Next.js serves itself, which the proxy skips.
+const STATIC_ROUTES = new Set(["/favicon.ico", "/apple-icon.png"]);
 
 describe("the route list of the build", () => {
   it("holds the pages and endpoints of the app", () => {
@@ -183,6 +184,44 @@ describe("the installable app and the share target (USE-22)", () => {
     expectNoncedPage(reply, nonce);
     expect(reply.body).toContain("<title>Save · Tuckaway</title>");
     expect(reply.body).toContain('<link rel="manifest" href="/manifest.webmanifest"');
+  });
+});
+
+describe("the app's icons (USE-43)", () => {
+  // What scripts/make-icons.mjs draws, served as it is on disk to a browser with no cookie.
+  it.each([
+    ["/favicon.ico", "src/app/favicon.ico", /^image\/x-icon$/],
+    ["/apple-icon.png", "src/app/apple-icon.png", /^image\/png$/],
+    ["/icons/icon-monochrome-512.png", "public/icons/icon-monochrome-512.png", /^image\/png$/],
+  ])("%s is served signed out, as drawn, with the fixed policy", async (address, file, type) => {
+    const reply = await new Promise<{ status: number; type: string; body: Buffer }>((resolve, reject) => {
+      const base = new URL(BASE);
+      request({ host: base.hostname, port: base.port, path: address }, (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (part: Buffer) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, type: String(res.headers["content-type"]), body: Buffer.concat(parts) }));
+      })
+        .on("error", reject)
+        .end();
+    });
+    expect(reply.status).toBe(200);
+    expect(reply.type).toMatch(type);
+    expect(reply.body.equals(readFileSync(path.join(ROOT, file)))).toBe(true);
+    expectSecurityHeaders(await send(address), false);
+  });
+
+  // A webpack build (`next build --webpack`) leaves both links out of the
+  // unknown-address page; the project builds with Turbopack. See
+  // docs/ARCHITECTURE.md, "An unknown address gets a page with a way home".
+  it.each([
+    ["the sign-in page, signed out", "/sign-in", false],
+    ["home", "/", true],
+    ["an address no route has", "/no/such/page", true],
+  ])("%s links the favicon and the 180 px Apple touch icon", async (_what, address, signedIn) => {
+    const reply = await send(address, { cookie: signedIn ? cookieHeader(owner.jar) : undefined });
+    const head = reply.body.split("</head>")[0];
+    expect(head).toMatch(/<link rel="icon" href="\/favicon\.ico\?[^"]*" sizes="48x48" type="image\/x-icon"\/>/);
+    expect(head).toMatch(/<link rel="apple-touch-icon" href="\/apple-icon\.png\?[^"]*" sizes="180x180" type="image\/png"\/>/);
   });
 });
 
@@ -280,6 +319,8 @@ describe("replies the proxy and the framework make", () => {
     ["the service worker", "/sw.js", 200],
     ["an app icon", "/icons/icon-192.png", 200],
     ["the maskable app icon", "/icons/icon-maskable-512.png", 200],
+    ["the monochrome app icon", "/icons/icon-monochrome-512.png", 200],
+    ["the Apple touch icon", "/apple-icon.png", 200],
     // Next.js's own plain 404: no page, so nothing of the signed-in area.
     ["an unknown static file", "/_next/static/chunks/no-such-file.js", 404],
     ["an unknown address under /_next/static/", "/_next/static/no-such-thing", 404],
@@ -368,6 +409,55 @@ describe("addresses the framework would answer before any header is added", () =
     expect(reply.headers.get("content-security-policy")).toBeUndefined();
     expect(reply.headers.get("x-frame-options")).toBeUndefined();
   });
+
+  // OPEN RISK, threat 180 in docs/THREAT_MODEL.md; awaiting the owner's
+  // decision. A write method on a real file the proxy does not see, under
+  // /_next/static/ or in public/, gets a bare-text 500 with Allow: GET, HEAD.
+  // Next.js sets 405 and then renders a /405 page, then the Pages Router's
+  // /_error (router-server.js, base-server.js renderErrorToResponseImpl); an
+  // app with only the App Router has neither, so it answers 500 "Internal
+  // Server Error". The fixed policy and the companions are on it, no
+  // application code runs and nothing is logged. The files Next.js serves as
+  // routes, the favicon and the Apple touch icon, answer 405. This records
+  // what happens today: when it starts failing, the documents and this test
+  // should say so.
+  const realFiles = () => {
+    const chunks = readdirSync(path.join(ROOT, ".next", "static", "chunks"));
+    const font = readdirSync(path.join(ROOT, ".next", "static", "media")).find((name) => name.endsWith(".woff2"));
+    return [
+      `/_next/static/chunks/${chunks.find((name) => name.endsWith(".js"))}`,
+      `/_next/static/chunks/${chunks.find((name) => name.endsWith(".css"))}`,
+      `/_next/static/media/${font}`,
+      "/manifest.webmanifest",
+      "/sw.js",
+      "/icons/icon-192.png",
+    ];
+  };
+  const WRITES = ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+  // A body only where a browser would send one.
+  const bodyFor = (method: string) => (["POST", "PUT", "PATCH"].includes(method) ? "x" : undefined);
+
+  it.each(realFiles().flatMap((address) => WRITES.map((method) => [method, address] as const)))(
+    "OPEN RISK (USE-43): %s %s gets a bare-text 500 that carries the fixed policy",
+    async (method, address) => {
+      const reply = await send(address, { method, body: bodyFor(method) });
+      expect(reply.status).toBe(500);
+      expect(reply.headers.get("allow")).toEqual(["GET", "HEAD"]);
+      expect(reply.headers.get("content-type")?.[0]).toMatch(/^text\/plain/);
+      expect(reply.body).toBe("Internal Server Error");
+      expectSecurityHeaders(reply, false);
+    },
+  );
+
+  it.each(["/favicon.ico", "/apple-icon.png"].flatMap((address) => WRITES.map((method) => [method, address] as const)))(
+    "%s %s gets 405 with the fixed policy",
+    async (method, address) => {
+      const reply = await send(address, { method, body: bodyFor(method) });
+      expect(reply.status).toBe(405);
+      expect(reply.headers.get("allow")).toEqual(["GET", "HEAD"]);
+      expectSecurityHeaders(reply, false);
+    },
+  );
 
   it("TRACE where the proxy does not run gets the fixed policy", async () => {
     expectSecurityHeaders(await send("/_next/static/chunks/no-such-file.js", { method: "TRACE" }), false);

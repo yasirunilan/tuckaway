@@ -1689,11 +1689,12 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
 - **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
-- **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. The monochrome icon and the 180 px `apple-touch-icon` are not made, and the favicon is not yet replaced: it is still the old one.
+- **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. The monochrome icon, the 180 px `apple-touch-icon` and the favicon followed in USE-43.
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
 - **The worker's offline page** has no "What you shared" block.
+- **The rest of the icon set (USE-43).** From the same artwork, by `scripts/make-icons.mjs`: the monochrome icon (512 px, the page alone in `#FAF7F2` on transparent, `purpose: "monochrome"`), the 180 px Apple touch icon (the full square, `src/app/apple-icon.png`) and the favicon (the full square at 16, 32 and 48 px, `src/app/favicon.ico`), which replaces the old one in the browser tab.
 - **"Discarded"** has no status line; its heading sits 56px below the top bar.
 
 ## Don't analyze by default (USE-25)

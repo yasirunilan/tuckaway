@@ -6,14 +6,14 @@ import { config } from "./proxy";
 const runsOn = (url: string) => unstable_doesMiddlewareMatch({ config, nextConfig: {}, url });
 
 describe("the proxy matcher", () => {
-  it.each(["/_next/static/chunks/app.js", "/_next/static/chunks/app.js?dpl=a%20b", "/_next/static/media/font.woff2", "/_next/image", "/_next/image?url=%2Fa.png&w=64&q=75", "/favicon.ico"])(
+  it.each(["/_next/static/chunks/app.js", "/_next/static/chunks/app.js?dpl=a%20b", "/_next/static/media/font.woff2", "/_next/image", "/_next/image?url=%2Fa.png&w=64&q=75", "/favicon.ico", "/apple-icon.png", "/apple-icon.png?abc123"])(
     "skips the framework asset %s",
     (url) => {
       expect(runsOn(url)).toBe(false);
     },
   );
 
-  it.each(["/manifest.webmanifest", "/sw.js", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png"])("skips the installable app's file %s", (url) => {
+  it.each(["/manifest.webmanifest", "/sw.js", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/icon-maskable-512.png", "/icons/icon-monochrome-512.png"])("skips the installable app's file %s", (url) => {
     expect(runsOn(url)).toBe(false);
   });
 
@@ -68,6 +68,15 @@ describe("the proxy matcher", () => {
     "/icons/icon-192.png/x",
     "/icons/icon-192.pngx",
     "/x/icons/icon-192.png",
+    "/icons/icon-monochrome-192.png",
+    "/icons/icon-monochrome-512.pngx",
+    // The Apple touch icon is skipped by exact name only, like the favicon.
+    "/apple-icon.pngx",
+    "/apple-icon.png/x",
+    "/apple-icon.jpg",
+    "/apple-iconXpng",
+    "/x/apple-icon.png",
+    "/apple-touch-icon.png",
     "/share",
     "/share-target",
     "/share?id=x",
