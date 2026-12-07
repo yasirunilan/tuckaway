@@ -96,7 +96,11 @@ export type SecondStepScreen = {
   section: Section;
   done: DoneLine | null;
   sheet: Sheet;
-  /** Read out politely from a status region. Never a key, a code or an address. */
+  /**
+   * Read out politely from the page's status region once the sheet has
+   * closed: a done line, or "already on/off". The sheet's own region says
+   * `sheetAnnouncement`. Never a key, a code or an address.
+   */
   announcement: string;
   focus: Focus | null;
   /**
@@ -203,7 +207,7 @@ export const ANNOUNCEMENTS = {
   alreadyOn: "The authenticator app is already on.",
   alreadyOff: "The authenticator app is already off.",
   turned_on: "Turned on. Your other devices are signed out. Each one needs both codes to get back in.",
-  turned_off: "Turned off. Signing in needs only the code from your email again. You can delete the Tuckaway entry from your authenticator app.",
+  turned_off: "Turned off. Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app.",
   cancelled: "Setup cancelled. Nothing changed. If you added Tuckaway to your authenticator app, delete that entry. Its codes won't work.",
 } as const;
 
@@ -225,16 +229,24 @@ function acceptable(setup: Setup): boolean {
   return setup.qrUrl.startsWith("blob:");
 }
 
-export function secondStepReducer(now: SecondStepScreen, action: SecondStepAction): SecondStepScreen {
-  const next = reduce(now, action);
-  // "Getting your setup key…" is true only while a key is on its way. Left in
-  // the sheet's status region, a screen reader could still find it on the
-  // views that follow, and closing the sheet would read it out again from the
-  // page's region.
-  return next.pending === null && next.announcement.trimEnd() === ANNOUNCEMENTS.gettingKey ? { ...next, announcement: "" } : next;
+/**
+ * What the sheet's own status region says, from the sheet as it is:
+ * "Getting your setup key…" only while a key is on its way, and "Copied.
+ * Paste it into your authenticator app." only while the key view shows after
+ * a copy that worked. Empty on every other view, so every change of view
+ * empties it, and nothing from the sheet is left for a screen reader to find
+ * or for the page's region to read out once the sheet closes.
+ */
+export function sheetAnnouncement(screen: SecondStepScreen): string {
+  const sheet = screen.sheet;
+  if (sheet.step !== "key") return "";
+  if (sheet.setup === null) return screen.pending !== null && sheet.problem === null ? ANNOUNCEMENTS.gettingKey : "";
+  // Each press says it again: every second one ends in a no-break space, which is not seen or heard.
+  return sheet.copy === "copied" ? `${ANNOUNCEMENTS.copied}${sheet.presses % 2 === 0 ? " " : ""}` : "";
 }
 
-function reduce(now: SecondStepScreen, action: SecondStepAction): SecondStepScreen {
+/** The section and its sheet after an action. `announcement` is the page's region: done lines and "already on/off" only. */
+export function secondStepReducer(now: SecondStepScreen, action: SecondStepAction): SecondStepScreen {
   const sheet = now.sheet;
   switch (action.type) {
     case "open_on":
@@ -267,13 +279,7 @@ function reduce(now: SecondStepScreen, action: SecondStepAction): SecondStepScre
     case "key_start":
       // From 2a's "Continue", 2b's "Try again", or 2d's "Start again".
       if (sheet.step === "confirm" ? sheet.old : sheet.step === "key" ? sheet.setup !== null : !(sheet.step === "ended" && sheet.reason === "setup_gone")) return now;
-      return {
-        ...now,
-        sheet: { step: "key", setup: null, problem: null, copy: "none", presses: 0 },
-        announcement: again(now.announcement, ANNOUNCEMENTS.gettingKey),
-        focus: focus(now, "heading"),
-        pending: action.request,
-      };
+      return { ...now, sheet: { step: "key", setup: null, problem: null, copy: "none", presses: 0 }, focus: focus(now, "heading"), pending: action.request };
     case "key_ready":
       if (sheet.step !== "key" || sheet.setup !== null || now.pending !== action.request || !acceptable(action.setup)) return now;
       // Focus stays on the heading, where it went when this view appeared.
@@ -286,11 +292,7 @@ function reduce(now: SecondStepScreen, action: SecondStepAction): SecondStepScre
       return { ...now, sheet: { step: "confirm", old: true }, focus: focus(now, "sign_in_again"), pending: null };
     case "copied":
       if (sheet.step !== "key" || !sheet.setup) return now;
-      return {
-        ...now,
-        sheet: { ...sheet, copy: action.ok ? "copied" : "failed", presses: sheet.presses + 1 },
-        announcement: action.ok ? again(now.announcement, ANNOUNCEMENTS.copied) : now.announcement,
-      };
+      return { ...now, sheet: { ...sheet, copy: action.ok ? "copied" : "failed", presses: sheet.presses + 1 } };
     case "next":
       if (sheet.step !== "key" || !sheet.setup) return now;
       return { ...now, sheet: { step: "code", setup: sheet.setup, ...NO_CODE }, focus: focus(now, "field") };

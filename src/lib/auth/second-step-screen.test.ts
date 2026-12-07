@@ -8,6 +8,7 @@ import {
   secondStepReducer,
   sectionForFragment,
   setupOf,
+  sheetAnnouncement,
   signInTooOld,
   turnOffAnswer,
   type SecondStepAction,
@@ -85,7 +86,7 @@ describe("turning it on", () => {
   it("asks for a key on Continue, says so politely, and shows only the key it is waiting for", () => {
     const asking = run(off(), { type: "open_on", old: false }, { type: "key_start", request: 7 });
     expect(asking.sheet).toMatchObject({ step: "key", setup: null, problem: null });
-    expect(asking.announcement).toBe(ANNOUNCEMENTS.gettingKey);
+    expect(sheetAnnouncement(asking)).toBe(ANNOUNCEMENTS.gettingKey);
     expect(asking.focus?.target).toBe("heading");
     // A reply to another request changes nothing.
     expect(run(asking, { type: "key_ready", request: 6, setup: SETUP })).toBe(asking);
@@ -106,17 +107,34 @@ describe("turning it on", () => {
       ["closed while waiting", run(asking, { type: "give_up" })],
       ["the page hidden while waiting", run(asking, { type: "hidden" })],
     ];
-    for (const [moment, state] of ended) expect(state.announcement, moment).toBe("");
+    for (const [moment, state] of ended) expect(sheetAnnouncement(state), moment).toBe("");
     // Asked for again, it is said again.
-    expect(run(asking, { type: "key_failed", request: 1, problem: "offline" }, { type: "key_start", request: 2 }).announcement).toBe(ANNOUNCEMENTS.gettingKey);
+    expect(sheetAnnouncement(run(asking, { type: "key_failed", request: 1, problem: "offline" }, { type: "key_start", request: 2 }))).toBe(ANNOUNCEMENTS.gettingKey);
     // A reply to another request leaves it, as the key is still on its way.
-    expect(run(asking, { type: "key_ready", request: 9, setup: SETUP }).announcement).toBe(ANNOUNCEMENTS.gettingKey);
+    expect(sheetAnnouncement(run(asking, { type: "key_ready", request: 9, setup: SETUP }))).toBe(ANNOUNCEMENTS.gettingKey);
+  });
+
+  it("says 'Copied…' only while the key view shows, and leaves the page's region to done lines", () => {
+    const copied = run(withKey(), { type: "copied", ok: true });
+    expect(sheetAnnouncement(copied)).toBe(ANNOUNCEMENTS.copied);
+    // A failed copy is an alert of its own; the region says nothing.
+    expect(sheetAnnouncement(run(withKey(), { type: "copied", ok: false }))).toBe("");
+    for (const state of [run(copied, { type: "next" }), run(copied, { type: "next" }, { type: "back" }), run(copied, { type: "give_up" })]) expect(sheetAnnouncement(state)).toBe("");
+    // Neither of the sheet's words ever reaches the page's region.
+    for (const state of [copied, run(off(), { type: "open_on", old: false }, { type: "key_start", request: 1 }), run(copied, { type: "next" }, { type: "setup_over", reason: "too_late" }, { type: "close" })]) {
+      expect(state.announcement).not.toContain(ANNOUNCEMENTS.copied);
+      expect(state.announcement).not.toContain(ANNOUNCEMENTS.gettingKey);
+    }
   });
 
   it("makes the same words a change by a no-break space, so they are said again", () => {
     const copied = run(withKey(), { type: "copied", ok: true });
-    expect(copied.announcement).toBe(ANNOUNCEMENTS.copied);
-    expect(run(copied, { type: "copied", ok: true }).announcement).toBe(`${ANNOUNCEMENTS.copied} `);
+    expect(sheetAnnouncement(copied)).toBe(ANNOUNCEMENTS.copied);
+    expect(sheetAnnouncement(run(copied, { type: "copied", ok: true }, { type: "copied", ok: true }))).toBe(ANNOUNCEMENTS.copied);
+    // The page's region does the same for a done line said twice in a row.
+    const twice = run(on(), { type: "open_off" }, { type: "already", on: false }, { type: "open_off" }, { type: "already", on: false });
+    expect(twice.announcement).toBe(`${ANNOUNCEMENTS.alreadyOff} `);
+    expect(sheetAnnouncement(run(copied, { type: "copied", ok: true }))).toBe(`${ANNOUNCEMENTS.copied} `);
   });
 
   it("only ever holds the QR code as a blob: address", () => {

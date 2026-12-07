@@ -3489,7 +3489,7 @@ HTML:
 
 The owner can turn on a second step at sign-in: after the code from their email, a 6-digit code from an authenticator app on their phone. While it is on, a sign-in that has given only the email code reaches nothing until it gives the app code. The mechanics are in the architect's plan in USE-49 ("Agent notes: architect's plan"); its section 6 lists the screens and states covered here.
 
-The owner decided on 7 December 2026: the rule lives in the database and the app (76); the app code must follow the email code within 15 minutes, and turning it on needs a sign-in in the last 15 minutes (77); one authenticator per account, and turning it off needs a current code (78); notice emails only with the owner's own mail provider (79); threats 152, 153 and 159 accepted (80, 81 and 84); capture tokens keep working, and creating, listing or revoking them needs both codes (82); the setup suggests a second device or a password manager for the key (83).
+The owner decided on 7 December 2026: the rule lives in the database and the app (76); the app code must follow the email code within 15 minutes, and turning it on needs a sign-in in the last 15 minutes (77); one authenticator per account, and turning it off needs a current code (78), given by the session that turns it off, which signs out the other devices (96, which amends 78); notice emails only with the owner's own mail provider (79); threats 152, 153 and 159 accepted (80, 81 and 84); capture tokens keep working, and creating, listing or revoking them needs both codes (82); the setup suggests a second device or a password manager for the key (83).
 
 Built in USE-49 (see [Built in USE-49](#built-in-use-49)). It builds on USE-31's PR #60 (60-minute email codes) and changes nothing on its email step or code step.
 
@@ -3562,10 +3562,10 @@ It is the sixth section; "Account" becomes the seventh (see [Settings page order
 | After | Icon | Line 1 | Line 2 |
 |---|---|---|---|
 | Turning on | check circle | Turned on. | Your other devices are signed out. Each one needs both codes to get back in. |
-| Turning off | check circle | Turned off. | Signing in needs only the code from your email again. You can delete the Tuckaway entry from your authenticator app. |
+| Turning off | check circle | Turned off. | Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app. |
 | Closing the setup after a key was shown | info circle | Setup cancelled. Nothing changed. | If you added Tuckaway to your authenticator app, delete that entry. Its codes won't work. |
 
-- **After turning on,** 8px below the done line, a key-icon line in `meta` `muted` carries USE-48's token line, counted from the list the page already holds: "Your {n} active capture tokens keep working. Revoke any you don't recognize." One token: "Your 1 active capture token keeps working. Revoke it if you don't recognize it." None: "You have no active capture tokens." List not read: "Capture tokens keep working. Revoke any you don't recognize." Under it, except with none, the underlined text button "See your capture tokens", which scrolls the "Capture tokens" heading to the top and focuses it, as in USE-48.
+- **After turning on or off,** 8px below the done line, a key-icon line in `meta` `muted` carries USE-48's token line, counted from the list the page already holds: "Your {n} active capture tokens keep working. Revoke any you don't recognize." One token: "Your 1 active capture token keeps working. Revoke it if you don't recognize it." None: "You have no active capture tokens." List not read: "Capture tokens keep working. Revoke any you don't recognize." Under it, except with none, the underlined text button "See your capture tokens", which scrolls the "Capture tokens" heading to the top and focuses it, as in USE-48.
 - **Closing before any key was shown** (on the first view of the turn-on sheet, or after the key could not be made) shows no done line: nothing was made.
 
 **Capture tokens with the authenticator app on** (decision 82). The token section does not change. Settings opens only for a sign-in that has given both codes, so creating, listing and revoking work as before, and tokens keep saving. If this browser's session ends while the page is open (turning the authenticator app on from another device signs this one out), each token action shows its existing "You've been signed out. Sign in again to continue." A sign-in that has given only the email code never sees the list: every page sends it to the app-code step.
@@ -3708,12 +3708,14 @@ The setup cannot be finished. An alert dialog: header row; 12px; paragraph, `bod
 
 Stitch: Settings - Turn off authenticator app.
 
-Header row; 12px; paragraph, `body-sm` `foreground`; 16px; the app code field; the error area; 24px; primary button, full width; 12px; outlined "Cancel", 48px, full width.
+Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (16px icon, `meta` `muted`, 8px apart); 16px; the app code field; the error area; 24px; primary button, full width; 12px; outlined "Cancel", 48px, full width.
 
 | Element | Text |
 |---|---|
 | Heading | Turn off the authenticator app? |
-| Paragraph | Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Nothing is signed out. |
+| Paragraph | Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Turning it off signs out your other devices. |
+| Line, clock icon | When you turn it off, your other devices are signed out the next time they load anything, and each needs a new code from your email to get back in. An import running on one of them stops, and what it already saved stays. |
+| Line, key icon | USE-48's token line, in its four forms (see the done lines above), without the link |
 | Field label | 6-digit code |
 | Primary button | Turn off |
 | Primary button while working | Turning off… |
@@ -3724,17 +3726,20 @@ Header row; 12px; paragraph, `body-sm` `foreground`; 16px; the app code field; t
 |---|---|
 | Not 6 digits, wrong code, busy | As in 2c |
 | Wrong code again, in this sheet | Field error: "That code is wrong or has expired too. Check that your phone sets its time automatically. If your app has more than one Tuckaway entry, try the newest." |
-| Done | The sheet closes. The section shows Off with the "Turned off." done line, and focus goes to that line |
+| Done | The sheet closes. The section shows Off with the "Turned off." done line, its token line and "See your capture tokens" (except with no active tokens), and focus goes to the done line |
 | Already off | The sheet closes, the section shows Off, and "The authenticator app is already off." is said politely |
 | Signed out | Error area: "You've been signed out, so the authenticator app is still on. Sign in again to continue." and the text link "Sign in again" |
 | Account changed | Home's out-of-date notice replaces everything; its paragraph gains "The authenticator app wasn't turned off." |
-| A server error | Error area: "Couldn't turn off the authenticator app. Nothing changed: it's still on. Something went wrong on our side. Try again." |
-| No usable answer | The page asks for the state once. Still on: "Couldn't turn off the authenticator app. Nothing changed: it's still on. Check your connection, then try the newest code from your app." Now off: as Done. Still not known: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see." |
+| A server error, nothing changed | Error area: "Couldn't turn off the authenticator app. Nothing changed: it's still on. Something went wrong on our side. Try again." |
+| A failure after the other devices were asked to sign out (`failed_after_signout`) | Error area: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Try again with the newest code from your app." |
+| No usable answer | The page asks for the state once. Still on: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Check your connection, then try the newest code from your app." Now off: as Done. Still not known: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see." |
 
+- **Each error is said as an alert,** in the same words. Not 6 digits, wrong, wrong again, busy, signed out, account changed and already off are unchanged: the code is checked before anything changes.
+- **When it works,** "Turned off. Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app." is said politely, once.
 - **A primary button, not a danger button:** it can be undone by turning the authenticator app on again. The code is what keeps it from happening by accident.
-- **Focus goes to the field** when the sheet opens. The dialog is named by its heading and described by its paragraph.
+- **Focus goes to the field** when the sheet opens. The dialog is named by its heading and described by its paragraph and its two lines, in order.
 - **"Cancel", the close button, Escape and the scrim** close it and change nothing; focus returns to "Turn off". While "Turning off…" shows, nothing closes it.
-- **Nothing is signed out,** here or anywhere else, and the paragraph says so.
+- **Other devices are signed out,** as when turning it on, and the sheet says so before the code is entered. This device stays signed in (decision 96, which amends decision 78).
 
 ### 4. Sign-in, the app-code step
 
@@ -3867,10 +3872,10 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 
 ### 9. Focus and announcements
 
-- **The section.** Tab order: the token list, then "Turn on" or "Turn off", then "See your capture tokens" in a done line, then "Lost your authenticator app?", then the Account section. After a sheet closes with nothing changed, focus returns to the button that opened it. After a change, focus goes to the done line, because the button is now the other one.
-- **The sheets** are dialogs: focus moves in, stays in, and comes back out. 2a and 2d are alert dialogs described by their paragraph and lines. 2b, 2c and the turn-off sheet are described by their paragraph only, never by the key, the QR code or anything that holds them.
+- **The section.** Tab order: the token list, then "See your capture tokens" in a done line, then "Turn on" or "Turn off", then "Lost your authenticator app?", then the Account section. After a sheet closes with nothing changed, focus returns to the button that opened it. After a change, focus goes to the done line, because the button is now the other one.
+- **The sheets** are dialogs: focus moves in, stays in, and comes back out. 2a and 2d are alert dialogs described by their paragraph and lines. The turn-off sheet is described by its paragraph and its two lines. 2b and 2c are described by their paragraph only, never by the key, the QR code or anything that holds them.
 - **Where focus goes when a view appears:** 2a, "Cancel"; 2b, its heading; 2c, the field; 2d, its heading; the turn-off sheet, the field; the app-code page, the field on load and the heading when a view replaces the form.
-- **Said politely, once, from a status region:** "Getting your setup key…"; "Copied. Paste it into your authenticator app."; each done line; "The authenticator app is already on." and "The authenticator app is already off."
+- **Said politely, once, from a status region:** "Getting your setup key…"; "Copied. Paste it into your authenticator app."; each done line; "The authenticator app is already on." and "The authenticator app is already off." The sheet's own region comes after the sheet's content. It says "Getting your setup key…" only from "Continue", "Try again" or "Start again" until the key or an error appears, and "Copied…" only while 2b shows; it is empty on every other view and after every change of view.
 - **Said as alerts when they appear:** every error and the busy notice, as on sign-in, and the copy failure.
 - **Never announced, and never put in an attribute:** the key, the `otpauth://` address (it lives only in the link's `href`), a code (only in the field's value) and a factor id. The QR image's `src` is a `blob:` address, which names the image in this page, not the key. The address on the app-code page is page text only.
 
@@ -3879,7 +3884,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - **Phone.** The section is near the end of settings, in thumb reach. The sheets keep their buttons at the bottom. The keyboard comes up for the field in 2c and the turn-off sheet, and the sheet scrolls so that the field and the primary button stay in view.
 - **Desktop.** Settings in the 640px column, with "Turn on" and "Turn off" as wide as their labels. The sheets are the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, appearing at once, with buttons full width inside it. Stitch: Settings - Add to authenticator app, desktop. The app-code step is in the sign-in page's 400px column.
 - **Dark theme.** Tokens only. The QR plate stays white: it is the one light square in the sheet, and scanners need it. Stitch: Sign in - App code, service busy, dark, where the busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1.
-- **320px and 200% text.** Every paragraph, line and done line wraps, and icons stay 16px, aligned with the first line. Buttons grow and never clip their labels. The key box wraps between groups only: four groups a line at 390px, three at 320px, two at 200% text. The QR plate keeps 216px, which fits at 320px. The app code field shows its 6 digits whole at 200%. On the app-code page, "Use a different account" drops below the address when the two do not fit on one line. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
+- **320px and 200% text.** Every paragraph, line and done line wraps, and icons stay 16px, aligned with the first line. Buttons grow and never clip their labels. The key box wraps between groups only: four groups a line at 390px and three at 320px; at 200% text, two from 390px and one at 320px. The sheets' headings: a word too long for the line breaks only at a syllable, with a visible hyphen, at most once, with at least 4 letters on each side, never without a hyphen (`hyphens: auto; hyphenate-limit-chars: 8 4 4; overflow-wrap: break-word`), and the close button keeps 44px and its 12px gap in px; at 320px with 200% text that gives "Add / Tuckaway / to your / authenti- / cator app" and "Turn on / the / authenti- / cator app?". The QR plate keeps 216px, which fits at 320px. The app code field shows its 6 digits whole at 200%. On the app-code page, "Use a different account" drops below the address when the two do not fit on one line. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
 
 ### 11. Accessibility
 
@@ -3898,8 +3903,8 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - Switching to the authenticator app and back keeps the sheet, the key and anything typed, and keeps what was typed on the app-code step.
 - The backup line, word for word (decision 83).
 - What happens is said before a key is made: other devices are signed out, and capture tokens keep working, with the count and the way to the list.
-- "Turned on." says other devices are signed out. Turning off says nothing is signed out.
-- Every failure in a sheet says "Nothing changed", and only once the page knows it.
+- "Turned on." and "Turned off." both say other devices are signed out.
+- Every failure in a sheet that changed nothing says "Nothing changed", and only once the page knows it. A turn-off that may have signed the other devices out says so instead (decision 96).
 - Busy is never red and never marks the field. After busy or a failed request, "the newest code from your app", never "the same code".
 - The "Lost your authenticator app?" panel word for word, and the README heading it quotes. No backup codes anywhere.
 - The ended line's "If you didn't expect this".

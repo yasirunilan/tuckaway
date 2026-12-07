@@ -13,6 +13,7 @@ import {
   givesUp,
   sectionForFragment,
   setupOf,
+  sheetAnnouncement,
   signInTooOld,
   turnOffAnswer,
   type CodeField,
@@ -61,7 +62,10 @@ import { copyText } from "./token-sheet";
 const BACK_TO_SECTION = "/settings#sign-in";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
-const HEADING = "min-w-0 font-serif text-heading font-medium wrap-anywhere outline-none";
+// A word too long for the line breaks only at a syllable, with a hyphen, at
+// most once, with at least 4 letters on each side ("authenti- / cator" at
+// 320px with 200% text). Never without a hyphen.
+const HEADING = "min-w-0 font-serif text-heading font-medium hyphens-auto [hyphenate-limit-chars:8_4_4] wrap-break-word outline-none";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
@@ -111,18 +115,23 @@ const TURN_ON_PROBLEMS: Record<CodeProblem, string> = {
   failed_after_signout: "Couldn't turn on the authenticator app. Nothing changed. Something went wrong on our side. Try again.",
 };
 
+// Only `server_error` says nothing changed: the server answers it only before
+// the other devices are asked to sign out (decision 96). With no usable
+// answer the page cannot know whether they were.
 const TURN_OFF_PROBLEMS: Record<CodeProblem, string> = {
   signed_out: "You've been signed out, so the authenticator app is still on. Sign in again to continue.",
   server_error: "Couldn't turn off the authenticator app. Nothing changed: it's still on. Something went wrong on our side. Try again.",
-  offline: "Couldn't turn off the authenticator app. Nothing changed: it's still on. Check your connection, then try the newest code from your app.",
+  offline: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Check your connection, then try the newest code from your app.",
   unknown: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see.",
-  // The team's words until the designer's arrive: something did change.
-  failed_after_signout: "Couldn't turn off the authenticator app. It's still on, and your other devices may have been signed out. Something went wrong on our side. Try again.",
+  failed_after_signout: "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Try again with the newest code from your app.",
 };
 
 const DONE_LINES = {
   turned_on: { first: "Turned on.", second: "Your other devices are signed out. Each one needs both codes to get back in." },
-  turned_off: { first: "Turned off.", second: "Signing in needs only the code from your email again. You can delete the Tuckaway entry from your authenticator app." },
+  turned_off: {
+    first: "Turned off.",
+    second: "Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app.",
+  },
   cancelled: { first: "Setup cancelled. Nothing changed.", second: "If you added Tuckaway to your authenticator app, delete that entry. Its codes won't work." },
 } as const;
 
@@ -442,17 +451,17 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
       >
         {open ? (
           <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-            {/* While the sheet is open the page behind it is inert, so "Getting your setup key…" and "Copied…" are read out from inside it. */}
-            <p role="status" className="sr-only">
-              {screen.announcement}
-            </p>
             {sheet.step === "confirm" ? (
               <ConfirmView sheet={sheet} activeTokens={activeTokens} importOnDevice={importOnDevice} act={act} onContinue={() => void startSetup()} />
             ) : null}
             {sheet.step === "key" ? <KeyView sheet={sheet} phone={isPhone} act={act} onTryAgain={() => void startSetup()} onGiveUp={giveUp} /> : null}
             {sheet.step === "code" ? <CodeView sheet={sheet} act={act} onSubmit={() => void confirm()} onGiveUp={giveUp} /> : null}
             {sheet.step === "ended" ? <EndedView sheet={sheet} importOnDevice={importOnDevice} act={act} onStartAgain={startAgain} /> : null}
-            {sheet.step === "off" ? <OffView sheet={sheet} act={act} onSubmit={() => void turnOff()} /> : null}
+            {sheet.step === "off" ? <OffView sheet={sheet} activeTokens={activeTokens} act={act} onSubmit={() => void turnOff()} /> : null}
+            {/* After the content. While the sheet is open the page behind it is inert, so "Getting your setup key…" and "Copied…" are read out from in here, and only while they are true. */}
+            <p role="status" className="sr-only">
+              {sheetAnnouncement(screen)}
+            </p>
           </div>
         ) : null}
       </dialog>
@@ -460,7 +469,7 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
   );
 }
 
-/** The dialog is described by its paragraph, and on 2a and 2d by the lines that show, in order. Never by the key, the QR code or anything that holds them. */
+/** The dialog is described by its paragraph, and on 2a, 2d and the turn-off sheet by the lines that show, in order. Never by the key, the QR code or anything that holds them. */
 function describedBy(sheet: Sheet, importOnDevice: boolean): string {
   if (sheet.step === "confirm") {
     return ["second-step-text", "second-step-when", "second-step-tokens", sheet.old ? "second-step-sign-in" : null, sheet.old && importOnDevice ? "second-step-import" : null].filter(Boolean).join(" ");
@@ -468,6 +477,8 @@ function describedBy(sheet: Sheet, importOnDevice: boolean): string {
   if (sheet.step === "ended") {
     return ["second-step-text", "second-step-delete", sheet.reason === "too_late" && importOnDevice ? "second-step-import" : null].filter(Boolean).join(" ");
   }
+  // Turning off says before the code what it signs out (decision 96).
+  if (sheet.step === "off") return "second-step-text second-step-when second-step-tokens";
   return "second-step-text";
 }
 
@@ -475,8 +486,8 @@ function Header({ title, onClose, disabled = false }: { title: string; onClose()
   return (
     // The close button keeps the design's 44px, and its gap 12px, at every text
     // size: at 200% text and 320px the heading then has room for "Tuckaway".
-    // A word still too long for the line breaks, so the button stays inside
-    // the sheet.
+    // A word still too long for the line breaks at a syllable (HEADING), so
+    // the button stays inside the sheet.
     <div className="flex items-start justify-between gap-[12px]">
       <h2 id={FOCUS_IDS.heading} tabIndex={-1} className={HEADING}>
         {title}
@@ -869,11 +880,16 @@ function EndedView({ sheet, importOnDevice, act, onStartAgain }: EndedProps) {
   );
 }
 
-type OffProps = { sheet: Extract<Sheet, { step: "off" }>; act(action: SecondStepAction): void; onSubmit(): void };
+type OffProps = { sheet: Extract<Sheet, { step: "off" }>; activeTokens: number | null; act(action: SecondStepAction): void; onSubmit(): void };
 
-/** Turning it off needs a current code. A primary button, not a danger one: it can be undone by turning it on again. */
-function OffView({ sheet, act, onSubmit }: OffProps) {
+/**
+ * Turning it off needs a current code, and signs out the other devices
+ * (decision 96), which the sheet says before the code is entered. A primary
+ * button, not a danger one: it can be undone by turning it on again.
+ */
+function OffView({ sheet, activeTokens, act, onSubmit }: OffProps) {
   const busy = sheet.busy;
+  const tokens = tokenLine(activeTokens);
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!busy) onSubmit();
@@ -882,8 +898,17 @@ function OffView({ sheet, act, onSubmit }: OffProps) {
     <form onSubmit={submit} noValidate>
       <Header title="Turn off the authenticator app?" onClose={() => act({ type: "close" })} disabled={busy} />
       <p id="second-step-text" className="mt-3 text-body-sm">
-        Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Nothing is signed out.
+        Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Turning it off signs out your other devices.
       </p>
+      <div className="mt-3 space-y-2 text-meta text-muted">
+        <Line id="second-step-when" icon={<ClockIcon className="mt-px" />}>
+          When you turn it off, your other devices are signed out the next time they load anything, and each needs a new code from your email to get back in. An import running on one of them stops, and what it already saved stays.
+        </Line>
+        {/* The token line without its link, as the design says. */}
+        <Line icon={<KeyIcon className="mt-px" />}>
+          <p id="second-step-tokens">{tokens.text}</p>
+        </Line>
+      </div>
       <div className="mt-4">
         <AppCodeField
           value={sheet.code}
@@ -931,7 +956,7 @@ function DoneLineView({ done, activeTokens, onSeeTokens }: { done: keyof typeof 
           <p className="text-meta text-muted">{second}</p>
         </div>
       </div>
-      {done === "turned_on" ? (
+      {done === "turned_on" || done === "turned_off" ? (
         <div className="mt-2 flex items-start gap-2 text-meta text-muted">
           <KeyIcon className="mt-px" />
           <div>

@@ -138,7 +138,12 @@ describe("the section", () => {
 
   it.each([
     ["turned on", run(atCode(), { type: "check_start" }, { type: "turned_on", since: "2026-12-07T12:00:00Z" }), "Turned on.", "Your other devices are signed out. Each one needs both codes to get back in."],
-    ["turned off", run(on, { type: "open_off" }, { type: "check_start" }, { type: "turned_off" }), "Turned off.", "Signing in needs only the code from your email again. You can delete the Tuckaway entry from your authenticator app."],
+    [
+      "turned off",
+      run(on, { type: "open_off" }, { type: "check_start" }, { type: "turned_off" }),
+      "Turned off.",
+      "Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app.",
+    ],
     ["setup cancelled", run(withKey(), { type: "give_up" }), "Setup cancelled. Nothing changed.", "If you added Tuckaway to your authenticator app, delete that entry. Its codes won't work."],
   ])("after %s: the done line, focusable, and said once", (_name, state, first, second) => {
     const html = section(render(state));
@@ -148,11 +153,20 @@ describe("the section", () => {
     expect(spoken(html)).toContain(first);
   });
 
-  it("after turning on, the token line and the way to the list", () => {
-    const state = run(atCode(), { type: "check_start" }, { type: "turned_on", since: "2026-12-07T12:00:00Z" });
+  it.each([
+    ["turning on", run(atCode(), { type: "check_start" }, { type: "turned_on", since: "2026-12-07T12:00:00Z" })],
+    ["turning off", run(on, { type: "open_off" }, { type: "check_start" }, { type: "turned_off" })],
+  ])("after %s, the token line and the way to the list", (_name, state) => {
     expect(text(section(render(state)))).toContain("Your 1 active capture token keeps working. Revoke it if you don't recognize it.See your capture tokens");
     expect(text(section(render(state, { tokens: [] })))).toContain("You have no active capture tokens.");
     expect(text(section(render(state, { tokens: [] })))).not.toContain("See your capture tokens");
+  });
+
+  it("says turning off once, from the page's region, in the design's words", () => {
+    const html = section(render(run(on, { type: "open_off" }, { type: "check_start" }, { type: "turned_off" })));
+    expect(html).toContain(
+      '<p role="status" class="sr-only">Turned off. Your other devices are signed out. Each one needs only a new code from your email to get back in. You can delete the Tuckaway entry from your authenticator app.</p>',
+    );
   });
 });
 
@@ -319,18 +333,35 @@ describe("2d, the setup cannot be finished", () => {
 });
 
 describe("turning it off", () => {
-  it("asks for a current code and says nothing is signed out", () => {
+  it("asks for a current code and says first that the other devices are signed out (decision 96)", () => {
     const html = sheet(render(run(on, { type: "open_off" })));
     expect(text(html)).toContain("Turn off the authenticator app?");
-    expect(text(html)).toContain("Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Nothing is signed out.");
+    expect(text(html)).toContain("Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Turning it off signs out your other devices.");
+    expect(text(html)).toContain(
+      "When you turn it off, your other devices are signed out the next time they load anything, and each needs a new code from your email to get back in. An import running on one of them stops, and what it already saved stays.",
+    );
+    expect(text(html)).toContain("Your 1 active capture token keeps working. Revoke it if you don't recognize it.");
+    expect(text(html)).not.toContain("Nothing is signed out");
+    // The lines come before the field.
+    expect(html.indexOf("When you turn it off")).toBeLessThan(html.indexOf('id="second-step-code"'));
     // A primary button, not a danger one: it can be undone.
     expect(html).not.toContain("bg-danger");
+  });
+
+  it("is described by its paragraph and both lines, in order, and its token line has no link", () => {
+    const html = section(render(run(on, { type: "open_off" })));
+    expect(html).toMatch(/<dialog[^>]*aria-describedby="second-step-text second-step-when second-step-tokens"/);
+    expect(sheet(html)).not.toContain("See your capture tokens");
+    expect(text(sheet(render(run(on, { type: "open_off" }), { tokens: [] })))).toContain("You have no active capture tokens.");
+    const two = [TOKEN, { ...TOKEN, id: "00000000-0000-4000-8000-000000000002", label: "Laptop" }];
+    expect(text(sheet(render(run(on, { type: "open_off" }), { tokens: two })))).toContain("Your 2 active capture tokens keep working. Revoke any you don't recognize.");
   });
 
   it.each([
     [[{ type: "check_start" }, { type: "check_failed", field: "wrong" }, { type: "check_start" }, { type: "check_failed", field: "wrong" }], "That code is wrong or has expired too. Check that your phone sets its time automatically. If your app has more than one Tuckaway entry, try the newest."],
     [[{ type: "check_start" }, { type: "check_failed", problem: "server_error" }], "Couldn't turn off the authenticator app. Nothing changed: it's still on. Something went wrong on our side. Try again."],
-    [[{ type: "check_start" }, { type: "check_failed", problem: "offline" }], "Couldn't turn off the authenticator app. Nothing changed: it's still on. Check your connection, then try the newest code from your app."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "offline" }], "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Check your connection, then try the newest code from your app."],
+    [[{ type: "check_start" }, { type: "check_failed", problem: "failed_after_signout" }], "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Try again with the newest code from your app."],
     [[{ type: "check_start" }, { type: "check_failed", problem: "unknown" }], "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see."],
     [[{ type: "check_start" }, { type: "check_failed", problem: "signed_out" }], "You've been signed out, so the authenticator app is still on. Sign in again to continue."],
   ] as [SecondStepAction[], string][])("answers %j with its words", (actions, words) => {
@@ -344,12 +375,55 @@ describe("turning it off", () => {
     expect(nothing).toContain("Nothing changed: it's still on.");
     // Something did change: it must not say otherwise.
     expect(after).not.toContain("Nothing changed");
-    expect(after).toContain("Couldn't turn off the authenticator app. It's still on, and your other devices may have been signed out.");
+    expect(after).toContain("Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out.");
     expect(after).not.toBe(nothing);
     // Both as alerts, with "Turn off" there for another try.
     for (const html of [render(run(on, { type: "open_off" }, { type: "check_start" }, turnOffAnswer("failed"))), render(run(on, { type: "open_off" }, { type: "check_start" }, turnOffAnswer("failed_after_signout")))]) {
-      expect(sheet(html)).toMatch(/<div role="alert" class="mb-3 empty:hidden"><p[^>]*>[\s\S]*Couldn&#x27;t turn off the authenticator app\./);
+      expect(sheet(html)).toMatch(/<div role="alert" class="mb-3 empty:hidden"><p[^>]*>[\s\S]*Couldn&#x27;t turn off the authenticator app[.:]/);
     }
+  });
+});
+
+describe("the sheet's own status region", () => {
+  /** The sheet's live region: the last thing in the sheet, after its content. */
+  function region(state: SecondStepScreen): string {
+    const content = sheet(render(state));
+    const found = content.match(/<p role="status" class="sr-only">([^<]*)<\/p><\/div>$/);
+    expect(found, "the region closes the sheet's content").not.toBeNull();
+    return found![1];
+  }
+  const asking = run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 });
+
+  it("says 'Getting your setup key…' only from Continue, Try again or Start again until the key or an error", () => {
+    expect(region(asking)).toBe("Getting your setup key…");
+    expect(region(withKey())).toBe("");
+    expect(region(run(asking, { type: "key_failed", request: 1, problem: "offline" }))).toBe("");
+    expect(region(run(asking, { type: "key_failed", request: 1, problem: "offline" }, { type: "key_start", request: 2 }))).toBe("Getting your setup key…");
+    expect(region(run(asking, { type: "too_old", request: 1 }))).toBe("");
+    const ended = run(atCode(), { type: "setup_over", reason: "setup_gone" });
+    expect(region(ended)).toBe("");
+    expect(region(run(ended, { type: "key_start", request: 2 }))).toBe("Getting your setup key…");
+  });
+
+  it("says 'Copied…' only while the key view shows, and nothing on every other view", () => {
+    const copied = run(withKey(), { type: "copied", ok: true });
+    expect(region(copied)).toBe("Copied. Paste it into your authenticator app.");
+    expect(region(run(copied, { type: "next" }))).toBe("");
+    expect(region(run(copied, { type: "next" }, { type: "back" }))).toBe("");
+    expect(region(run(copied, { type: "next" }, { type: "setup_over", reason: "too_late" }))).toBe("");
+    for (const state of [run(off, { type: "open_on", old: false }), run(on, { type: "open_off" }), atCode()]) expect(region(state)).toBe("");
+  });
+
+  it("leaves nothing of the sheet to the page's region once it closes", () => {
+    const copied = run(withKey(), { type: "copied", ok: true }, { type: "next" }, { type: "setup_over", reason: "setup_gone" }, { type: "close" });
+    expect(section(render(copied))).toMatch(/<p role="status" class="sr-only"><\/p><dialog/);
+  });
+});
+
+describe("the sheet's headings at 320px with 200% text", () => {
+  it("break a word only at a syllable, with a hyphen, and keep the 44px close button", () => {
+    const html = sheet(render(withKey()));
+    expect(html).toMatch(/<h2 id="second-step-sheet-heading" tabindex="-1" class="min-w-0 font-serif text-heading font-medium hyphens-auto \[hyphenate-limit-chars:8_4_4\] wrap-break-word outline-none">/);
   });
 });
 
