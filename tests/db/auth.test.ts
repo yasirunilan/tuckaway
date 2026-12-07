@@ -67,6 +67,20 @@ function expectNoCodeAndNoLink(mail: Mail) {
   }
 }
 
+/**
+ * The designed email that carries a code (docs/DESIGN.md, "5. Sign-in email"
+ * and "6. Reset email"), as plain text and as HTML with its spacing collapsed.
+ */
+function codeEmail(code: string, middle: string[], last: string): { text: string; html: string } {
+  const style = "font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;";
+  const expiry = "It works once and expires 60 minutes after it was sent. If you have more than one code, try the newest first, then any that arrived at the same time.";
+  const paragraphs = ["Your Tuckaway sign-in code is", code, expiry, ...middle, last];
+  return {
+    text: paragraphs.join("\n\n"),
+    html: paragraphs.map((words) => (words === code ? `<p style="${style}">${words}</p>` : `<p>${words}</p>`)).join(" "),
+  };
+}
+
 /** A sign-in code for an existing account, without sending mail. */
 async function codeFor(email: string): Promise<string> {
   const { data, error } = await admin.auth.admin.generateLink({ type: "magiclink", email });
@@ -179,7 +193,7 @@ describe("an address with no account", () => {
 });
 
 describe("the owner, whose account has no password", () => {
-  it("receives one email with an 8-digit code and no link, and signs in with it", async () => {
+  it("receives one email with a 10-digit code and no link, and signs in with it", async () => {
     const owner = await createOwner("owner");
 
     const asked = await visitor().auth.signInWithOtp({ email: owner.email, options: { shouldCreateUser: false } });
@@ -188,7 +202,7 @@ describe("the owner, whose account has no password", () => {
     const mail = await waitForMail(owner.email);
     expect(mail).toHaveLength(1);
     expect(mail[0].subject).toBe("Your Tuckaway sign-in code");
-    const codes = mail[0].text.match(/\b\d{8}\b/g);
+    const codes = mail[0].text.match(/\b\d{10}\b/g);
     expect(codes).toHaveLength(1);
     for (const body of [mail[0].text, mail[0].html]) {
       expect(body).not.toMatch(/https?:|href|token_hash|\/verify/i);
@@ -231,7 +245,7 @@ describe("the owner, whose account has no password", () => {
   it("is refused with a wrong code, and the right one still works afterwards", async () => {
     const owner = await createOwner("owner");
     const token = await codeFor(owner.email);
-    const wrong = token === "00000000" ? "00000001" : "00000000";
+    const wrong = token === "0000000000" ? "0000000001" : "0000000000";
 
     const refused = await visitor().auth.verifyOtp({ email: owner.email, token: wrong, type: "email" });
     expect(refused.error).not.toBeNull();
@@ -254,13 +268,16 @@ describe("the owner, whose account has no password", () => {
     expect(own.data.session?.user.id).toBe(a.id);
   });
 
-  it("gets a sign-in email that is paragraphs of text and nothing else", async () => {
+  // The designer's words (docs/DESIGN.md, "5. Sign-in email"): the plain text
+  // is what a mail app that shows text only displays.
+  it("gets a sign-in email that is paragraphs of text and nothing else, with the code on its own line", async () => {
     const owner = await createOwner("owner");
     await visitor().auth.signInWithOtp({ email: owner.email, options: { shouldCreateUser: false } });
     const [mail] = await waitForMail(owner.email);
-    expect(mail.html.replace(/\s+/g, " ").trim()).toMatch(
-      /^<p>Your Tuckaway sign-in code is<\/p> <p>\d{8}<\/p> <p>It works once and expires in 10 minutes\. If you didn't ask for it, you can ignore this email\.<\/p>$/,
-    );
+    const code = mail.text.match(/\b\d{10}\b/)![0];
+    const designed = codeEmail(code, [], "If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.");
+    expect(mail.text.trim()).toBe(designed.text);
+    expect(mail.html.replace(/\s+/g, " ").trim()).toBe(designed.html);
   });
 
   it("has the old refresh token rejected after signing out", async () => {
@@ -496,27 +513,36 @@ describe("the request proxy", () => {
 // the app never uses but that anyone can reach with the public key. These
 // tests pin down what each of them can still do.
 describe("the sign-in service, called directly", () => {
-  it("answers a stranger's password-reset request with an email that has no code and no link", async () => {
+  // USE-31. A reset makes the same code as a sign-in request, so a stranger's
+  // reset request puts a working code in the owner's inbox, and nothing else:
+  // no link, and no password can be set (threat 12).
+  it("answers a stranger's password-reset request with the sign-in code and no link, and sets no password", async () => {
     const owner = await createOwner("owner");
 
     const asked = await visitor().auth.resetPasswordForEmail(owner.email);
     expect(asked.error).toBeNull();
 
-    // Positive case: the email does arrive, so the checks below are looking at something.
     const mail = await waitForMail(owner.email);
     expect(mail).toHaveLength(1);
-    expect(mail[0].subject).toBe("Tuckaway has no passwords to reset");
-    expectNoCodeAndNoLink(mail[0]);
+    expect(mail[0].subject).toBe("Your Tuckaway sign-in code");
+    for (const body of [mail[0].text, mail[0].html]) {
+      expect(body).not.toMatch(/https?:|href|token_hash|\/verify/i);
+    }
+    const codes = mail[0].text.match(/\b\d{10}\b/g);
+    expect(codes).toHaveLength(1);
+    // The designer's words (docs/DESIGN.md, "6. Reset email"). They name nobody.
+    // The HTML too, whole, so nothing that loads or tracks can ride along.
+    const designed = codeEmail(
+      codes![0],
+      ["This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset."],
+      "If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.",
+    );
+    expect(mail[0].text.trim()).toBe(designed.text);
+    expect(mail[0].html.replace(/\s+/g, " ").trim()).toBe(designed.html);
 
-    // So there is nothing to type into the sign-in screen, and guesses do not work.
-    for (const token of ["00000000", "12345678"]) {
-      const guess = await visitor().auth.verifyOtp({ email: owner.email, token, type: "email" });
-      expect(guess.data.session).toBeNull();
-    }
-    for (const type of ["recovery", "email"] as const) {
-      const guess = await visitor().auth.verifyOtp({ email: owner.email, token: "00000000", type });
-      expect(guess.error).not.toBeNull();
-    }
+    // It signs in on the sign-in screen, which checks a code as type "email".
+    const signedIn = await visitor().auth.verifyOtp({ email: owner.email, token: codes![0], type: "email" });
+    expect(signedIn.data.session?.user.id).toBe(owner.id);
     expect((await storedAccount(owner.id)).password).toBe("");
   });
 

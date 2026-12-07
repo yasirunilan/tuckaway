@@ -1,0 +1,28 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+// USE-31, threat 145: the sign-in page asks the sign-in service for a code from
+// the browser, so the build holds no server function that asks for one. A
+// server function in the build can be called by a direct POST even when no
+// page uses it. This reads the build's own list (`pnpm build` first).
+
+type ServerFunction = { exportedName?: string; filename?: string; workers?: Record<string, unknown> };
+
+const manifest = JSON.parse(readFileSync(path.join(process.cwd(), ".next/server/server-reference-manifest.json"), "utf8")) as { node?: Record<string, ServerFunction> };
+const functions = Object.values(manifest.node ?? {});
+
+describe("the build's server functions", () => {
+  it("give the sign-in page exactly one: checking a code", () => {
+    const onSignIn = functions.filter((entry) => Object.keys(entry.workers ?? {}).includes("app/sign-in/page"));
+    expect(onSignIn.map((entry) => [entry.filename, entry.exportedName])).toEqual([["src/lib/auth/actions.ts", "verifyCode"]]);
+  });
+
+  it("include none that asks for a code", () => {
+    // Fails closed: the list is read and has entries.
+    expect(functions.length).toBeGreaterThan(0);
+    expect(functions.every((entry) => typeof entry.exportedName === "string")).toBe(true);
+    expect(functions.map((entry) => entry.exportedName)).not.toContain("requestCode");
+  });
+});

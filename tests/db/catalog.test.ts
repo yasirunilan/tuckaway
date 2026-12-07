@@ -172,6 +172,22 @@ describe("the rest of the schema", () => {
     expect(functions.map((row) => row.proname)).toEqual(SERVICE_FUNCTIONS);
   });
 
+  // Our code inside every write the sign-in service makes to an account:
+  // refusing a password or a phone number (USE-29, threat 12) and reopening
+  // the interval between codes when one is used (USE-31, threat 148). Each
+  // runs as the sign-in service only (tests/db/no-password.test.ts,
+  // tests/db/sign-in-codes.test.ts).
+  it("has exactly the reviewed triggers on the sign-in service's accounts", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      { name: "refuse_account_password", function: "private.refuse_account_password()" },
+      { name: "reopen_code_window", function: "private.reopen_code_window()" },
+    ]);
+  });
+
   it("gives the clean-up's two functions exactly their reviewed parameters, with the caller's rights", async () => {
     // tests/db/image-cleanup.test.ts holds their cross-account tests (USE-58).
     const functions = await sql`

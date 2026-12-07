@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  signInWithOtp: vi.fn(),
   verifyOtp: vi.fn(),
   signOut: vi.fn(),
   getSession: vi.fn(),
@@ -17,17 +16,17 @@ vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
 vi.mock("./session", () => ({ requireUser: mocks.requireUser }));
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
 vi.mock("@/lib/supabase/server", () => ({
-  createSignedOutClient: () => ({ auth: { signInWithOtp: mocks.signInWithOtp } }),
   createClient: async () => ({
     auth: { verifyOtp: mocks.verifyOtp, signOut: mocks.signOut, getSession: mocks.getSession, admin: { signOut: mocks.adminSignOut } },
   }),
 }));
 
-import { requestCode, signOut, signOutEverywhere, verifyCode } from "./actions";
-import { CODE_FORMAT_MESSAGE, CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
+import * as actions from "./actions";
+import { signOut, signOutEverywhere, verifyCode } from "./actions";
+import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
 
 const EMAIL = "owner@example.test";
-const CODE = "12345678";
+const CODE = "1234567890";
 
 function form(fields: Record<string, string | Blob>): FormData {
   const data = new FormData();
@@ -47,88 +46,81 @@ afterEach(() => {
   logged.mockRestore();
 });
 
-describe("requestCode", () => {
-  const request = (email: string) => requestCode({ step: "email" }, form({ email }));
-
-  it("asks for a code without allowing a new account", async () => {
-    mocks.signInWithOtp.mockResolvedValue({ data: {}, error: null });
-    await request(EMAIL);
-    expect(mocks.signInWithOtp).toHaveBeenCalledExactlyOnceWith({ email: EMAIL, options: { shouldCreateUser: false } });
-  });
-
-  it("gives the same reply whether the code was sent, the address is unknown, or the limit was hit", async () => {
-    mocks.signInWithOtp.mockResolvedValueOnce({ data: {}, error: null });
-    const sent = await request(EMAIL);
-
-    mocks.signInWithOtp.mockResolvedValueOnce({ data: {}, error: { code: "otp_disabled", message: "Signups not allowed for otp" } });
-    const unknown = await request(EMAIL);
-
-    mocks.signInWithOtp.mockResolvedValueOnce({ data: {}, error: { code: "over_email_send_rate_limit", message: "slow down" } });
-    const limited = await request(EMAIL);
-
-    mocks.signInWithOtp.mockRejectedValueOnce(new Error("fetch failed"));
-    const down = await request(EMAIL);
-
-    expect(sent).toEqual({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
-    expect(unknown).toEqual(sent);
-    expect(limited).toEqual(sent);
-    expect(down).toEqual(sent);
-  });
-
-  it("trims and lower-cases the address", async () => {
-    mocks.signInWithOtp.mockResolvedValue({ data: {}, error: null });
-    const state = await request("  Owner@Example.TEST ");
-    expect(state).toMatchObject({ step: "code", email: EMAIL });
-    expect(mocks.signInWithOtp.mock.calls[0][0].email).toBe(EMAIL);
-  });
-
-  it.each(["", "not-an-address", "a@b", "two@@example.test", `${"a".repeat(250)}@example.test`])(
-    "rejects the malformed address %j before calling the sign-in service",
-    async (email) => {
-      expect(await request(email)).toEqual({ step: "email", error: INVALID_EMAIL_MESSAGE });
-      expect(mocks.signInWithOtp).not.toHaveBeenCalled();
-    },
-  );
-
-  it("rejects a missing or non-text address", async () => {
-    expect(await requestCode({ step: "email" }, form({}))).toEqual({ step: "email", error: INVALID_EMAIL_MESSAGE });
-    expect(await requestCode({ step: "email" }, form({ email: new Blob(["x"]) }))).toEqual({
-      step: "email",
-      error: INVALID_EMAIL_MESSAGE,
-    });
-    expect(mocks.signInWithOtp).not.toHaveBeenCalled();
-  });
-
-  it("logs the error code and never the address", async () => {
-    mocks.signInWithOtp.mockResolvedValue({ data: {}, error: { code: "otp_disabled", message: `no user ${EMAIL}` } });
-    await request(EMAIL);
-    const output = JSON.stringify(logged.mock.calls);
-    expect(output).toContain("otp_disabled");
-    expect(output).not.toContain(EMAIL);
-    expect(output).not.toContain("example.test");
+describe("the sign-in server functions", () => {
+  // An exported server function can be called by a direct POST even when no
+  // page uses it. Asking for a code from the server would put every visitor's
+  // request on the server's one address with the sign-in service (threat 145).
+  it("are exactly these three: none asks for a code", () => {
+    expect(Object.keys(actions).sort()).toEqual(["signOut", "signOutEverywhere", "verifyCode"]);
   });
 });
 
 describe("verifyCode", () => {
   const verify = (fields: Record<string, string>) => verifyCode({}, form(fields));
 
-  it.each(["", "   ", "1234567", "123456789", "1234567a", "1234-5678", "１２３４５６７８", "-1234567", "1234567.8"])(
-    "never sends the malformed code %j to the sign-in service",
-    async (code) => {
-      expect(await verify({ email: EMAIL, code })).toEqual({ error: CODE_FORMAT_MESSAGE });
-      expect(mocks.verifyOtp).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    "",
+    "   ",
+    "123456789",
+    "12345678901",
+    "123456789a",
+    "12345-67890",
+    "１２３４５６７８９０",
+    "-123456789",
+    "123456789.0",
+    // A code from an email sent before codes had 10 digits.
+    "12345678",
+  ])("never sends the malformed code %j to the sign-in service", async (code) => {
+    expect(await verify({ email: EMAIL, code })).toEqual({ error: CODE_FORMAT_MESSAGE });
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+  });
 
   it("never sends anything when the code field is missing", async () => {
     expect(await verify({ email: EMAIL })).toEqual({ error: CODE_FORMAT_MESSAGE });
     expect(mocks.verifyOtp).not.toHaveBeenCalled();
   });
 
-  it.each(["1234 5678", " 12345678 ", "12 34 56 78", "1234\t5678\n"])("ignores spaces in the code %j", async (code) => {
+  // The field drops the same as it is typed; this is the server's own copy of the rule.
+  it.each([
+    "12345 67890",
+    " 1234567890 ",
+    "12 34 56 78 90",
+    "12345\t67890\n",
+    "\r\n1234567890\r\n",
+    "12345 67890",
+    "​1234567890‍",
+    "12345‌67890⁠",
+    "﻿1234567890 ",
+    "12345­67890‎",
+  ])("ignores spaces and invisible characters in the code %j", async (code) => {
     mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { code: "otp_expired", message: "no" } });
     await verify({ email: EMAIL, code });
     expect(mocks.verifyOtp).toHaveBeenCalledExactlyOnceWith({ email: EMAIL, token: CODE, type: "email" });
+  });
+
+  it("checks the address as the browser sends it: trimmed and lower case", async () => {
+    mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { code: "otp_expired", message: "no" } });
+    await verify({ email: "  Owner@Example.TEST ", code: CODE });
+    expect(mocks.verifyOtp).toHaveBeenCalledExactlyOnceWith({ email: EMAIL, token: CODE, type: "email" });
+  });
+
+  // USE-31, threat 146: the service turned the check away before it looked at
+  // the code, so the code may still be right.
+  it("says sign-in is busy, as a notice and not an error, when the service turns the check away", async () => {
+    mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status: 429, code: "over_request_rate_limit", message: "Request rate limit reached" } });
+    expect(await verify({ email: EMAIL, code: CODE })).toEqual({ notice: SIGN_IN_BUSY_MESSAGE });
+    expect(mocks.redirect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [429, "over_email_send_rate_limit"],
+    [429, undefined],
+    [403, "otp_expired"],
+    [422, "validation_failed"],
+    [500, "unexpected_failure"],
+  ])("says the code is wrong for every other refusal (%i %s)", async (status, code) => {
+    mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status, code, message: "refused" } });
+    expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: WRONG_CODE_MESSAGE });
   });
 
   it("never sends a code for a malformed address", async () => {

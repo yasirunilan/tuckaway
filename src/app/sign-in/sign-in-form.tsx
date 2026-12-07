@@ -5,14 +5,16 @@ import { useActionState, useEffect, useRef, useState, useSyncExternalStore } fro
 import { Button } from "@/components/button";
 import { PadlockIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
-import { requestCode, verifyCode } from "@/lib/auth/actions";
+import { verifyCode } from "@/lib/auth/actions";
 import { signInNoticeOnce } from "@/lib/auth/ended-marker";
+import { requestCode } from "@/lib/auth/request-code";
 import {
   codeStepView,
   INITIAL_REQUEST_STATE,
   INITIAL_VERIFY_STATE,
-  REQUEST_FAILED_MESSAGE,
+  removeCodeSpacing,
   RESEND_WAIT_SECONDS,
+  resendLabel,
   type RequestCodeState,
   type VerifyCodeState,
 } from "@/lib/auth/sign-in-state";
@@ -21,9 +23,9 @@ import { leadsToShare } from "@/lib/share/sign-in";
 import { SignInNoticeLine } from "./sign-in-notice";
 
 /**
- * The server's reply, stamped with when it arrived. The stamp starts the
- * resend countdown and names the request, so what was typed and answered for
- * an earlier code can be told apart from the current one.
+ * The outcome of a code request, stamped with when it arrived. The stamp
+ * starts the resend countdown and names the request, so what was typed and
+ * answered for an earlier code can be told apart from the current one.
  */
 type RequestState = RequestCodeState & { receivedAt: number };
 type VerifyState = VerifyCodeState & { requestId: number };
@@ -31,13 +33,9 @@ type VerifyState = VerifyCodeState & { requestId: number };
 const INITIAL_STATE: RequestState = { ...INITIAL_REQUEST_STATE, receivedAt: 0 };
 const INITIAL_VERIFY: VerifyState = { ...INITIAL_VERIFY_STATE, requestId: 0 };
 
-async function requestCodeFromBrowser(previous: RequestState, formData: FormData): Promise<RequestState> {
-  try {
-    return { ...(await requestCode(previous, formData)), receivedAt: Date.now() };
-  } catch {
-    // The request never reached the server, so this says nothing about any address.
-    return { step: "email", error: REQUEST_FAILED_MESSAGE, receivedAt: Date.now() };
-  }
+// The browser asks the sign-in service itself (threat 145); requestCode never throws.
+async function requestCodeFromBrowser(_previous: RequestState, formData: FormData): Promise<RequestState> {
+  return { ...(await requestCode(formData.get("email"))), receivedAt: Date.now() };
 }
 
 // No try/catch here: a correct code ends in a redirect, which Next.js delivers
@@ -50,10 +48,6 @@ async function verifyCodeFromBrowser(previous: VerifyState, formData: FormData):
 /** The notice never changes while the page is open: there is nothing to subscribe to. */
 const noSubscription = () => () => {};
 
-function countdown(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
 export function SignInForm({ next }: { next: string }) {
   const [request, requestAction, requesting] = useActionState(requestCodeFromBrowser, INITIAL_STATE);
   const [verify, verifyAction, verifying] = useActionState(verifyCodeFromBrowser, INITIAL_VERIFY);
@@ -61,7 +55,7 @@ export function SignInForm({ next }: { next: string }) {
   // Both fields are controlled so they keep their text when a form is sent.
   const [email, setEmail] = useState("");
   const [typed, setTyped] = useState({ requestId: 0, code: "" });
-  // "Change" goes back to the email step until the server next replies.
+  // "Change" goes back to the email step until the next code request comes back.
   const [changing, setChanging] = useState<RequestState | null>(null);
   const [now, setNow] = useState(0);
   // The line about a sign-out from elsewhere or everywhere. The server draws
@@ -73,13 +67,14 @@ export function SignInForm({ next }: { next: string }) {
 
   const emailField = useRef<HTMLInputElement>(null);
   const codeField = useRef<HTMLInputElement>(null);
+  const signInButton = useRef<HTMLButtonElement>(null);
 
   const onCodeStep = request.step === "code" && changing !== request;
   // Reached on the way to a share: one more line says why.
   const fromShare = leadsToShare(next);
   const requestId = request.receivedAt;
-  // An old code and its error never show beside a newly sent code.
-  const { code, error: codeError } = codeStepView(requestId, typed, verify);
+  // An old code and its message never show beside a newly sent code.
+  const { code, error: codeError, notice: codeNotice } = codeStepView(requestId, typed, verify);
 
   useEffect(() => {
     if (!onCodeStep) return;
@@ -93,6 +88,9 @@ export function SignInForm({ next }: { next: string }) {
   }, [request]);
   useEffect(() => {
     if (verify.error) codeField.current?.focus();
+    // Busy is not about what was typed: nothing in the field needs changing,
+    // and on a phone the keyboard would come back up over the notice.
+    else if (verify.notice) signInButton.current?.focus();
   }, [verify]);
 
   if (!onCodeStep) {
@@ -114,7 +112,7 @@ export function SignInForm({ next }: { next: string }) {
             type="email"
             label="Email"
             placeholder="name@example.com"
-            helper="We'll email you an 8-digit code. There is no password."
+            helper="We'll email you a 10-digit code. There is no password."
             error={request.step === "email" ? request.error : undefined}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
@@ -166,11 +164,14 @@ export function SignInForm({ next }: { next: string }) {
           id="code"
           name="code"
           type="text"
-          label="8-digit code"
+          label="10-digit code"
           error={codeError}
+          notice={codeNotice}
           value={code}
-          // Spaces typed or pasted are ignored.
-          onChange={(event) => setTyped({ requestId, code: event.target.value.replace(/\s/g, "") })}
+          // Spaces and invisible characters, typed or pasted, are dropped as
+          // they arrive. No maxLength: a paste with a space at either end must
+          // not be cut short before they go.
+          onChange={(event) => setTyped({ requestId, code: removeCodeSpacing(event.target.value) })}
           inputMode="numeric"
           autoComplete="one-time-code"
           autoCapitalize="none"
@@ -179,7 +180,7 @@ export function SignInForm({ next }: { next: string }) {
           autoFocus
           inputClassName="font-mono text-code tracking-[0.12em]"
         />
-        <Button type="submit" variant="primary" disabled={verifying} className="mt-6">
+        <Button ref={signInButton} type="submit" variant="primary" disabled={verifying} className="mt-6">
           {verifying ? "Signing in…" : "Sign in"}
         </Button>
       </form>
@@ -187,7 +188,7 @@ export function SignInForm({ next }: { next: string }) {
       <form action={requestAction} className="mt-3">
         <input type="hidden" name="email" value={request.email} />
         <Button type="submit" variant="outlined" disabled={requesting || secondsLeft > 0}>
-          {requesting ? "Sending…" : secondsLeft > 0 ? `Send a new code in ${countdown(secondsLeft)}` : "Send a new code"}
+          {requesting ? "Sending…" : resendLabel(secondsLeft)}
         </Button>
         {/* Said once, when the wait ends. The ticking label itself is not announced. */}
         <p role="status" className="sr-only">

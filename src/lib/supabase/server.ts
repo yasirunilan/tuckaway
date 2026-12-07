@@ -1,5 +1,4 @@
 import { createServerClient } from "@supabase/ssr";
-import { createClient as createPlainClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 
 import { cookieOptions } from "./cookie-options";
@@ -27,18 +26,5 @@ export async function createClient() {
         }
       },
     },
-  });
-}
-
-/**
- * A client with no session and no cookies, for calls made before anyone is
- * signed in. The cookie client would set short-lived sign-in cookies when a
- * code is requested and clear them again when the request fails, which would
- * tell the visitor whether the address has an account.
- */
-export function createSignedOutClient() {
-  const { url, publishableKey } = supabaseEnv();
-  return createPlainClient(url, publishableKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
