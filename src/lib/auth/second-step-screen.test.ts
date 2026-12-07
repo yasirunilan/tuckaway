@@ -9,6 +9,7 @@ import {
   sectionForFragment,
   setupOf,
   signInTooOld,
+  turnOffAnswer,
   type SecondStepAction,
   type SecondStepScreen,
   type Setup,
@@ -278,5 +279,25 @@ describe("turning it off", () => {
   it("drops the done line when a sheet opens again", () => {
     const done = run(on(), { type: "open_off" }, { type: "check_start" }, { type: "turned_off" });
     expect(run(done, { type: "open_on", old: false }).done).toBeNull();
+  });
+
+  it("tells a failure that changed nothing from one after the other devices were signed out (decision 96)", () => {
+    const checking = run(on(), { type: "open_off" }, { type: "code", code: "123456" }, { type: "check_start" });
+    const nothing = run(checking, turnOffAnswer("failed"));
+    const after = run(checking, turnOffAnswer("failed_after_signout"));
+    expect(nothing.sheet).toMatchObject({ step: "off", busy: false, problem: "server_error", field: null });
+    expect(after.sheet).toMatchObject({ step: "off", busy: false, problem: "failed_after_signout", field: null });
+    // Both stay on, with focus on "Turn off" for another try.
+    for (const state of [nothing, after]) {
+      expect(state.section.kind).toBe("on");
+      expect(state.focus?.target).toBe("primary");
+    }
+  });
+
+  it("maps every other answer as before", () => {
+    expect(turnOffAnswer("wrong")).toEqual({ type: "check_failed", field: "wrong" });
+    expect(turnOffAnswer("busy")).toEqual({ type: "check_failed", field: "busy" });
+    expect(turnOffAnswer("already_off")).toEqual({ type: "already", on: false });
+    expect(turnOffAnswer("signed_out")).toEqual({ type: "check_failed", problem: "signed_out" });
   });
 });

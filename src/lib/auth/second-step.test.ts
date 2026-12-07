@@ -260,15 +260,33 @@ describe("turnOffSecondStep", () => {
   });
 
   it.each([
+    // Refused before anything was done: nothing changed.
     [401, "signed_out"],
     [403, "signed_out"],
     [404, "signed_out"],
     [429, "failed"],
-    [500, "failed"],
+    // No answer the library trusts (a lost reply, or a server error it treats as one): the other sessions may have ended.
+    [0, "failed_after_signout"],
+    [500, "failed_after_signout"],
+    [503, "failed_after_signout"],
   ] as const)("removes nothing when signing the other sessions out answers %i, and says %s", async (status, error) => {
     mocks.signOutSessions.mockResolvedValue({ data: null, error: authError(status, status === 429 ? "over_request_rate_limit" : undefined) });
     expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error });
     expect(mocks.unenroll).not.toHaveBeenCalled();
+  });
+
+  it("tells a failure before the other sessions were asked to end (nothing changed) from one after", async () => {
+    mocks.challengeAndVerify.mockResolvedValue({ data: null, error: authError(500, "unexpected_failure") });
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed" });
+    mocks.challengeAndVerify.mockRejectedValueOnce(new Error("boom"));
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed" });
+    expect(mocks.signOutSessions).not.toHaveBeenCalled();
+
+    mocks.challengeAndVerify.mockResolvedValue({ data: { access_token: RAISED }, error: null });
+    mocks.signOutSessions.mockRejectedValueOnce(new Error("boom"));
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed_after_signout" });
+    mocks.unenroll.mockRejectedValueOnce(new Error("boom"));
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed_after_signout" });
   });
 
   it("signs nothing out and removes nothing when the check's reply holds no session", async () => {
@@ -290,9 +308,13 @@ describe("turnOffSecondStep", () => {
     expect(mocks.challengeAndVerify).not.toHaveBeenCalled();
   });
 
-  it("says failed, still on, when the removal itself fails, as when another device signs in between the steps", async () => {
+  it("says the other sessions were signed out when the removal itself fails, as when another device signs in between the steps", async () => {
     mocks.unenroll.mockResolvedValue({ data: null, error: authError(500, "unexpected_failure") });
-    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed" });
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "failed_after_signout" });
+    expect(mocks.signOutSessions).toHaveBeenCalledOnce();
+    // This session itself gone by then: signed out, still on.
+    mocks.unenroll.mockResolvedValue({ data: null, error: authError(403, "session_not_found") });
+    expect(await turnOffSecondStep(OWNER, CODE)).toEqual({ ok: false, error: "signed_out" });
   });
 });
 

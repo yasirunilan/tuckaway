@@ -14,6 +14,7 @@ import {
   sectionForFragment,
   setupOf,
   signInTooOld,
+  turnOffAnswer,
   type CodeField,
   type CodeProblem,
   type Focus,
@@ -106,6 +107,8 @@ const TURN_ON_PROBLEMS: Record<CodeProblem, string> = {
   server_error: "Couldn't turn on the authenticator app. Nothing changed. Something went wrong on our side. Try again.",
   offline: "Couldn't turn on the authenticator app. Nothing changed. Check your connection, then try the newest code from your app.",
   unknown: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned on. When you're back online, reload this page to see.",
+  // Never answered when turning on, which signs nothing out of its own; the server error's words if it were.
+  failed_after_signout: "Couldn't turn on the authenticator app. Nothing changed. Something went wrong on our side. Try again.",
 };
 
 const TURN_OFF_PROBLEMS: Record<CodeProblem, string> = {
@@ -113,6 +116,8 @@ const TURN_OFF_PROBLEMS: Record<CodeProblem, string> = {
   server_error: "Couldn't turn off the authenticator app. Nothing changed: it's still on. Something went wrong on our side. Try again.",
   offline: "Couldn't turn off the authenticator app. Nothing changed: it's still on. Check your connection, then try the newest code from your app.",
   unknown: "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned off. When you're back online, reload this page to see.",
+  // The team's words until the designer's arrive: something did change.
+  failed_after_signout: "Couldn't turn off the authenticator app. It's still on, and your other devices may have been signed out. Something went wrong on our side. Try again.",
 };
 
 const DONE_LINES = {
@@ -321,13 +326,6 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     const result = await call(() => turnOffSecondStep(owner, sheet.code));
     if (result.ok) return act({ type: "turned_off" });
     switch (result.error) {
-      case "wrong":
-      case "busy":
-        return act({ type: "check_failed", field: result.error });
-      case "already_off":
-        return act({ type: "already", on: false });
-      case "signed_out":
-        return act({ type: "check_failed", problem: "signed_out" });
       case "account_changed":
         return changed("not_turned_off");
       case "offline": {
@@ -337,7 +335,7 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         return act({ type: "check_failed", problem: "unknown" });
       }
       default:
-        return act({ type: "check_failed", problem: "server_error" });
+        return act(turnOffAnswer(result.error));
     }
   }
 

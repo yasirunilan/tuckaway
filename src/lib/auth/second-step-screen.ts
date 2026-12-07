@@ -41,11 +41,35 @@ export type KeyProblem = "offline" | "server_error" | "signed_out";
 /** What the code field says: not 6 digits, a wrong code, or busy (a notice, not an error). */
 export type CodeField = "format" | "wrong" | "busy";
 /**
- * What the sheet's error area says: a failure on the server; no usable
- * answer and still as it was; no usable answer and not known; the session is
- * gone.
+ * What the sheet's error area says: a failure on the server, with nothing
+ * changed; no usable answer and still as it was; no usable answer and not
+ * known; the session is gone; and, turning off only, a failure after the
+ * other sessions were signed out, or may have been (decision 96).
  */
-export type CodeProblem = "server_error" | "offline" | "unknown" | "signed_out";
+export type CodeProblem = "server_error" | "offline" | "unknown" | "signed_out" | "failed_after_signout";
+
+/** What turning off answered, short of no usable answer and a change of account, which the page handles itself. */
+export type TurnOffAnswer = "wrong" | "busy" | "already_off" | "signed_out" | "failed" | "failed_after_signout";
+
+/**
+ * What the turn-off sheet shows for an answer. "failed" says nothing changed;
+ * "failed_after_signout" must not: the other devices were signed out, or may
+ * have been, while the authenticator app is still on.
+ */
+export function turnOffAnswer(answer: TurnOffAnswer): SecondStepAction {
+  switch (answer) {
+    case "wrong":
+    case "busy":
+      return { type: "check_failed", field: answer };
+    case "already_off":
+      return { type: "already", on: false };
+    case "signed_out":
+    case "failed_after_signout":
+      return { type: "check_failed", problem: answer };
+    case "failed":
+      return { type: "check_failed", problem: "server_error" };
+  }
+}
 
 type CodeEntry = { code: string; field: CodeField | null; problem: CodeProblem | null; busy: boolean; wrongs: number };
 

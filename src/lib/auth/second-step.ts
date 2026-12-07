@@ -2,7 +2,7 @@
 
 import "server-only";
 
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError, type SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
@@ -94,13 +94,15 @@ async function checkCode(supabase: SupabaseClient, factorId: string, code: strin
 /**
  * The account's other sessions end, with this session's own token: the
  * service ends the sessions of whoever the token belongs to, and no one
- * else's. Its answer is read as "Sign out everywhere" reads its own.
+ * else's. Its answer is read as "Sign out everywhere" reads its own, and
+ * "lost" when it never came, so they may have ended.
  */
-async function signOutOtherSessions(supabase: SupabaseClient, accessToken: string | null): Promise<"ok" | "signed_out" | "failed"> {
+async function signOutOtherSessions(supabase: SupabaseClient, accessToken: string | null): Promise<"ok" | "signed_out" | "failed" | "lost"> {
   if (!accessToken) return "failed";
   const { error } = await supabase.auth.admin.signOut(accessToken, "others");
   if (!error) return "ok";
   logSecondStepFailure("Authenticator removal, other sessions", error);
+  if (isAuthRetryableFetchError(error)) return "lost";
   return error.status === 401 || error.status === 403 || error.status === 404 ? "signed_out" : "failed";
 }
 
@@ -257,7 +259,14 @@ export async function cancelSecondStepSetup(owner: unknown, factorId: unknown): 
   }
 }
 
-export type TurnOffSecondStepResult = { ok: true } | { ok: false; error: Refusal | "wrong" | "busy" | "already_off" | "failed" };
+export type TurnOffSecondStepResult =
+  | { ok: true }
+  /**
+   * `failed`: nothing changed. `failed_after_signout`: the authenticator app
+   * is still on, and the account's other sessions were signed out, or may
+   * have been (the service's answer to that step never came).
+   */
+  | { ok: false; error: Refusal | "wrong" | "busy" | "already_off" | "failed" | "failed_after_signout" };
 
 /**
  * Turn the authenticator app off with a current code from it, in three steps
@@ -274,6 +283,9 @@ export async function turnOffSecondStep(owner: unknown, code: unknown): Promise<
   if (caller.live !== true) return { ok: false, error: "failed" };
   const typed = appCodeSchema.safeParse(code);
   if (!typed.success) return { ok: false, error: "wrong" };
+  // From the moment the other sessions are asked to end, a failure can no
+  // longer say that nothing changed.
+  let othersAsked = false;
   try {
     const supabase = await createClient();
     const listed = await listOwnFactors(supabase);
@@ -287,17 +299,19 @@ export async function turnOffSecondStep(owner: unknown, code: unknown): Promise<
     if (checked.answer === "gone") return { ok: false, error: "signed_out" };
     if (checked.answer !== "ok") return { ok: false, error: "failed" };
 
+    othersAsked = true;
     const others = await signOutOtherSessions(supabase, checked.accessToken);
+    if (others === "lost") return { ok: false, error: "failed_after_signout" };
     if (others !== "ok") return { ok: false, error: others };
 
     const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id });
     if (error) {
       logSecondStepFailure("Authenticator removal", error);
-      return { ok: false, error: isSessionGone(error) ? "signed_out" : "failed" };
+      return { ok: false, error: isSessionGone(error) ? "signed_out" : "failed_after_signout" };
     }
     return { ok: true };
   } catch (error) {
     logSecondStepFailure("Authenticator removal", error);
-    return { ok: false, error: "failed" };
+    return { ok: false, error: othersAsked ? "failed_after_signout" : "failed" };
   }
 }

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { initialSecondStepScreen, secondStepReducer, type SecondStepAction, type SecondStepScreen, type Setup } from "@/lib/auth/second-step-screen";
+import { initialSecondStepScreen, secondStepReducer, turnOffAnswer, type SecondStepAction, type SecondStepScreen, type Setup } from "@/lib/auth/second-step-screen";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { initialSkipAiSection } from "@/lib/settings/screen";
 import { initialTokenScreen } from "@/lib/tokens/screen";
@@ -335,6 +335,21 @@ describe("turning it off", () => {
     [[{ type: "check_start" }, { type: "check_failed", problem: "signed_out" }], "You've been signed out, so the authenticator app is still on. Sign in again to continue."],
   ] as [SecondStepAction[], string][])("answers %j with its words", (actions, words) => {
     expect(text(sheet(render(run(on, { type: "open_off" }, ...actions))))).toContain(words);
+  });
+
+  it("tells a failure that changed nothing from one after the other devices were signed out (decision 96)", () => {
+    const shown = (answer: "failed" | "failed_after_signout") => text(sheet(render(run(on, { type: "open_off" }, { type: "check_start" }, turnOffAnswer(answer)))));
+    const nothing = shown("failed");
+    const after = shown("failed_after_signout");
+    expect(nothing).toContain("Nothing changed: it's still on.");
+    // Something did change: it must not say otherwise.
+    expect(after).not.toContain("Nothing changed");
+    expect(after).toContain("Couldn't turn off the authenticator app. It's still on, and your other devices may have been signed out.");
+    expect(after).not.toBe(nothing);
+    // Both as alerts, with "Turn off" there for another try.
+    for (const html of [render(run(on, { type: "open_off" }, { type: "check_start" }, turnOffAnswer("failed"))), render(run(on, { type: "open_off" }, { type: "check_start" }, turnOffAnswer("failed_after_signout")))]) {
+      expect(sheet(html)).toMatch(/<div role="alert" class="mb-3 empty:hidden"><p[^>]*>[\s\S]*Couldn&#x27;t turn off the authenticator app\./);
+    }
   });
 });
 
