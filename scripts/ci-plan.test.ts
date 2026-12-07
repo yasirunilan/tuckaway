@@ -1,11 +1,13 @@
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { changedFiles, decide, githubApi, kindOf, pullRequestPlan, pushPlan, summary, symlinks } from "./ci-plan.mjs";
@@ -329,6 +331,43 @@ describe("what a pull request changes through links and submodules", () => {
     expect(pullRequestPlan(repo.git, base, repo.commit("edit through the root link"))).toMatchObject(ALL);
   });
 
+  // On the runner the checkout is .../tuckaway/tuckaway, so a link can leave
+  // it and lead back in. Such a link counts as a link to the root: a change
+  // anywhere, even one only in docs/, runs every check.
+  it.each([
+    ["out of the checkout and back in through its folder's own name", "out-and-in", (dir: string) => `../../${path.basename(dir)}/docs/content`, () => "data.json"],
+    ["an absolute path into the checkout", "absolute", (dir: string) => path.join(dir, "docs/content"), () => "data.json"],
+    ["the folder that holds the checkout", "parent", () => "../..", (dir: string) => `${path.basename(dir)}/docs/content/data.json`],
+  ])("counts a link that leaves the repository as a link to its root: %s", (_, name, pointsTo, reached) => {
+    const repo = repository(`leaving-${name}`);
+    repo.write("src/a.ts");
+    repo.write("docs/content/data.json");
+    symlinkSync(pointsTo(repo.dir), path.join(repo.dir, "src/content"));
+    // On disk, src/content does lead to docs/content.
+    expect(readFileSync(path.join(repo.dir, "src/content", reached(repo.dir)), "utf8")).toBe("docs/content/data.json\n");
+    const base = repo.commit("base");
+    expect(symlinks(repo.git, base)).toEqual([{ link: "src/content", target: "" }]);
+    repo.branch(base);
+    repo.write("docs/content/data.json", "changed\n");
+    expect(pullRequestPlan(repo.git, base, repo.commit("edit docs/ only"))).toMatchObject(ALL);
+  });
+
+  it("counts a link to anywhere outside the repository as a link to its root too", () => {
+    const repo = repository("leaving-elsewhere");
+    repo.write("src/a.ts");
+    repo.write("docs/notes.md");
+    symlinkSync("/srv/content", path.join(repo.dir, "src/absolute"));
+    symlinkSync("../../elsewhere", path.join(repo.dir, "src/relative"));
+    const base = repo.commit("base");
+    expect(symlinks(repo.git, base)).toEqual([
+      { link: "src/absolute", target: "" },
+      { link: "src/relative", target: "" },
+    ]);
+    repo.branch(base);
+    repo.write("docs/notes.md", "changed\n");
+    expect(pullRequestPlan(repo.git, base, repo.commit("edit docs/ only"))).toMatchObject(ALL);
+  });
+
   it("sees a submodule move that a committed .gitmodules tells git to ignore", () => {
     const repo = repository("submodule");
     repo.write("src/a.ts");
@@ -456,7 +495,14 @@ describe("the GitHub API reader", () => {
 });
 
 describe("the script as the workflow runs it", () => {
-  const SCRIPT = fileURLToPath(new URL("./ci-plan.mjs", import.meta.url));
+  // CI plans a pull request with main's copy of the script, run on its own from
+  // a temporary folder, so every test here runs a copy too: one that imports
+  // anything from the repository cannot start. By its real path, because the
+  // script runs only when started by its own path, and macOS reaches its
+  // temporary folder through a link.
+  const SCRIPT = path.join(realpathSync(folder), "alone", "ci-plan-main.mjs");
+  mkdirSync(path.dirname(SCRIPT));
+  copyFileSync(fileURLToPath(new URL("./ci-plan.mjs", import.meta.url)), SCRIPT);
   // Never a real token, not even a made-up one that looks like it.
   const token = ["test", "only"].join("-");
   const repo = repository("cli");
@@ -510,6 +556,15 @@ describe("the script as the workflow runs it", () => {
     });
     return { stdout, output: readFileSync(output, "utf8"), summary: readFileSync(summaryFile, "utf8") };
   }
+
+  it("imports nothing from the repository", async () => {
+    // Every import the source names, including one on a path no run here takes.
+    const imported = ts.preProcessFile(readFileSync(SCRIPT, "utf8"), true, true).importedFiles.map(({ fileName }) => fileName);
+    expect(imported).toContain("node:child_process");
+    expect(imported.filter((name) => !isBuiltin(name))).toEqual([]);
+    // And the copy, with nothing of the repository beside it, starts and answers.
+    expect((await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head })).output).toBe("code=true\ndatabase=true\n");
+  });
 
   it("writes the outputs and the summary, and keeps file names out of the log", async () => {
     const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head });
@@ -575,5 +630,79 @@ describe("the summary page", () => {
     expect(text).toContain("src/f499.ts");
     expect(text).not.toContain("src/f500.ts");
     expect(text).toContain("... and 1 more");
+  });
+});
+
+// How .github/workflows/ci.yml acts on the plan (USE-64), read from its text:
+// the jobs are the keys indented two spaces under `jobs:`, their settings four.
+describe("the workflow", () => {
+  const read = (file: string) => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
+  const workflow = read(".github/workflows/ci.yml");
+  const jobs = new Map(
+    workflow
+      .slice(workflow.indexOf("\njobs:\n"))
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .slice(1)
+      .map((text): [string, string] => [text.slice(2, text.indexOf(":")), text]),
+  );
+  const setting = (job: string, key: string) => jobs.get(job)?.match(new RegExp(`^ {4}${key}: (.*)$`, "m"))?.[1];
+
+  it("names every job that can be skipped in plain text", () => {
+    // GitHub does not work out the name of a job it skips: it showed the raw
+    // expression (run 47718992952).
+    expect([...jobs.keys()]).toEqual(["secrets", "checks", "checks-without-database"]);
+    expect(setting("checks", "name")).toBe("Code checks and database tests");
+    expect(setting("checks-without-database", "name")).toBe("Code checks (no database tests)");
+    for (const job of jobs.keys()) {
+      if (setting(job, "if")) expect(setting(job, "name"), job).not.toContain("${{");
+    }
+  });
+
+  // A code job's `if:`, worked out for the plan's outputs. It knows only the
+  // terms the workflow uses, and fails on any other.
+  function runs(job: string, outputs: { code: string; database: string }) {
+    const condition = setting(job, "if")?.match(/^\$\{\{ (.*) \}\}$/)?.[1];
+    if (!condition) throw new Error(`${job} has no condition`);
+    return condition.split(" && ").every((term) => {
+      if (term === "!cancelled()") return true;
+      const [, output, operator, value] = term.match(/^needs\.secrets\.outputs\.(code|database) (==|!=) '(\w+)'$/) ?? [];
+      if (!output) throw new Error(`${job} has a condition this test does not know: ${term}`);
+      return (outputs[output as "code" | "database"] === value) === (operator === "==");
+    });
+  }
+
+  it.each([
+    ["every check", "true", "true", ["checks"]],
+    ["no database tests", "true", "false", ["checks-without-database"]],
+    ["the secret scan only", "false", "false", []],
+    // A check is skipped only when the plan said 'false': no answer runs it.
+    ["no answer, as when the plan step failed", "", "", ["checks"]],
+    ["no answer about the database tests", "true", "", ["checks"]],
+    ["no answer about the code checks", "", "false", ["checks-without-database"]],
+  ])("runs the code job a plan of %s asks for", (_, code, database, expected) => {
+    expect(["checks", "checks-without-database"].filter((job) => runs(job, { code, database }))).toEqual(expected);
+  });
+
+  it("reserves every port of the local stack that Linux could hand out, before anything else runs", () => {
+    // The code jobs share their steps, and this is the first.
+    const checks = jobs.get("checks") ?? "";
+    expect(checks.slice(checks.indexOf("steps: &checks")).match(/^ {6}- (.*)$/m)?.[1]).toBe("name: Reserve the local stack's ports");
+    expect(setting("checks-without-database", "steps")).toBe("*checks");
+    // It runs whenever the local stack starts.
+    const condition = (step: string) => {
+      const start = checks.indexOf(`\n      - name: ${step}\n`);
+      return start === -1 ? undefined : checks.slice(start, checks.indexOf("\n      - ", start + 1)).match(/^ {8}if: (.*)$/m)?.[1];
+    };
+    expect(condition("Reserve the local stack's ports")).toBe("needs.secrets.outputs.database != 'false'");
+    expect(condition("Start local Supabase and apply migrations (in the background)")).toBe("needs.secrets.outputs.database != 'false'");
+    expect(workflow).toContain('sudo sysctl -w "net.ipv4.ip_local_reserved_ports=$first-$last"');
+    const [first, last] = (workflow.match(/^ +first=(\d+) last=(\d+)$/m) ?? []).slice(1).map(Number);
+    expect(first).toBeLessThanOrEqual(last);
+    // Every port the stack's configuration sets, commented-out ones aside.
+    const ports = [...read("supabase/config.toml").matchAll(/^[ \t]*\w*port[ \t]*=[ \t]*(\d+)/gm)].map(([, port]) => Number(port));
+    expect(ports).toContain(54321);
+    // Linux's local range on the runner (Ubuntu's default).
+    const handedOut = ports.filter((port) => port >= 32768 && port <= 60999);
+    expect(handedOut.filter((port) => port < first || port > last)).toEqual([]);
   });
 });

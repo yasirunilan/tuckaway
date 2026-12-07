@@ -14,9 +14,9 @@
 //
 // CI plans a pull request with main's copy of this file, run on its own from a
 // temporary folder, so that a slip in a branch's copy cannot skip the tests
-// that would catch it. It must therefore import nothing from the repository,
-// and a change to the rules applies to the pull requests after the one that
-// makes it.
+// that would catch it. It must therefore import nothing but Node's own modules
+// (the tests run a copy on its own to check), and a change to the rules
+// applies to the pull requests after the one that makes it.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -121,7 +121,10 @@ export function changedFiles(git, base, head) {
   }
 }
 
-/** The symlinks in a commit, each with its target as a path in the repository. */
+/**
+ * The symlinks in a commit, each with its target as a path in the repository.
+ * A target of "" is the repository's root.
+ */
 export function symlinks(git, rev) {
   const links = [];
   for (const entry of git(["ls-tree", "-r", "-z", rev]).split("\0").filter(Boolean)) {
@@ -130,11 +133,14 @@ export function symlinks(git, rev) {
     if (mode !== "120000") continue;
     const link = entry.slice(tab + 1);
     const pointsTo = git(["cat-file", "blob", object]);
-    // A target outside the repository cannot change in a pull request.
-    if (path.posix.isAbsolute(pointsTo)) continue;
     // "folder/" is the same folder as "folder"; "." is the repository's root.
     const target = path.posix.normalize(path.posix.join(path.posix.dirname(link), pointsTo.replace(/\/+$/, "") || "."));
-    if (target !== ".." && !target.startsWith("../")) links.push({ link, target: target === "." ? "" : target });
+    // A target that leaves the repository can lead back into it: out of the
+    // checkout and in again through its folder's own name, or by an absolute
+    // path to the checkout, as on the runner. Where it lands is not known, so
+    // it counts as the root, which reaches every file.
+    const leaves = path.posix.isAbsolute(pointsTo) || target === ".." || target.startsWith("../");
+    links.push({ link, target: leaves || target === "." ? "" : target });
   }
   return links;
 }

@@ -76,20 +76,45 @@ jobs:
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
             git /repo --redact --no-banner --exit-code 1
 
-  # Every change that is not documentation only. One install and one build
-  # serve every check, and a local Supabase starts in the background while the
-  # checks that need no database run.
+  # Every change that is not documentation only runs one of the next two jobs:
+  # this one when the database tests are needed, the other when they are not.
+  # So `gh pr checks` and the run page say by name which ran. Each name is
+  # fixed text, because GitHub does not work out the name of a job it skips:
+  # a name made from the plan showed as the raw expression (run 47718992952).
+  #
+  # Both run the same steps. One install and one build serve every check, and
+  # a local Supabase starts in the background while the checks that need no
+  # database run.
   checks:
-    # The name says whether the database tests run, so `gh pr checks` shows it.
-    name: ${{ needs.secrets.outputs.code == 'false' && 'Code checks (not needed)' || needs.secrets.outputs.database == 'false' && 'Code checks (no database tests)' || 'Code checks and database tests' }}
+    name: Code checks and database tests
     needs: secrets
     # Skipped only when the plan said 'false'; a missing answer runs it.
     # !cancelled(): a failed secret scan does not hold back the other checks,
     # so one run reports every problem.
-    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    steps:
+    steps: &checks
+      # First, so that nothing in this job holds one of the ports yet. Docker
+      # binds the local stack's ports (supabase/config.toml) as it starts, in
+      # the background, while install, lint and unit tests open connections
+      # and test servers on ports that Linux picks from its local range
+      # (32768-60999). One that took a stack port stopped the start (run
+      # 47781232696). Linux never picks a reserved port, and Docker asks for
+      # its ports by number, so it still gets them.
+      - name: Reserve the local stack's ports
+        if: needs.secrets.outputs.database != 'false'
+        run: |
+          first=54320 last=54329
+          sudo sysctl -w "net.ipv4.ip_local_reserved_ports=$first-$last"
+          # The runner's own connections, opened before this step, keep their
+          # ports. Say so if one of them has a stack port.
+          held=$(ss -Htan | awk -v first="$first" -v last="$last" \
+            '{ n = split($4, a, ":"); port = a[n] + 0; if (port >= first + 0 && port <= last + 0) print }')
+          if [ -n "$held" ]; then
+            printf '%s\n' "$held"
+            echo "::warning title=A local stack port is in use::A connection opened before this step uses a port from $first to $last, so local Supabase may fail to start."
+          fi
       - uses: actions/checkout@v7
         with:
           # Nothing here fetches or pushes again, so the token is not kept
@@ -137,3 +162,14 @@ jobs:
         if: needs.secrets.outputs.database != 'false'
       - run: pnpm test:built
         if: needs.secrets.outputs.database != 'false'
+
+  checks-without-database:
+    name: Code checks (no database tests)
+    needs: secrets
+    # Only when the plan said 'false' for the database tests and not for the
+    # code checks.
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The same steps. Those for the local stack skip themselves.
+    steps: *checks
