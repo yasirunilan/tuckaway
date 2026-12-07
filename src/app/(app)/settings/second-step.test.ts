@@ -183,6 +183,13 @@ describe("2a, turn on the authenticator app?", () => {
 });
 
 describe("2b, add Tuckaway to your authenticator app", () => {
+  it("keeps the close button at 44px, and its gap at 12px, at every text size, leaving the heading the room", () => {
+    const html = sheet(render(withKey()));
+    const row = html.match(/<div class="([^"]*)"><h2 id="second-step-sheet-heading"[^>]*>Add Tuckaway to your authenticator app<\/h2><button[^>]*>/);
+    expect(row?.[1]).toBe("flex items-start justify-between gap-[12px]");
+    expect(row?.[0]).toMatch(/aria-label="Close"[^>]*class="-mr-\[8px\] flex size-\[44px\] shrink-0 /);
+  });
+
   it("while the key is made: the line and stand-ins, no copy and no Next", () => {
     const html = sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 })));
     expect(text(html)).toContain("Getting your setup key…");
@@ -241,6 +248,14 @@ describe("2b, add Tuckaway to your authenticator app", () => {
   it("the copy results", () => {
     expect(text(sheet(render(run(withKey(), { type: "copied", ok: true }))))).toContain("Copied. Paste it into your authenticator app.");
     expect(text(sheet(render(run(withKey(), { type: "copied", ok: false }))))).toContain("Couldn't copy. Press and hold the key to select it, then copy it yourself.");
+    // A second press says it again: the words change by a no-break space nobody sees or hears.
+    const twice = sheet(render(run(withKey(), { type: "copied", ok: true }, { type: "copied", ok: true })));
+    expect(twice).toContain("Copied. Paste it into your authenticator app. <");
+  });
+
+  it("keeps no 'Getting your setup key…' in the sheet once the key is there", () => {
+    expect(sheet(render(run(off, { type: "open_on", old: false }, { type: "key_start", request: 1 })))).toContain("Getting your setup key…");
+    for (const shown of [withKey(), atCode()]) expect(sheet(render(shown))).not.toContain("Getting your setup key…");
   });
 });
 

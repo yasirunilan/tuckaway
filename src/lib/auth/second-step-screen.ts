@@ -189,7 +189,7 @@ export const ANNOUNCEMENTS = {
  * change that cannot be seen or heard.
  */
 function again(now: string, text: string): string {
-  return now === text ? `${text} ` : text;
+  return now === text ? `${text} ` : text;
 }
 
 function focus(now: SecondStepScreen, target: Focus["target"]): Focus {
@@ -202,6 +202,15 @@ function acceptable(setup: Setup): boolean {
 }
 
 export function secondStepReducer(now: SecondStepScreen, action: SecondStepAction): SecondStepScreen {
+  const next = reduce(now, action);
+  // "Getting your setup key…" is true only while a key is on its way. Left in
+  // the sheet's status region, a screen reader could still find it on the
+  // views that follow, and closing the sheet would read it out again from the
+  // page's region.
+  return next.pending === null && next.announcement.trimEnd() === ANNOUNCEMENTS.gettingKey ? { ...next, announcement: "" } : next;
+}
+
+function reduce(now: SecondStepScreen, action: SecondStepAction): SecondStepScreen {
   const sheet = now.sheet;
   switch (action.type) {
     case "open_on":

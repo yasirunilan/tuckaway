@@ -37,6 +37,8 @@ describe("the app-code step", () => {
     const html = render({ next: "/settings" });
     expect(text(html)).toContain("owner@example.com");
     expect(html).toMatch(/<form[^>]*><input type="hidden" name="next" value="\/settings"\/><button type="submit"[^>]*>Use a different account<\/button><\/form>/);
+    // When large text wraps its words, they stay left aligned, as the address is.
+    expect(html.match(/<button type="submit"[^>]*>Use a different account/)?.[0]).toMatch(/class="[^"]*\btext-left\b/);
     // Nothing about the account but the address.
     expect(text(render({ email: null }))).not.toContain("@");
   });

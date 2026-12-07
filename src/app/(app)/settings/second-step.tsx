@@ -475,8 +475,11 @@ function describedBy(sheet: Sheet, importOnDevice: boolean): string {
 
 function Header({ title, onClose, disabled = false }: { title: string; onClose(): void; disabled?: boolean }) {
   return (
-    // The heading wraps and may break its long word, so at 200% text the close button stays inside the sheet.
-    <div className="flex items-start justify-between gap-3">
+    // The close button keeps the design's 44px, and its gap 12px, at every text
+    // size: at 200% text and 320px the heading then has room for "Tuckaway".
+    // A word still too long for the line breaks, so the button stays inside
+    // the sheet.
+    <div className="flex items-start justify-between gap-[12px]">
       <h2 id={FOCUS_IDS.heading} tabIndex={-1} className={HEADING}>
         {title}
       </h2>
@@ -487,7 +490,7 @@ function Header({ title, onClose, disabled = false }: { title: string; onClose()
         }}
         aria-label="Close"
         aria-disabled={disabled || undefined}
-        className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}
+        className={`-mr-[8px] flex size-[44px] shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}
       >
         <CloseIcon size={20} />
       </button>
@@ -652,7 +655,7 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
 function SetupKey({ sheet, setup, leadWithLink, act }: { sheet: Extract<Sheet, { step: "key" }>; setup: Setup; leadWithLink: boolean; act(action: SecondStepAction): void }) {
   const keyLabel = useId();
   // Each press says its result again: every second one ends in a no-break space, which is not seen or heard.
-  const again = sheet.presses % 2 === 0 ? " " : "";
+  const again = sheet.presses % 2 === 0 ? " " : "";
   async function copy() {
     // Without the spaces between the groups.
     act({ type: "copied", ok: await copyText(setup.key) });

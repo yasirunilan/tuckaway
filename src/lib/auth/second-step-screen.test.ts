@@ -91,6 +91,33 @@ describe("turning it on", () => {
     expect(run(asking, { type: "key_ready", request: 7, setup: SETUP }).sheet).toMatchObject({ step: "key", setup: SETUP });
   });
 
+  it("says 'Getting your setup key…' only while the key is on its way", () => {
+    const asking = run(off(), { type: "open_on", old: false }, { type: "key_start", request: 1 });
+    const keyed = run(asking, { type: "key_ready", request: 1, setup: SETUP });
+    // However the request ends, the words go: none is left in the sheet for
+    // the views that follow, or for the page's region once the sheet closes.
+    const ended: [string, SecondStepScreen][] = [
+      ["the key arrives (2b)", keyed],
+      ["2c", run(keyed, { type: "next" })],
+      ["2d", run(keyed, { type: "next" }, { type: "setup_over", reason: "setup_gone" })],
+      ["no key", run(asking, { type: "key_failed", request: 1, problem: "offline" })],
+      ["sign-in too old", run(asking, { type: "too_old", request: 1 })],
+      ["closed while waiting", run(asking, { type: "give_up" })],
+      ["the page hidden while waiting", run(asking, { type: "hidden" })],
+    ];
+    for (const [moment, state] of ended) expect(state.announcement, moment).toBe("");
+    // Asked for again, it is said again.
+    expect(run(asking, { type: "key_failed", request: 1, problem: "offline" }, { type: "key_start", request: 2 }).announcement).toBe(ANNOUNCEMENTS.gettingKey);
+    // A reply to another request leaves it, as the key is still on its way.
+    expect(run(asking, { type: "key_ready", request: 9, setup: SETUP }).announcement).toBe(ANNOUNCEMENTS.gettingKey);
+  });
+
+  it("makes the same words a change by a no-break space, so they are said again", () => {
+    const copied = run(withKey(), { type: "copied", ok: true });
+    expect(copied.announcement).toBe(ANNOUNCEMENTS.copied);
+    expect(run(copied, { type: "copied", ok: true }).announcement).toBe(`${ANNOUNCEMENTS.copied} `);
+  });
+
   it("only ever holds the QR code as a blob: address", () => {
     const asking = run(off(), { type: "open_on", old: false }, { type: "key_start", request: 1 });
     for (const qrUrl of ["data:image/svg+xml,<svg/>", "https://tuckaway.example/qr.svg", "javascript:alert(1)", ""]) {

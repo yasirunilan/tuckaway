@@ -124,8 +124,9 @@ export function AppCodeForm({ next, email, timedOut }: { next: string; email: st
       <div className="mt-2 flex flex-wrap items-center gap-x-3 text-body-sm text-muted">
         {email ? <span className="break-all">{email}</span> : null}
         <StartAgain next={next}>
-          {/* Underlined because it sits in a line of text and must not rely on colour alone. */}
-          <Button type="submit" variant="text" className="underline underline-offset-2">
+          {/* Underlined because it sits in a line of text and must not rely on colour alone.
+              Left aligned as that text is, when large text wraps its words. */}
+          <Button type="submit" variant="text" className="text-left underline underline-offset-2">
             Use a different account
           </Button>
         </StartAgain>
