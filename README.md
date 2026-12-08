@@ -501,12 +501,13 @@ Do these after the first deployment and after any change to the settings. Use on
     ```sql
     select count(*) as old_unconfirmed
       from storage.objects o
+      join auth.users u on u.id::text = split_part(o.name, '/', 1)
      where o.bucket_id = 'items'
        and o.created_at < now() - interval '25 hours'
-       and exists (select 1 from auth.users u where u.id::text = split_part(o.name, '/', 1))
+       and private.in_own_folder(u.id, o.name)
        and not exists (select 1 from public.items i where i.file_path = o.name);
     ```
-    It shows a count only, never a path. It should be `0`: the scheduled run removes such a file once it is more than 24 hours old, and the hour beyond that leaves room for the 15-minute schedule. A number that stays above 0 across a few hours is worth a look in the worker's logs (`"event":"orphan_sweep"`, counts and an outcome code only). The query also shows that the database's own user can read `storage.objects` on the hosted project, which the sweep and the confirm deadline both need: an error here means neither works. Files in the folder of a deleted account are not counted and are not removed: decision 113, taken on the owner's behalf under the 30-minute rule on 8 December 2026 (follow-up USE-89).
+    It shows a count only, never a path. It should be `0`: the scheduled run removes such a file once it is more than 24 hours old, and the hour beyond that leaves room for the 15-minute schedule. A number that stays above 0 across a few hours is worth a look in the worker's logs (`"event":"orphan_sweep"`, counts and an outcome code only). The query also shows that the database's own user can read `storage.objects` on the hosted project, which the sweep and the confirm deadline both need: an error here means neither works. Files in the folder of a deleted account are not counted and are not removed: decision 113, taken on the owner's behalf under the 30-minute rule on 8 December 2026 (follow-up USE-89). Nor are files whose names the worker's path rule refuses, which only an upload from before USE-28 could have (USE-90).
 18. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
 
 ### Phones
