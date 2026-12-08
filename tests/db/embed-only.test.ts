@@ -423,7 +423,7 @@ describe("an item marked \"don't analyze\"", () => {
     expect((await usageTotal(a)).embedding).toBe(before.embedding + fakeBilled(meter).embedding);
   });
 
-  it("while \"Don't analyze new items\" is on, an item described earlier still gets its vector (awaiting the owner's decision)", async () => {
+  it("while \"Don't analyze new items\" is on, an item described earlier still gets its vector (decision 111)", async () => {
     const id = await described(a);
     await a.client.from("user_settings").upsert({ skip_ai_by_default: true }, { onConflict: "user_id" });
     const { ai } = metered();

@@ -812,7 +812,7 @@ describe("an embed-only job against every other writer of the same item", () => 
       ]);
       tally(outcomes, `${finished}/${changed}`);
       expect(changed).toBe("on");
-      // The setting covers waiting items only (awaiting the owner's decision for described ones).
+      // The setting covers waiting items only; a described item still gets its vector (decision 111).
       expect(finished).toBe("stored");
       expect(await endOf(running.itemId)).toEqual({ item: "ready", jobs: "reindex:done", vectors: 1 });
       await removeItem(running.itemId);
