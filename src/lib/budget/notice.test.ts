@@ -37,8 +37,12 @@ describe("formatUsd", () => {
     [0.125, 0.3, "$0.13"],
     [0.0049, 0.005, "$0.005"],
     [0.00049, 0.0005, "$0.0005"],
-    [0.123456, 0.00001, "$0.1235"],
+    [0.123456, 0.0001, "$0.1235"],
     [0.305, 0.3, "$0.31"],
+    // USE-81: a ceiling has at most four places, so it is shown as it is.
+    [0.3001, 0.3001, "$0.3001"],
+    [0.0001, 0.0001, "$0.0001"],
+    [999.9999, 999.9999, "$999.9999"],
   ])("writes %s against a ceiling of %s as %s", (amount, ceiling, text) => {
     expect(formatUsd(amount, ceiling)).toBe(text);
   });
@@ -46,45 +50,41 @@ describe("formatUsd", () => {
 
 // USE-80: spend rounds down, the ceiling still half up.
 describe("formatSpend", () => {
-  // `reached`: whether the ceiling is reached, which the server decides exactly.
   it.each([
-    [0.3, 0.3, true, "$0.30"],
-    [1, 1, true, "$1.00"],
-    [0, 0.3, false, "$0.00"],
-    [0.32, 0.3, true, "$0.32"],
-    [0.125, 0.3, false, "$0.12"],
-    [0.2999, 0.3, false, "$0.29"],
-    [0.29996, 0.3, false, "$0.29"],
-    [0.2399, 0.3, false, "$0.23"],
-    [0.0049, 0.005, false, "$0.004"],
-    [0.00049, 0.0005, false, "$0.0004"],
-    [0.123456, 0.00001, true, "$0.1234"],
-    [0.305, 0.3, true, "$0.30"],
+    [0.3, 0.3, "$0.30"],
+    [1, 1, "$1.00"],
+    [0, 0.3, "$0.00"],
+    [0.32, 0.3, "$0.32"],
+    [0.125, 0.3, "$0.12"],
+    [0.2999, 0.3, "$0.29"],
+    [0.29996, 0.3, "$0.29"],
+    [0.2399, 0.3, "$0.23"],
+    [0.0049, 0.005, "$0.004"],
+    [0.00049, 0.0005, "$0.0004"],
+    [0.123456, 0.0001, "$0.1234"],
+    [0.305, 0.3, "$0.30"],
     // Numbers that floating point arithmetic would push under a cent.
-    [0.29, 0.3, false, "$0.29"],
-    [0.57, 0.3, true, "$0.57"],
-    [1.1, 1, true, "$1.10"],
-    [999.99, 1000, false, "$999.99"],
-    [1000, 1000, true, "$1000.00"],
-    [1e-7, 0.0005, false, "$0.0000"],
-    // A ceiling of more than four places is shown rounded. Under it, spend
-    // stays one step under what is shown (QA's finding 1 on 7886b08).
-    [0.3, 0.30004, false, "$0.2999"],
-    [0.3, 0.30004, true, "$0.3000"],
-    [0.3, 0.30005, false, "$0.3000"],
-    [999.9999, 999.99999, false, "$999.9999"],
-    [999.99993, 999.99994, false, "$999.9998"],
-    // Finding 3, the ceiling's own formatting: under $0.00005 it shows as $0.0000, and nothing is under that.
-    [0, 0.00004, false, "$0.0000"],
-  ])("writes %s against a ceiling of %s (reached: %s) as %s", (amount, ceiling, reached, text) => {
-    expect(formatSpend(amount, ceiling, reached)).toBe(text);
+    [0.29, 0.3, "$0.29"],
+    [0.57, 0.3, "$0.57"],
+    [1.1, 1, "$1.10"],
+    [999.99, 1000, "$999.99"],
+    [1000, 1000, "$1000.00"],
+    [1e-7, 0.0005, "$0.0000"],
+    // USE-81: the finest ceilings, one step under and at them.
+    [0.3, 0.3001, "$0.3000"],
+    [0.3001, 0.3001, "$0.3001"],
+    [0, 0.0001, "$0.0000"],
+    [0.0001, 0.0001, "$0.0001"],
+    [999.9998, 999.9999, "$999.9998"],
+  ])("writes %s against a ceiling of %s as %s", (amount, ceiling, text) => {
+    expect(formatSpend(amount, ceiling)).toBe(text);
   });
 
   it("never shows the ceiling's amount for any spend under it", () => {
     for (let tenThousandths = 0; tenThousandths < 3000; tenThousandths++) {
-      expect(formatSpend(tenThousandths / 10_000, 0.3, false)).not.toBe("$0.30");
+      expect(formatSpend(tenThousandths / 10_000, 0.3)).not.toBe("$0.30");
     }
-    expect(formatSpend(3000 / 10_000, 0.3, true)).toBe("$0.30");
+    expect(formatSpend(3000 / 10_000, 0.3)).toBe("$0.30");
   });
 });
 

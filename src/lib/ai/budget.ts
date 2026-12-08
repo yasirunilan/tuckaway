@@ -39,6 +39,13 @@ export const DEFAULT_CEILINGS_USD = { perUser: 0.3 } as const;
 /** The largest value any of the four settings takes. The database refuses anything larger. */
 export const BUDGET_SETTING_MAX = 1000;
 
+/**
+ * The most decimal places the ceiling takes (USE-81). The screens show it to
+ * four places, so a finer one would be shown as another amount than the
+ * real one. Trailing zeros do not count: 0.30000 is 0.3.
+ */
+export const CEILING_DECIMALS = 4;
+
 export const BUDGET_SETTINGS = [
   "AI_DAILY_CEILING_PER_USER_USD",
   "AI_DESCRIBE_INPUT_PRICE_PER_MTOK",
@@ -56,7 +63,11 @@ type BudgetSettingName = (typeof BUDGET_SETTINGS)[number];
 export class BudgetConfigError extends Error {
   readonly setting: string;
   constructor(setting: BudgetSettingName) {
-    super(`${setting} is not a valid budget setting.`);
+    super(
+      setting === "AI_DAILY_CEILING_PER_USER_USD"
+        ? `${setting} must be a plain decimal from 0 to ${BUDGET_SETTING_MAX} with at most ${CEILING_DECIMALS} decimal places.`
+        : `${setting} is not a valid budget setting.`,
+    );
     this.name = "BudgetConfigError";
     this.setting = setting.toLowerCase();
   }
@@ -68,9 +79,11 @@ const DECIMAL = /^(?:\d{1,4}(?:\.\d{1,12})?|\.\d{1,12})$/;
 /**
  * One amount. Unset or empty means `fallback`, and with no fallback the
  * setting is required. A value of only spaces is not blank: it is a value
- * that is not a number, and it stops paid calls like any other.
+ * that is not a number, and it stops paid calls like any other. `places`:
+ * the most decimal places it takes, not counting trailing zeros; the
+ * pattern alone allows twelve.
  */
-function readAmount(env: Record<string, string | undefined>, name: BudgetSettingName, fallback: number | null): number {
+function readAmount(env: Record<string, string | undefined>, name: BudgetSettingName, fallback: number | null, places?: number): number {
   const raw = env[name];
   if (raw === undefined || raw === "") {
     if (fallback === null) throw new BudgetConfigError(name);
@@ -78,6 +91,7 @@ function readAmount(env: Record<string, string | undefined>, name: BudgetSetting
   }
   const text = raw.trim();
   if (!DECIMAL.test(text)) throw new BudgetConfigError(name);
+  if (places !== undefined && (text.split(".")[1] ?? "").replace(/0+$/, "").length > places) throw new BudgetConfigError(name);
   const value = Number(text);
   if (!Number.isFinite(value) || value < 0 || value > BUDGET_SETTING_MAX) throw new BudgetConfigError(name);
   return value;
@@ -107,7 +121,7 @@ export function readBudgetSettings(env: Record<string, string | undefined> = pro
     embed = null;
   }
   return {
-    userCeilingUsd: readAmount(env, "AI_DAILY_CEILING_PER_USER_USD", DEFAULT_CEILINGS_USD.perUser),
+    userCeilingUsd: readAmount(env, "AI_DAILY_CEILING_PER_USER_USD", DEFAULT_CEILINGS_USD.perUser, CEILING_DECIMALS),
     prices: {
       describeInput: readAmount(env, "AI_DESCRIBE_INPUT_PRICE_PER_MTOK", describe?.input ?? null),
       describeOutput: readAmount(env, "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK", describe?.output ?? null),
