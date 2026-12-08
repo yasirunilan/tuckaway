@@ -191,7 +191,7 @@ describe("the rest of the schema", () => {
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
-    { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer", definer: false },
+    { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer, p_strong_similarity double precision", definer: false },
     { name: "session_state", arguments: "", definer: false },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
@@ -207,6 +207,16 @@ describe("the rest of the schema", () => {
       where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
       order by p.proname, 2`;
     expect(functions.map((row) => ({ ...row }))).toEqual(API_FUNCTIONS);
+  });
+
+  it("gives search_items' strong mark a default, so a call with the five earlier arguments still resolves", async () => {
+    const [row] = await sql`
+      select pg_get_function_arguments(p.oid) as arguments
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'search_items'`;
+    expect(row.arguments).toBe(
+      "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer, p_strong_similarity double precision DEFAULT NULL::double precision",
+    );
   });
 
   it("exposes no function to signed-out visitors or to everyone", async () => {
