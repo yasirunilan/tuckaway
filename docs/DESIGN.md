@@ -2183,7 +2183,7 @@ Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.
 
 **Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow" when it takes over. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
 
-**The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. Round half up. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
+**The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. Round the limit half up. Round today's use **down** (decided by the owner on 8 December 2026, USE-80): one token under $0.30 shows "$0.29 of your $0.30". While the limit is not reached, today's use is always shown below the limit as the limit is shown. A limit of more than four decimal places is shown rounded, and can round down to the use shown. Then show the use one step under the shown limit: a limit of 0.30004 not yet reached shows "$0.2999 of your $0.3000". The one exception is the limit's own formatting: a limit under $0.00005 shows as "$0.0000", and nothing can be shown under it. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
 
 **The credit case has no amount and no time.** The words are the owner's (6 December 2026). It uses the pause icon in `pending`, as the user case does. Credit comes back when someone adds it, so the notice names no day.
 
@@ -2368,7 +2368,7 @@ Under `"imports"`, while any image waits, the line under the counts is replaced 
 - One waiting: "The 1 waiting is read after that by itself, which may take about a day."
 - With no estimate, ", which may take about 2 days" is left out.
 - **The time** is worked out and drawn exactly as for the USE-38 notice (its Copy, "The time" and "Before the browser's clock is known"): the browser's own time zone and clock style, "today" or "tomorrow" from the browser's calendar, and on the server's render line 1 stops at "Reading imported images is paused".
-- **The amounts** follow the USE-38 rules: two decimals, or as many as the limit needs up to four, rounded half up and never clamped.
+- **The amounts** follow the USE-38 rules: two decimals, or as many as the limit needs up to four, never clamped; the limit rounded half up and today's use rounded down, and below the shown limit while it is not reached (USE-80).
 - **The `"user"` case gains the same estimate**, so the page says how long the wait may be whatever pauses it: "Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen." `"off"` and `"credit"` have no estimate and are unchanged.
 - The Waiting count keeps its clock icon, and nothing turns `danger`.
 - When a later check says reading goes on, the lines of state 6 come back.

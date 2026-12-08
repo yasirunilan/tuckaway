@@ -63,12 +63,44 @@ function decimalsFor(ceiling: number): number {
   return 4;
 }
 
-/** "$0.30". Rounded half up, never clamped to the ceiling. */
+/** "$0.30", for the ceiling: rounded half up. Spend is written by `formatSpend`. */
 export function formatUsd(amount: number, ceiling: number): string {
   const places = decimalsFor(ceiling);
   const factor = 10 ** places;
   const rounded = Math.floor(amount * factor + 0.5 + 1e-9) / factor;
   return `$${rounded.toFixed(places)}`;
+}
+
+/** "$0.3000" as whole steps of the last place shown: 3000n. */
+const steps = (text: string) => BigInt(text.slice(1).replace(".", ""));
+
+/** Whole steps of 10^-places as "$0.2999". */
+function fromSteps(count: bigint, places: number): string {
+  const digits = count.toString().padStart(places + 1, "0");
+  return `$${digits.slice(0, -places)}.${digits.slice(-places)}`;
+}
+
+/**
+ * Today's spend, "$0.29": rounded down and never clamped to the ceiling
+ * (USE-80, the owner's decision of 8 December 2026), so it never shows the
+ * ceiling's amount, or the 80% line's, before that line is reached. The
+ * number is cut as it is written, with no floating point arithmetic: the
+ * server sends spend already rounded down to four places, which prints
+ * exactly. `reached`: whether the ceiling is reached, as the server decided
+ * it exactly.
+ */
+export function formatSpend(amount: number, ceiling: number, reached: boolean): string {
+  const places = decimalsFor(ceiling);
+  // Under 10⁻⁶ a number is written with an exponent; it is $0 at four places.
+  const [whole, fraction = ""] = amount < 1e-6 ? ["0"] : String(amount).split(".");
+  const shown = `$${whole}.${fraction.padEnd(places, "0").slice(0, places)}`;
+  if (reached) return shown;
+  // A ceiling of more than four places is shown rounded half up, which can
+  // round it down to the spend shown: "$0.3000 of your $0.3000" for a
+  // ceiling of 0.30004 not yet reached. Under it, stay one step under what
+  // the ceiling shows. A ceiling shown as $0.0000 has nothing under it.
+  const limit = steps(formatUsd(ceiling, ceiling));
+  return steps(shown) < limit || limit === 0n ? shown : fromSteps(limit - 1n, places);
 }
 
 /** The calendar day of `instant` in `timeZone` (the browser's own when undefined), as YYYY-MM-DD. */
@@ -187,13 +219,15 @@ export function noticeText(
     return {
       icon: "pause",
       line1: `Reading imported images is paused${until}`,
-      line2: `Imported images are read up to ${SHARE} of your daily AI limit, so what you save is still read. Today's AI use: ${formatUsd(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)}. ${after}`,
+      line2: `Imported images are read up to ${SHARE} of your daily AI limit, so what you save is still read. Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd, false)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)}. ${after}`,
     };
   }
+  // Only "user" is left, which the server sends once the ceiling is reached;
+  // "imports", above, only while it is not.
   return {
     icon: "pause",
     line1: `Reading is paused${until}`,
-    line2: `Today's AI use: ${formatUsd(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)} daily limit. ${after}`,
+    line2: `Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd, true)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)} daily limit. ${after}`,
   };
 }
 

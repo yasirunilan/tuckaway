@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import type { BudgetSettings } from "@/lib/ai/budget";
 
+import { lineUnits, settingUnits } from "./lines";
+import { formatSpend, formatUsd, noticeText } from "./notice";
 import { mayCall, ownVerdict, readOwnBudget, toBudgetStatus, type OwnUsage } from "./status";
 
 const TYPICAL = { input: 6000, output: 2000, embed: 1000 };
@@ -16,8 +18,9 @@ const usage = (change: Partial<OwnUsage> = {}): OwnUsage => ({ inputTokens: 0, o
 const status = (change: Partial<OwnUsage>, settings: BudgetSettings, perItem?: Parameters<typeof toBudgetStatus>[3]) => toBudgetStatus(ownVerdict(usage(change), settings), settings, NOW, perItem);
 
 describe("toBudgetStatus", () => {
-  it("is not paused while open, with the caller's own spend and ceiling", () => {
-    expect(status({ inputTokens: 1_234_568 }, budget(0.3))).toEqual({ spentUsd: 0.1235, ceilingUsd: 0.3, paused: null, resumesAt: null });
+  it("is not paused while open, with the caller's own spend, rounded down to four places, and ceiling", () => {
+    // $0.1234568: rounded down since USE-80.
+    expect(status({ inputTokens: 1_234_568 }, budget(0.3))).toEqual({ spentUsd: 0.1234, ceilingUsd: 0.3, paused: null, resumesAt: null });
   });
 
   it("is paused by the user's own ceiling until the next UTC midnight", () => {
@@ -92,6 +95,131 @@ describe("QA's example (USE-76)", () => {
     expect(await readOwnBudget(read.client, { ...QA, userCeilingUsd: 0.1 + 0.2 }, 100)).toBeNull();
   });
 });
+
+// USE-80: the spend shown rounds down (the owner's decision of 8 December
+// 2026), so a line's amount is never shown before the line is reached.
+// Rounded to the nearest, one token under the ceiling showed "$0.30 of your
+// $0.30" while reading went on.
+describe("the spend shown, one token under a line (USE-80)", () => {
+  const QA: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 }, typicalImageTokens: TYPICAL };
+  const AT_80 = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
+  const AT_100 = { inputTokens: 202_874, outputTokens: 442_126, embeddingTokens: 143_110 };
+  const shown = (tokens: Partial<OwnUsage>, settings = QA) => toBudgetStatus(ownVerdict(usage(tokens), settings), settings, NOW);
+  const oneUnder = (tokens: typeof AT_80) => ({ ...tokens, embeddingTokens: tokens.embeddingTokens - 1 });
+
+  it("never shows the ceiling's amount one token under the ceiling", () => {
+    const status = shown(oneUnder(AT_100));
+    expect(status.paused).toBe("imports");
+    expect(status.spentUsd).toBe(0.2999);
+    const line2 = noticeText(status, "imports", { place: "home" }, NOW, false).line2;
+    expect(line2).toContain("Today's AI use: $0.29 of your $0.30.");
+    expect(line2).not.toContain("$0.30 of your $0.30");
+  });
+
+  it("never shows the 80% line's amount one token under it", () => {
+    const status = shown(oneUnder(AT_80));
+    expect(status.paused).toBeNull();
+    expect(status.spentUsd).toBe(0.2399);
+    expect(formatSpend(status.spentUsd, status.ceilingUsd, false)).toBe("$0.23");
+  });
+
+  it("shows each line's amount once it is reached", () => {
+    const imports = shown(AT_80);
+    expect(noticeText(imports, "imports", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.24 of your $0.30.");
+    const user = shown(AT_100);
+    expect(noticeText(user, "user", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.30 of your $0.30 daily limit.");
+  });
+
+  // At these prices 1,000 input tokens are $0.0001.
+  it.each([
+    [0.005, 49_999, "$0.004", "$0.005"],
+    [0.0005, 4_999, "$0.0004", "$0.0005"],
+    [0.3, 2_999_999, "$0.29", "$0.30"],
+  ])("one input token under a ceiling of %s shows its spend, %i tokens, as %s, under %s", (ceiling, tokens, under, at) => {
+    const settings = budget(ceiling);
+    const below = shown({ inputTokens: tokens }, settings);
+    expect(below.paused).not.toBe("user");
+    expect(formatSpend(below.spentUsd, ceiling, false)).toBe(under);
+    const at100 = shown({ inputTokens: tokens + 1 }, settings);
+    expect(at100.paused).toBe("user");
+    expect(formatSpend(at100.spentUsd, ceiling, true)).toBe(at);
+  });
+
+  it("rounds down exactly at the largest ceiling, with no floating point error", () => {
+    const settings: BudgetSettings = { ...budget(1000), prices: { describeInput: 0, describeOutput: 1000, embed: 0 } };
+    const below = shown({ outputTokens: 999_999 }, settings);
+    expect(below.paused).toBe("imports");
+    expect(formatSpend(below.spentUsd, 1000, false)).toBe("$999.99");
+    expect(formatSpend(shown({ outputTokens: 1_000_000 }, settings).spentUsd, 1000, true)).toBe("$1000.00");
+  });
+
+  // QA's finding 1 on 7886b08: a ceiling of more than four decimal places is
+  // shown rounded, and here rounded down, so the spend rounded down matched it.
+  it("stays one step under a ceiling shown rounded down, while the ceiling is not reached", () => {
+    const settings: BudgetSettings = { ...budget(0.30004), prices: { describeInput: 1, describeOutput: 0, embed: 0 } };
+    const under = shown({ inputTokens: 300_039 }, settings);
+    expect(under.paused).toBe("imports");
+    const line2 = noticeText(under, "imports", { place: "home" }, NOW, false).line2;
+    expect(line2).toContain("Today's AI use: $0.2999 of your $0.3000.");
+    expect(line2).not.toContain("$0.3000 of your $0.3000");
+    // Reached, the same amounts are the truth.
+    const at = shown({ inputTokens: 300_040 }, settings);
+    expect(at.paused).toBe("user");
+    expect(noticeText(at, "user", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.3000 of your $0.3000 daily limit.");
+  });
+
+  it("never shows spend at or over the shown ceiling while it is not reached, for ceilings of 5 to 12 decimal places", () => {
+    const random = seeded(80);
+    const steps = (text: string) => BigInt(text.slice(1).replace(".", ""));
+    let checked = 0;
+    for (let i = 0; i < 5_000; i++) {
+      const places = 5 + Math.floor(random() * 8);
+      // A last digit that is not 0, so the ceiling has exactly `places` decimals, up to $1000.
+      const scaled = Math.floor(random() * 10 ** (places + 3) / 10) * 10 + 1 + Math.floor(random() * 9);
+      const ceiling = scaled / 10 ** places;
+      // Finding 3: a ceiling under $0.00005 shows as $0.0000 itself, so nothing can be shown under it.
+      if (!isSetting(ceiling) || formatUsd(ceiling, ceiling) === "$0.0000") continue;
+      // A price from $0.000001 to $1000 per million tokens, so the token count stays a safe integer.
+      const price = (1 + Math.floor(random() * 1_000_000)) / 10 ** (3 + Math.floor(random() * 4));
+      if (!isSetting(price)) continue;
+      const settings: BudgetSettings = { ...budget(ceiling), prices: { describeInput: price, describeOutput: 0, embed: 0 } };
+      // The most tokens that stay under the ceiling, worked out exactly.
+      const tokens = Number((lineUnits(ceiling, "whole") - 1n) / settingUnits(price));
+      const status = shown({ inputTokens: tokens }, settings);
+      expect(status.paused).not.toBe("user");
+      const spend = formatSpend(status.spentUsd, ceiling, false);
+      const limit = formatUsd(ceiling, ceiling);
+      expect(steps(spend) < steps(limit), `${tokens} tokens at $${price}/Mtok under ${ceiling}: ${spend} of ${limit}`).toBe(true);
+      if (status.paused === "imports") {
+        expect(noticeText(status, "imports", { place: "home" }, NOW, false).line2).toContain(`Today's AI use: ${spend} of your ${limit}.`);
+      }
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(4_000);
+  });
+});
+
+/** Whether the app accepts `value` as a setting today. */
+function isSetting(value: number): boolean {
+  try {
+    settingUnits(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A small seeded generator (mulberry32), so a failing case can be found again. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
 
 function client(answer: () => unknown): { client: SupabaseClient; asked: unknown[] } {
   const asked: unknown[] = [];
