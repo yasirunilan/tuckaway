@@ -95,6 +95,12 @@ export type ClaimOptions = {
    * `MAX_SKIPPED_BACKGROUND_USERS`.
    */
   skipBackgroundUsers: string[];
+  /**
+   * Users this run found at their whole daily ceiling (USE-69): every job of
+   * theirs is left out of this claim only, so a held job keeps its place and
+   * the run never takes one of theirs again. At most `MAX_SKIPPED_USERS`.
+   */
+  skipUsers: string[];
 };
 
 /** The most jobs one claim may be told to leave out. The database refuses more. */
@@ -102,6 +108,9 @@ export const MAX_SKIPPED_JOBS = 100;
 
 /** The most users whose imports one claim may be told to leave out. The database refuses more. */
 export const MAX_SKIPPED_BACKGROUND_USERS = 100;
+
+/** The most users at their whole ceiling one claim may be told to leave out. The database refuses more. */
+export const MAX_SKIPPED_USERS = 100;
 
 export type TokenUsage = { aiInputTokens: number; aiOutputTokens: number; embeddingTokens: number };
 
@@ -133,7 +142,9 @@ export type FailOutcome = "retry" | "failed" | "stale" | "not_analyzed";
  * without, it is a failed attempt like any other, held back at least
  * `notBeforeSeconds` (at most an hour), and fails when no attempt is left.
  * With `nextUtcDay` (which needs `giveBackAttempt`) the database holds the
- * job until the next UTC midnight and ignores `notBeforeSeconds`.
+ * job until the next UTC midnight and ignores `notBeforeSeconds`; the worker
+ * asks for it only when the run cannot leave the job's user out of its later
+ * claims (USE-56, USE-69).
  * A give-back with no wait keeps the job's place in line: it is due at once,
  * behind the jobs that were due before it. With `countConfigAnswer` (which
  * needs a give-back with no wait) the database counts a wrong-setting answer
@@ -334,6 +345,7 @@ export function createQueue(
         p_item_kinds: options.itemKinds,
         p_skip_job_ids: options.skipJobIds,
         p_skip_background_users: options.skipBackgroundUsers,
+        p_skip_users: options.skipUsers,
       }).abortSignal(signal));
       const rows = z.array(claimedJobSchema).safeParse(data);
       if (error || !rows.success) throw new QueueError("claim");

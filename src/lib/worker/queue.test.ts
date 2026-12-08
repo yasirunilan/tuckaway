@@ -44,7 +44,7 @@ function silentDatabase(honoursAbort: boolean, timeoutMs = 60) {
 }
 
 const CALLS: [name: string, call: (queue: Queue) => Promise<unknown>][] = [
-  ["claimJobs", (queue) => queue.claimJobs({ limit: 1, globalMax: 1, perUserMax: 1, visibilitySeconds: 300, itemKinds: ["note"], skipJobIds: [], skipBackgroundUsers: [] })],
+  ["claimJobs", (queue) => queue.claimJobs({ limit: 1, globalMax: 1, perUserMax: 1, visibilitySeconds: 300, itemKinds: ["note"], skipJobIds: [], skipBackgroundUsers: [], skipUsers: [] })],
   ["loadItem", (queue) => queue.loadItem(job)],
   ["completeJob", (queue) => queue.completeJob(job, { content: null, embedding: null, ...usage })],
   ["failJob", (queue) => queue.failJob(job, { code: "internal", retryable: true, ...usage })],

@@ -101,13 +101,13 @@ describe("the paused notice's amount (USE-80)", () => {
 describe("untilText", () => {
   it("is the browser's own time, and tomorrow when the time falls on the next day", () => {
     // Midnight UTC is 05:30 in Colombo.
-    expect(untilText(MIDNIGHT, NOW, { timeZone: "UTC", locale: "en-US" })).toBe(" until 12:00 AM tomorrow");
-    expect(untilText(MIDNIGHT, NOW, { timeZone: "Asia/Colombo", locale: "en-US" })).toBe(" until 5:30 AM tomorrow");
+    expect(untilText(MIDNIGHT, NOW, { timeZone: "UTC", locale: "en-US" })).toBe(" until 12:00 AM tomorrow at the latest");
+    expect(untilText(MIDNIGHT, NOW, { timeZone: "Asia/Colombo", locale: "en-US" })).toBe(" until 5:30 AM tomorrow at the latest");
   });
 
   it("says today when the time falls on the browser's current day", () => {
     // 19:00 in New York on the 6th, seen at 10:30 there.
-    expect(untilText(MIDNIGHT, NOW, { timeZone: "America/New_York", locale: "en-US" })).toBe(" until 7:00 PM today");
+    expect(untilText(MIDNIGHT, NOW, { timeZone: "America/New_York", locale: "en-US" })).toBe(" until 7:00 PM today at the latest");
   });
 
   it("never says midnight or UTC", () => {
@@ -120,8 +120,8 @@ describe("noticeText", () => {
   it("for the user: their own use against their own limit, and the time in the browser", () => {
     expect(noticeText(user, "user", { place: "home" }, NOW, true, LONDON)).toEqual({
       icon: "pause",
-      line1: "Reading is paused until 12:00 AM tomorrow",
-      line2: "Today's AI use: $0.30 of your $0.30 daily limit. What you save is kept and read after that, with nothing for you to do.",
+      line1: "Reading is paused until 12:00 AM tomorrow at the latest",
+      line2: "Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do.",
     });
   });
 
@@ -151,10 +151,10 @@ describe("noticeText", () => {
 
   it("on the import page: the waiting count, one or many, and that the screen can be closed", () => {
     expect(noticeText(user, "user", { place: "import", waiting: 292 }, NOW, false).line2).toBe(
-      "Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves. You can close this screen.",
+      "Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen.",
     );
     expect(noticeText(user, "user", { place: "import", waiting: 1 }, NOW, false).line2).toBe(
-      "Today's AI use: $0.30 of your $0.30 daily limit. The 1 waiting is read after that by itself. You can close this screen.",
+      "Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 1 waiting is read after that by itself. You can close this screen.",
     );
     expect(noticeText(off, "off", { place: "import", waiting: 1200 }, NOW, false).line2).toBe("This Tuckaway's daily AI limit is $0, so the 1,200 waiting won't be described. They're in your list.");
     expect(noticeText(off, "off", { place: "import", waiting: 1 }, NOW, false).line2).toBe("This Tuckaway's daily AI limit is $0, so the 1 waiting won't be described. It's in your list.");
@@ -170,7 +170,7 @@ describe("the import page's other words", () => {
 
   it("the announcement", () => {
     expect(pauseAnnouncement(off, "off", NOW)).toBe("Reading is turned off.");
-    expect(pauseAnnouncement(user, "user", NOW)).toMatch(/^Reading paused until .+ (today|tomorrow)\.$/);
+    expect(pauseAnnouncement(user, "user", NOW)).toMatch(/^Reading paused until .+ (today|tomorrow) at the latest\.$/);
     expect(pauseAnnouncement(credit, "credit", NOW)).toBe("Reading is paused: this Tuckaway's AI credit has run out.");
   });
 });
@@ -208,15 +208,15 @@ describe("imports held at 80%", () => {
   it("home's notice: the rule, today's use, and that imports are read after that", () => {
     expect(noticeText(imports, "imports", { place: "home" }, NOW, true, LONDON)).toEqual({
       icon: "pause",
-      line1: "Reading imported images is paused until 12:00 AM tomorrow",
-      line2: "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. They're read after that, with nothing for you to do.",
+      line1: "Reading imported images is paused until 12:00 AM tomorrow at the latest",
+      line2: "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. They're read after that, with nothing for you to do.",
     });
     expect(noticeText(imports, "imports", { place: "home" }, NOW, false).line1).toBe("Reading imported images is paused");
   });
 
   it("the Reading block's notice, with the estimate, one or many, and without it when there is none", () => {
     expect(noticeText(imports, "imports", { place: "import", waiting: 292, days: 2 }, NOW, false).line2).toBe(
-      `Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The 292 waiting are read after that by themselves, which may take about 2${NBSP}days. You can close this screen.`,
+      `Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves, which may take about 2${NBSP}days. You can close this screen.`,
     );
     expect(noticeText(imports, "imports", { place: "import", waiting: 1, days: 1 }, NOW, false).line2).toContain("The 1 waiting is read after that by itself, which may take about a day. You can close this screen.");
     expect(noticeText(imports, "imports", { place: "import", waiting: 292, days: null }, NOW, false).line2).toContain("The 292 waiting are read after that by themselves. You can close this screen.");
@@ -224,7 +224,7 @@ describe("imports held at 80%", () => {
 
   it("the user's own pause on the import page gains the same estimate", () => {
     expect(noticeText(user, "user", { place: "import", waiting: 292, days: 2 }, NOW, false).line2).toBe(
-      `Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves, which may take about 2${NBSP}days. You can close this screen.`,
+      `Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves, which may take about 2${NBSP}days. You can close this screen.`,
     );
     // Home's user notice is unchanged.
     expect(noticeText(user, "user", { place: "home" }, NOW, false).line2).not.toContain("may take");
@@ -233,8 +233,8 @@ describe("imports held at 80%", () => {
   it("the start page's note and the announcement", () => {
     expect(backlogNote(292, imports, "imports", NOW, false)).toBe("292 imported images are waiting. Reading them is paused.");
     expect(backlogNote(1, imports, "imports", NOW, false)).toBe("1 imported image is waiting. Reading it is paused.");
-    expect(backlogNote(292, imports, "imports", NOW, true)).toMatch(/^292 imported images are waiting\. Reading them is paused until .+ (today|tomorrow)\.$/);
-    expect(pauseAnnouncement(imports, "imports", NOW)).toMatch(/^Reading imported images paused until .+ (today|tomorrow)\.$/);
+    expect(backlogNote(292, imports, "imports", NOW, true)).toMatch(/^292 imported images are waiting\. Reading them is paused until .+ (today|tomorrow) at the latest\.$/);
+    expect(pauseAnnouncement(imports, "imports", NOW)).toMatch(/^Reading imported images paused until .+ (today|tomorrow) at the latest\.$/);
   });
 
   it("never says midnight, UTC, failed or stopped", () => {
@@ -325,5 +325,65 @@ describe("the note before starting", () => {
     // A status with no pace: images cost nothing, and the limit never holds them back.
     expect(startNote({ analyzed: true, budget: { ...open, importPace: null }, chosen: 1000, earlier: 0 })).toBeNull();
     expect(startNote({ analyzed: true, budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null }, chosen: 1000, earlier: 0 })).toBeNull();
+  });
+});
+
+// USE-69: the user's pause and the imports' pause can end sooner, at the next
+// worker run after the limit is raised or a price lowered. The words give the
+// time as a limit and say why, and never when reading starts again. The
+// words are the design's, docs/DESIGN.md, "AI spending ceiling (USE-38)".
+describe("a pause that can end sooner", () => {
+  const imports: BudgetStatus = { spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: MIDNIGHT };
+  const SOONER = "The pause can end sooner if this Tuckaway's limit is raised.";
+  const places = [{ place: "home" as const }, { place: "import" as const, waiting: 292, days: 2 }, { place: "import" as const, waiting: 1 }];
+
+  it("puts the reason between today's use and what happens after, in both pauses and every place, on the server and in the browser", () => {
+    for (const [budget, paused, amounts] of [
+      [user, "user", "Today's AI use: $0.30 of your $0.30 daily limit."],
+      [imports, "imports", "Today's AI use: $0.24 of your $0.30."],
+    ] as const) {
+      for (const where of places) {
+        for (const inBrowser of [false, true]) {
+          const { line2 } = noticeText(budget, paused, where, NOW, inBrowser, LONDON);
+          expect(line2).toContain(`${amounts} ${SOONER} ${where.place === "home" ? "" : "The "}`);
+          expect(line2.split(SOONER)).toHaveLength(2);
+        }
+      }
+    }
+  });
+
+  it("never says 'at the latest' in the server's render, or without a time", () => {
+    for (const [budget, paused] of [[user, "user"], [imports, "imports"]] as const) {
+      expect(noticeText(budget, paused, { place: "home" }, NOW, false).line1).toMatch(/^Reading (imported images )?is paused$/);
+      expect(noticeText({ ...budget, resumesAt: null }, paused, { place: "home" }, NOW, true).line1).toMatch(/^Reading (imported images )?is paused$/);
+      expect(backlogNote(292, budget, paused, NOW, false)).not.toContain("latest");
+      expect(pauseAnnouncement({ ...budget, resumesAt: null }, paused, NOW)).toMatch(/^Reading (imported images )?paused\.$/);
+    }
+  });
+
+  it("the start page's note for the user's pause gives the time as a limit, with no reason", () => {
+    expect(backlogNote(292, user, "user", NOW, true)).toMatch(/^292 imported images are waiting\. Reading is paused until .+ (today|tomorrow) at the latest\.$/);
+    expect(backlogNote(1, user, "user", NOW, true)).toMatch(/^1 imported image is waiting\. Reading is paused until .+ (today|tomorrow) at the latest\.$/);
+    expect(backlogNote(1, imports, "imports", NOW, true)).toMatch(/^1 imported image is waiting\. Reading it is paused until .+ (today|tomorrow) at the latest\.$/);
+    expect(backlogNote(292, user, "user", NOW, true)).not.toContain("sooner");
+    expect(pauseAnnouncement(user, "user", NOW)).not.toContain("sooner");
+  });
+
+  it("never gives a time when reading starts, a control, or a countdown", () => {
+    const all = [user, imports].flatMap((budget) => {
+      const paused = budget.paused as "user" | "imports";
+      return [
+        ...places.map((where) => noticeText(budget, paused, where, NOW, true, LONDON)),
+        backlogNote(292, budget, paused, NOW, true),
+        pauseAnnouncement(budget, paused, NOW),
+      ];
+    });
+    const words = JSON.stringify(all);
+    expect(words).not.toMatch(/not before|from \d|\bby \d|starts again|resumes|midnight|UTC|minutes?\b|settings|raise it|button/i);
+    expect(words).not.toMatch(/(?<!at the) latest/);
+  });
+
+  it("leaves the 'off' and 'credit' words as they were", () => {
+    expect(JSON.stringify([noticeText(off, "off", { place: "home" }, NOW, true), noticeText(credit, "credit", { place: "home" }, NOW, true)])).not.toMatch(/sooner|latest/);
   });
 });

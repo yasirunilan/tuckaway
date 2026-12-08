@@ -562,6 +562,7 @@ describe("the worker against the real functions", () => {
     await setSpend(a, 1 * DOLLAR);
     const alices = await saveNote(a);
     const bobs = await saveNote(b);
+    const due = (await getJob(alices.job.id)).run_after;
     const jobs = await claimOnly([alices.job.id, bobs.job.id]);
     const { ai, meter } = fakeAi();
 
@@ -576,8 +577,8 @@ describe("the worker against the real functions", () => {
     expect(await itemStatus(alices.itemId)).toBe("pending");
     const held = await getJob(alices.job.id);
     expect(held).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_ceiling_user", lock_token: null });
-    const midnight = new Date();
-    expect(Date.parse(held.run_after)).toBe(Date.UTC(midnight.getUTCFullYear(), midnight.getUTCMonth(), midnight.getUTCDate() + 1));
+    // Its place in line is kept, not moved to the next UTC midnight (USE-69).
+    expect(held.run_after).toBe(due);
   });
 
   it(`lets at most ${DEFAULT_WORKER_OPTIONS.perUserConcurrency} jobs that checked at the same moment pass the ceiling, by no more than they cost, and refuses the next`, async () => {

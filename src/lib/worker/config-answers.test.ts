@@ -84,6 +84,8 @@ function memoryQueue(options: QueueOptions = {}) {
       // Oldest due first; a skipped job takes no place.
       const due = rows
         .filter((row) => row.status === "queued" && row.dueAt <= clock && claim.itemKinds.includes(row.kind) && !claim.skipJobIds.includes(row.id))
+        // Users at their whole ceiling take no place (USE-69).
+        .filter((row) => !claim.skipUsers.includes(row.userId))
         .sort((one, two) => one.dueAt - two.dueAt || one.id.localeCompare(two.id))
         .slice(0, claim.limit);
       return due.map((row) => {
@@ -644,17 +646,22 @@ describe("the probe's limits", () => {
     expect(memory.usage[other]).toEqual({ input: 0, output: 0 });
   });
 
-  it("at the suspect's user's ceiling the job is held to the next UTC day and sends no probe; another user's suspect sends it", async () => {
+  it("at the suspect's user's ceiling the job keeps its place and sends no probe; another user's suspect sends it", async () => {
     // Alice passes the two checks before her call, and is at her ceiling at the third.
     const memory = memoryQueue({ budget: (userId, nth) => (userId === ALICE && nth >= 3 ? "user" : "open") });
     const alices = memory.add("note", "problem alice", ALICE);
     const bobs = memory.add("note", "problem bob", BOB);
+    const due = alices.dueAt;
     const { ai, sent } = scripted((what) => (isProblem(what) ? "model" : "ok"));
     const { result, lines } = await run(memory, ai);
 
     expect(sent).toEqual(["problem alice", "problem bob", "probe:text"]);
-    expect(memory.releases.find(({ row }) => row === alices)!.release).toMatchObject({ code: "ai_ceiling_user", nextUtcDay: true, giveBackAttempt: true });
-    expect(alices).toMatchObject({ status: "queued", configAnswers: 0, dueAt: DAY_MS });
+    const held = memory.releases.find(({ row }) => row === alices)!.release;
+    expect(held).toMatchObject({ code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0 });
+    // Not the next UTC day (USE-69), and not counted as a wrong-setting answer.
+    expect(held).not.toHaveProperty("nextUtcDay");
+    expect(held).not.toHaveProperty("countConfigAnswer");
+    expect(alices).toMatchObject({ status: "queued", configAnswers: 0, dueAt: due });
     expect(bobs).toMatchObject({ status: "queued", configAnswers: 1 });
     expect(lines.filter((line) => line.event === "config_probe").map(({ jobId, outcome }) => [jobId, outcome])).toEqual([
       [alices.id, "skipped"],

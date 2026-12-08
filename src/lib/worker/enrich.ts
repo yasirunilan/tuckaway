@@ -9,7 +9,7 @@ import { enrichNote } from "./enrichers/note";
 import type { EnricherRegistry } from "./enrichers/types";
 import { EnrichError } from "./errors";
 import type { WorkerLogger } from "./log";
-import { MAX_SKIPPED_BACKGROUND_USERS, QueueError, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
+import { MAX_SKIPPED_BACKGROUND_USERS, MAX_SKIPPED_USERS, QueueError, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
 
 /**
  * One enricher per kind of item. The worker claims only jobs whose item kind
@@ -72,7 +72,14 @@ export type RunState = {
   embedSetting: AiSetting | null;
   /** A describe call met a busy provider: the run claims no more jobs. */
   busy: boolean;
-  /** Users whose own daily ceiling is reached: their later jobs in the run are held without asking the database again. */
+  /**
+   * Users whose own daily ceiling is reached: their jobs are held, keeping
+   * their place, and later claims of the run leave every job of theirs out
+   * (USE-69). A job of theirs already claimed is held without asking the
+   * database again. At most `MAX_SKIPPED_USERS`; a held job whose user
+   * cannot be added waits for the next UTC day instead, so no run claims one
+   * twice.
+   */
   ceilingUsers: Set<string>;
   /**
    * Users whose spend today is at 80% of their ceiling or more (USE-56): their
@@ -137,22 +144,41 @@ const MAX_HOLD_SECONDS = 3600;
 const settingsWrong = (counted = false) =>
   new EnrichError("ai_config", false, { giveBackAttempt: true, notBeforeSeconds: 0, ...(counted ? { countConfigAnswer: true as const } : {}) });
 
-/** The user's ceiling is reached: the job waits for the next UTC day with its attempt given back. */
-const atCeiling = () => new EnrichError("ai_ceiling_user", true, { giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true });
+/**
+ * The user's whole ceiling is reached (USE-69): the job goes back with its
+ * attempt and keeps its place in line, and the run's later claims leave
+ * every job of that user out, so the next run checks it again and reads it
+ * as soon as the ceiling is raised or a price lowered. Never a hold with no
+ * wait for a user the run cannot leave out: the next claim would take the
+ * same job again. That one waits for the next UTC day.
+ */
+const atCeiling = (run: RunState, userId: string) =>
+  new EnrichError("ai_ceiling_user", true, { giveBackAttempt: true, notBeforeSeconds: 0, ...(run.ceilingUsers.has(userId) ? {} : { nextUtcDay: true }) });
 
 /**
  * An imported image whose user is at 80% of their ceiling (USE-56): it goes
  * back with its attempt and keeps its place in line, and the run's later
  * claims leave that user's imports out, so the next run checks it again.
- * Never a hold with no wait for a user the run cannot leave out: the next
- * claim would take the same job again. That one waits for the next UTC day.
+ * A user at the whole ceiling is left out altogether (USE-69), which keeps
+ * their imports out too. Never a hold with no wait for a user the run cannot
+ * leave out: the next claim would take the same job again. That one waits
+ * for the next UTC day.
  */
 const importHeld = (run: RunState, userId: string) =>
-  new EnrichError("ai_ceiling_import", true, { giveBackAttempt: true, notBeforeSeconds: 0, ...(run.heldImports.has(userId) ? {} : { nextUtcDay: true }) });
+  new EnrichError("ai_ceiling_import", true, {
+    giveBackAttempt: true,
+    notBeforeSeconds: 0,
+    ...(run.heldImports.has(userId) || run.ceilingUsers.has(userId) ? {} : { nextUtcDay: true }),
+  });
 
 /** Leave the user's imports out of the run's later claims, while the list has room. */
 function holdImports(run: RunState, userId: string) {
   if (run.heldImports.size < MAX_SKIPPED_BACKGROUND_USERS) run.heldImports.add(userId);
+}
+
+/** Leave every job of the user out of the run's later claims, while the list has room. */
+function holdUser(run: RunState, userId: string) {
+  if (run.ceilingUsers.size < MAX_SKIPPED_USERS) run.ceilingUsers.add(userId);
 }
 
 /** How long a job waits when the ceiling could not be checked: the same hold as a lost lock. */
@@ -205,14 +231,14 @@ async function budgetVerdict(
   // 100% is past 80%: a user at the whole ceiling has their imports held too.
   holdImports(deps.run, job.userId);
   if (background) return "imports";
-  deps.run.ceilingUsers.add(job.userId);
+  holdUser(deps.run, job.userId);
   return "user";
 }
 
 /** The error that holds a job whose verdict allows no paid call. */
 function heldBy(verdict: "user" | "imports" | "unknown", run: RunState, job: ClaimedJob): EnrichError {
   if (verdict === "unknown") return ceilingUnknown();
-  return verdict === "imports" ? importHeld(run, job.userId) : atCeiling();
+  return verdict === "imports" ? importHeld(run, job.userId) : atCeiling(run, job.userId);
 }
 
 /**

@@ -44,8 +44,9 @@ export function parseBudgetStatus(value: unknown): BudgetStatus | null {
 
 /**
  * Whether reading is held back right now. The user's own pause, and the
- * pause of imports at 80%, end at `resumesAt`, even before the page hears of
- * it; "off" and "credit" last until the server says otherwise.
+ * pause of imports at 80%, end at `resumesAt` at the latest, even before the
+ * page hears of it. They can end sooner (USE-69), which the page learns only
+ * from a new reply. "off" and "credit" last until the server says otherwise.
  */
 export function pausedNow(budget: BudgetStatus | null, now: number): BudgetStatus["paused"] {
   if (!budget?.paused) return null;
@@ -94,17 +95,20 @@ function dayIn(instant: number, timeZone: string | undefined): string {
 }
 
 /**
- * " until 01:00 tomorrow", in the browser's own time zone and clock style.
- * `timeZone` and `locale` are for tests; the app passes neither. "today"
- * when it falls on the current calendar day, else "tomorrow": it is never
- * further away.
+ * " until 01:00 tomorrow at the latest", in the browser's own time zone and
+ * clock style. `timeZone` and `locale` are for tests; the app passes neither.
+ * "today" when it falls on the current calendar day, else "tomorrow": it is
+ * never further away. "At the latest" because the pause can end sooner, at
+ * the next worker run after the limit is raised or a price lowered (USE-69),
+ * and a screen that is not read again would otherwise promise a wait that no
+ * longer holds. Nothing here says when reading starts again.
  */
 export function untilText(resumesAt: string, now: number, options: { timeZone?: string; locale?: string } = {}): string {
   const instant = Date.parse(resumesAt);
   if (!Number.isFinite(instant)) return "";
   const time = new Intl.DateTimeFormat(options.locale, { hour: "numeric", minute: "2-digit", timeZone: options.timeZone }).format(instant);
   const day = dayIn(instant, options.timeZone) === dayIn(now, options.timeZone) ? "today" : "tomorrow";
-  return ` until ${time} ${day}`;
+  return ` until ${time} ${day} at the latest`;
 }
 
 export type NoticeText = { icon: "pause" | "off"; line1: string; line2: string };
@@ -137,6 +141,14 @@ export const readingEstimate = (days: number) => `With your daily AI limit, the 
 export const rowEstimate = (days: number) => `The rest may take ${aboutDays(days)}`;
 
 const SHARE = `${Math.round(IMPORT_SHARE * 100)}%`;
+
+/**
+ * Why "at the latest" (USE-69): the user's pause and the imports' pause end
+ * at the next worker run after the limit is raised, as well as at midnight
+ * UTC. "Can", because a raise that leaves today's use at the line ends
+ * nothing. Lower prices end it too; the notice never talks about prices.
+ */
+const SOONER = "The pause can end sooner if this Tuckaway's limit is raised.";
 
 /** How many images count as "large" when the status could not be read, so there is no estimate (designer's decision). */
 export const LARGE_IMPORT = 150;
@@ -204,7 +216,7 @@ export function noticeText(
     return {
       icon: "pause",
       line1: `Reading imported images is paused${until}`,
-      line2: `Imported images are read up to ${SHARE} of your daily AI limit, so what you save is still read. Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)}. ${after}`,
+      line2: `Imported images are read up to ${SHARE} of your daily AI limit, so what you save is still read. Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)}. ${SOONER} ${after}`,
     };
   }
   // Only "user" is left, which the server sends once the ceiling is reached;
@@ -212,7 +224,7 @@ export function noticeText(
   return {
     icon: "pause",
     line1: `Reading is paused${until}`,
-    line2: `Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)} daily limit. ${after}`,
+    line2: `Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)} daily limit. ${SOONER} ${after}`,
   };
 }
 

@@ -96,7 +96,7 @@ describe("the Reading block (states 6 and 7)", () => {
     const page = html(createElement(Reading, { skipAi: false, saved: 388, reading, pause: { budget: imports, paused: "imports", now: NOW, inBrowser: false }, days: 2 }));
     expect(page).toContain("Reading imported images is paused</p>");
     expect(page).toContain(
-      "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today&#x27;s AI use: $0.24 of your $0.30. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen.",
+      "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today&#x27;s AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway&#x27;s limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen.",
     );
     expect(page).not.toContain("Leave this screen open");
     expect(page).toContain("Waiting");
@@ -106,7 +106,7 @@ describe("the Reading block (states 6 and 7)", () => {
   it("the user's own pause gains the same estimate; once none wait, 'All are read' as before", () => {
     const user: BudgetStatus = { ...imports, spentUsd: 0.3, paused: "user" };
     expect(html(createElement(Reading, { skipAi: false, saved: 388, reading, pause: { budget: user, paused: "user", now: NOW, inBrowser: false }, days: 2 }))).toContain(
-      "The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen.",
+      "Today&#x27;s AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway&#x27;s limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen.",
     );
     const done = html(createElement(Reading, { skipAi: false, saved: 388, reading: { pending: 0, ready: 388, failed: 0 }, pause: null, days: 2 }));
     expect(done).toContain("All 388 are read.");

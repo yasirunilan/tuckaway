@@ -16,7 +16,7 @@ export function budgetArgs(budget: BudgetSettings, line: Line = "whole") {
   return lineArgs(budget, line);
 }
 
-/** The next UTC midnight after `now`: when a ceiling lifts and held jobs are due again. */
+/** The next UTC midnight after `now`: when the day's spend starts again at 0, the latest a ceiling holds jobs back. */
 export function nextUtcMidnight(now: number): Date {
   const day = new Date(now);
   return new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1));
