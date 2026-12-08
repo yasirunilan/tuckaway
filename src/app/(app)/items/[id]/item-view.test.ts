@@ -499,8 +499,8 @@ describe("the address a link led to", () => {
     // Word for word, and each Open names its host in visible words.
     expect(html).toContain('<h3 class="mt-5 text-label font-medium text-muted">When Tuckaway read this link, it led to:</h3>');
     expect(html).toContain('<p class="mt-2 text-meta text-muted">Opening the link yourself may lead somewhere else.</p>');
-    expect(html).toContain('Open <bdi>go.example.net</bdi><span class="sr-only">, the link you saved, in a new tab</span>');
-    expect(html).toContain('Open <bdi>www.example.com</bdi><span class="sr-only">, where it led, in a new tab</span>');
+    expect(html).toContain('<span aria-hidden="true" class="min-w-0 wrap-anywhere">Open <bdi>go.example.net</bdi></span><span class="sr-only">Open <bdi>go.example.net</bdi>, the link you saved, in a new tab</span>');
+    expect(html).toContain('<span aria-hidden="true" class="min-w-0 wrap-anywhere">Open <bdi>www.example.com</bdi></span><span class="sr-only">Open <bdi>www.example.com</bdi>, where it led, in a new tab</span>');
     expect(html).toContain('Copy address<span class="sr-only"> it led to</span>');
     expect(html).toContain(">Copy link</button>");
     expect(html).not.toContain("Open link");
@@ -584,7 +584,7 @@ describe("the address a link led to", () => {
   it("names a look-alike host in its ASCII form, on the line and on the button", () => {
     const html = led({ finalUrl: "https://аpple.example/" });
     expect(html).toContain("<bdi>xn--pple-43d.example</bdi></p>");
-    expect(html).toContain('Open <bdi>xn--pple-43d.example</bdi><span class="sr-only">, where it led, in a new tab</span>');
+    expect(html).toContain('<span aria-hidden="true" class="min-w-0 wrap-anywhere">Open <bdi>xn--pple-43d.example</bdi></span><span class="sr-only">Open <bdi>xn--pple-43d.example</bdi>, where it led, in a new tab</span>');
   });
 
   it("collapses a long final address on its own, with a button named for it", () => {
@@ -605,7 +605,7 @@ describe("the address a link led to", () => {
     expect(anchors(html).map((link) => link.attributes.get("href"))).toEqual([FINAL]);
     expect(html.split("This address can&#x27;t be opened from here.").length - 1).toBe(1);
     expect(addressLines(html)).toEqual(["javascript:alert(1)", FINAL]);
-    expect(html).toContain('Open <bdi>www.example.com</bdi><span class="sr-only">, where it led, in a new tab</span>');
+    expect(html).toContain('<span aria-hidden="true" class="min-w-0 wrap-anywhere">Open <bdi>www.example.com</bdi></span><span class="sr-only">Open <bdi>www.example.com</bdi>, where it led, in a new tab</span>');
     expectOnlyOwnMarkup(html);
   });
 
