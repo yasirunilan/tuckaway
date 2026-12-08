@@ -63,12 +63,27 @@ function decimalsFor(ceiling: number): number {
   return 4;
 }
 
-/** "$0.30". Rounded half up, never clamped to the ceiling. */
+/** "$0.30", for the ceiling: rounded half up. Spend is written by `formatSpend`. */
 export function formatUsd(amount: number, ceiling: number): string {
   const places = decimalsFor(ceiling);
   const factor = 10 ** places;
   const rounded = Math.floor(amount * factor + 0.5 + 1e-9) / factor;
   return `$${rounded.toFixed(places)}`;
+}
+
+/**
+ * Today's spend, "$0.29": rounded down and never clamped to the ceiling
+ * (USE-80, the owner's decision of 8 December 2026), so it never shows the
+ * ceiling's amount, or the 80% line's, before that line is reached. The
+ * number is cut as it is written, with no floating point arithmetic: the
+ * server sends spend already rounded down to four places, which prints
+ * exactly.
+ */
+export function formatSpend(amount: number, ceiling: number): string {
+  const places = decimalsFor(ceiling);
+  // Under 10⁻⁶ a number is written with an exponent; it is $0 at four places.
+  const [whole, fraction = ""] = amount < 1e-6 ? ["0"] : String(amount).split(".");
+  return `$${whole}.${fraction.padEnd(places, "0").slice(0, places)}`;
 }
 
 /** The calendar day of `instant` in `timeZone` (the browser's own when undefined), as YYYY-MM-DD. */
@@ -187,13 +202,13 @@ export function noticeText(
     return {
       icon: "pause",
       line1: `Reading imported images is paused${until}`,
-      line2: `Imported images are read up to ${SHARE} of your daily AI limit, so what you save is still read. Today's AI use: ${formatUsd(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)}. ${after}`,
+      line2: `Imported images are read up to ${SHARE} of your daily AI limit, so what you save is still read. Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)}. ${after}`,
     };
   }
   return {
     icon: "pause",
     line1: `Reading is paused${until}`,
-    line2: `Today's AI use: ${formatUsd(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)} daily limit. ${after}`,
+    line2: `Today's AI use: ${formatSpend(budget.spentUsd, budget.ceilingUsd)} of your ${formatUsd(budget.ceilingUsd, budget.ceilingUsd)} daily limit. ${after}`,
   };
 }
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BudgetSettings } from "@/lib/ai/budget";
 
+import { formatSpend, noticeText } from "./notice";
 import { mayCall, ownVerdict, readOwnBudget, toBudgetStatus, type OwnUsage } from "./status";
 
 const TYPICAL = { input: 6000, output: 2000, embed: 1000 };
@@ -16,8 +17,9 @@ const usage = (change: Partial<OwnUsage> = {}): OwnUsage => ({ inputTokens: 0, o
 const status = (change: Partial<OwnUsage>, settings: BudgetSettings, perItem?: Parameters<typeof toBudgetStatus>[3]) => toBudgetStatus(ownVerdict(usage(change), settings), settings, NOW, perItem);
 
 describe("toBudgetStatus", () => {
-  it("is not paused while open, with the caller's own spend and ceiling", () => {
-    expect(status({ inputTokens: 1_234_568 }, budget(0.3))).toEqual({ spentUsd: 0.1235, ceilingUsd: 0.3, paused: null, resumesAt: null });
+  it("is not paused while open, with the caller's own spend, rounded down to four places, and ceiling", () => {
+    // $0.1234568: rounded down since USE-80.
+    expect(status({ inputTokens: 1_234_568 }, budget(0.3))).toEqual({ spentUsd: 0.1234, ceilingUsd: 0.3, paused: null, resumesAt: null });
   });
 
   it("is paused by the user's own ceiling until the next UTC midnight", () => {
@@ -90,6 +92,62 @@ describe("QA's example (USE-76)", () => {
   it("answers null, so nothing is called, for settings the lines cannot be drawn from", async () => {
     const read = client(() => ({ data: [row()], error: null }));
     expect(await readOwnBudget(read.client, { ...QA, userCeilingUsd: 0.1 + 0.2 }, 100)).toBeNull();
+  });
+});
+
+// USE-80: the spend shown rounds down (the owner's decision of 8 December
+// 2026), so a line's amount is never shown before the line is reached.
+// Rounded to the nearest, one token under the ceiling showed "$0.30 of your
+// $0.30" while reading went on.
+describe("the spend shown, one token under a line (USE-80)", () => {
+  const QA: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 }, typicalImageTokens: TYPICAL };
+  const AT_80 = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
+  const AT_100 = { inputTokens: 202_874, outputTokens: 442_126, embeddingTokens: 143_110 };
+  const shown = (tokens: Partial<OwnUsage>, settings = QA) => toBudgetStatus(ownVerdict(usage(tokens), settings), settings, NOW);
+  const oneUnder = (tokens: typeof AT_80) => ({ ...tokens, embeddingTokens: tokens.embeddingTokens - 1 });
+
+  it("never shows the ceiling's amount one token under the ceiling", () => {
+    const status = shown(oneUnder(AT_100));
+    expect(status.paused).toBe("imports");
+    expect(status.spentUsd).toBe(0.2999);
+    const line2 = noticeText(status, "imports", { place: "home" }, NOW, false).line2;
+    expect(line2).toContain("Today's AI use: $0.29 of your $0.30.");
+    expect(line2).not.toContain("$0.30 of your $0.30");
+  });
+
+  it("never shows the 80% line's amount one token under it", () => {
+    const status = shown(oneUnder(AT_80));
+    expect(status.paused).toBeNull();
+    expect(status.spentUsd).toBe(0.2399);
+    expect(formatSpend(status.spentUsd, status.ceilingUsd)).toBe("$0.23");
+  });
+
+  it("shows each line's amount once it is reached", () => {
+    const imports = shown(AT_80);
+    expect(noticeText(imports, "imports", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.24 of your $0.30.");
+    const user = shown(AT_100);
+    expect(noticeText(user, "user", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.30 of your $0.30 daily limit.");
+  });
+
+  // At these prices 1,000 input tokens are $0.0001.
+  it.each([
+    [0.005, 49_999, "$0.004", "$0.005"],
+    [0.0005, 4_999, "$0.0004", "$0.0005"],
+    [0.3, 2_999_999, "$0.29", "$0.30"],
+  ])("one input token under a ceiling of %s shows its spend, %i tokens, as %s, under %s", (ceiling, tokens, under, at) => {
+    const settings = budget(ceiling);
+    const below = shown({ inputTokens: tokens }, settings);
+    expect(below.paused).not.toBe("user");
+    expect(formatSpend(below.spentUsd, ceiling)).toBe(under);
+    expect(formatSpend(shown({ inputTokens: tokens + 1 }, settings).spentUsd, ceiling)).toBe(at);
+  });
+
+  it("rounds down exactly at the largest ceiling, with no floating point error", () => {
+    const settings: BudgetSettings = { ...budget(1000), prices: { describeInput: 0, describeOutput: 1000, embed: 0 } };
+    const below = shown({ outputTokens: 999_999 }, settings);
+    expect(below.paused).toBe("imports");
+    expect(formatSpend(below.spentUsd, 1000)).toBe("$999.99");
+    expect(formatSpend(shown({ outputTokens: 1_000_000 }, settings).spentUsd, 1000)).toBe("$1000.00");
   });
 });
 

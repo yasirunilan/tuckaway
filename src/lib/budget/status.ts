@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 
 import { nextUtcMidnight } from "./args";
-import { reached, spendUnits, unitsToUsd } from "./lines";
+import { reached, spendUnits } from "./lines";
 import { importPace, readPerItem, tokenCount, type ImportPace, type PerItem } from "./pace";
 
 // The signed-in user's side of the daily AI ceiling (USE-38), read through
@@ -26,7 +26,8 @@ const rowSchema = z.object({
  * whether their spend has reached 80% of it, so imported images wait
  * (USE-56). Both are drawn exactly, as the database draws them (USE-76).
  * `usage`: the counts they were drawn from. `spentUsd`: the spend in
- * dollars, for display only; it decides nothing. `creditOut`: the AI
+ * dollars, rounded down to four decimal places (USE-80), for display only;
+ * it decides nothing. `creditOut`: the AI
  * provider said the deployment's account cannot pay, which holds every user
  * back and is never counted against anyone's ceiling.
  */
@@ -45,9 +46,24 @@ export function ownVerdict(usage: OwnUsage, budget: BudgetSettings): OwnBudget {
     verdict: reached(usage, budget, "whole") ? "user" : "open",
     importsHeld: reached(usage, budget, "imports"),
     usage,
-    spentUsd: unitsToUsd(spendUnits(usage, budget.prices)),
+    spentUsd: spentDown(spendUnits(usage, budget.prices)),
     creditOut: usage.creditOut,
   };
+}
+
+/** Spend units (10⁻¹⁸ $) in a ten-thousandth of a dollar. */
+const UNITS_PER_TEN_THOUSANDTH = 10n ** 14n;
+
+/**
+ * Spend in dollars, rounded down to four decimal places, the most a screen
+ * shows (USE-80, the owner's decision of 8 December 2026). Rounded to the
+ * nearest, one token under a line could show the line's amount while the
+ * line is not reached. The cut is made on whole units, so it is exact; the
+ * one division after it gives the nearest number to a four-place decimal,
+ * which prints as that decimal.
+ */
+function spentDown(units: bigint): number {
+  return Number(units / UNITS_PER_TEN_THOUSANDTH) / 10_000;
 }
 
 /** Whether a paid call may be made for the caller: under their ceiling, and credit not run out. */
@@ -149,8 +165,7 @@ export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: numb
             ? "imports"
             : null;
   const status: BudgetStatus = {
-    // Four decimal places are plenty for a screen, and keep float noise out.
-    spentUsd: Math.round(own.spentUsd * 10_000) / 10_000,
+    spentUsd: own.spentUsd,
     ceilingUsd: budget.userCeilingUsd,
     paused,
     resumesAt: paused === "user" || paused === "imports" ? nextUtcMidnight(now).toISOString() : null,
