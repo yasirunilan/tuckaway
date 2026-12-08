@@ -462,6 +462,47 @@ describe("each account's screens", () => {
     expect(JSON.stringify(replyB)).not.toContain("0.24");
   });
 
+  // USE-76: at QA's prices this mix is exactly $0.24 of $0.30. Floating point
+  // made it 0.23999999999999996: the screens showed no pause and the check
+  // started runs that only claimed A's images and gave them back.
+  it("at QA's exact 80%, A's status and check say imports and start no run, B's start one, and a run holds A's image only", async () => {
+    vi.stubEnv("AI_DESCRIBE_INPUT_PRICE_PER_MTOK", "0.15");
+    vi.stubEnv("AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK", "0.6");
+    vi.stubEnv("AI_EMBED_PROVIDER", "fake");
+    vi.stubEnv("AI_EMBED_PRICE_PER_MTOK", "0.03");
+    try {
+      const settings = (await import("@/lib/ai/budget")).readBudgetSettings();
+      expect(settings).toMatchObject({ userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 } });
+      await sql`insert into public.usage (user_id, day, ai_input_tokens, ai_output_tokens, embedding_tokens)
+                values (${a.id}, (now() at time zone 'utc')::date, 20731, 392883, 38685)
+                on conflict (user_id, day) do update set ai_input_tokens = 20731, ai_output_tokens = 392883, embedding_tokens = 38685`;
+      const mine = await newImport(a);
+      const [image] = await addImported(a, mine, 1);
+      const theirs = await newImport(b);
+      const [theirImage] = await addImported(b, theirs, 1);
+
+      const [statusA, statusB] = await Promise.all([readOwnBudgetStatus(a.client, Date.now(), { userId: a.id }), readOwnBudgetStatus(b.client, Date.now(), { userId: b.id })]);
+      expect(statusA).toMatchObject({ spentUsd: 0.24, paused: "imports", importPace: { today: 0 } });
+      expect(statusB).toMatchObject({ spentUsd: 0, paused: null, resumesAt: null });
+
+      const replyA = await (await checkImport(a, mine)).json();
+      expect(replyA.budget).toMatchObject({ spentUsd: 0.24, paused: "imports", importPace: { today: 0 } });
+      expect(runs.count).toBe(0);
+      const replyB = await (await checkImport(b, theirs)).json();
+      expect(replyB.budget).toMatchObject({ spentUsd: 0, paused: null });
+      expect(runs.count).toBe(1);
+
+      // The worker draws the same line: A's image waits in place, A's note and B's image are read.
+      const note = await sessionNote(a);
+      const { finished } = await workerRun({ budget: settings });
+      expect(finished).toContainEqual({ itemId: image, outcome: "released", errorCode: "ai_ceiling_import" });
+      expect(await statusOf([note, theirImage, image])).toEqual(["ready", "ready", "pending"]);
+      expect(await jobsOf([image])).toEqual([expect.objectContaining({ status: "queued", attempts: 0, last_error: "ai_ceiling_import" })]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("B's pace and waiting count do not move when A's use, descriptions and imports change", async () => {
     const mine = await newImport(a);
     await addImported(a, mine, 1000);

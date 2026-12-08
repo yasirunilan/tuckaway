@@ -3,52 +3,93 @@ import { describe, expect, it } from "vitest";
 
 import type { BudgetSettings } from "@/lib/ai/budget";
 
-import { mayCall, readOwnBudget, toBudgetStatus } from "./status";
+import { mayCall, ownVerdict, readOwnBudget, toBudgetStatus, type OwnUsage } from "./status";
 
 const TYPICAL = { input: 6000, output: 2000, embed: 1000 };
 const NOW = Date.parse("2026-12-06T15:30:00Z");
 const MIDNIGHT = "2026-12-07T00:00:00.000Z";
 const budget = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 }, typicalImageTokens: TYPICAL });
 
+// Every status starts from token counts, as the database sends them: at
+// these prices 100,000 input tokens are $0.01 and 100,000 output tokens $0.05.
+const usage = (change: Partial<OwnUsage> = {}): OwnUsage => ({ inputTokens: 0, outputTokens: 0, embeddingTokens: 0, creditOut: false, ...change });
+const status = (change: Partial<OwnUsage>, settings: BudgetSettings, perItem?: Parameters<typeof toBudgetStatus>[3]) => toBudgetStatus(ownVerdict(usage(change), settings), settings, NOW, perItem);
+
 describe("toBudgetStatus", () => {
   it("is not paused while open, with the caller's own spend and ceiling", () => {
-    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.123456789, creditOut: false }, budget(0.3), NOW)).toEqual({ spentUsd: 0.1235, ceilingUsd: 0.3, paused: null, resumesAt: null });
+    expect(status({ inputTokens: 1_234_568 }, budget(0.3))).toEqual({ spentUsd: 0.1235, ceilingUsd: 0.3, paused: null, resumesAt: null });
   });
 
   it("is paused by the user's own ceiling until the next UTC midnight", () => {
-    expect(toBudgetStatus({ verdict: "user", spentUsd: 0.3, creditOut: false }, budget(0.3), NOW)).toEqual({ spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: MIDNIGHT });
+    expect(status({ outputTokens: 600_000 }, budget(0.3))).toEqual({ spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: MIDNIGHT });
   });
 
   it("is off, with no time to resume, when the ceiling is 0, even with credit run out", () => {
-    expect(toBudgetStatus({ verdict: "user", spentUsd: 0, creditOut: false }, budget(0), NOW)).toEqual({ spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null });
-    expect(toBudgetStatus({ verdict: "user", spentUsd: 0, creditOut: true }, budget(0), NOW).paused).toBe("off");
+    expect(status({}, budget(0))).toEqual({ spentUsd: 0, ceilingUsd: 0, paused: "off", resumesAt: null });
+    expect(status({ creditOut: true }, budget(0)).paused).toBe("off");
   });
 
   it("says the credit has run out, with no time, whatever the user's own spend", () => {
-    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.01, creditOut: true }, budget(0.3), NOW)).toEqual({ spentUsd: 0.01, ceilingUsd: 0.3, paused: "credit", resumesAt: null });
+    expect(status({ inputTokens: 100_000, creditOut: true }, budget(0.3))).toEqual({ spentUsd: 0.01, ceilingUsd: 0.3, paused: "credit", resumesAt: null });
     // Their own ceiling is reached too: credit is what midnight will not lift.
-    expect(toBudgetStatus({ verdict: "user", spentUsd: 0.3, creditOut: true }, budget(0.3), NOW).paused).toBe("credit");
+    expect(status({ outputTokens: 600_000, creditOut: true }, budget(0.3)).paused).toBe("credit");
   });
 
   // USE-56: imported images wait at 80% of the ceiling.
   it("holds imports from exactly 80% of the ceiling until the next UTC midnight, and not just under it", () => {
-    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.24, creditOut: false }, budget(0.3), NOW)).toEqual({ spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: MIDNIGHT });
-    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.2399, creditOut: false }, budget(0.3), NOW).paused).toBeNull();
+    expect(status({ outputTokens: 480_000 }, budget(0.3))).toEqual({ spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: MIDNIGHT });
+    expect(status({ outputTokens: 479_999 }, budget(0.3)).paused).toBeNull();
   });
 
   it("ranks the pauses off, credit, user, imports", () => {
-    expect(toBudgetStatus({ verdict: "open", spentUsd: 0.25, creditOut: true }, budget(0.3), NOW).paused).toBe("credit");
-    expect(toBudgetStatus({ verdict: "user", spentUsd: 0.3, creditOut: false }, budget(0.3), NOW).paused).toBe("user");
-    expect(toBudgetStatus({ verdict: "user", spentUsd: 0, creditOut: false }, budget(0), NOW).paused).toBe("off");
+    expect(status({ outputTokens: 500_000, creditOut: true }, budget(0.3)).paused).toBe("credit");
+    expect(status({ outputTokens: 600_000 }, budget(0.3)).paused).toBe("user");
+    expect(status({}, budget(0)).paused).toBe("off");
   });
 
   it("carries the import pace only when it was asked for, as whole images and never a price", () => {
-    const own = { verdict: "open" as const, spentUsd: 0.1, creditOut: false };
-    expect(toBudgetStatus(own, budget(0.3), NOW)).not.toHaveProperty("importPace");
-    const status = toBudgetStatus(own, budget(0.3), NOW, { tokens: TYPICAL, basis: "typical" });
-    expect(status.importPace).toEqual({ today: 87, perDay: 149, basis: "typical" });
-    expect(toBudgetStatus({ ...own, creditOut: true }, budget(0.3), NOW, { tokens: TYPICAL, basis: "typical" }).importPace).toBeNull();
-    expect(toBudgetStatus(own, budget(0), NOW, { tokens: TYPICAL, basis: "typical" }).importPace).toBeNull();
+    const perItem = { tokens: TYPICAL, basis: "typical" as const };
+    expect(status({ inputTokens: 1_000_000 }, budget(0.3))).not.toHaveProperty("importPace");
+    expect(status({ inputTokens: 1_000_000 }, budget(0.3), perItem).importPace).toEqual({ today: 87, perDay: 149, basis: "typical" });
+    expect(status({ inputTokens: 1_000_000, creditOut: true }, budget(0.3), perItem).importPace).toBeNull();
+    expect(status({ inputTokens: 1_000_000 }, budget(0), perItem).importPace).toBeNull();
+  });
+});
+
+// USE-76: the screens draw the lines exactly as the database does. With
+// floating point, QA's mix came out as 0.23999999999999996 and no pause.
+describe("QA's example (USE-76)", () => {
+  const QA: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 }, typicalImageTokens: TYPICAL };
+  const AT_80 = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
+  const AT_100 = { inputTokens: 202_874, outputTokens: 442_126, embeddingTokens: 143_110 };
+
+  it("holds imports at exactly $0.24 of $0.30, until the next UTC midnight", () => {
+    const own = ownVerdict(usage(AT_80), QA);
+    expect(own).toMatchObject({ verdict: "open", importsHeld: true, spentUsd: 0.24 });
+    expect(mayCall(own)).toBe(true);
+    expect(toBudgetStatus(own, QA, NOW)).toEqual({ spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: MIDNIGHT });
+    // Today's room is gone, as the worker's check finds it.
+    expect(toBudgetStatus(own, QA, NOW, { tokens: TYPICAL, basis: "typical" }).importPace?.today).toBe(0);
+  });
+
+  it("is not paused one embedding token under it", () => {
+    const own = ownVerdict(usage({ ...AT_80, embeddingTokens: AT_80.embeddingTokens - 1 }), QA);
+    expect(toBudgetStatus(own, QA, NOW).paused).toBeNull();
+    expect(toBudgetStatus(own, QA, NOW, { tokens: TYPICAL, basis: "typical" }).importPace?.today).toBeGreaterThanOrEqual(1);
+  });
+
+  it("is paused, with no paid call, at exactly the whole $0.30", () => {
+    const own = ownVerdict(usage(AT_100), QA);
+    expect(own.verdict).toBe("user");
+    expect(mayCall(own)).toBe(false);
+    expect(toBudgetStatus(own, QA, NOW)).toEqual({ spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: MIDNIGHT });
+    const under = ownVerdict(usage({ ...AT_100, embeddingTokens: AT_100.embeddingTokens - 1 }), QA);
+    expect(toBudgetStatus(under, QA, NOW).paused).toBe("imports");
+  });
+
+  it("answers null, so nothing is called, for settings the lines cannot be drawn from", async () => {
+    const read = client(() => ({ data: [row()], error: null }));
+    expect(await readOwnBudget(read.client, { ...QA, userCeilingUsd: 0.1 + 0.2 }, 100)).toBeNull();
   });
 });
 
@@ -73,7 +114,7 @@ describe("readOwnBudget", () => {
     // $0.10 + $0.20 + $0.01 = $0.31 at these prices.
     const own = await readOwnBudget(db.client, budget(0.3), 100);
     expect(own?.verdict).toBe("user");
-    expect(own?.spentUsd).toBeCloseTo(0.31, 10);
+    expect(own?.spentUsd).toBe(0.31);
     expect(own?.creditOut).toBe(false);
     expect(db.asked).toEqual([{ name: "ai_budget_for_me", args: undefined }]);
   });
@@ -82,16 +123,20 @@ describe("readOwnBudget", () => {
     const read = (change: Record<string, unknown>, settings = budget(0.3)) => readOwnBudget(client(() => ({ data: [row(change)], error: null })).client, settings, 100);
     expect((await read({ input_tokens: 2_999_999 }))?.verdict).toBe("open");
     expect((await read({ input_tokens: 3_000_000 }))?.verdict).toBe("user");
-    expect(await read({ credit_out: true })).toEqual({ verdict: "open", spentUsd: 0, creditOut: true });
+    expect(await read({ credit_out: true })).toEqual({ verdict: "open", importsHeld: false, usage: usage({ creditOut: true }), spentUsd: 0, creditOut: true });
+    expect((await read({ input_tokens: 2_400_000 }))?.importsHeld).toBe(true);
+    expect((await read({ input_tokens: 2_399_999 }))?.importsHeld).toBe(false);
     expect((await read({}, budget(0)))?.verdict).toBe("user");
     // Counts sent as digit strings are read the same.
     expect((await read({ input_tokens: "3000000" }))?.verdict).toBe("user");
   });
 
   it("allows a paid call only under the ceiling and with credit", () => {
-    expect(mayCall({ verdict: "open", spentUsd: 0, creditOut: false })).toBe(true);
-    expect(mayCall({ verdict: "user", spentUsd: 1, creditOut: false })).toBe(false);
-    expect(mayCall({ verdict: "open", spentUsd: 0, creditOut: true })).toBe(false);
+    expect(mayCall(ownVerdict(usage(), budget(0.3)))).toBe(true);
+    // Imports held at 80% still leave room for what the owner saves.
+    expect(mayCall(ownVerdict(usage({ outputTokens: 480_000 }), budget(0.3)))).toBe(true);
+    expect(mayCall(ownVerdict(usage({ outputTokens: 600_000 }), budget(0.3)))).toBe(false);
+    expect(mayCall(ownVerdict(usage({ creditOut: true }), budget(0.3)))).toBe(false);
   });
 
   it.each([
