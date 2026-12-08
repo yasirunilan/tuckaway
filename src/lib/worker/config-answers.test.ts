@@ -611,6 +611,22 @@ describe("the probe's limits", () => {
     expect(result).toMatchObject({ status: "ai_config", claimed: 3, done: 1, released: 2 });
   });
 
+  it("a suspect of the other input type is still counted after one type was found wrong (USE-67)", async () => {
+    // As above, with an image in C's place: finding text wrong says nothing
+    // about images, and the image probe is answered.
+    const memory = memoryQueue();
+    memory.add("note", "problem A");
+    const d = memory.add("image", "problem image D");
+    memory.add("note", "note B");
+    const delays: Record<string, number> = { "note B": 20, "probe:text": 50, "problem image D": 80 };
+    const { ai, sent } = scripted((what) => (what === "probe:text" || isProblem(what) ? "model" : "ok"), { delayMs: (what) => delays[what] ?? 0 });
+    const { lines } = await run(memory, ai, { runConcurrency: 3 });
+
+    expect(sent).toEqual(["problem A", "problem image D", "note B", "probe:text", "probe:image"]);
+    expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "model", input: "text" }]);
+    expect(countedIds(lines)).toEqual([d.id]);
+  });
+
   it("the probe's tokens are counted once, for the user of the job that sent it", async () => {
     const memory = memoryQueue();
     memory.add("note", "problem alice", ALICE);
