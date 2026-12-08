@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { budgetArgs, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
+import type { Line } from "@/lib/budget/lines";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -223,12 +224,13 @@ export type Queue = {
    */
   readFile(job: ClaimedJob, path: string, options: ReadFileOptions): Promise<FileRead>;
   /**
-   * Whether the job's user, and the deployment, are under today's ceilings,
-   * counting `pending` tokens this job has spent but not written yet. Throws
-   * `QueueError` when the check cannot be made; the caller then makes no
-   * paid call.
+   * Whether the job's user is under `line` today: their whole ceiling, or
+   * the 80% imported images are read up to (USE-56), counting `pending`
+   * tokens this job has spent but not written yet. `user` means the line is
+   * reached. Throws `QueueError` when the check cannot be made; the caller
+   * then makes no paid call.
    */
-  checkBudget(job: ClaimedJob, pending: TokenUsage, budget: BudgetSettings): Promise<BudgetVerdict>;
+  checkBudget(job: ClaimedJob, pending: TokenUsage, budget: BudgetSettings, line: Line): Promise<BudgetVerdict>;
   /**
    * Record, for the job's own user only, that a call of theirs was answered
    * "the account cannot pay" (`out`) or that a describe call of theirs was
@@ -429,14 +431,15 @@ export function createQueue(
       return outcome.data;
     },
 
-    async checkBudget(job, pending, budget) {
-      // The job's own user's row for the UTC day, and no other.
+    async checkBudget(job, pending, budget, line) {
+      // The job's own user's row for the UTC day, and no other. The amounts
+      // go as exact decimal text (USE-76).
       const { data, error } = await bounded("budget", timeoutMs, (signal) => client.rpc("ai_budget_for_job", {
         p_user_id: job.userId,
         p_pending_input: pending.aiInputTokens,
         p_pending_output: pending.aiOutputTokens,
         p_pending_embed: pending.embeddingTokens,
-        ...budgetArgs(budget),
+        ...budgetArgs(budget, line),
       }).abortSignal(signal));
       const verdict = z.enum(["open", "user"]).safeParse(data);
       if (error || !verdict.success) throw new QueueError("budget");

@@ -3,7 +3,8 @@ import { z } from "zod";
 
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 
-import { importCeilingUsd, nextUtcMidnight } from "./args";
+import { nextUtcMidnight } from "./args";
+import { reached, spendUnits, unitsToUsd } from "./lines";
 import { importPace, readPerItem, tokenCount, type ImportPace, type PerItem } from "./pace";
 
 // The signed-in user's side of the daily AI ceiling (USE-38), read through
@@ -21,20 +22,32 @@ const rowSchema = z.object({
 });
 
 /**
- * `verdict`: whether the user's own ceiling is reached. `creditOut`: the AI
+ * `verdict`: whether the user's own ceiling is reached. `importsHeld`:
+ * whether their spend has reached 80% of it, so imported images wait
+ * (USE-56). Both are drawn exactly, as the database draws them (USE-76).
+ * `usage`: the counts they were drawn from. `spentUsd`: the spend in
+ * dollars, for display only; it decides nothing. `creditOut`: the AI
  * provider said the deployment's account cannot pay, which holds every user
  * back and is never counted against anyone's ceiling.
  */
-export type OwnBudget = { verdict: BudgetVerdict; spentUsd: number; creditOut: boolean };
+export type OwnBudget = { verdict: BudgetVerdict; importsHeld: boolean; usage: OwnUsage; spentUsd: number; creditOut: boolean };
 
 /** The caller's counts and the credit bit, as the database sent them. */
 export type OwnUsage = { inputTokens: number; outputTokens: number; embeddingTokens: number; creditOut: boolean };
 
-/** The caller's verdict, from their own counts and their own ceiling only. */
+/**
+ * The caller's verdict, from their own counts and their own ceiling only.
+ * Throws `RangeError` for a count or a setting the lines cannot be drawn
+ * from; `readOwnBudget` then answers null, and nothing is called.
+ */
 export function ownVerdict(usage: OwnUsage, budget: BudgetSettings): OwnBudget {
-  const { prices } = budget;
-  const spentUsd = (usage.inputTokens * prices.describeInput + usage.outputTokens * prices.describeOutput + usage.embeddingTokens * prices.embed) / 1_000_000;
-  return { verdict: spentUsd >= budget.userCeilingUsd ? "user" : "open", spentUsd, creditOut: usage.creditOut };
+  return {
+    verdict: reached(usage, budget, "whole") ? "user" : "open",
+    importsHeld: reached(usage, budget, "imports"),
+    usage,
+    spentUsd: unitsToUsd(spendUnits(usage, budget.prices)),
+    creditOut: usage.creditOut,
+  };
 }
 
 /** Whether a paid call may be made for the caller: under their ceiling, and credit not run out. */
@@ -124,7 +137,7 @@ export function readOwnBudgetStatus(supabase: SupabaseClient, now: number, pace:
 export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: number, perItem?: PerItem): BudgetStatus {
   // "off" first: with a ceiling of 0 nothing would be read even with credit.
   // Then credit, which no midnight lifts. Then the user's own ceiling, then
-  // its share for imports, worked out by the function the worker uses.
+  // its share for imports, both drawn exactly as the worker's check draws them.
   const paused =
     budget.userCeilingUsd === 0
       ? "off"
@@ -132,7 +145,7 @@ export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: numb
         ? "credit"
         : own.verdict === "user"
           ? "user"
-          : own.spentUsd >= importCeilingUsd(budget.userCeilingUsd)
+          : own.importsHeld
             ? "imports"
             : null;
   const status: BudgetStatus = {
@@ -143,7 +156,7 @@ export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: numb
     resumesAt: paused === "user" || paused === "imports" ? nextUtcMidnight(now).toISOString() : null,
   };
   if (perItem) {
-    status.importPace = importPace({ ceilingUsd: budget.userCeilingUsd, prices: budget.prices, spentUsd: own.spentUsd, creditOut: own.creditOut }, perItem);
+    status.importPace = importPace({ budget, usage: own.usage, creditOut: own.creditOut }, perItem);
   }
   return status;
 }

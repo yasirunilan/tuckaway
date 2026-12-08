@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
 import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, type FakeFailure } from "@/lib/ai/fake";
+import { lineArgs, reached, spendUnits, type Line, type LineBudget, type LineTokens } from "@/lib/budget/lines";
 import { processJob, createRunState } from "@/lib/worker/enrich";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { DEFAULT_WORKER_OPTIONS, runWorker } from "@/lib/worker/run";
@@ -165,6 +166,225 @@ describe("the sums", () => {
     expect(data).toEqual(own(0.2 * DOLLAR));
   });
 });
+
+// ---------------------------------------------------------------------------
+// USE-76: the database and the screens draw the lines exactly the same way.
+// Every check here is sent as the worker sends it: `lineArgs`, exact decimal
+// text. Every case starts from token counts.
+// ---------------------------------------------------------------------------
+
+describe("the lines, exactly (USE-76)", () => {
+  /** QA's prices and the default ceiling. */
+  const QA: LineBudget = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 } };
+  /** QA's mix: exactly $0.24, 80% of $0.30. */
+  const AT_80: LineTokens = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
+  const lessOne = (tokens: LineTokens): LineTokens => ({ ...tokens, embeddingTokens: tokens.embeddingTokens - 1 });
+  const NONE: LineTokens = { inputTokens: 0, outputTokens: 0, embeddingTokens: 0 };
+
+  /** The worker's check, with the arguments the worker sends. */
+  async function check(user: TestUser, budget: LineBudget, line: Line, pending: LineTokens = NONE) {
+    const { data, error } = await admin.rpc("ai_budget_for_job", {
+      p_user_id: user.id,
+      p_pending_input: pending.inputTokens,
+      p_pending_output: pending.outputTokens,
+      p_pending_embed: pending.embeddingTokens,
+      ...lineArgs(budget, line),
+    });
+    if (error) throw new Error(`ai_budget_for_job: ${error.code}`);
+    return data as string;
+  }
+
+  async function setUsage(user: TestUser, tokens: LineTokens) {
+    const { error } = await admin
+      .from("usage")
+      .upsert(
+        { user_id: user.id, day: utcDay(), ai_input_tokens: tokens.inputTokens, ai_output_tokens: tokens.outputTokens, embedding_tokens: tokens.embeddingTokens },
+        { onConflict: "user_id,day" },
+      );
+    if (error) throw new Error(`set usage: ${error.message}`);
+  }
+
+  it("holds QA's mix, read from the user's row, at the 80% line and not the whole one; one token fewer, neither", async () => {
+    expect(lineArgs(QA, "whole").p_user_ceiling).toBe("0.300000000000");
+    expect(lineArgs(QA, "imports").p_user_ceiling).toBe("0.2400000000000");
+    await setUsage(a, AT_80);
+    // Bob's row is not Alice's: nothing he spends moves her lines.
+    await setUsage(b, { inputTokens: 0, outputTokens: 0, embeddingTokens: 1 });
+    expect(await check(a, QA, "whole")).toBe("open");
+    expect(await check(a, QA, "imports")).toBe("user");
+    expect(await check(b, QA, "imports")).toBe("open");
+    await setUsage(a, lessOne(AT_80));
+    expect(await check(a, QA, "whole")).toBe("open");
+    expect(await check(a, QA, "imports")).toBe("open");
+  });
+
+  it("holds QA's mix sent as pending tokens only, the same way", async () => {
+    expect(await check(a, QA, "whole", AT_80)).toBe("open");
+    expect(await check(a, QA, "imports", AT_80)).toBe("user");
+    expect(await check(a, QA, "whole", lessOne(AT_80))).toBe("open");
+    expect(await check(a, QA, "imports", lessOne(AT_80))).toBe("open");
+  });
+
+  it("does not round a spend just under a ceiling of $1 or more up to it", async () => {
+    // 1 × 999.999999999951 + 1,999 × 1000 = 1,999,999.999999999951 per
+    // million: just under $2. Divided before the comparison, it rounded to 2.
+    const args = (ceiling: string) => ({
+      p_user_id: a.id,
+      p_pending_input: 1,
+      p_pending_output: 1999,
+      p_pending_embed: 0,
+      p_price_input: "999.999999999951",
+      p_price_output: "1000",
+      p_price_embed: "0",
+      p_user_ceiling: ceiling,
+    });
+    expect((await admin.rpc("ai_budget_for_job", args("2"))).data).toBe("open");
+    expect((await admin.rpc("ai_budget_for_job", args("1.999999999999"))).data).toBe("user");
+    // The app draws the same line the same way.
+    const budget: LineBudget = { userCeilingUsd: 2, prices: { describeInput: 999.999999999951, describeOutput: 1000, embed: 0 } };
+    expect(reached({ inputTokens: 1, outputTokens: 1999, embeddingTokens: 0 }, budget, "whole")).toBe(false);
+  });
+
+  it("agrees with the app's lines on 200 seeded cases, at both lines, above and below $1", async () => {
+    const cases = parityCases(SEED, 200);
+    const verdicts = await inBatches(cases, 20, async (one) => ({ whole: await check(a, one.budget, "whole", one.tokens), imports: await check(a, one.budget, "imports", one.tokens) }));
+    const tally = { whole: 0, imports: 0, neither: 0, overDollar: 0 };
+    cases.forEach((one, index) => {
+      const expected = { whole: reached(one.tokens, one.budget, "whole") ? "user" : "open", imports: reached(one.tokens, one.budget, "imports") ? "user" : "open" };
+      // The seed and the index reproduce a failure.
+      expect(verdicts[index], `seed ${SEED}, case ${index}: ${JSON.stringify(one)}`).toEqual(expected);
+      if (expected.whole === "user") tally.whole++;
+      else if (expected.imports === "user") tally.imports++;
+      else tally.neither++;
+      if (spendUnits(one.tokens, one.budget.prices) >= 10n ** 18n) tally.overDollar++;
+    });
+    // Not a loop that only ever finds one answer: every side of each line, on both sides of $1.
+    expect(tally.whole).toBeGreaterThanOrEqual(30);
+    expect(tally.imports).toBeGreaterThanOrEqual(30);
+    expect(tally.neither).toBeGreaterThanOrEqual(30);
+    expect(tally.overDollar).toBeGreaterThanOrEqual(30);
+    expect(cases.length - tally.overDollar).toBeGreaterThanOrEqual(30);
+  });
+
+  it.each([
+    ["text that is not a number", "abc", "22P02"],
+    ["NaN", "NaN", "22023"],
+    ["Infinity", "Infinity", "22023"],
+    ["1e400", "1e400", "22023"],
+  ])("refuses %s as an amount", async (_name, text, code) => {
+    for (const change of [{ p_user_ceiling: text }, { p_price_embed: text }]) {
+      const { data, error } = await admin.rpc("ai_budget_for_job", { ...jobArgs(a, { user: 1 }), ...change });
+      expect(data).toBeNull();
+      expect(error?.code).toBe(code);
+    }
+  });
+});
+
+/** A fixed seed, so a failing case can be run again. */
+const SEED = 76;
+
+/** A small seeded generator (mulberry32): the same cases on every run. */
+function seeded(seed: number) {
+  let state = seed >>> 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  /** A whole number in [0, below). */
+  const big = (below: bigint) => (BigInt(Math.floor(next() * 2 ** 32)) * 2n ** 64n + BigInt(Math.floor(next() * 2 ** 32)) * 2n ** 32n + BigInt(Math.floor(next() * 2 ** 32))) % below;
+  return { next, big };
+}
+
+const UNIT = 10n ** 12n;
+/** Units of 10⁻¹² as a setting's number. */
+const amount = (units: bigint) => Number(`${units / UNIT}.${(units % UNIT).toString().padStart(12, "0")}`);
+
+type ParityCase = { budget: LineBudget; tokens: LineTokens };
+
+/**
+ * Cases on and around both lines, five kinds in turn:
+ *   0. at random near the whole line;
+ *   1. exactly on the whole line, and 2. exactly on the import line, every
+ *      other one a token under it;
+ *   3. prices of up to 12 decimal places, and the ceiling as close under or
+ *      over the spend as the grid allows;
+ *   4. above $1, exactly on a line or under it by less than 50 × 10⁻¹⁸
+ *      dollars, where dividing before comparing rounds up to the line.
+ * Spend runs from about $0.001 to $1,000.
+ */
+function parityCases(seed: number, count: number): ParityCase[] {
+  const random = seeded(seed);
+  const cases: ParityCase[] = [];
+  for (let index = 0; cases.length < count; index++) {
+    const kind = index % 5;
+    if (kind === 4) {
+      cases.push(justUnder(random));
+      continue;
+    }
+    // Prices on the whole grid, or multiples of 4 × 10⁶ units, so that spend is a whole number of both lines' units.
+    const step = kind === 1 || kind === 2 ? 4_000_000n : 1n;
+    const price = () => {
+      if (random.next() < 0.1) return 0n;
+      const top = 10n ** BigInt(4 + Math.floor(random.next() * 12));
+      const units = (random.big(top < 1000n * UNIT ? top : 1000n * UNIT) / step) * step;
+      return units === 0n ? step : units;
+    };
+    const units = [price(), price(), price()];
+    if (!units.some((unit) => unit > 0n)) units[0] = step;
+    const dollars = 10 ** (-3 + random.next() * 5.9);
+    const weights = [random.next(), random.next(), random.next()];
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    const counts = units.map((unit, at) => (unit === 0n ? Math.floor(random.next() * 1_000_000) : Math.min(Number.MAX_SAFE_INTEGER, Math.floor((dollars * 1e18 * (weights[at] / total)) / Number(unit)))));
+    let tokens: LineTokens = { inputTokens: counts[0], outputTokens: counts[1], embeddingTokens: counts[2] };
+    const prices = { describeInput: amount(units[0]), describeOutput: amount(units[1]), embed: amount(units[2]) };
+    const spend = spendUnits(tokens, prices);
+    let ceiling: bigint;
+    if (kind === 0) ceiling = (spend * BigInt(Math.floor(700 + random.next() * 600))) / 1000n / 1_000_000n;
+    else if (kind === 1) ceiling = spend / 1_000_000n;
+    else if (kind === 2) ceiling = spend / 800_000n;
+    else ceiling = spend / (random.next() < 0.5 ? 1_000_000n : 800_000n) + (random.next() < 0.5 ? 0n : 1n);
+    if (ceiling > 1000n * UNIT) continue;
+    if ((kind === 1 || kind === 2) && index % 8 >= 4) {
+      // A token under the line: one fewer of a kind that costs something.
+      const at = units.findIndex((unit, which) => unit > 0n && counts[which] > 0);
+      if (at < 0) continue;
+      const fewer = [...counts];
+      fewer[at] -= 1;
+      tokens = { inputTokens: fewer[0], outputTokens: fewer[1], embeddingTokens: fewer[2] };
+    }
+    cases.push({ budget: { userCeilingUsd: amount(ceiling), prices }, tokens });
+  }
+  return cases;
+}
+
+/**
+ * A ceiling of $1 to $1,000, and a spend `under` units of 10⁻¹⁸ dollars
+ * below one of its lines (0 to 49): output tokens at $1,000 a million make
+ * up most of it, and one input token at a 12-decimal price the rest.
+ */
+function justUnder(random: ReturnType<typeof seeded>): ParityCase {
+  const MAX_PRICE = 1000n * UNIT;
+  const ceiling = UNIT + random.big(MAX_PRICE - UNIT + 1n);
+  const line = ceiling * (random.next() < 0.5 ? 1_000_000n : 800_000n);
+  const under = random.next() < 0.25 ? 0n : 1n + random.big(49n);
+  const outputs = (line - 1n) / MAX_PRICE;
+  const rest = line - outputs * MAX_PRICE;
+  const input = rest > under ? rest - under : rest;
+  return {
+    budget: { userCeilingUsd: amount(ceiling), prices: { describeInput: amount(input), describeOutput: 1000, embed: amount(random.big(MAX_PRICE)) } },
+    tokens: { inputTokens: 1, outputTokens: Number(outputs), embeddingTokens: 0 },
+  };
+}
+
+/** `work` for every item, `size` at a time, answers in order. */
+async function inBatches<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let start = 0; start < items.length; start += size) out.push(...(await Promise.all(items.slice(start, start + size).map(work))));
+  return out;
+}
 
 describe("one account and another", () => {
   it("ai_budget_for_me returns the caller's own counts only, also when the other spent more", async () => {

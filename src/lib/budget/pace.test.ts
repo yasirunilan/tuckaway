@@ -1,24 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
-import { IMPORT_SHARE, importCeilingUsd } from "./args";
+import type { LineBudget, LineTokens } from "./lines";
 import { daysLeft, importPace, MIN_OWN_DESCRIPTIONS, PACE_MAX, readPerItem, type PerItem } from "./pace";
 
 // USE-56: how many imported images a day's 80% holds, for "may take about 2
 // days". Whole images, rounded up, and no number when there is none to give.
+// Spend starts from token counts: at these prices 1,000,000 input tokens are
+// $0.10 and 100,000 output tokens $0.05.
 
 const PRICES = { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 };
 const TYPICAL: PerItem = { tokens: { input: 6000, output: 2000, embed: 1000 }, basis: "typical" };
-const state = (change: Partial<Parameters<typeof importPace>[0]> = {}) => ({ ceilingUsd: 0.3, prices: PRICES, spentUsd: 0, creditOut: false, ...change });
-
-describe("the share", () => {
-  it("is 80% of the ceiling, with no float noise for the database's exact comparison", () => {
-    expect(IMPORT_SHARE).toBe(0.8);
-    expect(importCeilingUsd(0.3)).toBe(0.24);
-    expect(importCeilingUsd(0)).toBe(0);
-    expect(importCeilingUsd(1000)).toBe(800);
-    expect(importCeilingUsd(0.000000000001)).toBe(8e-13);
-  });
+const state = (change: { budget?: Partial<LineBudget>; usage?: Partial<LineTokens>; creditOut?: boolean } = {}) => ({
+  budget: { userCeilingUsd: 0.3, prices: PRICES, ...change.budget },
+  usage: { inputTokens: 0, outputTokens: 0, embeddingTokens: 0, ...change.usage },
+  creditOut: change.creditOut ?? false,
 });
 
 describe("importPace", () => {
@@ -26,7 +22,7 @@ describe("importPace", () => {
     // 6,000 × 0.1 + 2,000 × 0.5 + 1,000 × 0.02 = 1,620 per million: $0.00162 an image.
     // $0.24 / $0.00162 = 148.1, so 149; today $0.24 - $0.10 = $0.14, 86.4, so 87.
     expect(importPace(state(), TYPICAL)).toEqual({ today: 149, perDay: 149, basis: "typical" });
-    expect(importPace(state({ spentUsd: 0.1 }), TYPICAL)).toEqual({ today: 87, perDay: 149, basis: "typical" });
+    expect(importPace(state({ usage: { inputTokens: 1_000_000 } }), TYPICAL)).toEqual({ today: 87, perDay: 149, basis: "typical" });
   });
 
   it("uses the owner's own tokens per item, so a price change moves it at once", () => {
@@ -34,26 +30,34 @@ describe("importPace", () => {
     // 300 + 250 + 8 = 558 per million.
     expect(importPace(state(), own)).toEqual({ today: 431, perDay: 431, basis: "own" });
     // 300 + 500 + 8 = 808 per million: 297.03, so 298.
-    expect(importPace(state({ prices: { ...PRICES, describeOutput: 1 } }), own)).toEqual({ today: 298, perDay: 298, basis: "own" });
+    expect(importPace(state({ budget: { prices: { ...PRICES, describeOutput: 1 } } }), own)).toEqual({ today: 298, perDay: 298, basis: "own" });
   });
 
   it("has nothing left today at 80% and above, and still a day's pace", () => {
-    expect(importPace(state({ spentUsd: 0.24 }), TYPICAL)).toEqual({ today: 0, perDay: 149, basis: "typical" });
-    expect(importPace(state({ spentUsd: 0.3 }), TYPICAL)).toEqual({ today: 0, perDay: 149, basis: "typical" });
-    expect(importPace(state({ spentUsd: 5 }), TYPICAL)?.today).toBe(0);
+    expect(importPace(state({ usage: { outputTokens: 480_000 } }), TYPICAL)).toEqual({ today: 0, perDay: 149, basis: "typical" });
+    expect(importPace(state({ usage: { outputTokens: 600_000 } }), TYPICAL)).toEqual({ today: 0, perDay: 149, basis: "typical" });
+    expect(importPace(state({ usage: { outputTokens: 10_000_000 } }), TYPICAL)?.today).toBe(0);
+  });
+
+  // USE-76: today's room ends exactly where the worker's check holds imports.
+  it("has nothing left today at QA's exact $0.24, and one image one token under it", () => {
+    const qa = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 } };
+    const at = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
+    expect(importPace(state({ budget: qa, usage: at }), TYPICAL)?.today).toBe(0);
+    expect(importPace(state({ budget: qa, usage: { ...at, embeddingTokens: 38_684 } }), TYPICAL)?.today).toBe(1);
   });
 
   it("has no number with a ceiling of 0, prices of 0, or AI credit run out", () => {
-    expect(importPace(state({ ceilingUsd: 0 }), TYPICAL)).toBeNull();
-    expect(importPace(state({ prices: { describeInput: 0, describeOutput: 0, embed: 0 } }), TYPICAL)).toBeNull();
+    expect(importPace(state({ budget: { userCeilingUsd: 0 } }), TYPICAL)).toBeNull();
+    expect(importPace(state({ budget: { prices: { describeInput: 0, describeOutput: 0, embed: 0 } } }), TYPICAL)).toBeNull();
     expect(importPace(state({ creditOut: true }), TYPICAL)).toBeNull();
     expect(importPace(state(), { tokens: { input: 0, output: 0, embed: 0 }, basis: "own" })).toBeNull();
   });
 
   it("reads at least one a day, and never more than the browser takes", () => {
     // A ceiling below the cost of one screenshot reads about one a day (threat 171).
-    expect(importPace(state({ ceilingUsd: 0.001 }), TYPICAL)).toEqual({ today: 1, perDay: 1, basis: "typical" });
-    expect(importPace(state({ ceilingUsd: 1000, prices: { describeInput: 0.000001, describeOutput: 0, embed: 0 } }), TYPICAL)).toEqual({ today: PACE_MAX, perDay: PACE_MAX, basis: "typical" });
+    expect(importPace(state({ budget: { userCeilingUsd: 0.001 } }), TYPICAL)).toEqual({ today: 1, perDay: 1, basis: "typical" });
+    expect(importPace(state({ budget: { userCeilingUsd: 1000, prices: { describeInput: 0.000001, describeOutput: 0, embed: 0 } } }), TYPICAL)).toEqual({ today: PACE_MAX, perDay: PACE_MAX, basis: "typical" });
   });
 });
 

@@ -48,7 +48,7 @@ const CALLS: [name: string, call: (queue: Queue) => Promise<unknown>][] = [
   ["loadItem", (queue) => queue.loadItem(job)],
   ["completeJob", (queue) => queue.completeJob(job, { content: null, embedding: null, ...usage })],
   ["failJob", (queue) => queue.failJob(job, { code: "internal", retryable: true, ...usage })],
-  ["checkBudget", (queue) => queue.checkBudget(job, usage, FAR_CEILINGS)],
+  ["checkBudget", (queue) => queue.checkBudget(job, usage, FAR_CEILINGS, "whole")],
 ];
 
 describe.each([
@@ -150,5 +150,40 @@ describe("the end-of-job answers", () => {
   it("still refuses a word it does not know", async () => {
     await expect(answering("analyzed").failJob(job, { code: "internal", retryable: true, ...usage })).rejects.toBeInstanceOf(QueueError);
     await expect(answering("analyzed").releaseJob(job, release)).rejects.toBeInstanceOf(QueueError);
+  });
+});
+
+// USE-76: the amounts reach the database as exact decimal text, never as a
+// float, and the line is the one the caller named.
+describe("the ceiling check's request", () => {
+  async function sent(line: "whole" | "imports") {
+    const bodies: { url: string; body: unknown }[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      bodies.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify("open"), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const client = createClient("http://127.0.0.1:9", "not-a-real-key", { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch } });
+    const budget = { ...FAR_CEILINGS, userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 } };
+    expect(await createQueue(client).checkBudget(job, { aiInputTokens: 1, aiOutputTokens: 2, embeddingTokens: 3 }, budget, line)).toBe("open");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].url).toMatch(/\/rpc\/ai_budget_for_job$/);
+    return bodies[0].body;
+  }
+
+  it("names the job's own user only, and sends every amount as text", async () => {
+    expect(await sent("whole")).toEqual({
+      p_user_id: job.userId,
+      p_pending_input: 1,
+      p_pending_output: 2,
+      p_pending_embed: 3,
+      p_price_input: "0.150000000000",
+      p_price_output: "0.600000000000",
+      p_price_embed: "0.030000000000",
+      p_user_ceiling: "0.300000000000",
+    });
+  });
+
+  it("sends exactly 80% of the ceiling for the import line", async () => {
+    expect(await sent("imports")).toMatchObject({ p_user_ceiling: "0.2400000000000" });
   });
 });

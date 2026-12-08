@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
 import { AiCallError } from "@/lib/ai/errors";
+import { reached, type Line } from "@/lib/budget/lines";
 
 import type { Enricher } from "./enrichers/types";
 import { MAX_SKIPPED_BACKGROUND_USERS, type ClaimedJob, type ClaimOptions, type JobRelease, type Queue } from "./queue";
@@ -20,13 +21,21 @@ const BOB = uuid(902);
 
 const BUDGET: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
 
+// Spend today, in describe input tokens: at $1 per million, 240,000 is $0.24.
+const AT_80 = 240_000;
+const AT_100 = 300_000;
+const PAST_80 = 250_000;
+
+/** What the database answers for `tokens` against `line`, drawn exactly as it draws it. */
+const verdictFor = (tokens: number, budget: BudgetSettings, line: Line) => (reached({ inputTokens: tokens, outputTokens: 0, embeddingTokens: 0 }, budget, line) ? "user" : "open");
+
 type Row = { job: ClaimedJob; status: "queued" | "running" | "done"; due: boolean };
 
 /**
  * An in-memory queue that claims as the database does for these tests: due
  * queued jobs in order, leaving out the skip list and held users' imports.
- * The ceiling check answers from each user's spend, against the ceiling the
- * worker passed.
+ * The ceiling check answers from each user's spend in tokens, against the
+ * line the worker named.
  */
 function memoryQueue(jobs: { userId: string; priority: 0 | 1 }[], spend: Record<string, number>) {
   const rows: Row[] = jobs.map((job, index) => ({
@@ -35,7 +44,7 @@ function memoryQueue(jobs: { userId: string; priority: 0 | 1 }[], spend: Record<
     due: true,
   }));
   const claims: ClaimOptions[] = [];
-  const checks: { userId: string; priority: 0 | 1; ceiling: number }[] = [];
+  const checks: { userId: string; priority: 0 | 1; line: Line }[] = [];
   const releases: { job: ClaimedJob; release: JobRelease }[] = [];
   const claimedIds: string[] = [];
   const queue: Queue = {
@@ -74,9 +83,9 @@ function memoryQueue(jobs: { userId: string; priority: 0 | 1 }[], spend: Record<
     async readFile() {
       return { status: "missing" };
     },
-    async checkBudget(job, _pending, budget) {
-      checks.push({ userId: job.userId, priority: job.priority, ceiling: budget.userCeilingUsd });
-      return (spend[job.userId] ?? 0) >= budget.userCeilingUsd ? "user" : "open";
+    async checkBudget(job, _pending, budget, line) {
+      checks.push({ userId: job.userId, priority: job.priority, line });
+      return verdictFor(spend[job.userId] ?? 0, budget, line);
     },
     async recordCredit() {},
   };
@@ -121,15 +130,15 @@ describe("which line a job is checked against", () => {
     await run(memory);
     // Twice each: before the enricher and before the describe call.
     expect(memory.checks).toEqual([
-      { userId: ALICE, priority: 1, ceiling: 0.24 },
-      { userId: ALICE, priority: 1, ceiling: 0.24 },
-      { userId: ALICE, priority: 0, ceiling: 0.3 },
-      { userId: ALICE, priority: 0, ceiling: 0.3 },
+      { userId: ALICE, priority: 1, line: "imports" },
+      { userId: ALICE, priority: 1, line: "imports" },
+      { userId: ALICE, priority: 0, line: "whole" },
+      { userId: ALICE, priority: 0, line: "whole" },
     ]);
   });
 
   it("holds an imported image at 80%, gives its attempt back with no wait, counts nothing, and still reads the user's note", async () => {
-    const memory = memoryQueue([{ userId: ALICE, priority: 1 }, { userId: ALICE, priority: 0 }], { [ALICE]: 0.25 });
+    const memory = memoryQueue([{ userId: ALICE, priority: 1 }, { userId: ALICE, priority: 0 }], { [ALICE]: PAST_80 });
     const { calls, result } = await run(memory);
     expect(memory.releases).toEqual([{ job: expect.objectContaining({ priority: 1 }), release: HELD }]);
     // Not the next UTC day, and no wrong-setting answer counted (USE-52).
@@ -142,10 +151,10 @@ describe("which line a job is checked against", () => {
   });
 
   it("reads an imported image just under 80%, and holds one at exactly 80%", async () => {
-    const under = memoryQueue([{ userId: ALICE, priority: 1 }], { [ALICE]: 0.2399 });
+    const under = memoryQueue([{ userId: ALICE, priority: 1 }], { [ALICE]: AT_80 - 1 });
     await run(under);
     expect(under.rows[0].status).toBe("done");
-    const at = memoryQueue([{ userId: ALICE, priority: 1 }], { [ALICE]: 0.24 });
+    const at = memoryQueue([{ userId: ALICE, priority: 1 }], { [ALICE]: AT_80 });
     await run(at);
     expect(at.releases.map((entry) => entry.release.code)).toEqual(["ai_ceiling_import"]);
   });
@@ -171,7 +180,7 @@ describe("the run's list of held imports", () => {
         { userId: ALICE, priority: 0 },
         { userId: BOB, priority: 1 },
       ],
-      { [ALICE]: 0.25 },
+      { [ALICE]: PAST_80 },
     );
     await run(memory);
     // The first claim had no list; every later one names Alice.
@@ -190,7 +199,7 @@ describe("the run's list of held imports", () => {
         { userId: ALICE, priority: 1 },
         { userId: ALICE, priority: 0 },
       ],
-      { [ALICE]: 0.25 },
+      { [ALICE]: PAST_80 },
     );
     // Two jobs a round: both imports are claimed together, before the list exists.
     await run(memory, { runConcurrency: 2 });
@@ -198,8 +207,8 @@ describe("the run's list of held imports", () => {
     // At most one check per import, and the note is checked at the whole ceiling.
     expect(importChecks.length).toBeLessThanOrEqual(2);
     expect(memory.checks.filter((check) => check.priority === 0)).toEqual([
-      { userId: ALICE, priority: 0, ceiling: 0.3 },
-      { userId: ALICE, priority: 0, ceiling: 0.3 },
+      { userId: ALICE, priority: 0, line: "whole" },
+      { userId: ALICE, priority: 0, line: "whole" },
     ]);
     expect(memory.releases.map((entry) => entry.release)).toEqual([HELD, HELD]);
   });
@@ -210,7 +219,7 @@ describe("the run's list of held imports", () => {
         { userId: ALICE, priority: 0 },
         { userId: ALICE, priority: 1 },
       ],
-      { [ALICE]: 0.3 },
+      { [ALICE]: AT_100 },
     );
     await run(memory);
     expect(memory.releases.map((entry) => entry.release.code)).toEqual(["ai_ceiling_user"]);
@@ -224,7 +233,7 @@ describe("the run's list of held imports", () => {
     const users = Array.from({ length: MAX_SKIPPED_BACKGROUND_USERS + 1 }, (_, index) => uuid(1000 + index));
     const memory = memoryQueue(
       users.map((userId) => ({ userId, priority: 1 as const })),
-      Object.fromEntries(users.map((userId) => [userId, 0.25])),
+      Object.fromEntries(users.map((userId) => [userId, PAST_80])),
     );
     await run(memory, { runConcurrency: 4 });
     expect(memory.claims.every((claim) => claim.skipBackgroundUsers.length <= MAX_SKIPPED_BACKGROUND_USERS)).toBe(true);
@@ -243,10 +252,10 @@ describe("the settings probe (USE-52)", () => {
     const spend: Record<string, number> = {};
     const checkBudget = memory.queue.checkBudget;
     let seen = 0;
-    memory.queue.checkBudget = async (job, pending, budget) => {
+    memory.queue.checkBudget = async (job, pending, budget, line) => {
       seen += 1;
-      if (seen > 2) spend[job.userId] = 0.25;
-      return (spend[job.userId] ?? 0) >= budget.userCeilingUsd ? "user" : (await checkBudget(job, pending, budget));
+      if (seen > 2) spend[job.userId] = PAST_80;
+      return verdictFor(spend[job.userId] ?? 0, budget, line) === "user" ? "user" : await checkBudget(job, pending, budget, line);
     };
     const ai = countingAi(() => {
       throw new AiCallError({ kind: "config", setting: "key" });

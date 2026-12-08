@@ -4,6 +4,7 @@ import type { AiAdapter } from "@/lib/ai/adapter";
 import { BudgetConfigError, readBudgetSettings, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { AiCallError } from "@/lib/ai/errors";
+import type { Line } from "@/lib/budget/lines";
 
 import { CEILING_UNKNOWN_HOLD_SECONDS } from "./enrich";
 import type { Enricher } from "./enrichers/types";
@@ -18,7 +19,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 const ALICE = uuid(901);
 const BOB = uuid(902);
 
-type Check = { userId: string; pending: TokenUsage; budget: BudgetSettings };
+type Check = { userId: string; pending: TokenUsage; budget: BudgetSettings; line: Line };
 type Answer = BudgetVerdict | "throw";
 type CreditState = Parameters<Queue["recordCredit"]>[0];
 
@@ -64,9 +65,9 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
     async readFile() {
       return { status: "missing" };
     },
-    async checkBudget(job, pendingTokens, budget) {
+    async checkBudget(job, pendingTokens, budget, line) {
       const nth = checks.filter((check) => check.userId === job.userId).length;
-      checks.push({ userId: job.userId, pending: pendingTokens, budget });
+      checks.push({ userId: job.userId, pending: pendingTokens, budget, line });
       const verdict = answer(job.userId, nth);
       if (verdict === "throw") throw new Error("database down");
       return verdict;
@@ -136,7 +137,7 @@ describe("the ceiling at the start of a job", () => {
     expect(memory.completed).toEqual([]);
     expect(memory.releases).toHaveLength(1);
     expect(memory.releases[0].release).toEqual({ code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true, ...NO_TOKENS });
-    expect(memory.checks).toEqual([{ userId: ALICE, pending: NO_TOKENS, budget: FAR_CEILINGS }]);
+    expect(memory.checks).toEqual([{ userId: ALICE, pending: NO_TOKENS, budget: FAR_CEILINGS, line: "whole" }]);
     // A user's own ceiling does not stop the run.
     expect(result).toMatchObject({ status: "ok", claimed: 1, released: 1 });
     expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", outcome: "released", errorCode: "ai_ceiling_user" }));
