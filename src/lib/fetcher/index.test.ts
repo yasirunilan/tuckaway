@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  checkUrl,
   createPageFetcher,
   FETCH_LIMITS,
   TransportError,
@@ -374,6 +375,26 @@ describe("fetchPage, redirects", () => {
   it("reports a redirect with no Location as bad_redirect", async () => {
     const { fetchPage } = setup({ dns, request: () => redirectTo(undefined) });
     expect(await fetchPage("http://example.com/")).toEqual({ ok: false, reason: "bad_redirect", retryable: false });
+  });
+
+  // USE-57 stores the final address with the item, so it must be the last
+  // hop the fetcher was allowed to reach and nothing else.
+  it.each([
+    ["no redirect", [], "https://example.com/start#part"],
+    ["one redirect", ["https://other.example/b"], "https://other.example/b"],
+    ["a relative one", ["../c?d=1#x"], "https://example.com/c?d=1#x"],
+    ["five, across hosts", ["/1", "https://other.example/2", "http://example.com/3", "//other.example/4", "/5"], "http://other.example/5"],
+    ["a name outside ASCII", ["https://bücher.example/k"], "https://xn--bcher-kva.example/k"],
+  ])("on success, after %s, ends at the last address it asked for, which passes the address check", async (_label, hops, expected) => {
+    const { fetchPage, requests } = setup({
+      dns: { ...dns, "xn--bcher-kva.example": [OTHER_V4] },
+      request: (_request, call) => (call <= hops.length ? redirectTo(hops[call - 1]) : respond()),
+    });
+    const page = await fetchPage("https://example.com/start#part");
+    if (!page.ok) throw new Error(`expected a page, got ${page.reason}`);
+    expect(page.finalUrl).toBe(expected);
+    expect(page.finalUrl).toBe(requests.at(-1)?.url.href);
+    expect(checkUrl(page.finalUrl).ok).toBe(true);
   });
 });
 

@@ -38,9 +38,11 @@ import { EditTitleAndTags } from "./edit-sheet";
 // - Every saved string is drawn as a text node, through React's escaping.
 //   Never as markup, and never in a class, a style, an id, a title, an alt
 //   text, an aria-label or the document's title.
-// - Saved data reaches exactly two attributes, each through one function: the
-//   "Open link" href (`linkTarget`, which is `safeHttpUrl`) and the picture's
-//   src (`safeStorageUrl`, applied by the server and again by the browser).
+// - Saved data reaches exactly three attributes, each through one function:
+//   the href of the saved address's "Open" and of the "Open" for the address
+//   it led to (`linkTarget`, which is `safeHttpUrl`, applied to each address
+//   on its own), and the picture's src (`safeStorageUrl`, applied by the
+//   server and again by the browser).
 // - A name for screen readers that includes saved data, such as the host in
 //   "Open link to example.com in a new tab", is made of text nodes: the
 //   visible words plus visually hidden ones inside the control.
@@ -219,7 +221,7 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
       {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "check" ? focusTo : null} /> : null}
       {item.status === "failed" ? <FailedBlock item={item} owner={owner} paused={retryPaused === true} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
       {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
-      {item.kind === "link" && item.url ? <LinkBlock address={item.url} /> : null}
+      {item.kind === "link" && item.url ? <LinkBlock address={item.url} finalUrl={item.finalUrl} /> : null}
       {item.note ? (
         <section className={BLOCK}>
           <LongText label="Your note" what="of your note" start={item.note} more={false} bodyClass="text-body" settle={settle} />
@@ -679,19 +681,57 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
 }
 
 /**
- * Where a saved link goes, shown before it is opened. The host and the button
- * come from one parsed address, so what is shown is where it leads. The
- * address itself is text and never a link.
+ * Where a saved link goes, shown before it is opened, and, when the link led
+ * somewhere else when it was read, that address too (USE-57). The saved
+ * address keeps the main button: the one it led to was chosen by the page
+ * (threat 187).
  */
-function LinkBlock({ address }: { address: string }) {
+function LinkBlock({ address, finalUrl }: { address: string; finalUrl: string | null }) {
+  const [announcement, setAnnouncement] = useState("");
+  const announce = (text: string) => setAnnouncement((before) => said(before, text));
+  return (
+    <section className={BLOCK}>
+      <h2 className="sr-only">Link</h2>
+      <AddressPart address={address} part={finalUrl === null ? "only" : "saved"} announce={announce} />
+      {finalUrl === null ? null : (
+        <>
+          {/* Says when and how the address was found, and never that it was checked. */}
+          <h3 className="mt-5 text-label font-medium text-muted">When Tuckaway read this link, it led to:</h3>
+          <AddressPart address={finalUrl} part="final" announce={announce} />
+        </>
+      )}
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+    </section>
+  );
+}
+
+/**
+ * Which address a part of the link block shows: the saved one when it is the
+ * only one, the saved one above the address it led to, or that address.
+ */
+type AddressRole = "only" | "saved" | "final";
+
+// Fixed words that end the name of "Show full address" for screen readers,
+// after the visible words, so the two parts' buttons can be told apart.
+const SHOW_FULL_NAME: Record<AddressRole, string> = { only: "", saved: " of the link you saved", final: " it led to" };
+
+/**
+ * One address of the link block: its host, the address itself, its own
+ * "Open" and its own copy button. The host, the link and the text shown and
+ * copied all come from one parse of this address, never of the other one.
+ * The address itself is text and never a link.
+ */
+function AddressPart({ address, part, announce }: { address: string; part: AddressRole; announce(text: string): void }) {
   const target = linkTarget(address);
   // One address everywhere: what is shown, what the button opens and what
-  // "Copy link" copies.
+  // the copy button copies.
   const written = writtenAddress(address);
   const short = shortAddress(written);
   const [full, setFull] = useState(false);
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
-  const [announcement, setAnnouncement] = useState("");
+  const final = part === "final";
 
   useEffect(() => {
     if (copy === "idle") return;
@@ -699,69 +739,90 @@ function LinkBlock({ address }: { address: string }) {
     return () => clearTimeout(timer);
   }, [copy]);
 
-  async function copyLink() {
+  async function copyAddress() {
     try {
       // What the address line shows, as plain text.
       await navigator.clipboard.writeText(written);
       setCopy("copied");
-      setAnnouncement((before) => said(before, "Link copied"));
+      announce(final ? "Address copied" : "Link copied");
     } catch {
       setCopy("failed");
     }
   }
 
   return (
-    <section className={BLOCK}>
-      <h2 className="sr-only">Link</h2>
+    <>
       {target ? (
-        <p className="text-body font-medium wrap-anywhere">
+        <p className={`text-body font-medium wrap-anywhere ${final ? "mt-2" : ""}`}>
           <bdi>{target.host}</bdi>
         </p>
       ) : null}
       {/* Left to right and on its own, so nothing in the address can reorder the text around it. */}
-      <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : ""}`}>
+      <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : final ? "mt-2" : ""}`}>
         <bdi>{full || short === null ? written : short}</bdi>
         {short === null ? null : (
           <>
             {" "}
             <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center text-label font-medium text-accent underline ${FOCUS}`}>
               {full ? "Show less" : "Show full address"}
+              {SHOW_FULL_NAME[part] ? <span className="sr-only">{SHOW_FULL_NAME[part]}</span> : null}
             </button>
           </>
         )}
       </p>
+      {target && final ? <p className="mt-2 text-meta text-muted">Opening the link yourself may lead somewhere else.</p> : null}
       {target ? (
-        // The only link out of the app. It opens in a new tab that cannot
-        // reach this one, and the site it opens is told nothing about where
-        // the visitor came from.
+        // A link out of the app. It opens in a new tab that cannot reach this
+        // one, and the site it opens is told nothing about where the visitor
+        // came from. The saved address has the filled button; the one it led
+        // to has the outlined one.
         <a
           href={target.href}
           target="_blank"
           rel="noopener noreferrer"
           referrerPolicy="no-referrer"
-          className={`mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-body font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover md:w-auto md:min-w-48 ${FOCUS}`}
+          className={
+            final
+              ? `mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${FOCUS}`
+              : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover md:w-auto md:min-w-48 ${FOCUS}`
+          }
         >
-          <span>
-            Open link
-            <span className="sr-only">
-              {" "}
-              to <bdi>{target.host}</bdi> in a new tab
+          {part === "only" ? (
+            <span>
+              Open link
+              <span className="sr-only">
+                {" "}
+                to <bdi>{target.host}</bdi> in a new tab
+              </span>
             </span>
-          </span>
-          <ExternalLinkIcon />
+          ) : (
+            // Two ways out: each names, in words, the host it opens.
+            <span className="min-w-0 wrap-anywhere">
+              Open <bdi>{target.host}</bdi>
+              <span className="sr-only">{final ? ", where it led, in a new tab" : ", the link you saved, in a new tab"}</span>
+            </span>
+          )}
+          <ExternalLinkIcon className="shrink-0" />
         </a>
       ) : (
         <p className="mt-1 text-meta text-muted">This address can&apos;t be opened from here.</p>
       )}
       <div className="mt-1">
-        <Button variant="text" onClick={() => void copyLink()}>
-          {copy === "copied" ? "Copied" : copy === "failed" ? "Couldn't copy" : "Copy link"}
+        <Button variant="text" onClick={() => void copyAddress()}>
+          {copy === "copied" ? (
+            "Copied"
+          ) : copy === "failed" ? (
+            "Couldn't copy"
+          ) : final ? (
+            <>
+              Copy address<span className="sr-only"> it led to</span>
+            </>
+          ) : (
+            "Copy link"
+          )}
         </Button>
       </div>
-      <p role="status" className="sr-only">
-        {announcement}
-      </p>
-    </section>
+    </>
   );
 }
 

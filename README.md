@@ -252,6 +252,7 @@ Each item, oldest first:
 | `status` | `pending` (not read yet), `ready` or `failed` |
 | `createdAt`, `updatedAt` | ISO 8601, UTC, six digits of fraction |
 | `url` | The saved address, for links; otherwise null |
+| `finalUrl` | For a link, the address it led to when the app last read it, after following redirects, when that differs from `url`; otherwise null (USE-57). Chosen by the page, not by you: opening the link yourself may lead somewhere else. Added within version 1 |
 | `note` | The owner's note, or null |
 | `analyze` | False when the item was saved with "Don't analyze" |
 | `image` | Null for links and notes. For an image: `part` and `bytes` (null when not in the export; `bytes` is the stored file's size when the export started; the exported file's size can differ, and is in `images.json`), `missing` (true when storage had no file when the export was planned) and `leftOut` (true in an export without images). The file and its exported size are in that part's `images.json` |
@@ -261,7 +262,7 @@ Each item, oldest first:
 - `images/<item id>.<ext>`: each image as it was stored, without location, time or device details, comments or thumbnails (USE-58). The picture itself is not recompressed: the browser cleans each image with the worker's own code before writing it, so even an image the worker has not reached yet is exported clean. The extension comes from the file's own bytes: `jpg`, `png` or `webp`.
 - `images.json`, in each part with images: `{ "part": n, "images": [{ "id", "file", "type", "bytes" }] }`, with each file's exported size.
 - `missing.json`, in a part where images were left out: `{ "part": n, "missing": [item ids] }`: images planned for that part that are not in it, because their files didn't download completely after three tries, or are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them couldn't be removed. Such a file is never exported as it is. Their items are still in `items.json`.
-- `bookmarks.html`: the links in the Netscape bookmark format that Chrome, Firefox, Safari and Edge import, in one folder named Tuckaway. The title is your title when you gave one, else the description's title, or the address; the tags are those the item page shows.
+- `bookmarks.html`: the links in the Netscape bookmark format that Chrome, Firefox, Safari and Edge import, in one folder named Tuckaway, each at its saved address. The title is your title when you gave one, else the description's title, or the address; the tags are those the item page shows.
 
 Not in the export: the account id, capture tokens and their hashes or labels, file paths, imports, search text and embeddings, the job queue and worker state, usage counters, settings, and deleted items. Items saved after the export started are not in it, and an image deleted during an export ends up in `missing.json`.
 

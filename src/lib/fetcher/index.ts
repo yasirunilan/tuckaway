@@ -18,7 +18,9 @@ import {
 } from "./types";
 import { checkUrl } from "./url";
 
-export { FETCH_LIMITS, TransportError };
+// `checkUrl` is pure and asks no DNS. The link enricher uses it as a second
+// check of the final address the fetcher returns.
+export { checkUrl, FETCH_LIMITS, TransportError };
 export type {
   FetchFailureReason,
   FetchLimits,

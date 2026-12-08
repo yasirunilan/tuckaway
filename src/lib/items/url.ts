@@ -41,3 +41,46 @@ export function safeStorageUrl(value: unknown, storageBase: string): string | nu
   if (!url || !base || url.origin !== base.origin) return null;
   return url.href;
 }
+
+/** The longest final address an item keeps. The database's check `items_final_url_shape` has the same limit. */
+export const FINAL_URL_MAX_LENGTH = 2048;
+// The database's check `items_final_url_shape` uses this same pattern. The
+// URL parser prints an address in ASCII, so a parsed address always fits it;
+// anything with a space, a control character or a letter outside ASCII does
+// not.
+const FINAL_URL_SHAPE = /^https?:\/\/[!-~]+$/;
+
+/**
+ * Whether the column `items.final_url` would take `value`. The worker stores
+ * null in place of a value that would not fit, so the database's check never
+ * fails a job. A test holds this rule and the check equal.
+ */
+export function fitsFinalUrlColumn(value: unknown): value is string {
+  return typeof value === "string" && value.length <= FINAL_URL_MAX_LENGTH && FINAL_URL_SHAPE.test(value);
+}
+
+/** The address without its fragment, as the parser prints it, or null when it cannot be parsed. */
+function withoutFragment(value: unknown): string | null {
+  if (typeof value !== "string" || value === "") return null;
+  try {
+    const url = new URL(value);
+    url.hash = "";
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The address a link led to, when it is worth keeping or showing: `final`
+ * when it differs from `saved`, otherwise null. Two addresses are the same
+ * when the parser prints them alike once the fragment is removed: no
+ * redirect, a redirect back to the same page, and a saved `#section` that a
+ * redirect dropped. `http` to `https`, `www.` and a trailing slash count as
+ * different, because they are. A `final` that cannot be parsed is null.
+ */
+export function finalAddress(saved: unknown, final: unknown): string | null {
+  const finalPage = withoutFragment(final);
+  if (finalPage === null) return null;
+  return finalPage === withoutFragment(saved) ? null : (final as string);
+}

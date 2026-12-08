@@ -295,7 +295,7 @@ describe("runWorker", () => {
     expect(describes).toBe(1);
     expect(memory.failures).toEqual([]);
     expect(memory.completed[0].result).toEqual({
-      content: { title: "T", summary: "S", itemType: "note", tags: ["a"], extractedText: null, model: "test/describe" },
+      content: { title: "T", summary: "S", itemType: "note", tags: ["a"], extractedText: null, model: "test/describe", finalUrl: null },
       embedding: null,
       aiInputTokens: 10,
       aiOutputTokens: 5,

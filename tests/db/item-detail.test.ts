@@ -103,6 +103,9 @@ async function seed(name: string): Promise<User> {
   if (text.error) throw new Error(`seed: ${text.error.message}`);
   const image = await admin.from("item_content").insert({ item_id: user.imageItemId, user_id: user.id, title: `${name} picture`, summary: `${name} picture summary`, tags: [], extracted_text: `${name} text in picture` });
   if (image.error) throw new Error(`seed: ${image.error.message}`);
+  // Where the link led when it was read (USE-57).
+  const final = await admin.from("items").update({ final_url: `https://${name}-landed.example/final` }).eq("id", user.itemId).eq("user_id", user.id);
+  if (final.error) throw new Error(`seed: ${final.error.message}`);
   return { ...user, jar: await signIn(user), name };
 }
 
@@ -176,6 +179,18 @@ describe("GET /api/items/[id]", () => {
     expect(Array.from(body.item.text.start as string)).toHaveLength(1200);
     expect(body.item.text.more).toBe(true);
     expectNothingOf(b, text);
+  });
+
+  it("gives the address a link led to to its owner only (USE-57)", async () => {
+    const mine = await (await ask("detail", a, a.itemId)).json();
+    expect(mine.item).toMatchObject({ url: "https://example.com/alice", finalUrl: "https://alice-landed.example/final" });
+    const theirs = await (await ask("detail", b, b.itemId)).json();
+    expect(theirs.item.finalUrl).toBe("https://bob-landed.example/final");
+    // Asked by A for B's link: the same answer as for an item that does not exist.
+    const asked = await ask("detail", a, b.itemId);
+    expect(asked.status).toBe(404);
+    expect(await asked.text()).not.toContain("bob-landed");
+    expect(JSON.stringify(mine)).not.toContain("bob-landed");
   });
 
   it("gives each user their own, so the test above cannot pass on an empty database", async () => {
