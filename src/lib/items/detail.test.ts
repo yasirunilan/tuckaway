@@ -111,6 +111,7 @@ describe("toItemDetail", () => {
       titleChanged: false,
       tagsChanged: false,
       url: "https://example.com/page",
+      finalUrl: null,
       note: "my note",
       summary: "A summary",
       tags: ["one", "two"],
@@ -137,7 +138,27 @@ describe("toItemDetail", () => {
     expect(sent).not.toContain("file_path");
     expect(detail.text).toEqual({ start: "x".repeat(1200), more: true });
     expect(detail.image).toEqual({ url: `${STORAGE}/signed` });
-    expect(Object.keys(detail).sort()).toEqual(["createdAt", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "url"]);
+    expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "url"]);
+  });
+
+  it("sends the address a link led to only when it differs from the saved one (USE-57)", () => {
+    expect(toItemDetail(stored({ final_url: "https://www.example.com/landing" })).finalUrl).toBe("https://www.example.com/landing");
+    // The same page, with or without a fragment, is no second address.
+    expect(toItemDetail(stored({ final_url: "https://example.com/page" })).finalUrl).toBeNull();
+    expect(toItemDetail(stored({ final_url: "https://example.com/page#top" })).finalUrl).toBeNull();
+    expect(toItemDetail(stored({ final_url: null })).finalUrl).toBeNull();
+    expect(toItemDetail(stored({ final_url: undefined })).finalUrl).toBeNull();
+    // Links only, whatever a row holds.
+    expect(toItemDetail(stored({ kind: "note", final_url: "https://www.example.com/landing" })).finalUrl).toBeNull();
+    // Found by the fetcher, not written by a model: "don't analyze" does not hide it.
+    expect(toItemDetail(stored({ skip_ai: true, final_url: "https://www.example.com/landing" })).finalUrl).toBe("https://www.example.com/landing");
+  });
+
+  it("reads the address a link led to with the item, by name", async () => {
+    const { supabase, calls } = fakeSupabase({ rows: [storedRow({ final_url: "https://www.example.com/landing" })] });
+    const row = await loadItem(supabase, USER, ID);
+    expect(calls.columns[0].split(", ")).toContain("final_url");
+    expect(row && toItemDetail(row).finalUrl).toBe("https://www.example.com/landing");
   });
 
   it("gives an image item its picture entry even when no link could be made, and no other kind one", () => {

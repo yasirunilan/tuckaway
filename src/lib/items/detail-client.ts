@@ -42,7 +42,7 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
   if (typeof item.kind !== "string" || !KINDS.includes(item.kind)) return null;
   if (typeof item.status !== "string" || !STATUSES.includes(item.status)) return null;
   if (typeof item.titleChanged !== "boolean" || typeof item.tagsChanged !== "boolean") return null;
-  if (!textOrNull(item.title) || !textOrNull(item.url) || !textOrNull(item.note) || !textOrNull(item.summary) || !textOrNull(item.tokenLabel)) return null;
+  if (!textOrNull(item.title) || !textOrNull(item.url) || !textOrNull(item.finalUrl) || !textOrNull(item.note) || !textOrNull(item.summary) || !textOrNull(item.tokenLabel)) return null;
   if (!Array.isArray(item.tags) || !item.tags.every((tag) => typeof tag === "string")) return null;
 
   let text: ItemDetail["text"] = null;
@@ -67,6 +67,7 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
     titleChanged: item.titleChanged,
     tagsChanged: item.tagsChanged,
     url: item.url,
+    finalUrl: item.finalUrl,
     note: item.note,
     summary: item.summary,
     tags: item.tags as string[],

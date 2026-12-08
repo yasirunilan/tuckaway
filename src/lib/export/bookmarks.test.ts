@@ -13,6 +13,7 @@ function link(change: Partial<ExportRecord> = {}, description: Partial<NonNullab
     createdAt: "2026-12-05T09:24:52.000000Z",
     updatedAt: "2026-12-06T00:00:00.000000Z",
     url: "https://example.com/a",
+    finalUrl: null,
     note: null,
     analyze: true,
     image: null,
@@ -29,6 +30,12 @@ describe("bookmarks.html", () => {
     expect(file).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'">`);
     expect(file).toContain("<DT><H3>Tuckaway</H3>");
     expect(file).toContain(`<DT><A HREF="https://example.com/a" ADD_DATE="${Date.parse("2026-12-05T09:24:52Z") / 1000}" LAST_MODIFIED="${Date.parse("2026-12-06T00:00:00Z") / 1000}">Title</A>`);
+  });
+
+  it("keeps the saved address, never the one the link led to (USE-57)", () => {
+    const line = bookmarkLine(link({ finalUrl: "https://elsewhere.example/landing" }));
+    expect(line).toContain(`HREF="https://example.com/a"`);
+    expect(line).not.toContain("elsewhere.example");
   });
 
   it("escapes markup in titles, notes and tags, and in the address", () => {

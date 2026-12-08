@@ -1,4 +1,5 @@
-import { fetchPage, type FetchPage } from "@/lib/fetcher";
+import { checkUrl, fetchPage, type FetchPage } from "@/lib/fetcher";
+import { finalAddress, fitsFinalUrlColumn, safeHttpUrl } from "@/lib/items/url";
 import { cutText } from "@/lib/text";
 
 import { EnrichError } from "../errors";
@@ -12,6 +13,19 @@ function hostOf(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The address the page led to, to store with the item, or null. The fetcher
+ * returns only the last hop it was allowed to reach, so this is a second
+ * line: the address must pass the fetcher's own address check, the rule the
+ * item page opens links by, and the column's own rule. A value that fails is
+ * dropped, not refused: the job still completes, and the database's check
+ * is never what stops it. Null too when it is the saved address.
+ */
+export function keptFinalUrl(saved: string, final: unknown): string | null {
+  if (typeof final !== "string" || !checkUrl(final).ok || !safeHttpUrl(final) || !fitsFinalUrlColumn(final)) return null;
+  return finalAddress(saved, final);
 }
 
 /**
@@ -42,8 +56,9 @@ export function createLinkEnricher(fetchSafely: FetchPage): Enricher {
 
     return {
       // The address the user saved, not the one the page redirected to: the
-      // final address is chosen by the page.
+      // final address is chosen by the page (threats 42 and 187).
       input: { kind: "text", source: "page", text: about, url },
+      finalUrl: keptFinalUrl(url, page.finalUrl),
       // null, not left out: for a link the stored text is the page's own or
       // nothing. A reply from the model never fills that column.
       extractedText: text || null,

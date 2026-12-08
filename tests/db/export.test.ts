@@ -80,6 +80,8 @@ async function seed(name: string): Promise<Seeded> {
   const orphanPath = `${id}/${randomUUID()}.png`;
   await must(admin.storage.from("items").upload(orphanPath, PNG, { contentType: "image/png" }), "orphan");
   await must(admin.from("item_content").update({ title: `${marker} title`, extracted_text: `${marker} text` }).eq("item_id", user.itemId).select("item_id"), "marker content");
+  // Where the described link led when it was read (USE-57).
+  await must(admin.from("items").update({ final_url: `https://landed.example/${marker}/final` }).eq("id", user.itemId).select("id"), "final address");
   // Nothing is left for another run's worker to claim.
   await must(admin.from("jobs").delete().eq("user_id", id).select("id"), "jobs");
   const session = await signIn(user);
@@ -220,6 +222,20 @@ describe("the items pages", () => {
     }
     // The described link carries its description, with the marker: the check above is not passing on an empty export.
     expect(JSON.stringify(items.find((item) => item.id === a.itemId))).toContain(`${a.marker} title`);
+  });
+
+  it("carry the address a link led to, for the owner's own links only (USE-57)", async () => {
+    const finalOf = async (user: Seeded) => {
+      const { items } = await allPages(user, (await json(await ask("plan", user))).asOf);
+      return { items, final: new Map(items.map((item) => [item.id, (item as unknown as { finalUrl: string | null }).finalUrl])) };
+    };
+    const mine = await finalOf(a);
+    expect(mine.final.get(a.itemId)).toBe(`https://landed.example/${a.marker}/final`);
+    expect(mine.final.get(a.noteId)).toBeNull();
+    expect(mine.final.get(a.imageItemId)).toBeNull();
+    // B's export holds B's, so A's export not holding it is not an empty answer.
+    expect((await finalOf(b)).final.get(b.itemId)).toBe(`https://landed.example/${b.marker}/final`);
+    expect(JSON.stringify(mine.items)).not.toContain(b.marker);
   });
 
   it("give an item marked \"don't analyze\" no description, though one was stored (threat 64)", async () => {

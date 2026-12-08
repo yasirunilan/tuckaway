@@ -34,6 +34,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     titleChanged: false,
     tagsChanged: false,
     url: "https://www.example.com/page",
+    finalUrl: null,
     note: null,
     summary: null,
     tags: [],

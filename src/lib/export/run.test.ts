@@ -26,6 +26,7 @@ function row(n: number, kind: ExportRow["kind"]): ExportRow {
     createdAt: ASOF,
     updatedAt: ASOF,
     url: kind === "link" ? `https://example.com/${n}` : null,
+    finalUrl: null,
     note: kind === "note" ? `note ${n}` : null,
     analyze: true,
     description: null,

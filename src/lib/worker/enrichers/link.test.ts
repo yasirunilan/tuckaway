@@ -81,7 +81,14 @@ describe("the link enricher, a reachable page", () => {
 
     expect(web.requested).toHaveLength(2);
     expect(enriched.input).toMatchObject({ kind: "text", source: "page", url: "https://short.test/x" });
-    expect(JSON.stringify(enriched)).not.toContain("SENTINEL");
+    // Kept with the item (USE-57), and in nothing a model is sent or embeds.
+    expect(enriched.finalUrl).toBe("https://bread.test/landing-SENTINEL?token=SENTINEL");
+    expect(JSON.stringify({ ...enriched, finalUrl: undefined })).not.toContain("SENTINEL");
+  });
+
+  it("keeps no final address when the page was not redirected", async () => {
+    const web = createFakeWeb({ "https://bread.test/sourdough": { body: ARTICLE } });
+    expect((await createLinkEnricher(web.fetchPage)(link("https://bread.test/sourdough#method"), live())).finalUrl).toBeNull();
   });
 
   it("passes the job's signal to the fetcher", async () => {
@@ -100,6 +107,51 @@ describe("the link enricher, a reachable page", () => {
     const enriched = await createLinkEnricher(web.fetchPage)(link("https://notes.test/todo.txt"), live());
     expect(enriched.fallback.title).toBe("y".repeat(80));
     expect(enriched.extractedText).toBe(`${"y".repeat(100)}\nsecond line`);
+  });
+});
+
+describe("the link enricher's check of the final address (USE-57)", () => {
+  /** A fetcher that reads the page and says it ended at `finalUrl`, whatever that is. */
+  const endingAt = (finalUrl: string): FetchPage => async () => ({ ok: true, finalUrl, kind: "text", title: "T", description: null, text: "page", truncated: false, redirects: 1 });
+  const keptFor = async (finalUrl: string) => (await createLinkEnricher(endingAt(finalUrl))(link("https://short.test/x"), live())).finalUrl;
+
+  it("keeps a public address the fetcher reached", async () => {
+    expect(await keptFor("https://www.example.com/landing?x=1")).toBe("https://www.example.com/landing?x=1");
+    expect(await keptFor(`https://example.com/${"a".repeat(2048 - "https://example.com/".length)}`)).toHaveLength(2048);
+  });
+
+  it.each([
+    ["a loopback address", "http://127.0.0.1/admin"],
+    ["the metadata address", "http://169.254.169.254/latest/meta-data/"],
+    ["a private address", "http://10.0.0.7/"],
+    ["an IPv6 loopback", "http://[::1]/"],
+    ["localhost", "http://localhost/"],
+    ["an internal name", "https://printer.local/"],
+    ["a name with no dot", "https://intranet/"],
+    ["a port", "https://example.com:8443/"],
+    ["credentials", "https://user:secret@example.com/"],
+    ["another scheme", "file:///etc/passwd"],
+    ["javascript", "javascript:alert(1)"],
+    ["a data address", "data:text/html,<script>alert(1)</script>"],
+    ["more than 2,048 characters", `https://example.com/${"a".repeat(2048)}`],
+    ["a letter outside ASCII", "https://example.com/café"],
+    ["a space", "https://example.com/a b"],
+    ["a control character", "https://example.com/a\u0001b"],
+    ["a line break", "https://example.com/a\nb"],
+    ["a right-to-left override", "https://example.com/‮gnp.exe"],
+    ["an unparseable address", "https://"],
+    ["nothing", ""],
+  ])("keeps none for %s, and the item is still described", async (_what, finalUrl) => {
+    const enriched = await createLinkEnricher(endingAt(finalUrl))(link("https://short.test/x"), live());
+    expect(enriched.finalUrl).toBeNull();
+    expect(enriched.extractedText).toBe("page");
+  });
+
+  it("keeps none when the page ended at the saved address, with or without its fragment", async () => {
+    expect(await keptFor("https://short.test/x")).toBeNull();
+    expect(await keptFor("https://short.test/x#top")).toBeNull();
+    // A trailing slash, https and www. are other addresses.
+    expect(await keptFor("https://short.test/x/")).toBe("https://short.test/x/");
   });
 });
 

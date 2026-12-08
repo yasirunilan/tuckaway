@@ -37,6 +37,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     titleChanged: false,
     tagsChanged: false,
     url: null,
+    finalUrl: null,
     note: "kept",
     summary: null,
     tags: [],
@@ -172,5 +173,89 @@ describe('"Show all" on text with more to load', () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(button.hasAttribute("aria-disabled")).toBe(false);
     expect(screen.getByText(/and the rest$/)).toBeTruthy();
+  });
+});
+
+// USE-57: the saved address and the one the link led to, each with its own controls.
+describe("a link that led somewhere else", () => {
+  const SAVED = "https://go.example.net/x7";
+  const FINAL = "https://www.bücher.example/article?id=3";
+  const FINAL_WRITTEN = "https://www.xn--bcher-kva.example/article?id=3";
+
+  function drawLed() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const written: string[] = [];
+    // After setup, which puts in a clipboard of its own.
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void written.push(text) } });
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail({ kind: "link", status: "ready", url: SAVED, finalUrl: FINAL }) })));
+    const status = document.querySelector<HTMLElement>('section > p[role="status"]');
+    if (!status) throw new Error("no status region in the link block");
+    return { user, written, status };
+  }
+
+  it("names each control for screen readers starting with its visible words, and reaches them in page order", async () => {
+    const { user } = drawLed();
+    const names = [
+      "Open go.example.net, the link you saved, in a new tab",
+      "Copy link",
+      "Open www.xn--bcher-kva.example, where it led, in a new tab",
+      "Copy address it led to",
+    ];
+    // happy-dom puts a space after a <bdi> when it computes a name; a browser does not.
+    const named = (name: string) => (computed: string) => computed.replace(/ ,/g, ",") === name;
+    const controls = names.map((name) => screen.getByRole(/^Open/.test(name) ? "link" : "button", { name: named(name) }));
+    expect(screen.getByRole("heading", { level: 3, name: "When Tuckaway read this link, it led to:" })).toBeTruthy();
+    controls[0].focus();
+    for (const control of controls.slice(1)) {
+      await user.tab();
+      expect(document.activeElement).toBe(control);
+    }
+  });
+
+  it("names each part's Show full address and Show less as a phrase, in both states", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const long = (host: string) => `https://${host}/${"segment-".repeat(40)}end`;
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail({ kind: "link", status: "ready", url: long("go.example.net"), finalUrl: long("www.example.com") }) })));
+
+    const final = screen.getByRole("button", { name: "Show full address it led to" });
+    expect(final.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      await user.click(final);
+    });
+    expect(final.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Show less of the address it led to" })).toBe(final);
+    expect(screen.queryByRole("button", { name: "Show less it led to" })).toBeNull();
+
+    const saved = screen.getByRole("button", { name: "Show full address of the link you saved" });
+    await act(async () => {
+      await user.click(saved);
+    });
+    expect(screen.getByRole("button", { name: "Show less of the link you saved" })).toBe(saved);
+  });
+
+  it("copies each address as its own line shows it, keeps focus on the button and says which was copied", async () => {
+    const { user, written, status } = drawLed();
+    const copyAddress = screen.getByRole("button", { name: "Copy address it led to" });
+    copyAddress.focus();
+    await act(async () => {
+      await user.keyboard("{Enter}");
+    });
+    expect(written).toEqual([FINAL_WRITTEN]);
+    expect(screen.getByText(FINAL_WRITTEN)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /where it led/ }).getAttribute("href")).toBe(FINAL_WRITTEN);
+    expect(document.activeElement).toBe(copyAddress);
+    expect(copyAddress.textContent).toBe("Copied");
+    expect(status.textContent).toBe("Address copied");
+
+    await act(async () => {
+      await user.click(screen.getByRole("button", { name: "Copy link" }));
+    });
+    expect(written).toEqual([FINAL_WRITTEN, SAVED]);
+    expect(status.textContent).toBe("Link copied");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(copyAddress.textContent).toBe("Copy address it led to");
   });
 });

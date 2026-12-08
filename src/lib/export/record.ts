@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
+import { finalAddress } from "@/lib/items/url";
 
 // One item as it is written into items.json (USE-46). Every field is named
 // here, so what leaves the server is an allow-list: never the owner's id, the
@@ -24,13 +25,14 @@ const contentSchema = z.object({
 });
 
 /** The columns the items endpoint reads. Named, so a new column is never exported by accident. */
-export const EXPORT_COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, updated_at, item_content(title, summary, item_type, tags, extracted_text, model, updated_at, owner_title, owner_tags_added, owner_tags_removed, owner_changed_at)";
+export const EXPORT_COLUMNS = "id, kind, status, source_url, final_url, user_note, skip_ai, created_at, updated_at, item_content(title, summary, item_type, tags, extracted_text, model, updated_at, owner_title, owner_tags_added, owner_tags_removed, owner_changed_at)";
 
 export const exportRowSchema = z.object({
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
   source_url: z.string().nullable(),
+  final_url: z.string().nullable(),
   user_note: z.string().nullable(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
@@ -71,6 +73,8 @@ export type ExportRow = {
   createdAt: string;
   updatedAt: string;
   url: string | null;
+  /** Links only: the address the link led to when it was last read, when that differs from `url`; otherwise null (USE-57). */
+  finalUrl: string | null;
   note: string | null;
   /** False when the item was saved with "Don't analyze". */
   analyze: boolean;
@@ -115,6 +119,8 @@ export function toExportRow(row: StoredExportRow): ExportRow {
     createdAt: isoTime(row.created_at),
     updatedAt: isoTime(row.updated_at),
     url: row.kind === "link" ? filled(row.source_url) : null,
+    // Found by the fetcher, not written by a model: exported whatever "don't analyze" says.
+    finalUrl: row.kind === "link" ? finalAddress(row.source_url, row.final_url) : null,
     note: filled(row.user_note),
     analyze: !row.skip_ai,
     description: content
@@ -148,6 +154,7 @@ export const exportRowReply = z.strictObject({
   createdAt: z.string(),
   updatedAt: z.string(),
   url: z.string().nullable(),
+  finalUrl: z.string().nullable(),
   note: z.string().nullable(),
   analyze: z.boolean(),
   description: z
@@ -180,6 +187,7 @@ export function toExportRecord(row: ExportRow, image: ImagePlace | null): Export
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     url: row.url,
+    finalUrl: row.finalUrl,
     note: row.note,
     analyze: row.analyze,
     image: row.kind === "image" ? image : null,

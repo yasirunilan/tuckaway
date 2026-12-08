@@ -655,6 +655,9 @@ describe("cross-account", () => {
     ["owner", () => ({ owner: b.id })],
     ["status", () => ({ status: "ready" })],
     ["file_path", () => ({ file_path: b.filePath })],
+    // Written only by the worker, from the fetcher's result (USE-57).
+    ["final_url", () => ({ kind: "link", url: "https://example.com/saved", final_url: "https://elsewhere.example/" })],
+    ["finalUrl", () => ({ kind: "link", url: "https://example.com/saved", finalUrl: "https://elsewhere.example/" })],
   ])("refuses a request that sets %s", async (_field, extra) => {
     const before = await snapshot(b);
     const response = await capture(a, { kind: "note", note: "planted", ...extra() });
