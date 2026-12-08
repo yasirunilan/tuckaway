@@ -170,10 +170,17 @@ export const config = {
   // not skip by file extension: a later route such as /items/x.png would then
   // bypass the gate.
   //
-  // A /_next/static/ address with a percent sign is not skipped: no built
-  // file has one, and one that cannot be decoded makes Next.js answer a bare
-  // 500 before next.config.ts adds any header. The proxy answers it instead,
-  // with the policy, as it answers such an address anywhere else.
+  // A /_next/static/ address with any other percent escape is not skipped:
+  // one that cannot be decoded makes Next.js answer a bare 500 before
+  // next.config.ts adds any header. The proxy answers it instead, with the
+  // policy, as it answers such an address anywhere else. The three escapes
+  // that are skipped, %5B, %5D and %40, are how Next.js writes "[", "]" and
+  // "@" in a file's address (encodeURIComponent, upper case). They always
+  // decode, to a single character that is not "/", "\" or ".". `next dev`
+  // names files with them, such as "[root-of-the-server]__….css" and
+  // "…_@swc_helpers_….js"; through the proxy those were sent to sign-in, and
+  // a signed-out visitor's sign-in page had no styles or scripts (USE-79).
+  // A production build names its files with none of them.
   //
   // The installable app's files in public/ are skipped too, each by its exact
   // name: the browser fetches the manifest and its icons without cookies, so
@@ -182,6 +189,6 @@ export const config = {
   // get the fixed policy from next.config.ts. No route may ever live under
   // /icons/: a page there would bypass the gate.
   matcher: [
-    "/((?!_next/static/[^%]*$|_next/image$|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512|monochrome-512)\\.png$).*)",
+    "/((?!_next/static/(?:[^%]|%5B|%5D|%40)*$|_next/image$|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512|monochrome-512)\\.png$).*)",
   ],
 };
