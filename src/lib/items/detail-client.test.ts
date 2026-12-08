@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { correctItem, deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
+import { analyzeItem, correctItem, deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -41,6 +41,7 @@ const CALLS = [
   ["fetchText", "GET", `/api/items/${ID}/text`, (fetcher: Fetcher, id = ID) => fetchText(fetcher, id, USER), { text: "whole", owner: USER }],
   ["fetchImageLink", "POST", `/api/items/${ID}/image-link`, (fetcher: Fetcher, id = ID) => fetchImageLink(fetcher, id, STORAGE, USER), { url: SIGNED, owner: USER }],
   ["retryItem", "POST", `/api/items/${ID}/retry`, (fetcher: Fetcher, id = ID) => retryItem(fetcher, id, USER), { result: "queued", owner: USER }],
+  ["analyzeItem", "POST", `/api/items/${ID}/analyze`, (fetcher: Fetcher, id = ID) => analyzeItem(fetcher, id, USER), { result: "queued", owner: USER }],
 ] as const;
 
 describe.each(CALLS)("%s", (_name, method, path, call, good) => {
@@ -188,6 +189,42 @@ describe("deleteItem", () => {
     const seen: Seen = [];
     await deleteItem(reply({ result: "deleted", owner: USER }, 200, seen), id, USER);
     expect(seen).toHaveLength(0);
+  });
+});
+
+// USE-61.
+describe("analyzeItem", () => {
+  it("says waiting for an item queued or waiting already, and changed for one that is ready without the mark or failed", async () => {
+    expect(await analyzeItem(reply({ result: "queued", owner: USER }), ID, USER)).toBe("waiting");
+    expect(await analyzeItem(reply({ result: "already_pending", owner: USER }), ID, USER)).toBe("waiting");
+    expect(await analyzeItem(reply({ result: "ready", owner: USER }), ID, USER)).toBe("changed");
+    expect(await analyzeItem(reply({ result: "failed", owner: USER }), ID, USER)).toBe("changed");
+  });
+
+  it("tells the three analyze refusals apart, by status and code together", async () => {
+    expect(await analyzeItem(reply({ error: "setting_on" }, 409), ID, USER)).toBe("setting_on");
+    expect(await analyzeItem(reply({ error: "busy" }, 409), ID, USER)).toBe("busy");
+    expect(await analyzeItem(reply({ error: "analyze_limit" }, 429), ID, USER)).toBe("analyze_limit");
+    expect(await analyzeItem(reply({ error: "account_changed" }, 409), ID, USER)).toBe("account_changed");
+    // Retry's codes mean nothing here.
+    expect(await analyzeItem(reply({ error: "not_retryable" }, 409), ID, USER)).toBe("failed");
+    expect(await analyzeItem(reply({ error: "retry_limit" }, 429), ID, USER)).toBe("failed");
+    expect(await analyzeItem(reply("<html>", 429), ID, USER)).toBe("failed");
+    expect(await analyzeItem(reply({ error: "not_found" }, 404), ID, USER)).toBe("not_found");
+    expect(await analyzeItem(reply({ error: "unauthorized" }, 401), ID, USER)).toBe("signed_out");
+    // A server error is no usable answer: the page reads the item before it says "Couldn't start".
+    expect(await analyzeItem(reply({ error: "server_error" }, 500), ID, USER)).toBe("failed");
+  });
+
+  it.each([{ result: "limit" }, { result: "not_found" }, { result: "setting_on" }, { result: "QUEUED" }, { result: null }, {}])("fails on a reply that is not one of the four answers: %j", async (body) => {
+    expect(await analyzeItem(reply({ ...body, owner: USER }), ID, USER)).toBe("failed");
+  });
+
+  it("leaves the other item requests as they were: an analyze code is only a failure there", async () => {
+    expect(await retryItem(reply({ error: "setting_on" }, 409), ID, USER)).toBe("setting_on");
+    expect(await retryItem(reply({ error: "busy" }, 409), ID, USER)).toBe("failed");
+    expect(await retryItem(reply({ error: "analyze_limit" }, 429), ID, USER)).toBe("failed");
+    expect(await fetchItem(reply({ error: "busy" }, 409), ID, STORAGE, USER)).toBe("failed");
   });
 });
 

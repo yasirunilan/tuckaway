@@ -259,3 +259,174 @@ describe("a link that led somewhere else", () => {
     expect(copyAddress.textContent).toBe("Copy address it led to");
   });
 });
+
+// USE-61: every answer to a press of "Analyze this".
+describe('"Analyze this" on a ready item marked don\'t analyze', () => {
+  const answered = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const notAnalyzed = (change: Partial<ItemDetail> = {}) => detail({ status: "ready", skipAi: true, title: "Owner's own title", tags: ["own tag"], ...change });
+  const alert = () => document.querySelector<HTMLElement>('section > div[role="alert"]');
+
+  async function pressAnalyze(options: { retryPaused?: boolean | null } = {}) {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: notAnalyzed(), retryPaused: options.retryPaused ?? false })));
+    const status = document.querySelector<HTMLElement>('article > p[role="status"]');
+    if (!status) throw new Error("no status region");
+    const button = screen.getByRole("button", { name: "Analyze this note" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    return { user, network, button, status };
+  }
+
+  it("keeps focus while it starts, marked busy and not disabled, and two quick presses send one request", async () => {
+    const { user, network, button } = await pressAnalyze();
+    expectBusy(button, "Starting…");
+    await user.keyboard("{Enter}");
+    await user.click(button);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    expect(network.stub.mock.calls[0][0]).toBe(`/api/items/${ID}/analyze`);
+    expect(network.stub.mock.calls[0][1]?.method).toBe("POST");
+  });
+
+  it.each(["queued", "already_pending"])("%s: the pending block in its place, Not analyzed gone, focus on Check now, and Reading this note… said", async (result) => {
+    const { network, button, status } = await pressAnalyze();
+    await network.answer(reply({ result, owner: OWNER }));
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Check now" }));
+    expect(status.textContent).toBe("Reading this note…");
+    const text = document.querySelector("article")?.textContent ?? "";
+    expect(text).not.toContain("Not analyzed");
+    expect(text).not.toContain("Analyzing sends");
+    // The owner's title, tags and note stay.
+    expect(text).toContain("Owner's own title");
+    expect(text).toContain("own tag");
+    expect(text).toContain("kept");
+    // One request: nothing is read again.
+    expect(network.stub).toHaveBeenCalledTimes(1);
+  });
+
+  it("ready from a stale tab: reads the item again, shows it, says Ready and moves focus to the title", async () => {
+    const { network, button, status } = await pressAnalyze();
+    await network.answer(reply({ result: "ready", owner: OWNER }));
+    expect(network.stub).toHaveBeenCalledTimes(2);
+    expect(network.stub.mock.calls[1][0]).toBe(`/api/items/${ID}`);
+    await network.answer(reply({ owner: OWNER, item: detail({ status: "ready", summary: "Read already" }) }));
+    expect(button.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(status.textContent).toBe("Ready");
+    expect(screen.getByText("Read already")).toBeTruthy();
+  });
+
+  it("ready, and the read finds it still not analyzed (a race with the setting): the button again, focus kept, Not analyzed said", async () => {
+    const { network, button, status } = await pressAnalyze();
+    await network.answer(reply({ result: "ready", owner: OWNER }));
+    await network.answer(reply({ owner: OWNER, item: notAnalyzed() }));
+    expect(button.isConnected).toBe(true);
+    expect(document.activeElement).toBe(button);
+    expect(button.textContent).toBe("Analyze this note");
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(status.textContent).toBe("Not analyzed");
+    expect(alert()?.textContent).toBe("");
+  });
+
+  it("failed: reads the item again, shows the failed block and moves focus to Try again", async () => {
+    const { network, status } = await pressAnalyze();
+    await network.answer(reply({ result: "failed", owner: OWNER }));
+    await network.answer(reply({ owner: OWNER, item: detail({ status: "failed" }) }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again to read this note" }));
+    expect(status.textContent).toBe("Couldn't read this note");
+  });
+
+  it("setting_on: Not started. and the paused sentence in place of the sending line and the button, with focus on it and nothing in the alert", async () => {
+    const { network, button, status } = await pressAnalyze();
+    await network.answer(answered({ error: "setting_on" }, 409));
+    expect(button.isConnected).toBe(false);
+    const sentence = screen.getByText("Not started. Analyzing is paused while “Don't analyze new items” is on: it would send this item to an AI provider.");
+    expect(document.activeElement).toBe(sentence.closest('div[tabindex="-1"]'));
+    expect(screen.getByRole("link", { name: "Open Settings" }).getAttribute("href")).toBe("/settings");
+    expect(document.querySelector("article")?.textContent).not.toContain("Analyzing sends");
+    expect(status.textContent).toBe("");
+    // The item is unchanged: still not analyzed.
+    expect(document.querySelector("article")?.textContent).toContain("Not analyzed. There is");
+    expect(network.stub).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["busy", answered({ error: "busy" }, 409), "Not started. An earlier read of this item is still finishing. Try again in a few minutes."],
+    ["the limit", answered({ error: "analyze_limit" }, 429), "Not started. Items can be sent for reading only so often, and the limit has been reached for now. Try again in 24 hours."],
+  ])("%s: the button back, enabled, with its line under it in the alert region, and focus kept", async (_what, response, line) => {
+    const { network, button, status } = await pressAnalyze();
+    await network.answer(response);
+    expect(document.activeElement).toBe(button);
+    expect(button.textContent).toBe("Analyze this note");
+    expect(button.hasAttribute("aria-disabled")).toBe(false);
+    expect(alert()?.textContent).toBe(line);
+    expect(status.textContent).toBe("");
+    expect(network.stub).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a server error", () => answered({ error: "server_error" }, 500)],
+    ["no usable answer", () => new Response("<html>", { status: 502 })],
+  ])("%s: reads the item once, and when it is still not analyzed says Couldn't start", async (_what, response) => {
+    const { network, button } = await pressAnalyze();
+    await network.answer(response());
+    expect(network.stub).toHaveBeenCalledTimes(2);
+    expect(network.stub.mock.calls[1][0]).toBe(`/api/items/${ID}`);
+    await network.answer(reply({ owner: OWNER, item: notAnalyzed() }));
+    expect(document.activeElement).toBe(button);
+    expect(button.textContent).toBe("Analyze this note");
+    expect(alert()?.textContent).toBe("Couldn't start. Check your connection and try again.");
+  });
+
+  it("a lost answer to a press that did queue the item: the read finds it pending, and the page shows the pending block, never Couldn't start", async () => {
+    const { network, status } = await pressAnalyze();
+    await network.answer(answered({ error: "server_error" }, 500));
+    await network.answer(reply({ owner: OWNER, item: detail({ status: "pending", skipAi: false }) }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Check now" }));
+    expect(status.textContent).toBe("Reading this note…");
+    expect(document.querySelector("article")?.textContent).not.toContain("Couldn't start");
+  });
+
+  it("does not show what the read after no answer met: a signed-out read still says Couldn't start", async () => {
+    const { network, button } = await pressAnalyze();
+    await network.answer(answered({ error: "server_error" }, 500));
+    await network.answer(answered({ error: "unauthorized" }, 401));
+    expect(document.activeElement).toBe(button);
+    expect(alert()?.textContent).toBe("Couldn't start. Check your connection and try again.");
+    expect(screen.queryByRole("link", { name: "Sign in again" })).toBeNull();
+  });
+
+  it("signed out: the signed-out line and Sign in again under the button, focus kept", async () => {
+    const { network, button } = await pressAnalyze();
+    await network.answer(answered({ error: "unauthorized" }, 401));
+    expect(document.activeElement).toBe(button);
+    expect(alert()?.textContent).toContain("You've been signed out. Sign in again to continue.");
+    expect(screen.getByRole("link", { name: "Sign in again" })).toBeTruthy();
+  });
+
+  it("another account: the out-of-date notice, which says the item wasn't changed", async () => {
+    const { network } = await pressAnalyze();
+    await network.answer(answered({ error: "account_changed" }, 409));
+    expect(screen.getByRole("heading", { name: "This tab is out of date" })).toBeTruthy();
+    expect(document.body.textContent).toContain("This item wasn't changed.");
+    expect(document.body.textContent).not.toContain("Owner's own title");
+  });
+
+  it("is not drawn while the setting is on: the paused sentence, without Not started., and no request", async () => {
+    const network = heldFetch();
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: notAnalyzed(), retryPaused: true })));
+    expect(screen.queryByRole("button", { name: /Analyze this/ })).toBeNull();
+    expect(screen.getByText("Analyzing is paused while “Don't analyze new items” is on: it would send this item to an AI provider.")).toBeTruthy();
+    expect(network.stub).not.toHaveBeenCalled();
+  });
+
+  it("is reached after the item's other controls and before Delete item", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: notAnalyzed() })));
+    const analyze = screen.getByRole("button", { name: "Analyze this note" });
+    analyze.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete item" }));
+  });
+});

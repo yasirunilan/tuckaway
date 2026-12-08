@@ -835,6 +835,7 @@ describe("the catalog", () => {
       { name: "private.imports_before_insert", locks: true },
       { name: "private.items_before_insert", locks: true },
       // The change itself reads the row it was fired for (`new`), not the table.
+      { name: "public.analyze_item", locks: true },
       { name: "public.retry_item", locks: true },
     ]);
   });

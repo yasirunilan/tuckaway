@@ -10,7 +10,7 @@ import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
 import { AddControl } from "../../add-control";
 import { SaveProvider } from "../../save-provider";
-import { afterRetryFound, ItemLoadError, ItemScreen } from "./item-view";
+import { afterAnalyzeFound, afterRetryFound, ItemLoadError, ItemScreen } from "./item-view";
 
 // There is no router outside the app. The page asks it for nothing while it
 // is drawn; `notFound` is called only after a reply these tests never get.
@@ -457,15 +457,18 @@ describe("buttons that show a busy label", () => {
   it("are marked aria-disabled while busy, by the busy state itself, and styled from that mark", () => {
     expect(source).toContain("aria-disabled={checking || undefined}");
     expect(source).toContain('aria-disabled={phase === "loading" || undefined}');
-    expect(source).toContain('aria-disabled={phase === "starting" || undefined}');
-    expect(source.match(/\$\{BUSY\}/g)).toHaveLength(3);
+    // "Try again" and "Analyze this" (USE-61).
+    expect(source.match(/aria-disabled=\{phase === "starting" \|\| undefined\}/g)).toHaveLength(2);
+    expect(source.match(/\$\{BUSY\}/g)).toHaveLength(4);
     // Not busy when first drawn.
     expect(render(detail({ status: "pending" }))).not.toContain("aria-disabled=");
     expect(render(detail({ status: "failed" }))).not.toContain("aria-disabled=");
+    expect(render(detail({ status: "ready", skipAi: true }))).not.toContain("aria-disabled=");
   });
 
   it("ignore a press while busy, and keep Checking… and Starting… on screen long enough to be seen", () => {
-    expect(source.match(/if \(busy\.current\) return;/g)).toHaveLength(2);
+    // "Check now", "Try again" and "Analyze this".
+    expect(source.match(/if \(busy\.current\) return;/g)).toHaveLength(3);
     expect(source).toContain('if (!load || phase === "loading") return;');
     expect(source).toMatch(/CHECKING_MIN_MS = 600;/);
   });
@@ -752,8 +755,8 @@ describe("Try again while \"Don't analyze new items\" is on", () => {
   it("after a press answered setting_on: Not started., in place of the button, with focus moved to it and nothing in the alert", () => {
     expect(source).toContain('if (result === "not_retryable" || result === "retry_limit" || result === "setting_on") setPhase(result);');
     expect(source).toContain('paused || phase === "setting_on" ? (');
-    expect(source).toContain('<RetryPaused ref={pausedBlock} refused={phase === "setting_on"} />');
-    expect(source).toContain("{refused ? `Not started. ${RETRY_PAUSED}` : RETRY_PAUSED}");
+    expect(source).toContain('<Paused ref={pausedBlock} sentence={RETRY_PAUSED} refused={phase === "setting_on"} />');
+    expect(source).toContain("{refused ? `Not started. ${sentence}` : sentence}");
     expect(source).toContain('if (phase === "setting_on") pausedBlock.current?.focus();');
     // Check now finding the item failed moves focus to where Try again would be: the paused sentence.
     expect(source).toContain("const pausedBlock = useTakeFocus<HTMLDivElement>(focus);");
@@ -765,5 +768,105 @@ describe("Try again while \"Don't analyze new items\" is on", () => {
 
   it("never promises that turning the setting off would make the read work", () => {
     expect(drawn(detail({ status: "failed" }), true).replace(/<[^>]+>/g, " ")).not.toMatch(/\boff\b/i);
+  });
+});
+
+// USE-61: "Analyze this" on a ready item marked "don't analyze".
+describe("Analyze this", () => {
+  const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
+  const drawn = (item: ItemDetail, retryPaused: boolean | null = false) =>
+    renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemScreen, { owner: OWNER, initial: item, retryPaused })));
+  const notAnalyzed = (kind: ItemDetail["kind"], change: Partial<ItemDetail> = {}) =>
+    detail({ kind, status: "ready", skipAi: true, url: kind === "link" ? "https://example.com/" : null, title: null, note: "kept", image: kind === "image" ? { url: STORAGE_LINK } : null, ...change });
+  const SENDS = {
+    link: "Analyzing sends the page&#x27;s address and text to an AI provider to write a summary and tags.",
+    image: "Analyzing sends the image to an AI provider to write a summary and tags and to read any text in it.",
+    note: "Analyzing sends the note to an AI provider to write a summary and tags.",
+  };
+  const PAUSED = "Analyzing is paused while “Don&#x27;t analyze new items” is on: it would send this item to an AI provider.";
+
+  it.each([
+    ["link", "page", false],
+    ["image", "image", false],
+    ["note", "note", null],
+  ] as const)("on a ready %s, under the not-analyzed paragraph: what it sends, then the button named Analyze this %s (setting %s)", (kind, word, retryPaused) => {
+    const html = drawn(notAnalyzed(kind), retryPaused);
+    // The paragraph, the sending line 8px under it, the outlined button 16px under that, then the alert region.
+    expect(html).toMatch(
+      new RegExp(
+        `<section class="mt-5 border-t border-border pt-5"><p class="text-body-sm text-muted">Not analyzed\\. [^<]*</p><p class="mt-2 text-meta text-muted">${SENDS[kind]}</p><button type="button" class="min-h-12 [^"]*border-border-strong[^"]*text-accent[^"]* mt-4 w-auto! [^"]*">Analyze this<span class="sr-only"> ${word}</span></button><div role="alert" class="mt-2 empty:hidden"></div></section>`,
+      ),
+    );
+    expect(html.match(/>Analyze this</g)).toHaveLength(1);
+    // No confirmation, nothing about the daily AI limit, and "Not started." only after a press.
+    expect(html).not.toMatch(/Not started|limit|Open Settings|paused/);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("comes after everything else the item shows and before Delete item, so it is reached in that order", () => {
+    const html = drawn(notAnalyzed("note", { tags: ["own"] }));
+    const at = (text: string) => html.indexOf(text);
+    expect(at("<bdi>own</bdi>")).toBeLessThan(at("Not analyzed. There is"));
+    expect(at("Not analyzed. There is")).toBeLessThan(at(">Analyze this<"));
+    expect(at(">Analyze this<")).toBeLessThan(at("Delete item"));
+  });
+
+  it.each(["link", "image", "note"] as const)("while the setting is on, a %s gets the paused sentence and Open Settings in place of both the sending line and the button", (kind) => {
+    const html = drawn(notAnalyzed(kind), true);
+    expect(html).not.toContain(">Analyze this<");
+    expect(html).not.toContain("Analyzing sends");
+    expect(html).toMatch(
+      new RegExp(
+        `<p class="text-body-sm text-muted">Not analyzed\\. [^<]*</p><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\\s\\S]*?</svg><div><p class="text-body-sm text-muted">${PAUSED}</p><a href="/settings" class="mt-1 underline underline-offset-2 [^"]*">Open Settings</a></div></div></section>`,
+      ),
+    );
+    expect(html).not.toContain("Not started.");
+    // It never promises what turning the setting off would do.
+    expect(html.replace(/<[^>]+>/g, " ")).not.toMatch(/\boff\b/i);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("is not offered on a pending item, a failed one (marked don't analyze or not), or one already analyzed, with the setting on or off", () => {
+    for (const retryPaused of [false, true, null]) {
+      for (const item of [detail({ status: "pending" }), detail({ status: "failed" }), detail({ status: "failed", skipAi: true }), detail({ status: "ready" }), detail({ status: "pending", skipAi: true })]) {
+        const html = drawn(item, retryPaused);
+        expect(html).not.toMatch(/Analyze this|Analyzing/);
+      }
+    }
+  });
+
+  it("keeps Not analyzed in the metadata line and the paragraph as they were while the item is not analyzed", () => {
+    const html = drawn(notAnalyzed("link"));
+    expect(html).toContain("Not analyzed</span>");
+    expect(html).toContain("Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note.");
+  });
+
+  it("says every refusal in fixed words that start Not started., and Couldn't start only after no answer", () => {
+    expect(source).toContain("<ErrorLine>Not started. An earlier read of this item is still finishing. Try again in a few minutes.</ErrorLine>");
+    expect(source).toContain("<ErrorLine>Not started. Items can be sent for reading only so often, and the limit has been reached for now. Try again in 24 hours.</ErrorLine>");
+    expect(source).toContain('const ANALYZE_PAUSED = "Analyzing is paused while “Don\'t analyze new items” is on: it would send this item to an AI provider.";');
+    expect(source).toContain('<Paused ref={pausedBlock} sentence={ANALYZE_PAUSED} refused={phase === "setting_on"} />');
+    expect(source).toContain('if (phase === "setting_on") pausedBlock.current?.focus();');
+  });
+
+  it("names the button with its visible words first, the kind as hidden text inside it, never an aria-label", () => {
+    expect(source).toContain('Analyze this<span className="sr-only">{ANALYZE_NAME[item.kind]}</span>');
+    expect(source).toContain('const ANALYZE_NAME: Record<ItemDetail["kind"], string> = { link: " page", image: " image", note: " note" };');
+  });
+
+  it.each([
+    [{ status: "pending", skipAi: false }, "check", "Reading this"],
+    [{ status: "ready", skipAi: false }, "title", "Ready"],
+    [{ status: "failed", skipAi: false }, "retry", "Couldn't read this"],
+    // A failed item marked "don't analyze" has neither Try again nor the paused sentence.
+    [{ status: "failed", skipAi: true }, "title", "Couldn't read this"],
+    // Still not analyzed: the button stays, and focus with it.
+    [{ status: "ready", skipAi: true }, null, "Not analyzed"],
+  ] as const)("after a read finds %j, moves focus to %s and says the status's words", (found, focus, words) => {
+    for (const kind of ["link", "image", "note"] as const) {
+      const next = afterAnalyzeFound({ kind, ...found });
+      expect(next.focus).toBe(focus);
+      expect(next.say.startsWith(words)).toBe(true);
+    }
   });
 });

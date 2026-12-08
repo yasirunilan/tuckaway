@@ -7,7 +7,7 @@ import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
-import { fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, type Fetcher, type Refusal } from "@/lib/items/detail-client";
+import { analyzeItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, type Fetcher, type Refusal } from "@/lib/items/detail-client";
 import {
   collapsed,
   detailTitle,
@@ -121,8 +121,9 @@ type ItemScreenProps = {
   owner: string;
   initial: ItemDetail;
   /**
-   * "Don't analyze new items" is on, so "Try again" is paused (USE-54). Null
-   * when it could not be read: the button is drawn, and a press is refused.
+   * "Don't analyze new items" is on, so "Try again" (USE-54) and "Analyze
+   * this" (USE-61) are paused. Null when it could not be read: the buttons
+   * are drawn, and a press is refused.
    */
   retryPaused?: boolean | null;
 };
@@ -135,7 +136,8 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
   const [gone, setGone] = useState(false);
   // The account changed when a delete was asked for: the notice says nothing was deleted.
   const [deleteRefused, setDeleteRefused] = useState(false);
-  // The account changed when a correction was saved: the notice says the item wasn't changed.
+  // The account changed when a correction was saved, or when "Analyze this"
+  // was pressed: the notice says the item wasn't changed.
   const [correctRefused, setCorrectRefused] = useState(false);
 
   // The router keeps this page, hidden, after it is left. Shown again (by
@@ -232,7 +234,25 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
       {item.skipAi ? (
         // In place of the summary and the read text. No label and no icon:
         // the metadata line already carries both.
-        <p className={`${BLOCK} text-body-sm text-muted`}>{notAnalyzedParagraph(item.kind, item.titleChanged, item.tags.length > 0)}</p>
+        <section className={BLOCK}>
+          <p className="text-body-sm text-muted">{notAnalyzedParagraph(item.kind, item.titleChanged, item.tags.length > 0)}</p>
+          {/* Only on a ready item: a failed one marked "don't analyze" stays as it was (USE-61). */}
+          {item.status === "ready" ? (
+            <AnalyzeThis
+              item={item}
+              owner={owner}
+              paused={retryPaused === true}
+              onItem={setItem}
+              say={say}
+              settle={(refusal) => {
+                // Nothing was written or sent, and the notice says so.
+                if (refusal === "account_changed") setCorrectRefused(true);
+                return settle(refusal);
+              }}
+              moveFocus={moveFocus}
+            />
+          ) : null}
+        </section>
       ) : null}
       {/* Last on the page, in every status. */}
       <DeleteItem
@@ -354,6 +374,20 @@ const failedWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "faile
 const readingWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "pending", site: null }).status?.text ?? "";
 
 /**
+ * What the page says, and where focus goes, when "Analyze this" reads the
+ * item again (USE-61): after an answer that it is no longer a ready item
+ * marked "don't analyze", or after no usable answer. `focus` is null when the
+ * item is still not analyzed: the button stays, and so does focus.
+ */
+export function afterAnalyzeFound(item: Pick<ItemDetail, "kind" | "status" | "skipAi">): { say: string; focus: FocusTarget | null } {
+  if (item.status === "pending") return { say: readingWords(item.kind), focus: "check" };
+  // A failed item marked "don't analyze" has neither "Try again" nor the paused sentence.
+  if (item.status === "failed") return { say: failedWords(item.kind), focus: item.skipAi ? "title" : "retry" };
+  if (item.skipAi) return { say: "Not analyzed", focus: null };
+  return { say: "Ready", focus: "title" };
+}
+
+/**
  * What the page says, and where focus goes, when "Try again" finds the item
  * already read and asks for it again. That answer can, rarely, be another
  * status by then, and the words follow the status that came back.
@@ -433,18 +467,22 @@ const CANNOT_RETRY = "This can't be read, and trying again won't help. What you 
 // Never promises that turning the setting off would make the read work (USE-54).
 const RETRY_PAUSED = "Trying again is paused while “Don't analyze new items” is on: it would send this item to an AI provider.";
 
+// The same, in place of "Analyze this" (USE-61).
+const ANALYZE_PAUSED = "Analyzing is paused while “Don't analyze new items” is on: it would send this item to an AI provider.";
+
 /**
- * In place of "Try again" while "Don't analyze new items" is on: why, and the
- * way to Settings. Never a greyed-out "Try again", which could not be
- * focused or explained. Focusable from script only, for when a press is refused.
+ * In place of "Try again" or "Analyze this" while "Don't analyze new items"
+ * is on: why, and the way to Settings. Never a greyed-out button, which could
+ * not be focused or explained. Focusable from script only, for when a press
+ * is refused.
  */
-function RetryPaused({ refused, ref }: { refused: boolean; ref: Ref<HTMLDivElement> }) {
+function Paused({ sentence, refused, ref }: { sentence: string; refused: boolean; ref: Ref<HTMLDivElement> }) {
   return (
     <div ref={ref} tabIndex={-1} className="mt-4 flex items-start gap-2 outline-none">
       <EyeOffIcon className="mt-0.5 shrink-0 text-muted" />
       {/* One column after the icon, so the link lines up with the sentence at any text size. */}
       <div>
-        <p className="text-body-sm text-muted">{refused ? `Not started. ${RETRY_PAUSED}` : RETRY_PAUSED}</p>
+        <p className="text-body-sm text-muted">{refused ? `Not started. ${sentence}` : sentence}</p>
         {/* A plain link, as "Sign in again". */}
         <a href="/settings" className={`mt-1 underline underline-offset-2 ${TEXT_LINK}`}>
           Open Settings
@@ -524,7 +562,7 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
           <ErrorLine>{CANNOT_RETRY}</ErrorLine>
         </div>
       ) : paused || phase === "setting_on" ? (
-        <RetryPaused ref={pausedBlock} refused={phase === "setting_on"} />
+        <Paused ref={pausedBlock} sentence={RETRY_PAUSED} refused={phase === "setting_on"} />
       ) : (
         <>
           {/* Marked busy, not disabled, so keyboard focus stays on it while it starts. */}
@@ -546,6 +584,101 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
         </>
       )}
     </section>
+  );
+}
+
+// What analyzing sends, said above the button before it is pressed. Fixed words.
+const ANALYZE_SENDS: Record<ItemDetail["kind"], string> = {
+  link: "Analyzing sends the page's address and text to an AI provider to write a summary and tags.",
+  image: "Analyzing sends the image to an AI provider to write a summary and tags and to read any text in it.",
+  note: "Analyzing sends the note to an AI provider to write a summary and tags.",
+};
+// Ends the button's name for screen readers, after the visible "Analyze this". Fixed words.
+const ANALYZE_NAME: Record<ItemDetail["kind"], string> = { link: " page", image: " image", note: " note" };
+
+type AnalyzeProps = Omit<PendingProps, "focus"> & { paused: boolean };
+
+/**
+ * "Analyze this" on a ready item marked "don't analyze" (USE-61): what it
+ * sends, then the button. The press is the owner's choice for this one item,
+ * so there is no confirmation. While "Don't analyze new items" is on, the
+ * paused sentence takes the place of both. Every refusal starts "Not
+ * started.", because nothing was written or sent.
+ */
+function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus }: AnalyzeProps) {
+  const [phase, setPhase] = useState<"idle" | "starting" | "setting_on" | "busy" | "analyze_limit" | "failed" | "signed_out">("idle");
+  const busy = useRef(false);
+  const pausedBlock = useRef<HTMLDivElement>(null);
+
+  // The button is gone: focus goes to the sentence that took its place, not to the top of the page.
+  // Nothing goes in the alert region as well: the focused text is read out once.
+  useLayoutEffect(() => {
+    if (phase === "setting_on") pausedBlock.current?.focus();
+  }, [phase]);
+
+  async function analyze() {
+    if (busy.current) return;
+    busy.current = true;
+    setPhase("starting");
+    const shown = new Promise((resolve) => setTimeout(resolve, CHECKING_MIN_MS));
+    const result = await analyzeItem(browserFetch, item.id, owner);
+    await shown;
+    if (result === "waiting") {
+      busy.current = false;
+      say(readingWords(item.kind));
+      moveFocus("check");
+      // The owner's title, tags and note stay; the item is no longer "don't analyze".
+      onItem({ ...item, status: "pending", skipAi: false });
+      return;
+    }
+    if (result === "changed" || result === "failed") {
+      // Read once before saying anything: a lost answer can hide a press that did queue the item.
+      const fresh = await fetchItem(browserFetch, item.id, STORAGE_BASE, owner);
+      busy.current = false;
+      if (isRefusal(fresh)) {
+        // After no usable answer the read's own refusal is not shown: the next press meets it and shows it.
+        setPhase(result === "failed" ? "failed" : (settle(fresh) ?? "idle"));
+        return;
+      }
+      const found = afterAnalyzeFound(fresh);
+      if (found.focus !== null) {
+        say(found.say);
+        moveFocus(found.focus);
+      } else {
+        // Still not analyzed. After `changed` that is a race with the setting; after no answer, nothing started.
+        if (result === "changed") say(found.say);
+        setPhase(result === "failed" ? "failed" : "idle");
+      }
+      onItem(fresh);
+      return;
+    }
+    busy.current = false;
+    if (result === "setting_on" || result === "busy" || result === "analyze_limit") setPhase(result);
+    else setPhase(settle(result) ?? "idle");
+  }
+
+  if (paused || phase === "setting_on") return <Paused ref={pausedBlock} sentence={ANALYZE_PAUSED} refused={phase === "setting_on"} />;
+  return (
+    <>
+      <p className="mt-2 text-meta text-muted">{ANALYZE_SENDS[item.kind]}</p>
+      {/* Marked busy, not disabled, so keyboard focus stays on it while it starts. */}
+      <Button variant="outlined" onClick={() => void analyze()} aria-disabled={phase === "starting" || undefined} className={`mt-4 w-auto! ${BUSY}`}>
+        {phase === "starting" ? (
+          "Starting…"
+        ) : (
+          <>
+            Analyze this<span className="sr-only">{ANALYZE_NAME[item.kind]}</span>
+          </>
+        )}
+      </Button>
+      {/* Always present, so a screen reader announces a problem when it appears. */}
+      <div role="alert" className="mt-2 empty:hidden">
+        {phase === "busy" ? <ErrorLine>Not started. An earlier read of this item is still finishing. Try again in a few minutes.</ErrorLine> : null}
+        {phase === "analyze_limit" ? <ErrorLine>Not started. Items can be sent for reading only so often, and the limit has been reached for now. Try again in 24 hours.</ErrorLine> : null}
+        {phase === "failed" ? <ErrorLine>Couldn&apos;t start. Check your connection and try again.</ErrorLine> : null}
+        {phase === "signed_out" ? <SignedOut /> : null}
+      </div>
+    </>
   );
 }
 

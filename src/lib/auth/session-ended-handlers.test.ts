@@ -7,6 +7,7 @@ import { handleCaptureRequest, handleUpload, type CaptureDeps } from "@/lib/capt
 import { createCaptureLogger } from "@/lib/capture/log";
 import { handleItems, handleLinks, handlePlan, type ExportDeps } from "@/lib/export/handlers";
 import { handleCheckImport, handleCreateImport, type ImportDeps } from "@/lib/import/handlers";
+import { handleAnalyze } from "@/lib/items/analyze";
 import { handleCorrect } from "@/lib/items/correct";
 import { handleDelete } from "@/lib/items/delete";
 import { handleImageLink, handleItemDetail, handleItemText, type ItemDetailDeps } from "@/lib/items/detail-handlers";
@@ -77,6 +78,7 @@ const ITEM_CALLS: [string, (deps: ItemDetailDeps & ItemsDeps) => Promise<Respons
   ["GET /api/items/[id]/text", (deps) => handleItemText(get(`/api/items/${ITEM}/text`), ITEM, deps)],
   ["POST /api/items/[id]/image-link", (deps) => handleImageLink(post(`/api/items/${ITEM}/image-link`, {}), ITEM, deps)],
   ["POST /api/items/[id]/retry", (deps) => handleRetry(post(`/api/items/${ITEM}/retry`, {}), ITEM, deps)],
+  ["POST /api/items/[id]/analyze", (deps) => handleAnalyze(post(`/api/items/${ITEM}/analyze`, {}), ITEM, deps)],
   ["DELETE /api/items/[id]", (deps) => handleDelete(post(`/api/items/${ITEM}`, {}, "DELETE"), ITEM, deps)],
   ["PATCH /api/items/[id]", (deps) => handleCorrect(post(`/api/items/${ITEM}`, { title: "A title" }, "PATCH"), ITEM, deps)],
 ];

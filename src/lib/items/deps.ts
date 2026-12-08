@@ -88,8 +88,8 @@ export type ItemPage = {
   result: ItemDetail | "not_found" | "failed";
   /**
    * Whether "Don't analyze new items" is on, which pauses "Try again"
-   * (USE-54). Null when it could not be read: the button is then drawn and the
-   * database still refuses a press.
+   * (USE-54) and "Analyze this" (USE-61). Null when it could not be read: the
+   * buttons are then drawn and the database still refuses a press.
    */
   retryPaused: boolean | null;
 };
