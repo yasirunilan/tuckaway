@@ -588,6 +588,29 @@ describe("the probe's limits", () => {
     expect(untouched(waiter)).toBe(true);
   });
 
+  it("a suspect whose call fails after the probe found its type wrong is not counted, though another call of the type was answered first (USE-67)", async () => {
+    // QA's case: three notes in one round. A fails at once and sends the
+    // text probe; B is answered at 20 ms; the probe meets "unknown model" at
+    // 50 ms; C fails at 80 ms, after the run found text wrong.
+    const memory = memoryQueue();
+    const a = memory.add("note", "problem A");
+    memory.add("note", "note B");
+    const c = memory.add("note", "problem C");
+    const delays: Record<string, number> = { "note B": 20, "probe:text": 50, "problem C": 80 };
+    const { ai, sent } = scripted((what) => (what === "probe:text" || isProblem(what) ? "model" : "ok"), { delayMs: (what) => delays[what] ?? 0 });
+    const { result, lines } = await run(memory, ai, { runConcurrency: 3 });
+
+    expect(sent).toEqual(["problem A", "note B", "problem C", "probe:text", "probe:image"]);
+    expect(probeLines(lines)).toEqual([
+      { input: "text", outcome: "wrong_setting" },
+      { input: "image", outcome: "ok" },
+    ]);
+    expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "model", input: "text" }]);
+    expect(countedIds(lines)).toEqual([]);
+    expect([a.configAnswers, c.configAnswers]).toEqual([0, 0]);
+    expect(result).toMatchObject({ status: "ai_config", claimed: 3, done: 1, released: 2 });
+  });
+
   it("the probe's tokens are counted once, for the user of the job that sent it", async () => {
     const memory = memoryQueue();
     memory.add("note", "problem alice", ALICE);

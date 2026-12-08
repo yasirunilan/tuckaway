@@ -381,11 +381,13 @@ async function buildResult(
    * (USE-52). `count`: the run has evidence that calls of this type are
    * answered, so it was. `keep`: it may be the settings; the job keeps its
    * place and is not counted. Nothing is counted once the run met "cannot
-   * pay" (on describe or embed) or found the settings wrong.
+   * pay" (on describe or embed) or found the settings, or this input type,
+   * wrong: a call answered earlier in the run is no evidence after a probe
+   * of the type met a wrong setting (USE-67).
    */
   const judge = async (setting: AiSetting): Promise<"count" | "keep" | "skip_ai"> => {
     const settled = () => deps.run.describeSetting !== null || deps.run.creditOut !== null;
-    if (settled()) return "keep";
+    if (settled() || knownWrong(deps.run, type)) return "keep";
     if (deps.run.evidence.has(type)) return "count";
     const probe = await probeOf(type);
     if (probe === "skip_ai") return "skip_ai";
