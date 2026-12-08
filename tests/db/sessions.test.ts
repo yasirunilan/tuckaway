@@ -68,6 +68,8 @@ async function reach(client: SupabaseClient, user: TestUser) {
   const items = await client.from("items").select("id").eq("user_id", user.id);
   const search = await client.rpc("search_items", { p_query: "title", p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_limit: 5 });
   const retry = await client.rpc("retry_item", { p_item_id: fresh });
+  const analyze = await client.rpc("analyze_item", { p_item_id: fresh });
+  const correct = await client.rpc("correct_item", { p_item_id: fresh, p_title: "A title", p_tags_added: null, p_tags_removed: null });
   const remove = await client.rpc("delete_item", { p_item_id: fresh });
   const check = await client.rpc("check_import", { p_import_id: fresh });
   const bucket = client.storage.from("items");
@@ -79,6 +81,8 @@ async function reach(client: SupabaseClient, user: TestUser) {
     items: items.error?.code ?? `rows ${items.data?.length}`,
     search: search.error?.code ?? "ok",
     retry: retry.error?.code ?? "ok",
+    analyze: analyze.error?.code ?? "ok",
+    correct: correct.error?.code ?? "ok",
     remove: remove.error?.code ?? "ok",
     check: check.error?.code ?? "ok",
     list: list.error ? "error" : `files ${list.data?.length}`,
@@ -88,8 +92,8 @@ async function reach(client: SupabaseClient, user: TestUser) {
   };
 }
 
-const REFUSED = { items: "session_ended", search: "session_ended", retry: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", signed: "error", upload: "error" };
-const SERVED = { items: "rows 2", search: "ok", retry: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", signed: "ok", upload: "ok" };
+const REFUSED = { items: "session_ended", search: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", signed: "error", upload: "error" };
+const SERVED = { items: "rows 2", search: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", signed: "ok", upload: "ok" };
 
 function pageRequest(path: string, jar: Jar): NextRequest {
   return new NextRequest(`${SITE}${path}`, { headers: { cookie: cookieHeader(jar) } });

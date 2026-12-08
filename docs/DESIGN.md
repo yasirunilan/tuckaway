@@ -8,7 +8,7 @@ Also built: big screenshot imports that leave room in the day for new saves, wit
 
 Built in USE-57 (PR #89) and reviewed by the designer on 8 December 2026 at f1bed33: the built screen matches [Where a link led (USE-57)](#where-a-link-led-use-57).
 
-Built in USE-61, not yet reviewed by the designer in the built screens: "Analyze this" on a ready item that was not analyzed, and Settings line 2 pointing to it, see [Analyze this (USE-61)](#analyze-this-use-61).
+Built in USE-61 (PR #91) and reviewed by the designer on 8 December 2026 at 513f327: "Analyze this" on a ready item that was not analyzed, and Settings line 2 pointing to it, see [Analyze this (USE-61)](#analyze-this-use-61).
 
 ## How to use this file
 
@@ -4542,7 +4542,7 @@ Designer's decisions, which the owner may still change: the main button opening 
 
 ## Analyze this (USE-61)
 
-Built in USE-61, not yet reviewed by the designer in the built screens. A ready item marked "don't analyze", whether the owner chose it when saving or the setting stopped it while it waited (USE-54), offers "Analyze this" on its page. One press sends that one item to be read, in the normal way. This adds one control and its states to a block that already exists; the layout does not change otherwise. There is no Stitch render: the spec is complete in words. Copy in quotes and tables is exact.
+Built in USE-61 (PR #91) and reviewed by the designer on 8 December 2026 at 513f327. A ready item marked "don't analyze", whether the owner chose it when saving or the setting stopped it while it waited (USE-54), offers "Analyze this" on its page. One press sends that one item to be read, in the normal way. This adds one control and its states to a block that already exists; the layout does not change otherwise. There is no Stitch render: the spec is complete in words. Copy in quotes and tables is exact.
 
 ### Decisions
 
@@ -4657,7 +4657,7 @@ The rest of the section is unchanged. Line 2 is in [1. Settings, the "New items"
 ### F. Accessibility
 
 - **Tab order:** … "Copy link", the USE-57 controls, the note's "Show all", then "Analyze this" (or "Open Settings" when paused), then "Delete item".
-- **Contrast**, light then dark: the sending line `muted` 5.6 and 6.9 to 1; the button label `accent` 7.0 and 9.4; the outlined border `border-strong` at least 3.8; `danger` lines 6.9 and 9.1.
+- **Contrast**, light then dark: the sending line `muted` 5.6 and 6.9 to 1; the button label `accent` 7.0 and 9.4; the outlined border `border-strong` 3.5 and 4.7 to 1; `danger` lines 6.9 and 9.1.
 - **Targets:** the button is 48px tall. "Open Settings" and "Sign in again" are at least 44px.
 - **Focus:** the usual visible ring. Focus after each answer is in C. Focus never falls to the top of the page.
 - **Announcements:** fixed words only, said once each. The refusal lines go through the alert region, which is always present. `setting_on` is not announced, because its text gets focus.
@@ -4678,9 +4678,9 @@ The rest of the section is unchanged. Line 2 is in [1. Settings, the "New items"
 
 ### Built in USE-61
 
-These settle what the spec above left open. Each needs the designer's review.
+These settle what the spec above left open. The designer agreed with all three on 8 December 2026.
 
-- **The limits are "Try again"'s, counted together with it:** 3 reads again of one item in any 24 hours and 50 a day for the account (UTC), whether by "Try again" or "Analyze this". Decided on 8 December 2026. The limit line is true for these limits.
+- **The limits are "Try again"'s, counted together with it:** 3 reads again of one item in any 24 hours and 50 a day for the account (UTC), whether by "Try again" or "Analyze this". Decision 109, taken on the owner's behalf under the 30-minute rule on 8 December 2026. The limit line is true for these limits.
 - **An item saved "don't analyze" gets one more press than an item the setting stopped.** The per-item count leaves out an item's first reading, exactly as for "Try again". For an item the setting stopped, that is the job its save queued, so it can be analyzed three times in 24 hours. For an item saved "don't analyze", which had no job, its first analyze is its first reading, so it can be analyzed four times. The limit line is true for both.
 - **A `ready` or `failed` answer whose read then fails** shows that read's answer as every other read on the page does: the not-found screen, the out-of-date notice, the signed-out line, or "Couldn't start" for no answer. Only the read after no usable answer keeps its own answer back.
 
@@ -4818,7 +4818,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - Settings other than "Don't analyze new items", the install section, capture tokens, the authenticator app and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
 - Analyzing a failed item marked "don't analyze". It has neither "Try again" nor "Analyze this" (USE-61).
 - Analyzing many items at once.
-- On an item: editing the note, summary, read text or link (the title and tags are designed in USE-50), a "use the original" for a corrected title or tags, changing "don't analyze", sharing, tags as filters, a list of tags, tagging many items at once, and the page updating by itself when an item becomes ready.
+- On an item: editing the note, summary, read text or link (the title and tags are designed in USE-50), a "use the original" for a corrected title or tags, marking an item "don't analyze" after saving, sharing, tags as filters, a list of tags, tagging many items at once, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.
 - Desktop renders other than "Export - Ready, one part, desktop", and dark renders other than "Item - Delete confirm, pending, dark" and "Export - Building part 2 of 5, dark". Both are specified in words above. Home is built for both and has been looked at in a browser; neither has a Stitch render to compare with.

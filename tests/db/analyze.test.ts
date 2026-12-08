@@ -489,8 +489,8 @@ describe("analyze_item and a job the setting stopped while it ran", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The limits: retry_item's, counted together with it (decision pending with
-// the owner; recommended and built: shared).
+// The limits: retry_item's, counted together with it (decision 109, taken on
+// the owner's behalf under the 30-minute rule on 8 December 2026).
 // ---------------------------------------------------------------------------
 
 /** Analyze, then stop it again with the setting, as an owner who changes their mind would. Returns the answer. */
