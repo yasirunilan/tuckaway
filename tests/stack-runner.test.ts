@@ -1,0 +1,122 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { describe, expect, it } from "vitest";
+
+import { otherWorkMessage, skipNote } from "./db/stack-lock";
+import type { ReportedRun } from "./stack-runner-check/reporter";
+
+// tests/stack-runner.ts skips the later files of a run that run alone once
+// one of them stopped for other accounts' work (USE-68). It leans on vitest's
+// internals: that onBeforeRunSuite comes for the file before any of its
+// hooks, that vitest gives every runner an onTaskUpdate that reaches the
+// reporters, and that reporters show a skipped test's `note`. These checks
+// fail if the database projects stop naming the runner or if a vitest
+// update breaks what it leans on (USE-71).
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const RUNNER = "tests/stack-runner.ts";
+
+type Project = { test: { name: string; runner?: string; globalSetup?: string[]; setupFiles?: string[] } };
+
+async function configOf(file: string) {
+  // A path in a variable: the type check would not take a ".mts" import.
+  const url = new URL(file, import.meta.url).href;
+  return ((await import(url)) as { default: { test: { projects?: Project[]; runner?: string } } }).default.test;
+}
+
+describe("the projects that run against the stack", () => {
+  it.each(["db", "built"])("%s runs its files with the stack runner, the run's folder and the lock", async (name) => {
+    const projects = (await configOf("../vitest.config.mts")).projects ?? [];
+    const project = projects.find((each) => each.test.name === name);
+    expect(project?.test.runner).toBe(RUNNER);
+    expect(project?.test.globalSetup).toContain("tests/db/global-setup.ts");
+    expect(project?.test.setupFiles).toContain("tests/stack-setup.ts");
+  });
+
+  it("are the only projects with a runner of their own", async () => {
+    const projects = (await configOf("../vitest.config.mts")).projects ?? [];
+    expect(projects.filter((each) => each.test.runner).map((each) => each.test.name)).toEqual(["db", "built"]);
+  });
+
+  it("use the runner that the check below runs", async () => {
+    expect((await configOf("./stack-runner-check/vitest.config.mts")).runner).toBe(RUNNER);
+  });
+});
+
+/**
+ * Run tests/stack-runner-check/ in a vitest of its own, with other accounts'
+ * work on the stack when it starts. Returns what its reporter heard of each
+ * run, and what it wrote to stdout.
+ */
+async function check(mode: "run" | "watch"): Promise<{ runs: ReportedRun[]; stdout: string }> {
+  const folder = mkdtempSync(path.join(tmpdir(), "tuckaway-runner-check-"));
+  try {
+    writeFileSync(path.join(folder, "other-work"), "");
+    // This file's own vitest leaves word for its workers in the environment.
+    const env: NodeJS.ProcessEnv = { ...process.env, STACK_RUNNER_CHECK: folder };
+    for (const key of Object.keys(env)) if (key.startsWith("VITEST")) delete env[key];
+    const { stdout } = await promisify(execFile)(process.execPath, ["tests/stack-runner-check/run.mjs", mode], {
+      cwd: ROOT,
+      env,
+      timeout: 90_000,
+    });
+    const runs = readFileSync(path.join(folder, "runs.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as ReportedRun);
+    return { runs, stdout };
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+const STOPPED = { file: "tests/stack-runner-check/1-stops.test.ts", jobs: 2, cleanups: 1 };
+const NOTE = skipNote(STOPPED);
+const LATER = ["a test at the top", "a block > a test in it", "a block > a block in it > a test in that"];
+
+/** The first run: the first file stops, the later file that runs alone is skipped, the shared file runs. */
+function expectStopped({ files, marks }: ReportedRun) {
+  expect(files.map(({ file, state }) => [file, state])).toEqual([
+    ["1-stops.test.ts", "failed"],
+    ["2-alone.test.ts", "skipped"],
+    ["3-shared.test.ts", "passed"],
+  ]);
+  expect(files[0].errors).toEqual([otherWorkMessage(STOPPED)]);
+  // Every test of the later file, in its blocks too, skipped with the reason.
+  expect(files[1].tests).toEqual(LATER.map((name) => ({ name, state: "skipped", note: NOTE })));
+  // Neither the setup's hook nor the file's own ran in the skipped file.
+  expect(marks).toEqual(["hooks-ran 1-stops.test.ts", "hooks-ran 3-shared.test.ts"]);
+}
+
+describe("a run with the stack runner, in a vitest of its own", () => {
+  it("skips the later files that run alone, once one stopped for other accounts' work, before any of their hooks", async () => {
+    const { runs, stdout } = await check("run");
+    expect(runs).toHaveLength(1);
+    expectStopped(runs[0]);
+    expect(stdout).toContain(`tests/stack-runner-check/2-alone.test.ts ${NOTE}\n`);
+  }, 120_000);
+
+  it("in watch mode, starts each re-run without the stop an earlier run recorded", async () => {
+    const { runs } = await check("watch");
+    expect(runs).toHaveLength(2);
+    expectStopped(runs[0]);
+    // The work is gone: every file and test runs, the hooks too.
+    expect(runs[1].files.map(({ file, state }) => [file, state])).toEqual([
+      ["1-stops.test.ts", "passed"],
+      ["2-alone.test.ts", "passed"],
+      ["3-shared.test.ts", "passed"],
+    ]);
+    expect(runs[1].files.flatMap(({ tests }) => tests.map(({ state }) => state))).toEqual(Array(5).fill("passed"));
+    expect(runs[1].marks).toEqual([
+      "hooks-ran 1-stops.test.ts",
+      "hooks-ran 2-alone.test.ts",
+      "hooks-ran 3-shared.test.ts",
+      "own-hook-ran 2-alone.test.ts",
+    ]);
+  }, 120_000);
+});

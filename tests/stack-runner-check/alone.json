@@ -1,0 +1,4 @@
+{
+  "tests/stack-runner-check/1-stops.test.ts": "stops while other accounts have work",
+  "tests/stack-runner-check/2-alone.test.ts": "runs alone after the file that stopped"
+}
