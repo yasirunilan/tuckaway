@@ -5,18 +5,22 @@ import { createElement, createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { estimateDays, startNote } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportRecord } from "@/lib/import/manifest";
-import { classifyChoice, type Choice, type Match } from "@/lib/import/state";
+import { classifyChoice, newBatch, type Batch, type Choice, type Match } from "@/lib/import/state";
 
-import { Reading } from "./batch-view";
-import { AnalyzeChoice, ChosenBlock, ImportScreen, importCount, Rechosen } from "./import-screen";
+import { ImportRow } from "../import-row";
+import { BatchView, leaveText, Reading } from "./batch-view";
+import { AnalyzeChoice, ChosenBlock, discardText, ImportScreen, importCount, Interrupted, Rechosen } from "./import-screen";
+import { AnalyzeNote, START_NOTE_ID } from "./parts";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }) }));
 
 // Lines on the import page that speak of the images without a number take
 // the singular when the count each follows is exactly 1, and are unchanged
-// for 2 or more (USE-83, docs/DESIGN.md, "Lines without a number, for one
-// image"). Rendered as the server renders them; apostrophes put back.
+// for 2 or more (USE-83 and USE-88, docs/DESIGN.md, "Lines without a number,
+// for one image"). Rendered as the server renders them; apostrophes put back.
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const IMPORT = "22222222-2222-4222-8222-222222222222";
@@ -198,5 +202,273 @@ describe("the Reading block (lines 5 and 6)", () => {
     expect(reading(2, 1)).toContain("read the waiting image faster");
     expect(reading(2, 1)).not.toContain("read them faster");
     expect(notAnalyzed(2)).toContain("They're in your list now");
+  });
+});
+
+// =============================================================================
+// USE-88: the running notes, the notes before starting, the estimate line,
+// and an interrupted import of one image.
+// =============================================================================
+
+const NBSP = " ";
+// 6 Dec at midday UTC: "6 Dec" in any time zone a test machine is likely in.
+const DEC_6 = Date.parse("2026-12-06T12:00:00Z");
+const itemId = (index: number) => `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`;
+const entry = (index: number, state: "waiting" | "saved" = "waiting") => ({
+  name: `IMG_${index}.png`,
+  size: 1000 + index,
+  lastModified: 0,
+  itemId: itemId(index),
+  state,
+  reason: null,
+  failedOrder: null,
+});
+/** An import of `total` images, the first `saved` of them saved. */
+const entries = (total: number, saved = 0) => Array.from({ length: total }, (_, index) => entry(index, index < saved ? "saved" : "waiting"));
+const recordOf = (total: number, saved = 0, over: Partial<ImportRecord> = {}): ImportRecord => ({
+  version: 1,
+  account: ALICE,
+  importId: IMPORT,
+  skipAi: false,
+  createdAt: DEC_6,
+  savedAt: DEC_6,
+  entries: entries(total, saved),
+  ...over,
+});
+
+// --- 1. Running, Paused, Connection lost and Signed out: the analyze note ----
+
+describe("the analyze note while importing (USE-88, 1)", () => {
+  const ANALYZED = { one: "This image will be sent to an AI provider to describe it for search.", many: "These images will be sent to an AI provider to describe them for search." };
+  const NOT = { one: "Not analyzed. This image isn't sent to an AI provider, and search won't find it.", many: "Not analyzed. These images aren't sent to an AI provider, and search won't find them." };
+  const page = (batch: Batch) => text(createElement(BatchView, { owner: ALICE, started: { batch, files: batch.entries.map(() => null), note: null }, onImportMore() {} }));
+  const batchOf = (total: number, phase: Batch["phase"], skipAi = false, saved = 0): Batch => ({ ...newBatch(IMPORT, skipAi, DEC_6, entries(total, saved)), phase });
+
+  for (const phase of ["running", "paused", "offline", "signed_out"] as const) {
+    it(`${phase}, 1 image: the singular, analyzed and not`, () => {
+      const analyzed = page(batchOf(1, phase));
+      expect(analyzed).toContain(`>${ANALYZED.one}</span>`);
+      expect(analyzed).not.toContain(ANALYZED.many);
+      const not = page(batchOf(1, phase, true));
+      expect(not).toContain(`>${NOT.one}</span>`);
+      expect(not).not.toContain(NOT.many);
+    });
+
+    it(`${phase}, 2 images: today's lines`, () => {
+      expect(page(batchOf(2, phase))).toContain(`>${ANALYZED.many}</span>`);
+      expect(page(batchOf(2, phase, true))).toContain(`>${NOT.many}</span>`);
+    });
+  }
+
+  it("follows the batch's total, as the heading does, not what is left", () => {
+    const one = page(batchOf(1, "running"));
+    expect(one).toContain("Importing 1 screenshot<");
+    // 2 images, 1 saved and 1 left: still plural.
+    const twoOneLeft = page(batchOf(2, "running", false, 1));
+    expect(twoOneLeft).toContain("Importing 2 screenshots<");
+    expect(twoOneLeft).toContain(`>${ANALYZED.many}</span>`);
+  });
+
+  it("the stopped note is unchanged with one image", () => {
+    const stopped = text(createElement(AnalyzeNote, { skipAi: false, stopped: true, count: 1 }));
+    expect(stopped).toContain("Images already read keep their descriptions. The rest won't be analyzed, and search won't find them.");
+    expect(stopped).not.toContain("This image");
+  });
+});
+
+// --- 2. Notes before starting (USE-56) ----------------------------------------
+
+describe("the notes before starting (USE-88, 2)", () => {
+  // Today's room is used, so even one image waits until tomorrow.
+  const full: BudgetStatus = { spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: "2026-12-07T00:00:00.000Z", importPace: { today: 0, perDay: 150, basis: "typical" } };
+  const TAIL = "It goes on by itself after the upload, and what you save meanwhile is still read.";
+  const note = (chosen: number, earlier: number | null, budget: BudgetStatus | null = full) => startNote({ analyzed: true, budget, chosen, earlier })?.text;
+
+  it("estimate: 'reading this image' for 1 to import, today's line for 2", () => {
+    expect(note(1, 0)).toBe(`With your daily AI limit, reading this image may take about a day. ${TAIL}`);
+    expect(note(2, 0)).toBe(`With your daily AI limit, reading these may take about a day. ${TAIL}`);
+  });
+
+  it("estimate with earlier imports waiting: follows the images to import only", () => {
+    expect(note(1, 5)).toBe(`With your daily AI limit and the 5 imported images still waiting, reading this image may take about a day. ${TAIL}`);
+    expect(note(2, 5)).toBe(`With your daily AI limit and the 5 imported images still waiting, reading these may take about a day. ${TAIL}`);
+    // 5 to import and 1 earlier: unchanged.
+    expect(note(5, 1)).toBe(`With your daily AI limit and the 1 imported image still waiting, reading these may take about a day. ${TAIL}`);
+  });
+
+  it("no status and 150 or more waiting: 'several days' the same way", () => {
+    expect(note(1, 149, null)).toBe(`With your daily AI limit and the 149 imported images still waiting, reading this image may take several days. ${TAIL}`);
+    expect(note(2, 148, null)).toBe(`With your daily AI limit and the 148 imported images still waiting, reading these may take several days. ${TAIL}`);
+  });
+
+  it("reading turned off: 'this image won't be described' for 1, today's line for 2", () => {
+    const off: BudgetStatus = { ...full, ceilingUsd: 0, paused: "off", importPace: null };
+    expect(note(1, 0, off)).toBe("Reading is turned off, so this image won't be described. It'll be in your list.");
+    expect(note(2, 0, off)).toBe("Reading is turned off, so these won't be described. They'll be in your list.");
+  });
+
+  it("AI credit run out: 'This image is read once credit is added.' for 1, today's line for 2", () => {
+    const credit: BudgetStatus = { ...full, paused: "credit", importPace: null };
+    expect(note(1, 0, credit)).toBe("Reading is paused: this Tuckaway's AI credit has run out. This image is read once credit is added.");
+    expect(note(2, 0, credit)).toBe("Reading is paused: this Tuckaway's AI credit has run out. These are read once credit is added.");
+  });
+
+  it("on Chosen, it is the Import button's description, word for word", () => {
+    for (const [count, words] of [
+      [1, "reading this image may take"],
+      [2, "reading these may take"],
+    ] as const) {
+      const choice = classifyChoice(Array.from({ length: count }, (_, index) => png(index)));
+      const chosen = text(
+        createElement(ChosenBlock, { chosen: { files: [], choice }, note: startNote({ analyzed: true, budget: full, chosen: importCount(choice)!, earlier: 0 }), summaryRef: createRef<HTMLParagraphElement>(), starting: false, error: null, onImport() {}, onChooseAgain() {} }),
+      );
+      expect(chosen).toContain(`id="${START_NOTE_ID}"`);
+      expect(chosen).toContain(words);
+      expect(chosen).toMatch(new RegExp(`aria-describedby="${START_NOTE_ID}"[^>]*>Import ${count} images?</button>`));
+    }
+  });
+});
+
+// --- 3. The Reading block's estimate line (USE-56) ------------------------------
+
+describe("the Reading block's estimate line (USE-88, 3)", () => {
+  const draw = (waiting: number, days: number | null) => text(createElement(Reading, { skipAi: false, saved: 388, reading: { pending: waiting, ready: 388 - waiting, failed: 0 }, pause: null, days }));
+
+  it("'the waiting image' with Waiting at 1, today's line with 2", () => {
+    expect(draw(1, 2)).toContain(`>With your daily AI limit, the waiting image may take about 2${NBSP}days.</p>`);
+    expect(draw(2, 2)).toContain(`>With your daily AI limit, the rest may take about 2${NBSP}days.</p>`);
+    expect(draw(2, 2)).not.toContain("the waiting image");
+  });
+
+  it("follows this import's Waiting: with 300 earlier imported images waiting too, the days count all of them", () => {
+    const days = estimateDays(301, { today: 0, perDay: 150, basis: "typical" });
+    expect(days).toBe(3);
+    expect(draw(1, days)).toContain(`>With your daily AI limit, the waiting image may take about 3${NBSP}days.</p>`);
+    // And agrees with the line above it.
+    expect(draw(1, days)).toContain("read the waiting image faster");
+  });
+
+  it("home's import row keeps 'The rest may take' with one image waiting", () => {
+    const row = text(createElement(ImportRow, { backlog: { waiting: 1, total: 1, latest: "2026-12-06T12:00:00.000Z" }, days: 2, now: DEC_6, timeZone: "UTC" }));
+    expect(row).toContain("Reading 1 imported image");
+    expect(row).toContain(`>The rest may take about 2${NBSP}days</p>`);
+  });
+});
+
+// --- 4. An interrupted import of one image ---------------------------------------
+
+describe("'Your last import didn't finish' (USE-88, 4)", () => {
+  const draw = (record: ImportRecord) => text(createElement(Interrupted, { record, headingRef: { current: null }, onChoose() {}, onDiscard() {} }));
+
+  it("1 image: the paragraph, button and analyze note written for one, and no line under the buttons", () => {
+    const page = draw(recordOf(1));
+    expect(page).toContain(">The 1 image you chose on 6 Dec wasn't saved. To import it, choose the same image again.</p>");
+    expect(page).toContain("Choose the same image</button>");
+    expect(page).not.toContain("Choose the same images");
+    expect(page).toContain(">This import is analyzed: its image is sent to an AI provider to describe it for search.</span>");
+    expect(page).not.toContain("Discarding keeps");
+    expect(page).not.toContain("were saved");
+    expect(draw(recordOf(1, 0, { skipAi: true }))).toContain(">Not analyzed. This image isn't sent to an AI provider, and search won't find it.</span>");
+  });
+
+  it("2 images: today's lines", () => {
+    const page = draw(recordOf(2));
+    expect(page).toContain(">0 of 2 images were saved on 6 Dec. To import the other 2, choose the same images again. The ones already saved are skipped.</p>");
+    expect(page).toContain("Choose the same images</button>");
+    expect(page).toContain(">This import is analyzed: its images are sent to an AI provider to describe them for search.</span>");
+    expect(page).toContain(">Discarding keeps the 0 images already saved.</p>");
+    expect(draw(recordOf(2, 0, { skipAi: true }))).toContain(">Not analyzed. These images aren't sent to an AI provider, and search won't find them.</span>");
+  });
+
+  it("one left of several: the button stays plural, 'the other 1' stays, the last sentence follows Saved", () => {
+    const cases: [number, number, string][] = [
+      [3, 2, "2 of 3 images were saved on 6 Dec. To import the other 1, choose the same images again. The ones already saved are skipped."],
+      [2, 1, "1 of 2 images was saved on 6 Dec. To import the other 1, choose the same images again. The one already saved is skipped."],
+      [3, 1, "1 of 3 images was saved on 6 Dec. To import the other 2, choose the same images again. The one already saved is skipped."],
+    ];
+    for (const [total, saved, paragraph] of cases) {
+      const page = draw(recordOf(total, saved));
+      expect(page).toContain(`>${paragraph}</p>`);
+      expect(page).toContain("Choose the same images</button>");
+    }
+  });
+
+  it("'Discard this import?': 'The 1 image in it won't be imported.' for 1, today's line for 2", () => {
+    expect(discardText({ total: 1, saved: 0 })).toBe("The 1 image in it won't be imported.");
+    expect(discardText({ total: 2, saved: 0 })).toBe("The 0 images already saved stay in Tuckaway. The other 2 won't be imported.");
+    expect(discardText({ total: 2, saved: 1 })).toBe("The 1 image already saved stays in Tuckaway. The other 1 won't be imported.");
+  });
+
+  it("the Discard dialog and the interrupted screen are drawn from these", () => {
+    const source = readFileSync(fileURLToPath(new URL("./import-screen.tsx", import.meta.url)), "utf8");
+    expect(source).toMatch(/heading="Discard this import\?"\n\s+text=\{discardText\(countsOf\(entriesOf\(record\)\)\)\}/);
+    expect(source).toContain('<Interrupted record={record} headingRef={heading} onChoose={choose} onDiscard={() => setConfirmDiscard(true)} />');
+  });
+});
+
+describe("other lines that send the owner to the same button (USE-88, 4)", () => {
+  const signedOut = (total: number) => text(createElement(BatchView, { owner: ALICE, started: { batch: { ...newBatch(IMPORT, false, DEC_6, entries(total)), phase: "signed_out" }, files: [], note: null }, onImportMore() {} }));
+
+  it("signed out: 'choose the same image' for 1, today's line for 2", () => {
+    expect(signedOut(1)).toContain(">0 of 1 saved. Sign in again, then open Import and choose the same image to carry on.</p>");
+    expect(signedOut(2)).toContain(">0 of 2 saved. Sign in again, then open Import and choose the same images to carry on.</p>");
+  });
+
+  it("'Leave the import?': written whole for 1, today's line for 2", () => {
+    const counts = (total: number, saved: number) => ({ total, saved, left: total - saved, failed: 0, retryable: 0 });
+    expect(leaveText(counts(1, 0))).toBe("The 1 image isn't saved yet. To import it later, open Import and choose the same image again.");
+    expect(leaveText(counts(2, 0))).toBe("0 of 2 are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.");
+  });
+
+  const rechosen = (record: ImportRecord, files: number, match: Match, withExtras = false, noteFor: (analyzed: boolean, chosen: number) => ReturnType<typeof startNote> = () => null) =>
+    text(
+      createElement(Rechosen, {
+        view: { kind: "rechosen", record, files: Array.from({ length: files }, (_, index) => new File([], `IMG_${index}.png`)), match },
+        headingRef: { current: null },
+        noteFor,
+        withExtras,
+        onExtras() {},
+        onImport() {},
+        onChooseAgain() {},
+        onStartNew() {},
+        onDone() {},
+      }),
+    );
+  const noneIn: Match = { toImport: new Map(), alreadySaved: 0, extras: [], matched: 0 };
+
+  it("Continue, none were in it (2b): 'the same image' follows the last import, 'this one' the images chosen", () => {
+    expect(rechosen(recordOf(1), 1, noneIn)).toContain(">Choose the same image to carry on, or start a new import with this one.</p>");
+    expect(rechosen(recordOf(1), 2, noneIn)).toContain(">Choose the same image to carry on, or start a new import with these.</p>");
+    expect(rechosen(recordOf(2), 1, noneIn)).toContain(">Choose the same images to carry on, or start a new import with this one.</p>");
+    expect(rechosen(recordOf(2), 2, noneIn)).toContain(">Choose the same images to carry on, or start a new import with these.</p>");
+  });
+
+  it("Continue: the analyze note follows the import's images, those that join included", () => {
+    // A one-image import, its image chosen again, and 1 more that wasn't in it.
+    const match: Match = { toImport: new Map([[0, 0]]), alreadySaved: 0, extras: [1], matched: 1 };
+    const ONE = ">This import is analyzed: its image is sent to an AI provider to describe it for search.</span>";
+    const MANY = ">This import is analyzed: its images are sent to an AI provider to describe them for search.</span>";
+    const off = rechosen(recordOf(1), 2, match, false);
+    expect(off).toContain(ONE);
+    expect(off).toContain("Import 1 image</button>");
+    const on = rechosen(recordOf(1), 2, match, true);
+    expect(on).toContain(MANY);
+    expect(on).toContain("Import 2 images</button>");
+    // A two-image import: today's note.
+    expect(rechosen(recordOf(2), 2, { toImport: new Map([[0, 0], [1, 1]]), alreadySaved: 0, extras: [], matched: 2 })).toContain(MANY);
+    // A two-image import with one saved: 1 to import, but the import holds 2.
+    const oneLeft = rechosen(recordOf(2, 1), 2, { toImport: new Map([[1, 1]]), alreadySaved: 1, extras: [], matched: 2 });
+    expect(oneLeft).toContain("Import 1 image</button>");
+    expect(oneLeft).toContain(MANY);
+    // Not analyzed, one image.
+    expect(rechosen(recordOf(1, 0, { skipAi: true }), 1, { ...match, extras: [] })).toContain(">Not analyzed. This image isn't sent to an AI provider, and search won't find it.</span>");
+  });
+
+  it("Continue: the note before starting follows the Import button's count, those that join included", () => {
+    const full: BudgetStatus = { spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: "2026-12-07T00:00:00.000Z", importPace: { today: 0, perDay: 150, basis: "typical" } };
+    const noteFor = (analyzed: boolean, chosen: number) => startNote({ analyzed, budget: full, chosen, earlier: 0 });
+    const match: Match = { toImport: new Map([[0, 0]]), alreadySaved: 0, extras: [1], matched: 1 };
+    expect(rechosen(recordOf(1), 2, match, false, noteFor)).toContain("With your daily AI limit, reading this image may take about a day.");
+    expect(rechosen(recordOf(1), 2, match, true, noteFor)).toContain("With your daily AI limit, reading these may take about a day.");
   });
 });

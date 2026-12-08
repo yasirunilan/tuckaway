@@ -281,7 +281,8 @@ describe("the estimate", () => {
   });
 
   it("the Reading block's line and the import row's line 3", () => {
-    expect(readingEstimate(2)).toBe("With your daily AI limit, the rest may take about 2 days.");
+    expect(readingEstimate(2, 2)).toBe("With your daily AI limit, the rest may take about 2 days.");
+    expect(readingEstimate(2, 1)).toBe("With your daily AI limit, the waiting image may take about 2 days.");
     expect(rowEstimate(1)).toBe("The rest may take about a day");
   });
 });

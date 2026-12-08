@@ -1960,7 +1960,7 @@ Stitch: Import - Finished with failures.
 - When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
 - **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
 
-**Lines without a number, for one image (USE-83).** These lines speak of the images in the plural without giving a count. When the count each one follows is exactly 1, they take the singular. With 2 or more they are unchanged.
+**Lines without a number, for one image (USE-83, USE-88).** These lines speak of the images in the plural without giving a count. When the count each one follows is exactly 1, they take the singular. With 2 or more they are unchanged.
 
 | Line | With one image | Count it follows |
 |---|---|---|
@@ -1970,13 +1970,30 @@ Stitch: Import - Finished with failures.
 | Note, switch on | It won't be sent to an AI provider. | The Import button's |
 | Chosen, none usable | This image can't be imported. Choose JPEG, PNG or WebP images. | Images chosen |
 | Continue, none were in the last import: heading | This image wasn't in your last import | Images chosen |
-| Its paragraph | Choose the same images to carry on, or start a new import with this one. | Images chosen |
+| Its paragraph | Choose the same images to carry on, or start a new import with this one. With a last import of one image: "Choose the same image to carry on, or start a new import with this one." | "The same image": the last import's images. "This one": images chosen |
 | Continue, all saved already: heading | This image is imported already | Images chosen |
 | Reading block, batch not analyzed | Not analyzed. It's in your list now; search won't find it. | Saved |
 | Line under the Reading counts, while any wait | Leave this screen open to read the waiting image faster. If you close it, the image is read in the background, more slowly. | Waiting |
+| Running, Paused, Connection lost, Signed out: analyze note | This image will be sent to an AI provider to describe it for search. | The import's images |
+| The same, not analyzed; also on "Your last import didn't finish" and Continue | Not analyzed. This image isn't sent to an AI provider, and search won't find it. | The import's images |
+| "Your last import didn't finish" and Continue: analyze note | This import is analyzed: its image is sent to an AI provider to describe it for search. | The import's images |
+| Note before starting, an estimate | With your daily AI limit, reading this image may take about 2 days. It goes on by itself after the upload, and what you save meanwhile is still read. ("several days" and "and the 5 imported images still waiting" the same way) | The images to import |
+| Note before starting, reading turned off | Reading is turned off, so this image won't be described. It'll be in your list. | The images to import |
+| Note before starting, AI credit run out | Reading is paused: this Tuckaway's AI credit has run out. This image is read once credit is added. | The images to import |
+| Reading block, estimate line | With your daily AI limit, the waiting image may take about 2 days. | Waiting |
+| "Your last import didn't finish": paragraph | The 1 image you chose on 6 Dec wasn't saved. To import it, choose the same image again. | The import's images |
+| Its last sentence, with 2 or more images | The one already saved is skipped. | Saved |
+| Its primary button | Choose the same image | The import's images |
+| Its line under the buttons | None: left out, since nothing was saved | The import's images |
+| "Discard this import?": paragraph | The 1 image in it won't be imported. | The import's images |
+| Signed out: paragraph | 0 of 1 saved. Sign in again, then open Import and choose the same image to carry on. | The import's images |
+| "Leave the import?": paragraph | The 1 image isn't saved yet. To import it later, open Import and choose the same image again. | The import's images |
 
 - "The Import button's" count is the number on Chosen's "Import 1 image". On Start before any images are chosen, and in Chosen when none are usable or more than 1,000 are chosen, there is no Import button. The four lines then stay plural, because they speak of whatever is chosen next. With 2 chosen and 1 usable they take the singular, because only that one is imported.
-- Kept plural on purpose: "Choose JPEG, PNG or WebP images." (the next choice can be any number) and "Choose the same images" (the last import's images, as the button of that name says).
+- Kept plural on purpose: "Choose JPEG, PNG or WebP images." (the next choice can be any number). "Choose the same images" follows the last import's images, as the button of that name does: singular only when that import holds one image. With one image left of several it stays plural, because the owner chooses them all again and the saved ones are skipped; "the other 1" stays, as in "The other 1 won't be imported."
+- "The import's images" is the batch's total, the number in "Importing 1 screenshot"; on Continue, plus the images that join through "Also import…". "The images to import" is the note's count: the Import button's on Chosen, Continue's count, and frozen while uploading. The Reading block's estimate line follows its Waiting count, not every imported image waiting, which only sets the days.
+- An interrupted import of one image always has 0 saved, so its lines are written whole. The 0-saved lines of imports of 2 or more are unchanged.
+- Unchanged with one image: the USE-54 stopped note (it describes groups) and home's import row line 3, "The rest may take about 2 days" (line 2 gives "the rest" its meaning, and "may take" reads the same for one).
 - The Reading line follows Waiting, not Saved: "them" and "the rest" were the images still waiting.
 
 ### Interrupted import found

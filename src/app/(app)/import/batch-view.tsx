@@ -50,9 +50,17 @@ const leaveOpenText = (waiting: number) =>
     : "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly.";
 /** Follows a count of failures, which the lists below the paragraph show. */
 const listedBelow = (count: number) => (count === 1 ? "It is listed below." : "They are listed below.");
-/** The leave confirmation's paragraph. Exported for tests. */
+/** "The same image" for an import of one image, as the interrupted screen's button then reads (USE-88). */
+const sameImages = (total: number) => (total === 1 ? "the same image" : "the same images");
+/**
+ * The leave confirmation's paragraph. An import of one image still being
+ * uploaded has nothing saved, so its line is written whole (USE-88).
+ * Exported for tests.
+ */
 export const leaveText = (counts: BatchCounts) =>
-  `${n(counts.saved)} of ${n(counts.total)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. To import the rest later, open Import and choose the same images again.`;
+  counts.total === 1 && counts.saved === 0
+    ? "The 1 image isn't saved yet. To import it later, open Import and choose the same image again."
+    : `${n(counts.saved)} of ${n(counts.total)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. To import the rest later, open Import and choose ${sameImages(counts.total)} again.`;
 
 /** `note`: the note before starting as it stood when Import was pressed (USE-56), shown word for word while uploading. */
 export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null };
@@ -452,7 +460,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
                 </Note>
               </>
             ) : null}
-            {done ? null : <AnalyzeNote skipAi={batch.skipAi} stopped={batch.analysisStopped} />}
+            {done ? null : <AnalyzeNote skipAi={batch.skipAi} stopped={batch.analysisStopped} count={counts.total} />}
             {/* Not while the setting has stopped this batch's analysis: then nothing more is read. */}
             {startNote && !batch.analysisStopped ? <StartNoteLine note={startNote} /> : null}
           </div>
@@ -649,7 +657,7 @@ export function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts
       text = `${saved} The import carries on by itself when you're back online.`;
       break;
     case "signed_out":
-      text = `${saved} Sign in again, then open Import and choose the same images to carry on.`;
+      text = `${saved} Sign in again, then open Import and choose ${sameImages(counts.total)} to carry on.`;
       break;
     case "account_changed":
       text = "This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.";
@@ -727,7 +735,7 @@ export function Reading({
             {waiting > 0 ? leaveOpenText(waiting) : allReadText((reading?.ready ?? 0) + (reading?.failed ?? 0))}
           </p>
           {/* Updated quietly by each check, never announced (USE-56). */}
-          {waiting > 0 && days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{readingEstimate(days)}</p> : null}
+          {waiting > 0 && days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{readingEstimate(days, waiting)}</p> : null}
         </>
       )}
     </section>

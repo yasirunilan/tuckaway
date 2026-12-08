@@ -67,7 +67,9 @@ describe("while uploading (state 5)", () => {
   it("shows the note word for word as it stood when Import was pressed, after the analyze note", () => {
     const page = html(createElement(BatchView, { owner: ALICE, started: started(), onImportMore() {}, budget: imports, serverNow: NOW }));
     expect(page).toContain(note!.text.replace("'", "&#x27;"));
-    expect(page.indexOf("These images will be sent to an AI provider")).toBeLessThan(page.indexOf("may take about 2"));
+    // The batch holds one image, so the analyze note speaks of one (USE-88).
+    expect(page).toContain("This image will be sent to an AI provider");
+    expect(page.indexOf("This image will be sent to an AI provider")).toBeLessThan(page.indexOf("may take about 2"));
     // Not worked out again from what the page heard since.
     expect(page).not.toContain("may take about a day");
   });
