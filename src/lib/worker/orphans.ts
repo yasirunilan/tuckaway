@@ -11,7 +11,10 @@ import type { OrphanQueue } from "./queue";
 //
 // The database decides what may go, with its own clock: `orphan_file_owners`
 // names the accounts that have such a file, and `list_orphan_files` lists one
-// account's files that no item of that account names. Items may name a file
+// account's files that no item of that account names. Both list only names
+// the path rule below accepts (`private.in_own_folder`, USE-90), so an account
+// holding only names the lane would refuse never takes one of its places.
+// Items may name a file
 // only within 23 hours of its upload (the confirm deadline in the items
 // insert trigger), so no confirm can race a removal. The lane only removes,
 // one account at a time, and only paths inside that account's folder.
@@ -93,8 +96,9 @@ export async function runOrphanLane(deps: OrphanDeps, options: OrphanLaneOptions
         after = names[names.length - 1];
 
         // The first of two checks before storage is asked anything with the
-        // service key; the queue makes the second. A refused name is passed
-        // over, so it never holds back the names after it.
+        // service key; the queue makes the second. The database lists no name
+        // this refuses, so a skip means the two copies of the rule disagree.
+        // A refused name is passed over, so it never holds back the names after it.
         const fit = names.filter((name) => isInOwnFolder(userId, name));
         skipped += names.length - fit.length;
         if (fit.length > 0) {
