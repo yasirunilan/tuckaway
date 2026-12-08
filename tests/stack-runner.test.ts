@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import { otherWorkMessage, skipNote } from "./db/stack-lock";
 import type { ReportedRun } from "./stack-runner-check/reporter";
+import { COUNTS, OTHER_WORK } from "./stack-runner-check/stack-lock";
 
 // tests/stack-runner.ts skips the later files of a run that run alone once
 // one of them stopped for other accounts' work (USE-68). It leans on vitest's
@@ -16,17 +17,20 @@ import type { ReportedRun } from "./stack-runner-check/reporter";
 // hooks, that vitest gives every runner an onTaskUpdate that reaches the
 // reporters, and that reporters show a skipped test's `note`. These checks
 // fail if the database projects stop naming the runner or if a vitest
-// update breaks what it leans on (USE-71).
+// update breaks what it leans on (USE-71). The check runs the real
+// tests/stack-setup.ts, so they also fail if that file stops recording the
+// stop, or stops failing the file that found other accounts' work (USE-78).
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RUNNER = "tests/stack-runner.ts";
+const SETUP = "tests/stack-setup.ts";
 
 type Project = { test: { name: string; runner?: string; globalSetup?: string[]; setupFiles?: string[] } };
 
 async function configOf(file: string) {
   // A path in a variable: the type check would not take a ".mts" import.
   const url = new URL(file, import.meta.url).href;
-  return ((await import(url)) as { default: { test: { projects?: Project[]; runner?: string } } }).default.test;
+  return ((await import(url)) as { default: { test: { projects?: Project[]; runner?: string; setupFiles?: string[] } } }).default.test;
 }
 
 describe("the projects that run against the stack", () => {
@@ -35,7 +39,7 @@ describe("the projects that run against the stack", () => {
     const project = projects.find((each) => each.test.name === name);
     expect(project?.test.runner).toBe(RUNNER);
     expect(project?.test.globalSetup).toContain("tests/db/global-setup.ts");
-    expect(project?.test.setupFiles).toContain("tests/stack-setup.ts");
+    expect(project?.test.setupFiles).toContain(SETUP);
   });
 
   it("are the only projects with a runner of their own", async () => {
@@ -43,8 +47,11 @@ describe("the projects that run against the stack", () => {
     expect(projects.filter((each) => each.test.runner).map((each) => each.test.name)).toEqual(["db", "built"]);
   });
 
-  it("use the runner that the check below runs", async () => {
-    expect((await configOf("./stack-runner-check/vitest.config.mts")).runner).toBe(RUNNER);
+  it("use the runner and the setup that the check below runs", async () => {
+    const check = await configOf("./stack-runner-check/vitest.config.mts");
+    expect(check.runner).toBe(RUNNER);
+    // The real setup, not a copy of its stop decision (USE-78).
+    expect(check.setupFiles).toEqual([SETUP]);
   });
 });
 
@@ -56,7 +63,7 @@ describe("the projects that run against the stack", () => {
 async function check(mode: "run" | "watch"): Promise<{ runs: ReportedRun[]; stdout: string }> {
   const folder = mkdtempSync(path.join(tmpdir(), "tuckaway-runner-check-"));
   try {
-    writeFileSync(path.join(folder, "other-work"), "");
+    writeFileSync(path.join(folder, OTHER_WORK), "");
     // This file's own vitest leaves word for its workers in the environment.
     const env: NodeJS.ProcessEnv = { ...process.env, STACK_RUNNER_CHECK: folder };
     for (const key of Object.keys(env)) if (key.startsWith("VITEST")) delete env[key];
@@ -75,7 +82,7 @@ async function check(mode: "run" | "watch"): Promise<{ runs: ReportedRun[]; stdo
   }
 }
 
-const STOPPED = { file: "tests/stack-runner-check/1-stops.test.ts", jobs: 2, cleanups: 1 };
+const STOPPED = { file: "tests/stack-runner-check/1-stops.test.ts", ...COUNTS };
 const NOTE = skipNote(STOPPED);
 const LATER = ["a test at the top", "a block > a test in it", "a block > a block in it > a test in that"];
 
