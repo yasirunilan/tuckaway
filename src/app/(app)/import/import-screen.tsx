@@ -267,36 +267,11 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 
   if (view.kind === "interrupted" || view.kind === "rechosen") {
     const record = view.record;
-    const entries = entriesOf(record);
-    const counts = countsOf(entries);
-    const others = counts.total - counts.saved;
     return (
       <Page>
         {input}
         {view.kind === "interrupted" ? (
-          <>
-            <StatusLine icon={<PauseCircleIcon size={20} />}>Not finished</StatusLine>
-            <Heading headingRef={heading} afterStatus>
-              Your last import didn&apos;t finish
-            </Heading>
-            <p className="mt-3 text-body-sm text-muted">
-              {savedOf(counts.saved, counts.total)} on {shortDate(record.createdAt)}. To import the other {n(others)}, choose the same images again. The ones already saved are skipped.
-            </p>
-            <ProgressBar done={counts.saved} total={counts.total} paused />
-            <div className="mt-4">
-              <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted />
-            </div>
-            <div className={BUTTONS}>
-              <Button variant="primary" onClick={choose} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
-                <ImagesIcon size={20} />
-                Choose the same images
-              </Button>
-              <Button variant="outlined" onClick={() => setConfirmDiscard(true)} className={BUTTON_WIDTH}>
-                Discard this import
-              </Button>
-            </div>
-            <p className="mt-2 text-meta text-muted">Discarding keeps the {images(counts.saved)} already saved.</p>
-          </>
+          <Interrupted record={record} headingRef={heading} onChoose={choose} onDiscard={() => setConfirmDiscard(true)} />
         ) : (
           <Rechosen
             view={view}
@@ -319,7 +294,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         <Confirm
           open={confirmDiscard}
           heading="Discard this import?"
-          text={`The ${images(counts.saved)} already saved ${counts.saved === 1 ? "stays" : "stay"} in Tuckaway. The other ${n(others)} won't be imported.`}
+          text={discardText(countsOf(entriesOf(record)))}
           primary="Discard"
           secondary="Keep it"
           safe="secondary"
@@ -404,6 +379,63 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         </>
       )}
     </Page>
+  );
+}
+
+/**
+ * The "Discard this import?" paragraph. An unfinished import of one image has
+ * nothing saved, so its line is written whole (USE-88). Exported for tests.
+ */
+export const discardText = ({ total, saved }: { total: number; saved: number }) =>
+  total === 1 ? "The 1 image in it won't be imported." : `The ${images(saved)} already saved ${saved === 1 ? "stays" : "stay"} in Tuckaway. The other ${n(total - saved)} won't be imported.`;
+
+type InterruptedProps = {
+  record: ImportRecord;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  onChoose(): void;
+  onDiscard(): void;
+};
+
+/** "Your last import didn't finish" (docs/DESIGN.md, "Interrupted import found"). Exported for tests. */
+export function Interrupted({ record, headingRef, onChoose, onDiscard }: InterruptedProps) {
+  const counts = countsOf(entriesOf(record));
+  const others = counts.total - counts.saved;
+  // An unfinished import of one image has nothing saved (or it would be
+  // finished), so its lines are written whole (USE-88).
+  const one = counts.total === 1;
+  return (
+    <>
+      <StatusLine icon={<PauseCircleIcon size={20} />}>Not finished</StatusLine>
+      <Heading headingRef={headingRef} afterStatus>
+        Your last import didn&apos;t finish
+      </Heading>
+      <p className="mt-3 text-body-sm text-muted">
+        {one ? (
+          <>The 1 image you chose on {shortDate(record.createdAt)} wasn&apos;t saved. To import it, choose the same image again.</>
+        ) : (
+          // "The same images" stays plural with one left of several: they are all chosen again, and the saved ones skipped.
+          <>
+            {savedOf(counts.saved, counts.total)} on {shortDate(record.createdAt)}. To import the other {n(others)}, choose the same images again.{" "}
+            {counts.saved === 1 ? "The one already saved is skipped." : "The ones already saved are skipped."}
+          </>
+        )}
+      </p>
+      <ProgressBar done={counts.saved} total={counts.total} paused />
+      <div className="mt-4">
+        <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted count={counts.total} />
+      </div>
+      <div className={BUTTONS}>
+        <Button variant="primary" onClick={onChoose} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
+          <ImagesIcon size={20} />
+          {one ? "Choose the same image" : "Choose the same images"}
+        </Button>
+        <Button variant="outlined" onClick={onDiscard} className={BUTTON_WIDTH}>
+          Discard this import
+        </Button>
+      </div>
+      {/* Nothing to keep when nothing was saved, as with one image. */}
+      {one ? null : <p className="mt-2 text-meta text-muted">Discarding keeps the {images(counts.saved)} already saved.</p>}
+    </>
   );
 }
 
@@ -559,6 +591,8 @@ export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onIm
   const total = toImport + (withExtras && extrasFit ? extras : 0);
   // "Also import the 12 that weren't in it" changes the count, so the number can change.
   const note = total > 0 ? noteFor(!record.skipAi && record.analysisStopped !== true, total) : null;
+  // The analyze note follows the import's images, those that join included (USE-88).
+  const importImages = entriesOf(record).length + (withExtras && extrasFit ? extras : 0);
   // The lines of the two screens below follow the images chosen (USE-83).
   const one = files.length === 1;
 
@@ -568,8 +602,10 @@ export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onIm
         <Heading headingRef={headingRef} afterStatus={false}>
           {one ? "This image wasn't in your last import" : "None of these were in your last import"}
         </Heading>
-        {/* "The same images" stays plural: the last import's images, as the button of that name means. */}
-        <p className="mt-3 text-body-sm text-muted">Choose the same images to carry on, or start a new import with {one ? "this one" : "these"}.</p>
+        {/* "The same image(s)" follows the last import's images, as the button of that name does (USE-88); "this one" follows the images chosen. */}
+        <p className="mt-3 text-body-sm text-muted">
+          Choose {entriesOf(record).length === 1 ? "the same image" : "the same images"} to carry on, or start a new import with {one ? "this one" : "these"}.
+        </p>
         <div className={BUTTONS}>
           <Button variant="primary" onClick={onChooseAgain} className={BUTTON_WIDTH}>
             Choose again
@@ -635,7 +671,7 @@ export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onIm
         </div>
       ) : null}
       <div className="mt-4 flex flex-col gap-2">
-        <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted />
+        <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted count={importImages} />
         {note ? <StartNoteLine note={note} id={START_NOTE_ID} /> : null}
       </div>
       <div className={BUTTONS}>

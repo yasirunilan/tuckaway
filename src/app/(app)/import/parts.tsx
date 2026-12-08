@@ -144,15 +144,27 @@ export function StoppedNote() {
 /**
  * The batch's choice, shown as a note from when it started. Fixed then, except
  * that the owner's setting can stop a batch's analysis (`stopped`, USE-54).
+ * `count`: the import's images. The note takes the singular for exactly one
+ * (USE-88); the stopped note describes groups and stays as it is.
  */
-export function AnalyzeNote({ skipAi, stopped = false, interrupted = false }: { skipAi: boolean; stopped?: boolean; interrupted?: boolean }) {
+export function AnalyzeNote({ skipAi, stopped = false, interrupted = false, count }: { skipAi: boolean; stopped?: boolean; interrupted?: boolean; count: number }) {
   if (stopped && !skipAi) return <StoppedNote />;
-  if (skipAi) return <Note icon={<EyeOffIcon />}>Not analyzed. These images aren&apos;t sent to an AI provider, and search won&apos;t find them.</Note>;
-  return (
-    <Note icon={<InfoIcon />}>
-      {interrupted ? "This import is analyzed: its images are sent to an AI provider to describe them for search." : "These images will be sent to an AI provider to describe them for search."}
-    </Note>
-  );
+  const one = count === 1;
+  if (skipAi) {
+    return (
+      <Note icon={<EyeOffIcon />}>
+        {one ? "Not analyzed. This image isn't sent to an AI provider, and search won't find it." : "Not analyzed. These images aren't sent to an AI provider, and search won't find them."}
+      </Note>
+    );
+  }
+  const text = interrupted
+    ? one
+      ? "This import is analyzed: its image is sent to an AI provider to describe it for search."
+      : "This import is analyzed: its images are sent to an AI provider to describe them for search."
+    : one
+      ? "This image will be sent to an AI provider to describe it for search."
+      : "These images will be sent to an AI provider to describe them for search.";
+  return <Note icon={<InfoIcon />}>{text}</Note>;
 }
 
 /** An error in `label` size and `danger`, with its icon. */

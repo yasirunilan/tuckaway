@@ -22,7 +22,7 @@ const html = (element: Parameters<typeof renderToStaticMarkup>[0]) => renderToSt
 describe("the stopped note", () => {
   it("takes the analyze note's place while running or paused, and on the interrupted and continue screens, with the crossed eye", () => {
     for (const interrupted of [false, true]) {
-      const note = html(createElement(AnalyzeNote, { skipAi: false, stopped: true, interrupted }));
+      const note = html(createElement(AnalyzeNote, { skipAi: false, stopped: true, interrupted, count: 2 }));
       expect(note).toContain(STOPPED);
       // The crossed eye: its slash is the path "m4 16 12-12".
       expect(note).toContain("m4 16 12-12");
@@ -33,14 +33,14 @@ describe("the stopped note", () => {
   });
 
   it("is never shown for a batch that started as don't analyze, nor for one that was not stopped", () => {
-    expect(html(createElement(AnalyzeNote, { skipAi: true, stopped: true }))).toContain("Not analyzed. These images aren&#x27;t sent to an AI provider");
-    expect(html(createElement(AnalyzeNote, { skipAi: false }))).toContain("These images will be sent to an AI provider");
-    expect(html(createElement(AnalyzeNote, { skipAi: false, interrupted: true }))).toContain("This import is analyzed");
+    expect(html(createElement(AnalyzeNote, { skipAi: true, stopped: true, count: 2 }))).toContain("Not analyzed. These images aren&#x27;t sent to an AI provider");
+    expect(html(createElement(AnalyzeNote, { skipAi: false, count: 2 }))).toContain("These images will be sent to an AI provider");
+    expect(html(createElement(AnalyzeNote, { skipAi: false, interrupted: true, count: 2 }))).toContain("This import is analyzed");
   });
 
   it("replaces the Reading section when finished or cancelled: no Read, Waiting or Couldn't read counts", () => {
     const stopped = html(createElement(Reading, { skipAi: false, stopped: true, saved: 98, reading, pause: null }));
-    expect(stopped).toBe(`<div class="mt-4">${html(createElement(AnalyzeNote, { skipAi: false, stopped: true }))}</div>`);
+    expect(stopped).toBe(`<div class="mt-4">${html(createElement(AnalyzeNote, { skipAi: false, stopped: true, count: 2 }))}</div>`);
     for (const count of ["Read", "Waiting", "Couldn&#x27;t read", "Leave this screen open", "are read"]) expect(stopped).not.toContain(count);
     // Positive case: the same batch not stopped shows its counts.
     expect(html(createElement(Reading, { skipAi: false, saved: 98, reading, pause: null }))).toContain("Couldn&#x27;t read");

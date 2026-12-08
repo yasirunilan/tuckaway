@@ -134,8 +134,13 @@ export function estimateDays(waiting: number | null | undefined, pace: ImportPac
   return days >= 1 ? days : null;
 }
 
-/** The Reading block's line while reading goes on and the rest won't all be read today. */
-export const readingEstimate = (days: number) => `With your daily AI limit, the rest may take ${aboutDays(days)}.`;
+/**
+ * The Reading block's line while reading goes on and the rest won't all be
+ * read today. It follows this import's Waiting count, as the line above it
+ * does; every imported image still waiting only sets the days (USE-88).
+ */
+export const readingEstimate = (days: number, waiting: number) =>
+  `With your daily AI limit, ${waiting === 1 ? "the waiting image" : "the rest"} may take ${aboutDays(days)}.`;
 
 /** Line 3 of home's import row. No full stop, like the row's other lines. */
 export const rowEstimate = (days: number) => `The rest may take ${aboutDays(days)}`;
@@ -163,8 +168,11 @@ export type StartNote = { icon: "clock" | "off" | "pause"; text: string };
  */
 export function startNote({ analyzed, budget, chosen, earlier }: { analyzed: boolean; budget: BudgetStatus | null; chosen: number; earlier: number | null }): StartNote | null {
   if (!analyzed) return null;
-  if (budget?.paused === "off") return { icon: "off", text: "Reading is turned off, so these won't be described. They'll be in your list." };
-  if (budget?.paused === "credit") return { icon: "pause", text: `${CREDIT_OUT.line1} These are read once credit is added.` };
+  // "This image", not "it", for one (USE-88): "it" would read as the reading or the credit.
+  // Only the images to import count; the earlier ones keep their own number.
+  const one = chosen === 1;
+  if (budget?.paused === "off") return { icon: "off", text: one ? "Reading is turned off, so this image won't be described. It'll be in your list." : "Reading is turned off, so these won't be described. They'll be in your list." };
+  if (budget?.paused === "credit") return { icon: "pause", text: `${CREDIT_OUT.line1} ${one ? "This image is" : "These are"} read once credit is added.` };
   const waiting = chosen + (earlier ?? 0);
   const days = budget ? estimateDays(waiting, budget.importPace) : null;
   // "Large" only when the status could not be read at all: with a status and
@@ -172,7 +180,7 @@ export function startNote({ analyzed, budget, chosen, earlier }: { analyzed: boo
   const how = days !== null ? aboutDays(days) : !budget && waiting >= LARGE_IMPORT ? "several days" : null;
   if (how === null) return null;
   const also = earlier ? ` and the ${n(earlier)} imported ${earlier === 1 ? "image" : "images"} still waiting` : "";
-  return { icon: "clock", text: `With your daily AI limit${also}, reading these may take ${how}. It goes on by itself after the upload, and what you save meanwhile is still read.` };
+  return { icon: "clock", text: `With your daily AI limit${also}, reading ${one ? "this image" : "these"} may take ${how}. It goes on by itself after the upload, and what you save meanwhile is still read.` };
 }
 
 /**
