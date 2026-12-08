@@ -246,7 +246,9 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
 
   it("fetches nothing and calls no model for a link switched to \"don't analyze\"", async () => {
     const link = await addLink(a, "https://bread.test/sourdough");
-    const switched = await a.client.from("items").update({ skip_ai: true }).eq("id", link.itemId).select("id");
+    // The service role stands in for the setting's trigger, the one app path that
+    // marks an item after saving: a session cannot update the mark (USE-85).
+    const switched = await admin.from("items").update({ skip_ai: true }).eq("id", link.itemId).eq("user_id", a.id).select("id");
     expect(switched.data).toHaveLength(1);
     const { ai, calls } = aiWith(okDescribe);
     const { result, web } = run({ "https://bread.test/sourdough": { body: RECIPE } }, () => ai);
@@ -277,8 +279,9 @@ describe("a link changed by its owner while the page is being fetched", () => {
     const { ai, calls } = countedAi();
     const { result, web } = run(PAGE, () => ai, {
       afterFetch: async () => {
-        // The way the owner would: signed in, through the API.
-        const switched = await a.client.from("items").update({ skip_ai: true }).eq("id", link.itemId).select("id");
+        // The service role stands in for the setting's trigger, the one app path that
+        // marks an item after saving: a session cannot update the mark (USE-85).
+        const switched = await admin.from("items").update({ skip_ai: true }).eq("id", link.itemId).eq("user_id", a.id).select("id");
         expect(switched.data).toHaveLength(1);
       },
     });

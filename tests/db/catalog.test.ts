@@ -89,6 +89,28 @@ describe("every table, including ones added in future", () => {
     ]);
   });
 
+  it("lets signed-in users choose an item's columns when saving it, and change only its note afterwards (USE-85)", async () => {
+    // The "don't analyze" mark changes after saving only through analyze_item
+    // and the setting's trigger (threat 188). Table-level SELECT can show up
+    // per column, so only INSERT and UPDATE are pinned here.
+    const columns = await sql`
+      select privilege_type, array_agg(column_name::text order by column_name) as columns from information_schema.role_column_grants
+      where table_schema = 'public' and table_name = 'items' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE')
+      group by privilege_type order by 1`;
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      { privilege_type: "INSERT", columns: ["file_path", "id", "import_id", "kind", "skip_ai", "source_url", "user_note"] },
+      { privilege_type: "UPDATE", columns: ["user_note"] },
+    ]);
+    const tables = await sql`
+      select privilege_type from information_schema.role_table_grants
+      where table_schema = 'public' and table_name = 'items' and grantee = 'authenticated' order by 1`;
+    expect(tables.map((row) => row.privilege_type)).toEqual(["SELECT"]);
+    const [mark] = await sql`
+      select has_column_privilege('authenticated', 'public.items', 'skip_ai', 'UPDATE') as update,
+             has_column_privilege('authenticated', 'public.items', 'skip_ai', 'INSERT') as insert`;
+    expect({ ...mark }).toEqual({ update: false, insert: true });
+  });
+
   it("keeps the owner's title and tag rules as table checks, run by functions only the service role may call (USE-50)", async () => {
     const checks = await sql`
       select conname from pg_constraint where conrelid = 'public.item_content'::regclass and conname like 'item_content_owner_%' order by 1`;

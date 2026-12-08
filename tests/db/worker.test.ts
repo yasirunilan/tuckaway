@@ -262,7 +262,9 @@ describe("a note whose reply has a title that is empty once it is cleaned", () =
 describe("a note switched to \"don't analyze\" after it was saved", () => {
   it("is finished without any AI call and without a description", async () => {
     const note = await addNote(a, "private after all");
-    const switched = await a.client.from("items").update({ skip_ai: true }).eq("id", note.itemId).select("id");
+    // The service role stands in for the setting's trigger, the one app path that
+    // marks an item after saving: a session cannot update the mark (USE-85).
+    const switched = await admin.from("items").update({ skip_ai: true }).eq("id", note.itemId).eq("user_id", a.id).select("id");
     expect(switched.data).toHaveLength(1);
 
     const { ai, calls } = aiWith(okDescribe);

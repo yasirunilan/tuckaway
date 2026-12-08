@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 
 // User A is the attacker in these tests. User B is the victim.
 let a: TestUser;
@@ -229,6 +229,104 @@ describe("the data model", () => {
     await deleteUser(temp);
     for (const table of ["items", "item_content", "item_embeddings", "capture_tokens", "jobs", "usage"]) {
       expect((await admin.from(table).select("user_id").eq("user_id", temp.id)).data).toEqual([]);
+    }
+  });
+});
+
+// USE-85 (threat 188): after saving, an item's "don't analyze" mark changes
+// only through analyze_item and the setting's trigger. A session has no
+// UPDATE privilege on the column, so Postgres refuses the statement before
+// row-level security reads any row: the same answer for the caller's own
+// item, another account's item and an id that does not exist.
+describe("the \"don't analyze\" mark after saving (USE-85)", () => {
+  const NO_PRIVILEGE = "42501";
+  let quiet: string;
+  let waiting: string;
+
+  /** What a refused update must leave exactly as it was. */
+  const state = async (itemId: string) => ({
+    item: (await admin.from("items").select("skip_ai, status, user_note, updated_at").eq("id", itemId).single()).data,
+    jobs: (await admin.from("jobs").select("id, status, run_after, updated_at").eq("item_id", itemId).order("id")).data,
+    content: (await admin.from("item_content").select("title, summary").eq("item_id", itemId)).data,
+  });
+
+  beforeAll(async () => {
+    const marked = await a.client.from("items").insert({ kind: "note", user_note: "kept from the AI", skip_ai: true }).select("id, status, skip_ai").single();
+    expect(marked.data).toMatchObject({ status: "ready", skip_ai: true });
+    quiet = marked.data!.id;
+    const pending = await a.client.from("items").insert({ kind: "note", user_note: "waiting to be read" }).select("id, status, skip_ai").single();
+    expect(pending.data).toMatchObject({ status: "pending", skip_ai: false });
+    waiting = pending.data!.id;
+    // No worker on a shared stack may read these while the tests compare them.
+    await parkQueuedJobs(a);
+  });
+
+  it("refuses the owner clearing it on a ready item, which is left with no job", async () => {
+    const before = await state(quiet);
+    expect(before).toMatchObject({ item: { skip_ai: true, status: "ready" }, jobs: [] });
+    const cleared = await a.client.from("items").update({ skip_ai: false }).eq("id", quiet).select("id");
+    expect(cleared.error?.code).toBe(NO_PRIVILEGE);
+    expect(await state(quiet)).toEqual(before);
+  });
+
+  it("refuses the owner setting it on an analyzed item, which keeps its description", async () => {
+    const before = await state(a.itemId);
+    expect(before).toMatchObject({ item: { skip_ai: false }, content: [{ title: "alice title", summary: "s" }] });
+    const set = await a.client.from("items").update({ skip_ai: true }).eq("id", a.itemId).select("id");
+    expect(set.error?.code).toBe(NO_PRIVILEGE);
+    expect(await state(a.itemId)).toEqual(before);
+  });
+
+  it("refuses the owner setting it on a waiting item, whose job stays queued", async () => {
+    const before = await state(waiting);
+    expect(before).toMatchObject({ item: { skip_ai: false, status: "pending" }, jobs: [{ status: "queued" }] });
+    const set = await a.client.from("items").update({ skip_ai: true }).eq("id", waiting).select("id");
+    expect(set.error?.code).toBe(NO_PRIVILEGE);
+    expect(await state(waiting)).toEqual(before);
+  });
+
+  it("refuses it together with the note, and still lets the owner change the note alone", async () => {
+    const before = await state(quiet);
+    const both = await a.client.from("items").update({ user_note: "changed", skip_ai: false }).eq("id", quiet).select("id");
+    expect(both.error?.code).toBe(NO_PRIVILEGE);
+    expect(await state(quiet)).toEqual(before);
+    // The positive control: the same session and item, without the mark.
+    const note = await a.client.from("items").update({ user_note: "kept from the AI, edited" }).eq("id", quiet).select("id, user_note, skip_ai");
+    expect(note.error).toBeNull();
+    expect(note.data).toEqual([{ id: quiet, user_note: "kept from the AI, edited", skip_ai: true }]);
+  });
+
+  it("refuses an update with no id filter", async () => {
+    const before = await Promise.all([quiet, waiting, a.itemId].map(state));
+    const all = await a.client.from("items").update({ skip_ai: false }).neq("id", randomUUID()).select("id");
+    expect(all.error?.code).toBe(NO_PRIVILEGE);
+    expect(await Promise.all([quiet, waiting, a.itemId].map(state))).toEqual(before);
+  });
+
+  it("refuses another account either way, with the same answer as for an id that does not exist", async () => {
+    const before = await Promise.all([quiet, waiting].map(state));
+    for (const [id, value] of [[quiet, false], [waiting, true], [randomUUID(), false], [randomUUID(), true]] as const) {
+      const attempt = await b.client.from("items").update({ skip_ai: value }).eq("id", id).select("id");
+      expect({ code: attempt.error?.code, data: attempt.data }).toEqual({ code: NO_PRIVILEGE, data: null });
+    }
+    const all = await b.client.from("items").update({ skip_ai: false }).neq("id", randomUUID()).select("id");
+    expect(all.error?.code).toBe(NO_PRIVILEGE);
+    expect(await Promise.all([quiet, waiting].map(state))).toEqual(before);
+  });
+
+  // Last in the file, because turning the setting on stops every waiting item of A's.
+  it("still changes through its two writers: analyze_item clears it, and the setting's trigger sets it", async () => {
+    const analyzed = await a.client.rpc("analyze_item", { p_item_id: quiet });
+    expect(analyzed).toMatchObject({ data: "queued", error: null });
+    expect((await state(quiet)).item).toMatchObject({ skip_ai: false, status: "pending" });
+    await parkQueuedJobs(a);
+
+    const setting = await a.client.from("user_settings").upsert({ skip_ai_by_default: true }, { onConflict: "user_id" });
+    expect(setting.error).toBeNull();
+    for (const id of [quiet, waiting]) {
+      const after = await state(id);
+      expect(after.item).toMatchObject({ skip_ai: true, status: "ready" });
+      expect(after.jobs!.map((job) => job.status)).toEqual(["done"]);
     }
   });
 });

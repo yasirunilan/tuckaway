@@ -228,7 +228,9 @@ describe("a link read again", () => {
       { [saved]: { status: 302, headers: { location: "https://later.test/new" } }, "https://later.test/new": PAGE("Later") },
       {
         afterFetch: async () => {
-          const switched = await a.client.from("items").update({ skip_ai: true }).eq("id", link.itemId).select("id");
+          // The service role stands in for the setting's trigger, the one app path that
+          // marks an item after saving: a session cannot update the mark (USE-85).
+          const switched = await admin.from("items").update({ skip_ai: true }).eq("id", link.itemId).eq("user_id", a.id).select("id");
           expect(switched.data).toHaveLength(1);
         },
       },

@@ -304,9 +304,11 @@ describe("saving with a session", () => {
     const inserted = await a.client.from("items").insert({ kind: "note", user_note: "null skip", skip_ai: null }).select("id, skip_ai, status").single();
     expect(inserted.data).toMatchObject({ skip_ai: true, status: "ready" });
     expect((await item(inserted.data!.id)).jobs).toBe(0);
-    // An update to null is still refused.
+    // A session cannot update the mark at all since USE-85, so an update to
+    // null is refused for lack of the column privilege, before any row is read.
     const nulled = await a.client.from("items").update({ skip_ai: null }).eq("id", inserted.data!.id).select("id");
-    expect(nulled.error?.code).toBe("23502");
+    expect(nulled.error?.code).toBe("42501");
+    expect((await item(inserted.data!.id)).skip_ai).toBe(true);
   });
 });
 
