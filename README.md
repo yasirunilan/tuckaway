@@ -77,6 +77,8 @@ pnpm dev                            # http://localhost:3000
 
 Fill in `.env.local` using the values that `pnpm db:start` prints: the project URL, the publishable key and the secret key. The AI settings are described in `.env.example`.
 
+Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
+
 The project URL is also written into the app's content security policy, as the one other origin pages may load images from and send requests to. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another shows no images and cannot upload. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
 
 ## Sign-in setup
@@ -475,7 +477,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
 10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the nine guard policies, and only your own authenticator app, if any. Run the Management API read-back under "On a hosted Supabase project" again: 3600, 10 and 3600.
-11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise wait at least an hour after step 6, so that the hour's emails are there, and sign in on two browsers; the built-in mail sends at most two codes an hour, so signing in again at the end of this step may have to wait for the next hour. In the second, open the browser's developer tools, find the `sb-...-auth-token` cookie, and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
+11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise wait at least an hour after step 6, so that the hour's emails are there, and sign in on two browsers; the built-in mail sends at most two codes an hour, so signing in again at the end of this step may have to wait for the next hour. In the second, open the browser's developer tools, find the `__Host-tuckaway-auth-token` cookie (if it is split into `.0` and `.1`, join their values in order before decoding), and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
 12. **Stored images are cleaned (USE-58, threats 48 and 134).** In the Supabase dashboard's SQL editor run:
     ```sql
     select status, last_error, count(*) from image_cleanups group by 1, 2;
@@ -490,10 +492,11 @@ Do these after the first deployment and after any change to the settings. Use on
     It should print `{}`. An email with the subject "Your Tuckaway sign-in code", a 10-digit code and no link should arrive. Sign in with that code in a private window. An email that offers a link instead means the "Reset Password" template is not set.
 15. **The authenticator app** (USE-49, threats 150 to 158). Turn it on soon after deploying: until you do, anyone who gets a fresh code from your email could turn it on first (threat 151). Each sign-in below uses one of the built-in mail service's two emails an hour, so spread this step over an hour or two.
     1. In Settings > Sign-in, press "Turn on" and follow the sheet. If it asks you to sign in again first, do so. Add the setup key to your authenticator app, and keep a backup of it on a second device or in a password manager. Your other devices are signed out; capture tokens keep saving.
-    2. On a second browser, sign in: after the email code the page asks for the code from your app. Before you give it, copy the `access_token` from the `sb-...-auth-token` cookie as in step 11 and run `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id`. It should print `401`. Then give the app code: the second browser is signed in.
+    2. On a second browser, sign in: after the email code the page asks for the code from your app. Before you give it, copy the `access_token` from the `__Host-tuckaway-auth-token` cookie (if it is split into `.0` and `.1`, join their values in order before decoding) as in step 11 and run `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id`. It should print `401`. Then give the app code: the second browser is signed in.
     3. In Settings, press "Turn off", give a current code, and check that signing in then needs only the email code. Turn it on again with the same app.
     4. If a correct app code is answered "Sign-in is busy right now" when nobody else is signing in, Vercel may have used two different outbound addresses for one check, which Supabase refuses (threat 157). Tell the team.
-16. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
+16. **The session cookie (USE-70, threat 185).** Signed in, open the browser's developer tools > Application > Cookies for your address. There should be `__Host-tuckaway-auth-token` (or `.0`, `.1`…), with Secure and HttpOnly ticked, Path `/` and the exact address as its domain (no leading dot), and no `sb-…-auth-token`.
+17. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
 
 ### Phones
 
@@ -507,6 +510,14 @@ Do these after the first deployment and after any change to the settings. Use on
   7. Sharing two pictures at once is refused.
   8. What Back does after "Saved".
 - **iPhone:** Phase 2 (USE-23).
+
+## Upgrade notes
+
+Newest first.
+
+### USE-70: every device signs in again once
+
+The session cookie is now named `__Host-tuckaway-auth-token`. Browsers accept a cookie with this prefix only from the app's own address over `https`, so a page on another subdomain of your domain, or a plain-`http` reply, cannot plant a session in your browser. The app no longer reads the old `sb-<project ref>-auth-token` cookie. So the first time each browser, and the installed app on your phone, opens the new version, it shows the sign-in page, with no message: sign in again with your email code (and your app code if you use one). The old cookie is deleted from each browser at that visit. Imports that were interrupted can be carried on after you sign in. Capture tokens are not cookies and keep working, so the iPhone shortcut and other token clients need nothing. The old sessions are not ended on the server; to end them, press Settings > Sign out everywhere once you are signed in again. With Supabase's own mail service, about two codes can be sent an hour, so plan to sign in about two devices an hour after deploying.
 
 ## Owner decisions for the first deployment
 
