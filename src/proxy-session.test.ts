@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PROBE_TIMEOUT_MS } from "@/lib/auth/session-ended";
 
@@ -12,42 +12,65 @@ const fake = vi.hoisted(() => ({
   probe: (() => Promise.resolve({ data: "live", error: null })) as () => PromiseLike<{ data: unknown; error: unknown }>,
   signOuts: [] as unknown[],
   signal: null as AbortSignal | null,
+  signedIn: true,
+  // The cookie options the proxy gave the sign-in library, one per request.
+  options: [] as unknown[],
 }));
 
-vi.mock("@supabase/ssr", () => ({
-  createServerClient: () => ({
-    auth: {
-      getClaims: async () => ({ data: { claims: { sub: "11111111-1111-4111-8111-111111111111" } }, error: null }),
-      signOut: async (options: unknown) => {
-        fake.signOuts.push(options);
-        return { error: null };
-      },
-    },
-    rpc: (name: string) => {
-      if (name !== "session_state") throw new Error(`unexpected rpc ${name}`);
-      const answer = fake.probe();
-      return Object.assign(answer, {
-        abortSignal: (signal: AbortSignal) => {
-          fake.signal = signal;
-          return answer;
+// The rest of the library (isChunkLike) is the real one.
+vi.mock("@supabase/ssr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@supabase/ssr")>()),
+  createServerClient: (_url: string, _key: string, settings: { cookieOptions?: unknown }) => {
+    fake.options.push(settings.cookieOptions);
+    return {
+      auth: {
+        getClaims: async () =>
+          fake.signedIn ? { data: { claims: { sub: "11111111-1111-4111-8111-111111111111" } }, error: null } : { data: { claims: null }, error: { code: "no_session" } },
+        signOut: async (options: unknown) => {
+          fake.signOuts.push(options);
+          return { error: null };
         },
-      });
-    },
-  }),
+      },
+      rpc: (name: string) => {
+        if (name !== "session_state") throw new Error(`unexpected rpc ${name}`);
+        const answer = fake.probe();
+        return Object.assign(answer, {
+          abortSignal: (signal: AbortSignal) => {
+            fake.signal = signal;
+            return answer;
+          },
+        });
+      },
+    };
+  },
 }));
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321";
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = ["sb", "publishable", "test"].join("_");
 const { proxy } = await import("./proxy");
 
-const page = () => new NextRequest("https://tuckaway.example/settings", { headers: { cookie: "sb-127-auth-token=base64-x" } });
+const page = () => new NextRequest("https://tuckaway.example/settings", { headers: { cookie: "tuckaway-auth-token=base64-x" } });
 const passed = (response: Response) => response.headers.get("x-middleware-next") === "1";
-const marker = (response: Response) => response.headers.getSetCookie().some((line) => line.startsWith("tuckaway-session-ended="));
+const marker = (response: Response) => response.headers.getSetCookie().some((line) => /^(?:__Host-)?tuckaway-session-ended=/.test(line));
 
 beforeEach(() => {
   fake.signOuts = [];
   fake.signal = null;
+  fake.signedIn = true;
+  fake.options = [];
 });
+
+/** The proxy as a build of this mode has it: the cookie names are fixed when its modules load. */
+async function proxyIn(mode: "production" | "development") {
+  vi.stubEnv("NODE_ENV", mode);
+  vi.resetModules();
+  return (await import("./proxy")).proxy;
+}
+
+const MODES = [
+  { mode: "production", session: "__Host-tuckaway-auth-token" },
+  { mode: "development", session: "tuckaway-auth-token" },
+] as const;
 
 describe("the proxy's session probe", () => {
   it("lets a live session through, with no marker", async () => {
@@ -99,9 +122,25 @@ describe("the proxy's session probe", () => {
 
 // USE-49: a session that has given only the email code, on an account with an
 // authenticator app. It reaches the app-code step and the public paths, and
-// nothing else; it is not signed out, and leaves no marker.
-describe("the proxy and a session that has given only the email code", () => {
-  const SESSION = "sb-127-auth-token";
+// nothing else; it is not signed out, and leaves no marker. In both cookie
+// modes, so the session's cookies are found by the mode's name (USE-70).
+describe.each(MODES)("the proxy and a session that has given only the email code, in $mode mode", ({ mode, session: SESSION }) => {
+  let proxy: Awaited<ReturnType<typeof proxyIn>>;
+  beforeAll(async () => {
+    proxy = await proxyIn(mode);
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("gives the sign-in library the mode's cookie name", async () => {
+    fake.probe = () => Promise.resolve({ data: "live", error: null });
+    await proxy(at("/settings"));
+    expect(fake.options).toEqual([expect.objectContaining({ name: SESSION, secure: mode === "production", path: "/" })]);
+    expect(fake.options[0]).not.toHaveProperty("domain");
+  });
+
   const cookies = `${SESSION}.0=base64-a; ${SESSION}.1=b; theme=dark`;
   const at = (path: string, method = "GET") => new NextRequest(`https://tuckaway.example${path}`, { method, headers: { cookie: cookies } });
   /** The cookie header passed on to the page or endpoint, when the proxy changed it. */
@@ -169,5 +208,76 @@ describe("the proxy and a session that has given only the email code", () => {
     const response = await proxy(at("/sign-in/app-code?next=%2Fsettings%23sign-in"));
     const to = new URL(response.headers.get("location")!);
     expect(to.pathname + to.hash).toBe("/settings#sign-in");
+  });
+});
+
+describe("in production, cookies of other names are not the session (USE-70, threat 185)", () => {
+  let proxy: Awaited<ReturnType<typeof proxyIn>>;
+  beforeAll(async () => {
+    proxy = await proxyIn("production");
+  });
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("leaves a planted unprefixed or old-name cookie on a public path, as nobody's session", async () => {
+    fake.probe = () => Promise.resolve({ data: "second_factor_required", error: null });
+    const planted = "tuckaway-auth-token=base64-p; sb-other-auth-token=base64-q";
+    const request = new NextRequest("https://tuckaway.example/api/capture", {
+      method: "POST",
+      headers: { cookie: `__Host-tuckaway-auth-token=base64-a; ${planted}` },
+    });
+    const sent = (await proxy(request)).headers.get("x-middleware-request-cookie");
+    // The mode's own session is taken off; the planted ones are left, and the server never reads them.
+    expect(sent).not.toContain("__Host-tuckaway-auth-token");
+    expect(sent).toContain("tuckaway-auth-token=base64-p");
+    expect(sent).toContain("sb-other-auth-token=base64-q");
+  });
+});
+
+// The session cookie of versions before USE-70 is deleted from the browser at
+// its first request, in production only. Nothing else is touched, and no
+// ended marker is set, so the device keeps its import records.
+describe("the cookie of earlier versions", () => {
+  const OLD = "sb-127-auth-token";
+  const cookies = `${OLD}=base64-a; ${OLD}.0=base64-b; ${OLD}.1=c; sb-other-auth-token=d; ${OLD}.01=e; theme=dark`;
+  const request = (path = "/settings") => new NextRequest(`https://tuckaway.example${path}`, { headers: { cookie: `__Host-tuckaway-auth-token=base64-x; ${cookies}` } });
+  /** The Set-Cookie lines for one name. */
+  const linesFor = (response: Response, name: string) => response.headers.getSetCookie().filter((line) => line.startsWith(`${name}=`));
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it.each([
+    ["a signed-in page", true, "/settings"],
+    ["a signed-out page", false, "/settings"],
+    ["a signed-out endpoint", false, "/api/items"],
+  ])("is deleted in production on %s, each chunk once, Secure, HttpOnly, Path=/ and no Domain", async (_what, signedIn, path) => {
+    const proxy = await proxyIn("production");
+    fake.probe = () => Promise.resolve({ data: "live", error: null });
+    fake.signedIn = signedIn;
+    const response = await proxy(request(path));
+    for (const name of [OLD, `${OLD}.0`, `${OLD}.1`]) {
+      const lines = linesFor(response, name);
+      expect(lines, name).toHaveLength(1);
+      const attributes = lines[0].split(/;\s*/).slice(1).map((part) => part.toLowerCase());
+      expect(lines[0], name).toMatch(new RegExp(`^${name.replace(".", "\\.")}=;`));
+      expect(attributes, name).toEqual(expect.arrayContaining(["path=/", "max-age=0", "secure", "httponly", "samesite=lax"]));
+      expect(attributes.some((part) => part.startsWith("domain")), name).toBe(false);
+    }
+    // Not another project's cookie, not a name the library would not read, not the app's own.
+    for (const name of ["sb-other-auth-token", `${OLD}.01`, "theme", "__Host-tuckaway-auth-token"]) expect(linesFor(response, name), name).toEqual([]);
+    expect(marker(response)).toBe(false);
+    expect(fake.signOuts).toEqual([]);
+  });
+
+  it("is left alone in development, where localhost's cookies are shared with other apps", async () => {
+    const proxy = await proxyIn("development");
+    fake.probe = () => Promise.resolve({ data: "live", error: null });
+    const response = await proxy(request());
+    expect(response.headers.getSetCookie().filter((line) => line.startsWith("sb-"))).toEqual([]);
   });
 });

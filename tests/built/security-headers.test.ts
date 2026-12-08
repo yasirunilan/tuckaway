@@ -13,6 +13,8 @@ import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
 // accounts, the proxy's own redirects and refusals, error replies and static
 // files. A page's scripts all carry that reply's nonce, it is new on every
 // request, and no reply that carries one may be stored by a shared cache.
+// Sessions are signed in with a production build's cookie names (`__Host-`,
+// USE-70): under the unprefixed name the build would see no session.
 // Needs `pnpm build` and the local Supabase stack.
 //
 // The expected values are written out here, not taken from
@@ -103,8 +105,8 @@ let owner: SessionUser;
 let other: SessionUser;
 
 beforeAll(async () => {
-  owner = await signIn(await createUserWithData("csp-owner"));
-  other = await signIn(await createUserWithData("csp-other"));
+  owner = await signIn(await createUserWithData("csp-owner"), { secure: true });
+  other = await signIn(await createUserWithData("csp-other"), { secure: true });
   await parkQueuedJobs(owner, other);
 });
 
