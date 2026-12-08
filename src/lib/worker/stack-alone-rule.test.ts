@@ -21,7 +21,7 @@ beforeAll(() => {
 
 // What a test file would have imported, so each form below parses as it would there.
 const PRELUDE = `declare const admin: { rpc: (name: string, args?: unknown) => unknown };
-declare const queue: { claimJobs: (options: unknown) => unknown; claimCleanups: (options: unknown) => unknown };
+declare const queue: { claimJobs: (options: unknown) => unknown; claimEmbedJobs: (options: unknown) => unknown; claimCleanups: (options: unknown) => unknown };
 declare const worker: { runWorker: (...args: unknown[]) => unknown; startWorkerRun: () => unknown; runCleanupLane: (...args: unknown[]) => unknown };
 declare function claim(options?: unknown): unknown;
 declare function claimed(): unknown;
@@ -44,6 +44,9 @@ async function refusals(file: string, source: string): Promise<string[]> {
 const REFUSED: [name: string, line: string][] = [
   ["claim_jobs through the database API", `admin.rpc("claim_jobs", {});`],
   ["claim_image_cleanups through the database API", `admin.rpc("claim_image_cleanups", {});`],
+  ["claim_embed_jobs through the database API (USE-51)", `admin.rpc("claim_embed_jobs", {});`],
+  ["the queue's embed-only claim", "queue.claimEmbedJobs({});"],
+  ["claim_embed_jobs in SQL", "sql`select * from public.claim_embed_jobs(1, 1, 1)`;"],
   ["record_ai_credit through the database API", `admin.rpc("record_ai_credit", {});`],
   ["a function name written as a template", "admin.rpc(`claim_jobs`, {});"],
   ["a worker run", "runWorker({});"],
@@ -63,7 +66,8 @@ const REFUSED: [name: string, line: string][] = [
 ];
 
 const ALLOWED: [name: string, line: string][] = [
-  ["the functions' names in a list", `void ["claim_jobs", "claim_image_cleanups", "record_ai_credit", "startWorkerRun", "runCleanupLane"];`],
+  ["the functions' names in a list", `void ["claim_jobs", "claim_embed_jobs", "claim_image_cleanups", "record_ai_credit", "startWorkerRun", "runCleanupLane"];`],
+  ["the end of an embed-only job", `admin.rpc("finish_embed_job", {});`],
   ["a catalog query that names them", "sql`select proname from pg_proc where proname in ('claim_jobs', 'claim_image_cleanups')`;"],
   ["another function through the database API", `admin.rpc("release_job", {});`],
   ["a function whose name only starts like claim", "claimed();"],

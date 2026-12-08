@@ -76,6 +76,12 @@ export type AiAdapter = {
   describe(input: DescribeInput, options?: CallOptions): Promise<DescribeResult>;
   /** Turn text into a vector. Returns null when embeddings are switched off. */
   embed(text: string, options?: CallOptions): Promise<EmbedResult | null>;
+  /**
+   * The id stored with every vector this adapter makes, or null when no
+   * embedding model is set. Left out by a stand-in: the worker then adds no
+   * missing vectors (USE-51), which needs a model to name.
+   */
+  readonly embedModel?: string | null;
 };
 
 /** The embed job on its own, for a caller that only ever turns text into a vector. */
@@ -319,6 +325,7 @@ type Attempt =
 export function createAiAdapter(models: AdapterModels): AiAdapter {
   const embedder = models.embed ? createEmbedder(models.embed) : null;
   return {
+    embedModel: models.embed?.id ?? null,
     async describe(input, options) {
       const model = models.describe.id;
       const spent = { inputTokens: 0, outputTokens: 0 };

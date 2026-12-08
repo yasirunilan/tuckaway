@@ -246,11 +246,13 @@ describe("the rest of the schema", () => {
     "ai_budget_for_job",
     "capture_id_deleted",
     "capture_with_token",
+    "claim_embed_jobs",
     "claim_image_cleanups",
     "claim_jobs",
     "complete_enrich_job",
     "create_capture_token",
     "fail_job",
+    "finish_embed_job",
     "finish_image_cleanup",
     "record_ai_credit",
     "release_job",
@@ -325,6 +327,32 @@ describe("the rest of the schema", () => {
       { name: "claim_image_cleanups", arguments: "p_limit integer, p_visibility_seconds integer", definer: false },
       { name: "finish_image_cleanup", arguments: "p_item_id uuid, p_user_id uuid, p_lock_token uuid, p_file_path text, p_error_code text, p_retryable boolean", definer: false },
     ]);
+  });
+
+  it("gives the embed-only lane's two functions exactly their reviewed parameters, with the caller's rights (USE-51)", async () => {
+    // tests/db/embed-only.test.ts holds their cross-account tests.
+    const functions = await sql`
+      select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, p.prosecdef as definer
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname in ('claim_embed_jobs', 'finish_embed_job')
+      order by p.proname`;
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      { name: "claim_embed_jobs", arguments: "p_limit integer, p_global_max integer, p_per_user_max integer, p_skip_background_users uuid[], p_skip_users uuid[]", definer: false },
+      {
+        name: "finish_embed_job",
+        arguments:
+          "p_job_id uuid, p_user_id uuid, p_lock_token uuid, p_outcome text, p_error_code text, p_wait_seconds integer, p_next_utc_day boolean, p_embedding double precision[], p_embedding_model text, p_embedding_tokens bigint",
+        definer: false,
+      },
+    ]);
+  });
+
+  it("keeps embed-only jobs to one open per account, and to the background lane (USE-51)", async () => {
+    const indexes = await sql`select indexname, indexdef from pg_indexes where schemaname = 'public' and tablename = 'jobs' and indexname in ('jobs_one_open_reindex_per_user_idx', 'jobs_item_kind_created_idx') order by 1`;
+    expect(indexes.map((row) => row.indexname)).toEqual(["jobs_item_kind_created_idx", "jobs_one_open_reindex_per_user_idx"]);
+    expect(indexes[1].indexdef).toMatch(/UNIQUE INDEX .* \(user_id\) WHERE \(\(kind = 'reindex'::text\) AND \(status = ANY \(ARRAY\['queued'::text, 'running'::text\]\)\)\)/);
+    const [check] = await sql`select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.jobs'::regclass and conname = 'jobs_reindex_is_background'`;
+    expect(check.definition).toBe("CHECK (((kind <> 'reindex'::text) OR (priority = 1)))");
   });
 
   it("pins the search path of every privileged function", async () => {

@@ -73,6 +73,11 @@ export type RunState = {
   /** A describe call met a busy provider: the run claims no more jobs. */
   busy: boolean;
   /**
+   * An embed-only job's call met a busy embedding provider (USE-51): the run
+   * claims no more embed-only jobs. Its enrich jobs go on.
+   */
+  embedBusy: boolean;
+  /**
    * Users whose own daily ceiling is reached: their jobs are held, keeping
    * their place, and later claims of the run leave every job of theirs out
    * (USE-69). A job of theirs already claimed is held without asking the
@@ -113,6 +118,7 @@ export const createRunState = (): RunState => ({
   undecided: false,
   embedSetting: null,
   busy: false,
+  embedBusy: false,
   ceilingUsers: new Set(),
   heldImports: new Set(),
   creditOut: null,
@@ -210,11 +216,12 @@ function cannotPay(run: RunState, job: ClaimedJob, log: WorkerLogger) {
  * stays there for the rest of the run. `imports`: an imported image's user
  * is at 80% or more; their later imports in the run are held without asking
  * the database again. `unknown`: the check failed, and the caller makes no
- * paid call.
+ * paid call. An embed-only job (USE-51) is background work, priority 1, and
+ * is checked as an import is.
  */
-async function budgetVerdict(
+export async function budgetVerdict(
   job: ClaimedJob,
-  deps: Pick<EnrichDeps, "queue" | "budget"> & { run: RunState },
+  deps: { queue: Pick<Queue, "checkBudget">; budget: BudgetSettings; run: RunState },
   pending: TokenUsage,
 ): Promise<BudgetVerdict | "imports" | "unknown"> {
   const background = job.priority === 1;
@@ -236,7 +243,7 @@ async function budgetVerdict(
 }
 
 /** The error that holds a job whose verdict allows no paid call. */
-function heldBy(verdict: "user" | "imports" | "unknown", run: RunState, job: ClaimedJob): EnrichError {
+export function heldBy(verdict: "user" | "imports" | "unknown", run: RunState, job: ClaimedJob): EnrichError {
   if (verdict === "unknown") return ceilingUnknown();
   return verdict === "imports" ? importHeld(run, job.userId) : atCeiling(run, job.userId);
 }

@@ -67,9 +67,9 @@ const STACK_ALONE = Object.keys(JSON.parse(readFileSync(new URL("./tests/db/stac
 const STACK_ALONE_MESSAGE =
   "Claiming from the job or clean-up queue, taking the claim lock or changing the AI-credit record reaches every account on the stack, so another test run on it would meet this. Only the files in tests/db/stack-alone.json run alone: add this one there, with its reason.";
 // The functions, by their names in a call through the database API.
-const QUEUE_FUNCTIONS = "/^(claim_jobs|claim_image_cleanups|record_ai_credit)$/";
+const QUEUE_FUNCTIONS = "/^(claim_jobs|claim_embed_jobs|claim_image_cleanups|record_ai_credit)$/";
 // The same functions called from SQL text, and the claim lock's name.
-const QUEUE_SQL = String.raw`/claim_jobs\(|claim_image_cleanups\(|record_ai_credit\(|tuckaway\.claim_jobs/`;
+const QUEUE_SQL = String.raw`/claim_jobs\(|claim_embed_jobs\(|claim_image_cleanups\(|record_ai_credit\(|tuckaway\.claim_jobs/`;
 // The worker's entry points that claim: a run as the tests start it, a run as
 // the app starts it, and the clean-up lane on its own.
 const WORKER_CALLS = "/^(runWorker|startWorkerRun|runCleanupLane)$/";
@@ -185,7 +185,7 @@ const eslintConfig = defineConfig([
         // claims: each claims through the real queue. And claim() from queue-helpers.ts.
         { selector: `CallExpression[callee.name=${WORKER_CALLS}]`, message: STACK_ALONE_MESSAGE },
         { selector: `CallExpression[callee.property.name=${WORKER_CALLS}]`, message: STACK_ALONE_MESSAGE },
-        { selector: "CallExpression[callee.property.name=/^(claimJobs|claimCleanups)$/]", message: STACK_ALONE_MESSAGE },
+        { selector: "CallExpression[callee.property.name=/^(claimJobs|claimEmbedJobs|claimCleanups)$/]", message: STACK_ALONE_MESSAGE },
         { selector: "CallExpression[callee.name='claim']", message: STACK_ALONE_MESSAGE },
         // SQL text, as in sql`select * from public.claim_jobs(…)` or the claim lock's hashtext('tuckaway.claim_jobs').
         { selector: `TemplateElement[value.raw=${QUEUE_SQL}]`, message: STACK_ALONE_MESSAGE },

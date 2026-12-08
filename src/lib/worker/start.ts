@@ -18,9 +18,10 @@ export async function startWorkerRun(): Promise<StartedRun> {
   const log = createWorkerLogger();
   try {
     const queue = createQueue();
-    // Every run of the deployment also cleans stored images (USE-58).
+    // Every run of the deployment also cleans stored images (USE-58), and
+    // adds the vectors that items saved without one are missing (USE-51).
     return await runWorker(
-      { queue, cleanups: queue, createAi: createAiAdapterFromConfig, readBudget: readBudgetSettings, now: Date.now, log },
+      { queue, cleanups: queue, embedOnly: queue, createAi: createAiAdapterFromConfig, readBudget: readBudgetSettings, now: Date.now, log },
       readWorkerOptions(),
     );
   } catch {

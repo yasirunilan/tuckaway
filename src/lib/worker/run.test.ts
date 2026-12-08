@@ -9,9 +9,23 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { AiCallError } from "@/lib/ai/errors";
 
+import { EMBED_JOB_TIMEOUT_MS } from "./embed-only";
 import { cameraPng, PNG_SAMPLE } from "./enrichers/image-samples";
-import { QueueError, type ClaimedCleanup, type ClaimedJob, type CleanupQueue, type JobFailure, type JobRelease, type JobResult, type Queue, type WorkerItem } from "./queue";
-import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
+import {
+  QueueError,
+  type ClaimedCleanup,
+  type ClaimedJob,
+  type CleanupQueue,
+  type EmbedClaimOptions,
+  type EmbedFinish,
+  type EmbedQueue,
+  type JobFailure,
+  type JobRelease,
+  type JobResult,
+  type Queue,
+  type WorkerItem,
+} from "./queue";
+import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_EMBED_ONLY_PER_RUN, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(999);
@@ -140,6 +154,23 @@ describe.each([
     const slowestCleanup = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
     const slowestRound = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
     expect(lastStart + Math.max(slowestCleanup, slowestRound) + DEFAULT_DB_TIMEOUT_MS).toBeLessThan(maxDuration * 1000);
+  });
+
+  it("ends the last round's embed-only jobs no later than its enrich jobs, so a round with two claims still ends in time (USE-51)", () => {
+    // The enrich jobs start when their claim returns. The embed-only claim
+    // runs beside them, then its jobs start: one more claim, the embed-only
+    // timeout and two more calls. Neither may end after the round's old
+    // worst case, which the tests above hold inside maxDuration.
+    const lastStart = WORKER_LIMITS.runBudgetMs - WORKER_LIMITS.minRemainingMs;
+    const enrichSide = WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
+    const embedSide = DEFAULT_DB_TIMEOUT_MS + EMBED_JOB_TIMEOUT_MS + 2 * DEFAULT_DB_TIMEOUT_MS;
+    expect(embedSide).toBeLessThanOrEqual(enrichSide);
+    const slowestRound = DEFAULT_DB_TIMEOUT_MS + Math.max(enrichSide, embedSide);
+    expect(lastStart + slowestRound + DEFAULT_DB_TIMEOUT_MS).toBeLessThan(maxDuration * 1000);
+    // Had the embed-only claim come before the enrich jobs started, the round
+    // would take one more claim and no longer end in time: the order in
+    // runWorker is what keeps this.
+    expect(lastStart + 2 * DEFAULT_DB_TIMEOUT_MS + enrichSide + DEFAULT_DB_TIMEOUT_MS).toBeGreaterThanOrEqual(maxDuration * 1000);
   });
 });
 
@@ -672,5 +703,190 @@ describe("the clean-up lane of a run (USE-58)", () => {
     const { deps: workerDeps, lines } = deps(memory.queue, okAi());
     expect(await runWorker({ ...workerDeps, cleanups: cleanups.queue })).toMatchObject({ status: "ok", done: 1, cleaned: 0 });
     expect(events(lines)).toContain("image_cleanup:claim_failed");
+  });
+});
+
+describe("the embed-only lane of a run (USE-51)", () => {
+  /** Embed-only jobs in memory, each for its own made-up account, as the database keeps one open per account. */
+  function memoryEmbeds(count: number, overrides: Partial<EmbedQueue> = {}) {
+    const pending: ClaimedJob[] = Array.from({ length: count }, (_, index) => ({
+      jobId: uuid(5000 + index),
+      userId: uuid(6000 + index),
+      itemId: uuid(7000 + index),
+      kind: "reindex",
+      attempts: 1,
+      maxAttempts: 5,
+      lockToken: uuid(8000 + index),
+      priority: 1 as const,
+    }));
+    const claims: EmbedClaimOptions[] = [];
+    const finished: { job: ClaimedJob; finish: EmbedFinish }[] = [];
+    const queue: EmbedQueue = {
+      async claimEmbedJobs(options) {
+        claims.push(options);
+        return pending.splice(0, options.limit);
+      },
+      async loadEmbedSource(job) {
+        return {
+          item: { id: job.itemId, userId: job.userId, kind: "note", status: "ready", skipAi: false, userNote: "a note" },
+          content: { title: "T", summary: "S", tags: [], extractedText: null, model: "test/describe" },
+        };
+      },
+      async finishEmbedJob(job, finish) {
+        finished.push({ job, finish });
+        return finish.outcome === "store" ? "stored" : finish.outcome === "hold" ? "held" : finish.outcome === "fail" ? "failed" : finish.outcome;
+      },
+      ...overrides,
+    };
+    return { queue, claims, finished, pending };
+  }
+
+  const embeddingAi = (overrides: Partial<AiAdapter> = {}) =>
+    okAi({
+      embedModel: "test/embed",
+      async embed() {
+        return { embedding: [1, 0], dimensions: 2, model: "test/embed", tokens: 3 };
+      },
+      ...overrides,
+    });
+
+  it("fills the room the enrich claim left, stores the vectors and counts them with the run's jobs", async () => {
+    const memory = memoryQueue(["one"]);
+    const embeds = memoryEmbeds(3);
+    const { deps: workerDeps } = deps(memory.queue, embeddingAi());
+    const result = await runWorker({ ...workerDeps, embedOnly: embeds.queue });
+    expect(result).toEqual({ status: "ok", claimed: 4, done: 4, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0 });
+    // Round 1: one enrich job, so one slot of two is left. Then two at a time.
+    expect(embeds.claims.map((claim) => claim.limit)).toEqual([1, 2, 2]);
+    expect(embeds.claims[0]).toEqual({ limit: 1, globalMax: 4, perUserMax: 2, skipBackgroundUsers: [], skipUsers: [] });
+    expect(embeds.finished.map(({ finish }) => finish.outcome)).toEqual(["store", "store", "store"]);
+  });
+
+  it("starts the round's enrich jobs before it claims embed-only jobs", async () => {
+    const memory = memoryQueue(["one"]);
+    let described!: () => void;
+    const describeStarted = new Promise<void>((resolve) => (described = resolve));
+    const base = embeddingAi();
+    const ai = embeddingAi({ describe: (input, options) => (described(), base.describe(input, options)) });
+    // The embed-only claim answers only once an enrich job has called the
+    // model: a run that waited for it before starting them would never end.
+    const embeds = memoryEmbeds(1, {
+      claimEmbedJobs: async () => {
+        await describeStarted;
+        return [];
+      },
+    });
+    const { deps: workerDeps } = deps(memory.queue, ai);
+    const result = await Promise.race([
+      runWorker({ ...workerDeps, embedOnly: embeds.queue }),
+      new Promise((resolve) => setTimeout(() => resolve("stuck"), 2_000)),
+    ]);
+    expect(result).toMatchObject({ status: "ok", done: 1 });
+  });
+
+  it("claims no embed-only job while the enrich claim fills the round", async () => {
+    const memory = memoryQueue(["one", "two", "three"]);
+    const embeds = memoryEmbeds(2);
+    const { deps: workerDeps } = deps(memory.queue, embeddingAi());
+    await runWorker({ ...workerDeps, embedOnly: embeds.queue }, { runConcurrency: 1 });
+    // Rounds 1 to 3 each took an enrich job and left no room. Then one at a time.
+    expect(embeds.claims.map((claim) => claim.limit)).toEqual([1, 1, 1]);
+    expect(memory.claims()).toBe(6);
+  });
+
+  it(`claims at most ${MAX_EMBED_ONLY_PER_RUN} embed-only jobs in one run`, async () => {
+    const memory = memoryQueue([]);
+    const embeds = memoryEmbeds(50);
+    const { deps: workerDeps } = deps(memory.queue, embeddingAi());
+    const result = await runWorker({ ...workerDeps, embedOnly: embeds.queue }, { runConcurrency: 4 });
+    expect(MAX_EMBED_ONLY_PER_RUN).toBe(20);
+    expect(result).toMatchObject({ status: "ok", claimed: 20, done: 20 });
+    expect(embeds.claims.reduce((sum, claim) => sum + claim.limit, 0)).toBe(20);
+    expect(embeds.pending).toHaveLength(30);
+  });
+
+  it.each([
+    ["no embed-only lane is given", { embedModel: "test/embed" }, false],
+    ["the adapter names no embedding model", { embedModel: null }, true],
+    ["a stand-in leaves the model out", { embedModel: undefined }, true],
+  ])("never claims an embed-only job when %s", async (_name, overrides, give) => {
+    const memory = memoryQueue(["one"]);
+    const embeds = memoryEmbeds(2);
+    const { deps: workerDeps } = deps(memory.queue, okAi(overrides));
+    const result = await runWorker(give ? { ...workerDeps, embedOnly: embeds.queue } : workerDeps);
+    expect(result).toMatchObject({ status: "ok", claimed: 1, done: 1 });
+    expect(embeds.claims).toEqual([]);
+  });
+
+  it.each([
+    ["a wrong embed setting", new AiCallError({ kind: "config", setting: "key" })],
+    ["a busy embedding provider", new AiCallError({ kind: "busy" })],
+  ])("claims no more embed-only jobs after %s, and goes on with enrich jobs", async (_name, error) => {
+    // The enrich jobs fall due only after the first round.
+    const memory = memoryQueue(["one", "two"]);
+    let enrichClaims = 0;
+    memory.queue.claimJobs = async ({ limit }) => (enrichClaims++ === 0 ? [] : memory.pending.splice(0, limit));
+    const embeds = memoryEmbeds(5);
+    let describes = 0;
+    const base = embeddingAi();
+    const ai = embeddingAi({
+      describe: (input, options) => (describes++, base.describe(input, options)),
+      // The enrich jobs' own embed calls fail too; they are stored without a vector.
+      async embed() {
+        throw error;
+      },
+    });
+    const { deps: workerDeps } = deps(memory.queue, ai);
+    // Round 1: one embed-only job, which meets the answer. Then the enrich jobs, one a round.
+    const result = await runWorker({ ...workerDeps, embedOnly: embeds.queue }, { runConcurrency: 1 });
+    expect(result).toMatchObject({ status: "ok", claimed: 3, done: 2, released: 1 });
+    expect(describes).toBe(2);
+    expect(embeds.claims).toHaveLength(1);
+    expect(embeds.pending).toHaveLength(4);
+  });
+
+  it("closes the lane when an enrich job's own embed call meets a wrong setting", async () => {
+    const memory = memoryQueue(["one"]);
+    const embeds = memoryEmbeds(2);
+    const ai = embeddingAi({
+      async embed() {
+        throw new AiCallError({ kind: "config", setting: "model" });
+      },
+    });
+    const { deps: workerDeps } = deps(memory.queue, ai);
+    // One job a round: the enrich job's embed fails in round 1; round 2 claims no embed-only job.
+    await runWorker({ ...workerDeps, embedOnly: embeds.queue }, { runConcurrency: 1 });
+    expect(embeds.claims).toEqual([]);
+  });
+
+  it("leaves out of the embed-only claim the users the run holds at 80% or at their whole ceiling", async () => {
+    const memory = memoryQueue(["one"], { checkBudget: async () => "user" });
+    const embeds = memoryEmbeds(0);
+    const { deps: workerDeps } = deps(memory.queue, embeddingAi());
+    await runWorker({ ...workerDeps, embedOnly: embeds.queue }, { runConcurrency: 1 });
+    // Round 1 had no room. Round 2, after the enrich job was held at the
+    // whole ceiling: its user is in both lists.
+    expect(embeds.claims).toEqual([{ limit: 1, globalMax: 4, perUserMax: 2, skipBackgroundUsers: [USER], skipUsers: [USER] }]);
+  });
+
+  it("finishes the round's enrich jobs, then reports a failed embed-only claim", async () => {
+    const memory = memoryQueue(["one"]);
+    const embeds = memoryEmbeds(1, {
+      claimEmbedJobs: async () => {
+        throw new QueueError("claim_embeds");
+      },
+    });
+    const { deps: workerDeps } = deps(memory.queue, embeddingAi());
+    expect(await runWorker({ ...workerDeps, embedOnly: embeds.queue })).toMatchObject({ status: "queue_error", claimed: 1, done: 1 });
+    expect(memory.completed).toHaveLength(1);
+  });
+
+  it("does not record that the AI credit works for embed-only jobs alone", async () => {
+    const credits: unknown[] = [];
+    const memory = memoryQueue([], { recordCredit: async (state) => void credits.push(state) });
+    const embeds = memoryEmbeds(1);
+    const { deps: workerDeps } = deps(memory.queue, embeddingAi());
+    expect(await runWorker({ ...workerDeps, embedOnly: embeds.queue })).toMatchObject({ status: "ok", done: 1 });
+    expect(credits).toEqual([]);
   });
 });
