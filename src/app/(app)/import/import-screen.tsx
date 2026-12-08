@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
@@ -27,13 +27,18 @@ import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 const SWITCH_ID = "import-skip-ai";
-const SWITCH_HELPER = "Never sent to AI. Search won't find these images; they will only be in your list.";
 const ACCEPT = "image/jpeg,image/png,image/webp";
 
 const n = (value: number) => value.toLocaleString("en-GB");
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
 /** "1 of 3 images was saved", "2 of 3 images were saved": the verb follows the saved count. Exported for tests. */
 export const savedOf = (saved: number, total: number) => `${n(saved)} of ${images(total)} ${saved === 1 ? "was" : "were"} saved`;
+/**
+ * The number on Chosen's Import button, or null when there is no Import
+ * button. The switch's lines follow it (USE-83): only the usable images are
+ * imported and sent. Exported for tests.
+ */
+export const importCount = (choice: Choice): number | null => (choice.kind === "ok" ? choice.usable.length : null);
 
 /** "6 Dec", in the device's own time zone. */
 function shortDate(time: number): string {
@@ -349,35 +354,20 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       ) : null}
 
       {settingKnown ? (
-        <>
-          <div className="mt-6">
-            <Switch
-              id={SWITCH_ID}
-              label="Don't analyze"
-              helper={SWITCH_HELPER}
-              note={setting ? (skipAi ? "On because of your setting for new items." : "These images will be analyzed. Your setting stays on.") : null}
-              noteDescribes
-              checked={skipAi}
-              settingsRow
-              onChange={setSkipAi}
-            />
-          </div>
-          <div className="mt-4 flex flex-col gap-2">
-            {skipAi ? <Note icon={<EyeOffIcon />}>They won&apos;t be sent to an AI provider.</Note> : <Note icon={<InfoIcon />}>If you import them, they will be sent to an AI provider to describe them for search.</Note>}
-            {backlogWaiting ? (
-              budget && paused ? (
-                // While the daily AI ceiling or run-out AI credit holds reading back: no spinner, and why (USE-38).
-                <Note tone={paused === "off" ? "muted" : "pending"} icon={paused === "off" ? <EyeOffIcon /> : <PauseCircleIcon />}>
-                  {backlogNote(backlogWaiting, budget, paused, clock.now, clock.inBrowser)}
-                </Note>
-              ) : (
-                <Note tone="pending" icon={<Spinner />}>
-                  {n(backlogWaiting)} imported {backlogWaiting === 1 ? "image is" : "images are"} still being read.
-                </Note>
-              )
-            ) : null}
-          </div>
-        </>
+        <AnalyzeChoice setting={setting} skipAi={skipAi} onChange={setSkipAi} count={chosen ? importCount(chosen.choice) : null}>
+          {backlogWaiting ? (
+            budget && paused ? (
+              // While the daily AI ceiling or run-out AI credit holds reading back: no spinner, and why (USE-38).
+              <Note tone={paused === "off" ? "muted" : "pending"} icon={paused === "off" ? <EyeOffIcon /> : <PauseCircleIcon />}>
+                {backlogNote(backlogWaiting, budget, paused, clock.now, clock.inBrowser)}
+              </Note>
+            ) : (
+              <Note tone="pending" icon={<Spinner />}>
+                {n(backlogWaiting)} imported {backlogWaiting === 1 ? "image is" : "images are"} still being read.
+              </Note>
+            )
+          ) : null}
+        </AnalyzeChoice>
       ) : (
         <div className="mt-6">
           <div role="alert">{settingLoad.error === "signed_out" ? <SignedOut /> : <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>}</div>
@@ -417,6 +407,47 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   );
 }
 
+type AnalyzeChoiceProps = {
+  /** The owner's "Don't analyze new items" setting. */
+  setting: boolean;
+  skipAi: boolean;
+  onChange(value: boolean): void;
+  /** The Import button's count, or null when there is none: the lines then speak of whatever is chosen next. */
+  count: number | null;
+  /** More notes, in the same column under the switch's note. */
+  children?: ReactNode;
+};
+
+/** The "Don't analyze" switch and the note under it, on Start and Chosen. Exported for tests. */
+export function AnalyzeChoice({ setting, skipAi, onChange, count, children }: AnalyzeChoiceProps) {
+  // Only "Import 1 image" takes the singular (USE-83). With no Import button the plural stays.
+  const one = count === 1;
+  return (
+    <>
+      <div className="mt-6">
+        <Switch
+          id={SWITCH_ID}
+          label="Don't analyze"
+          helper={one ? "Never sent to AI. Search won't find this image; it will only be in your list." : "Never sent to AI. Search won't find these images; they will only be in your list."}
+          note={setting ? (skipAi ? "On because of your setting for new items." : one ? "This image will be analyzed. Your setting stays on." : "These images will be analyzed. Your setting stays on.") : null}
+          noteDescribes
+          checked={skipAi}
+          settingsRow
+          onChange={onChange}
+        />
+      </div>
+      <div className="mt-4 flex flex-col gap-2">
+        {skipAi ? (
+          <Note icon={<EyeOffIcon />}>{one ? "It won't be sent to an AI provider." : "They won't be sent to an AI provider."}</Note>
+        ) : (
+          <Note icon={<InfoIcon />}>{one ? "If you import it, it will be sent to an AI provider to describe it for search." : "If you import them, they will be sent to an AI provider to describe them for search."}</Note>
+        )}
+        {children}
+      </div>
+    </>
+  );
+}
+
 function Spinner() {
   return (
     <>
@@ -440,7 +471,7 @@ type ChosenProps = {
 /** Exported for tests. */
 export function ChosenBlock({ chosen, note, summaryRef, starting, error, onImport, onChooseAgain }: ChosenProps) {
   const { choice } = chosen;
-  const usable = choice.kind === "ok" ? choice.usable.length : 0;
+  const usable = importCount(choice) ?? 0;
   return (
     <div className="mt-6">
       <p
@@ -458,7 +489,8 @@ export function ChosenBlock({ chosen, note, summaryRef, starting, error, onImpor
       ) : null}
       {choice.kind === "none_usable" ? (
         <div id="import-chosen-note" className="mt-2">
-          <ErrorLine>None of these can be imported. Choose JPEG, PNG or WebP images.</ErrorLine>
+          {/* "Choose JPEG, PNG or WebP images." stays plural: the next choice can be any number. */}
+          <ErrorLine>{choice.chosen === 1 ? "This image can't be imported." : "None of these can be imported."} Choose JPEG, PNG or WebP images.</ErrorLine>
         </div>
       ) : null}
       {choice.kind === "too_many" ? (
@@ -527,14 +559,17 @@ export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onIm
   const total = toImport + (withExtras && extrasFit ? extras : 0);
   // "Also import the 12 that weren't in it" changes the count, so the number can change.
   const note = total > 0 ? noteFor(!record.skipAi && record.analysisStopped !== true, total) : null;
+  // The lines of the two screens below follow the images chosen (USE-83).
+  const one = files.length === 1;
 
   if (match.matched === 0) {
     return (
       <>
         <Heading headingRef={headingRef} afterStatus={false}>
-          None of these were in your last import
+          {one ? "This image wasn't in your last import" : "None of these were in your last import"}
         </Heading>
-        <p className="mt-3 text-body-sm text-muted">Choose the same images to carry on, or start a new import with these.</p>
+        {/* "The same images" stays plural: the last import's images, as the button of that name means. */}
+        <p className="mt-3 text-body-sm text-muted">Choose the same images to carry on, or start a new import with {one ? "this one" : "these"}.</p>
         <div className={BUTTONS}>
           <Button variant="primary" onClick={onChooseAgain} className={BUTTON_WIDTH}>
             Choose again
@@ -551,7 +586,7 @@ export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onIm
     return (
       <>
         <Heading headingRef={headingRef} afterStatus={false}>
-          These are all imported already
+          {one ? "This image is imported already" : "These are all imported already"}
         </Heading>
         <p className="mt-3 text-body-sm text-muted">Nothing is left to import from your last import.</p>
         <div className={BUTTONS}>
