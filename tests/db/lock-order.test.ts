@@ -673,3 +673,178 @@ describe('"Analyze this" against every other writer of the same item', () => {
     console.info(`[race] analyze + ${op.name}: ${JSON.stringify(outcomes)}`);
   }, 300_000);
 });
+
+// ---------------------------------------------------------------------------
+// USE-51: finish_embed_job takes the item, then the job, as every other end of
+// a job does, and never writes the item. claim_embed_jobs takes candidate
+// items FOR KEY SHARE SKIP LOCKED before it queues their jobs, so it never
+// waits for a row lock. None of them may deadlock with any other writer.
+
+describe("an embed-only job against every other writer of the same item", () => {
+  const EMBED_RACES = RACES / 2;
+
+  /** A ready note with a description and no vector. */
+  async function candidate(): Promise<string> {
+    const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "lock order embed", skip_ai: true }).select("id").single();
+    if (item.error) throw new Error(`candidate: ${item.error.message}`);
+    await sql`update public.items set skip_ai = false where id = ${item.data.id}`;
+    await sql`insert into public.item_content (item_id, user_id, title, summary, tags, model) values (${item.data.id}, ${a.id}, 't', 's', '{}', 'test/describe')`;
+    return item.data.id;
+  }
+
+  /** A candidate whose embed-only job a worker that died in 2000 still holds. */
+  async function runningEmbed(): Promise<Running> {
+    const itemId = await candidate();
+    const lockToken = randomUUID();
+    const [job] = await sql`
+      insert into public.jobs (user_id, item_id, kind, priority, status, attempts, locked_at, claimed_at, lock_token)
+      values (${a.id}, ${itemId}, 'reindex', 1, 'running', 1, ${LOCKED_AT}, ${LOCKED_AT}, ${lockToken}) returning id`;
+    return { itemId, jobId: job.id, lockToken };
+  }
+
+  const finishEmbed = (running: Running, outcome: "store" | "done" | "retry" | "hold") =>
+    rpcOutcome(
+      admin.rpc("finish_embed_job", {
+        p_job_id: running.jobId,
+        p_user_id: a.id,
+        p_lock_token: running.lockToken,
+        p_outcome: outcome,
+        p_error_code: outcome === "store" ? null : "ai_error",
+        p_wait_seconds: 0,
+        p_next_utc_day: false,
+        p_embedding: outcome === "store" ? [0.6, 0.8] : null,
+        p_embedding_model: outcome === "store" ? "test/embed" : null,
+        p_embedding_tokens: 1,
+      }),
+    );
+
+  const FINISHES = [
+    { outcome: "store", answer: "stored" },
+    { outcome: "done", answer: "done" },
+    { outcome: "retry", answer: "retry" },
+    { outcome: "hold", answer: "held" },
+  ] as const;
+
+  async function endOf(itemId: string) {
+    const [item] = await sql`select status, skip_ai from public.items where id = ${itemId}`;
+    const jobs = await sql`select kind, status from public.jobs where item_id = ${itemId} order by created_at, id`;
+    const [vectors] = await sql`select count(*)::int as n from public.item_embeddings where item_id = ${itemId}`;
+    return { item: item ? `${item.status}${item.skip_ai ? "/skip" : ""}` : null, jobs: jobs.map((job) => `${job.kind}:${job.status}`).join(","), vectors: vectors.n };
+  }
+
+  /** claim_embed_jobs on the claim lock's connection, with room for one. Never throws, so a deadlock or a wait is seen. */
+  function embedClaim(lockTimeout?: string): Promise<string> {
+    return sql
+      .begin(async (tx) => {
+        if (lockTimeout) await tx`select set_config('lock_timeout', ${lockTimeout}, true)`;
+        const rows = await tx`select user_id, item_id from public.claim_embed_jobs(1, 100, 100)`;
+        // Only this test's account has candidates on the stack.
+        for (const row of rows) expect(row.user_id).toBe(a.id);
+        return `claimed:${rows.length}`;
+      })
+      .catch((error: { code?: string }) => `error:${error.code}`);
+  }
+
+  it.each(FINISHES)(`finish_embed_job ($outcome) and the owner's delete, ${EMBED_RACES} times: no deadlock, nothing left`, async ({ outcome, answer }) => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < EMBED_RACES; round++) {
+      const running = await runningEmbed();
+      const [finished, deleted] = await Promise.all([finishEmbed(running, outcome), ownerDelete(running.itemId)]);
+      tally(outcomes, `${finished}/${deleted}`);
+      expect(deleted).toBe("deleted:1");
+      expect([answer, "stale"]).toContain(finished);
+      expect(await endOf(running.itemId)).toEqual({ item: null, jobs: "", vectors: 0 });
+    }
+    console.info(`[race] finish_embed_job ${outcome} + delete: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it.each(FINISHES)(`finish_embed_job ($outcome) and a claim reclaiming its expired lock, ${EMBED_RACES} times: one consistent end, the item ready`, async ({ outcome, answer }) => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < EMBED_RACES; round++) {
+      const running = await runningEmbed();
+      const [claimed, finished] = await heldQueue(() => Promise.all([reclaim(), finishEmbed(running, outcome)]));
+      const end = await endOf(running.itemId);
+      tally(outcomes, `${claimed}/${finished} -> ${JSON.stringify(end)}`);
+      expect(claimed).toBe("claimed:0");
+      expect([answer, "stale"]).toContain(finished);
+      // Whoever came second found the lock gone: the claim queued it again, or the end closed it.
+      expect(end.item).toBe("ready");
+      expect(end.vectors).toBe(finished === "stored" ? 1 : 0);
+      if (finished === "stale") expect(end.jobs).toBe("reindex:queued");
+      await removeItem(running.itemId);
+    }
+    console.info(`[race] finish_embed_job ${outcome} + reclaim: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it(`finish_embed_job and "Analyze this" on an item the owner marked meanwhile, ${EMBED_RACES} times: busy or queued, one consistent end`, async () => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < EMBED_RACES; round++) {
+      await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
+      const running = await runningEmbed();
+      await sql`update public.items set skip_ai = true where id = ${running.itemId}`;
+      const [finished, analyzed] = await Promise.all([finishEmbed(running, "store"), rpcOutcome(a.client.rpc("analyze_item", { p_item_id: running.itemId }))]);
+      const end = await endOf(running.itemId);
+      tally(outcomes, `${finished}/${analyzed} -> ${JSON.stringify(end)}`);
+      // Nothing is stored for a "don't analyze" item.
+      expect(finished).toBe("not_analyzed");
+      expect(end.vectors).toBe(0);
+      if (analyzed === "queued") expect(end).toEqual({ item: "pending", jobs: "reindex:done,enrich:queued", vectors: 0 });
+      else {
+        expect(analyzed).toBe("busy");
+        expect(end).toEqual({ item: "ready/skip", jobs: "reindex:done", vectors: 0 });
+      }
+      await removeItem(running.itemId);
+    }
+    console.info(`[race] finish_embed_job + analyze: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it(`finish_embed_job and turning "Don't analyze new items" on, ${EMBED_RACES} times: the ready item keeps its vector`, async () => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < EMBED_RACES; round++) {
+      await sql`delete from public.user_settings where user_id = ${a.id}`;
+      const running = await runningEmbed();
+      const [finished, changed] = await Promise.all([
+        finishEmbed(running, "store"),
+        a.client
+          .from("user_settings")
+          .upsert({ skip_ai_by_default: true }, { onConflict: "user_id" })
+          .then(({ error }) => (error ? `error:${error.code}` : "on")),
+      ]);
+      tally(outcomes, `${finished}/${changed}`);
+      expect(changed).toBe("on");
+      // The setting covers waiting items only (awaiting the owner's decision for described ones).
+      expect(finished).toBe("stored");
+      expect(await endOf(running.itemId)).toEqual({ item: "ready", jobs: "reindex:done", vectors: 1 });
+      await removeItem(running.itemId);
+    }
+    await sql`delete from public.user_settings where user_id = ${a.id}`;
+    console.info(`[race] finish_embed_job + setting change: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it(`claim_embed_jobs and the owner's delete, ${EMBED_RACES} times: no deadlock, nothing left`, async () => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < EMBED_RACES; round++) {
+      const itemId = await candidate();
+      const [claimed, deleted] = await heldQueue(() => Promise.all([embedClaim(), ownerDelete(itemId)]));
+      tally(outcomes, `${claimed}/${deleted}`);
+      expect(["claimed:0", "claimed:1"]).toContain(claimed);
+      expect(deleted).toBe("deleted:1");
+      expect(await endOf(itemId)).toEqual({ item: null, jobs: "", vectors: 0 });
+    }
+    console.info(`[race] claim_embed_jobs + delete: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it("the top-up passes over an item another transaction holds, without waiting, and takes it once it is free", async () => {
+    const itemId = await candidate();
+    await heldQueue(async () => {
+      // As delete_item holds it.
+      const blocker = await holdOpen((tx) => tx`select id from public.items where id = ${itemId} for update`);
+      expect(await embedClaim("1s")).toBe("claimed:0");
+      expect((await endOf(itemId)).jobs).toBe("");
+      await blocker.commit();
+      expect(await embedClaim("1s")).toBe("claimed:1");
+    });
+    expect(await endOf(itemId)).toEqual({ item: "ready", jobs: "reindex:running", vectors: 0 });
+    await removeItem(itemId);
+  });
+});

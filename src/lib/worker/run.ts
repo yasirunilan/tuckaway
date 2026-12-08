@@ -4,17 +4,20 @@ import type { AiAdapter } from "@/lib/ai/adapter";
 import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
 
 import { runCleanupLane } from "./cleanup";
+import { EMBED_JOB_TIMEOUT_MS, processEmbedJob, type EmbedJobOutcome } from "./embed-only";
 import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
-import { MAX_SKIPPED_JOBS, type CleanupQueue, type Queue } from "./queue";
+import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, type Queue } from "./queue";
 
 /**
  * Fixed time limits. They depend on each other:
  *   the last round can start when the stop-claiming margin is all that is
  *   left of the budget, and then takes at most one claim, one job timeout and
  *   two more database calls (store the result; record a failure if that
- *   fails). The clean-up lane stops claiming at the same moment, and its last
+ *   fails). Its enrich jobs start as soon as their claim returns; the
+ *   embed-only claim (USE-51) runs beside them, and its jobs, with a shorter
+ *   timeout of their own, end no later than the enrich jobs do. The clean-up lane stops claiming at the same moment, and its last
  *   clean-up takes at most one claim, one job timeout and two more calls
  *   (record the outcome; remove a file the owner deleted meanwhile). Then
  *   the run records what it learned about the AI credit, one more call. That
@@ -73,6 +76,12 @@ export const DEFAULT_WORKER_OPTIONS: WorkerOptions = {
  */
 export const MAX_RUN_CONCURRENCY = 4;
 
+/**
+ * Most embed-only jobs one run claims (USE-51). With one open per account at
+ * a time, a backlog of 1,000 items takes about half a day of scheduled runs.
+ */
+export const MAX_EMBED_ONLY_PER_RUN = 20;
+
 // A blank value means "use the default", as in the AI settings.
 const concurrency = (fallback: number, max = 50) =>
   z
@@ -129,6 +138,14 @@ export type WorkerDeps = {
    * never take clean-ups from the queue the whole local stack shares.
    */
   cleanups?: CleanupQueue;
+  /**
+   * The embed-only lane (USE-51): given, and with an embedding model set,
+   * each round fills the room its enrich claim left with embed-only jobs.
+   * The deployment's run always gives it (see start.ts). A test that is not
+   * about this lane leaves it out, so its runs never queue or take embed-only
+   * work from the queue the whole local stack shares.
+   */
+  embedOnly?: EmbedQueue;
 };
 
 /**
@@ -173,6 +190,19 @@ const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
   released: "released",
   // Finished, without a description: the item is ready (USE-54).
   not_analyzed: "done",
+  error: "errors",
+};
+
+// An embed-only job (USE-51) is counted with the enrich jobs: stored, or
+// closed without a vector, is done; held is released.
+const EMBED_COUNTED: Record<EmbedJobOutcome, keyof WorkerCounts> = {
+  stored: "done",
+  done: "done",
+  not_analyzed: "done",
+  held: "released",
+  retry: "retried",
+  failed: "failed",
+  stale: "stale",
   error: "errors",
 };
 
@@ -246,6 +276,8 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     }
     return finish(status);
   };
+  const embedLane = deps.embedOnly;
+  let embedClaimed = 0;
   while (open()) {
     // USE-52: no kind whose input type a probe found wrong, and no job this
     // run already gave back for a wrong-setting answer, is claimed again.
@@ -272,13 +304,46 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     } catch {
       return settle("queue_error");
     }
-    if (jobs.length === 0) break;
     counts.claimed += jobs.length;
-
-    const outcomes = await Promise.all(
+    // Started at once: the embed-only claim below must not delay them, or
+    // the last round would no longer end before maxDuration.
+    const working = Promise.all(
       jobs.map((job) => processJob(job, { queue: deps.queue, ai, budget, log: deps.log, now: deps.now, enrichers, run }, settings.jobTimeoutMs)),
     );
+
+    // USE-51: the room the enrich claim left goes to embed-only jobs, so one
+    // never takes a slot that a due enrich job could use.
+    let embedding: Promise<EmbedJobOutcome[]> = Promise.resolve([]);
+    let embedClaimFailed = false;
+    const room = Math.min(settings.runConcurrency - jobs.length, MAX_EMBED_ONLY_PER_RUN - embedClaimed);
+    if (embedLane && room > 0 && typeof ai.embedModel === "string" && !run.embedSetting && !run.embedBusy) {
+      let embedJobs: ClaimedJob[] = [];
+      try {
+        embedJobs = await embedLane.claimEmbedJobs({
+          limit: room,
+          globalMax: settings.globalConcurrency,
+          perUserMax: settings.perUserConcurrency,
+          // Background work: left out for users whose imports are held, and
+          // for users at their whole ceiling, as their imports are.
+          skipBackgroundUsers: [...run.heldImports],
+          skipUsers: [...run.ceilingUsers],
+        });
+      } catch {
+        // The enrich jobs already started are still finished.
+        embedClaimFailed = true;
+      }
+      embedClaimed += embedJobs.length;
+      counts.claimed += embedJobs.length;
+      embedding = Promise.all(
+        embedJobs.map((job) => processEmbedJob(job, { queue: deps.queue, embeds: embedLane, ai, budget, log: deps.log, now: deps.now, run }, EMBED_JOB_TIMEOUT_MS)),
+      );
+    }
+
+    const [outcomes, embedOutcomes] = await Promise.all([working, embedding]);
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
+    for (const outcome of embedOutcomes) counts[EMBED_COUNTED[outcome]] += 1;
+    if (embedClaimFailed) return settle("queue_error");
+    if (outcomes.length === 0 && embedOutcomes.length === 0) break;
     if (run.describeSetting || run.undecided) return settle("ai_config");
     if (run.busy) return settle("ai_busy");
   }

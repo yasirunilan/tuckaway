@@ -50,6 +50,26 @@ const itemSchema = z.object({
   skip_ai: z.boolean(),
 });
 
+// An embed-only job's item and stored description (USE-51). Never the
+// owner's corrections (owner_title, owner_tags_*) or the final address: a
+// correction is never sent to an AI provider (threats 161 to 163).
+const embedItemSchema = z.object({
+  id: z.uuid(),
+  user_id: z.uuid(),
+  kind: z.enum(ITEM_KINDS),
+  status: z.enum(["pending", "ready", "failed"]),
+  skip_ai: z.boolean(),
+  user_note: z.string().nullable(),
+});
+
+const embedContentSchema = z.object({
+  title: z.string().nullable(),
+  summary: z.string().nullable(),
+  tags: z.array(z.string()),
+  extracted_text: z.string().nullable(),
+  model: z.string().nullable(),
+});
+
 export type ClaimedJob = {
   jobId: string;
   userId: string;
@@ -111,6 +131,38 @@ export const MAX_SKIPPED_BACKGROUND_USERS = 100;
 
 /** The most users at their whole ceiling one claim may be told to leave out. The database refuses more. */
 export const MAX_SKIPPED_USERS = 100;
+
+/** The embed-only lane's claim (USE-51): claim_jobs' caps and the run's two lists of users. */
+export type EmbedClaimOptions = Pick<ClaimOptions, "limit" | "globalMax" | "perUserMax" | "skipBackgroundUsers" | "skipUsers">;
+
+/** What an embed-only job reads: its item, and the description stored for it, if any. */
+export type EmbedSource = {
+  item: { id: string; userId: string; kind: ItemKind; status: "pending" | "ready" | "failed"; skipAi: boolean; userNote: string | null };
+  content: { title: string | null; summary: string | null; tags: string[]; extractedText: string | null; model: string | null } | null;
+};
+
+/**
+ * How an embed-only job ends, for `finish_embed_job`. `store`: the vector,
+ * made with `model`. `done`: closed with a code and no vector. `hold`: back
+ * with its attempt, after `waitSeconds` (0 keeps its place) or at the next UTC
+ * midnight. `retry`: a failed attempt; the database picks the wait. `fail`:
+ * failed for good.
+ */
+export type EmbedDecision =
+  | { outcome: "store"; vector: number[]; model: string }
+  | { outcome: "done" | "retry" | "fail"; code: string }
+  | { outcome: "hold"; code: string; waitSeconds: number; nextUtcDay: boolean };
+
+/** The decision, and the embedding tokens to count for the job's own user. */
+export type EmbedFinish = EmbedDecision & { embeddingTokens: number };
+
+/**
+ * What the database made of it. `stored`: the vector is stored. `not_analyzed`:
+ * the item was "don't analyze" at commit, and nothing was stored. `held`: back
+ * in the queue with its attempt. `stale`: the lock was lost; nothing written.
+ */
+export const EMBED_FINISH_ANSWERS = ["stored", "done", "not_analyzed", "held", "retry", "failed", "stale"] as const;
+export type EmbedFinishAnswer = (typeof EMBED_FINISH_ANSWERS)[number];
 
 export type TokenUsage = { aiInputTokens: number; aiOutputTokens: number; embeddingTokens: number };
 
@@ -204,7 +256,10 @@ export class QueueError extends Error {
   constructor(
     operation:
       | "claim"
+      | "claim_embeds"
       | "load"
+      | "load_embed"
+      | "finish_embed"
       | "complete"
       | "fail"
       | "release"
@@ -287,6 +342,20 @@ export type CleanupQueue = {
   finishCleanup(claim: ClaimedCleanup, filePath: string | null, failure: { code: string; retryable: boolean } | null): Promise<CleanupFinish>;
 };
 
+/**
+ * The embed-only lane (USE-51): an item that has a description and no vector
+ * gets one embed call, made from what is stored. Every call names the job's
+ * user, as the rest of the queue does.
+ */
+export type EmbedQueue = {
+  /** Up to `limit` due embed-only jobs, queued first for accounts that have none open. Throws `QueueError`. */
+  claimEmbedJobs(options: EmbedClaimOptions): Promise<ClaimedJob[]>;
+  /** The job's item and its stored description, read with the job's user, or null when the item is gone. Throws `QueueError`. */
+  loadEmbedSource(job: ClaimedJob): Promise<EmbedSource | null>;
+  /** End the job. Throws `QueueError` when there is no answer. */
+  finishEmbedJob(job: ClaimedJob, finish: EmbedFinish): Promise<EmbedFinishAnswer>;
+};
+
 /** The one bucket that holds saved images. */
 const BUCKET = "items";
 
@@ -340,7 +409,7 @@ export function createQueue(
     timeoutMs = DEFAULT_DB_TIMEOUT_MS,
     fileTimeoutMs = DEFAULT_FILE_TIMEOUT_MS,
   }: { timeoutMs?: number; fileTimeoutMs?: number } = {},
-): Queue & CleanupQueue {
+): Queue & CleanupQueue & EmbedQueue {
   return {
     async claimJobs(options) {
       const { data, error } = await bounded("claim", timeoutMs, (signal) => client.rpc("claim_jobs", {
@@ -473,6 +542,72 @@ export function createQueue(
         p_out: state.out,
       }).abortSignal(signal));
       if (error) throw new QueueError("credit");
+    },
+
+    // --- The embed-only lane (USE-51) ------------------------------------
+
+    async claimEmbedJobs(options) {
+      const { data, error } = await bounded("claim_embeds", timeoutMs, (signal) => client.rpc("claim_embed_jobs", {
+        p_limit: options.limit,
+        p_global_max: options.globalMax,
+        p_per_user_max: options.perUserMax,
+        p_skip_background_users: options.skipBackgroundUsers,
+        p_skip_users: options.skipUsers,
+      }).abortSignal(signal));
+      const rows = z.array(claimedJobSchema).safeParse(data);
+      if (error || !rows.success) throw new QueueError("claim_embeds");
+      return rows.data.map((row) => ({
+        jobId: row.job_id,
+        userId: row.user_id,
+        itemId: row.item_id,
+        kind: row.kind,
+        attempts: row.attempts,
+        maxAttempts: row.max_attempts,
+        lockToken: row.lock_token,
+        priority: row.priority,
+      }));
+    },
+
+    async loadEmbedSource(job) {
+      // Both reads carry the job's user: a job whose ids do not belong
+      // together finds nothing.
+      const [item, content] = await Promise.all([
+        bounded("load_embed", timeoutMs, (signal) =>
+          client.from("items").select("id, user_id, kind, status, skip_ai, user_note").eq("id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
+        ),
+        bounded("load_embed", timeoutMs, (signal) =>
+          client.from("item_content").select("title, summary, tags, extracted_text, model").eq("item_id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
+        ),
+      ]);
+      if (item.error || content.error) throw new QueueError("load_embed");
+      if (item.data === null) return null;
+      const row = embedItemSchema.safeParse(item.data);
+      const stored = content.data === null ? null : embedContentSchema.safeParse(content.data);
+      if (!row.success || (stored !== null && !stored.success)) throw new QueueError("load_embed");
+      return {
+        item: { id: row.data.id, userId: row.data.user_id, kind: row.data.kind, status: row.data.status, skipAi: row.data.skip_ai, userNote: row.data.user_note },
+        content: stored?.data
+          ? { title: stored.data.title, summary: stored.data.summary, tags: stored.data.tags, extractedText: stored.data.extracted_text, model: stored.data.model }
+          : null,
+      };
+    },
+
+    async finishEmbedJob(job, finish) {
+      const { data, error } = await bounded("finish_embed", timeoutMs, (signal) => client.rpc("finish_embed_job", {
+        p_job_id: job.jobId,
+        p_user_id: job.userId,
+        p_lock_token: job.lockToken,
+        p_outcome: finish.outcome,
+        p_error_code: finish.outcome === "store" ? null : finish.code,
+        p_wait_seconds: finish.outcome === "hold" ? finish.waitSeconds : 0,
+        p_next_utc_day: finish.outcome === "hold" && finish.nextUtcDay,
+        p_embedding: finish.outcome === "store" ? finish.vector : null,
+        p_embedding_model: finish.outcome === "store" ? finish.model : null,
+        p_embedding_tokens: finish.embeddingTokens,
+      }).abortSignal(signal));
+      const answer = z.enum(EMBED_FINISH_ANSWERS).safeParse(data);
+      if (error || !answer.success) throw new QueueError("finish_embed");
+      return answer.data;
     },
 
     async readFile(owner: FileOwner, path: string, { maxBytes, signal }: ReadFileOptions) {
