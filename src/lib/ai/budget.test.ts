@@ -129,13 +129,20 @@ describe("the models, read for pricing", () => {
 });
 
 describe("budgetArgs", () => {
-  it("sends the prices and the user's ceiling, and nothing else", () => {
+  it("sends the prices and the user's ceiling as exact decimal text, and nothing else", () => {
     expect(budgetArgs(readBudgetSettings(GATEWAY))).toEqual({
-      p_price_input: 0.1,
-      p_price_output: 0.5,
-      p_price_embed: 0.02,
-      p_user_ceiling: 0.3,
+      p_price_input: "0.100000000000",
+      p_price_output: "0.500000000000",
+      p_price_embed: "0.020000000000",
+      p_user_ceiling: "0.300000000000",
     });
+  });
+
+  // USE-76: never a float, so the database draws exactly 80%.
+  it("sends exactly 4/5 of the ceiling for an imported image", () => {
+    const budget = readBudgetSettings(GATEWAY);
+    expect(budgetArgs(budget, "imports")).toEqual({ ...budgetArgs(budget, "whole"), p_user_ceiling: "0.2400000000000" });
+    expect(budgetArgs({ ...budget, userCeilingUsd: 999.999999999999 }, "imports").p_user_ceiling).toBe("799.9999999999992");
   });
 });
 

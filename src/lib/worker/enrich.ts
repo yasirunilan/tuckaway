@@ -1,6 +1,5 @@
 import type { AiAdapter, CallOptions, DescribeResult, EmbedResult } from "@/lib/ai/adapter";
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
-import { importCeilingUsd } from "@/lib/budget/args";
 import { AiCallError, type AiSetting } from "@/lib/ai/errors";
 import { probeDescribe, type InputType, type ProbeOutcome } from "@/lib/ai/probe";
 
@@ -196,10 +195,9 @@ async function budgetVerdict(
   // Held imports keep their place, even when the whole ceiling is reached too.
   if (background && deps.run.heldImports.has(job.userId)) return "imports";
   if (deps.run.ceilingUsers.has(job.userId)) return background ? "imports" : "user";
-  const budget = background ? { ...deps.budget, userCeilingUsd: importCeilingUsd(deps.budget.userCeilingUsd) } : deps.budget;
   let verdict: BudgetVerdict;
   try {
-    verdict = await deps.queue.checkBudget(job, { ...pending }, budget);
+    verdict = await deps.queue.checkBudget(job, { ...pending }, deps.budget, background ? "imports" : "whole");
   } catch {
     return "unknown";
   }

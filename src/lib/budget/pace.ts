@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { BudgetPrices } from "@/lib/ai/budget";
 import type { ItemTokens } from "@/lib/ai/prices";
 
-import { importCeilingUsd } from "./args";
+import { lineUnits, roomUsd, unitsToUsd, type LineBudget, type LineTokens } from "./lines";
 
 // How many imported images a day's share of the ceiling reads (USE-56), for
 // the screens' "may take about 2 days". Worked out again for every page drawn
@@ -45,17 +45,19 @@ const costOf = (tokens: ItemTokens, prices: BudgetPrices) => (tokens.input * pri
 const images = (usd: number, cost: number) => Math.min(PACE_MAX, Math.ceil(usd / cost));
 
 /**
- * The pace for a user's spend today, or null when there is no number to
+ * The pace for a user's counts today, or null when there is no number to
  * give: the ceiling is 0 (reading is off), the AI credit has run out, or an
- * image costs nothing, so the limit never holds imports back.
+ * image costs nothing, so the limit never holds imports back. Today's room
+ * is 0 exactly when the import line is reached, as the worker's check finds
+ * it (USE-76); the dollars after that are an estimate.
  */
-export function importPace(state: { ceilingUsd: number; prices: BudgetPrices; spentUsd: number; creditOut: boolean }, perItem: PerItem): ImportPace | null {
+export function importPace(state: { budget: LineBudget; usage: LineTokens; creditOut: boolean }, perItem: PerItem): ImportPace | null {
   if (state.creditOut) return null;
-  const share = importCeilingUsd(state.ceilingUsd);
-  const cost = costOf(perItem.tokens, state.prices);
-  if (!(share > 0) || !(cost > 0) || !Number.isFinite(cost)) return null;
-  const room = Math.max(0, share - state.spentUsd);
-  return { today: room > 0 ? images(room, cost) : 0, perDay: Math.max(1, images(share, cost)), basis: perItem.basis };
+  const share = lineUnits(state.budget.userCeilingUsd, "imports");
+  const cost = costOf(perItem.tokens, state.budget.prices);
+  if (share === 0n || !(cost > 0) || !Number.isFinite(cost)) return null;
+  const room = roomUsd(state.usage, state.budget, "imports");
+  return { today: room > 0 ? images(room, cost) : 0, perDay: Math.max(1, images(unitsToUsd(share), cost)), basis: perItem.basis };
 }
 
 /** The UTC days after today that `waiting` imported images need: 0 when they fit in today's room. */
