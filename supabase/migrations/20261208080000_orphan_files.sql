@@ -192,7 +192,8 @@ $$;
 -- work with its own user. A candidate is a file in the items bucket, in the
 -- folder of an account that exists, stored more than 24 hours ago, that no
 -- item of that account names. A folder whose account was deleted is left
--- alone (awaiting the owner's decision, threat 191). Accounts with the
+-- alone: decision 113, taken on the owner's behalf under the 30-minute rule
+-- on 8 December 2026 (follow-up USE-89; threat 191). Accounts with the
 -- oldest candidate come first, so each run resumes where the last stopped
 -- with nothing stored.
 --
