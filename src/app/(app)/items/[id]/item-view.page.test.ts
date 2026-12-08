@@ -212,6 +212,41 @@ describe("a link that led somewhere else", () => {
     }
   });
 
+  // USE-84: happy-dom has no layout, so it cannot show Chrome's space before
+  // the comma. This pins the structure that avoids it: the whole name in one
+  // hidden span, the visible words hidden from screen readers.
+  it.each([
+    ["saved", "go.example.net", "Open go.example.net, the link you saved, in a new tab"],
+    ["final", "www.xn--bcher-kva.example", "Open www.xn--bcher-kva.example, where it led, in a new tab"],
+  ])("takes the %s Open button's whole name from one hidden span", (_part, host, name) => {
+    drawLed();
+    const link = screen.getAllByRole("link").find((each) => each.textContent?.includes(host));
+    if (!link) throw new Error(`no link for ${host}`);
+    const children = [...link.children];
+
+    const read = children.filter((child) => child.getAttribute("aria-hidden") !== "true" && (child.textContent ?? "") !== "");
+    expect(read).toHaveLength(1);
+    expect(read[0].className).toBe("sr-only");
+    expect(read[0].textContent).toBe(name);
+
+    const shown = children.filter((child) => child.getAttribute("aria-hidden") === "true" && (child.textContent ?? "") !== "");
+    expect(shown).toHaveLength(1);
+    expect(shown[0].textContent).toBe(`Open ${host}`);
+
+    for (const part of [...read, ...shown]) {
+      const bdi = part.querySelectorAll("bdi");
+      expect(bdi).toHaveLength(1);
+      expect(bdi[0].textContent).toBe(host);
+    }
+    for (const attribute of link.getAttributeNames()) {
+      if (attribute === "href") continue;
+      expect(link.getAttribute(attribute), attribute).not.toContain(host);
+    }
+    for (const element of link.querySelectorAll("*")) {
+      for (const attribute of element.getAttributeNames()) expect(element.getAttribute(attribute), `${attribute} on <${element.tagName}>`).not.toContain(host);
+    }
+  });
+
   it("names each part's Show full address and Show less as a phrase, in both states", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const long = (host: string) => `https://${host}/${"segment-".repeat(40)}end`;
