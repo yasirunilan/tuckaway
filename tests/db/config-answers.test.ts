@@ -354,9 +354,11 @@ describe("claim_jobs and the skip list", () => {
     });
   });
 
-  it("refuses a null list, a null id or more than 100 ids, and takes up to 100", async () => {
+  it("refuses a null list, a null id, more than 100 ids or a list of more than one dimension, and takes up to 100", async () => {
     const claimWith = (ids: unknown) => admin.rpc("claim_jobs", { p_limit: 0, p_global_max: 0, p_per_user_max: 0, p_visibility_seconds: NO_EXPIRY, p_item_kinds: ["note"], p_skip_job_ids: ids });
-    for (const ids of [null, [null], [randomUUID(), null], Array.from({ length: 101 }, () => randomUUID())]) {
+    // A nested list reaches the function as a two-dimensional array (USE-67).
+    const twoDimensions = [[randomUUID()], [randomUUID()]];
+    for (const ids of [null, [null], [randomUUID(), null], Array.from({ length: 101 }, () => randomUUID()), twoDimensions, [[randomUUID()]]]) {
       expect((await claimWith(ids)).error?.code).toBe("22023");
     }
     for (const ids of [[], Array.from({ length: 100 }, () => randomUUID())]) {
