@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -5,8 +8,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ImportRecord } from "@/lib/import/manifest";
 import type { Counts, Match } from "@/lib/import/state";
 
-import { headingOf, Paragraph, Reading } from "./batch-view";
-import { Rechosen } from "./import-screen";
+import { headingOf, leaveText, Paragraph, Reading } from "./batch-view";
+import { Rechosen, savedOf } from "./import-screen";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }) }));
 
@@ -64,6 +67,39 @@ describe("the Reading block once none wait", () => {
     expect(read(0, 1)).toContain(">The 1 image is read.</p>");
     expect(read(1, 1)).toContain(">All 2 are read.</p>");
     expect(read(1, 0)).not.toContain("All 1");
+  });
+
+  // The announcement is made inside the page's check loop, which only a
+  // browser runs, so the source is read: it must use the same words.
+  it("announces with the same words as the line on screen", () => {
+    const source = readFileSync(fileURLToPath(new URL("./batch-view.tsx", import.meta.url)), "utf8");
+    expect(source).toContain("announce(allReadText(result.counts.ready + result.counts.failed));");
+    expect(source).not.toContain("announce(`All ");
+  });
+});
+
+describe("the leave confirmation", () => {
+  it("'1 of 2 is saved and stays', '2 of 3 are saved and stay'", () => {
+    expect(leaveText(counts({ total: 2, saved: 1, left: 1 }))).toBe("1 of 2 is saved and stays in Tuckaway. To import the rest later, open Import and choose the same images again.");
+    expect(leaveText(counts({ total: 3, saved: 2, left: 1 }))).toBe("2 of 3 are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.");
+  });
+
+  it("is what the leave dialog shows", () => {
+    const source = readFileSync(fileURLToPath(new URL("./batch-view.tsx", import.meta.url)), "utf8");
+    expect(source).toMatch(/heading="Leave the import\?"\n\s+text=\{leaveText\(counts\)\}/);
+  });
+});
+
+describe("the interrupted import's paragraph", () => {
+  it("'1 of 3 images was saved', '2 of 3 images were saved'", () => {
+    expect(savedOf(1, 3)).toBe("1 of 3 images was saved");
+    expect(savedOf(2, 3)).toBe("2 of 3 images were saved");
+    expect(savedOf(0, 1)).toBe("0 of 1 image were saved");
+  });
+
+  it("is what the interrupted screen shows", () => {
+    const source = readFileSync(fileURLToPath(new URL("./import-screen.tsx", import.meta.url)), "utf8");
+    expect(source).toContain("{savedOf(counts.saved, counts.total)} on {shortDate(record.createdAt)}. To import the other {n(others)}");
   });
 });
 

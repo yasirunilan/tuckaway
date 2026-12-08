@@ -42,6 +42,9 @@ const screenshots = (count: number) => `${n(count)} ${count === 1 ? "screenshot"
 const allReadText = (count: number) => (count === 1 ? "The 1 image is read." : `All ${n(count)} are read.`);
 /** Follows a count of failures, which the lists below the paragraph show. */
 const listedBelow = (count: number) => (count === 1 ? "It is listed below." : "They are listed below.");
+/** The leave confirmation's paragraph. Exported for tests. */
+export const leaveText = (counts: BatchCounts) =>
+  `${n(counts.saved)} of ${n(counts.total)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. To import the rest later, open Import and choose the same images again.`;
 
 /** `note`: the note before starting as it stood when Import was pressed (USE-56), shown word for word while uploading. */
 export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null };
@@ -544,7 +547,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
       <Confirm
         open={confirm?.kind === "leave" && inProgress}
         heading="Leave the import?"
-        text={`${n(counts.saved)} of ${n(counts.total)} are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.`}
+        text={leaveText(counts)}
         primary="Keep importing"
         secondary="Leave"
         safe="primary"
