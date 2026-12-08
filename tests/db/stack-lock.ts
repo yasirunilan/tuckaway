@@ -1,8 +1,10 @@
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import postgres from "postgres";
+import type { TestProject } from "vitest/node";
 
 import alone from "./stack-alone.json";
 
@@ -292,6 +294,27 @@ export function stopOf(runFolder: string): Stop | undefined {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+/** Forget the stop, so that the run's files that run alone start again. */
+export function clearStop(runFolder: string): void {
+  rmSync(path.join(runFolder, STOP), { force: true });
+}
+
+/**
+ * Make the run's folder and hand it to the run's test files as `stackRun`.
+ * Returns what removes it when the run ends.
+ *
+ * In watch mode (`vitest --watch`) the global setup runs once, and every
+ * re-run uses the same folder. Other accounts' work may be gone by the time
+ * of a re-run, so each re-run starts without the stop an earlier one
+ * recorded (USE-71). Vitest calls `onTestsRerun` before a re-run's files start.
+ */
+export function startRun(project: Pick<TestProject, "provide" | "onTestsRerun">): () => void {
+  const runFolder = mkdtempSync(path.join(tmpdir(), "tuckaway-tests-"));
+  project.provide("stackRun", runFolder);
+  project.onTestsRerun(() => clearStop(runFolder));
+  return () => rmSync(runFolder, { recursive: true, force: true });
 }
 
 /** Why a later file that runs alone is skipped (tests/stack-runner.ts). */

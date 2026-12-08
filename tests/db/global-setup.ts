@@ -1,10 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 
 import { createClient } from "@supabase/supabase-js";
 import type { TestProject } from "vitest/node";
+
+import { startRun } from "./stack-lock";
 
 export type LocalSupabase = { url: string; anonKey: string; serviceRoleKey: string; dbUrl: string; mailUrl: string };
 
@@ -52,9 +51,8 @@ export default async function setup(project: TestProject) {
     mailUrl: env.MAILPIT_URL,
   });
   await keepBucketFolder(env.API_URL, env.SERVICE_ROLE_KEY);
-  const run = mkdtempSync(path.join(tmpdir(), "tuckaway-tests-"));
-  project.provide("stackRun", run);
-  return () => rmSync(run, { recursive: true, force: true });
+  // The run's folder, where one test file leaves word for the run's later files.
+  return startRun(project);
 }
 
 /**
