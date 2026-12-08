@@ -1,0 +1,268 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { fakeEmbedding } from "@/lib/ai/fake";
+import { FILM_HOME, PURCHASE_CAR_SATURDAY, RANKING_CASES, RANKING_FLOOR, RANKING_STRONG, type RankingCase } from "@/lib/search/ranking-cases";
+
+import { createSearchUser, deleteItems, deleteSearchUser, found, search, seedItems, type Hit, type SearchUser, type Seed } from "./search-helpers";
+
+// How search_items orders keyword and meaning matches together (USE-42),
+// through the user's own session, with the fake model's vectors. The fixture
+// is in src/lib/search/ranking-cases.ts; its unit test pins the similarities
+// these orders depend on. A is the caller; B owns copies, so every check that
+// finds something of A's would find B's too if the rules failed.
+
+const MODEL = "fake/embed-v2";
+const idsOf = (rows: Hit[]) => rows.map((row) => row.id);
+const meaningOf = (query: string) => ({ p_embedding: fakeEmbedding(query), p_embedding_model: MODEL, p_min_similarity: RANKING_FLOOR });
+const ranked = (query: string) => ({ ...meaningOf(query), p_strong_similarity: RANKING_STRONG });
+
+/** One user's copy of every fixture item, by case and name. */
+type Library = Map<RankingCase, Record<string, string>>;
+
+async function seedFixture(user: SearchUser): Promise<Library> {
+  const library: Library = new Map();
+  for (const c of RANKING_CASES) {
+    const ids = await seedItems(
+      user,
+      c.items.map((item) => ({ note: item.note, vector: { model: MODEL, values: fakeEmbedding(item.note) } })),
+    );
+    library.set(c, Object.fromEntries(c.items.map((item, n) => [item.name, ids[n]])));
+  }
+  return library;
+}
+
+const named = (library: Library, c: RankingCase, names: string[]) => names.map((name) => library.get(c)![name]);
+
+let a: SearchUser;
+let b: SearchUser;
+let aLib: Library;
+
+beforeAll(async () => {
+  a = await createSearchUser("ranking-alice");
+  b = await createSearchUser("ranking-bob");
+  aLib = await seedFixture(a);
+});
+
+afterAll(async () => {
+  await deleteSearchUser(a);
+  await deleteSearchUser(b);
+});
+
+describe.each(RANKING_CASES.map((c) => [c.query, c] as const))("the order for %j", (_query, c) => {
+  it("puts a strong meaning match above items holding some of the words", async () => {
+    const rows = await found(a.client, c.query, ranked(c.query));
+    expect(idsOf(rows)).toEqual(named(aLib, c, c.order));
+    // Would the order before USE-42 still pass? It must not.
+    expect(idsOf(rows)).not.toEqual(named(aLib, c, c.oldOrder));
+    for (const row of rows) {
+      const name = Object.entries(aLib.get(c)!).find(([, id]) => id === row.id)![0];
+      expect(row.matched, name).toEqual(c.matched[name]);
+    }
+  });
+
+  it("gives the same order with the five earlier arguments, where the strong mark is the floor + 0.15", async () => {
+    const rows = await found(a.client, c.query, meaningOf(c.query));
+    expect(idsOf(rows)).toEqual(named(aLib, c, c.order));
+    expect(idsOf(await found(a.client, c.query, { ...meaningOf(c.query), p_strong_similarity: null }))).toEqual(named(aLib, c, c.order));
+  });
+
+  it("keeps the keyword order when there is no vector", async () => {
+    const rows = await found(a.client, c.query, { p_strong_similarity: RANKING_STRONG });
+    expect(idsOf(rows)).toEqual(named(aLib, c, c.keywordOrder));
+    expect(idsOf(await found(a.client, c.query))).toEqual(named(aLib, c, c.keywordOrder));
+  });
+});
+
+describe("the strong mark", () => {
+  it("moves a meaning match against keyword matches as it is raised and lowered", async () => {
+    const c = PURCHASE_CAR_SATURDAY;
+    const ids = aLib.get(c)!;
+    // At 0.90, STRONG (0.816) counts for 0.86: less than at 0.45, but still
+    // above the items holding one word in three.
+    const high = idsOf(await found(a.client, c.query, { ...meaningOf(c.query), p_strong_similarity: 0.9 }));
+    expect(high.slice(0, 2)).toEqual([ids.full, ids.strong]);
+    // At 1, FILM_HOME's target (0.5) counts for 0.29, under the item
+    // holding one word in two.
+    const film = aLib.get(FILM_HOME)!;
+    expect(idsOf(await found(a.client, FILM_HOME.query, { ...meaningOf(FILM_HOME.query), p_strong_similarity: 1 }))).toEqual([film.weak, film.target]);
+  });
+
+  it.each([
+    ["NaN", "NaN"],
+    ["Infinity", "Infinity"],
+    ["-Infinity", "-Infinity"],
+    ["-1", -1],
+    ["2", 2],
+    ["0", 0],
+    ["1e308", 1e308],
+    ["under the floor", RANKING_FLOOR - 0.1],
+    ["equal to the floor", RANKING_FLOOR],
+  ])("never raises and stays inside the caller's rows with %s", async (_what, strong) => {
+    // With a floor of 0 every one of A's items with a vector is a meaning match.
+    const own = new Set([...aLib.values()].flatMap((ids) => Object.values(ids)));
+    for (const floor of [RANKING_FLOOR, 1, 0, null, "NaN"]) {
+      const { rows, error } = await search(a.client, PURCHASE_CAR_SATURDAY.query, { ...meaningOf(PURCHASE_CAR_SATURDAY.query), p_min_similarity: floor, p_strong_similarity: strong });
+      expect(error, `floor ${floor}`).toBeNull();
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.length).toBeLessThanOrEqual(51);
+      for (const row of rows) expect(own.has(row.id), "a row that is not the caller's").toBe(true);
+      // The item holding every word is first whatever the mark.
+      expect(rows[0].id).toBe(aLib.get(PURCHASE_CAR_SATURDAY)!.full);
+    }
+  });
+
+  it("scales over a span that is never 0, even with a floor of 1 and a meaning match at exactly 1", async () => {
+    // A vector pointing exactly the query's way: distance 0, so it is on the
+    // meaning list even at a floor of 1, where the strong mark can only be 1 too.
+    const axis = Array.from({ length: 64 }, (_unused, n) => (n === 0 ? 1 : 0));
+    const exact = await seedItems(a, [{ note: "qqqexactqqq", vector: { model: MODEL, values: axis } }]);
+    try {
+      for (const strong of [null, "NaN", 1, 0, -1, 2, "Infinity"]) {
+        const { rows, error } = await search(a.client, "zzznothingzzz", { p_embedding: axis, p_embedding_model: MODEL, p_min_similarity: 1, p_strong_similarity: strong });
+        expect(error, `strong ${strong}`).toBeNull();
+        expect(idsOf(rows), `strong ${strong}`).toEqual(exact);
+        expect(rows[0].matched).toEqual(["meaning"]);
+      }
+    } finally {
+      await deleteItems(exact);
+    }
+  });
+
+  it("is not a way to name a user: there is no other new argument", async () => {
+    const { rows, error } = await search(a.client, "car", { p_strong_similarity: 0.45, p_user_id: b.id });
+    expect(error?.code).toBe("PGRST202");
+    expect(rows).toEqual([]);
+  });
+});
+
+describe("another account cannot move the caller's order", () => {
+  const snapshot = async (user: SearchUser) =>
+    Promise.all(RANKING_CASES.map(async (c) => (await found(user.client, c.query, ranked(c.query))).map((row) => ({ id: row.id, matched: row.matched }))));
+
+  it("gives A the same rows, order and reasons before and after B holds copies, the query's own vectors and 200 items with every word", async () => {
+    const before = await snapshot(a);
+    const bLib = await seedFixture(b);
+    const flood = await seedItems(b, [
+      ...RANKING_CASES.flatMap((c) => Array.from({ length: 3 }, () => ({ note: c.query, vector: { model: MODEL, values: fakeEmbedding(c.query) } }))),
+      ...Array.from({ length: 200 }, (_unused, n) => ({ note: `film home ${n}`, vector: { model: MODEL, values: fakeEmbedding("film home") } })),
+    ]);
+    try {
+      const after = await snapshot(a);
+      expect(after).toEqual(before);
+      expect(before.every((rows) => rows.length > 0)).toBe(true);
+      const theirs = new Set([...flood, ...[...bLib.values()].flatMap((ids) => Object.values(ids))]);
+      for (const rows of after) {
+        for (const row of rows) expect(theirs.has(row.id), "a row of B's").toBe(false);
+        expect(JSON.stringify(rows)).not.toContain(b.id);
+      }
+      // B does see its own: the copies and the flood are real.
+      const bRows = await found(b.client, FILM_HOME.query, ranked(FILM_HOME.query));
+      expect(bRows).toHaveLength(51);
+      for (const row of bRows) expect(theirs.has(row.id)).toBe(true);
+      // B's extreme marks are B's own call: A's order is unchanged after them.
+      for (const strong of [-1, 2, "NaN", 1e308]) await found(b.client, FILM_HOME.query, { ...meaningOf(FILM_HOME.query), p_strong_similarity: strong });
+      expect(await snapshot(a)).toEqual(before);
+    } finally {
+      await deleteItems([...flood, ...[...bLib.values()].flatMap((ids) => Object.values(ids))]);
+    }
+  });
+});
+
+// The same nonsense words as the 1,000-item test in search-route.test.ts:
+// none of them starts with a query term, so only the words put in on purpose match.
+const WORDS = Array.from(
+  { length: 600 },
+  (_unused, n) =>
+    ["ba", "co", "du", "fe", "gi", "ho", "ju", "ke", "li", "mo"][n % 10] + ["ran", "sel", "tov", "nix", "pur", "dag"][Math.floor(n / 10) % 6] + ["a", "e", "i", "o", "u", "y", "ar", "en", "is", "ot"][Math.floor(n / 60)],
+);
+
+const cosine = (x: number[], y: number[]) => x.reduce((sum, value, index) => sum + value * y[index], 0);
+
+describe("the order holds in a library of about 400 items", () => {
+  let seed = 4242;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  const words = (count: number) => Array.from({ length: count }, () => WORDS[next() % WORDS.length]).join(" ");
+
+  /** A note that is under the floor for every fixture query, so only its words can match. */
+  function quiet(prefix: string): string {
+    for (;;) {
+      const note = `${prefix}${words(6)}`.trim();
+      const vector = fakeEmbedding(note);
+      if (RANKING_CASES.every((c) => cosine(vector, fakeEmbedding(c.query)) < RANKING_FLOOR)) return note;
+    }
+  }
+
+  let big: SearchUser;
+  let copy: SearchUser;
+  let bigLib: Library;
+  let distractors: Map<RankingCase, Set<string>>;
+
+  beforeAll(async () => {
+    big = await createSearchUser("ranking-scale-alice");
+    copy = await createSearchUser("ranking-scale-bob");
+    bigLib = await seedFixture(big);
+    await seedFixture(copy);
+    distractors = new Map();
+    const extra: Seed[] = [];
+    const ofCase: (RankingCase | null)[] = [];
+    for (const [c, word] of [
+      [FILM_HOME, "home"],
+      [PURCHASE_CAR_SATURDAY, "saturday"],
+    ] as const) {
+      for (let n = 0; n < 150; n++) {
+        const note = quiet(`${word} `);
+        expect(cosine(fakeEmbedding(note), fakeEmbedding(c.query))).toBeLessThan(RANKING_FLOOR);
+        extra.push({ note, vector: { model: MODEL, values: fakeEmbedding(note) } });
+        ofCase.push(c);
+      }
+    }
+    // Fillers that hold no query word, with vectors.
+    for (let n = 0; n < 93; n++) {
+      const note = quiet("");
+      extra.push({ note, vector: { model: MODEL, values: fakeEmbedding(note) } });
+      ofCase.push(null);
+    }
+    const ids = await seedItems(big, extra);
+    await seedItems(copy, extra);
+    for (const c of RANKING_CASES) distractors.set(c, new Set(ids.filter((_id, n) => ofCase[n] === c)));
+    expect(ids.length + RANKING_CASES.reduce((sum, c) => sum + c.items.length, 0)).toBe(400);
+  }, 120_000);
+
+  afterAll(async () => {
+    await deleteSearchUser(big);
+    await deleteSearchUser(copy);
+  });
+
+  it("puts the meaning target first above 150 items sharing one word, for 'film home'", async () => {
+    const c = FILM_HOME;
+    const rows = await found(big.client, c.query, ranked(c.query));
+    expect(rows).toHaveLength(51);
+    expect(rows[0].id).toBe(bigLib.get(c)!.target);
+    expect(rows[0].matched).toEqual(["meaning"]);
+    const weak = new Set([...distractors.get(c)!, bigLib.get(c)!.weak]);
+    for (const row of rows.slice(1)) {
+      expect(weak.has(row.id), "rows 2 to 51 are items holding 'home'").toBe(true);
+      expect(row.matched).toEqual(["note"]);
+    }
+  });
+
+  it("keeps the fixture's order above 150 items sharing one word, for 'purchase car saturday'", async () => {
+    const c = PURCHASE_CAR_SATURDAY;
+    const ids = bigLib.get(c)!;
+    const rows = await found(big.client, c.query, ranked(c.query));
+    expect(rows).toHaveLength(51);
+    expect(idsOf(rows).slice(0, 3)).toEqual([ids.full, ids.strong, ids.bothWeak]);
+    const weak = new Set([...distractors.get(c)!, ids.weak]);
+    for (const row of rows.slice(3)) {
+      expect(weak.has(row.id), "rows 4 to 51 are items holding 'saturday'").toBe(true);
+      expect(row.matched).toEqual(["note"]);
+    }
+  });
+
+  it("answers the account holding the copies from its own items only", async () => {
+    const mine = new Set(idsOf(await found(big.client, FILM_HOME.query, ranked(FILM_HOME.query))));
+    const theirs = await found(copy.client, FILM_HOME.query, ranked(FILM_HOME.query));
+    expect(theirs).toHaveLength(51);
+    for (const row of theirs) expect(mine.has(row.id)).toBe(false);
+  });
+});

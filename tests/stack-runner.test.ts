@@ -34,7 +34,8 @@ async function configOf(file: string) {
 }
 
 describe("the projects that run against the stack", () => {
-  it.each(["db", "built"])("%s runs its files with the stack runner, the run's folder and the lock", async (name) => {
+  // `live` (USE-42) seeds the stack like `db` and is run by hand only.
+  it.each(["db", "built", "live"])("%s runs its files with the stack runner, the run's folder and the lock", async (name) => {
     const projects = (await configOf("../vitest.config.mts")).projects ?? [];
     const project = projects.find((each) => each.test.name === name);
     expect(project?.test.runner).toBe(RUNNER);
@@ -44,7 +45,7 @@ describe("the projects that run against the stack", () => {
 
   it("are the only projects with a runner of their own", async () => {
     const projects = (await configOf("../vitest.config.mts")).projects ?? [];
-    expect(projects.filter((each) => each.test.runner).map((each) => each.test.name)).toEqual(["db", "built"]);
+    expect(projects.filter((each) => each.test.runner).map((each) => each.test.name)).toEqual(["db", "built", "live"]);
   });
 
   it("use the runner and the setup that the check below runs", async () => {

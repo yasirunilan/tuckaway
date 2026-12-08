@@ -269,7 +269,7 @@ describe("POST /api/search: the reply", () => {
     expect(calls.search).toHaveLength(1);
     // No third argument: `{ get: true }` would put the query in an address.
     expect(calls.search[0].options).toBeUndefined();
-    expect(Object.keys(calls.search[0].args).sort()).toEqual(["p_embedding", "p_embedding_model", "p_limit", "p_min_similarity", "p_query"]);
+    expect(Object.keys(calls.search[0].args).sort()).toEqual(["p_embedding", "p_embedding_model", "p_limit", "p_min_similarity", "p_query", "p_strong_similarity"]);
     expect(JSON.stringify(calls.search[0].args)).not.toContain(USER);
   });
 
@@ -307,13 +307,14 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expect(response.status).toBe(200);
     expect(calls.usage).toEqual([]);
     expect(calls.record).toEqual([]);
-    expect(calls.search[0].args).toMatchObject({ p_embedding: null, p_embedding_model: null });
+    // No floor and no strong mark: the order is the keyword order.
+    expect(calls.search[0].args).toMatchObject({ p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_strong_similarity: null });
     expect(embedOf()).toBe("off");
   });
 
   it("with a model: embeds the query once, without retries, and passes the vector on", async () => {
     const model = embedder(async () => vector());
-    meaning = on(model.embedder, { minSimilarity: 0.42 });
+    meaning = on(model.embedder, { minSimilarity: 0.42, strongSimilarity: 0.61 });
     const response = await searchFor({ q: QUERY }, { headers: { [PAGE_ACCOUNT_HEADER]: USER } });
     expect(response.status).toBe(200);
     expect(model.asked).toHaveLength(1);
@@ -321,7 +322,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expect(model.asked[0].options?.maxRetries).toBe(0);
     expect(model.asked[0].options?.signal).toBeInstanceOf(AbortSignal);
     expect(calls.search).toHaveLength(1);
-    expect(calls.search[0].args).toMatchObject({ p_query: QUERY, p_embedding: VECTOR, p_embedding_model: "test/embed", p_min_similarity: 0.42 });
+    expect(calls.search[0].args).toMatchObject({ p_query: QUERY, p_embedding: VECTOR, p_embedding_model: "test/embed", p_min_similarity: 0.42, p_strong_similarity: 0.61 });
     // The counter was read for this user and today, and took the call.
     expect(calls.usage[0].filters).toEqual([
       ["user_id", USER],
@@ -402,6 +403,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expect((await searchFor({ q: QUERY })).status).toBe(200);
     expect(model.asked).toEqual([]);
     expect(calls.usage).toEqual([]);
+    expect(calls.search[0].args).toMatchObject({ p_embedding: null, p_min_similarity: 1, p_strong_similarity: null });
     expect(embedOf()).toBe("off");
   });
 
@@ -663,6 +665,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     meaning = () => ({ state: "config_error" });
     expect((await searchFor({ q: QUERY })).status).toBe(200);
     expect(calls.usage).toEqual([]);
+    expect(calls.search[0].args).toMatchObject({ p_embedding: null, p_min_similarity: 1, p_strong_similarity: null });
     expect(embedOf()).toBe("config_error");
 
     meaning = () => {

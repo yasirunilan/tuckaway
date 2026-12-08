@@ -10,14 +10,31 @@ import { stubClient } from "./testing";
 describe("search settings", () => {
   it("uses the defaults when nothing is set or the values are blank", () => {
     expect(readSearchSettings({})).toEqual(DEFAULT_SEARCH_SETTINGS);
-    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: " ", SEARCH_DAILY_EMBED_CAP: "", SEARCH_EMBED_TIMEOUT_MS: "  " })).toEqual(DEFAULT_SEARCH_SETTINGS);
-    expect(DEFAULT_SEARCH_SETTINGS).toEqual({ minSimilarity: 0.3, dailyEmbedCap: 1000, embedTimeoutMs: 2500 });
+    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: " ", SEARCH_STRONG_SIMILARITY: "", SEARCH_DAILY_EMBED_CAP: "", SEARCH_EMBED_TIMEOUT_MS: "  " })).toEqual(DEFAULT_SEARCH_SETTINGS);
+    expect(DEFAULT_SEARCH_SETTINGS).toEqual({ minSimilarity: 0.3, strongSimilarity: 0.45, dailyEmbedCap: 1000, embedTimeoutMs: 2500 });
   });
 
   it("reads values inside their ranges", () => {
-    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: "0.5", SEARCH_DAILY_EMBED_CAP: "0", SEARCH_EMBED_TIMEOUT_MS: "100" })).toEqual({ minSimilarity: 0.5, dailyEmbedCap: 0, embedTimeoutMs: 100 });
-    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: "0", SEARCH_EMBED_TIMEOUT_MS: "5000" })).toMatchObject({ minSimilarity: 0, embedTimeoutMs: 5000 });
-    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: " 1 " }).minSimilarity).toBe(1);
+    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: "0.5", SEARCH_STRONG_SIMILARITY: "0.6", SEARCH_DAILY_EMBED_CAP: "0", SEARCH_EMBED_TIMEOUT_MS: "100" })).toEqual({
+      minSimilarity: 0.5,
+      strongSimilarity: 0.6,
+      dailyEmbedCap: 0,
+      embedTimeoutMs: 100,
+    });
+    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: "0", SEARCH_EMBED_TIMEOUT_MS: "5000" })).toMatchObject({ minSimilarity: 0, strongSimilarity: 0.45, embedTimeoutMs: 5000 });
+    expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: " 0.99 ", SEARCH_STRONG_SIMILARITY: "1" })).toMatchObject({ minSimilarity: 0.99, strongSimilarity: 1 });
+    expect(readSearchSettings({ SEARCH_STRONG_SIMILARITY: " .31 " }).strongSimilarity).toBe(0.31);
+  });
+
+  it.each([
+    ["at the floor", { SEARCH_STRONG_SIMILARITY: "0.3" }],
+    ["under the floor", { SEARCH_STRONG_SIMILARITY: "0.2" }],
+    ["at a raised floor", { SEARCH_MIN_SIMILARITY: "0.6", SEARCH_STRONG_SIMILARITY: "0.6" }],
+    // A floor raised to the default mark or past it needs the mark raised too.
+    ["left at its default under a raised floor", { SEARCH_MIN_SIMILARITY: "0.5" }],
+    ["with a floor of 1, which leaves no room above it", { SEARCH_MIN_SIMILARITY: "1", SEARCH_STRONG_SIMILARITY: "1" }],
+  ])("treats a strong mark %s as a configuration error", (_what, env) => {
+    expect(() => readSearchSettings(env)).toThrow(SearchConfigError);
   });
 
   it.each([
@@ -26,6 +43,12 @@ describe("search settings", () => {
     ["SEARCH_MIN_SIMILARITY", "half"],
     ["SEARCH_MIN_SIMILARITY", "NaN"],
     ["SEARCH_MIN_SIMILARITY", "1e-1"],
+    ["SEARCH_STRONG_SIMILARITY", "1.01"],
+    ["SEARCH_STRONG_SIMILARITY", "-0.5"],
+    ["SEARCH_STRONG_SIMILARITY", "strong"],
+    ["SEARCH_STRONG_SIMILARITY", "NaN"],
+    ["SEARCH_STRONG_SIMILARITY", "Infinity"],
+    ["SEARCH_STRONG_SIMILARITY", "4.5e-1"],
     ["SEARCH_DAILY_EMBED_CAP", "-1"],
     ["SEARCH_DAILY_EMBED_CAP", "1.5"],
     ["SEARCH_DAILY_EMBED_CAP", "1000001"],
@@ -63,6 +86,7 @@ describe("the meaning half, from settings", () => {
     ["a provider that has no embedding models", { AI_EMBED_PROVIDER: "anthropic", AI_EMBED_MODEL: "x", AI_EMBED_API_KEY: "k" }],
     ["an unknown provider", { AI_EMBED_PROVIDER: "nope" }],
     ["a search setting outside its range", { AI_EMBED_PROVIDER: "fake", SEARCH_EMBED_TIMEOUT_MS: "5" }],
+    ["a strong mark at the floor", { AI_EMBED_PROVIDER: "fake", SEARCH_MIN_SIMILARITY: "0.4", SEARCH_STRONG_SIMILARITY: "0.4" }],
     // A wrong ceiling setting stops paid calls, never lifts the ceiling.
     ["a ceiling that is not a number", { AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_PER_USER_USD: "1e3" }],
     ["an embed model with no price", { AI_EMBED_PROVIDER: "openai", AI_EMBED_MODEL: "unpriced-model", AI_EMBED_API_KEY: "k" }],
@@ -97,6 +121,7 @@ describe("the meaning half, from settings", () => {
     ["the fake model", { AI_EMBED_PROVIDER: "fake" }],
     ["no model", {}],
     ["wrong settings", { AI_EMBED_PROVIDER: "fake", SEARCH_EMBED_TIMEOUT_MS: "5" }],
+    ["a strong mark under the floor", { AI_EMBED_PROVIDER: "fake", SEARCH_STRONG_SIMILARITY: "0.1" }],
     ["a cap of 0", { AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "0" }],
     ["a ceiling of 0", { AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_PER_USER_USD: "0" }],
     ["a cap of 0 and a ceiling of 0", { AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "0", AI_DAILY_CEILING_PER_USER_USD: "0" }],

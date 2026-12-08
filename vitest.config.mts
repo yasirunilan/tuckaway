@@ -90,6 +90,25 @@ export default defineConfig({
           hookTimeout: 60_000,
         },
       },
+      {
+        resolve: { alias },
+        test: {
+          // Checks with a real AI model, run by hand once the owner approves
+          // their spend (`pnpm test:live`, USE-42). No other script names
+          // this project, so `pnpm check`, `pnpm test:db` and
+          // `pnpm test:built` never make a live call. Needs a private local
+          // Supabase stack: `supabase start` first.
+          name: "live",
+          include: ["tests/live/**/*.test.ts"],
+          environment: "node",
+          globalSetup: ["tests/db/global-setup.ts"],
+          setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
+          runner: "tests/stack-runner.ts",
+          fileParallelism: false,
+          testTimeout: 30_000,
+          hookTimeout: 120_000,
+        },
+      },
     ],
   },
 });

@@ -189,20 +189,24 @@ async function recordEmbedding(supabase: SupabaseClient, tokens: number): Promis
   }
 }
 
+/** The floor and the strong mark passed to the database. `strong` is null when the meaning half is off. */
+type Similarity = { min: number; strong: number | null };
+
 /**
  * The rows for one query, or null when the database did not answer usefully.
  * `supabase.rpc` sends a POST, so the query travels in the request body. It
  * must never be made a GET (`{ get: true }`): the query would then be in an
  * address, and addresses are logged.
  */
-async function callSearch(supabase: SupabaseClient, query: string, vector: EmbedResult | null, minSimilarity: number): Promise<Row[] | null> {
+async function callSearch(supabase: SupabaseClient, query: string, vector: EmbedResult | null, similarity: Similarity): Promise<Row[] | null> {
   try {
     const { data, error } = await supabase
       .rpc("search_items", {
         p_query: query,
         p_embedding: vector ? vector.embedding : null,
         p_embedding_model: vector ? vector.model : null,
-        p_min_similarity: minSimilarity,
+        p_min_similarity: similarity.min,
+        p_strong_similarity: similarity.strong,
         // One more than is shown, to learn whether more matched.
         p_limit: RESULT_LIMIT + 1,
       })
@@ -283,11 +287,11 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
   let vector: EmbedResult | null = null;
   let counting: Promise<"ok" | "failed"> | null = null;
   let deferred = false;
-  let minSimilarity = 1;
+  let similarity: Similarity = { min: 1, strong: null };
 
   // With the cap at 0 no counter is read and no provider is called.
   if (settingsMayEmbed(meaning)) {
-    minSimilarity = meaning.settings.minSimilarity;
+    similarity = { min: meaning.settings.minSimilarity, strong: meaning.settings.strongSimilarity };
     // The count cap and the money ceiling, read side by side. Either one says
     // no, or cannot be read, and no provider is called.
     const [allowed, own] = await Promise.all([
@@ -321,11 +325,11 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
     }
   }
 
-  let rows = await callSearch(supabase, query, vector, minSimilarity);
+  let rows = await callSearch(supabase, query, vector, similarity);
   if (!rows && vector) {
     // The call with a vector failed. Keyword results are still worth having.
     embed = "failed";
-    rows = await callSearch(supabase, query, null, minSimilarity);
+    rows = await callSearch(supabase, query, null, similarity);
   }
   const counted = counting ? await counting : deferred ? "deferred" : null;
   if (!rows) throw new SearchBackendError();
