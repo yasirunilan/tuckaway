@@ -4,8 +4,16 @@ import { hasEndedMarker, SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, sig
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.resetModules();
 });
+
+/** The module as a build of this mode has it: the marker's name is fixed when it loads. */
+async function markerIn(mode: "production" | "development") {
+  vi.stubEnv("NODE_ENV", mode);
+  vi.resetModules();
+  return import("./ended-marker");
+}
 
 describe("the sign-in page's notice", () => {
   it("is the done line only for the exact marker that sign out everywhere sends", () => {
@@ -41,13 +49,46 @@ describe("the sign-in page's notice", () => {
   });
 });
 
+// USE-70, threat 185: in a production build the marker is a `__Host-` cookie,
+// so another subdomain or a plain-http reply cannot plant it, and only that
+// name counts. Under `next dev` and in tests it has no prefix and no Secure.
+describe("the marker's name in each mode", () => {
+  it("is __Host- and Secure in production, with no domain", async () => {
+    const marker = await markerIn("production");
+    expect(marker.SESSION_ENDED_COOKIE).toBe("__Host-tuckaway-session-ended");
+    expect(marker.SESSION_ENDED_COOKIE_OPTIONS).toMatchObject({ path: "/", secure: true });
+    expect(marker.SESSION_ENDED_COOKIE_OPTIONS).not.toHaveProperty("domain");
+  });
+
+  it("is plain and not Secure in development", async () => {
+    const marker = await markerIn("development");
+    expect(marker.SESSION_ENDED_COOKIE).toBe("tuckaway-session-ended");
+    expect(marker.SESSION_ENDED_COOKIE_OPTIONS).toMatchObject({ path: "/", secure: false });
+  });
+
+  it("in production, does not take a planted unprefixed or encoded name for the marker", async () => {
+    const { hasEndedMarker, signInNotice } = await markerIn("production");
+    expect(hasEndedMarker("__Host-tuckaway-session-ended=1")).toBe(true);
+    for (const cookie of ["tuckaway-session-ended=1", "%5F%5FHost-tuckaway-session-ended=1", "__host-tuckaway-session-ended=1", "x__Host-tuckaway-session-ended=1"]) {
+      expect(hasEndedMarker(cookie), cookie).toBe(false);
+      expect(signInNotice("", cookie), cookie).toBeNull();
+    }
+  });
+
+  it("in development, reads only the plain name", async () => {
+    const { hasEndedMarker } = await markerIn("development");
+    expect(hasEndedMarker("tuckaway-session-ended=1")).toBe(true);
+    expect(hasEndedMarker("__Host-tuckaway-session-ended=1")).toBe(false);
+  });
+});
+
 describe("takeSignInNotice", () => {
-  function page(search: string, cookie: string) {
+  function page(search: string, cookie: string, protocol = "https:") {
     const replaced: string[] = [];
     const doc = { cookie };
     vi.stubGlobal("document", doc);
     vi.stubGlobal("window", {
-      location: { search, pathname: "/sign-in", hash: "", protocol: "https:" },
+      location: { search, pathname: "/sign-in", hash: "", protocol },
       history: { state: { kept: true }, replaceState: (_state: unknown, _unused: string, url: string) => replaced.push(url) },
     });
     return { replaced, doc };
@@ -58,7 +99,8 @@ describe("takeSignInNotice", () => {
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("everywhere");
     expect(takeSignInNotice()).toBe("everywhere");
-    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; Secure`);
+    // Tests run in the development mode: no prefix, so no Secure, even on an https page.
+    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
     expect(replaced).toEqual(["/sign-in?next=%2F"]);
     // A later read in the same document gets the first answer.
     expect(signInNoticeOnce()).toBe("everywhere");
@@ -69,5 +111,21 @@ describe("takeSignInNotice", () => {
     const { takeSignInNotice } = await import("./ended-marker");
     expect(takeSignInNotice()).toBe("ended");
     expect(replaced).toEqual([]);
+  });
+
+  // Secure follows the mode, not the page's scheme: a `__Host-` deletion
+  // without it is refused, and the name and its attributes must not disagree.
+  it.each(["https:", "http:"])("in production, deletes the __Host- marker with Secure on an %s page", async (protocol) => {
+    const { doc } = page("", "__Host-tuckaway-session-ended=1", protocol);
+    const { takeSignInNotice } = await markerIn("production");
+    expect(takeSignInNotice()).toBe("ended");
+    expect(doc.cookie).toBe("__Host-tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax; Secure");
+  });
+
+  it("in development, deletes the plain marker without Secure", async () => {
+    const { doc } = page("", "tuckaway-session-ended=1", "http:");
+    const { takeSignInNotice } = await markerIn("development");
+    expect(takeSignInNotice()).toBe("ended");
+    expect(doc.cookie).toBe("tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax");
   });
 });

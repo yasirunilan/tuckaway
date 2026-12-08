@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { createServerClient } from "@supabase/ssr";
+import { createServerClient, type CookieOptions, type CookieOptionsWithName } from "@supabase/ssr";
 import { inject } from "vitest";
 
-import { cookieOptions } from "@/lib/supabase/cookie-options";
+import { cookieOptions, sessionCookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin, type TestUser } from "./helpers";
 
@@ -16,7 +16,14 @@ import { admin, type TestUser } from "./helpers";
 // and then runs app code inside `asUser(user, ...)`.
 
 export type Jar = Map<string, string>;
-export type SessionUser = TestUser & { jar: Jar };
+/** One cookie the sign-in library wrote, with the attributes it asked for. */
+export type CookieWrite = { name: string; value: string; options: CookieOptions };
+/**
+ * A signed-in user. `cookieOptions` is the mode the session was written in:
+ * the app's own under vitest (no prefix), or a production build's when signed
+ * in with `{ secure: true }`. `writes` is every cookie the sign-in wrote.
+ */
+export type SessionUser = TestUser & { jar: Jar; cookieOptions: CookieOptionsWithName; writes: CookieWrite[] };
 
 const local = inject("supabase");
 const requests = new AsyncLocalStorage<{ jar: Jar; headers: Headers }>();
@@ -49,14 +56,19 @@ export function withJar<T>(jar: Jar | undefined, run: () => T, headers: Record<s
   return requests.run({ jar: jar ?? new Map(), headers: new Headers(headers) }, run);
 }
 
-/** The sign-in service's own client on the jar's session, as the app's server makes it: what it changes lands in the jar. */
-export function clientWithJar(jar: Jar) {
+/**
+ * The sign-in service's own client on the jar's session, as the app's server
+ * makes it: what it changes lands in the jar, and in `writes` when given.
+ * `options` is the cookie mode, the app's own under vitest unless given.
+ */
+export function clientWithJar(jar: Jar, options: CookieOptionsWithName = cookieOptions, writes?: CookieWrite[]) {
   return createServerClient(local.url, local.anonKey, {
-    cookieOptions,
+    cookieOptions: options,
     cookies: {
       getAll: () => [...jar].map(([name, value]) => ({ name, value })),
       setAll(cookiesToSet) {
-        for (const { name, value } of cookiesToSet) {
+        for (const { name, value, options: written } of cookiesToSet) {
+          writes?.push({ name, value, options: written });
           if (value) jar.set(name, value);
           else jar.delete(name);
         }
@@ -65,8 +77,12 @@ export function clientWithJar(jar: Jar) {
   });
 }
 
-/** Sign an existing user in with an emailed-code session, as the app does, and keep the cookies. */
-export async function signIn(user: TestUser): Promise<SessionUser> {
+/**
+ * Sign an existing user in with an emailed-code session, as the app does, and
+ * keep the cookies. `secure: true` writes them as a production build does
+ * (`__Host-tuckaway-auth-token`), for tests against the built app.
+ */
+export async function signIn(user: TestUser, { secure = false }: { secure?: boolean } = {}): Promise<SessionUser> {
   const account = await admin.auth.admin.getUserById(user.id);
   const email = account.data.user?.email;
   if (!email) throw new Error("sign in: the test user has no email");
@@ -74,9 +90,11 @@ export async function signIn(user: TestUser): Promise<SessionUser> {
   const code = link.data.properties?.email_otp;
   if (!code) throw new Error(`sign in: ${link.error?.message}`);
   const jar: Jar = new Map();
-  const { error } = await clientWithJar(jar).auth.verifyOtp({ email, token: code, type: "email" });
+  const writes: CookieWrite[] = [];
+  const options = secure ? sessionCookieOptions(true) : cookieOptions;
+  const { error } = await clientWithJar(jar, options, writes).auth.verifyOtp({ email, token: code, type: "email" });
   if (error || jar.size === 0) throw new Error(`sign in: ${error?.message ?? "no session cookie"}`);
-  return { ...user, jar };
+  return { ...user, jar, cookieOptions: options, writes };
 }
 
 export function cookieHeader(jar: Jar): string {

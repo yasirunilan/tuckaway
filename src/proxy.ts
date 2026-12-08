@@ -1,11 +1,12 @@
-import { createServerClient } from "@supabase/ssr";
+import { createServerClient, isChunkLike } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/ended-marker";
 import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
 import { sessionState } from "@/lib/auth/session-ended";
+import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
 import { contentSecurityPolicy, CSP_HEADER, storageOrigin } from "@/lib/security/headers";
-import { cookieOptions } from "@/lib/supabase/cookie-options";
+import { cookieOptions, isSessionCookie, legacySessionCookieName } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
 
 type CookieToSet = { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] };
@@ -17,9 +18,6 @@ type CookieToSet = { name: string; value: string; options: Parameters<NextRespon
 function newNonce(): string {
   return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
 }
-
-/** The session's cookies: `sb-<project>-auth-token`, whole or in numbered chunks. */
-const SESSION_COOKIE = /^sb-.+-auth-token(?:\.\d+)?$/;
 
 /**
  * Runs before every page and endpoint. It keeps the session fresh, turns
@@ -127,7 +125,7 @@ export async function proxy(request: NextRequest) {
       // only the email code sees no session: its cookies are taken off the
       // request passed on, never off the browser, which still needs them for
       // the app-code step. A capture token on the same request still saves.
-      for (const { name } of request.cookies.getAll()) if (SESSION_COOKIE.test(name)) request.cookies.delete(name);
+      for (const { name } of request.cookies.getAll()) if (isSessionCookie(name)) request.cookies.delete(name);
     }
     response = NextResponse.next({ request });
   }
@@ -136,6 +134,19 @@ export async function proxy(request: NextRequest) {
   // refresh token works once, so dropping the new one would end the session.
   for (const { name, value, options } of refreshed) response.cookies.set(name, value, options);
   for (const [name, value] of Object.entries(cacheHeaders)) response.headers.set(name, value);
+  if (SECURE_COOKIES) {
+    // The session cookie of versions before USE-70, which the app no longer
+    // reads, is deleted from the browser the first time it is seen, so a
+    // working refresh token does not sit in it for up to 400 days that no
+    // sign-out clears. Its session is not ended on the server (README,
+    // "Upgrade notes"), and no ended marker is set, so import records stay.
+    // Production only: on localhost cookies are shared across ports, and
+    // another local app's cookie of that name is not this app's to delete.
+    const legacy = legacySessionCookieName(url);
+    for (const { name } of request.cookies.getAll()) {
+      if (isChunkLike(name, legacy)) response.cookies.set(name, "", { path: "/", maxAge: 0, secure: true, httpOnly: true, sameSite: "lax" });
+    }
+  }
   // Tells the sign-in page that this device's session was ended, so it can
   // say so and clear this device's import records (see session-signal.tsx).
   if (ended) response.cookies.set(SESSION_ENDED_COOKIE, "1", SESSION_ENDED_COOKIE_OPTIONS);

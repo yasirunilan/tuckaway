@@ -14,6 +14,8 @@ import { totp } from "../db/totp";
 // The visitors: signed out; an account without the authenticator app; the
 // owner signed in with both codes; and the owner signed in with the email
 // code only, for whom only the app-code step is drawn.
+// Sessions are signed in with a production build's cookie names (`__Host-`,
+// USE-70): under the unprefixed name the build would see no session.
 // Needs `pnpm build` and the local Supabase stack.
 
 const BASE = inject("builtApp");
@@ -48,19 +50,19 @@ beforeAll(async () => {
   other = await createUserWithData("render-other");
   owner = await createUserWithData("render-owner");
   await parkQueuedJobs(other, owner);
-  const complete = await signIn(owner);
+  const complete = await signIn(owner, { secure: true });
   // The owner turns the authenticator app on from this sign-in, through the
   // sign-in service itself; the raised session lands in its jar.
-  const service = clientWithJar(complete.jar);
+  const service = clientWithJar(complete.jar, complete.cookieOptions);
   const enrolled = await service.auth.mfa.enroll({ factorType: "totp" });
   if (enrolled.error) throw new Error(`enrol: ${enrolled.error.message}`);
   const verified = await service.auth.mfa.challengeAndVerify({ factorId: enrolled.data.id, code: totp(enrolled.data.totp.secret) });
   if (verified.error) throw new Error(`verify: ${verified.error.message}`);
   sessions = {
-    "without the authenticator app": await signIn(other),
+    "without the authenticator app": await signIn(other, { secure: true }),
     "with both codes": complete,
     // A new sign-in after the authenticator app is on, stopped after the email code.
-    "with the email code only": await signIn(owner),
+    "with the email code only": await signIn(owner, { secure: true }),
   };
 
   logStart = statSync(LOG).size;
