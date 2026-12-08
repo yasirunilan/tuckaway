@@ -16,10 +16,14 @@ export default defineConfig({
       {
         resolve: { alias },
         // scripts/: the rules that decide which CI checks a change runs.
+        // tests/*.test.ts: checks of the test set-up itself that need no
+        // stack. The folders below tests/ are not theirs: tests/db and
+        // tests/built belong to the projects further down, and
+        // tests/stack-runner-check is run only by tests/stack-runner.test.ts.
         // Setting `exclude` replaces vitest's own list, so that list is kept.
         test: {
           name: "unit",
-          include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+          include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "tests/*.test.ts"],
           exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
           environment: "node",
           setupFiles: ["tests/next-globals.ts"],
