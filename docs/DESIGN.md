@@ -1956,6 +1956,7 @@ Stitch: Import - Finished with failures.
 - "Done" and "Go to your items" go home and drop the device's record of this import, as the architect's plan asks. "Import more" drops it and shows Start.
 - The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Read failures show as "Couldn't read"; those items are ordinary failed items on home, with "Try again" on their item page.
 - When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
+- **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
 
 ### Interrupted import found
 
@@ -2238,7 +2239,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 - **Phone.** As above. The notice sits in the top third of a 390 by 844 screen, above the first row.
 - **Desktop.** The 640px column; the notice lines up with "Recent" and the row titles (12px inside the column). The Reading block's notice follows the import page's column.
-- **320px and 200% text.** Lines wrap; the icon stays 20px and top-aligned with line 1; nothing scrolls sideways. Line 2 can reach five lines at 200%, about seven since USE-69 added its sentence; that is accepted, because it is the one place that says why rows wait.
+- **320px and 200% text.** Lines wrap; the icon stays 20px and top-aligned with line 1; nothing scrolls sideways. At 200%, line 2 is about 11 lines and home's whole notice about 16 (before USE-69 added its sentence, about 8 and 12). With only the text doubled, they are about 9 and 13 (before, 6 and 9). Measured in Chrome in the USE-69 design review, with the column set to 320px and the root font size doubled, which doubles the padding too. That is accepted, because it is the one place that says why rows wait.
 - **Dark theme.** Tokens only: `pending` `#E0B565` and `muted` `#A99F92` on `#1A1714`. Check on the real screen.
 
 ### Do not approximate
@@ -2453,7 +2454,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 - **Phone, 375px and 390px.** The note before starting takes three or four lines, and "Import 400 images" follows it directly, in the lower half of the screen for one hand; at 390 by 844 the note and both buttons are on screen together once images are chosen. Home's notice line 1 takes two lines, and the import row's line 3 one line.
 - **Desktop.** The 640px column. The buttons sit side by side, and the note keeps the column's width. Home's notice lines up with "Recent", 12px inside the column.
 - **320px.** Everything wraps under its own indent. Icons keep their size (16px in notes and rows, 20px in the notice) and stay top-aligned with the first line. Nothing scrolls sideways. Line 1 of home's notice takes two or three lines.
-- **200% text.** Notes, notices and row lines grow and wrap, and the icons keep their size. At 320px and 200%, home's notice can reach about ten lines, about twelve since USE-69 added its sentence. That is accepted, as USE-38's five lines were: it shows only while imported images wait at 80%, and it is the one place that says why the import row waits.
+- **200% text.** Notes, notices and row lines grow and wrap, and the icons keep their size. At 320px and 200%, home's notice is about 21 lines (about 17 before USE-69 added its sentence). With only the text doubled, it is about 17 (before, 13). Measured in Chrome in the USE-69 design review, with the column set to 320px and the root font size doubled, which doubles the padding too. That is accepted, as the USE-38 notice's height was: it shows only while imported images wait at 80%, and it is the one place that says why the import row waits.
 - **Dark theme.** Tokens only. Stitch: Home - Imports paused, dark.
 
 ### Accessibility

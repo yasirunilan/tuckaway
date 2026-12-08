@@ -32,6 +32,8 @@ const ACCEPT = "image/jpeg,image/png,image/webp";
 
 const n = (value: number) => value.toLocaleString("en-GB");
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
+/** "1 of 3 images was saved", "2 of 3 images were saved": the verb follows the saved count. Exported for tests. */
+export const savedOf = (saved: number, total: number) => `${n(saved)} of ${images(total)} ${saved === 1 ? "was" : "were"} saved`;
 
 /** "6 Dec", in the device's own time zone. */
 function shortDate(time: number): string {
@@ -273,7 +275,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
               Your last import didn&apos;t finish
             </Heading>
             <p className="mt-3 text-body-sm text-muted">
-              {n(counts.saved)} of {images(counts.total)} were saved on {shortDate(record.createdAt)}. To import the other {n(others)}, choose the same images again. The ones already saved are skipped.
+              {savedOf(counts.saved, counts.total)} on {shortDate(record.createdAt)}. To import the other {n(others)}, choose the same images again. The ones already saved are skipped.
             </p>
             <ProgressBar done={counts.saved} total={counts.total} paused />
             <div className="mt-4">
@@ -515,8 +517,8 @@ type RechosenProps = {
   onDone(): void;
 };
 
-/** After the same images were chosen again (docs/DESIGN.md, "Interrupted import found"). */
-function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
+/** After the same images were chosen again (docs/DESIGN.md, "Interrupted import found"). Exported for tests. */
+export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
   const { match, files, record } = view;
   const toImport = match.toImport.size;
   const extras = match.extras.length;
@@ -581,7 +583,7 @@ function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onImport, o
       {extras > 0 && !extrasFit ? (
         <div className="mt-4">
           <Note icon={<InfoIcon />}>
-            The {n(extras)} that {extras === 1 ? "wasn't" : "weren't"} in it can&apos;t join: an import holds up to {n(MAX_FILES)} images. Import them on their own afterwards.
+            The {n(extras)} that {extras === 1 ? "wasn't" : "weren't"} in it can&apos;t join: an import holds up to {n(MAX_FILES)} images. Import {extras === 1 ? "it on its own" : "them on their own"} afterwards.
           </Note>
         </div>
       ) : null}
@@ -590,7 +592,7 @@ function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onImport, o
           <Switch
             id="import-extras"
             label={`Also import the ${n(extras)} that ${extras === 1 ? "wasn't" : "weren't"} in it`}
-            helper={`They join this import and follow its choice: ${record.skipAi || record.analysisStopped ? "not analyzed" : "analyzed"}.`}
+            helper={`${extras === 1 ? "It joins this import and follows" : "They join this import and follow"} its choice: ${record.skipAi || record.analysisStopped ? "not analyzed" : "analyzed"}.`}
             checked={withExtras}
             settingsRow
             onChange={onExtras}

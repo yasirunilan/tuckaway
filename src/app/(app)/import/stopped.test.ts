@@ -57,6 +57,7 @@ describe("the open import page", () => {
 
   it("follows the stopped choice in the helper for images that join a continued import", () => {
     const screen = readFileSync(fileURLToPath(new URL("./import-screen.tsx", import.meta.url)), "utf8");
-    expect(screen).toContain('helper={`They join this import and follow its choice: ${record.skipAi || record.analysisStopped ? "not analyzed" : "analyzed"}.`}');
+    // The singular for one image (USE-82); the choice is followed either way.
+    expect(screen).toContain('helper={`${extras === 1 ? "It joins this import and follows" : "They join this import and follow"} its choice: ${record.skipAi || record.analysisStopped ? "not analyzed" : "analyzed"}.`}');
   });
 });

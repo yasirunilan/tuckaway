@@ -37,6 +37,14 @@ const CHECK_MS = 30_000;
 
 const n = (value: number) => value.toLocaleString("en-GB");
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
+const screenshots = (count: number) => `${n(count)} ${count === 1 ? "screenshot" : "screenshots"}`;
+/** Once none of the import's images wait. "All 1 are read" would not be English (USE-82). */
+const allReadText = (count: number) => (count === 1 ? "The 1 image is read." : `All ${n(count)} are read.`);
+/** Follows a count of failures, which the lists below the paragraph show. */
+const listedBelow = (count: number) => (count === 1 ? "It is listed below." : "They are listed below.");
+/** The leave confirmation's paragraph. Exported for tests. */
+export const leaveText = (counts: BatchCounts) =>
+  `${n(counts.saved)} of ${n(counts.total)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. To import the rest later, open Import and choose the same images again.`;
 
 /** `note`: the note before starting as it stood when Import was pressed (USE-56), shown word for word while uploading. */
 export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null };
@@ -345,7 +353,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
           if (done && result.counts.pending === 0) {
             if (!allRead.current && result.counts.ready + result.counts.failed > 0) {
               allRead.current = true;
-              announce(`All ${n(result.counts.ready + result.counts.failed)} are read.`);
+              announce(allReadText(result.counts.ready + result.counts.failed));
             }
             return;
           }
@@ -539,7 +547,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
       <Confirm
         open={confirm?.kind === "leave" && inProgress}
         heading="Leave the import?"
-        text={`${n(counts.saved)} of ${n(counts.total)} are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.`}
+        text={leaveText(counts)}
         primary="Keep importing"
         secondary="Leave"
         safe="primary"
@@ -599,10 +607,11 @@ function Status({ phase, saved }: { phase: Phase; saved: number }) {
   }
 }
 
-function headingOf(phase: Phase, counts: BatchCounts): string {
+/** Exported for tests. */
+export function headingOf(phase: Phase, counts: BatchCounts): string {
   switch (phase) {
     case "running":
-      return `Importing ${n(counts.total)} screenshots`;
+      return `Importing ${screenshots(counts.total)}`;
     case "paused":
       return "Import paused";
     case "offline":
@@ -615,12 +624,13 @@ function headingOf(phase: Phase, counts: BatchCounts): string {
       return `${n(counts.saved)} of ${n(counts.total)} imported`;
     case "finished":
       if (counts.saved === 0) return "Nothing was imported";
-      if (counts.failed === 0) return `${n(counts.total)} screenshots imported`;
+      if (counts.failed === 0) return `${screenshots(counts.total)} imported`;
       return `${n(counts.saved)} of ${n(counts.total)} imported`;
   }
 }
 
-function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
+/** Exported for tests. */
+export function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
   const saved = `${n(counts.saved)} of ${n(counts.total)} saved.`;
   let text: string | null = null;
   switch (phase) {
@@ -637,12 +647,12 @@ function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
       text = "This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.";
       break;
     case "cancelled":
-      text = `You stopped the import. The other ${n(counts.left)} weren't imported.`;
+      text = `You stopped the import. The other ${n(counts.left)} ${counts.left === 1 ? "wasn't" : "weren't"} imported.`;
       break;
     case "finished":
-      if (counts.saved === 0) text = `None of the ${n(counts.total)} images could be saved. They are listed below.`;
-      else if (counts.retryable > 0) text = `${n(counts.failed)} couldn't be imported. They are listed below.`;
-      else if (counts.failed > 0) text = `${n(counts.failed)} can't be imported. They are listed below.`;
+      if (counts.saved === 0) text = counts.total === 1 ? `The 1 image couldn't be saved. ${listedBelow(1)}` : `None of the ${n(counts.total)} images could be saved. ${listedBelow(counts.total)}`;
+      else if (counts.retryable > 0) text = `${n(counts.failed)} couldn't be imported. ${listedBelow(counts.failed)}`;
+      else if (counts.failed > 0) text = `${n(counts.failed)} can't be imported. ${listedBelow(counts.failed)}`;
       break;
   }
   return text ? <p className="mt-3 text-body-sm text-muted">{text}</p> : null;
@@ -706,7 +716,7 @@ export function Reading({
       ) : (
         <>
           <p className="mt-3 text-meta text-muted">
-            {waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : `All ${n((reading?.ready ?? 0) + (reading?.failed ?? 0))} are read.`}
+            {waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : allReadText((reading?.ready ?? 0) + (reading?.failed ?? 0))}
           </p>
           {/* Updated quietly by each check, never announced (USE-56). */}
           {waiting > 0 && days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{readingEstimate(days)}</p> : null}
