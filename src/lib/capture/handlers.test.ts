@@ -26,6 +26,8 @@ function fakeBackend() {
   const fullImports = new Set<string>();
   /** Deleted item id to its owner: the tombstones (USE-45). */
   const deleted = new Map<string, string>();
+  /** Files uploaded more than 23 hours ago: the confirm deadline (USE-28). */
+  const expired = new Set<string>();
   let failing = false;
   // The owners whose "Don't analyze new items" is on. The database fills a
   // missing skip_ai from it; the fake does the same in what it answers.
@@ -42,6 +44,7 @@ function fakeBackend() {
       if (row.import_id !== undefined && fullImports.has(row.import_id)) return { outcome: "import_full" };
       const existing = items.get(row.id);
       if (existing) return existing.owner === userId ? { outcome: "duplicate", skipAi: stored(existing) } : { outcome: "conflict" };
+      if (row.file_path !== undefined && expired.has(row.file_path)) return { outcome: "upload_expired" };
       const item = { ...row, owner: userId };
       items.set(row.id, item);
       return { outcome: "created", skipAi: stored(item) };
@@ -61,7 +64,7 @@ function fakeBackend() {
     },
   });
 
-  return { items, files, signed, imports, fullImports, settingOn, deleted, context, fail: () => (failing = true) };
+  return { items, files, signed, imports, fullImports, settingOn, deleted, expired, context, fail: () => (failing = true) };
 }
 
 let backend: ReturnType<typeof fakeBackend>;
@@ -413,6 +416,17 @@ describe("images", () => {
   ])("refuses to confirm a file that %s", async (_name, file) => {
     backend.files.set(path, file);
     await expectRefused(await capture({ kind: "image", id: ID, contentType: "image/png" }), 400, "upload_invalid");
+  });
+
+  it("refuses a file uploaded more than 23 hours ago with 409 upload_expired, saves nothing and starts no run (USE-28)", async () => {
+    backend.files.set(path, { size: 70, contentType: "image/png" });
+    backend.expired.add(path);
+    const { response, startsRun } = await handleCaptureRequest(post("/api/capture", { kind: "image", id: ID, contentType: "image/png" }), deps);
+    expect(await response.clone().json()).toEqual({ error: "upload_expired", message: "This upload is too old to save. Start again with a new id." });
+    await expectRefused(response, 409, "upload_expired");
+    expect(startsRun).toBe(false);
+    expect(backend.items.has(ID)).toBe(false);
+    expect(lines.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({ event: "capture", outcome: "upload_expired" }));
   });
 });
 

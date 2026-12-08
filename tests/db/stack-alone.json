@@ -14,6 +14,7 @@
   "tests/db/link-qa.test.ts": "runs the worker, which claims from both queues",
   "tests/db/link.test.ts": "runs the worker, which claims from both queues",
   "tests/db/lock-order.test.ts": "claims from both queues and takes the claim lock",
+  "tests/db/orphan-files.test.ts": "lists every account with an old unconfirmed upload, and runs the sweep and the worker",
   "tests/db/queue.test.ts": "claims from the job queue",
   "tests/db/release.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/retry.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",

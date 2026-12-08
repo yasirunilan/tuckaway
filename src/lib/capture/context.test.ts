@@ -142,3 +142,28 @@ describe("storage that answers", () => {
     expect(await ctx.fileInfo(`${USER}/${ID}.png`)).toBeNull();
   });
 });
+
+describe("the confirm deadline (USE-28)", () => {
+  // A client whose insert is refused with `code`, and whose row carries text
+  // that must never come back.
+  function refusing(code: string): SupabaseClient {
+    return {
+      from: () => ({
+        insert: () => ({
+          select: () => ({ abortSignal: () => ({ single: async () => ({ data: null, error: { code, message: "upload too old", details: "Failing row contains (receipt SENTINEL)" } }) }) }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+  }
+
+  it("answers the trigger's TI002 for an image as upload_expired, with nothing from the error", async () => {
+    const ctx = sessionContext(USER, refusing("TI002"), TEST_TIMEOUT_MS);
+    const inserted = await ctx.insertItem({ id: ID, kind: "image", file_path: `${USER}/${ID}.png`, user_note: "receipt SENTINEL" });
+    expect(inserted).toEqual({ outcome: "upload_expired" });
+  });
+
+  it("treats TI002 without a file as a fault, not as an expired upload", async () => {
+    const ctx = sessionContext(USER, refusing("TI002"), TEST_TIMEOUT_MS);
+    await expect(ctx.insertItem({ id: ID, kind: "note", user_note: "x" })).rejects.toBeInstanceOf(CaptureBackendError);
+  });
+});

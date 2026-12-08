@@ -8,7 +8,8 @@ import { EMBED_JOB_TIMEOUT_MS, processEmbedJob, type EmbedJobOutcome } from "./e
 import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
-import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, type Queue } from "./queue";
+import { runOrphanLane } from "./orphans";
+import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, type OrphanQueue, type Queue } from "./queue";
 
 /**
  * Fixed time limits. They depend on each other:
@@ -19,7 +20,10 @@ import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, 
  *   embed-only claim (USE-51) runs beside them, and its jobs, with a shorter
  *   timeout of their own, end no later than the enrich jobs do. The clean-up lane stops claiming at the same moment, and its last
  *   clean-up takes at most one claim, one job timeout and two more calls
- *   (record the outcome; remove a file the owner deleted meanwhile). Then
+ *   (record the outcome; remove a file the owner deleted meanwhile). The
+ *   sweep of unconfirmed uploads (USE-28) also starts no step after that
+ *   moment, and its slowest step is one listing (a database call) and one
+ *   removal (its own 10 s limit), well inside the clean-up's. Then
  *   the run records what it learned about the AI credit, one more call. That
  *   worst case must end before the route's maxDuration, and maxDuration <
  *   visibility timeout, so a lock can only expire after the run that took it
@@ -146,6 +150,13 @@ export type WorkerDeps = {
    * work from the queue the whole local stack shares.
    */
   embedOnly?: EmbedQueue;
+  /**
+   * The sweep of uploaded files that never became items (USE-28): given, the
+   * run removes them beside its other work. Only the secret-protected worker
+   * route gives it (start.ts), so runs started after a capture, a retry or an
+   * import check never sweep, and neither does a test that leaves it out.
+   */
+  orphans?: OrphanQueue;
 };
 
 /**
@@ -154,6 +165,8 @@ export type WorkerDeps = {
  * `cleaned`: stored images found clean, or made clean, by the clean-up lane.
  * `cleanupFailed`: clean-ups that ended without a clean file (tried again
  * later or failed for good), or whose outcome could not be recorded.
+ * `orphansRemoved`: unconfirmed uploads the sweep removed (USE-28).
+ * `orphansNotRemoved`: ones it sent to storage that were not removed.
  */
 export type WorkerCounts = {
   claimed: number;
@@ -165,6 +178,8 @@ export type WorkerCounts = {
   errors: number;
   cleaned: number;
   cleanupFailed: number;
+  orphansRemoved: number;
+  orphansNotRemoved: number;
 };
 
 export type WorkerResult = WorkerCounts & {
@@ -214,7 +229,7 @@ const EMBED_COUNTED: Record<EmbedJobOutcome, keyof WorkerCounts> = {
  */
 export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions> = {}): Promise<WorkerResult> {
   const settings = { ...DEFAULT_WORKER_OPTIONS, ...options };
-  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0 };
+  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 };
   const started = deps.now();
   // Whether the run still starts work: the rounds and the clean-up lane stop
   // claiming at the same moment.
@@ -225,8 +240,13 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   const lane = deps.cleanups
     ? runCleanupLane({ queue: deps.cleanups, log: deps.log, now: deps.now }, { open, timeoutMs: settings.jobTimeoutMs, visibilitySeconds: settings.visibilitySeconds }, counts)
     : Promise.resolve();
+  // The sweep (USE-28) follows the same rules: no AI call, so it runs
+  // whatever the AI's state, and it stops starting steps when the window
+  // closes. It spends nothing, so the held-import and ceiling skip lists do
+  // not apply to it.
+  const sweep = deps.orphans ? runOrphanLane({ queue: deps.orphans, log: deps.log, now: deps.now }, { open }, counts) : Promise.resolve();
   const finish = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
-    await lane;
+    await Promise.all([lane, sweep]);
     deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });
     return { status, ...counts };
   };

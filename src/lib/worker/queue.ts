@@ -9,9 +9,11 @@ import { createServiceClient } from "@/lib/supabase/service";
 
 // The only worker module that touches the service-key client. The client
 // bypasses row-level security, so every call here carries the user of the
-// job or clean-up it is for: the database functions match on it, loadItem
-// filters by it, and every storage call (read, look up, write, remove) is
-// refused before storage is asked unless its path is in that user's folder.
+// job, clean-up or sweep step it is for: the database functions match on it,
+// loadItem filters by it, and every storage call (read, look up, write,
+// remove) is refused before storage is asked unless its path is in that
+// user's folder. The calls that hand out work (the claims, and the sweep's
+// list of accounts) return each piece of it with its own user.
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -270,7 +272,10 @@ export class QueueError extends Error {
       | "finish_cleanup"
       | "file_info"
       | "replace_file"
-      | "remove_file",
+      | "remove_file"
+      | "orphan_owners"
+      | "list_orphans"
+      | "remove_orphans",
   ) {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
@@ -315,7 +320,8 @@ export type Queue = {
  * What the clean-up of stored images uses (USE-58), apart from the AI queue.
  * Every storage call is confined to the owner's folder, as `readFile` is,
  * and has a time limit of its own. `replaceFile` is the worker's only write
- * to storage, and `removeFile` its only removal.
+ * to storage. `removeFile` is one of its two removals; the other is the
+ * sweep's `removeFiles` (USE-28, `OrphanQueue` below).
  */
 export type CleanupQueue = {
   /** Up to `limit` due clean-ups, each with its own user and lease. Throws `QueueError`. */
@@ -356,6 +362,26 @@ export type EmbedQueue = {
   finishEmbedJob(job: ClaimedJob, finish: EmbedFinish): Promise<EmbedFinishAnswer>;
 };
 
+/**
+ * The sweep of uploaded files that never became items (USE-28). The database
+ * decides what may go (`list_orphan_files`); the worker only removes. Every
+ * listing and every removal names one user, and `removeFiles` drops any path
+ * outside that user's folder before storage is asked.
+ */
+export type OrphanQueue = {
+  /** Up to `limit` accounts that have a file to sweep, oldest candidate first. Ids only. Throws `QueueError`. */
+  orphanOwners(limit: number): Promise<string[]>;
+  /** Up to `limit` of the owner's files to sweep, by name, after `after` (null: from the start). Throws `QueueError`. */
+  listOrphans(owner: FileOwner, after: string | null, limit: number): Promise<string[]>;
+  /**
+   * Remove the files. `refused`: paths outside the owner's folder, never sent
+   * to storage. `removed`: how many storage reports it deleted. Throws
+   * `QueueError` when storage fails or takes too long; some files may still
+   * have gone.
+   */
+  removeFiles(owner: FileOwner, paths: readonly string[]): Promise<{ removed: number; refused: number }>;
+};
+
 /** The one bucket that holds saved images. */
 const BUCKET = "items";
 
@@ -366,6 +392,9 @@ export const DEFAULT_FILE_TIMEOUT_MS = 15_000;
 // storage-errors.ts) fails safe: it is a storage error, and the job is tried
 // again and fails after the fifth attempt instead of at once.
 const isNotFound = isObjectNotFound;
+
+/** Longest one removal of a page of unconfirmed uploads may take (USE-28). */
+export const DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS = 10_000;
 
 /** Longest any one database call may take before the worker gives up on it. */
 export const DEFAULT_DB_TIMEOUT_MS = 5_000;
@@ -401,15 +430,17 @@ async function bounded<T>(operation: Operation, timeoutMs: number, call: (signal
 /**
  * The worker's queue. `timeoutMs` bounds each database call, and the storage
  * calls that move no file (looking a file up, removing one); `fileTimeoutMs`
- * bounds each read or write of a whole file.
+ * bounds each read or write of a whole file; `orphanRemoveTimeoutMs` bounds
+ * each removal of a page of unconfirmed uploads.
  */
 export function createQueue(
   client: SupabaseClient = createServiceClient(),
   {
     timeoutMs = DEFAULT_DB_TIMEOUT_MS,
     fileTimeoutMs = DEFAULT_FILE_TIMEOUT_MS,
-  }: { timeoutMs?: number; fileTimeoutMs?: number } = {},
-): Queue & CleanupQueue & EmbedQueue {
+    orphanRemoveTimeoutMs = DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
+  }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number } = {},
+): Queue & CleanupQueue & EmbedQueue & OrphanQueue {
   return {
     async claimJobs(options) {
       const { data, error } = await bounded("claim", timeoutMs, (signal) => client.rpc("claim_jobs", {
@@ -698,6 +729,41 @@ export function createQueue(
         const { error } = await client.storage.from(BUCKET).remove([path]);
         if (error) throw new QueueError("remove_file");
         return "removed" as const;
+      });
+    },
+
+    // --- The sweep of unconfirmed uploads (USE-28) ------------------------
+
+    async orphanOwners(limit) {
+      const { data, error } = await bounded("orphan_owners", timeoutMs, (signal) => client.rpc("orphan_file_owners", { p_limit: limit }).abortSignal(signal));
+      const rows = z.array(z.uuid()).safeParse(data);
+      if (error || !rows.success) throw new QueueError("orphan_owners");
+      return rows.data;
+    },
+
+    async listOrphans(owner, after, limit) {
+      const { data, error } = await bounded("list_orphans", timeoutMs, (signal) =>
+        client.rpc("list_orphan_files", { p_user_id: owner.userId, p_after: after, p_limit: limit }).abortSignal(signal),
+      );
+      const rows = z.array(z.string()).safeParse(data);
+      if (error || !rows.success) throw new QueueError("list_orphans");
+      return rows.data;
+    },
+
+    async removeFiles(owner, paths) {
+      // The database listed these for this owner. This check is still what
+      // confines the service key to the owner's folder, so it comes first,
+      // for every path, whatever the caller has checked.
+      const allowed = paths.filter((path) => isInOwnFolder(owner.userId, path));
+      const refused = paths.length - allowed.length;
+      if (allowed.length === 0) return { removed: 0, refused };
+      return bounded("remove_orphans", orphanRemoveTimeoutMs, async () => {
+        const { data, error } = await client.storage.from(BUCKET).remove(allowed);
+        // Only how many storage says it deleted is kept: its rows and its
+        // errors name paths.
+        const rows = z.array(z.unknown()).safeParse(data);
+        if (error || !rows.success) throw new QueueError("remove_orphans");
+        return { removed: Math.min(rows.data.length, allowed.length), refused };
       });
     },
 

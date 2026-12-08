@@ -154,6 +154,11 @@ describe("saving with a token", () => {
     expect(await (await open())!.insertItem(note)).toEqual({ outcome: "conflict" });
   });
 
+  it("passes on upload_expired, the confirm deadline (USE-28)", async () => {
+    replies.capture_with_token = { data: "upload_expired", error: null };
+    expect(await (await open())!.insertItem(note)).toEqual({ outcome: "upload_expired" });
+  });
+
   it.each(["unauthorized", "over_limit"] as const)("refuses when the database says %s", async (reason) => {
     replies.capture_with_token = { data: reason, error: null };
     const failure = await (await open())!.insertItem(note).catch((error: unknown) => error);

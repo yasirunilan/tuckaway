@@ -72,6 +72,16 @@ describe.each([
     expect(runWorker).toHaveBeenCalledTimes(1);
   });
 
+  it("turns the sweep of unconfirmed uploads on for the right secret, with the same queue (USE-28)", async () => {
+    const queue = { name: "the queue" };
+    createQueue.mockReturnValue(queue);
+
+    await handler(request(method, `Bearer ${SECRET}`));
+
+    expect(runWorker).toHaveBeenCalledTimes(1);
+    expect(runWorker.mock.calls[0][0]).toMatchObject({ queue, cleanups: queue, embedOnly: queue, orphans: queue });
+  });
+
   it("answers 200 with the status in the body when the provider was busy, an expected outcome", async () => {
     const busy = { ...COUNTS, status: "ai_busy", done: 0, retried: 1 };
     runWorker.mockResolvedValue(busy);

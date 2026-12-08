@@ -7,6 +7,16 @@ import { readWorkerOptions, runWorker, type WorkerResult } from "./run";
 
 export type StartedRun = WorkerResult | { status: "config_error" };
 
+export type StartOptions = {
+  /**
+   * Also sweep uploaded files that never became items (USE-28). Only the
+   * secret-protected worker route asks for it, so the sweep runs on the
+   * schedule and never in a run that a capture, a retry or an import check
+   * starts.
+   */
+  sweepOrphans?: boolean;
+};
+
 /**
  * One worker run with the deployment's own settings. It is what the worker
  * route runs for a scheduler, and what a capture or a retry runs after its
@@ -14,14 +24,23 @@ export type StartedRun = WorkerResult | { status: "config_error" };
  *
  * The caller decides who may start a run; this function checks nothing.
  */
-export async function startWorkerRun(): Promise<StartedRun> {
+export async function startWorkerRun(options: StartOptions = {}): Promise<StartedRun> {
   const log = createWorkerLogger();
   try {
     const queue = createQueue();
     // Every run of the deployment also cleans stored images (USE-58), and
     // adds the vectors that items saved without one are missing (USE-51).
     return await runWorker(
-      { queue, cleanups: queue, embedOnly: queue, createAi: createAiAdapterFromConfig, readBudget: readBudgetSettings, now: Date.now, log },
+      {
+        queue,
+        cleanups: queue,
+        embedOnly: queue,
+        orphans: options.sweepOrphans === true ? queue : undefined,
+        createAi: createAiAdapterFromConfig,
+        readBudget: readBudgetSettings,
+        now: Date.now,
+        log,
+      },
       readWorkerOptions(),
     );
   } catch {

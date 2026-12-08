@@ -208,6 +208,13 @@ describe("saveImage", () => {
     expect(await outcome(saveImage(fakeFetch([reserved(), new TypeError("Failed to fetch")]).fetcher, image, STORAGE))).toBe("failed");
     expect(await outcome(saveImage(fakeFetch([new Response("<html>", { status: 200 })]).fetcher, image, STORAGE))).toBe("failed");
   });
+
+  it("treats a confirm past the upload's deadline as one to try again (USE-28)", async () => {
+    // The file already uploaded is too old to save; once the sweep has
+    // removed it, the same id uploads and saves.
+    const expired = json(409, { error: "upload_expired", message: "This upload is too old to save. Start again with a new id." });
+    expect(await outcome(saveImage(fakeFetch([json(409, { error: "upload_exists" }), expired]).fetcher, image, STORAGE))).toBe("refused");
+  });
 });
 
 describe("fitWithin", () => {

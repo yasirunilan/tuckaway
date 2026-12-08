@@ -21,13 +21,14 @@ beforeAll(() => {
 
 // What a test file would have imported, so each form below parses as it would there.
 const PRELUDE = `declare const admin: { rpc: (name: string, args?: unknown) => unknown };
-declare const queue: { claimJobs: (options: unknown) => unknown; claimEmbedJobs: (options: unknown) => unknown; claimCleanups: (options: unknown) => unknown };
-declare const worker: { runWorker: (...args: unknown[]) => unknown; startWorkerRun: () => unknown; runCleanupLane: (...args: unknown[]) => unknown };
+declare const queue: { claimJobs: (options: unknown) => unknown; claimEmbedJobs: (options: unknown) => unknown; claimCleanups: (options: unknown) => unknown; orphanOwners: (limit: number) => unknown };
+declare const worker: { runWorker: (...args: unknown[]) => unknown; startWorkerRun: () => unknown; runCleanupLane: (...args: unknown[]) => unknown; runOrphanLane: (...args: unknown[]) => unknown };
 declare function claim(options?: unknown): unknown;
 declare function claimed(): unknown;
 declare function runWorker(...args: unknown[]): unknown;
 declare function startWorkerRun(): unknown;
 declare function runCleanupLane(...args: unknown[]): unknown;
+declare function runOrphanLane(...args: unknown[]): unknown;
 declare const sql: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;
 declare const unsafe: (text: string) => unknown;
 `;
@@ -58,6 +59,11 @@ const REFUSED: [name: string, line: string][] = [
   ["claim() from queue-helpers.ts", "claim();"],
   ["the queue's claim of jobs", "queue.claimJobs({});"],
   ["the queue's claim of clean-ups", "queue.claimCleanups({});"],
+  ["orphan_file_owners through the database API (USE-28)", `admin.rpc("orphan_file_owners", {});`],
+  ["orphan_file_owners in SQL", "sql`select * from public.orphan_file_owners(20)`;"],
+  ["the queue's list of accounts with uploads to sweep", "queue.orphanOwners(20);"],
+  ["the sweep on its own", "runOrphanLane({}, {}, {});"],
+  ["the sweep through a module object", "worker.runOrphanLane({}, {}, {});"],
   ["claim_jobs in SQL", "sql`select * from public.claim_jobs(1, 1, 1, 300, array['note'])`;"],
   ["claim_image_cleanups in SQL", "sql`select * from public.claim_image_cleanups(1, 300)`;"],
   ["record_ai_credit in SQL", "sql`select public.record_ai_credit(${'x'}, true)`;"],
@@ -70,6 +76,7 @@ const ALLOWED: [name: string, line: string][] = [
   ["the end of an embed-only job", `admin.rpc("finish_embed_job", {});`],
   ["a catalog query that names them", "sql`select proname from pg_proc where proname in ('claim_jobs', 'claim_image_cleanups')`;"],
   ["another function through the database API", `admin.rpc("release_job", {});`],
+  ["one account's uploads to sweep, which names one account", `admin.rpc("list_orphan_files", {});`],
   ["a function whose name only starts like claim", "claimed();"],
 ];
 

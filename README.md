@@ -497,7 +497,17 @@ Do these after the first deployment and after any change to the settings. Use on
     3. In Settings, press "Turn off", give a current code, and check that signing in then needs only the email code. Turn it on again with the same app.
     4. If a correct app code is answered "Sign-in is busy right now" when nobody else is signing in, Vercel may have used two different outbound addresses for one check, which Supabase refuses (threat 157). Tell the team.
 16. **The session cookie (USE-70, threat 185).** Signed in, open the browser's developer tools > Application > Cookies for your address. There should be `__Host-tuckaway-auth-token` (or `.0`, `.1`…), with Secure and HttpOnly ticked, Path `/` and the exact address as its domain (no leading dot), and no `sb-…-auth-token`.
-17. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
+17. **Uploads that never became items are removed** (USE-28, threats 46 and 191). In the Supabase dashboard's SQL editor run:
+    ```sql
+    select count(*) as old_unconfirmed
+      from storage.objects o
+     where o.bucket_id = 'items'
+       and o.created_at < now() - interval '25 hours'
+       and exists (select 1 from auth.users u where u.id::text = split_part(o.name, '/', 1))
+       and not exists (select 1 from public.items i where i.file_path = o.name);
+    ```
+    It shows a count only, never a path. It should be `0`: the scheduled run removes such a file once it is more than 24 hours old, and the hour beyond that leaves room for the 15-minute schedule. A number that stays above 0 across a few hours is worth a look in the worker's logs (`"event":"orphan_sweep"`, counts and an outcome code only). The query also shows that the database's own user can read `storage.objects` on the hosted project, which the sweep and the confirm deadline both need: an error here means neither works. Files in the folder of a deleted account are not counted and are not removed, awaiting the owner's decision.
+18. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
 
 ### Phones
 

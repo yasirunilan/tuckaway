@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const runWorker = vi.hoisted(() => vi.fn());
+vi.mock("./run", async (original) => ({ ...(await original<typeof import("./run")>()), runWorker }));
+
 import { startWorkerRun } from "./start";
 
 afterEach(() => {
@@ -22,5 +25,33 @@ describe("startWorkerRun", () => {
     vi.stubEnv("WORKER_RUN_CONCURRENCY", "lots");
     vi.spyOn(console, "log").mockImplementation(() => {});
     await expect(startWorkerRun()).resolves.toEqual({ status: "config_error" });
+  });
+
+  describe("the sweep of unconfirmed uploads (USE-28)", () => {
+    const start = async (options?: Parameters<typeof startWorkerRun>[0]) => {
+      vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:1");
+      vi.stubEnv("SUPABASE_SECRET_KEY", "not-a-real-key");
+      runWorker.mockReset().mockResolvedValue({ status: "ok" });
+      await startWorkerRun(options);
+      expect(runWorker).toHaveBeenCalledTimes(1);
+      return runWorker.mock.calls[0][0] as Record<string, unknown>;
+    };
+
+    it("is given to the run only when asked for", async () => {
+      const deps = await start({ sweepOrphans: true });
+      expect(deps.orphans).toBeDefined();
+      expect(deps.orphans).toBe(deps.queue);
+    });
+
+    it.each([
+      ["no options", undefined],
+      ["empty options", {}],
+      ["sweepOrphans false", { sweepOrphans: false }],
+    ])("is left out with %s, while the clean-up and embed-only lanes stay on", async (_name, options) => {
+      const deps = await start(options);
+      expect(deps.orphans).toBeUndefined();
+      expect(deps.cleanups).toBe(deps.queue);
+      expect(deps.embedOnly).toBe(deps.queue);
+    });
   });
 });

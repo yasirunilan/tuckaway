@@ -13,7 +13,9 @@ async function handle(request: Request): Promise<Response> {
     return new Response(null, { status: 401, headers: NO_STORE });
   }
 
-  const result = await startWorkerRun();
+  // The scheduled run is the only one that sweeps unconfirmed uploads
+  // (USE-28): this route is the only caller that passes the secret check.
+  const result = await startWorkerRun({ sweepOrphans: true });
   if (result.status === "config_error") {
     return Response.json(result, { status: 500, headers: NO_STORE });
   }

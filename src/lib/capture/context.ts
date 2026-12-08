@@ -22,9 +22,10 @@ export type NewItem = {
 /**
  * What one insert did. `skipAi` is the value the database stored, so a page
  * can draw the saved row as it is; null when the caller is not told, as a
- * capture token never is.
+ * capture token never is. `upload_expired`: the file was uploaded more than
+ * 23 hours ago and can no longer become an item (USE-28).
  */
-export type Inserted = { outcome: "created" | "duplicate"; skipAi: boolean | null } | { outcome: "conflict" | "unknown_import" | "import_full" };
+export type Inserted = { outcome: "created" | "duplicate"; skipAi: boolean | null } | { outcome: "conflict" | "unknown_import" | "import_full" | "upload_expired" };
 
 export type StoredFile = { size: number; contentType: string };
 
@@ -75,6 +76,9 @@ const UNIQUE_VIOLATION = "23505";
 const FOREIGN_KEY_VIOLATION = "23503";
 // Raised by the items insert trigger when an import already holds 1,000 images.
 const IMPORT_FULL = "TI001";
+// Raised by the same trigger when the file was uploaded more than 23 hours
+// ago: the sweep of unconfirmed uploads may remove it soon (USE-28).
+const UPLOAD_EXPIRED = "TI002";
 // Capture is one small write. A database or a storage service that has not
 // answered by now is not going to in time for "saved in under a second", so
 // give up and say so.
@@ -161,6 +165,7 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
       // One answer for both, so it says nothing about the other account.
       if (error.code === FOREIGN_KEY_VIOLATION && row.import_id !== undefined) return { outcome: "unknown_import" };
       if (error.code === IMPORT_FULL && row.import_id !== undefined) return { outcome: "import_full" };
+      if (error.code === UPLOAD_EXPIRED && row.file_path !== undefined) return { outcome: "upload_expired" };
       if (error.code !== UNIQUE_VIOLATION) throw new CaptureBackendError("insert");
 
       // The id is taken. Row-level security shows the row only to its owner,

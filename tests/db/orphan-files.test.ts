@@ -1,0 +1,653 @@
+import { randomUUID } from "node:crypto";
+
+import { NextRequest } from "next/server";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
+
+import type { AiAdapter } from "@/lib/ai/adapter";
+import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
+import { createWorkerLogger } from "@/lib/worker/log";
+import { runOrphanLane, type OrphanCaps } from "@/lib/worker/orphans";
+import { createQueue, type OrphanQueue } from "@/lib/worker/queue";
+import { runWorker } from "@/lib/worker/run";
+
+import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
+import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+
+// The sweep of uploaded files that never became items (USE-28), and the
+// confirm deadline that makes it safe, against the local database and file
+// storage. One test or group per line of the issue's "Done when".
+//
+// A is the owner whose old unconfirmed upload goes. B is the other account:
+// in every cross-account test B has an old unconfirmed upload, an old
+// confirmed file and a young upload, and something of A's really is removed,
+// so no test passes on an empty bucket.
+//
+// Files are aged by moving `storage.objects.created_at` back, as the database
+// owner. The sweep's list of accounts reaches every account on the stack, so
+// this file runs alone (tests/db/stack-alone.json), and every sweep here is
+// held to this file's own accounts: it never removes another test's or a
+// developer's files on a shared stack.
+
+vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
+vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
+// A capture would start a worker run after its reply; nothing here wants one.
+vi.mock("@/lib/worker/after-reply", () => ({ startRunAfterReply: () => {} }));
+
+const local = inject("supabase");
+process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
+process.env.SUPABASE_SECRET_KEY = local.serviceRoleKey;
+delete process.env.CAPTURE_TOKEN_DAILY_CAP;
+
+const { proxy } = await import("@/proxy");
+const { POST: captureRoute } = await import("@/app/api/capture/route");
+const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
+const { createToken } = await import("@/lib/tokens/manage");
+
+const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
+const realFetch = globalThis.fetch;
+const HOST = "tuckaway.example";
+const SITE = `https://${HOST}`;
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+let a: SessionUser;
+let b: SessionUser;
+let tokenA: string;
+const others: string[] = [];
+
+beforeAll(async () => {
+  const [userA, userB] = await Promise.all([createUserWithData("orphans-alice"), createUserWithData("orphans-bob")]);
+  [a, b] = await Promise.all([signIn(userA), signIn(userB)]);
+  await parkQueuedJobs(a, b);
+  const issued = await withJar(a.jar, () => createToken(a.id, "alice's phone"));
+  if (!issued.ok) throw new Error(`token: ${issued.error}`);
+  tokenA = issued.token;
+}, 60_000);
+
+afterEach(async () => {
+  // Every file and item a test added; each account's seed item and its file stay.
+  for (const user of [a, b]) {
+    const { error } = await admin.from("items").delete().eq("user_id", user.id).not("id", "in", `(${user.itemId},${user.imageItemId})`);
+    if (error) throw new Error(`delete items: ${error.message}`);
+    const names = (await namesIn(user.id)).filter((name) => name !== user.filePath);
+    await removeEverywhere(names);
+  }
+  await parkQueuedJobs(a, b);
+});
+
+afterAll(async () => {
+  for (const user of [a, b]) await removeEverywhere(await namesIn(user.id));
+  await Promise.all([deleteAccount(a.id), deleteAccount(b.id), ...others.map((id) => deleteAccount(id))]);
+  await sql.end();
+});
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Every name the bucket holds in this folder, straight from the database. */
+async function namesIn(userId: string): Promise<string[]> {
+  const rows = await sql<{ name: string }[]>`select name from storage.objects where bucket_id = 'items' and starts_with(name, ${`${userId}/`}) order by name collate "C"`;
+  return rows.map((row) => row.name);
+}
+
+async function stored(path: string): Promise<boolean> {
+  const [row] = await sql<{ n: number }[]>`select count(*)::int as n from storage.objects where bucket_id = 'items' and name = ${path}`;
+  return row.n === 1;
+}
+
+/**
+ * Remove files through the Storage API, and any row the API cannot reach
+ * (one planted with a name storage would refuse) through the database, as
+ * the database owner, for cleaning up only.
+ */
+async function removeEverywhere(names: string[]) {
+  if (names.length === 0) return;
+  const appNames = names.filter((name) => /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(png|jpg|webp)$/.test(name));
+  if (appNames.length > 0) await admin.storage.from("items").remove(appNames);
+  await sql.begin(async (tx) => {
+    await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+    await tx`delete from storage.objects where bucket_id = 'items' and name = any(${names})`;
+  });
+}
+
+/** A file in the user's folder, uploaded by the user's own session, the way an upload link stores it. */
+async function upload(user: TestUser, id: string = randomUUID()): Promise<string> {
+  const path = `${user.id}/${id}.png`;
+  const { error } = await user.client.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+  if (error) throw new Error(`upload: ${error.message}`);
+  return path;
+}
+
+/** Make the file look as if it was uploaded this long ago, by the database's clock. */
+async function age(path: string, interval: string) {
+  const rows = await sql`update storage.objects set created_at = now() - ${interval}::interval where bucket_id = 'items' and name = ${path} returning name`;
+  if (rows.length !== 1) throw new Error("age: no such file");
+}
+
+/**
+ * The real queue, with its list of accounts held to `users`. The listing and
+ * the removal are the real ones.
+ */
+function scopedQueue(users: TestUser[], overrides: Partial<OrphanQueue> = {}): OrphanQueue {
+  const real = createQueue(admin);
+  const ids = new Set(users.map((user) => user.id));
+  return {
+    orphanOwners: async (limit) => (await real.orphanOwners(50)).filter((id) => ids.has(id)).slice(0, limit),
+    listOrphans: real.listOrphans,
+    removeFiles: real.removeFiles,
+    ...overrides,
+  };
+}
+
+async function sweep(queue: OrphanQueue, caps?: OrphanCaps) {
+  const counts = { orphansRemoved: 0, orphansNotRemoved: 0 };
+  const lines: string[] = [];
+  await runOrphanLane({ queue, log: createWorkerLogger((line) => void lines.push(line)), now: Date.now }, { open: () => true, caps }, counts);
+  return { counts, lines };
+}
+
+type Who = { token: string } | { session: SessionUser };
+const ROUTES = { "/api/capture": captureRoute, "/api/capture/upload": uploadRoute } as const;
+
+/** One request the way the app receives it: through the proxy, then the route. */
+async function send(path: keyof typeof ROUTES, body: unknown, who: Who): Promise<Response> {
+  const headers = new Headers({ host: HOST, "content-type": "application/json" });
+  if ("token" in who) headers.set("authorization", `Bearer ${who.token}`);
+  else {
+    headers.set("cookie", cookieHeader(who.session.jar));
+    headers.set("origin", SITE);
+  }
+  const request = new NextRequest(`${SITE}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const gate = await proxy(request);
+  if (gate.headers.get("x-middleware-next") !== "1") return gate;
+  return withJar("session" in who ? who.session.jar : undefined, () => ROUTES[path](request));
+}
+
+const confirm = (id: string, who: Who) => send("/api/capture", { kind: "image", id, contentType: "image/png" }, who);
+
+/** Everything the database holds for one item id: the item, its jobs, its clean-up row. */
+async function traces(id: string) {
+  const [row] = await sql<{ items: number; jobs: number; cleanups: number }[]>`
+    select (select count(*)::int from public.items where id = ${id}) as items,
+           (select count(*)::int from public.jobs where item_id = ${id}) as jobs,
+           (select count(*)::int from public.image_cleanups where item_id = ${id}) as cleanups`;
+  return { ...row };
+}
+
+async function usageOf(user: TestUser) {
+  const rows = await sql<{ captures: number; imported: number }[]>`select coalesce(sum(captures), 0)::int as captures, coalesce(sum(imported), 0)::int as imported from public.usage where user_id = ${user.id}`;
+  return { ...rows[0] };
+}
+
+/** One account's rows a sweep must never change, field by field. */
+async function snapshot(user: TestUser) {
+  const items = await sql`select id, kind, status, file_path, user_note, skip_ai, updated_at from public.items where user_id = ${user.id} order by id`;
+  return { items: items.map((row) => ({ ...row })), files: await namesIn(user.id) };
+}
+
+// ---------------------------------------------------------------------------
+// Done when 1: a file in the items bucket that is older than 24 hours and
+// has no item pointing at it is deleted by a scheduled run.
+// ---------------------------------------------------------------------------
+
+describe("an old file with no item", () => {
+  it("is removed by a worker run with the sweep on, and storage no longer has it", async () => {
+    const path = await upload(a);
+    await age(path, "25 hours");
+
+    const result = await runWorker({
+      queue: createQueue(admin),
+      orphans: scopedQueue([a]),
+      // No kind of item to handle: this run claims no job and makes no AI call.
+      enrichers: {},
+      createAi: () => ({}) as AiAdapter,
+      readBudget: () => FAR_CEILINGS,
+      now: Date.now,
+      log: () => {},
+    });
+
+    expect(result).toMatchObject({ status: "ok", claimed: 0, orphansRemoved: 1, orphansNotRemoved: 0 });
+    expect(await stored(path)).toBe(false);
+    expect((await admin.storage.from("items").download(path)).error).not.toBeNull();
+    // The account's confirmed file is still there.
+    expect(await stored(a.filePath)).toBe(true);
+  });
+
+  it("is not removed by a run that was not given the sweep, as after a capture", async () => {
+    const path = await upload(a);
+    await age(path, "25 hours");
+    const result = await runWorker({ queue: createQueue(admin), enrichers: {}, createAi: () => ({}) as AiAdapter, readBudget: () => FAR_CEILINGS, now: Date.now, log: () => {} });
+    expect(result).toMatchObject({ orphansRemoved: 0 });
+    expect(await stored(path)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Done when 2: a file that an item points at is never deleted, whatever its age.
+// ---------------------------------------------------------------------------
+
+describe("a file an item points at", () => {
+  it("is kept at 30 days old, while an old file beside it with no item goes", async () => {
+    await age(a.filePath, "30 days");
+    const orphan = await upload(a);
+    await age(orphan, "30 days");
+
+    const { counts } = await sweep(scopedQueue([a]));
+
+    expect(counts.orphansRemoved).toBe(1);
+    expect(await stored(orphan)).toBe(false);
+    expect(await stored(a.filePath)).toBe(true);
+  });
+
+  it("is kept when it was saved at 22 hours old and is then 48 hours old", async () => {
+    const id = randomUUID();
+    const path = await upload(a, id);
+    await age(path, "22 hours");
+    expect((await confirm(id, { session: a })).status).toBe(201);
+    await age(path, "48 hours");
+
+    const { counts } = await sweep(scopedQueue([a]));
+
+    expect(counts).toEqual({ orphansRemoved: 0, orphansNotRemoved: 0 });
+    expect(await stored(path)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Done when 3: a file younger than 24 hours is never deleted, so an upload
+// still waiting for its confirm step is safe.
+// ---------------------------------------------------------------------------
+
+describe("a file younger than 24 hours", () => {
+  it("is kept at 1 hour and at 23 hours 55 minutes, while one at 24 hours 5 minutes goes", async () => {
+    const [young, nearly, old] = await Promise.all([upload(a), upload(a), upload(a)]);
+    await age(young, "1 hour");
+    await age(nearly, "23 hours 55 minutes");
+    await age(old, "24 hours 5 minutes");
+
+    const { counts } = await sweep(scopedQueue([a]));
+
+    expect(counts.orphansRemoved).toBe(1);
+    expect(await stored(old)).toBe(false);
+    expect(await stored(young)).toBe(true);
+    expect(await stored(nearly)).toBe(true);
+  });
+
+  it("is kept when it was just uploaded", async () => {
+    const path = await upload(a);
+    await sweep(scopedQueue([a]));
+    expect(await stored(path)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The confirm deadline: what makes the 24-hour rule safe. An item may name a
+// stored file only within 23 hours of its upload, by every route.
+// ---------------------------------------------------------------------------
+
+describe("the confirm deadline", () => {
+  it("refuses a session's confirm of a file uploaded 23.5 hours ago with 409 upload_expired, and saves nothing", async () => {
+    const id = randomUUID();
+    const path = await upload(a, id);
+    await age(path, "23 hours 30 minutes");
+    const before = await usageOf(a);
+
+    const response = await confirm(id, { session: a });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "upload_expired", message: "This upload is too old to save. Start again with a new id." });
+    expect(await traces(id)).toEqual({ items: 0, jobs: 0, cleanups: 0 });
+    expect(await usageOf(a)).toEqual(before);
+    expect(await stored(path)).toBe(true);
+  });
+
+  it("refuses a capture token's confirm the same way, and saves nothing", async () => {
+    const id = randomUUID();
+    const path = await upload(a, id);
+    await age(path, "23 hours 30 minutes");
+    const before = await usageOf(a);
+
+    const response = await confirm(id, { token: tokenA });
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toBe("upload_expired");
+    expect(await traces(id)).toEqual({ items: 0, jobs: 0, cleanups: 0 });
+    expect(await usageOf(a)).toEqual(before);
+  });
+
+  it("refuses an insert made directly through the database API, by the owner and with the service key", async () => {
+    const id = randomUUID();
+    const path = await upload(a, id);
+    await age(path, "23 hours 30 minutes");
+
+    const own = await a.client.from("items").insert({ id, kind: "image", file_path: path });
+    const service = await admin.from("items").insert({ id, user_id: a.id, kind: "image", file_path: path });
+
+    expect(own.error?.code).toBe("TI002");
+    expect(service.error?.code).toBe("TI002");
+    expect(await traces(id)).toEqual({ items: 0, jobs: 0, cleanups: 0 });
+  });
+
+  it("lets a confirm through at 22 hours, by session and by token", async () => {
+    const [bySession, byToken] = [randomUUID(), randomUUID()];
+    await age(await upload(a, bySession), "22 hours");
+    await age(await upload(a, byToken), "22 hours");
+
+    expect((await confirm(bySession, { session: a })).status).toBe(201);
+    expect((await confirm(byToken, { token: tokenA })).status).toBe(201);
+    expect((await traces(bySession)).items).toBe(1);
+    expect((await traces(byToken)).items).toBe(1);
+  });
+
+  it("still answers a repeat of a confirm already saved as a repeat, however old the file", async () => {
+    const id = randomUUID();
+    const path = await upload(a, id);
+    expect((await confirm(id, { session: a })).status).toBe(201);
+    await age(path, "3 days");
+    expect((await confirm(id, { session: a })).status).toBe(200);
+    expect((await confirm(id, { token: tokenA })).status).toBe(200);
+  });
+
+  it("lets the same id be uploaded and saved again once the sweep has removed the expired upload", async () => {
+    const id = randomUUID();
+    const path = await upload(a, id);
+    await age(path, "25 hours");
+    expect((await confirm(id, { session: a })).status).toBe(409);
+    // While the old file is there, a new link for the same id is refused.
+    expect((await send("/api/capture/upload", { id, contentType: "image/png", size: PNG.length }, { session: a })).status).toBe(409);
+
+    await sweep(scopedQueue([a]));
+    expect(await stored(path)).toBe(false);
+
+    const reserved = await send("/api/capture/upload", { id, contentType: "image/png", size: PNG.length }, { session: a });
+    expect(reserved.status).toBe(200);
+    const { upload: link } = await reserved.json();
+    expect((await realFetch(link.url, { method: "PUT", headers: { "content-type": "image/png" }, body: PNG })).status).toBe(200);
+    expect((await confirm(id, { session: a })).status).toBe(201);
+    expect(await traces(id)).toEqual({ items: 1, jobs: 1, cleanups: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Done when 4: the run works per user. It only compares a user's files with
+// that user's items.
+// ---------------------------------------------------------------------------
+
+describe("one account at a time", () => {
+  /** An old unconfirmed upload, an old confirmed file and a young upload. */
+  async function threeFiles(user: SessionUser) {
+    await age(user.filePath, "30 days");
+    const orphan = await upload(user);
+    await age(orphan, "3 days");
+    const young = await upload(user);
+    await age(young, "2 hours");
+    return { orphan, young, confirmed: user.filePath };
+  }
+
+  it("lists only A's own old unconfirmed upload for A, and only B's for B", async () => {
+    const filesA = await threeFiles(a);
+    const filesB = await threeFiles(b);
+
+    const { data: listedA, error } = await admin.rpc("list_orphan_files", { p_user_id: a.id, p_after: null, p_limit: 100 });
+    const { data: listedB } = await admin.rpc("list_orphan_files", { p_user_id: b.id, p_after: null, p_limit: 100 });
+
+    expect(error).toBeNull();
+    expect(listedA).toEqual([filesA.orphan]);
+    expect(listedB).toEqual([filesB.orphan]);
+  });
+
+  it("names both accounts as having something to sweep, oldest first, and ids only", async () => {
+    const orphanA = await upload(a);
+    await age(orphanA, "3 days");
+    const orphanB = await upload(b);
+    await age(orphanB, "2 days");
+
+    const { data, error } = await admin.rpc("orphan_file_owners", { p_limit: 50 });
+
+    expect(error).toBeNull();
+    const mine = (data as string[]).filter((id) => id === a.id || id === b.id);
+    expect(mine).toEqual([a.id, b.id]);
+    expect((data as unknown[]).every((id) => typeof id === "string" && UUID.test(id) && id.length === 36)).toBe(true);
+  });
+
+  it("removes A's old unconfirmed upload and leaves every file and item of B's as it was", async () => {
+    const filesA = await threeFiles(a);
+    await threeFiles(b);
+    const beforeB = await snapshot(b);
+
+    const { counts } = await sweep(scopedQueue([a]));
+
+    expect(counts).toEqual({ orphansRemoved: 1, orphansNotRemoved: 0 });
+    expect(await stored(filesA.orphan)).toBe(false);
+    expect(await stored(filesA.young)).toBe(true);
+    expect(await stored(filesA.confirmed)).toBe(true);
+    expect(await snapshot(b)).toEqual(beforeB);
+    expect(beforeB.files).toHaveLength(3);
+  });
+
+  it("refuses to remove B's file when asked to for A, and asks storage nothing", async () => {
+    const orphanB = await upload(b);
+    await age(orphanB, "3 days");
+    const asked: string[] = [];
+    const real = createQueue(admin);
+
+    expect(await real.removeFiles({ userId: a.id }, [orphanB])).toEqual({ removed: 0, refused: 1 });
+    // A listing for A that names B's file anyway, as a broken database
+    // would: the sweep passes it over.
+    const broken = scopedQueue([a], {
+      listOrphans: async (_owner, after) => (after === null ? [orphanB] : []),
+      removeFiles: async (owner, paths) => {
+        asked.push(...paths);
+        return real.removeFiles(owner, paths);
+      },
+    });
+    const orphanA = await upload(a);
+    await age(orphanA, "3 days");
+    await sweep(broken);
+
+    expect(asked).toEqual([]);
+    expect(await stored(orphanB)).toBe(true);
+  });
+
+  it("leaves alone the folder of an account that was deleted", async () => {
+    const gone: TestUser = await createUserWithData("orphans-gone");
+    others.push(gone.id);
+    const path = `${gone.id}/${randomUUID()}.png`;
+    expect((await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" })).error).toBeNull();
+    await age(path, "3 days");
+    await removeEverywhere([gone.filePath]);
+    await deleteAccount(gone.id);
+    const orphanA = await upload(a);
+    await age(orphanA, "3 days");
+
+    const { data } = await admin.rpc("orphan_file_owners", { p_limit: 50 });
+
+    expect(data).toContain(a.id);
+    expect(data).not.toContain(gone.id);
+    expect(await stored(path)).toBe(true);
+    await removeEverywhere([path]);
+  });
+
+  it("refuses both functions to visitors and to signed-in users", async () => {
+    const orphanA = await upload(a);
+    await age(orphanA, "3 days");
+    for (const client of [anon, a.client]) {
+      const owners = await client.rpc("orphan_file_owners", { p_limit: 50 });
+      const listed = await client.rpc("list_orphan_files", { p_user_id: a.id, p_after: null, p_limit: 100 });
+      expect(owners.error).not.toBeNull();
+      expect(owners.data).toBeNull();
+      expect(listed.error).not.toBeNull();
+      expect(listed.data).toBeNull();
+    }
+    // The service role may: the refusals above are about who asks.
+    expect((await admin.rpc("list_orphan_files", { p_user_id: a.id, p_after: null, p_limit: 100 })).data).toEqual([orphanA]);
+  });
+
+  it.each([
+    ["owners", "orphan_file_owners", { p_limit: 0 }],
+    ["owners", "orphan_file_owners", { p_limit: 51 }],
+    ["owners", "orphan_file_owners", { p_limit: null }],
+    ["files", "list_orphan_files", { p_user_id: null, p_after: null, p_limit: 10 }],
+    ["files", "list_orphan_files", { p_user_id: randomUUID(), p_after: null, p_limit: 0 }],
+    ["files", "list_orphan_files", { p_user_id: randomUUID(), p_after: null, p_limit: 101 }],
+  ])("refuses a bad argument to the %s list", async (_what, fn, args) => {
+    const { error } = await admin.rpc(fn, args);
+    expect(error?.code).toBe("22023");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Done when 5: the run cannot be started by an outsider (the route's secret,
+// src/app/api/worker/run/route.test.ts), ends within a fixed time
+// (src/lib/worker/orphans.test.ts, run.test.ts), and continues where it
+// stopped on the next run.
+// ---------------------------------------------------------------------------
+
+describe("bounds and resuming", () => {
+  it("removes at most its caps in a run, and the next runs go on where it stopped", async () => {
+    const paths = await Promise.all(Array.from({ length: 5 }, () => upload(a)));
+    for (const path of paths) await age(path, "3 days");
+    const caps = { owners: 1, filesPerOwner: 2, filesPerRun: 500, pageSize: 50 };
+
+    const removed = [];
+    for (let run = 0; run < 4; run++) removed.push((await sweep(scopedQueue([a]), caps)).counts.orphansRemoved);
+
+    expect(removed).toEqual([2, 2, 1, 0]);
+    for (const path of paths) expect(await stored(path)).toBe(false);
+  });
+
+  it("goes on past a name the path rule refuses, and past a removal that fails", async () => {
+    // Stored directly, as no upload could store it now: a name with a
+    // percent escape, which the worker's path rule refuses.
+    const refused = `${a.id}/%2e%2e.png`;
+    await sql`insert into storage.objects (bucket_id, name, created_at) values ('items', ${refused}, now() - interval '3 days')`;
+    const paths = await Promise.all(Array.from({ length: 3 }, () => upload(a)));
+    for (const path of paths) await age(path, "3 days");
+    const real = createQueue(admin);
+    let removals = 0;
+    const flaky = scopedQueue([a], {
+      removeFiles: async (owner, list) => {
+        if (++removals === 1) throw new Error("storage is down");
+        return real.removeFiles(owner, list);
+      },
+    });
+
+    const { counts, lines } = await sweep(flaky, { owners: 20, filesPerOwner: 200, filesPerRun: 500, pageSize: 1 });
+
+    const sorted = [...paths].sort();
+    // "%" sorts first: the refused name is passed over, the first removal
+    // fails, and the two after it go.
+    expect(counts).toEqual({ orphansRemoved: 2, orphansNotRemoved: 1 });
+    expect(await stored(sorted[0])).toBe(true);
+    expect(await stored(sorted[1])).toBe(false);
+    expect(await stored(sorted[2])).toBe(false);
+    expect(await stored(refused)).toBe(true);
+    expect(JSON.parse(lines[0])).toMatchObject({ skipped: 1, removed: 2, notRemoved: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Done when 6: logs show how many files were removed, never file paths or names.
+// ---------------------------------------------------------------------------
+
+describe("the sweep's log", () => {
+  it("is one line of counts, with no account, path or name", async () => {
+    const paths = await Promise.all([upload(a), upload(b)]);
+    for (const path of paths) await age(path, "3 days");
+
+    const { lines } = await sweep(scopedQueue([a, b]));
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toMatch(UUID);
+    expect(lines[0]).not.toContain(".png");
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "orphan_sweep", outcome: "ok", removed: 2, notRemoved: 0, skipped: 0, owners: 2, ms: expect.any(Number) });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Only the names the app makes can be stored, so every file is one the sweep
+// can remove.
+// ---------------------------------------------------------------------------
+
+describe("names in the bucket", () => {
+  it.each([
+    ["a name that is not an id", (id: string) => `${id}/holiday.png`],
+    ["a nested folder", (id: string) => `${id}/${randomUUID()}/${randomUUID()}.png`],
+    ["an id in capitals", (id: string) => `${id}/${randomUUID().toUpperCase()}.png`],
+    ["another extension", (id: string) => `${id}/${randomUUID()}.gif`],
+    ["two extensions", (id: string) => `${id}/${randomUUID()}.png.png`],
+  ])("refuses %s from a signed-in user, by upload and by upload link", async (_name, nameFor) => {
+    const path = nameFor(a.id);
+    const uploaded = await a.client.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+    const signed = await a.client.storage.from("items").createSignedUploadUrl(path);
+    expect(uploaded.error).not.toBeNull();
+    expect(signed.error).not.toBeNull();
+    expect(await stored(path)).toBe(false);
+  });
+
+  it("accepts the app's own name for each of its three types", async () => {
+    for (const extension of ["png", "jpg", "webp"]) {
+      const path = `${a.id}/${randomUUID()}.${extension}`;
+      expect((await a.client.storage.from("items").upload(path, PNG, { contentType: "image/png" })).error).toBeNull();
+      expect(await stored(path)).toBe(true);
+    }
+  });
+
+  it("is a restrictive rule for signed-in users' inserts", async () => {
+    const [policy] = await sql`select permissive, cmd, roles::text[] as roles from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname = 'items_files_app_names'`;
+    expect({ ...policy }).toEqual({ permissive: "RESTRICTIVE", cmd: "INSERT", roles: ["authenticated"] });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The listing's folder condition is served by one of storage's own indexes.
+// ---------------------------------------------------------------------------
+
+describe("the listing's plan", () => {
+  it("reads one folder through storage's name index, even with a plan made for any account", async () => {
+    // The function's own query, taken from the catalog so this cannot drift
+    // from it, with its arguments made parameters.
+    const [{ source }] = await sql<{ source: string }[]>`select prosrc as source from pg_proc where proname = 'list_orphan_files' and pronamespace = 'public'::regnamespace`;
+    const query = source.match(/return query\s+([\s\S]+?);\s*end;/)?.[1];
+    expect(query).toBeDefined();
+    const parameterised = query!
+      .replaceAll("v_folder", "($1::uuid::text || '/')")
+      .replaceAll("p_user_id", "$1::uuid")
+      .replaceAll("p_after", "$2::text")
+      .replaceAll("p_limit", "$3::integer");
+    const name = `orphan_probe_${randomUUID().replaceAll("-", "")}`;
+
+    // Planned against a bucket of 20,000 files in as many folders, as a
+    // deployment might hold: on a nearly empty bucket any plan is cheap and
+    // says nothing. The files and the column statistics are rolled back; the
+    // table's row estimate, which analyze writes in place, stays raised on
+    // this local stack until its next automatic analyze.
+    class RolledBack {
+      constructor(readonly plan: string) {}
+    }
+    const outcome = await sql
+      .begin(async (tx) => {
+        await tx`insert into storage.objects (bucket_id, name, created_at)
+                 select 'items', gen_random_uuid()::text || '/' || gen_random_uuid()::text || '.png', now() - interval '2 days'
+                   from generate_series(1, 20000)`;
+        await tx`analyze storage.objects`;
+        // A plan made once for any account, as a long-lived connection keeps.
+        await tx`set local plan_cache_mode = force_generic_plan`;
+        await tx.unsafe(`prepare ${name}(uuid, text, integer) as ${parameterised}`);
+        const rows = await tx.unsafe(`explain execute ${name}('${a.id}', null, 50)`);
+        await tx.unsafe(`deallocate ${name}`);
+        throw new RolledBack(rows.map((row) => row["QUERY PLAN"] as string).join("\n"));
+      })
+      .catch((error: unknown) => error);
+    expect(outcome).toBeInstanceOf(RolledBack);
+    const plan = (outcome as RolledBack).plan;
+
+    // The folder's bounds are the index's own condition, not a filter on a
+    // read of the whole bucket.
+    expect(plan).toMatch(/Index (Only )?Scan using (idx_objects_bucket_id_name|name_prefix_search) on objects/);
+    expect(plan).toMatch(/Index Cond: .*name\)::text >= .*name\)::text < /);
+    expect(plan).not.toMatch(/Seq Scan on objects/);
+  });
+});

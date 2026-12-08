@@ -26,6 +26,10 @@ const ALLOWED = {
   input: isCode,
   counted: isTrue,
   attempt: isCount,
+  removed: isCount,
+  notRemoved: isCount,
+  skipped: isCount,
+  owners: isCount,
   ms: isCount,
 } as const;
 
@@ -37,7 +41,8 @@ export type LogFields = {
   /**
    * How a run, a job or a clean-up ended. For `image_cleanup` (USE-58):
    * `cleaned`, `already_clean`, `retry`, `failed`, `stale`, `gone` or
-   * `error`, or `claim_failed` for the lane. Never a path, a size or a byte.
+   * `error`, or `claim_failed` for the lane. For `orphan_sweep` (USE-28):
+   * `ok`, `list_failed` or `owners_failed`. Never a path, a size or a byte.
    */
   outcome?: string;
   errorCode?: string;
@@ -54,6 +59,15 @@ export type LogFields = {
   /** A job's release counted a wrong-setting answer as being about its item (USE-52). Only ever `true`. */
   counted?: true;
   attempt?: number;
+  /**
+   * The sweep of unconfirmed uploads (USE-28), counts only: files storage
+   * removed, files sent and not removed, names the path rule refused, and
+   * accounts worked on. Never which account or which file.
+   */
+  removed?: number;
+  notRemoved?: number;
+  skipped?: number;
+  owners?: number;
   ms?: number;
 };
 
