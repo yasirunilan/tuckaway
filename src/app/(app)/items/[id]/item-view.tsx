@@ -45,7 +45,10 @@ import { EditTitleAndTags } from "./edit-sheet";
 //   server and again by the browser).
 // - A name for screen readers that includes saved data, such as the host in
 //   "Open link to example.com in a new tab", is made of text nodes: the
-//   visible words plus visually hidden ones inside the control.
+//   visible words plus visually hidden ones inside the control. The two
+//   "Open" buttons shown when a link led somewhere else take their whole name
+//   from one visually hidden span, with the visible words hidden from screen
+//   readers, so Chrome adds no space before the comma (USE-84).
 
 // Public by design: the address of this deployment's storage. A picture is
 // loaded only from there.
@@ -935,11 +938,19 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
               </span>
             </span>
           ) : (
-            // Two ways out: each names, in words, the host it opens.
-            <span className="min-w-0 wrap-anywhere">
-              Open <bdi>{target.host}</bdi>
-              <span className="sr-only">{final ? ", where it led, in a new tab" : ", the link you saved, in a new tab"}</span>
-            </span>
+            // Two ways out: each names, in words, the host it opens. The name
+            // is one hidden span, because Chrome puts a space before a hidden
+            // span when it builds a name, and here the hidden part starts with
+            // a comma (USE-84). The visible words are not read twice.
+            <>
+              <span aria-hidden="true" className="min-w-0 wrap-anywhere">
+                Open <bdi>{target.host}</bdi>
+              </span>
+              <span className="sr-only">
+                Open <bdi>{target.host}</bdi>
+                {final ? ", where it led, in a new tab" : ", the link you saved, in a new tab"}
+              </span>
+            </>
           )}
           <ExternalLinkIcon className="shrink-0" />
         </a>

@@ -4496,6 +4496,7 @@ Not used, anywhere: "real", "actual", "true", "verified", "checked", "safe", "de
 
 - The lead-in is an `h3`, under the hidden `h2` "Link", so the second address can be reached by headings.
 - Every name starts with the visible words, and the rest is visually hidden text inside the control. Saved data is a text node, in `<bdi>`, never in `aria-label`, `title` or any other attribute.
+- **The two "Open" buttons (USE-84).** When there are two addresses, each "Open" button's whole name is one visually hidden span: "Open", a space, the host in `<bdi>`, then ", the link you saved, in a new tab" or ", where it led, in a new tab". The visible "Open go.example.net" is hidden from screen readers (`aria-hidden="true"`), so the name is heard once. A visually hidden span is absolutely positioned, and Chrome puts a space before it when it builds a name, which read "go.example.net , the link" on a braille display. Inside one span there is no such break. "Open link" keeps the visible words plus a hidden part that starts with a space; Chrome reads it right.
 
 | Control | Visible | Name a screen reader hears |
 |---|---|---|
@@ -4526,6 +4527,7 @@ A match in either address comes back as the reason `link` (plan section 3), and 
 - Hosts are shown whole, in their `xn--` form when they have letters outside ASCII, in the button as on the line.
 - No box, card, fill, icon, badge or hairline around or between the two parts. The block is one block.
 - Saved data reaches exactly the attributes the plan allows: the two links' `href`s, each through the link parse. Never `aria-label`, `title`, a class or the tab title.
+- The two "Open" buttons' names come from one hidden span, as in "Screen readers and focus". Not from `aria-label` (the host would be in an attribute), and not from a hidden span made `inline-block` (Chrome still adds the space).
 - Home rows, search rows and the share landing are unchanged.
 - The same-address state is the USE-21 block, unchanged, with "Open link".
 
