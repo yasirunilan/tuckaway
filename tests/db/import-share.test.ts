@@ -302,8 +302,8 @@ describe("claim_jobs with a list of held users", () => {
     await finish(data as Claimed[]);
   });
 
-  it("refuses a null list, a null id or 101 ids, takes 100, and still answers callers with 5 or 6 arguments", async () => {
-    for (const list of [null, [a.id, null], Array.from({ length: 101 }, () => randomUUID())]) {
+  it("refuses a null list, a null id, 101 ids or a list of more than one dimension, takes 100, and still answers callers with 5 or 6 arguments", async () => {
+    for (const list of [null, [a.id, null], Array.from({ length: 101 }, () => randomUUID()), [[a.id], [b.id]]]) {
       const { error } = await claimRaw({ p_skip_background_users: list });
       expect(error?.code).toBe("22023");
     }
