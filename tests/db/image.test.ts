@@ -579,7 +579,9 @@ describe("an image marked \"don't analyze\"", () => {
 
   it("switched on after the save: the file is not read, no model is called, and the job is finished", async () => {
     const image = await addImage(a, uniquePng());
-    const switched = await a.client.from("items").update({ skip_ai: true }).eq("id", image.itemId).select("id");
+    // The service role stands in for the setting's trigger, the one app path that
+    // marks an item after saving: a session cannot update the mark (USE-85).
+    const switched = await admin.from("items").update({ skip_ai: true }).eq("id", image.itemId).eq("user_id", a.id).select("id");
     expect(switched.data).toHaveLength(1);
     const usageBefore = await usageTotal(a);
 
@@ -611,8 +613,9 @@ describe("an image marked \"don't analyze\"", () => {
     const usageBefore = await usageTotal(a);
     const { ai, wasSent } = recordingAi();
     const { queue, reads } = changedMidRead(image.path, async () => {
-      // The way the owner would: signed in, through the API.
-      const switched = await a.client.from("items").update({ skip_ai: true }).eq("id", image.itemId).select("id");
+      // The service role stands in for the setting's trigger, the one app path that
+      // marks an item after saving: a session cannot update the mark (USE-85).
+      const switched = await admin.from("items").update({ skip_ai: true }).eq("id", image.itemId).eq("user_id", a.id).select("id");
       expect(switched.data).toHaveLength(1);
     });
     await run(ai, { queue }).result;

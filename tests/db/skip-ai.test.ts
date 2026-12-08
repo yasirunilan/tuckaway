@@ -21,9 +21,13 @@ afterEach(() => deleteNotes(a));
 
 afterAll(() => deleteUser(a));
 
-/** Switch "don't analyze" on the way the owner would: signed in, through the API. */
+/**
+ * Switch "don't analyze" on mid-job. The service role stands in for the
+ * setting's trigger, the one app path that marks an item after saving: a
+ * signed-in session can no longer update the mark itself (USE-85).
+ */
 async function switchOn(itemId: string) {
-  const { data, error } = await a.client.from("items").update({ skip_ai: true }).eq("id", itemId).select("id");
+  const { data, error } = await admin.from("items").update({ skip_ai: true }).eq("id", itemId).eq("user_id", a.id).select("id");
   if (error || data?.length !== 1) throw new Error("could not switch on skip_ai");
 }
 
