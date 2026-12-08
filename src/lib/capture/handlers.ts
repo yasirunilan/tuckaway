@@ -48,6 +48,9 @@ const HTTP_MESSAGES = {
   upload_missing: "No uploaded file was found for this id. Upload the image first.",
   upload_invalid: "The uploaded file is not the image that was announced. Start again with a new id.",
   upload_exists: "A file is already uploaded for this id. Save it, or start again with a new id.",
+  // The same id keeps its old file until the sweep removes it (USE-28), so a
+  // new id is what works at once. The app's own pages show their own words.
+  upload_expired: "This upload is too old to save. Start again with a new id.",
   over_limit: "This account has reached today's limit for saving with a token. Try again tomorrow.",
   import_full: "This import already holds 1,000 images. Start a new import for the rest.",
   server_error: "The item could not be saved. Try again.",
@@ -217,6 +220,10 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
         return answer(refuse(400, "invalid_import"));
       case "import_full":
         return answer(refuse(400, "import_full"));
+      case "upload_expired":
+        // A 409, which the app's pages treat as "try again": after the sweep
+        // has removed the old file, the same id uploads and saves.
+        return answer(refuse(409, "upload_expired"));
       default:
         return answer(refuse(400, result.outcome));
     }

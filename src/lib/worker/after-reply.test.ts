@@ -39,6 +39,14 @@ describe("startRunAfterReply", () => {
     expect(lines).toEqual([]);
   });
 
+  it("starts a run that does not sweep unconfirmed uploads: only the worker route does (USE-28)", async () => {
+    const { tasks, startWorkerRun, options } = setup();
+    startRunAfterReply(options);
+    await tasks[0]();
+    // No options at all, so `sweepOrphans` is never set.
+    expect(startWorkerRun.mock.calls[0]).toEqual([]);
+  });
+
   it("swallows a worker that cannot be loaded and logs only a fixed code", async () => {
     const { tasks, lines, options } = setup();
     options.load.mockRejectedValueOnce(new Error("secret https://example.com/private"));

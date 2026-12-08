@@ -54,6 +54,18 @@ describe("the worker logger", () => {
     ]);
   });
 
+  // USE-28: the sweep's line is counts only.
+  it("keeps the sweep's counts, and drops a path, a name or an id given in their place", () => {
+    const { lines, log } = capture();
+    log({ event: "orphan_sweep", outcome: "ok", removed: 3, notRemoved: 1, skipped: 2, owners: 2, ms: 40 });
+    expect(JSON.parse(lines[0])).toEqual({ source: "worker", event: "orphan_sweep", outcome: "ok", removed: 3, notRemoved: 1, skipped: 2, owners: 2, ms: 40 });
+    const path = `${ITEM}/${JOB}.png`;
+    log({ event: "orphan_sweep", removed: path as unknown as number, notRemoved: -1, skipped: Number.NaN, owners: ITEM as unknown as number, path, userId: ITEM, name: "x.png" } as LogFields);
+    expect(lines[1]).not.toContain(ITEM);
+    expect(lines[1]).not.toContain(".png");
+    expect(JSON.parse(lines[1])).toEqual({ source: "worker", event: "orphan_sweep" });
+  });
+
   it("drops every field that is not on the allow-list", () => {
     const { lines, log } = capture();
     const fields = {

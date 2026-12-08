@@ -73,7 +73,7 @@ export type TokenContextOptions = {
   timeoutMs?: number;
 };
 
-const INSERT_RESULTS = ["created", "duplicate", "conflict"] as const;
+const INSERT_RESULTS = ["created", "duplicate", "conflict", "upload_expired"] as const;
 
 /**
  * The context for the holder of a live token, or null when the hash belongs
@@ -127,7 +127,7 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
       const outcome = INSERT_RESULTS.find((known) => known === data);
       if (!outcome) throw new CaptureBackendError("insert");
       // A token's holder is never told what was stored: it would tell them the owner's setting.
-      return outcome === "conflict" ? { outcome } : { outcome, skipAi: null };
+      return outcome === "conflict" || outcome === "upload_expired" ? { outcome } : { outcome, skipAi: null };
     },
 
     async createUploadUrl(path) {

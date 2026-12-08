@@ -12,6 +12,7 @@ import { AiCallError } from "@/lib/ai/errors";
 import { EMBED_JOB_TIMEOUT_MS } from "./embed-only";
 import { cameraPng, PNG_SAMPLE } from "./enrichers/image-samples";
 import {
+  DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
   QueueError,
   type ClaimedCleanup,
   type ClaimedJob,
@@ -22,6 +23,7 @@ import {
   type JobFailure,
   type JobRelease,
   type JobResult,
+  type OrphanQueue,
   type Queue,
   type WorkerItem,
 } from "./queue";
@@ -172,6 +174,17 @@ describe.each([
     // runWorker is what keeps this.
     expect(lastStart + 2 * DEFAULT_DB_TIMEOUT_MS + enrichSide + DEFAULT_DB_TIMEOUT_MS).toBeGreaterThanOrEqual(maxDuration * 1000);
   });
+
+  it("ends the sweep's slowest last step, and the run's last write, before maxDuration (USE-28)", () => {
+    // The sweep starts no step once the window closes. Its slowest step is
+    // one listing and one removal with its own time limit; the run then
+    // waits for it and writes the AI credit.
+    const lastStart = WORKER_LIMITS.runBudgetMs - WORKER_LIMITS.minRemainingMs;
+    const slowestSweepStep = DEFAULT_DB_TIMEOUT_MS + DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS;
+    const slowestCleanup = DEFAULT_DB_TIMEOUT_MS + WORKER_LIMITS.jobTimeoutMs + 2 * DEFAULT_DB_TIMEOUT_MS;
+    expect(slowestSweepStep).toBeLessThan(slowestCleanup);
+    expect(lastStart + slowestSweepStep + DEFAULT_DB_TIMEOUT_MS).toBeLessThan(maxDuration * 1000);
+  });
 });
 
 describe("readWorkerOptions", () => {
@@ -210,7 +223,7 @@ describe("runWorker", () => {
     const { deps: workerDeps } = deps(memory.queue, okAi());
     const result = await runWorker(workerDeps);
     // No clean-up queue was given, so the clean-up counts stay at zero (USE-58).
-    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0 });
+    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 });
     expect(memory.completed).toHaveLength(3);
     expect(memory.completed[0].result).toMatchObject({ content: { title: "T", model: "test/describe" }, embedding: null, aiInputTokens: 10, aiOutputTokens: 5 });
   });
@@ -568,7 +581,7 @@ describe("the clean-up lane of a run (USE-58)", () => {
     const cleanups = memoryCleanups(3, { file: cameraPng({ marker: "SENTINEL" }) });
     const { deps: workerDeps, lines } = deps(memory.queue, okAi());
     const result = await runWorker({ ...workerDeps, cleanups: cleanups.queue });
-    expect(result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 3, cleanupFailed: 0 });
+    expect(result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 3, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 });
     expect(cleanups.limits.every((limit) => limit === 1)).toBe(true);
     expect(cleanups.written).toHaveLength(3);
     expect(events(lines).filter((event) => event.startsWith("image_cleanup"))).toEqual(["image_cleanup:cleaned", "image_cleanup:cleaned", "image_cleanup:cleaned"]);
@@ -755,7 +768,7 @@ describe("the embed-only lane of a run (USE-51)", () => {
     const embeds = memoryEmbeds(3);
     const { deps: workerDeps } = deps(memory.queue, embeddingAi());
     const result = await runWorker({ ...workerDeps, embedOnly: embeds.queue });
-    expect(result).toEqual({ status: "ok", claimed: 4, done: 4, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0 });
+    expect(result).toEqual({ status: "ok", claimed: 4, done: 4, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 });
     // Round 1: one enrich job, so one slot of two is left. Then two at a time.
     expect(embeds.claims.map((claim) => claim.limit)).toEqual([1, 2, 2]);
     expect(embeds.claims[0]).toEqual({ limit: 1, globalMax: 4, perUserMax: 2, skipBackgroundUsers: [], skipUsers: [] });
@@ -888,5 +901,84 @@ describe("the embed-only lane of a run (USE-51)", () => {
     const { deps: workerDeps } = deps(memory.queue, embeddingAi());
     expect(await runWorker({ ...workerDeps, embedOnly: embeds.queue })).toMatchObject({ status: "ok", done: 1 });
     expect(credits).toEqual([]);
+  });
+});
+
+describe("the sweep of unconfirmed uploads in a run (USE-28)", () => {
+  const OWNER = uuid(990);
+  const orphanPath = (n: number) => `${OWNER}/${uuid(1000 + n)}.png`;
+
+  function memoryOrphans(count: number) {
+    let left = Array.from({ length: count }, (_, n) => orphanPath(n));
+    const queue: OrphanQueue = {
+      orphanOwners: async () => (left.length > 0 ? [OWNER] : []),
+      listOrphans: async (_owner, after, limit) => left.filter((name) => after === null || name > after).slice(0, limit),
+      removeFiles: async (_owner, paths) => {
+        left = left.filter((name) => !paths.includes(name));
+        return { removed: paths.length, refused: 0 };
+      },
+    };
+    return { queue, left: () => left };
+  }
+
+  it("is left out unless the run is given it, so a run started after a capture never sweeps", async () => {
+    const memory = memoryQueue(["one"]);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker(workerDeps);
+    expect(result).toMatchObject({ orphansRemoved: 0, orphansNotRemoved: 0 });
+    expect(lines.some((line) => line.event === "orphan_sweep")).toBe(false);
+  });
+
+  it("removes beside the rounds, reports its counts, and the run ends after it", async () => {
+    const memory = memoryQueue(["one"]);
+    const orphans = memoryOrphans(3);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({ ...workerDeps, orphans: orphans.queue });
+    expect(result).toMatchObject({ status: "ok", done: 1, orphansRemoved: 3, orphansNotRemoved: 0 });
+    expect(orphans.left()).toEqual([]);
+    const ends = lines.map((line) => line.event).filter((event) => event === "orphan_sweep" || event === "run_finished");
+    expect(ends).toEqual(["orphan_sweep", "run_finished"]);
+    expect(JSON.stringify(lines)).not.toContain(OWNER);
+    expect(JSON.stringify(lines)).not.toContain(".png");
+  });
+
+  it("still sweeps when the AI settings cannot be read, and claims no AI job", async () => {
+    const memory = memoryQueue(["one"]);
+    const orphans = memoryOrphans(2);
+    const { deps: workerDeps } = deps(memory.queue, () => {
+      throw new Error("AI_DESCRIBE_API_KEY is not set.");
+    });
+    const result = await runWorker({ ...workerDeps, orphans: orphans.queue });
+    expect(result).toMatchObject({ status: "ai_config", claimed: 0, orphansRemoved: 2 });
+    expect(memory.claims()).toBe(0);
+  });
+
+  it("waits for a slow removal before the run ends", async () => {
+    const memory = memoryQueue([]);
+    const orphans = memoryOrphans(1);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({
+      ...workerDeps,
+      orphans: {
+        ...orphans.queue,
+        removeFiles: async (owner, paths) => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return orphans.queue.removeFiles(owner, paths);
+        },
+      },
+    });
+    expect(result.orphansRemoved).toBe(1);
+    expect(lines.map((line) => line.event).slice(-2)).toEqual(["orphan_sweep", "run_finished"]);
+  });
+
+  it("starts no step once the run's window has closed", async () => {
+    const memory = memoryQueue([]);
+    const orphans = memoryOrphans(5);
+    let clock = 0;
+    const { deps: workerDeps } = deps(memory.queue, okAi());
+    // The window is shut from the first look at the clock.
+    const result = await runWorker({ ...workerDeps, orphans: orphans.queue, now: () => (clock += 1000) }, { runBudgetMs: 300, minRemainingMs: 100 });
+    expect(result.orphansRemoved).toBe(0);
+    expect(orphans.left()).toHaveLength(5);
   });
 });

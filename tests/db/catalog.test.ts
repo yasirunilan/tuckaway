@@ -264,6 +264,8 @@ describe("the rest of the schema", () => {
     "fail_job",
     "finish_embed_job",
     "finish_image_cleanup",
+    "list_orphan_files",
+    "orphan_file_owners",
     "record_ai_credit",
     "release_job",
     "verify_capture_token",
@@ -415,12 +417,21 @@ describe("the rest of the schema", () => {
   // restrictive policy refuses an ended session's token, and one that has
   // given only the email code on an account with an authenticator app, for
   // every command. Written with `(select ...)` so it runs once per statement,
-  // not per row.
-  it("refuses an ended or email-code session's token in storage, for every command, with exactly one restrictive policy", async () => {
+  // not per row. USE-28 adds the one other restrictive policy: a signed-in
+  // user's insert must use a name the app makes (tests/db/orphan-files.test.ts).
+  it("refuses an ended or email-code session's token in storage, for every command, with exactly one restrictive session policy beside the app-names rule", async () => {
     const policies = await sql`
       select policyname, cmd, roles::text[] as roles, qual, with_check
-      from pg_policies where schemaname = 'storage' and tablename = 'objects' and permissive = 'RESTRICTIVE'`;
+      from pg_policies where schemaname = 'storage' and tablename = 'objects' and permissive = 'RESTRICTIVE' order by policyname`;
     expect(policies.map((policy) => ({ ...policy }))).toEqual([
+      {
+        policyname: "items_files_app_names",
+        cmd: "INSERT",
+        roles: ["authenticated"],
+        qual: null,
+        with_check:
+          "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text))",
+      },
       { policyname: "items_files_guard", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
     ]);
   });
