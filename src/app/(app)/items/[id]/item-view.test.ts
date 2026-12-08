@@ -40,6 +40,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     titleChanged: false,
     tagsChanged: false,
     url: "https://www.example.com/page?x=1",
+    finalUrl: null,
     note: null,
     summary: null,
     tags: [],
@@ -78,7 +79,7 @@ const HOSTILE = [
 // in text and in attribute values, so each real tag in the output is one the
 // page wrote. Saved text that became markup would show up as a tag or an
 // attribute that is not on these lists.
-const TAGS = new Set(["article", "header", "section", "h1", "h2", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "a", "dialog", "svg", "path", "rect", "circle"]);
+const TAGS = new Set(["article", "header", "section", "h1", "h2", "h3", "ul", "li", "div", "p", "span", "bdi", "time", "img", "button", "a", "dialog", "svg", "path", "rect", "circle"]);
 const ATTRIBUTES = new Set([
   ...["class", "role", "type", "disabled", "dir", "id", "dateTime", "aria-hidden", "aria-expanded", "aria-labelledby", "aria-label", "focusable", "tabindex"],
   // The delete confirmation's description: ids from useId, never saved data (USE-45).
@@ -86,7 +87,7 @@ const ATTRIBUTES = new Set([
   ...["href", "target", "rel", "referrerPolicy", "src", "alt", "loading", "decoding"],
   ...["width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "x", "y", "rx", "cx", "cy", "r"],
 ]);
-// The two attributes saved data may reach, each through its one function.
+// The attributes saved data may reach, each through its one function: the two links' href (one per address, USE-57) and the picture's src.
 const DATA_ATTRIBUTES = new Set(["href", "src", "dateTime"]);
 
 type Tag = { name: string; attributes: Map<string, string> };
@@ -467,6 +468,167 @@ describe("buttons that show a busy label", () => {
     expect(source.match(/if \(busy\.current\) return;/g)).toHaveLength(2);
     expect(source).toContain('if (!load || phase === "loading") return;');
     expect(source).toMatch(/CHECKING_MIN_MS = 600;/);
+  });
+});
+
+// USE-57: the address the link led to when it was read, chosen by the page
+// (threat 187). It is drawn under the saved one, with its own controls, and
+// under the same rules.
+describe("the address a link led to", () => {
+  const SAVED = "https://go.example.net/x7";
+  const FINAL = "https://www.example.com/article?id=3";
+  const led = (change: Partial<ItemDetail> = {}) => render(detail({ url: SAVED, finalUrl: FINAL, ...change }));
+  /** The link block alone. */
+  const linkBlock = (html: string) => html.slice(html.indexOf('<h2 class="sr-only">Link</h2>'), html.indexOf("</section>", html.indexOf('<h2 class="sr-only">Link</h2>')));
+  /** The text of each address line, in order. */
+  const addressLines = (html: string) => [...html.matchAll(/<p dir="ltr"[^>]*><bdi>([^<]*)<\/bdi>/g)].map((match) => match[1]);
+  const unescaped = (text: string) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+
+  it("keeps the saved address and the main button first, then says where it led, with its own outlined button", () => {
+    const html = led();
+    const links = anchors(html);
+    expect(links.map((link) => link.attributes.get("href"))).toEqual([SAVED, FINAL]);
+    for (const link of links) expect(Object.fromEntries(link.attributes)).toMatchObject({ target: "_blank", rel: "noopener noreferrer", referrerPolicy: "no-referrer" });
+    expect(links[0].attributes.get("class")).toContain("bg-accent");
+    expect(links[1].attributes.get("class")).toContain("border-border-strong");
+    expect(links[1].attributes.get("class")).not.toContain("bg-accent");
+
+    // Word for word, and each Open names its host in visible words.
+    expect(html).toContain('<h3 class="mt-5 text-label font-medium text-muted">When Tuckaway read this link, it led to:</h3>');
+    expect(html).toContain('<p class="mt-2 text-meta text-muted">Opening the link yourself may lead somewhere else.</p>');
+    expect(html).toContain('Open <bdi>go.example.net</bdi><span class="sr-only">, the link you saved, in a new tab</span>');
+    expect(html).toContain('Open <bdi>www.example.com</bdi><span class="sr-only">, where it led, in a new tab</span>');
+    expect(html).toContain('Copy address<span class="sr-only"> it led to</span>');
+    expect(html).toContain(">Copy link</button>");
+    expect(html).not.toContain("Open link");
+
+    // In the page's order: the saved part whole, then the part it led to.
+    const order = [
+      "<bdi>go.example.net</bdi></p>",
+      `<bdi>${SAVED}</bdi>`,
+      `href="${SAVED}"`,
+      ">Copy link<",
+      "it led to:</h3>",
+      "<bdi>www.example.com</bdi></p>",
+      `<bdi>${FINAL}</bdi>`,
+      "lead somewhere else.",
+      `href="${FINAL}"`,
+      ">Copy address<",
+    ];
+    const at = order.map((part) => html.indexOf(part));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("never claims the address was checked or is where the link really goes", () => {
+    const words = linkBlock(led()).replace(/<[^>]+>/g, " ");
+    for (const word of ["real", "really", "actual", "actually", "true", "verified", "checked", "safe", "destination", "final URL", "redirects to", "expanded", "resolved"]) {
+      expect(words, word).not.toMatch(new RegExp(`\\b${word}\\b`, "i"));
+    }
+  });
+
+  it("draws the link block as before when there is no second address", () => {
+    const html = render(detail({ url: SAVED, finalUrl: null }));
+    expect(anchors(html)).toHaveLength(1);
+    expect(html).toContain('Open link<span class="sr-only"> to <bdi>go.example.net</bdi> in a new tab</span>');
+    expect(html).not.toContain("<h3");
+    expect(html).not.toContain("led to");
+    expect(html).not.toContain("Copy address");
+    expect(html).not.toContain("somewhere else");
+  });
+
+  it.each([
+    ["a script address", "javascript:alert(1)"],
+    ["a data address", "data:text/html,<script>alert(1)</script>"],
+    ["a control character", "https://example.com/\u0001x"],
+    ["credentials", "https://user:secret@example.com/inside"],
+    ["more than 2,048 characters", `https://example.com/${"a".repeat(3000)}`],
+  ])("never makes a link of a final address that cannot be opened: %s", (_what, final) => {
+    const html = led({ finalUrl: final });
+    // The saved address keeps its own link; the other gets none.
+    expect(anchors(html).map((link) => link.attributes.get("href"))).toEqual([SAVED]);
+    const block = linkBlock(html);
+    expect(block).toContain("When Tuckaway read this link, it led to:");
+    expect(block).toContain("This address can&#x27;t be opened from here.");
+    expect(block).not.toContain("somewhere else");
+    expect(block).toContain("Copy address");
+    // Shown as text exactly as stored (collapsed when long), under the saved address.
+    expect(unescaped(addressLines(html)[1])).toBe(final.length > 200 ? `${final.slice(0, 200)}…` : final);
+    expect(addressLines(html)[0]).toBe(SAVED);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it.each([
+    "https://example.com/‮gnp.exe",
+    "https://www.bücher.example/katalog",
+    "https://аpple.example/x?y=1&z=2",
+    'https://example.com/"><script>alert(1)</script>',
+    "HTTPS://EXAMPLE.COM/Path",
+  ])("shows on its own address line exactly what its button opens: %s", (final) => {
+    const html = led({ finalUrl: final });
+    const links = anchors(html);
+    expect(links).toHaveLength(2);
+    expect(links[0].attributes.get("href")).toBe(SAVED);
+    expect(unescaped(addressLines(html)[1])).toBe(unescaped(links[1].attributes.get("href") ?? ""));
+    // Each part from its own parse: the saved part is untouched.
+    expect(addressLines(html)[0]).toBe(SAVED);
+    expect(html).not.toContain("bücher");
+    expect(html).not.toContain("аpple");
+    expectOnlyOwnMarkup(html);
+  });
+
+  it("names a look-alike host in its ASCII form, on the line and on the button", () => {
+    const html = led({ finalUrl: "https://аpple.example/" });
+    expect(html).toContain("<bdi>xn--pple-43d.example</bdi></p>");
+    expect(html).toContain('Open <bdi>xn--pple-43d.example</bdi><span class="sr-only">, where it led, in a new tab</span>');
+  });
+
+  it("collapses a long final address on its own, with a button named for it", () => {
+    const final = `https://www.example.com/${"segment-".repeat(250)}end`.slice(0, 2048);
+    const html = led({ finalUrl: final });
+    expect(addressLines(html)[1]).toBe(`${final.slice(0, 200)}…`);
+    expect(html).toContain('Show full address<span class="sr-only"> it led to</span>');
+    // The saved address is short: it has no button of its own.
+    expect(html).not.toContain("of the link you saved");
+    expect(anchors(html)[1].attributes.get("href")).toBe(final);
+    const both = led({ url: `${SAVED}/${"s".repeat(300)}`, finalUrl: final });
+    expect(both).toContain('Show full address<span class="sr-only"> of the link you saved</span>');
+    expect(both).toContain('Show full address<span class="sr-only"> it led to</span>');
+  });
+
+  it("keeps the saved address's own state when it cannot be opened and the final one can", () => {
+    const html = led({ url: "javascript:alert(1)", title: null });
+    expect(anchors(html).map((link) => link.attributes.get("href"))).toEqual([FINAL]);
+    expect(html.split("This address can&#x27;t be opened from here.").length - 1).toBe(1);
+    expect(addressLines(html)).toEqual(["javascript:alert(1)", FINAL]);
+    expect(html).toContain('Open <bdi>www.example.com</bdi><span class="sr-only">, where it led, in a new tab</span>');
+    expectOnlyOwnMarkup(html);
+  });
+
+  it.each([
+    ["pending", { status: "pending" as const }],
+    ["failed", { status: "failed" as const }],
+    ["marked don't analyze", { skipAi: true }],
+  ])("still shows where it led when the item is %s, and the saved address too", (_state, change) => {
+    const html = led(change);
+    expect(html).toContain("When Tuckaway read this link, it led to:");
+    expect(addressLines(html)).toEqual([SAVED, FINAL]);
+  });
+
+  it("puts nothing of it into any attribute but its own link's href", () => {
+    const marker = "zz-hostile-marker";
+    const html = led({ finalUrl: `https://${marker}.example/${marker}?${marker}` });
+    expect(html).toContain(marker);
+    expectNotInAttributes(html, marker);
+    expect(anchors(html)[1].attributes.get("href")).toBe(`https://${marker}.example/${marker}?${marker}`);
+  });
+
+  it.each(HOSTILE)("shows hostile text in the final address as text: %s", (text) => {
+    const html = led({ finalUrl: `https://example.com/${text}` });
+    expectOnlyOwnMarkup(html);
+    expect(tagsOf(html).filter((tag) => ["script", "iframe", "style", "base", "meta", "object", "embed", "form", "input"].includes(tag.name))).toEqual([]);
+    expect(anchors(html)[0].attributes.get("href")).toBe(SAVED);
   });
 });
 

@@ -630,8 +630,12 @@ describe("worker logs and stored errors for links", () => {
     for (const sentinel of [inUrl, inFinalUrl, inPage, "short.test", "bread.test"]) expect(logged).not.toContain(sentinel);
     expect(JSON.stringify(await getJob(link.jobId))).not.toMatch(/URL-|FINAL-|PAGE-/);
 
-    // The page text was really in play, and the redirect target is stored nowhere.
+    // The page text was really in play. Since USE-57 the redirect target is
+    // kept with the item, in items.final_url, and nowhere else.
     expect((await contentOf(link.itemId))!.extracted_text).toContain(inPage);
+    const item = await admin.from("items").select("final_url").eq("id", link.itemId).single();
+    expect(item.data?.final_url).toBe(`${final}?session=${inFinalUrl}`);
+    await admin.from("items").update({ final_url: null }).eq("id", link.itemId);
     expect(await snapshot(a)).not.toContain(inFinalUrl);
   });
 

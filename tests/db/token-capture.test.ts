@@ -874,6 +874,12 @@ describe("cross-account", () => {
     ["owner", { owner: "B" }],
     ["capture_token_id", { capture_token_id: "TB" }],
     ["file_path", { file_path: "B/x.png" }],
+    // Written only by the worker, from the fetcher's result (USE-57): refused
+    // on a note and on a link body alike.
+    ["final_url", { final_url: "https://elsewhere.example/" }],
+    ["finalUrl", { finalUrl: "https://elsewhere.example/" }],
+    ["final_url on a link", { kind: "link", url: "https://example.com/saved", final_url: "https://elsewhere.example/" }],
+    ["finalUrl on a link", { kind: "link", url: "https://example.com/saved", finalUrl: "https://elsewhere.example/" }],
   ])("refuses a body that carries %s for user B, and saves nothing for anyone", async (_name, extra) => {
     const before = await snapshot(b);
     const fields = Object.fromEntries(Object.entries(extra).map(([name, value]) => [name, value.replace("TB", tokenB.id).replace("B", b.id)]));

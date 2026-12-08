@@ -79,6 +79,10 @@ Each item, oldest first:
   createdAt    when it was saved (ISO 8601, UTC)
   updatedAt    when it last changed (ISO 8601, UTC)
   url          the saved address, for links; otherwise null
+  finalUrl     for a link, the address it led to when Tuckaway last read
+               it, when that differs from url; otherwise null. It was
+               chosen by the page, not by you, and opening the link
+               yourself may lead somewhere else
   note         your note, or null
   analyze      false when it was saved with "Don't analyze"
   image        null for links and notes. For an image:

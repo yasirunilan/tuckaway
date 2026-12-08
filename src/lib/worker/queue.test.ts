@@ -187,3 +187,37 @@ describe("the ceiling check's request", () => {
     expect(await sent("imports")).toMatchObject({ p_user_ceiling: "0.2400000000000" });
   });
 });
+
+describe("the address a link led to (USE-57)", () => {
+  /** A database that answers every request with `answer`, and records what was asked. */
+  function recordingDatabase(answer: unknown) {
+    const asked: { url: string; body: unknown }[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      asked.push({ url: String(input), body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+      return Response.json(answer);
+    };
+    const client = createClient("http://127.0.0.1:9", "not-a-real-key", { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch } });
+    return { queue: createQueue(client), asked };
+  }
+  const content = { title: "T", summary: null, itemType: "article", tags: [], extractedText: null, model: "m" };
+
+  it("is handed to complete_enrich_job with the description, and as null when there is none", async () => {
+    const { queue, asked } = recordingDatabase(true);
+    await queue.completeJob(job, { content: { ...content, finalUrl: "https://example.com/landing" }, embedding: null, ...usage });
+    await queue.completeJob(job, { content: { ...content, finalUrl: null }, embedding: null, ...usage });
+    await queue.completeJob(job, { content: null, embedding: null, ...usage });
+    expect(asked.map((call) => new URL(call.url).pathname)).toEqual(Array(3).fill("/rest/v1/rpc/complete_enrich_job"));
+    expect(asked.map((call) => (call.body as Record<string, unknown>).p_final_url)).toEqual(["https://example.com/landing", null, null]);
+  });
+
+  it("is never read back for a job: the item the worker loads carries the saved address only", async () => {
+    const { queue, asked } = recordingDatabase([
+      { id: job.itemId, user_id: job.userId, kind: "link", source_url: "https://short.test/x", file_path: null, user_note: null, skip_ai: false, final_url: "https://example.com/landing" },
+    ]);
+    const item = await queue.loadItem(job);
+    const select = new URL(asked[0].url).searchParams.get("select") ?? "";
+    expect(select.split(",").map((column) => column.trim())).toEqual(["id", "user_id", "kind", "source_url", "file_path", "user_note", "skip_ai"]);
+    expect(item).toMatchObject({ sourceUrl: "https://short.test/x" });
+    expect(JSON.stringify(item)).not.toContain("example.com/landing");
+  });
+});

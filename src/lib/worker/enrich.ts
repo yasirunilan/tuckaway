@@ -478,6 +478,7 @@ async function buildResult(
       tags: described.description.tags,
       extractedText: ownText !== undefined ? ownText : readFromReply(item, described.description.extractedText),
       model: described.model,
+      finalUrl: enriched.finalUrl ?? null,
     };
   } else {
     // No reply could be used. The item still becomes usable, with the
@@ -490,6 +491,7 @@ async function buildResult(
       tags: [],
       extractedText: ownText ?? null,
       model: described.model,
+      finalUrl: enriched.finalUrl ?? null,
     };
   }
 

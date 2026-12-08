@@ -7,7 +7,7 @@ import { effectiveTags } from "./corrections";
 import { isUuid, toCursorTime } from "./cursor";
 import { BACKEND_TIMEOUT_MS, ItemsBackendError } from "./list";
 import type { ItemKind } from "./summary";
-import { safeStorageUrl } from "./url";
+import { finalAddress, safeStorageUrl } from "./url";
 
 // One saved item, read for its owner. `loadItem` decides whether the item
 // exists for the caller, and `toItemDetail` decides what leaves the server;
@@ -38,7 +38,7 @@ const contentSchema = z.object({
 // times and whether it is revoked are not the item page's to show. The token
 // row is read through the caller's own session like the item, so row-level
 // security decides that it exists; the item can only name its owner's token.
-const COLUMNS = "id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title, summary, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed), capture_tokens(label)";
+const COLUMNS = "id, kind, status, source_url, final_url, user_note, skip_ai, created_at, file_path, item_content(title, summary, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed), capture_tokens(label)";
 
 const tokenSchema = z.object({ label: z.string().nullable() });
 
@@ -47,6 +47,9 @@ const rowSchema = z.object({
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
   source_url: z.string().nullable(),
+  // Where the link led when it was last read (USE-57). Absent only in rows
+  // made up by unit tests.
+  final_url: z.string().nullish(),
   user_note: z.string().nullable(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
@@ -75,6 +78,12 @@ export type ItemDetail = {
   tagsChanged: boolean;
   /** The stored address exactly as saved. Link items only. Untrusted: only `safeHttpUrl` may turn it into a link. */
   url: string | null;
+  /**
+   * Link items only: the address the link led to when it was last read, when
+   * that differs from `url`; otherwise null. Chosen by the page, not the
+   * owner, and untrusted as `url` is (threat 187).
+   */
+  finalUrl: string | null;
   note: string | null;
   summary: string | null;
   tags: string[];
@@ -164,6 +173,8 @@ export function toItemDetail(row: StoredItem, imageUrl: string | null = null): I
     titleChanged: owner?.owner_title != null,
     tagsChanged: owner?.owner_tags_added != null || owner?.owner_tags_removed != null,
     url: row.kind === "link" ? filled(row.source_url) : null,
+    // Not a description: shown whatever "don't analyze" says.
+    finalUrl: row.kind === "link" ? finalAddress(row.source_url, row.final_url) : null,
     note: filled(row.user_note),
     summary: filled(content?.summary),
     tags: tags.filter((tag) => tag !== ""),

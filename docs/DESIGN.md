@@ -6,6 +6,8 @@ Status: 7 December 2026. The design system is set and the sign-in, home, search,
 
 Also built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) and [Built in USE-56](#built-in-use-56); items held at the daily AI limit resuming when room returns, with the pause's time given "at the latest" (USE-69), see [Built in USE-69](#built-in-use-69); and correcting an item's title and tags (USE-50), not yet checked on the owner's phone, see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
+Built in USE-57 (PR #89) and reviewed by the designer on 8 December 2026 at f1bed33: the built screen matches [Where a link led (USE-57)](#where-a-link-led-use-57).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -133,6 +135,7 @@ Housekeeping in the Stitch project, for whoever next opens it:
 - The first generation of "Export - Part 2 of 5 ready, 3 couldn't download, 2 can't be exported" (USE-58) timed out on 7 December 2026 and returned no id. The screen in the table above was then made as a variant of "Export - Part 2 of 5 ready to save", which is unchanged. If a second screen with the USE-58 title appears later, it can be deleted; `84e2aecf8939416a8707cdab77308e16` is the one to use.
 - Three generations of "Sign in - Code, service busy" (USE-31) timed out on 7 December 2026 and returned no id; the one in the table above was then made as a variant of "Sign in - Code, 10 digits, wait 30 minutes". Up to three more screens with that title may appear later and can be deleted.
 - Five USE-49 generations timed out on 7 December 2026 and returned no id: "Sign in - App code" three times, "Settings - Sign-in, authenticator app off" once and "Settings - Enter the code from your app, wrong code" once. The screens in the table above were then made as variants of existing screens. Copies with those titles may appear later and can be deleted; the ids in the table are the ones to use. Two older USE-49 screens can be deleted too: `7764aea3848748c39b96efbb61596ba6` ("Settings - Sign-in, authenticator app off") and `9dfc94f42e3d461fbbc7659b91a6087b` ("Sign in - App code, timed out") have older words, and were edited into the screens in the table.
+- USE-57, 8 December 2026: a variant of "Item - Link, ready, edited" (its description says it holds the two-part link block, with the edited line removed) and a generation titled "Item - Link, ready, led elsewhere" (timed out) both returned no screen id. "Item - Link, ready, edited" itself is unchanged. When either appears in the list, check it by eye against [Where a link led (USE-57)](#where-a-link-led-use-57), keep one, add it to the table above as "Item - Link, ready, led elsewhere", and delete the other.
 - Three USE-50 generations timed out on 7 December 2026 and returned no id: "Item - Edit title and tags" (a first try, from a prompt), "Item - Image, not analyzed, your title and tags" and "Item - Edit title and tags, desktop". The sheet in the table above was then made as a variant of "Item - Delete confirm", and the not-analyzed state as a link instead of an image. If screens with those three titles appear later: the sheet copy can be deleted (`cc859a53d5eb4a2291ff29322fef4ce2` is the one to use); the image and desktop ones may be kept and added to the table if they match [the USE-50 section](#correcting-an-items-title-and-tags-use-50), which specifies both in words either way.
 
 ## Design system
@@ -1111,6 +1114,8 @@ An address that is not `http` or `https`, or that the parser cannot read: no hos
 
 The address line shows the host in the same form as the host line, including `xn--`. The two lines never show different spellings of one host.
 
+When the link led somewhere else when Tuckaway read it, a second part follows in the same block: the address it led to, with its own outlined "Open" and "Copy address", and the main button then names its host. See [Where a link led (USE-57)](#where-a-link-led-use-57) (built and reviewed).
+
 Link items show no picture. Link thumbnails are not built.
 
 ### Image block
@@ -1200,7 +1205,7 @@ The failed and not-analyzed paragraphs change once the owner gives the item a ti
 ### Headings, names and focus
 
 - Headings: the title is the only `h1`. Each section label is an `h2`. The link block and the image block each start with a visually hidden `h2`, "Link" and "Image".
-- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45). USE-50 (designed, not built) puts "Edit title and tags" straight after "Back".
+- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45). USE-50 (designed, not built) puts "Edit title and tags" straight after "Back". USE-57 (built and reviewed) adds the address a link led to, with its own controls after "Copy link"; see [its screen readers and focus](#screen-readers-and-focus).
 
 | Control | Name a screen reader hears |
 |---|---|
@@ -1386,7 +1391,7 @@ Rules, applied in this order:
 | text, on a link | the page text |
 | text, on an image | the text in the image |
 | text, on anything else | the saved text |
-| link | the link |
+| link | the link. Since USE-57 this covers a match in the saved address or in the address it led to; the wording stays. See [Search reason](#search-reason) |
 
 Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning". With USE-50: "Found in your tags", "Found in your note and your tags".
 
@@ -4414,6 +4419,125 @@ Designer's decisions, which the owner may still change: the control's place and 
 - **Focus after a press ends in "Page not found".** Nothing is focused, for "Save" as for "Try again" and "Check now" today. A later accessibility pass could focus its heading.
 - **On the owner's Android phone:** Gboard's comma key and Enter in the add field; the sheet with the keyboard up; TalkBack reading the tag list and the crosses.
 
+## Where a link led (USE-57)
+
+Built in USE-57 (PR #89) and reviewed by the designer on 8 December 2026 at f1bed33: the built screen matches [Where a link led (USE-57)](#where-a-link-led-use-57). Many shared links are short links or tracking links that send the reader on to another page. Since USE-57 the item keeps the address the fetcher finally reached when it read the page (`finalUrl`, the architect's plan on USE-57), and the item page shows it under the saved one. It is shown only when it differs from the saved address. The saved address stays visible in every state.
+
+Stitch: "Item - Link, ready, led elsewhere" was requested on 8 December 2026 and had not come back with an id when this was written; see the housekeeping notes under [Stitch project](#stitch-project). The block is specified in full in words below, and the words win.
+
+### Decisions
+
+- **The final address joins the link block.** It is a second part of the same block, under the saved address and its buttons, with no hairline, box or fill between them. There is no new block and no new section label.
+- **The main button still opens the saved address.** It is what the owner saved, and a browser that opens it follows its redirects for itself, with the owner's own sign-ins and location, so it may rightly end somewhere other than the fetcher did. The final address is chosen by the page, not by the owner (threat 187), so it does not get the main action. It gets its own outlined "Open" button and its own "Copy address". Both are equally safe: the same link rules apply to each.
+- **Each "Open" button shows the host it opens, as visible words,** but only when there are two. With one address the button stays "Open link", as built, because the host is on the line above it and there is nothing to mix it up with.
+- **The words say when and how the address was found, and nothing more.** "When Tuckaway read this link, it led to:" is a past event seen by Tuckaway. One quiet line under the address says that opening the link may lead somewhere else, as "Written automatically. It may be wrong." does for the summary. No word says the address is real, actual, checked, safe, true or the destination.
+- **Search keeps the word "the link"** for a match in either address. See [Search reason](#search-reason).
+
+### The link block, final address differs
+
+In order, after the hidden `h2` "Link", in one column, left aligned:
+
+| Part | Spec |
+|---|---|
+| Saved host | As built: `body` weight 500, `foreground`, from the saved address's own parse |
+| Saved address | As built: 4px below, `meta`, `muted`, `dir="ltr"`, the 200-character collapse |
+| Open, saved | 16px below. The primary button, as built, but its visible label is "Open " and the saved host, then the 16px external-link icon. Full width on a phone |
+| Copy link | 4px below. Text button "Copy link", as built. Copies the saved address as the line shows it |
+| Lead-in | 20px below "Copy link". An `h3` in `label` (14px), weight 500, `muted`: "When Tuckaway read this link, it led to:" |
+| Final host | 8px below. `body` weight 500, `foreground`, from the final address's own parse: the whole host, `www.` and all, in its `xn--` form when it has letters outside ASCII, never shortened, wraps anywhere |
+| Final address | 4px below. `meta`, `muted`, `dir="ltr"`, wraps anywhere. Shown as the browser reads it, from the same parse as the final host. Over 200 characters it collapses as the saved one does, on its own |
+| Caveat | 8px below. `meta`, `muted`: "Opening the link yourself may lead somewhere else." |
+| Open, final | 16px below. Button, outlined: transparent, 1px `border-strong`, `accent` label in `body-sm` weight 500, 6px radius, at least 3rem (48px) tall and growing with its label. Visible label "Open " and the final host, then the 16px external-link icon. Full width on a phone. A link element: new tab, no opener, no referrer |
+| Copy address | 4px below. Text button "Copy address". Copies the final address in full, as its line shows it |
+
+Then the usual hairline and the next block.
+
+The host in a button is the same text node as its host line, never shortened. A long host wraps inside the button, anywhere, and the button grows taller. The label stays centred.
+
+When the two hosts are the same (a redirect from `http` to `https`, or to another page of the same site), both buttons read "Open example.com". That is true, and each sits under its own address; their names for a screen reader differ (see below).
+
+### States
+
+| State | What shows |
+|---|---|
+| Final address differs (`finalUrl` is not null) | The block above |
+| Same, or no final address (`finalUrl` is null) | The link block exactly as built in USE-21: no lead-in, no second host, the button reads "Open link", one "Copy link". Nothing says that there was no redirect |
+| Saved address long | It collapses as built. Its "Show full address" sits in its own line, before "Open" |
+| Final address long | It collapses on its own, with its own "Show full address" / "Show less", in its address line before the caveat. Opening one never opens the other |
+| Final address can't be opened (the page's link parse refuses it) | The lead-in, then no host line, the address exactly as stored as text, and under it in `meta`, `muted`: "This address can't be opened from here." No caveat line and no "Open" button. "Copy address" stays and copies the address as shown. The saved part is unchanged |
+| Saved address can't be opened, final can | The saved part as built for that case (text, "This address can't be opened from here.", "Copy link", no button). The final part as in the block above. Each part follows its own address |
+| Pending or failed, with a final address from an earlier read | The final part shows as in the block above. Its words are in the past tense, so they stay true while the link is read again. When a new read lands somewhere else, the page shows it after "Check now" or a reload, as for everything else on the page |
+| "Don't analyze" on | Usually no final address: a link saved with "Don't analyze" is never read, so the block is as built. If the item kept a final address from an earlier read, it shows as above: it is not AI output. The not-analyzed paragraph stays word for word; its "by its link" covers both addresses |
+| Copy done, copy failed | Each copy button on its own: "Copied" for 2 seconds, or "Couldn't copy" |
+| Phone at 320px, 200% text | Everything wraps. A 2,048-character address and a 253-character host scroll nothing sideways. Buttons grow taller |
+| Desktop, from 768px | Both "Open" buttons as wide as their labels, at least 12rem, left aligned, each under its own address. Never side by side |
+| Dark theme | The same tokens. The outlined button's border is `border-strong`, 4.7 to 1 |
+
+### Copy
+
+| Element | Text |
+|---|---|
+| Open, saved, when there are two | Open go.example.net (the word "Open", a space, the saved host) |
+| Open, saved, when there is one | Open link (unchanged) |
+| Copy, saved | Copy link (unchanged) |
+| Lead-in | When Tuckaway read this link, it led to: |
+| Caveat | Opening the link yourself may lead somewhere else. |
+| Open, final | Open www.example.com (the word "Open", a space, the final host) |
+| Copy, final | Copy address |
+| Copy, done / failed | Copied / Couldn't copy |
+| Long address | Show full address / Show less |
+| Can't be opened | This address can't be opened from here. |
+
+Not used, anywhere: "real", "actual", "true", "verified", "checked", "safe", "destination", "final URL", "redirects to" (present tense), "expanded", "resolved".
+
+### Screen readers and focus
+
+- The lead-in is an `h3`, under the hidden `h2` "Link", so the second address can be reached by headings.
+- Every name starts with the visible words, and the rest is visually hidden text inside the control. Saved data is a text node, in `<bdi>`, never in `aria-label`, `title` or any other attribute.
+
+| Control | Visible | Name a screen reader hears |
+|---|---|---|
+| Open, saved, when there are two | Open go.example.net | Open go.example.net, the link you saved, in a new tab |
+| Open, saved, when there is one | Open link | Open link to example.com in a new tab (unchanged) |
+| Copy link | Copy link | Copy link |
+| Show full address, saved, when there are two | Show full address | Show full address of the link you saved, with its expanded state |
+| Show full address, final | Show full address | Show full address it led to, with its expanded state |
+| Open, final | Open www.example.com | Open www.example.com, where it led, in a new tab |
+| Copy address | Copy address | Copy address it led to |
+
+- Status messages, polite, once each: "Link copied" for "Copy link"; "Address copied" for "Copy address". Nothing saved is ever placed in a status message.
+- Tab order follows the page: … "Show full address" (saved), "Open" (saved), "Copy link", "Show full address" (final), "Open" (final), "Copy address", then each "Show all", then "Delete item".
+- Focus never moves by itself in this block. A copy button keeps focus while it reads "Copied".
+- Nothing is said by colour: the two parts differ by words (the lead-in) and by button style, and each button names its host.
+- Touch targets: primary at least 52px, outlined at least 48px, text buttons 44px.
+
+### Search reason
+
+A match in either address comes back as the reason `link` (plan section 3), and the reason line keeps its wording, "the link". It stays true: the link is what was saved and where it led. A row still shows the saved site, as before. Rule 3 is unchanged, so on a row whose title is the saved address (a link with no title yet) a match in the final address alone shows no reason line. That is rare, as such rows are usually pending, and the row is still found.
+
+### Do not approximate
+
+- The main, filled "Open" opens the saved address. The final address never takes its place, and the two are never swapped or merged into one button.
+- The final part shows only when `finalUrl` is not null, and only below the saved part. The saved address is never hidden, shortened more than the 200-character rule, or replaced.
+- For each address, the host line, the button's host, the address shown, the address opened and the address copied come from one parse of that address. The two parts never share a parse.
+- The lead-in and the caveat, word for word. No word that claims the address was checked or is where the link really goes.
+- Hosts are shown whole, in their `xn--` form when they have letters outside ASCII, in the button as on the line.
+- No box, card, fill, icon, badge or hairline around or between the two parts. The block is one block.
+- Saved data reaches exactly the attributes the plan allows: the two links' `href`s, each through the link parse. Never `aria-label`, `title`, a class or the tab title.
+- Home rows, search rows and the share landing are unchanged.
+- The same-address state is the USE-21 block, unchanged, with "Open link".
+
+### For the developer
+
+- The words live with the link block in `src/app/(app)/items/[id]/item-view.tsx`; "Address copied" beside "Link copied".
+- `finalUrl` is null whenever the final address equals the saved one (the plan's `finalAddress` rule). The page does not compare addresses itself.
+
+### Decided (USE-57)
+
+- **No backfill of existing links**, decided on 8 December 2026: links saved before USE-57 are not read again to fill in a final address; each gets one the next time it is read ("Try again" or "Analyze this"). Nothing on screen depends on it: an item without a final address shows the block as built.
+
+Designer's decisions, which the owner may still change: the main button opening the saved address; hosts in both buttons when there are two; the lead-in and the caveat; keeping "the link" in search.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -4457,6 +4581,7 @@ Designer's decisions, which the owner may still change: the control's place and 
 - A control that removes one of several saved things, such as a tag, is named by its action and the thing, as text: "Remove baking". Never an `aria-label` holding saved text.
 - Saved text is a form value only in a field the owner opened to edit it. Never a placeholder.
 - In a form with more than one part, Enter in a field that is not the last moves to the next field; it never saves the form.
+- Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
 
 ## Stitch drift
 

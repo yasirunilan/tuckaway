@@ -13,6 +13,12 @@ export type Enriched = {
    * read out of the item (an image) is stored instead.
    */
   extractedText?: string | null;
+  /**
+   * Links only: the address the fetcher finally reached, when it differs
+   * from the saved one and passed the enricher's own check; otherwise null.
+   * Stored with the item and searchable, never embedded or sent to a model.
+   */
+  finalUrl?: string | null;
   /** The item's own words, embedded together with the description. */
   embedText: string;
   /** Used when the model's reply is invalid twice, so the item is still usable. The type is one of the fixed list, as a reply's is. */

@@ -60,7 +60,7 @@ describe("the export page's calls to the app", () => {
   });
 
   it("refuse an item record that carries a field the server must never send", async () => {
-    const row = { id: ITEM, kind: "note", status: "ready", createdAt: PLAN.asOf, updatedAt: PLAN.asOf, url: null, note: "x", analyze: true, description: null, edited: null };
+    const row = { id: ITEM, kind: "note", status: "ready", createdAt: PLAN.asOf, updatedAt: PLAN.asOf, url: null, finalUrl: null, note: "x", analyze: true, description: null, edited: null };
     const leaky = answering(() => Response.json({ items: [{ ...row, file_path: `${OWNER}/x.png` }], nextCursor: null, owner: OWNER }));
     expect(await fetchItems(leaky.fetcher, OWNER, PLAN.asOf, null)).toEqual({ ok: false, error: "server" });
     const clean = answering(() => Response.json({ items: [row], nextCursor: null, owner: OWNER }));

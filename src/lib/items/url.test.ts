@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { safeHttpUrl, safeStorageUrl, siteName } from "./url";
+import { finalAddress, fitsFinalUrlColumn, FINAL_URL_MAX_LENGTH, safeHttpUrl, safeStorageUrl, siteName } from "./url";
 
 describe("safeHttpUrl", () => {
   it.each(["https://example.com/a?b=c#d", "http://example.com", "HTTPS://EXAMPLE.COM/x", "https://xn--bcher-kva.example/"])("accepts %s", (value) => {
@@ -72,5 +72,68 @@ describe("safeStorageUrl", () => {
 
   it("refuses everything when no storage service is configured", () => {
     expect(safeStorageUrl("http://127.0.0.1:54321/x.png", "")).toBeNull();
+  });
+});
+
+// The database's check on items.final_url is held equal to this rule in
+// tests/db/final-address.test.ts.
+describe("fitsFinalUrlColumn (USE-57)", () => {
+  it.each([
+    "https://example.com/",
+    "http://example.com",
+    "https://xn--bcher-kva.example/a?b=c#d",
+    "https://example.com/%E2%80%AE",
+    `https://example.com/${"a".repeat(FINAL_URL_MAX_LENGTH - "https://example.com/".length)}`,
+  ])("takes %s", (value) => {
+    expect(fitsFinalUrlColumn(value)).toBe(true);
+  });
+
+  it.each([
+    ["one character too many", `https://example.com/${"a".repeat(FINAL_URL_MAX_LENGTH)}`],
+    ["another scheme", "ftp://example.com/"],
+    ["a scheme in capitals", "HTTPS://example.com/"],
+    ["nothing after the scheme", "https://"],
+    ["a space", "https://example.com/a b"],
+    ["a tab", "https://example.com/a\tb"],
+    ["a line break at the end", "https://example.com/\n"],
+    ["a delete character", "https://example.com/\u007f"],
+    ["a letter outside ASCII", "https://bücher.example/"],
+    ["a right-to-left override", "https://example.com/‮"],
+    ["an empty string", ""],
+    ["not a string", 7],
+  ])("refuses %s", (_what, value) => {
+    expect(fitsFinalUrlColumn(value)).toBe(false);
+  });
+});
+
+describe("finalAddress (USE-57)", () => {
+  it("is the address the link led to when it differs from the saved one", () => {
+    expect(finalAddress("https://short.example/x", "https://www.example.com/article")).toBe("https://www.example.com/article");
+    // Each of these is another address.
+    expect(finalAddress("http://example.com/a", "https://example.com/a")).toBe("https://example.com/a");
+    expect(finalAddress("https://example.com/a", "https://www.example.com/a")).toBe("https://www.example.com/a");
+    expect(finalAddress("https://example.com/a", "https://example.com/a/")).toBe("https://example.com/a/");
+    expect(finalAddress("https://example.com/a?x=1", "https://example.com/a?x=2")).toBe("https://example.com/a?x=2");
+  });
+
+  it("is null when the link led back to the saved address, whatever the fragment or the spelling the parser tidies", () => {
+    expect(finalAddress("https://example.com/a", "https://example.com/a")).toBeNull();
+    expect(finalAddress("https://example.com/a#section", "https://example.com/a")).toBeNull();
+    expect(finalAddress("https://example.com/a", "https://example.com/a#top")).toBeNull();
+    expect(finalAddress("HTTPS://EXAMPLE.COM/a", "https://example.com/a")).toBeNull();
+    expect(finalAddress("https://example.com:443/a", "https://example.com/a")).toBeNull();
+  });
+
+  it("keeps the fragment of an address that differs, as it was given", () => {
+    expect(finalAddress("https://short.example/x", "https://example.com/a#part-2")).toBe("https://example.com/a#part-2");
+  });
+
+  it("is null for a final address that is missing or cannot be parsed", () => {
+    for (const final of [null, undefined, "", "not an address", "https://", 7, {}]) expect(finalAddress("https://example.com/", final)).toBeNull();
+  });
+
+  it("keeps a parseable final address when the saved one cannot be parsed", () => {
+    expect(finalAddress("not an address", "https://example.com/")).toBe("https://example.com/");
+    expect(finalAddress(null, "https://example.com/")).toBe("https://example.com/");
   });
 });

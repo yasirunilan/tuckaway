@@ -123,6 +123,12 @@ export type JobResult = TokenUsage & {
     tags: string[];
     extractedText: string | null;
     model: string;
+    /**
+     * Links: the address the page led to, or null when it is the saved one.
+     * Written with the description, so a job that stores none leaves the
+     * item's value as it was.
+     */
+    finalUrl: string | null;
   } | null;
   embedding: { vector: number[]; model: string } | null;
 };
@@ -362,6 +368,8 @@ export function createQueue(
     },
 
     async loadItem(owner: ItemOwner) {
+      // Never final_url: the address a page led to must not reach the
+      // fetcher or a model, and every read starts from the saved address.
       const { data, error } = await bounded("load", timeoutMs, (signal) =>
         client
           .from("items")
@@ -403,6 +411,7 @@ export function createQueue(
         p_ai_input_tokens: result.aiInputTokens,
         p_ai_output_tokens: result.aiOutputTokens,
         p_embedding_tokens: result.embeddingTokens,
+        p_final_url: result.content?.finalUrl ?? null,
       }).abortSignal(signal));
       if (error || typeof data !== "boolean") throw new QueueError("complete");
       return data;

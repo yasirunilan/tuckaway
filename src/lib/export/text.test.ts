@@ -86,7 +86,7 @@ describe("the export's own words and names", () => {
   });
 
   it("writes items.json as one valid document, a piece per item", () => {
-    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, note: "a \"quoted\"\nnote", analyze: true, image: null, description: null, edited: null } as const;
+    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, finalUrl: null, note: "a \"quoted\"\nnote", analyze: true, image: null, description: null, edited: null } as const;
     const pieces = itemsJson({ exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true }, [record, record]);
     expect(pieces).toHaveLength(4);
     expect(JSON.parse(pieces.join(""))).toEqual({ format: "tuckaway-export", version: 1, exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true, items: [record, record] });
@@ -143,5 +143,10 @@ describe("the words for images left out of an export (USE-58)", () => {
     expect(README_TEXT).toContain("Each image as it was stored, without location, time or device details,\ncomments or thumbnails. The picture itself is not recompressed.");
     expect(README_TEXT).toContain("missing.json, in a part where images were left out");
     expect(README_TEXT).not.toContain("bin for anything else");
+  });
+
+  it("lists the address a link led to among the fields of an item (USE-57)", () => {
+    expect(README_TEXT).toMatch(/\n {2}url {10}the saved address, for links; otherwise null\n {2}finalUrl {5}for a link, the address it led to/);
+    expect(README_TEXT).toContain("chosen by the page, not by you");
   });
 });

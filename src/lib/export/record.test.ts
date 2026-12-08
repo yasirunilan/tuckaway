@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { exportRowReply, exportRowSchema, toExportRecord, toExportRow, type StoredExportRow } from "./record";
+import { EXPORT_COLUMNS, exportRowReply, exportRowSchema, toExportRecord, toExportRow, type StoredExportRow } from "./record";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const OWNER_NONE = { owner_title: null, owner_tags_added: null, owner_tags_removed: null, owner_changed_at: null };
@@ -11,6 +11,7 @@ function row(change: Partial<StoredExportRow> = {}): StoredExportRow {
     kind: "link",
     status: "ready",
     source_url: "https://example.com/a",
+    final_url: null,
     user_note: "my note",
     skip_ai: false,
     created_at: "2026-12-05T09:24:52.464123+00:00",
@@ -23,7 +24,7 @@ function row(change: Partial<StoredExportRow> = {}): StoredExportRow {
 describe("an item as the export writes it", () => {
   it("names exactly these fields, and nothing about the owner, the file, tokens or the worker", () => {
     const record = toExportRecord(toExportRow(row()), null);
-    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "note", "analyze", "image", "description", "edited"]);
+    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "finalUrl", "note", "analyze", "image", "description", "edited"]);
     expect(Object.keys(record.description!)).toEqual(["title", "summary", "type", "tags", "text", "model", "updatedAt"]);
     expect(record).toEqual({
       id: ID,
@@ -32,6 +33,7 @@ describe("an item as the export writes it", () => {
       createdAt: "2026-12-05T09:24:52.464123Z",
       updatedAt: "2026-12-05T10:00:00.000000Z",
       url: "https://example.com/a",
+      finalUrl: null,
       note: "my note",
       analyze: true,
       image: null,
@@ -51,6 +53,18 @@ describe("an item as the export writes it", () => {
     expect(toExportRow(row({ item_content: [content] })).description?.title).toBe("A title");
     expect(toExportRow(row({ item_content: [] })).description).toBeNull();
     expect(toExportRow(row({ item_content: null })).description).toBeNull();
+  });
+
+  it("writes the address a link led to when it differs from the saved one, for links only (USE-57)", () => {
+    expect(toExportRow(row({ final_url: "https://www.example.com/landing" })).finalUrl).toBe("https://www.example.com/landing");
+    expect(toExportRow(row({ final_url: "https://example.com/a" })).finalUrl).toBeNull();
+    expect(toExportRow(row({ final_url: "https://example.com/a#top" })).finalUrl).toBeNull();
+    expect(toExportRow(row({ final_url: null })).finalUrl).toBeNull();
+    expect(toExportRow(row({ kind: "note", final_url: "https://www.example.com/landing" })).finalUrl).toBeNull();
+    // Not a description: exported for an item marked "don't analyze" too.
+    expect(toExportRow(row({ skip_ai: true, final_url: "https://www.example.com/landing" })).finalUrl).toBe("https://www.example.com/landing");
+    expect(EXPORT_COLUMNS.split(", ")).toContain("final_url");
+    expect(exportRowReply.safeParse({ ...toExportRow(row()), finalUrl: 7 }).success).toBe(false);
   });
 
   it("writes an address for links only, and keeps the image's place for image items only", () => {
