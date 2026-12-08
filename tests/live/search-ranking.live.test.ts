@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { createEmbedderFromConfig, type Embedder } from "@/lib/ai/adapter";
-import { readBudgetSettings } from "@/lib/ai/budget";
-import { readEmbedConfig, readEmbedModel } from "@/lib/ai/config";
+import { createEmbedderFromConfig } from "@/lib/ai/adapter";
+import { readEmbedConfig } from "@/lib/ai/config";
 import { utf8Length } from "@/lib/text";
 
 import { admin } from "../db/helpers";
 import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser } from "../db/search-helpers";
+import { readLiveSettings } from "./guards";
 import { CONTROLS, embedText, LIBRARY, PAIRS, UNRELATED, WORD_FILLERS, type LibraryEntry } from "./search-ranking-library";
 
 // The live check of search order (USE-42, plan section 6). Run it only by
@@ -19,10 +19,12 @@ import { CONTROLS, embedText, LIBRARY, PAIRS, UNRELATED, WORD_FILLERS, type Libr
 // items in search-ranking-library.ts and 18 made-up queries with the embedding
 // model set there, once each, through the app's own AI adapter
 // (`createEmbedderFromConfig`), and stops before its spend would pass
-// LIVE_SPEND_CAP_USD. It accepts only openai/text-embedding-3-small through
-// Vercel AI Gateway, the model the defaults were measured with, or the
-// built-in fake model as a free rehearsal of the harness. It prints numbers
-// only: positions, similarities, tokens and dollars.
+// LIVE_SPEND_CAP_USD (at most 0.05). It accepts only
+// openai/text-embedding-3-small through Vercel AI Gateway, the model the
+// defaults were measured with, priced at no less than its published $0.02 per
+// million tokens (AI_EMBED_PRICE_PER_MTOK blank or at least 0.02), or the
+// built-in fake model as a free rehearsal of the harness (tests/live/guards.ts).
+// It prints numbers only: positions, similarities, tokens and dollars.
 //
 // No `pnpm check`, `pnpm test:db` or `pnpm test:built` runs this file: it
 // belongs to the `live` project in vitest.config.ts, which only
@@ -31,9 +33,6 @@ import { CONTROLS, embedText, LIBRARY, PAIRS, UNRELATED, WORD_FILLERS, type Libr
 const FLOOR = 0.3;
 const MARKS = [0.45, 0.4, 0.5] as const;
 const DEFAULT_MARK = 0.45;
-/** The most a run may be allowed to spend, whatever LIVE_SPEND_CAP_USD says, so a typo cannot lift it. */
-const MAX_CAP_USD = 0.05;
-const LIVE_MODEL = { provider: "gateway", model: "openai/text-embedding-3-small" } as const;
 const SHARED_STACK_PORT = "54321";
 
 const report = (fields: Record<string, number | string | boolean | (number | null)[]>) => console.log(JSON.stringify({ source: "live-search-ranking", ...fields }));
@@ -145,25 +144,6 @@ describe("the live check of search order: the free dry run", () => {
 
 type Spend = { tokens: number; usd: number; calls: number };
 
-/** The embedding model, checked: the measured model, or the fake one as a free rehearsal. */
-function liveEmbedder(): { embedder: Embedder; price: number; rehearsal: boolean } {
-  const ref = readEmbedModel(process.env);
-  const rehearsal = ref?.provider === "fake";
-  if (!ref || (!rehearsal && (ref.provider !== LIVE_MODEL.provider || ref.model !== LIVE_MODEL.model))) {
-    throw new Error("The live check is approved for openai/text-embedding-3-small through Vercel AI Gateway only. For another model, stop and ask the owner.");
-  }
-  const embedder = createEmbedderFromConfig(readEmbedConfig(process.env));
-  if (!embedder) throw new Error("No embedding model is set.");
-  return { embedder, price: readBudgetSettings(process.env).prices.embed, rehearsal };
-}
-
-function readCap(): number {
-  const text = process.env.LIVE_SPEND_CAP_USD?.trim() ?? "";
-  const cap = /^\d*\.?\d+$/.test(text) ? Number(text) : Number.NaN;
-  if (!(cap > 0 && cap <= MAX_CAP_USD)) throw new Error(`LIVE_SPEND_CAP_USD must be a plain decimal above 0 and at most ${MAX_CAP_USD}.`);
-  return cap;
-}
-
 const cosine = (x: number[], y: number[]) => {
   let dot = 0;
   let xx = 0;
@@ -205,8 +185,10 @@ describe.skipIf(!process.env.LIVE_SPEND_CAP_USD)("the live check of search order
   });
 
   it("puts each paraphrase's target first, above the item sharing one word", async () => {
-    const cap = readCap();
-    const { embedder, price, rehearsal } = liveEmbedder();
+    // Every refusal comes before any call is sent.
+    const { capUsd: cap, pricePerMTok: price, rehearsal } = readLiveSettings(process.env);
+    const embedder = createEmbedderFromConfig(readEmbedConfig(process.env));
+    if (!embedder) throw new Error("No embedding model is set.");
     report({ event: "start", rehearsal, capUsd: cap, pricePerMTok: price });
 
     // The free check first: nothing is paid for on a library that is not as planned.

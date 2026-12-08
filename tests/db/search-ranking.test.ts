@@ -87,6 +87,37 @@ describe("the strong mark", () => {
     expect(idsOf(await found(a.client, FILM_HOME.query, { ...meaningOf(FILM_HOME.query), p_strong_similarity: 1 }))).toEqual([film.weak, film.target]);
   });
 
+  it("reads NaN and null as the floor + 0.15, not as a mark of 1", async () => {
+    const c = PURCHASE_CAR_SATURDAY;
+    const ids = aLib.get(c)!;
+    // At a floor of 0.2, a mark of 0.35 lifts BOTH-WEAK (0.333, one word in
+    // three) to 1.22, past STRONG's 1. A mark of 1 would leave it at 0.5.
+    for (const strong of ["NaN", null]) {
+      const rows = await found(a.client, c.query, { ...meaningOf(c.query), p_min_similarity: 0.2, p_strong_similarity: strong });
+      expect(idsOf(rows).slice(0, 3), `strong ${strong}`).toEqual([ids.full, ids.bothWeak, ids.strong]);
+    }
+    // An explicit mark well above it keeps BOTH-WEAK under STRONG: the check can fail.
+    const marked = await found(a.client, c.query, { ...meaningOf(c.query), p_min_similarity: 0.2, p_strong_similarity: 0.6 });
+    expect(idsOf(marked).slice(0, 3)).toEqual([ids.full, ids.strong, ids.bothWeak]);
+  });
+
+  it("on a tie, puts the item holding every word above a strong meaning-only match", async () => {
+    const c = PURCHASE_CAR_SATURDAY;
+    const t = await createSearchUser("ranking-tie");
+    try {
+      // EVERY holds all three words and has no vector (say its embed failed):
+      // a score of 1. STRONG is a meaning-only match at 0.816, past the mark:
+      // a score of 1 too. The words typed being there win the tie (threat 190).
+      const [every, strong] = await seedItems(t, [
+        { note: "purchase car saturday" },
+        { note: "buy automobile", vector: { model: MODEL, values: fakeEmbedding("buy automobile") } },
+      ]);
+      expect(idsOf(await found(t.client, c.query, ranked(c.query)))).toEqual([every, strong]);
+    } finally {
+      await deleteSearchUser(t);
+    }
+  });
+
   it.each([
     ["NaN", "NaN"],
     ["Infinity", "Infinity"],
