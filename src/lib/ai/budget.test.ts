@@ -109,6 +109,39 @@ describe("readBudgetSettings", () => {
     });
   });
 
+  // USE-81: the screens show the ceiling to four places, so a finer one would
+  // be shown as another amount than the real one.
+  describe("the ceiling's decimal places", () => {
+    const ceiling = (value: string) => readBudgetSettings({ AI_DAILY_CEILING_PER_USER_USD: value }).userCeilingUsd;
+
+    it.each([
+      ["0.3", 0.3],
+      ["0.3001", 0.3001],
+      ["999.9999", 999.9999],
+      [".0001", 0.0001],
+      // Trailing zeros are not places: the value is the same.
+      ["0.30000", 0.3],
+      ["1000.000000000000", 1000],
+    ])("takes %j", (value, expected) => {
+      expect(ceiling(value)).toBe(expected);
+    });
+
+    it.each(["0.30001", "0.30005", "0.00001", "999.99999", "0.300000000001", "1.00000000001"])("refuses %j, saying how many places it takes and never the value", (value) => {
+      const error = failure({ AI_DAILY_CEILING_PER_USER_USD: value });
+      expect(error.setting).toBe("ai_daily_ceiling_per_user_usd");
+      expect(error.message).toBe("AI_DAILY_CEILING_PER_USER_USD must be a plain decimal from 0 to 1000 with at most 4 decimal places.");
+      expect(error.message).not.toContain(value);
+    });
+
+    it("leaves the prices at up to twelve places", () => {
+      expect(readBudgetSettings({ AI_DESCRIBE_INPUT_PRICE_PER_MTOK: "0.000000000001", AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK: "0.30001" }).prices).toMatchObject({
+        describeInput: 0.000000000001,
+        describeOutput: 0.30001,
+      });
+      expect(failure({ AI_DESCRIBE_INPUT_PRICE_PER_MTOK: "abc" }).message).toBe("AI_DESCRIBE_INPUT_PRICE_PER_MTOK is not a valid budget setting.");
+    });
+  });
+
   it("gives no default price to a model whose settings cannot be read, and takes stated ones", () => {
     expect(failure({ AI_DESCRIBE_PROVIDER: "nobody" }).setting).toBe("ai_describe_input_price_per_mtok");
     expect(failure({ AI_DESCRIBE_PROVIDER: "anthropic" }).setting).toBe("ai_describe_input_price_per_mtok");
@@ -142,7 +175,11 @@ describe("budgetArgs", () => {
   it("sends exactly 4/5 of the ceiling for an imported image", () => {
     const budget = readBudgetSettings(GATEWAY);
     expect(budgetArgs(budget, "imports")).toEqual({ ...budgetArgs(budget, "whole"), p_user_ceiling: "0.2400000000000" });
-    expect(budgetArgs({ ...budget, userCeilingUsd: 999.999999999999 }, "imports").p_user_ceiling).toBe("799.9999999999992");
+    // The finest ceiling the settings take (USE-81). lines.test.ts draws
+    // twelve places, the most any setting has.
+    const finest = readBudgetSettings({ ...GATEWAY, AI_DAILY_CEILING_PER_USER_USD: "999.9999" });
+    expect(budgetArgs(finest, "imports").p_user_ceiling).toBe("799.9999200000000");
+    expect(budgetArgs(finest, "whole").p_user_ceiling).toBe("999.999900000000");
   });
 });
 

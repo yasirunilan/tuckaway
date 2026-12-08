@@ -49,6 +49,9 @@ describe("extremes", () => {
     expect(spendUnits({ inputTokens: most, outputTokens: 0, embeddingTokens: 0 }, budget.prices)).toBe(BigInt(most) * 1_000_000_000_000_000n);
   });
 
+  // The settings take a ceiling of at most four places since USE-81; the
+  // lines are drawn on the twelve-place grid every setting shares, and are
+  // checked at its ends.
   it("draws the import line of the smallest and the most precise ceilings exactly", () => {
     expect(lineArgs({ ...QA, userCeilingUsd: 0.000000000001 }, "imports").p_user_ceiling).toBe("0.0000000000008");
     expect(lineArgs({ ...QA, userCeilingUsd: 999.999999999999 }, "imports").p_user_ceiling).toBe("799.9999999999992");

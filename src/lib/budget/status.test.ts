@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
-import type { BudgetSettings } from "@/lib/ai/budget";
+import { readBudgetSettings, type BudgetSettings } from "@/lib/ai/budget";
 
 import { lineUnits, settingUnits } from "./lines";
 import { formatSpend, formatUsd, noticeText } from "./notice";
@@ -120,7 +120,7 @@ describe("the spend shown, one token under a line (USE-80)", () => {
     const status = shown(oneUnder(AT_80));
     expect(status.paused).toBeNull();
     expect(status.spentUsd).toBe(0.2399);
-    expect(formatSpend(status.spentUsd, status.ceilingUsd, false)).toBe("$0.23");
+    expect(formatSpend(status.spentUsd, status.ceilingUsd)).toBe("$0.23");
   });
 
   it("shows each line's amount once it is reached", () => {
@@ -139,60 +139,67 @@ describe("the spend shown, one token under a line (USE-80)", () => {
     const settings = budget(ceiling);
     const below = shown({ inputTokens: tokens }, settings);
     expect(below.paused).not.toBe("user");
-    expect(formatSpend(below.spentUsd, ceiling, false)).toBe(under);
+    expect(formatSpend(below.spentUsd, ceiling)).toBe(under);
     const at100 = shown({ inputTokens: tokens + 1 }, settings);
     expect(at100.paused).toBe("user");
-    expect(formatSpend(at100.spentUsd, ceiling, true)).toBe(at);
+    expect(formatSpend(at100.spentUsd, ceiling)).toBe(at);
   });
 
   it("rounds down exactly at the largest ceiling, with no floating point error", () => {
     const settings: BudgetSettings = { ...budget(1000), prices: { describeInput: 0, describeOutput: 1000, embed: 0 } };
     const below = shown({ outputTokens: 999_999 }, settings);
     expect(below.paused).toBe("imports");
-    expect(formatSpend(below.spentUsd, 1000, false)).toBe("$999.99");
-    expect(formatSpend(shown({ outputTokens: 1_000_000 }, settings).spentUsd, 1000, true)).toBe("$1000.00");
+    expect(formatSpend(below.spentUsd, 1000)).toBe("$999.99");
+    expect(formatSpend(shown({ outputTokens: 1_000_000 }, settings).spentUsd, 1000)).toBe("$1000.00");
   });
 
-  // QA's finding 1 on 7886b08: a ceiling of more than four decimal places is
-  // shown rounded, and here rounded down, so the spend rounded down matched it.
-  it("stays one step under a ceiling shown rounded down, while the ceiling is not reached", () => {
-    const settings: BudgetSettings = { ...budget(0.30004), prices: { describeInput: 1, describeOutput: 0, embed: 0 } };
-    const under = shown({ inputTokens: 300_039 }, settings);
+  // USE-81: the finest ceiling the settings take. With 0.30005, allowed
+  // before, the paused notice read "$0.3000 of your $0.3001".
+  it("shows a ceiling of four places as it is, with spend under it until it is reached", () => {
+    const settings: BudgetSettings = { ...budget(0.3001), prices: { describeInput: 1, describeOutput: 0, embed: 0 } };
+    const under = shown({ inputTokens: 300_099 }, settings);
     expect(under.paused).toBe("imports");
-    const line2 = noticeText(under, "imports", { place: "home" }, NOW, false).line2;
-    expect(line2).toContain("Today's AI use: $0.2999 of your $0.3000.");
-    expect(line2).not.toContain("$0.3000 of your $0.3000");
-    // Reached, the same amounts are the truth.
-    const at = shown({ inputTokens: 300_040 }, settings);
+    expect(noticeText(under, "imports", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.3000 of your $0.3001.");
+    const at = shown({ inputTokens: 300_100 }, settings);
     expect(at.paused).toBe("user");
-    expect(noticeText(at, "user", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.3000 of your $0.3000 daily limit.");
+    expect(noticeText(at, "user", { place: "home" }, NOW, false).line2).toContain("Today's AI use: $0.3001 of your $0.3001 daily limit.");
   });
 
-  it("never shows spend at or over the shown ceiling while it is not reached, for ceilings of 5 to 12 decimal places", () => {
-    const random = seeded(80);
+  // Since USE-81 the ceiling has at most four decimal places, so neither side
+  // needs a clamp: spend is cut to the places the ceiling is shown with.
+  it("shows spend under the ceiling just under it, and at or over it once reached, for every ceiling the settings take", () => {
+    const random = seeded(81);
     const steps = (text: string) => BigInt(text.slice(1).replace(".", ""));
     let checked = 0;
     for (let i = 0; i < 5_000; i++) {
-      const places = 5 + Math.floor(random() * 8);
-      // A last digit that is not 0, so the ceiling has exactly `places` decimals, up to $1000.
-      const scaled = Math.floor(random() * 10 ** (places + 3) / 10) * 10 + 1 + Math.floor(random() * 9);
-      const ceiling = scaled / 10 ** places;
-      // Finding 3: a ceiling under $0.00005 shows as $0.0000 itself, so nothing can be shown under it.
-      if (!isSetting(ceiling) || formatUsd(ceiling, ceiling) === "$0.0000") continue;
+      const places = 1 + Math.floor(random() * 4);
+      // A last digit that is not 0, so the ceiling has exactly `places` decimals, under $1000.
+      const scaled = Math.floor((random() * 10 ** (places + 3)) / 10) * 10 + 1 + Math.floor(random() * 9);
+      const text = `${Math.floor(scaled / 10 ** places)}.${String(scaled % 10 ** places).padStart(places, "0")}`;
+      // Read as the app reads it, so only a ceiling it takes is checked.
+      const ceiling = readBudgetSettings({ AI_DAILY_CEILING_PER_USER_USD: text }).userCeilingUsd;
       // A price from $0.000001 to $1000 per million tokens, so the token count stays a safe integer.
       const price = (1 + Math.floor(random() * 1_000_000)) / 10 ** (3 + Math.floor(random() * 4));
       if (!isSetting(price)) continue;
       const settings: BudgetSettings = { ...budget(ceiling), prices: { describeInput: price, describeOutput: 0, embed: 0 } };
-      // The most tokens that stay under the ceiling, worked out exactly.
-      const tokens = Number((lineUnits(ceiling, "whole") - 1n) / settingUnits(price));
-      const status = shown({ inputTokens: tokens }, settings);
-      expect(status.paused).not.toBe("user");
-      const spend = formatSpend(status.spentUsd, ceiling, false);
       const limit = formatUsd(ceiling, ceiling);
-      expect(steps(spend) < steps(limit), `${tokens} tokens at $${price}/Mtok under ${ceiling}: ${spend} of ${limit}`).toBe(true);
-      if (status.paused === "imports") {
-        expect(noticeText(status, "imports", { place: "home" }, NOW, false).line2).toContain(`Today's AI use: ${spend} of your ${limit}.`);
+      // Shown as written, with at least two places, as money is.
+      expect(limit).toBe(`$${places === 1 ? `${text}0` : text}`);
+      // The most tokens that stay under the ceiling, and the fewest that reach it, worked out exactly.
+      const line = lineUnits(ceiling, "whole");
+      const under = Number((line - 1n) / settingUnits(price));
+      const below = shown({ inputTokens: under }, settings);
+      expect(below.paused).not.toBe("user");
+      const spend = formatSpend(below.spentUsd, ceiling);
+      expect(steps(spend) < steps(limit), `${under} tokens at $${price}/Mtok under ${text}: ${spend} of ${limit}`).toBe(true);
+      if (below.paused === "imports") {
+        expect(noticeText(below, "imports", { place: "home" }, NOW, false).line2).toContain(`Today's AI use: ${spend} of your ${limit}.`);
       }
+      const at = shown({ inputTokens: under + 1 }, settings);
+      expect(at.paused).toBe("user");
+      const atSpend = formatSpend(at.spentUsd, ceiling);
+      expect(steps(atSpend) >= steps(limit), `${under + 1} tokens at $${price}/Mtok at ${text}: ${atSpend} of ${limit}`).toBe(true);
+      expect(noticeText(at, "user", { place: "home" }, NOW, false).line2).toContain(`Today's AI use: ${atSpend} of your ${limit} daily limit.`);
       checked++;
     }
     expect(checked).toBeGreaterThan(4_000);
