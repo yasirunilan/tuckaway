@@ -48,7 +48,7 @@ describe("home's paused notice", () => {
   it("sits between the search box and Recent, with the owner's own use, and leaves the time to the browser", () => {
     const html = draw([pending()], user);
     expect(html).toContain("Reading is paused</p>");
-    expect(html).toContain("Today&#x27;s AI use: $0.30 of your $0.30 daily limit. What you save is kept and read after that, with nothing for you to do.");
+    expect(html).toContain("Today&#x27;s AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway&#x27;s limit is raised. What you save is kept and read after that, with nothing for you to do.");
     expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("Reading is paused"));
     expect(html.indexOf("Reading is paused")).toBeLessThan(html.indexOf(">Recent<"));
     // Never in UTC and never "midnight": the server's render has no time at all.
@@ -126,7 +126,7 @@ describe("home while imported images wait at 80%", () => {
     const html = draw([pending()], imports, { importBacklog: WAITING });
     expect(html).toContain("Reading imported images is paused</p>");
     expect(html).toContain(
-      "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today&#x27;s AI use: $0.24 of your $0.30. They&#x27;re read after that, with nothing for you to do.",
+      "Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today&#x27;s AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway&#x27;s limit is raised. They&#x27;re read after that, with nothing for you to do.",
     );
     expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("Reading imported images is paused"));
     expect(html.indexOf("Reading imported images is paused")).toBeLessThan(html.indexOf(">Recent<"));

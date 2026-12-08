@@ -88,14 +88,17 @@ export async function readOwnBudget(supabase: SupabaseClient, budget: BudgetSett
 /**
  * What the owner's screens are sent about the ceiling. `spentUsd` is the
  * caller's own spend today and `ceilingUsd` their own ceiling. `paused`:
- * `user` their own ceiling is reached, until `resumesAt`, the next UTC
- * midnight as an ISO time, for the page to show in the browser's time zone;
+ * `user` their own ceiling is reached, until `resumesAt` at the latest;
  * `off` their ceiling is 0, so descriptions are switched off rather than
  * paused; `credit` the AI provider said the deployment's account is out of
  * credit, which holds every user back until credit is added; `imports`
  * their spend has reached 80% of their ceiling, so imported images wait
- * until `resumesAt` while everything else is still read (USE-56).
- * `resumesAt` is null except for `user` and `imports`. `importPace`, only
+ * until `resumesAt` at the latest while everything else is still read
+ * (USE-56). `resumesAt`, the next UTC midnight as an ISO time for the page to
+ * show in the browser's time zone, is the latest either pause lasts, not
+ * when reading starts: a raised limit or a lower price ends it at the next
+ * worker run, and reading then starts at the first run after (USE-69). It is
+ * null except for `user` and `imports`. `importPace`, only
  * when it was asked for: how many imported images today and a whole day
  * hold, or null when there is no number to give. No price and no total is
  * ever sent.

@@ -312,8 +312,8 @@ describe("the rest of the schema", () => {
   });
 
   // USE-52 replaced release_job and claim_jobs with longer signatures, and
-  // USE-56 claim_jobs again. The old ones are dropped, never left beside the
-  // new ones with their grants.
+  // USE-56 and USE-69 claim_jobs again. The old ones are dropped, never left
+  // beside the new ones with their grants.
   it("keeps one signature of each replaced queue function, the newest", async () => {
     const functions = await sql`
       select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments
@@ -323,7 +323,7 @@ describe("the rest of the schema", () => {
     expect(functions.map((row) => ({ ...row }))).toEqual([
       {
         name: "claim_jobs",
-        arguments: "p_limit integer, p_global_max integer, p_per_user_max integer, p_visibility_seconds integer, p_item_kinds text[], p_skip_job_ids uuid[], p_skip_background_users uuid[]",
+        arguments: "p_limit integer, p_global_max integer, p_per_user_max integer, p_visibility_seconds integer, p_item_kinds text[], p_skip_job_ids uuid[], p_skip_background_users uuid[], p_skip_users uuid[]",
       },
       {
         name: "release_job",

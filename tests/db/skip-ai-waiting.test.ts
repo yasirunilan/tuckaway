@@ -785,7 +785,7 @@ describe("cross-account (threat 126)", () => {
     const worker = [
       "public.fail_job(uuid, uuid, uuid, text, boolean, bigint, bigint, bigint)",
       "public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean, boolean)",
-      "public.claim_jobs(integer, integer, integer, integer, text[], uuid[], uuid[])",
+      "public.claim_jobs(integer, integer, integer, integer, text[], uuid[], uuid[], uuid[])",
     ];
     for (const fn of [...private_, ...worker]) {
       const [row] = await sql`select has_function_privilege('authenticated', ${fn}, 'execute') as authenticated, has_function_privilege('anon', ${fn}, 'execute') as anon`;
@@ -846,7 +846,7 @@ describe("the catalog", () => {
     };
     expect(await check("public.retry_item(uuid)")).toEqual({ authenticated: true, anon: false, service_role: false });
     // release_job as USE-52 replaced it, and claim_jobs as USE-56 did; their old signatures are gone (tests/db/catalog.test.ts).
-    for (const fn of ["public.fail_job(uuid, uuid, uuid, text, boolean, bigint, bigint, bigint)", "public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean, boolean)", "public.claim_jobs(integer, integer, integer, integer, text[], uuid[], uuid[])"]) {
+    for (const fn of ["public.fail_job(uuid, uuid, uuid, text, boolean, bigint, bigint, bigint)", "public.release_job(uuid, uuid, uuid, text, boolean, integer, bigint, bigint, bigint, boolean, boolean)", "public.claim_jobs(integer, integer, integer, integer, text[], uuid[], uuid[], uuid[])"]) {
       expect(await check(fn)).toEqual({ authenticated: false, anon: false, service_role: true });
     }
     const [insert] = await sql`

@@ -265,6 +265,9 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
         // USE-56: imports held at 80% of their user's ceiling are not taken
         // again in this run; their users' other jobs still are.
         skipBackgroundUsers: [...run.heldImports],
+        // USE-69: users found at their whole ceiling are not taken again in
+        // this run, in either lane; the next run checks their oldest job.
+        skipUsers: [...run.ceilingUsers],
       });
     } catch {
       return settle("queue_error");

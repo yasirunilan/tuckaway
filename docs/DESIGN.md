@@ -4,7 +4,7 @@ Status: 7 December 2026. The design system is set and the sign-in, home, search,
 
 **Chosen direction: Quiet Paper** (team default on the designer's recommendation; the owner may still change it).
 
-Also built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) and [Built in USE-56](#built-in-use-56); and correcting an item's title and tags (USE-50), not yet checked on the owner's phone, see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
+Also built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) and [Built in USE-56](#built-in-use-56); items held at the daily AI limit resuming when room returns, with the pause's time given "at the latest" (USE-69), see [Built in USE-69](#built-in-use-69); and correcting an item's title and tags (USE-50), not yet checked on the owner's phone, see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
 ## How to use this file
 
@@ -2156,6 +2156,8 @@ Not shown: while home is loading (skeleton), in the empty state (there is nothin
 
 When `resumesAt` passes while the page is open, the notice goes and the spinners come back, without an announcement. Items still wait for the worker's next run; their rows say "Reading this page…" as usual.
 
+If the pause ends sooner (USE-69), home doesn't know until it reads the status again, on reload or "Show more". The import page knows at its next check, within 30 seconds. Until then the notice stays on screen. The words are written to stay true while it does: the time is a limit ("at the latest"), and line 2 says the pause can end sooner.
+
 ### Notice layout
 
 | Part | Spec |
@@ -2175,13 +2177,13 @@ Contrast: `pending` on `background` 6.7 to 1 light, 9.3 dark; `muted` 5.6 and 6.
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow | Today's AI use: $0.30 of your $0.30 daily limit. What you save is kept and read after that, with nothing for you to do. |
+| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. What you save is kept and read after that, with nothing for you to do. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
-**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "01:00" in London in summer is "1:00 AM" with a US English browser, and "19:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only in UTC.
+**The time.** `resumesAt` is an instant (the next 00:00 UTC). It is shown in the browser's own time zone and clock style: `Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })`. So "01:00" in London in summer is "1:00 AM" with a US English browser, and "19:00 today" in New York. The day word is "today" when `resumesAt` falls on the browser's current calendar day and "tomorrow" when it falls on the next. It is never further away, so there is no third case. The word "midnight" is never used: it is midnight only in UTC. Since USE-69 the time is followed by "at the latest". Midnight UTC is the latest the pause can last. The pause ends sooner if this Tuckaway's limit is raised or its AI prices are lowered, at the next worker run after the new settings are live. Reading then starts at the first worker run, which comes every 15 minutes, or sooner when a save starts a run. The words never give a time when reading starts again, and never say "not before".
 
-**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow" when it takes over. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
+**Before the browser's clock is known.** Home's first render on the server does not know the browser's time zone (home's relative times have the same limit). The server renders line 1 as "Reading is paused", and the browser adds " until 01:00 tomorrow at the latest" when it takes over. The server never renders "at the latest" on its own. The credit case has no time, so the server renders it whole. The line grows at its end, so the notice rarely changes height. Never render the time in UTC.
 
 **The amounts.** US dollars, written "$" then the number, never "US$" or a currency word. Two decimals ("$0.30", "$1.00"). When the ceiling is not a whole number of cents, such as 0.005, use as many decimals as the ceiling needs, up to 4, for both amounts. The limit is shown exactly as set: the setting takes at most four decimal places, and a finer one is refused as a wrong setting (USE-81). Round today's use **down** (decided by the owner on 8 December 2026, USE-80): one token under $0.30 shows "$0.29 of your $0.30", and one token under a limit of 0.3001 shows "$0.3000 of your $0.3001". So while the limit is not reached, today's use is always shown below the limit, and once it is reached, at or above it. Spending can pass the ceiling a little (threat 110); show it as it is: "$0.32 of your $0.30 daily limit". Do not clamp it.
 
@@ -2204,7 +2206,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Case | Line 1 | Line 2 |
 |---|---|---|
-| User | Reading is paused until 01:00 tomorrow | Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves. You can close this screen. |
+| User | Reading is paused until 01:00 tomorrow at the latest | Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves. You can close this screen. |
 | Off | Reading is turned off | This Tuckaway's daily AI limit is $0, so the 292 waiting won't be described. They're in your list. |
 | Credit | Reading is paused: this Tuckaway's AI credit has run out. | What you save is kept and read once credit is added. |
 
@@ -2214,7 +2216,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - The Waiting count keeps its clock icon. Nothing turns `danger`: waiting is not a failure.
 - Since USE-56, the user case ends its second sentence with the estimate when there is one ("… are read after that by themselves, which may take about 2 days."), and `"imports"` has its own case. See [7. Reading block, imports paused](#7-reading-block-imports-paused).
 
-**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
+**Start page.** The note about earlier imports reads, while paused, with the pause-circle icon in `pending` in place of the spinner: "292 imported images are waiting. Reading is paused until 01:00 tomorrow at the latest." (credit: "292 imported images are waiting. Reading is paused: this Tuckaway's AI credit has run out.") Off: "292 imported images are waiting. Reading is turned off.", with the crossed eye, icon and words both in `muted`, as the off case on home is not amber (the owner's decision of 6 December 2026).
 
 **Running.** No change. Uploads go on at the ceiling, and the page has no verdict until the first check after the uploads end.
 
@@ -2224,14 +2226,14 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit | status, once | Reading paused until 01:00 tomorrow. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
+| A check first reports a pause in this visit | status, once | Reading paused until 01:00 tomorrow at the latest. (or "Reading is paused: this Tuckaway's AI credit has run out." or "Reading is turned off.") |
 | A later check reports reading can go on | none | |
 
 ### Phone, desktop, 320px, 200% text and dark theme
 
 - **Phone.** As above. The notice sits in the top third of a 390 by 844 screen, above the first row.
 - **Desktop.** The 640px column; the notice lines up with "Recent" and the row titles (12px inside the column). The Reading block's notice follows the import page's column.
-- **320px and 200% text.** Lines wrap; the icon stays 20px and top-aligned with line 1; nothing scrolls sideways. Line 2 can reach five lines at 200%; that is accepted, because it is the one place that says why rows wait.
+- **320px and 200% text.** Lines wrap; the icon stays 20px and top-aligned with line 1; nothing scrolls sideways. Line 2 can reach five lines at 200%, about seven since USE-69 added its sentence; that is accepted, because it is the one place that says why rows wait.
 - **Dark theme.** Tokens only: `pending` `#E0B565` and `muted` `#A99F92` on `#1A1714`. Check on the real screen.
 
 ### Do not approximate
@@ -2243,6 +2245,8 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - The search box does not move.
 - Saving is never blocked or slowed and never warns about the ceiling. "Saved" means what it always meant.
 - Spinners stop while paused; the still clock icon stands in.
+- The time is always followed by "at the latest". Never "not before", "from", "at", "by" or any other word that gives a time when reading starts again.
+- No button, link or hint that tells the person to raise the limit. Only whoever runs this Tuckaway can raise it, and no screen has a control for it.
 
 ### Not designed in this issue
 
@@ -2255,6 +2259,13 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 ### Awaiting the owner's decision
 
 - **The wording "limit"** in the copy where the settings and documents say "ceiling". "Limit" is the plainer word for the owner; the developer keeps "ceiling" in code and documents.
+
+### Built in USE-69
+
+Items held at the whole daily limit keep their place and are read at the next worker run after the limit is raised or a price lowered, not only after midnight UTC. Only words changed on screen, built to the tables above and to states 7 to 10 and "Words that are always true" under USE-56. Places the build settles, for the designer's review:
+
+- **" at the latest" is part of the time itself**, so it appears wherever the time does, in both the `"user"` and the `"imports"` pause, and never without a time: not on the server's render, and not when `resumesAt` is missing.
+- **The new sentence is in line 2 on the server's render too**, since line 2 has no time.
 
 ## Big imports leave room for new saves (USE-56)
 
@@ -2362,14 +2373,14 @@ Under `"imports"`, while any image waits, the line under the counts is replaced 
 
 | Element | Text |
 |---|---|
-| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 01:00 tomorrow |
-| Line 2 (`meta`, `muted`) | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
+| Line 1 (`label`, `pending`, after the 20px pause-circle in `pending`) | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 2 (`meta`, `muted`) | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
 
 - One waiting: "The 1 waiting is read after that by itself, which may take about a day."
 - With no estimate, ", which may take about 2 days" is left out.
 - **The time** is worked out and drawn exactly as for the USE-38 notice (its Copy, "The time" and "Before the browser's clock is known"): the browser's own time zone and clock style, "today" or "tomorrow" from the browser's calendar, and on the server's render line 1 stops at "Reading imported images is paused".
 - **The amounts** follow the USE-38 rules: two decimals, or as many as the limit needs up to four, never clamped; the limit shown as set (at most four places, USE-81) and today's use rounded down, so below the limit while it is not reached (USE-80).
-- **The `"user"` case gains the same estimate**, so the page says how long the wait may be whatever pauses it: "Today's AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen." `"off"` and `"credit"` have no estimate and are unchanged.
+- **The `"user"` case gains the same estimate**, so the page says how long the wait may be whatever pauses it: "Today's AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway's limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen." `"off"` and `"credit"` have no estimate and are unchanged.
 - The Waiting count keeps its clock icon, and nothing turns `danger`.
 - When a later check says reading goes on, the lines of state 6 come back.
 
@@ -2379,16 +2390,16 @@ Under `"imports"`, with the pause-circle in `pending` in place of the spinner, a
 
 | Waiting | Text |
 |---|---|
-| 292 | 292 imported images are waiting. Reading them is paused until 01:00 tomorrow. |
-| 1 | 1 imported image is waiting. Reading it is paused until 01:00 tomorrow. |
+| 292 | 292 imported images are waiting. Reading them is paused until 01:00 tomorrow at the latest. |
+| 1 | 1 imported image is waiting. Reading it is paused until 01:00 tomorrow at the latest. |
 
-On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 01:00 tomorrow" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
+On the server's render it reads "292 imported images are waiting. Reading them is paused." and the browser adds " until 01:00 tomorrow at the latest" before the full stop. Under `"user"`, `"off"` and `"credit"`, and with no pause, the note is unchanged.
 
 ### 9. Announcements
 
 | Moment | Region | Text |
 |---|---|---|
-| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 01:00 tomorrow. |
+| A check first reports a pause in this visit, and it is `"imports"` | status, once | Reading imported images paused until 01:00 tomorrow at the latest. |
 | The pause lifts, or later becomes another kind | none | |
 
 - One pause announcement per visit, whatever its kind, as in USE-38. After the `"imports"` one, a later `"user"` changes the notice on screen and says nothing.
@@ -2403,8 +2414,8 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 
 | Element | Text |
 |---|---|
-| Line 1 | Reading imported images is paused until 01:00 tomorrow |
-| Line 2 | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. They're read after that, with nothing for you to do. |
+| Line 1 | Reading imported images is paused until 01:00 tomorrow at the latest |
+| Line 2 | Imported images are read up to 80% of your daily AI limit, so what you save is still read. Today's AI use: $0.24 of your $0.30. The pause can end sooner if this Tuckaway's limit is raised. They're read after that, with nothing for you to do. |
 
 - The time, the server's render and the amounts are as in state 7 above.
 - When the time passes with home open, the notice goes and the import row's spinner comes back, with no announcement, as in USE-38.
@@ -2427,7 +2438,8 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 | "may take about 2 days", "may take several days" | An estimate, said as one. It names no date and no end time, so an estimate that is off, a limit or price changed during the day, or other saves using the room cannot turn it into a broken promise. It is worked out again on every view and check |
 | "Imported images are read up to 80% of your daily AI limit" | The rule itself. "Up to": imports get what other saves leave under 80%, which can be nothing |
 | "what you save is still read", "what you save meanwhile is still read" | Other saves keep the whole limit. While the `"imports"` notice shows, today's use is under 100%; at 100% the `"user"` notice replaces it |
-| "paused until 01:00 tomorrow" | 01:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It ends sooner only if the limit is raised or a price falls during the day, and the next check then removes the notice. It says when the pause ends, never when reading ends |
+| "paused until 01:00 tomorrow at the latest" | 01:00 is the end of the limit's day (00:00 UTC) in the browser's time. Today's use cannot go down before then, so under the current limit and prices the pause cannot last longer. It can end sooner if the limit is raised or a price is lowered, at the next worker run after that (USE-69). Home doesn't check again by itself, so "at the latest" keeps the line true when it is read after the pause has ended. It says when the pause ends at the latest. It never says when reading starts, which is at the first worker run after the pause, or when reading ends |
+| "The pause can end sooner if this Tuckaway's limit is raised" | "Can", not "will": a raise that still leaves today's use at the limit ends nothing. "This Tuckaway's limit", because whoever runs the deployment sets it, and no screen has a control for it. Lower prices can end the pause too. They are not named, because the notice never talks about prices |
 | "are read after that by themselves", "They're read after that, with nothing for you to do" | After the pause, with no action from anyone. No time and no pace is promised |
 | "It goes on by itself after the upload" | Reading runs in the background whether the page is open or not |
 
@@ -2436,7 +2448,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 - **Phone, 375px and 390px.** The note before starting takes three or four lines, and "Import 400 images" follows it directly, in the lower half of the screen for one hand; at 390 by 844 the note and both buttons are on screen together once images are chosen. Home's notice line 1 takes two lines, and the import row's line 3 one line.
 - **Desktop.** The 640px column. The buttons sit side by side, and the note keeps the column's width. Home's notice lines up with "Recent", 12px inside the column.
 - **320px.** Everything wraps under its own indent. Icons keep their size (16px in notes and rows, 20px in the notice) and stay top-aligned with the first line. Nothing scrolls sideways. Line 1 of home's notice takes two or three lines.
-- **200% text.** Notes, notices and row lines grow and wrap, and the icons keep their size. At 320px and 200%, home's notice can reach about ten lines. That is accepted, as USE-38's five lines were: it shows only while imported images wait at 80%, and it is the one place that says why the import row waits.
+- **200% text.** Notes, notices and row lines grow and wrap, and the icons keep their size. At 320px and 200%, home's notice can reach about ten lines, about twelve since USE-69 added its sentence. That is accepted, as USE-38's five lines were: it shows only while imported images wait at 80%, and it is the one place that says why the import row waits.
 - **Dark theme.** Tokens only. Stitch: Home - Imports paused, dark.
 
 ### Accessibility
@@ -2452,7 +2464,7 @@ Shown when `paused` is `"imports"` and imported images wait, so the import row i
 
 - Estimates only as "about a day", "about 2 days" or "several days", always after "may". Never a date, a weekday or a clock time for when reading ends, never a countdown, and never a pace such as "150 a day".
 - A no-break space between the number and "days".
-- The only clock time is when the pause ends, worked out as for the USE-38 notice. Never "midnight" or "UTC", and never a time drawn on the server.
+- The only clock time is the latest the pause can end, worked out as for the USE-38 notice and always followed by "at the latest". Never "midnight" or "UTC", and never a time drawn on the server.
 - No price, token count or cost of an image. Amounts only in the notice: "Today's AI use: $0.24 of your $0.30."
 - No `danger`, error icon or warning triangle, and no "failed", "stopped", "error" or "limit reached", in any of these states.
 - Under `"imports"`, only the import row's icon becomes the clock, and home's notice shows only while imported images wait.
@@ -4482,6 +4494,7 @@ Differences between the renders and this specification. Build to the specificati
 - On the import and home renders, hairlines under section labels run to the screen edges and the status "Importing…" renders red-brown; both follow home and the `pending` token.
 - "Home - Reading paused, daily limit" has an older line 2 ("You've used today's AI limit: …", four lines long). The copy table under [AI spending ceiling](#ai-spending-ceiling-use-38) is the text. The notice's line 1 renders red-brown; it is `pending`.
 - "Import - Reading paused" draws a bookmark icon before the wordmark; there is none. Its notice renders red-brown; it is `pending`.
+- "Home - Reading paused, daily limit", "Import - Reading paused", "Import - Reading paused for imports", "Home - Imports paused, other saves still read" and "Home - Imports paused, dark" show line 1 without "at the latest" and line 2 without "The pause can end sooner if this Tuckaway's limit is raised." The words are in the tables (USE-69).
 - The USE-46 renders were checked by eye for "Export - Ready, 5 parts" and "Export - Part 2 of 5 ready to save" (the connector's `download_file` returns the picture); the others against Stitch's own description. Background renders `#FCF9F4` as everywhere. In "Part 2 of 5 ready to save" the file name under the button is centred; it is left aligned. Summary rows render taller than 48px; 14px padding is the spec. The page behind "Export - Leave confirm" is invented. The weekly-limit render shows "Export without images", which the owner decided on 6 December 2026 to offer.
 - The USE-45 renders were generated from prompts that state the tokens and copy, and were checked against Stitch's own description of each, not yet by eye: the connector could not download their pictures. Check them in Stitch before building; where they differ, this file is the text and the measurements. The page behind each sheet is invented, as on the settings sheets. "Home - Row delete button" is a variant that is not taken; build nothing from it.
 

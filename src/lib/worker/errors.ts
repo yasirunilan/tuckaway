@@ -34,7 +34,10 @@ export type WorkerErrorCode =
  * because the failure says nothing about the item (a wrong AI setting).
  * `notBeforeSeconds`: the job is not claimed again sooner than this.
  * `nextUtcDay`: the job waits for the next UTC midnight, when a daily AI
- * ceiling lifts; the database picks the time.
+ * ceiling lifts; the database picks the time. Only the fallback for a job
+ * held at a ceiling whose user the run's list has no room for: any other
+ * such job keeps its place, and the run's later claims leave its user out
+ * (USE-56, USE-69).
  * `countConfigAnswer`: the run found the wrong-setting answer to be about
  * the item (USE-52), and the database counts it; at the fifth the job and its
  * item fail. Only with the attempt given back and no wait.

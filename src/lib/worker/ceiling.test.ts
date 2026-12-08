@@ -12,8 +12,10 @@ import type { ClaimedJob, JobRelease, JobResult, Queue, TokenUsage } from "./que
 import { runWorker } from "./run";
 
 // USE-38: the daily AI ceiling, one for each user, and AI credit that has run
-// out, as the worker meets them. The database's side (the sums, the
-// next-day release, the credit record) is in tests/db/budget.test.ts.
+// out, as the worker meets them. Since USE-69 a job held at the ceiling keeps
+// its place, and the run leaves its user out of later claims. The database's
+// side (the sums, the release, the credit record) is in tests/db/budget.test.ts
+// and tests/db/ceiling-keeps-place.test.ts.
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ALICE = uuid(901);
@@ -25,7 +27,9 @@ type CreditState = Parameters<Queue["recordCredit"]>[0];
 
 /**
  * An in-memory queue whose ceiling check answers from `answer`, given the
- * job's user and how many checks that user has had.
+ * job's user and how many checks that user has had. A claim leaves out the
+ * users it is told to, as the database does, and a released job is not
+ * claimed again.
  */
 function ceilingQueue(owners: string[], answer: (userId: string, nth: number) => Answer, credit: { fails?: boolean } = {}) {
   const pending: ClaimedJob[] = owners.map((userId, index) => ({
@@ -42,11 +46,13 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
   const releases: { job: ClaimedJob; release: JobRelease }[] = [];
   const checks: Check[] = [];
   const credits: CreditState[] = [];
-  let claims = 0;
+  const claims: { skipUsers: string[]; taken: ClaimedJob[] }[] = [];
   const queue: Queue = {
-    async claimJobs({ limit }) {
-      claims++;
-      return pending.splice(0, limit);
+    async claimJobs({ limit, skipUsers }) {
+      const taken = pending.filter((job) => !skipUsers.includes(job.userId)).slice(0, limit);
+      for (const job of taken) pending.splice(pending.indexOf(job), 1);
+      claims.push({ skipUsers: [...skipUsers], taken });
+      return taken;
     },
     async loadItem(job) {
       return { id: job.itemId, userId: job.userId, kind: "note", sourceUrl: null, filePath: null, userNote: "a note", skipAi: false };
@@ -77,7 +83,7 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
       if (credit.fails) throw new Error("database down");
     },
   };
-  return { queue, completed, releases, checks, credits, claims: () => claims };
+  return { queue, completed, releases, checks, credits, claims, unclaimed: pending };
 }
 
 /** A note enricher that counts its calls. */
@@ -128,7 +134,7 @@ async function run(
 const NO_TOKENS = { aiInputTokens: 0, aiOutputTokens: 0, embeddingTokens: 0 };
 
 describe("the ceiling at the start of a job", () => {
-  it("makes no enricher, describe or embed call, and holds the job to the next UTC day with its attempt given back", async () => {
+  it("makes no enricher, describe or embed call, and holds the job in its place with its attempt given back", async () => {
     const memory = ceilingQueue([ALICE], () => "user");
     const { result, enriched, calls, lines } = await run(memory);
 
@@ -136,8 +142,11 @@ describe("the ceiling at the start of a job", () => {
     expect(calls).toEqual({ describe: 0, embed: 0 });
     expect(memory.completed).toEqual([]);
     expect(memory.releases).toHaveLength(1);
-    expect(memory.releases[0].release).toEqual({ code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0, nextUtcDay: true, ...NO_TOKENS });
+    // No wait and not the next UTC day: the job keeps its place (USE-69).
+    expect(memory.releases[0].release).toEqual({ code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0, ...NO_TOKENS });
     expect(memory.checks).toEqual([{ userId: ALICE, pending: NO_TOKENS, budget: FAR_CEILINGS, line: "whole" }]);
+    // The next claim leaves her out, so the run never takes the job again.
+    expect(memory.claims.map((claim) => claim.skipUsers)).toEqual([[], [ALICE]]);
     // A user's own ceiling does not stop the run.
     expect(result).toMatchObject({ status: "ok", claimed: 1, released: 1 });
     expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", outcome: "released", errorCode: "ai_ceiling_user" }));
@@ -162,7 +171,8 @@ describe("the ceiling reached while the page was fetched", () => {
 
     expect(enriched).toHaveLength(1);
     expect(calls).toEqual({ describe: 0, embed: 0 });
-    expect(memory.releases[0].release).toMatchObject({ code: "ai_ceiling_user", nextUtcDay: true, giveBackAttempt: true });
+    expect(memory.releases[0].release).toMatchObject({ code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0 });
+    expect(memory.releases[0].release).not.toHaveProperty("nextUtcDay");
   });
 
   it("fails closed there too", async () => {
@@ -188,19 +198,34 @@ describe("the embed step", () => {
 });
 
 describe("one user's ceiling and another user", () => {
-  it("holds the first user's jobs and describes the second's in the same round", async () => {
-    const memory = ceilingQueue([ALICE, BOB, ALICE], (user) => (user === ALICE ? "user" : "open"));
+  it("holds the first user's job, describes the second's in the same round, and never claims the first user's other job", async () => {
+    const memory = ceilingQueue([ALICE, BOB, ALICE, BOB], (user) => (user === ALICE ? "user" : "open"));
     const { result, calls } = await run(memory, { runConcurrency: 2 });
 
-    expect(memory.completed.map(({ job }) => job.userId)).toEqual([BOB]);
-    expect(memory.releases.map(({ job, release }) => [job.userId, release.code])).toEqual([
-      [ALICE, "ai_ceiling_user"],
-      [ALICE, "ai_ceiling_user"],
-    ]);
-    expect(calls).toEqual({ describe: 1, embed: 1 });
-    // The run remembers Alice: her second job is held without asking again.
+    expect(memory.completed.map(({ job }) => job.jobId)).toEqual([uuid(1), uuid(3)]);
+    expect(memory.releases.map(({ job, release }) => [job.jobId, release.code])).toEqual([[uuid(0), "ai_ceiling_user"]]);
+    expect(calls).toEqual({ describe: 2, embed: 2 });
+    // Every claim after the first leaves Alice out; Bob is claimed as before.
+    expect(memory.claims.map((claim) => claim.skipUsers)).toEqual([[], [ALICE], [ALICE]]);
+    expect(memory.claims.map((claim) => claim.taken.map((job) => job.jobId))).toEqual([[uuid(0), uuid(1)], [uuid(3)], []]);
+    expect(memory.unclaimed.map((job) => job.jobId)).toEqual([uuid(2)]);
     expect(memory.checks.filter((check) => check.userId === ALICE)).toHaveLength(1);
-    expect(result).toMatchObject({ status: "ok", claimed: 3, done: 1, released: 2 });
+    expect(result).toMatchObject({ status: "ok", claimed: 3, done: 2, released: 1 });
+  });
+
+  it("holds a job of the same round in its place without asking the database again", async () => {
+    // Alice's two jobs start together. The first check finds her at the
+    // ceiling; the second, made at the same moment, still says open. The
+    // second job's next check, before its describe call, is the run's memory.
+    const memory = ceilingQueue([ALICE, ALICE], (_user, nth) => (nth === 0 ? "user" : "open"));
+    const { calls } = await run(memory, { runConcurrency: 2 });
+
+    expect(calls.describe).toBe(0);
+    expect(memory.checks).toHaveLength(2);
+    expect(memory.releases.map(({ release }) => release)).toEqual([
+      { code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0, ...NO_TOKENS },
+      { code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0, ...NO_TOKENS },
+    ]);
   });
 });
 
@@ -265,7 +290,7 @@ describe("wrong budget settings", () => {
     const { result, lines } = await run(memory, { readBudget: () => readBudgetSettings({ AI_DAILY_CEILING_PER_USER_USD: value }) });
 
     expect(result).toMatchObject({ status: "ai_config", claimed: 0 });
-    expect(memory.claims()).toBe(0);
+    expect(memory.claims).toEqual([]);
     expect(lines).toContainEqual({ event: "ai_settings_wrong", step: "budget", setting: "ai_daily_ceiling_per_user_usd" });
     expect(JSON.stringify(lines)).not.toContain(value);
   });
@@ -276,7 +301,7 @@ describe("wrong budget settings", () => {
       readBudget: () => readBudgetSettings({ AI_DESCRIBE_PROVIDER: "anthropic", AI_DESCRIBE_MODEL: "some-other-model" }),
     });
     expect(result.status).toBe("ai_config");
-    expect(memory.claims()).toBe(0);
+    expect(memory.claims).toEqual([]);
     expect(lines).toContainEqual({ event: "ai_settings_wrong", step: "budget", setting: "ai_describe_input_price_per_mtok" });
   });
 

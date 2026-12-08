@@ -43,7 +43,7 @@ describe("the import start page's note about earlier imports", () => {
       createElement(Reading, { skipAi: false, saved: 388, reading, pause: { budget: user, paused: "user", now: NOW, inBrowser: false } }),
     );
     expect(paused).toContain("Reading is paused</p>");
-    expect(paused).toContain("Today&#x27;s AI use: $0.30 of your $0.30 daily limit. The 292 waiting are read after that by themselves. You can close this screen.");
+    expect(paused).toContain("Today&#x27;s AI use: $0.30 of your $0.30 daily limit. The pause can end sooner if this Tuckaway&#x27;s limit is raised. The 292 waiting are read after that by themselves. You can close this screen.");
     expect(paused).not.toContain("Leave this screen open");
     expect(paused).toContain("Waiting");
     expect(paused).not.toContain("text-danger");

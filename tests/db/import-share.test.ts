@@ -337,22 +337,23 @@ describe("the share", () => {
     expect(await statusOf([image])).toEqual(["ready"]);
   });
 
-  it("at the whole ceiling, holds a note to the next UTC midnight while the images keep their place", async () => {
+  it("at the whole ceiling, holds a note in its place, and the images keep theirs (USE-69)", async () => {
     await setSpend(a, DOLLAR);
     const images = await addImported(a, await newImport(a), 2);
     const note = await sessionNote(a);
     const before = await jobsOf(images);
+    const [noteBefore] = await jobsOf([note]);
 
-    const { meter } = await workerRun();
+    const { meter, claims } = await workerRun();
 
     expect(meter.describe).toHaveLength(0);
     const [held] = await jobsOf([note]);
-    const [{ midnight }] = await sql`select (date_trunc('day', now() at time zone 'utc') + interval '1 day') at time zone 'utc' as midnight`;
-    expect(held).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_ceiling_user" });
-    expect(held.run_after.getTime()).toBeGreaterThanOrEqual(new Date(midnight).getTime());
+    // No wait and not the next UTC midnight: the same place in line.
+    expect(held).toMatchObject({ status: "queued", attempts: 0, last_error: "ai_ceiling_user", run_after: noteBefore.run_after });
+    expect(claims.slice(1).every((claim) => claim.options.skipUsers.includes(a.id))).toBe(true);
     // The images keep their place and their attempts. The first claim took the
-    // note and the first image together; after that, 100% being past 80%, the
-    // run left the account's images out, so the second was never claimed.
+    // note and the first image together; after that the run left every job of
+    // the account out, so the second was never claimed.
     const after = await jobsOf(images);
     expect(after.map((job) => ({ status: job.status, attempts: job.attempts, run_after: job.run_after }))).toEqual(
       before.map((job) => ({ status: "queued", attempts: 0, run_after: job.run_after })),
