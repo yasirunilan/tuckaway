@@ -4680,7 +4680,7 @@ The rest of the section is unchanged. Line 2 is in [1. Settings, the "New items"
 
 These settle what the spec above left open. Each needs the designer's review.
 
-- **The limits are "Try again"'s, counted together with it:** 3 reads again of one item in any 24 hours and 50 a day for the account (UTC), whether by "Try again" or "Analyze this". This is the recommendation, awaiting the owner's decision; the limit line is written to stay true either way.
+- **The limits are "Try again"'s, counted together with it:** 3 reads again of one item in any 24 hours and 50 a day for the account (UTC), whether by "Try again" or "Analyze this". Decided on 8 December 2026. The limit line is true for these limits.
 - **An item saved "don't analyze" gets one more press than an item the setting stopped.** The per-item count leaves out an item's first reading, exactly as for "Try again". For an item the setting stopped, that is the job its save queued, so it can be analyzed three times in 24 hours. For an item saved "don't analyze", which had no job, its first analyze is its first reading, so it can be analyzed four times. The limit line is true for both.
 - **A `ready` or `failed` answer whose read then fails** shows that read's answer as every other read on the page does: the not-found screen, the out-of-date notice, the signed-out line, or "Couldn't start" for no answer. Only the read after no usable answer keeps its own answer back.
 
