@@ -262,8 +262,9 @@ describe("signImageLink", () => {
 
 // The item path reads with the owner's own session and nothing else. Lint
 // already refuses the service client outside the worker; this also keeps the
-// worker (but for the retry route's one import that starts a run after its
-// reply), the fetcher and the AI adapter out of everything the page loads.
+// worker (but for the retry and analyze routes' one import that starts a run
+// after their reply), the fetcher and the AI adapter out of everything the
+// page loads.
 describe("the item code", () => {
   const root = fileURLToPath(new URL("../../..", import.meta.url));
   const under = (directory: string) =>
@@ -276,13 +277,13 @@ describe("the item code", () => {
       .split("\n")
       .filter((line) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(line))
       .join("\n");
-  // The one exception (USE-26): an accepted retry starts a worker run once its
-  // reply is on its way. The retry route may name the worker in this one
-  // import and nowhere else; the module it names loads the worker only after
-  // the reply (src/lib/worker/after-reply.test.ts).
-  const RETRY_ROUTE = "src/app/api/items/[id]/retry/route.ts";
+  // The exceptions (USE-26, USE-61): an accepted retry or analyze starts a
+  // worker run once its reply is on its way. Those two routes may name the
+  // worker in this one import and nowhere else; the module it names loads the
+  // worker only after the reply (src/lib/worker/after-reply.test.ts).
+  const RUN_ROUTES = ["src/app/api/items/[id]/analyze/route.ts", "src/app/api/items/[id]/retry/route.ts"];
   const RUN_AFTER_REPLY = 'import { startRunAfterReply } from "@/lib/worker/after-reply";';
-  const withoutRunAfterReply = (name: string, code: string) => (name === RETRY_ROUTE ? code.replace(RUN_AFTER_REPLY, "") : code);
+  const withoutRunAfterReply = (name: string, code: string) => (RUN_ROUTES.includes(name) ? code.replace(RUN_AFTER_REPLY, "") : code);
 
   it("is found by this test", () => {
     const names = files.map((file) => file.slice(root.length));
@@ -316,10 +317,10 @@ describe("the item code", () => {
     }
   });
 
-  it("starts a worker run from the retry route only, through the one after-reply import", () => {
+  it("starts a worker run from the retry and analyze routes only, through the one after-reply import", () => {
     const users = files.filter((file) => /lib\/worker/.test(codeOf(file))).map((file) => file.slice(root.length));
-    expect(users).toEqual([RETRY_ROUTE]);
-    expect(codeOf(join(root, RETRY_ROUTE))).toContain(RUN_AFTER_REPLY);
+    expect(users.sort()).toEqual(RUN_ROUTES);
+    for (const route of RUN_ROUTES) expect(codeOf(join(root, route))).toContain(RUN_AFTER_REPLY);
   });
 });
 

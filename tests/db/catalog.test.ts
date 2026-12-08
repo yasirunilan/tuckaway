@@ -161,6 +161,7 @@ describe("the rest of the schema", () => {
   // alphabetical order.
   const API_FUNCTIONS = [
     { name: "ai_budget_for_me", arguments: "", definer: true },
+    { name: "analyze_item", arguments: "p_item_id uuid", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "correct_item", arguments: "p_item_id uuid, p_title text, p_tags_added text[], p_tags_removed text[]", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
@@ -173,8 +174,9 @@ describe("the rest of the schema", () => {
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
-  // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts). Never a user.
-  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], check_import: ["p_import_id"], delete_item: ["p_item_id"], correct_item: ["p_item_id"] };
+  // tests/db/imports.test.ts, tests/db/delete.test.ts, tests/db/correct.test.ts,
+  // tests/db/analyze.test.ts). Never a user.
+  const UUID_PARAMETERS: Record<string, string[]> = { retry_item: ["p_item_id"], analyze_item: ["p_item_id"], check_import: ["p_import_id"], delete_item: ["p_item_id"], correct_item: ["p_item_id"] };
 
   it("exposes exactly the reviewed functions to signed-in users", async () => {
     const functions = await sql`

@@ -94,7 +94,7 @@ async function ask<Own extends string = never>(
   fetcher: Fetcher,
   method: "GET" | "POST" | "DELETE" | "PATCH",
   id: string,
-  suffix: "" | "/text" | "/image-link" | "/retry",
+  suffix: "" | "/text" | "/image-link" | "/retry" | "/analyze",
   owner: string,
   own: readonly Own[] = [],
   payload = "{}",
@@ -168,6 +168,32 @@ export async function retryItem(fetcher: Fetcher, id: string, owner: string): Pr
   const result = RETRY_RESULTS.find((word) => word === reply.body.result);
   if (!result) return "failed";
   return result === "ready" ? "ready" : "waiting";
+}
+
+/**
+ * Why "Analyze this" did not start, beyond the refusals every item request
+ * can get (USE-61). Nothing was written or sent for any of them.
+ * - `setting_on`: "Don't analyze new items" is on.
+ * - `busy`: a read of this item is still finishing.
+ * - `analyze_limit`: the item's or the account's limit, shared with "Try again".
+ */
+export type AnalyzeRefusal = "setting_on" | "busy" | "analyze_limit";
+
+const ANALYZE_RESULTS = ["queued", "already_pending", "ready", "failed"] as const;
+
+/**
+ * Ask for an item that was not analyzed to be analyzed. `waiting`: it was
+ * queued, or was waiting already. `changed`: it is no longer a ready item
+ * marked "don't analyze" (analyzed, or failed), so the page reads it again.
+ * `failed` is no usable answer, a server error included: the page reads the
+ * item before it says anything.
+ */
+export async function analyzeItem(fetcher: Fetcher, id: string, owner: string): Promise<"waiting" | "changed" | Refusal | AnalyzeRefusal> {
+  const reply = await ask<AnalyzeRefusal>(fetcher, "POST", id, "/analyze", owner, ["setting_on", "busy", "analyze_limit"]);
+  if (typeof reply === "string") return reply;
+  const result = ANALYZE_RESULTS.find((word) => word === reply.body.result);
+  if (!result) return "failed";
+  return result === "queued" || result === "already_pending" ? "waiting" : "changed";
 }
 
 /**

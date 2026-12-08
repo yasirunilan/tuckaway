@@ -8,6 +8,8 @@ Also built: big screenshot imports that leave room in the day for new saves, wit
 
 Built in USE-57 (PR #89) and reviewed by the designer on 8 December 2026 at f1bed33: the built screen matches [Where a link led (USE-57)](#where-a-link-led-use-57).
 
+Built in USE-61, not yet reviewed by the designer in the built screens: "Analyze this" on a ready item that was not analyzed, and Settings line 2 pointing to it, see [Analyze this (USE-61)](#analyze-this-use-61).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -1031,7 +1033,7 @@ Order for every kind:
 6. Summary
 7. Tags
 8. Read text: "Text from the page" or "Text in the image"
-9. Not-analyzed line (items saved with "don't analyze"), in place of 6 to 8
+9. Not-analyzed paragraph (items marked "don't analyze"), in place of 6 and 8, with "Analyze this" on a ready item (USE-61)
 10. "Delete item", after a hairline, in every status (USE-45)
 
 | Kind | Ready | Pending | Failed | Not analyzed |
@@ -1205,7 +1207,7 @@ The failed and not-analyzed paragraphs change once the owner gives the item a ti
 ### Headings, names and focus
 
 - Headings: the title is the only `h1`. Each section label is an `h2`. The link block and the image block each start with a visually hidden `h2`, "Link" and "Image".
-- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45). USE-50 (designed, not built) puts "Edit title and tags" straight after "Back". USE-57 (built and reviewed) adds the address a link led to, with its own controls after "Copy link"; see [its screen readers and focus](#screen-readers-and-focus).
+- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Analyze this" (or "Open Settings" while it is paused, USE-61), then "Delete item" (USE-45). USE-50 (designed, not built) puts "Edit title and tags" straight after "Back". USE-57 (built and reviewed) adds the address a link led to, with its own controls after "Copy link"; see [its screen readers and focus](#screen-readers-and-focus).
 
 | Control | Name a screen reader hears |
 |---|---|
@@ -1264,11 +1266,11 @@ Not rendered. From 768px the page sits in the same 640px centred column as home.
 - No control is shown that does nothing on the page it is on. Save shows on home only.
 - No attribute ever carries saved data.
 - The tab title never holds the item's title.
-- No share or "don't analyze" control, and no menu that would hold one. The one edit control is "Edit title and tags" under the header, for the title and tags only (USE-50, designed, not built). The one delete control is "Delete item" at the end of the page, as in [Delete an item](#delete-an-item-use-45).
+- No share control, and no control that marks an item "don't analyze". The one analysis control is "Analyze this" under the not-analyzed paragraph of a ready item (USE-61). No menu that would hold any of them. The one edit control is "Edit title and tags" under the header, for the title and tags only (USE-50, designed, not built). The one delete control is "Delete item" at the end of the page, as in [Delete an item](#delete-an-item-use-45).
 
 ### Not designed in this issue
 
-Deleting an item (designed since in [Delete an item](#delete-an-item-use-45)); editing the note, title, summary or tags (the title and tags designed since in [USE-50](#correcting-an-items-title-and-tags-use-50)); changing "don't analyze" after saving; sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
+Deleting an item (designed since in [Delete an item](#delete-an-item-use-45)); editing the note, title, summary or tags (the title and tags designed since in [USE-50](#correcting-an-items-title-and-tags-use-50)); marking an item "don't analyze" after saving (analyzing a not-analyzed item is designed in [USE-61](#analyze-this-use-61)); sharing; related items; tags as filters; a button that copies the note or the read text; a preview picture for links; the page updating by itself when an item becomes ready; returning to the item after signing in again.
 
 ### Open points for this issue
 
@@ -3143,7 +3145,7 @@ Examples: "Part 2 of 5 is ready to save. 3 images couldn't be downloaded. 2 imag
 
 Turning on "Don't analyze new items" now also covers items still waiting to be read: each becomes "Not analyzed" at once, and the rest of an import already in progress is not analyzed either. While the setting is on, "Try again" on a failed item is paused. Turning the setting off later changes nothing already saved: items stopped this way stay "Not analyzed". The architect's plan is in USE-54 ("Agent notes: architect's plan"); its section 8 lists the nine states covered here.
 
-The owner decided on 6 December 2026 that turning the setting on also stops the rest of an import in progress, and that items stopped this way stay "Not analyzed" after the setting is turned off, with a warning in Settings. A later issue, USE-61 ("Analyze this" on a single item), will add a way back. Nothing in the app mentions it until it exists.
+The owner decided on 6 December 2026 that turning the setting on also stops the rest of an import in progress, and that items stopped this way stay "Not analyzed" after the setting is turned off, with a warning in Settings. The way back for one item at a time is "Analyze this" on its page: see [Analyze this (USE-61)](#analyze-this-use-61). Settings line 2 points to it.
 
 Stitch: Settings - New items, covers waiting items; Item - Image, not analyzed; Import - Running, analysis stopped. All phone width, light theme. "Item - Link, failed, trying again paused" timed out twice in Stitch (see the housekeeping list under [Stitch project](#stitch-project)); it changes one block of the existing "Item - Link, failed" screen and is specified here in words. The other states are in the tables below, in words.
 
@@ -3173,7 +3175,7 @@ Stitch: Settings - New items, covers waiting items. Layout, sizes and behaviour 
 | Section label | New items (unchanged) |
 | Switch label | Don't analyze new items (unchanged) |
 | Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. (unchanged) |
-| Helper, line 2 (`meta`, `muted`, 4px below) | Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them. While it's on, “Try again” is paused for items that couldn't be read. |
+| Helper, line 2 (`meta`, `muted`, 4px below) | Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them: use “Analyze this” on an item's page for that. While it's on, “Try again” and “Analyze this” are paused. (USE-61) |
 
 - The same line 2 shows whether the switch is on or off, so the owner reads what turning it on does before pressing it.
 - While saving, line 2 reads "Saving…", as today.
@@ -3295,8 +3297,8 @@ Nothing new to draw.
 
 ### Do not approximate
 
-- Settings line 2 word for word: waiting items and the rest of an import are stopped, turning it off later doesn't analyze them, and "Try again" is paused.
-- No words that promise turning the setting off will make a failed read work, and no mention of analyzing a single item until USE-61 is built.
+- Settings line 2 word for word: waiting items and the rest of an import are stopped, turning it off later doesn't analyze them, "Analyze this" on an item's page does, and "Try again" and "Analyze this" are paused (USE-61).
+- No words that promise turning the setting off will make a failed read work, or that it analyzes anything by itself. The one mention of analyzing a single item is Settings line 2's pointer to "Analyze this".
 - The paused state replaces the button. It is never a disabled "Try again".
 - "Not started." only after a press.
 - The "Not analyzed" paragraphs without "as you chose when saving", and without a claim that nothing was sent.
@@ -4097,7 +4099,7 @@ Today the tags section shows on ready, analyzed items only. It now shows wheneve
 6. Summary
 7. Tags, in every status, when there are any
 8. Read text
-9. Not-analyzed paragraph, in place of 6 and 8 (no longer of 7)
+9. Not-analyzed paragraph, in place of 6 and 8 (no longer of 7), with "Analyze this" on a ready item (USE-61)
 10. "Delete item"
 
 | Kind | Ready | Pending | Failed | Not analyzed |
@@ -4538,6 +4540,150 @@ A match in either address comes back as the reason `link` (plan section 3), and 
 
 Designer's decisions, which the owner may still change: the main button opening the saved address; hosts in both buttons when there are two; the lead-in and the caveat; keeping "the link" in search.
 
+## Analyze this (USE-61)
+
+Built in USE-61, not yet reviewed by the designer in the built screens. A ready item marked "don't analyze", whether the owner chose it when saving or the setting stopped it while it waited (USE-54), offers "Analyze this" on its page. One press sends that one item to be read, in the normal way. This adds one control and its states to a block that already exists; the layout does not change otherwise. There is no Stitch render: the spec is complete in words. Copy in quotes and tables is exact.
+
+### Decisions
+
+- **Placement: with the "Not analyzed" paragraph.** The paragraph says what is missing. The words about what analyzing sends, and the button, go directly under it. Cause, consequence and action then sit together, as the failed paragraph and "Try again" do.
+- **Visible label "Analyze this". A screen reader hears "Analyze this page", "Analyze this image" or "Analyze this note".** The kind word is visually hidden text inside the button, so the name starts with the visible words and a voice command for "Analyze this" finds it.
+- **No confirmation step.** The press is the choice. The consequence is stated in plain words directly above the button, so the owner reads it before pressing. "Delete item" has a confirmation because it destroys data; this press does not.
+- **The sending line names the AI provider and what is sent. It does not mention the daily AI limit.** Every save counts toward that limit, and the app never says so when saving. The item page also doesn't know where the account stands. When the limit is reached, the job keeps its place and home's "Reading paused" notice explains the wait (USE-38 and USE-69).
+- **Every refusal starts with "Not started."** so the owner knows nothing was sent. This covers setting_on, busy and limit.
+- **Before "Couldn't start", the page reads the item once** (as USE-50 does before "Couldn't save"). A lost answer could hide a press that did queue the item.
+- **Settings line 2 points to "Analyze this".** It still says, truthfully, that turning the setting off doesn't analyze anything by itself.
+
+| Placement variant | Verdict |
+|---|---|
+| A. Sending line and button under the "Not analyzed" paragraph | **Taken** |
+| B. A status-like block under the header, where pending and failed show | Not taken. It puts an AI action at the top of a page whose owner chose privacy, which reads as a nag, and it is far from the paragraph that explains it |
+| C. A link in the metadata line next to "Not analyzed" | Not taken. The target would be small, and an action would be mixed into a line of facts |
+
+### A. Layout (ready item, marked "don't analyze", setting off or unreadable)
+
+The existing not-analyzed block, after its hairline, with two new parts:
+
+| Part | Spec |
+|---|---|
+| Paragraph | Unchanged: `body-sm`, `muted`, the USE-50 table of words |
+| Sending line | 8px below. `meta`, `muted`, no icon, a plain `p`. Fixed words, per kind (below) |
+| Button | 16px below the sending line. Outlined button, exactly like "Try again": 48px tall, as wide as its label, left aligned. No icon. On desktop the same, in the 640px column |
+| Lines under the button | 8px below. The same always-present `role="alert"` region as "Try again". Error icon and text in `label` size, `danger` (`ErrorLine`). For signed out, `SignedOut` |
+
+"Delete item" follows after its hairline, as before. It shows only when the status is `ready` and the item is marked "don't analyze". Pending items, failed items (a failed item marked "don't analyze" included, which stays as built), and analyzed items do not get it.
+
+| Kind | Sending line |
+|---|---|
+| Link | Analyzing sends the page's address and text to an AI provider to write a summary and tags. |
+| Image | Analyzing sends the image to an AI provider to write a summary and tags and to read any text in it. |
+| Note | Analyzing sends the note to an AI provider to write a summary and tags. |
+
+| Element | Text |
+|---|---|
+| Button, visible | Analyze this |
+| Button, accessible name | Analyze this page / Analyze this image / Analyze this note. The visible words, then " page", " image" or " note" as visually hidden text inside the button, not `aria-label` |
+| Button while starting | Starting… |
+
+### B. Setting on when the page is drawn
+
+`RetryPaused`'s layout, with its own sentence, built as one `Paused` component that both use. It replaces both the sending line and the button. It sits 16px below the paragraph, in a wrapper with `tabIndex={-1}` and no outline: a 16px crossed-eye icon in `muted`, the sentence in `body-sm` `muted`, then the "Open Settings" link 4px below. It is not `danger`.
+
+| Element | Text |
+|---|---|
+| Sentence | Analyzing is paused while “Don't analyze new items” is on: it would send this item to an AI provider. |
+| Link | Open Settings |
+
+- It never promises what turning the setting off would do.
+- If the setting could not be read, the button is drawn as in A. A press answered `setting_on` goes to the `setting_on` row of C.
+
+### C. Every answer to a press
+
+While starting, the button reads "Starting…" for at least 600ms. It carries `aria-disabled` and keeps focus. Two quick presses send one request.
+
+| Answer | What shows | Said (page status region, polite) | Focus |
+|---|---|---|---|
+| `queued` or `already_pending` | The item as pending and no longer marked: the pending block under "Edit title and tags", with "Reading this page…" (or image, note), the pending paragraph and "Check now". The metadata line loses "Not analyzed". The paragraph, the sending line and the button go. The owner's title, tags and note stay | Reading this page… / Reading this image… / Reading this note… | "Check now", in the same task as the button goes, before paint |
+| `ready` (already analyzed, from a stale tab) | The page reads the item again and shows it | Ready | The title |
+| `ready`, and the read shows it is still not analyzed (a race with the setting) | The button reads "Analyze this" again. Nothing else changes | Not analyzed | Stays on the button |
+| `ready` or `failed`, and the read finds it pending | The pending block, as for `queued` | Reading this page… (or image, note) | "Check now" |
+| `failed` | The page reads the item again and shows the failed block, with "Try again", the paused sentence, or neither, as built | Couldn't read this page / image / note | "Try again". If retry is paused, the paused wrapper. If there is neither, the title |
+| `setting_on` | The sending line and the button are replaced by block B, with "Not started." at the start of the sentence. The item is unchanged and the page does not reload | Nothing. The focused text is read out once | The wrapper of block B |
+| `busy` | The button returns, enabled. The line goes under it | Through the alert region | Stays on the button |
+| `limit` (429 `analyze_limit`) | The button returns, enabled. The line goes under it | Through the alert region | Stays on the button |
+| No usable answer, none in time, or 5xx | First the read below. If it does not find the item started, the button returns with the "couldn't start" line | Through the alert region | Stays on the button |
+| Signed out (including a sign-in still missing its second step) | The signed-out message and "Sign in again" go under the button | Through the alert region | Stays on the button |
+| `not_found` | The not-found screen, as for every press on the item page | — | As before |
+| `account_changed` | Home's out-of-date notice, whose paragraph gains " This item wasn't changed." (`notChanged`). It is true: nothing was written or sent | — | As before |
+
+**The read before "Couldn't start".** After no usable answer or a 5xx, the page reads the item once, with its usual wait.
+- If the item is no longer not analyzed (pending, ready and analyzed, or failed), the page shows it as the matching row above.
+- If the item is still not analyzed, or the read fails, the page shows the "couldn't start" line.
+- If the read meets an ended session, another account or a deleted item, its answer is not shown. The next press meets the same answer and shows it.
+- A second press after a press that did queue answers `already_pending`, so the page then shows the pending block.
+
+| Element | Text |
+|---|---|
+| Refused, setting on | Not started. Analyzing is paused while “Don't analyze new items” is on: it would send this item to an AI provider. |
+| Busy | Not started. An earlier read of this item is still finishing. Try again in a few minutes. |
+| Limit | Not started. Items can be sent for reading only so often, and the limit has been reached for now. Try again in 24 hours. |
+| No answer, or server error | Couldn't start. Check your connection and try again. |
+| Signed out | You've been signed out. Sign in again to continue. / Sign in again (link) |
+
+**Why the limit line stays true.** It does not say whose count was used up: this item's, the account's, or the count shared with "Try again". "Sent for reading" covers both retrying and analyzing. "Try again in 24 hours" is always enough: the per-item count looks back 24 hours, and the account count resets at 00:00 UTC. It stays true as long as any limit uses windows of at most 24 hours or one UTC day.
+
+**The route's fixed `message`s**, for other callers; the page uses its own words above:
+
+| Code | Message |
+|---|---|
+| 409 `setting_on` | Analyzing is paused while “Don't analyze new items” is on. |
+| 409 `busy` | An earlier read of this item is still finishing. |
+| 429 `analyze_limit` | The limit for sending items to be read has been reached for now. |
+| 500 `server_error` | Analyzing could not be started. Try again. |
+
+### D. Settings, "New items", helper line 2
+
+The rest of the section is unchanged. Line 2 is in [1. Settings, the "New items" note](#1-settings-the-new-items-note):
+
+> Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them: use “Analyze this” on an item's page for that. While it's on, “Try again” and “Analyze this” are paused.
+
+### E. Elsewhere, nothing new to draw
+
+- **Home and search rows:** unchanged, with no button on rows. After a `queued` press, going back shows the row as pending without "Not analyzed", through the existing `noteSeen`. Once the item is analyzed, the search reason line follows the existing rules.
+- **"Edit title and tags":** unchanged. The owner's title and tags are kept through the analysis (decision 92).
+- **Link block:** a final address may appear after the read (USE-57). Nothing new.
+- **Pending at the daily AI limit:** the item page still says "Reading this page…". Home's notice explains the wait.
+
+### F. Accessibility
+
+- **Tab order:** … "Copy link", the USE-57 controls, the note's "Show all", then "Analyze this" (or "Open Settings" when paused), then "Delete item".
+- **Contrast**, light then dark: the sending line `muted` 5.6 and 6.9 to 1; the button label `accent` 7.0 and 9.4; the outlined border `border-strong` at least 3.8; `danger` lines 6.9 and 9.1.
+- **Targets:** the button is 48px tall. "Open Settings" and "Sign in again" are at least 44px.
+- **Focus:** the usual visible ring. Focus after each answer is in C. Focus never falls to the top of the page.
+- **Announcements:** fixed words only, said once each. The refusal lines go through the alert region, which is always present. `setting_on` is not announced, because its text gets focus.
+- **Not by colour alone:** refusals have the error icon and words, and the paused state has the crossed-eye icon and words.
+- **200% text and 320px:** the sending line and sentences wrap, the button grows with its label, icons stay 16px and aligned with the first line, and nothing scrolls sideways.
+- **Dark:** tokens only.
+- **Attributes:** no saved data in any attribute or announcement. Every string here is fixed.
+
+### G. Do not approximate
+
+- The not-analyzed paragraph (USE-54 and USE-50 tables), and "Not analyzed" in the metadata line while the item is not analyzed.
+- "Try again", its states, its words and its paused sentence. A failed item marked "don't analyze" stays as built: no button and no paused sentence.
+- The pending block's words and "Check now".
+- Home rows, search, the add sheet, the edit sheet and "Delete item".
+- No confirmation sheet and no bulk analyze. Nothing marks an analyzed item "don't analyze" again.
+- No disabled "Analyze this": while paused it is replaced, never greyed out.
+- "Not started." appears only after a press.
+
+### Built in USE-61
+
+These settle what the spec above left open. Each needs the designer's review.
+
+- **The limits are "Try again"'s, counted together with it:** 3 reads again of one item in any 24 hours and 50 a day for the account (UTC), whether by "Try again" or "Analyze this". This is the recommendation, awaiting the owner's decision; the limit line is written to stay true either way.
+- **An item saved "don't analyze" gets one more press than an item the setting stopped.** The per-item count leaves out an item's first reading, exactly as for "Try again". For an item the setting stopped, that is the job its save queued, so it can be analyzed three times in 24 hours. For an item saved "don't analyze", which had no job, its first analyze is its first reading, so it can be analyzed four times. The limit line is true for both.
+- **A `ready` or `failed` answer whose read then fails** shows that read's answer as every other read on the page does: the not-found screen, the out-of-date notice, the signed-out line, or "Couldn't start" for no answer. Only the read after no usable answer keeps its own answer back.
+
 ## Accessibility checks
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
@@ -4582,6 +4728,7 @@ Designer's decisions, which the owner may still change: the main button opening 
 - Saved text is a form value only in a field the owner opened to edit it. Never a placeholder.
 - In a form with more than one part, Enter in a field that is not the last moves to the next field; it never saves the form.
 - Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
+- A control that sends to an AI provider something the owner kept from it says so in words above it, before it is pressed. Every refusal starts "Not started.", so the owner knows nothing was sent.
 
 ## Stitch drift
 
@@ -4669,7 +4816,8 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.
 - Passkeys, Google sign-in, text-message codes, and a "remember this device" choice for the authenticator app (out of scope in USE-49).
 - Settings other than "Don't analyze new items", the install section, capture tokens, the authenticator app and sign out. The "delete what this token added" flow and removing a revoked token for good; only the place for the first is reserved.
-- "Analyze this" on a single "Not analyzed" item (USE-61), the way back for items the setting stopped.
+- Analyzing a failed item marked "don't analyze". It has neither "Try again" nor "Analyze this" (USE-61).
+- Analyzing many items at once.
 - On an item: editing the note, summary, read text or link (the title and tags are designed in USE-50), a "use the original" for a corrected title or tags, changing "don't analyze", sharing, tags as filters, a list of tags, tagging many items at once, and the page updating by itself when an item becomes ready.
 - Search filters, dates, history and suggestions.
 - The offline state and live updates when an item becomes ready.

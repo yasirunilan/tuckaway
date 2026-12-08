@@ -8,7 +8,7 @@ import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } 
 // USE-30: the queue functions and the owner's delete never deadlock.
 //
 // Every writer of a job takes the item, then the job: complete_enrich_job,
-// fail_job, release_job, retry_item, and delete_item (USE-45), which locks
+// fail_job, release_job, retry_item, analyze_item (USE-61), and delete_item (USE-45), which locks
 // the item and reaches its jobs through the foreign key. claim_jobs used to take an expired job, then
 // its item, and QA saw Postgres abort one side with 40P01 in about a third of
 // rounds. Now a claim waits for no row at all: it takes expired jobs' items
@@ -542,5 +542,134 @@ describe("turning the setting on, against every other writer at once", () => {
       await sql`delete from public.items where user_id = ${a.id} and id = any (${[running.itemId, failed, imageId]}::uuid[])`;
     }
     console.info(`[race] setting change + ${op.name} + delete + retry + import: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+});
+
+// ---------------------------------------------------------------------------
+// USE-61: "Analyze this" takes the account's lock (shared), then the item,
+// then the caller's usage row, as a retry does, and locks no existing job.
+// None of the other writers of the same item may deadlock with it.
+
+describe('"Analyze this" against every other writer of the same item', () => {
+  const ANALYZE_RACES = RACES / 2;
+  const analyze = (itemId: string) => rpcOutcome(a.client.rpc("analyze_item", { p_item_id: itemId }));
+
+  /** A ready note the owner saved "don't analyze": no job at all. */
+  async function markedNote(): Promise<string> {
+    const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "lock order kept", skip_ai: true }).select("id, status").single();
+    if (item.error) throw new Error(`marked note: ${item.error.message}`);
+    expect(item.data.status).toBe("ready");
+    return item.data.id;
+  }
+
+  /** A note whose job was running when the setting stopped it: ready, "don't analyze", the job still held by a worker that died in 2000. */
+  async function stoppedWhileRunning(): Promise<Running> {
+    const running = await expiredItem(5);
+    await sql`update public.items set status = 'ready', skip_ai = true where id = ${running.itemId}`;
+    return running;
+  }
+
+  async function endOf(itemId: string) {
+    const [item] = await sql`select status, skip_ai from public.items where id = ${itemId}`;
+    const jobs = await sql`select status from public.jobs where item_id = ${itemId} order by created_at, id`;
+    return { item: item ? `${item.status}${item.skip_ai ? "/skip" : ""}` : null, jobs: jobs.map((job) => job.status).join(",") };
+  }
+
+  const reset = async () => {
+    await sql`delete from public.user_settings where user_id = ${a.id}`;
+    await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
+  };
+
+  it(`with turning the setting on, ${ANALYZE_RACES} times: either stopped again or refused, nothing left waiting`, async () => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < ANALYZE_RACES; round++) {
+      await reset();
+      const itemId = await markedNote();
+      const [analyzed, changed] = await heldQueue(() =>
+        Promise.all([
+          analyze(itemId),
+          a.client
+            .from("user_settings")
+            .upsert({ skip_ai_by_default: true }, { onConflict: "user_id" })
+            .then(({ error }) => (error ? `error:${error.code}` : "on")),
+        ]),
+      );
+      const end = await endOf(itemId);
+      tally(outcomes, `${analyzed}/${changed} -> ${JSON.stringify(end)}`);
+      expect(changed).toBe("on");
+      // Before the change: queued, then stopped by it. After: refused, and nothing written.
+      expect(["queued", "setting_on"]).toContain(analyzed);
+      expect(end).toEqual(analyzed === "queued" ? { item: "ready/skip", jobs: "done" } : { item: "ready/skip", jobs: "" });
+      await removeItem(itemId);
+    }
+    await reset();
+    console.info(`[race] analyze + setting change: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it(`with the owner's delete, ${ANALYZE_RACES} times: nothing left`, async () => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < ANALYZE_RACES; round++) {
+      await reset();
+      const itemId = await markedNote();
+      const [analyzed, deleted] = await heldQueue(() => Promise.all([analyze(itemId), ownerDelete(itemId)]));
+      tally(outcomes, `${analyzed}/${deleted}`);
+      expect(deleted).toBe("deleted:1");
+      expect(["queued", "not_found"]).toContain(analyzed);
+      expect(await endOf(itemId)).toEqual({ item: null, jobs: "" });
+    }
+    console.info(`[race] analyze + delete: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  it(`with a claim failing the expired job of an item the setting stopped, ${ANALYZE_RACES} times: busy or queued, one consistent end`, async () => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < ANALYZE_RACES; round++) {
+      await reset();
+      const [analyzed, claimed, itemId] = await heldQueue(async () => {
+        const running = await stoppedWhileRunning();
+        const answers = await Promise.all([analyze(running.itemId), reclaim()]);
+        return [...answers, running.itemId] as const;
+      });
+      const end = await endOf(itemId);
+      tally(outcomes, `${analyzed}/${claimed} -> ${JSON.stringify(end)}`);
+      expect(claimed).toBe("claimed:0");
+      if (analyzed === "queued") {
+        // The claim closed the job first, and the analyze queued a new one after it.
+        expect(end).toEqual({ item: "pending", jobs: "done,queued" });
+      } else {
+        expect(analyzed).toBe("busy");
+        // The job is still open, or the claim closed it after the analyze let the item go.
+        expect([{ item: "ready/skip", jobs: "running" }, { item: "ready/skip", jobs: "done" }]).toContainEqual(end);
+      }
+      await removeItem(itemId);
+    }
+    console.info(`[race] analyze + claim reclaim: ${JSON.stringify(outcomes)}`);
+  }, 300_000);
+
+  const WORKER: { name: string; call: (running: Running) => Promise<string>; results: string[] }[] = [
+    { name: "complete_enrich_job", call: (r) => rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(r))), results: ["true"] },
+    { name: "a final fail_job", call: (r) => rpcOutcome(admin.rpc("fail_job", failArgs(r, false))), results: ["not_analyzed"] },
+    { name: "a retryable fail_job", call: (r) => rpcOutcome(admin.rpc("fail_job", failArgs(r, true))), results: ["not_analyzed"] },
+  ];
+
+  it.each(WORKER)(`with $name of the running job the setting stopped, ${ANALYZE_RACES} times: busy or queued, one consistent end`, async (op) => {
+    const outcomes: Outcomes = {};
+    for (let round = 0; round < ANALYZE_RACES; round++) {
+      await reset();
+      const running = await stoppedWhileRunning();
+      const [analyzed, worker] = await heldQueue(() => Promise.all([analyze(running.itemId), op.call(running)]));
+      const end = await endOf(running.itemId);
+      tally(outcomes, `${analyzed}/${worker} -> ${JSON.stringify(end)}`);
+      expect(op.results).toContain(worker);
+      // The worker always closes its job without storing anything: the item was "don't analyze".
+      const [content] = await sql`select count(*)::int as n from public.item_content where item_id = ${running.itemId} and summary is not null`;
+      expect(content.n).toBe(0);
+      if (analyzed === "queued") expect(end).toEqual({ item: "pending", jobs: "done,queued" });
+      else {
+        expect(analyzed).toBe("busy");
+        expect(end).toEqual({ item: "ready/skip", jobs: "done" });
+      }
+      await removeItem(running.itemId);
+    }
+    console.info(`[race] analyze + ${op.name}: ${JSON.stringify(outcomes)}`);
   }, 300_000);
 });

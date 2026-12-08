@@ -405,8 +405,9 @@ describe("a hostile label", () => {
 });
 
 describe("the New items section", () => {
-  // Line 2 under the switch (USE-54), as the page's markup has it.
-  const NOTE_LINE = "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn&#x27;t analyze them. While it&#x27;s on, “Try again” is paused for items that couldn&#x27;t be read.";
+  // Line 2 under the switch (USE-54, pointing to "Analyze this" since USE-61), as the page's markup has it.
+  const NOTE_LINE =
+    "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn&#x27;t analyze them: use “Analyze this” on an item&#x27;s page for that. While it&#x27;s on, “Try again” and “Analyze this” are paused.";
   const skipAi = (held: boolean | null, ...actions: SkipAiAction[]) => actions.reduce(skipAiReducer, initialSkipAiSection(held));
   const section = (html: string) => html.match(/<section aria-labelledby="new-items-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
   const toggle = (html: string) => html.match(/<input id="setting-skip-ai"[^>]*>/)?.[0] ?? "";

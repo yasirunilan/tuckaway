@@ -3,10 +3,10 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-// A capture, a retry or an import check that starts a worker run does so after
+// A capture, a retry, an analyze or an import check that starts a worker run does so after
 // its reply, and loads the worker only then (src/lib/worker/after-reply.ts).
 // This reads the build: the chunks each route's entry loads before it can
-// answer, and the source files their source maps name. Those three routes must
+// answer, and the source files their source maps name. Those four routes must
 // load no AI SDK, no page parser and no worker module up front; the worker route,
 // which imports the worker directly, is the check that this test can see them.
 // Needs `pnpm build`.
@@ -36,7 +36,7 @@ describe("what a route loads before it answers", () => {
     expect(sources.some((source) => /src\/lib\/worker\/start\.ts/.test(source))).toBe(true);
   });
 
-  it.each(["app/api/capture/route.js", "app/api/items/[id]/retry/route.js", "app/api/imports/[id]/check/route.js"])("includes none of them for %s", (route) => {
+  it.each(["app/api/capture/route.js", "app/api/items/[id]/retry/route.js", "app/api/items/[id]/analyze/route.js", "app/api/imports/[id]/check/route.js"])("includes none of them for %s", (route) => {
     const sources = eagerSources(route);
     expect(sources.some((source) => /src\/lib\/worker\/after-reply\.ts/.test(source)), route).toBe(true);
     expect(sources.filter((source) => WORKER_CODE.test(source))).toEqual([]);

@@ -22,8 +22,9 @@ const LABEL = "Don't analyze new items";
 const HELPER = "New items are never sent to an AI provider, and search finds them only by their link and your note.";
 // Shown on and off alike, so it is read before the switch is pressed (USE-54).
 // Turning the setting on also stops items still waiting; the database does
-// that in the same step as the change.
-const NOTE = "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them. While it's on, “Try again” is paused for items that couldn't be read.";
+// that in the same step as the change. Turning it off analyzes nothing by
+// itself: "Analyze this" on an item's page does, one item at a time (USE-61).
+const NOTE = "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them: use “Analyze this” on an item's page for that. While it's on, “Try again” and “Analyze this” are paused.";
 // The switch is about items. Without this an owner could read it as covering
 // search too, which it does not (threat 27).
 const SEARCH_SENT = "This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning.";
