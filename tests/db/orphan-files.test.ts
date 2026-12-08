@@ -6,13 +6,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from
 
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
+import { isInOwnFolder } from "@/lib/storage-path";
 import { createWorkerLogger } from "@/lib/worker/log";
-import { runOrphanLane, type OrphanCaps } from "@/lib/worker/orphans";
+import { ORPHAN_LIMITS, runOrphanLane, type OrphanCaps } from "@/lib/worker/orphans";
 import { createQueue, type OrphanQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
+import { A, B, FILE, REFUSED_PATHS } from "../storage-path-cases";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { admin, anon, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 
 // The sweep of uploaded files that never became items (USE-28), and the
 // confirm deadline that makes it safe, against the local database and file
@@ -518,7 +520,7 @@ describe("bounds and resuming", () => {
     for (const path of paths) expect(await stored(path)).toBe(false);
   });
 
-  it("goes on past a name the path rule refuses, and past a removal that fails", async () => {
+  it("never lists a name the path rule refuses, and goes on past a removal that fails", async () => {
     // Stored directly, as no upload could store it now: a name with a
     // percent escape, which the worker's path rule refuses.
     const refused = `${a.id}/%2e%2e.png`;
@@ -537,14 +539,152 @@ describe("bounds and resuming", () => {
     const { counts, lines } = await sweep(flaky, { owners: 20, filesPerOwner: 200, filesPerRun: 500, pageSize: 1 });
 
     const sorted = [...paths].sort();
-    // "%" sorts first: the refused name is passed over, the first removal
-    // fails, and the two after it go.
+    // "%" would sort first, but the database never lists it (USE-90), so the
+    // lane has nothing to skip: the first removal fails, and the two after it go.
     expect(counts).toEqual({ orphansRemoved: 2, orphansNotRemoved: 1 });
     expect(await stored(sorted[0])).toBe(true);
     expect(await stored(sorted[1])).toBe(false);
     expect(await stored(sorted[2])).toBe(false);
     expect(await stored(refused)).toBe(true);
-    expect(JSON.parse(lines[0])).toMatchObject({ skipped: 1, removed: 2, notRemoved: 1 });
+    expect(JSON.parse(lines[0])).toMatchObject({ skipped: 0, removed: 2, notRemoved: 1 });
+    expect((await admin.rpc("list_orphan_files", { p_user_id: a.id, p_after: null, p_limit: 100 })).data).toEqual([sorted[0]]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// USE-90: the sweep lists only names it can remove, so names stored before the
+// names policy cannot crowd other accounts out; and the 24-hour limit of the
+// list of accounts is pinned.
+// ---------------------------------------------------------------------------
+
+describe("the database's copy of the path rule", () => {
+  /** Lengths in UTF-16 units, as the worker counts them. */
+  const ofLength = (units: number, last: string) => `${A}/${"é".repeat(units - A.length - 1 - last.length)}${last}`;
+
+  const cases: [name: string, path: string][] = [
+    // Postgres text cannot hold a NUL, so that case is the unit test's alone.
+    ...REFUSED_PATHS.filter(([, path]) => !path.includes("\0")),
+    ["a query in a name", `${A}/what?.png`],
+    ["a climb into another folder", `${A}/../${B}/x.png`],
+    ["an empty part, again", `${A}//x.png`],
+    ["the folder alone", A],
+    ["the folder with a trailing slash", `${A}/`],
+    ["a file", `${A}/${FILE}`],
+    ["a nested file", `${A}/sub/${FILE}`],
+    ["a name that starts with a dot", `${A}/.hidden.png`],
+    ["two dots inside a name", `${A}/x..png`],
+    ["a name that starts with two dots", `${A}/..x`],
+    ["a space", `${A}/a b.png`],
+    ["an accented letter", `${A}/café.png`],
+    ...Array.from({ length: 0x7f }, (_, i): [string, string] => [`character ${i + 1}`, `${A}/a${String.fromCharCode(i + 1)}b.png`]),
+    ["511 units ending in an emoji", ofLength(511, "😀")],
+    ["512 units ending in an emoji", ofLength(512, "😀")],
+    ["513 units ending in an emoji", ofLength(513, "😀")],
+    ["512 units of emoji, fewer than 300 characters", `${A}/a${"😀".repeat(237)}`],
+    ["513 units of emoji, fewer than 300 characters", `${A}/${"😀".repeat(238)}`],
+    ["512 characters, none outside the Basic Multilingual Plane", ofLength(512, "")],
+    ["513 characters, none outside the Basic Multilingual Plane", ofLength(513, "")],
+  ];
+
+  it("answers as the worker's rule does for every case", async () => {
+    const answers: { name: string; sql: boolean; ts: boolean }[] = [];
+    for (const [name, path] of cases) {
+      const [row] = await sql<{ fits: boolean }[]>`select private.in_own_folder(${A}::uuid, ${path}) as fits`;
+      answers.push({ name, sql: row.fits, ts: isInOwnFolder(A, path) });
+    }
+
+    expect(answers.filter((answer) => answer.sql !== answer.ts)).toEqual([]);
+    // Neither an emptied list nor a rule that always answers the same can pass.
+    expect(answers.length).toBeGreaterThan(150);
+    expect(answers.some((answer) => answer.ts)).toBe(true);
+    expect(answers.some((answer) => !answer.ts)).toBe(true);
+    // The edges the length rule turns on.
+    const ts = Object.fromEntries(answers.map((answer) => [answer.name, answer.ts]));
+    expect([ts["512 units ending in an emoji"], ts["513 units ending in an emoji"], ts["513 units of emoji, fewer than 300 characters"]]).toEqual([true, false, false]);
+  });
+
+  it("refuses a missing user or a missing path", async () => {
+    const [row] = await sql<{ user: boolean | null; path: boolean | null }[]>`
+      select private.in_own_folder(null, ${`${A}/${FILE}`}) as user, private.in_own_folder(${A}::uuid, null) as path`;
+    expect({ ...row }).toEqual({ user: false, path: false });
+  });
+});
+
+describe("names the sweep can never remove", () => {
+  /** A name the path rule refuses, in this account's folder, by the account's own id. */
+  const UNREMOVABLE: ((id: string) => string)[] = [
+    (id) => `${id}/what?.png`,
+    (id) => `${id}/../x.png`,
+    (id) => `${id}//x.png`,
+    (id) => `${id}/%2e%2e.png`,
+    (id) => `${id}/a\tb.png`,
+    (id) => `${id}/`,
+    (id) => id,
+    (id) => `${id}/${"a".repeat(600)}.png`,
+    (id) => `${id}/${"😀".repeat(238)}`,
+  ];
+
+  it("do not keep another account's old upload from being swept, however many accounts hold them", async () => {
+    // One more account than a run's places, made one at a time (USE-29).
+    const crowd: string[] = [];
+    for (let i = 0; i <= ORPHAN_LIMITS.owners; i++) {
+      const id = await createAccount(`orphans-crowd-${i}-${randomUUID()}@example.test`);
+      others.push(id);
+      crowd.push(id);
+    }
+    // Stored directly, as nothing can store them now, and older than A's upload,
+    // so that a list that counted them would put all of them first.
+    const planted = crowd.flatMap((id, i) => [UNREMOVABLE[i % UNREMOVABLE.length](id), UNREMOVABLE[(i + 4) % UNREMOVABLE.length](id)]);
+    const orphan = await upload(a);
+    try {
+      await sql`insert into storage.objects (bucket_id, name, created_at)
+                select 'items', name, now() - interval '400 days' from unnest(${planted}::text[]) as name`;
+      await age(orphan, "399 days");
+
+      const { data: owners, error } = await admin.rpc("orphan_file_owners", { p_limit: ORPHAN_LIMITS.owners });
+      expect(error).toBeNull();
+      expect(owners).toContain(a.id);
+      expect((owners as string[]).filter((id) => crowd.includes(id))).toEqual([]);
+      for (const id of crowd) {
+        expect((await admin.rpc("list_orphan_files", { p_user_id: id, p_after: null, p_limit: 100 })).data).toEqual([]);
+      }
+
+      // The real list of accounts with the lane's own limit, held to this
+      // file's accounts afterwards, so the crowd competes for the same places.
+      const real = createQueue(admin);
+      const mine = new Set([a.id, ...crowd]);
+      const { counts, lines } = await sweep({
+        orphanOwners: async (limit) => (await real.orphanOwners(limit)).filter((id) => mine.has(id)),
+        listOrphans: real.listOrphans,
+        removeFiles: real.removeFiles,
+      });
+
+      expect(counts).toEqual({ orphansRemoved: 1, orphansNotRemoved: 0 });
+      expect(JSON.parse(lines[0])).toMatchObject({ outcome: "ok", owners: 1, skipped: 0 });
+      expect(await stored(orphan)).toBe(false);
+      const [{ kept }] = await sql<{ kept: number }[]>`select count(*)::int as kept from storage.objects where bucket_id = 'items' and name = any(${planted}::text[])`;
+      expect(kept).toBe(planted.length);
+    } finally {
+      await removeEverywhere(planted);
+    }
+  }, 60_000);
+});
+
+describe("the list of accounts' 24-hour limit", () => {
+  it("names an account whose only upload is 24 hours 5 minutes old, and not one whose only upload is 23 hours 55 minutes old", async () => {
+    const young = await upload(a);
+    await age(young, "23 hours 55 minutes");
+    const old = await upload(b);
+    await age(old, "24 hours 5 minutes");
+
+    const { data, error } = await admin.rpc("orphan_file_owners", { p_limit: 50 });
+
+    expect(error).toBeNull();
+    // Well short of the limit, so A is missing because of its upload's age
+    // and not because the list was cut short.
+    expect((data as string[]).length).toBeLessThan(40);
+    expect(data).toContain(b.id);
+    expect(data).not.toContain(a.id);
   });
 });
 
