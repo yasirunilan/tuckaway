@@ -242,6 +242,7 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
   const NO_PRIVILEGE = "42501";
   let quiet: string;
   let waiting: string;
+  let analyzed: string;
 
   /** What a refused update must leave exactly as it was. */
   const state = async (itemId: string) => ({
@@ -257,8 +258,20 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
     const pending = await a.client.from("items").insert({ kind: "note", user_note: "waiting to be read" }).select("id, status, skip_ai").single();
     expect(pending.data).toMatchObject({ status: "pending", skip_ai: false });
     waiting = pending.data!.id;
+    // Ready with a description, as the worker leaves an item it has analyzed.
+    const read = await a.client.from("items").insert({ kind: "note", user_note: "already read" }).select("id").single();
+    analyzed = read.data!.id;
+    expect((await admin.from("item_content").insert({ item_id: analyzed, user_id: a.id, title: "analyzed title", summary: "analyzed summary" })).error).toBeNull();
+    expect((await admin.from("jobs").update({ status: "done" }).eq("item_id", analyzed)).error).toBeNull();
+    expect((await admin.from("items").update({ status: "ready" }).eq("id", analyzed)).error).toBeNull();
     // No worker on a shared stack may read these while the tests compare them.
     await parkQueuedJobs(a);
+  });
+
+  // "can read their own rows" counts A's rows, and may run after this block.
+  afterAll(async () => {
+    const { error } = await admin.from("items").delete().in("id", [quiet, waiting, analyzed]).eq("user_id", a.id);
+    expect(error).toBeNull();
   });
 
   it("refuses the owner clearing it on a ready item, which is left with no job", async () => {
@@ -270,11 +283,15 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
   });
 
   it("refuses the owner setting it on an analyzed item, which keeps its description", async () => {
-    const before = await state(a.itemId);
-    expect(before).toMatchObject({ item: { skip_ai: false }, content: [{ title: "alice title", summary: "s" }] });
-    const set = await a.client.from("items").update({ skip_ai: true }).eq("id", a.itemId).select("id");
+    const before = await state(analyzed);
+    expect(before).toMatchObject({
+      item: { skip_ai: false, status: "ready" },
+      jobs: [{ status: "done" }],
+      content: [{ title: "analyzed title", summary: "analyzed summary" }],
+    });
+    const set = await a.client.from("items").update({ skip_ai: true }).eq("id", analyzed).select("id");
     expect(set.error?.code).toBe(NO_PRIVILEGE);
-    expect(await state(a.itemId)).toEqual(before);
+    expect(await state(analyzed)).toEqual(before);
   });
 
   it("refuses the owner setting it on a waiting item, whose job stays queued", async () => {
@@ -297,10 +314,10 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
   });
 
   it("refuses an update with no id filter", async () => {
-    const before = await Promise.all([quiet, waiting, a.itemId].map(state));
+    const before = await Promise.all([quiet, waiting, analyzed].map(state));
     const all = await a.client.from("items").update({ skip_ai: false }).neq("id", randomUUID()).select("id");
     expect(all.error?.code).toBe(NO_PRIVILEGE);
-    expect(await Promise.all([quiet, waiting, a.itemId].map(state))).toEqual(before);
+    expect(await Promise.all([quiet, waiting, analyzed].map(state))).toEqual(before);
   });
 
   it("refuses another account either way, with the same answer as for an id that does not exist", async () => {
@@ -314,19 +331,33 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
     expect(await Promise.all([quiet, waiting].map(state))).toEqual(before);
   });
 
-  // Last in the file, because turning the setting on stops every waiting item of A's.
+  // Its own account: turning the setting on stops every waiting item of the
+  // account's, and analyze_item changes the item it is given, which would
+  // break the other tests here if they ran after it on A's items.
   it("still changes through its two writers: analyze_item clears it, and the setting's trigger sets it", async () => {
-    const analyzed = await a.client.rpc("analyze_item", { p_item_id: quiet });
-    expect(analyzed).toMatchObject({ data: "queued", error: null });
-    expect((await state(quiet)).item).toMatchObject({ skip_ai: false, status: "pending" });
-    await parkQueuedJobs(a);
+    const own = await createUserWithData("writers");
+    try {
+      const marked = await own.client.from("items").insert({ kind: "note", user_note: "kept from the AI", skip_ai: true }).select("id, status").single();
+      expect(marked.data?.status).toBe("ready");
+      const pending = await own.client.from("items").insert({ kind: "note", user_note: "waiting to be read" }).select("id, status").single();
+      expect(pending.data?.status).toBe("pending");
+      const [ownQuiet, ownWaiting] = [marked.data!.id, pending.data!.id];
+      await parkQueuedJobs(own);
 
-    const setting = await a.client.from("user_settings").upsert({ skip_ai_by_default: true }, { onConflict: "user_id" });
-    expect(setting.error).toBeNull();
-    for (const id of [quiet, waiting]) {
-      const after = await state(id);
-      expect(after.item).toMatchObject({ skip_ai: true, status: "ready" });
-      expect(after.jobs!.map((job) => job.status)).toEqual(["done"]);
+      const analyzedNow = await own.client.rpc("analyze_item", { p_item_id: ownQuiet });
+      expect(analyzedNow).toMatchObject({ data: "queued", error: null });
+      expect((await state(ownQuiet)).item).toMatchObject({ skip_ai: false, status: "pending" });
+      await parkQueuedJobs(own);
+
+      const setting = await own.client.from("user_settings").upsert({ skip_ai_by_default: true }, { onConflict: "user_id" });
+      expect(setting.error).toBeNull();
+      for (const id of [ownQuiet, ownWaiting]) {
+        const after = await state(id);
+        expect(after.item).toMatchObject({ skip_ai: true, status: "ready" });
+        expect(after.jobs!.map((job) => job.status)).toEqual(["done"]);
+      }
+    } finally {
+      await deleteUser(own);
     }
   });
 });
