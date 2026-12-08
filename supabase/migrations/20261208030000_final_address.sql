@@ -22,9 +22,9 @@
 -- printable ASCII characters and nothing else: no space, control character
 -- or letter outside ASCII.
 --
--- No existing link is given a final address. It gets one when it is next read
--- ("Try again" or "Analyze this"). A backfill is awaiting the owner's
--- decision, and would be its own issue.
+-- No backfill, decided on 8 December 2026: links saved before USE-57 are not
+-- read again to fill in a final address; each gets one the next time it is
+-- read ("Try again" or "Analyze this").
 --
 -- Rollback: drop the new complete_enrich_job and recreate the 15-argument
 -- one from 20261205090000_job_queue.sql with its revoke and grant; set

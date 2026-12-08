@@ -6,7 +6,7 @@ Status: 7 December 2026. The design system is set and the sign-in, home, search,
 
 Also built: big screenshot imports that leave room in the day for new saves, with the owner told it may take days (USE-56), see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) and [Built in USE-56](#built-in-use-56); items held at the daily AI limit resuming when room returns, with the pause's time given "at the latest" (USE-69), see [Built in USE-69](#built-in-use-69); and correcting an item's title and tags (USE-50), not yet checked on the owner's phone, see [Correcting an item's title and tags (USE-50)](#correcting-an-items-title-and-tags-use-50).
 
-Built, awaiting the designer's review: the address a saved link led to, shown under the saved one on the item page (USE-57), see [Where a link led (USE-57)](#where-a-link-led-use-57).
+Built in USE-57 (PR #89) and reviewed by the designer on 8 December 2026 at f1bed33: the built screen matches [Where a link led (USE-57)](#where-a-link-led-use-57).
 
 ## How to use this file
 
@@ -1114,7 +1114,7 @@ An address that is not `http` or `https`, or that the parser cannot read: no hos
 
 The address line shows the host in the same form as the host line, including `xn--`. The two lines never show different spellings of one host.
 
-When the link led somewhere else when Tuckaway read it, a second part follows in the same block: the address it led to, with its own outlined "Open" and "Copy address", and the main button then names its host. See [Where a link led (USE-57)](#where-a-link-led-use-57) (built, awaiting the designer's review).
+When the link led somewhere else when Tuckaway read it, a second part follows in the same block: the address it led to, with its own outlined "Open" and "Copy address", and the main button then names its host. See [Where a link led (USE-57)](#where-a-link-led-use-57) (built and reviewed).
 
 Link items show no picture. Link thumbnails are not built.
 
@@ -1205,7 +1205,7 @@ The failed and not-analyzed paragraphs change once the owner gives the item a ti
 ### Headings, names and focus
 
 - Headings: the title is the only `h1`. Each section label is an `h2`. The link block and the image block each start with a visually hidden `h2`, "Link" and "Image".
-- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45). USE-50 (designed, not built) puts "Edit title and tags" straight after "Back". USE-57 (built, awaiting the designer's review) adds the address a link led to, with its own controls after "Copy link"; see [its screen readers and focus](#screen-readers-and-focus).
+- Tab order follows the page: wordmark, "Back", then in page order "Check now", "View full size", "Show full address", "Open link", "Copy link", then each "Show all", then "Delete item" (USE-45). USE-50 (designed, not built) puts "Edit title and tags" straight after "Back". USE-57 (built and reviewed) adds the address a link led to, with its own controls after "Copy link"; see [its screen readers and focus](#screen-readers-and-focus).
 
 | Control | Name a screen reader hears |
 |---|---|
@@ -4420,7 +4420,7 @@ Designer's decisions, which the owner may still change: the control's place and 
 
 ## Where a link led (USE-57)
 
-Built in USE-57, awaiting the designer's review of the built screen. Many shared links are short links or tracking links that send the reader on to another page. Since USE-57 the item keeps the address the fetcher finally reached when it read the page (`finalUrl`, the architect's plan on USE-57), and the item page shows it under the saved one. It is shown only when it differs from the saved address. The saved address stays visible in every state.
+Built in USE-57 (PR #89) and reviewed by the designer on 8 December 2026 at f1bed33: the built screen matches [Where a link led (USE-57)](#where-a-link-led-use-57). Many shared links are short links or tracking links that send the reader on to another page. Since USE-57 the item keeps the address the fetcher finally reached when it read the page (`finalUrl`, the architect's plan on USE-57), and the item page shows it under the saved one. It is shown only when it differs from the saved address. The saved address stays visible in every state.
 
 Stitch: "Item - Link, ready, led elsewhere" was requested on 8 December 2026 and had not come back with an id when this was written; see the housekeeping notes under [Stitch project](#stitch-project). The block is specified in full in words below, and the words win.
 
@@ -4531,9 +4531,9 @@ A match in either address comes back as the reason `link` (plan section 3), and 
 - The words live with the link block in `src/app/(app)/items/[id]/item-view.tsx`; "Address copied" beside "Link copied".
 - `finalUrl` is null whenever the final address equals the saved one (the plan's `finalAddress` rule). The page does not compare addresses itself.
 
-### Awaiting the owner's decision (USE-57)
+### Decided (USE-57)
 
-- **Backfill existing links?** The architect recommends no (plan, "Owner question"). Nothing on screen depends on it: an item without a final address shows the block as built.
+- **No backfill of existing links**, decided on 8 December 2026: links saved before USE-57 are not read again to fill in a final address; each gets one the next time it is read ("Try again" or "Analyze this"). Nothing on screen depends on it: an item without a final address shows the block as built.
 
 Designer's decisions, which the owner may still change: the main button opening the saved address; hosts in both buttons when there are two; the lead-in and the caveat; keeping "the link" in search.
 

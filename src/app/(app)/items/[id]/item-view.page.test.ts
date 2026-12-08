@@ -212,6 +212,27 @@ describe("a link that led somewhere else", () => {
     }
   });
 
+  it("names each part's Show full address and Show less as a phrase, in both states", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const long = (host: string) => `https://${host}/${"segment-".repeat(40)}end`;
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail({ kind: "link", status: "ready", url: long("go.example.net"), finalUrl: long("www.example.com") }) })));
+
+    const final = screen.getByRole("button", { name: "Show full address it led to" });
+    expect(final.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      await user.click(final);
+    });
+    expect(final.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Show less of the address it led to" })).toBe(final);
+    expect(screen.queryByRole("button", { name: "Show less it led to" })).toBeNull();
+
+    const saved = screen.getByRole("button", { name: "Show full address of the link you saved" });
+    await act(async () => {
+      await user.click(saved);
+    });
+    expect(screen.getByRole("button", { name: "Show less of the link you saved" })).toBe(saved);
+  });
+
   it("copies each address as its own line shows it, keeps focus on the button and says which was copied", async () => {
     const { user, written, status } = drawLed();
     const copyAddress = screen.getByRole("button", { name: "Copy address it led to" });

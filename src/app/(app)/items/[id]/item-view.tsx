@@ -713,9 +713,14 @@ function LinkBlock({ address, finalUrl }: { address: string; finalUrl: string | 
  */
 type AddressRole = "only" | "saved" | "final";
 
-// Fixed words that end the name of "Show full address" for screen readers,
-// after the visible words, so the two parts' buttons can be told apart.
-const SHOW_FULL_NAME: Record<AddressRole, string> = { only: "", saved: " of the link you saved", final: " it led to" };
+// Fixed words that end the name of "Show full address" (collapsed) and "Show
+// less" (expanded) for screen readers, after the visible words, so the two
+// parts' buttons can be told apart and each name reads as a phrase.
+const SHOW_FULL_NAME: Record<AddressRole, { collapsed: string; expanded: string }> = {
+  only: { collapsed: "", expanded: "" },
+  saved: { collapsed: " of the link you saved", expanded: " of the link you saved" },
+  final: { collapsed: " it led to", expanded: " of the address it led to" },
+};
 
 /**
  * One address of the link block: its host, the address itself, its own
@@ -732,6 +737,7 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
   const [full, setFull] = useState(false);
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   const final = part === "final";
+  const showFullName = SHOW_FULL_NAME[part][full ? "expanded" : "collapsed"];
 
   useEffect(() => {
     if (copy === "idle") return;
@@ -765,7 +771,7 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
             {" "}
             <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center text-label font-medium text-accent underline ${FOCUS}`}>
               {full ? "Show less" : "Show full address"}
-              {SHOW_FULL_NAME[part] ? <span className="sr-only">{SHOW_FULL_NAME[part]}</span> : null}
+              {showFullName ? <span className="sr-only">{showFullName}</span> : null}
             </button>
           </>
         )}
