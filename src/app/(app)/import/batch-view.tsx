@@ -40,6 +40,14 @@ const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images
 const screenshots = (count: number) => `${n(count)} ${count === 1 ? "screenshot" : "screenshots"}`;
 /** Once none of the import's images wait. "All 1 are read" would not be English (USE-82). */
 const allReadText = (count: number) => (count === 1 ? "The 1 image is read." : `All ${n(count)} are read.`);
+/**
+ * Under the Reading counts while any wait. It follows Waiting, not Saved:
+ * "them" and "the rest" are the images still waiting (USE-83).
+ */
+const leaveOpenText = (waiting: number) =>
+  waiting === 1
+    ? "Leave this screen open to read the waiting image faster. If you close it, the image is read in the background, more slowly."
+    : "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly.";
 /** Follows a count of failures, which the lists below the paragraph show. */
 const listedBelow = (count: number) => (count === 1 ? "It is listed below." : "They are listed below.");
 /** The leave confirmation's paragraph. Exported for tests. */
@@ -693,7 +701,7 @@ export function Reading({
   if (skipAi) {
     return (
       <div className="mt-4">
-        <Note icon={<EyeOffIcon />}>Not analyzed. They&apos;re in your list now; search won&apos;t find them.</Note>
+        <Note icon={<EyeOffIcon />}>{saved === 1 ? "Not analyzed. It's in your list now; search won't find it." : "Not analyzed. They're in your list now; search won't find them."}</Note>
       </div>
     );
   }
@@ -716,7 +724,7 @@ export function Reading({
       ) : (
         <>
           <p className="mt-3 text-meta text-muted">
-            {waiting > 0 ? "Leave this screen open to read them faster. If you close it, the rest are read in the background, more slowly." : allReadText((reading?.ready ?? 0) + (reading?.failed ?? 0))}
+            {waiting > 0 ? leaveOpenText(waiting) : allReadText((reading?.ready ?? 0) + (reading?.failed ?? 0))}
           </p>
           {/* Updated quietly by each check, never announced (USE-56). */}
           {waiting > 0 && days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{readingEstimate(days)}</p> : null}

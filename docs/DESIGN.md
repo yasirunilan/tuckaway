@@ -1960,6 +1960,25 @@ Stitch: Import - Finished with failures.
 - When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
 - **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
 
+**Lines without a number, for one image (USE-83).** These lines speak of the images in the plural without giving a count. When the count each one follows is exactly 1, they take the singular. With 2 or more they are unchanged.
+
+| Line | With one image | Count it follows |
+|---|---|---|
+| Switch helper, line 1 | Never sent to AI. Search won't find this image; it will only be in your list. | The Import button's |
+| Switch helper, line 2, owner's setting on and switch turned off | This image will be analyzed. Your setting stays on. | The Import button's |
+| Note, switch off | If you import it, it will be sent to an AI provider to describe it for search. | The Import button's |
+| Note, switch on | It won't be sent to an AI provider. | The Import button's |
+| Chosen, none usable | This image can't be imported. Choose JPEG, PNG or WebP images. | Images chosen |
+| Continue, none were in the last import: heading | This image wasn't in your last import | Images chosen |
+| Its paragraph | Choose the same images to carry on, or start a new import with this one. | Images chosen |
+| Continue, all saved already: heading | This image is imported already | Images chosen |
+| Reading block, batch not analyzed | Not analyzed. It's in your list now; search won't find it. | Saved |
+| Line under the Reading counts, while any wait | Leave this screen open to read the waiting image faster. If you close it, the image is read in the background, more slowly. | Waiting |
+
+- "The Import button's" count is the number on Chosen's "Import 1 image". On Start before any images are chosen, and in Chosen when none are usable or more than 1,000 are chosen, there is no Import button. The four lines then stay plural, because they speak of whatever is chosen next. With 2 chosen and 1 usable they take the singular, because only that one is imported.
+- Kept plural on purpose: "Choose JPEG, PNG or WebP images." (the next choice can be any number) and "Choose the same images" (the last import's images, as the button of that name says).
+- The Reading line follows Waiting, not Saved: "them" and "the rest" were the images still waiting.
+
 ### Interrupted import found
 
 Stitch: Import - Interrupted import found, and Import - Continue last import.
