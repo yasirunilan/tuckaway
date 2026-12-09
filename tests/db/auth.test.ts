@@ -73,7 +73,7 @@ function expectNoCodeAndNoLink(mail: Mail) {
  */
 function codeEmail(code: string, middle: string[], last: string): { text: string; html: string } {
   const style = "font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;";
-  const expiry = "It works once and expires 60 minutes after it was sent. If you have more than one code, try the newest first, then any that arrived at the same time.";
+  const expiry = "It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.";
   const paragraphs = ["Your Tuckaway sign-in code is", code, expiry, ...middle, last];
   return {
     text: paragraphs.join("\n\n"),

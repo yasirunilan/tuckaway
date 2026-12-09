@@ -486,7 +486,7 @@ Stitch: Sign in - Code, and Sign in - Code error.
 | Field label | 10-digit code (USE-31; was "8-digit code") |
 | Button | Sign in |
 | Button while checking | Signing in… |
-| Second button, waiting | Send a new code in 60 minutes, counted down in minutes (USE-31; was "Send a new code in 0:42"). See [2. "Send a new code" and the wait](#2-send-a-new-code-and-the-wait) |
+| Second button, waiting | Send a new code in {m}:{ss}, counted down in seconds from 1:00 to 0:01 (USE-119; 60 minutes in USE-31, counted down in minutes; "Send a new code in 0:42" in USE-12). See [2. "Send a new code" and the wait](#2-send-a-new-code-and-the-wait) |
 | Second button, ready | Send a new code |
 | Error, wrong or expired code | That code is wrong or has expired. |
 | Error, not 10 digits | Enter the 10-digit code from the email. (USE-31; was "Enter the 8-digit code from the email.") |
@@ -495,7 +495,7 @@ Stitch: Sign in - Code, and Sign in - Code error.
 - The paragraph is the same whether or not the address has an account. Do not add wording that confirms an email was sent.
 - The code is one field, not a box per digit, in the `code` style. Spaces typed or pasted are ignored; USE-31 also removes line breaks and invisible characters (see [4. Ten-digit codes and the field](#4-ten-digit-codes-and-the-field)).
 - "Change" returns to step 1 with the address still filled in.
-- The second button is disabled after each request, then becomes "Send a new code". The wait is 60 minutes since USE-31; it was 60 seconds. After it is used, the paragraph stays as it is and the wait restarts.
+- The second button is disabled after each request, then becomes "Send a new code". The wait is 60 seconds since USE-119; it was 60 minutes in USE-31, and 60 seconds before that. After it is used, the paragraph stays as it is and the wait restarts.
 - On an error the code stays in the field, the field takes focus, and the message is announced to screen readers.
 - Whenever a new code is requested, by "Send a new code" or by "Change" followed by "Send code", the code field is emptied and any error under it is removed. An old code and its error never show beside a newly sent code.
 
@@ -3442,6 +3442,8 @@ Anyone who knows the owner's address can ask the sign-in service for a code or a
 
 The owner decided on 7 December 2026: codes are 10 digits (60); no CAPTCHA (61); a code lives 60 minutes and the request interval is also 60 minutes, with the wording for codes that arrive at the same time (74, replacing the 30 minutes of 59).
 
+**Changed in USE-119.** The owner decided on 9 December 2026 (115, replacing 74): a code lives 10 minutes, a new one can be sent 60 seconds after the last, and it replaces the one before it, so an address no longer keeps one live code for its whole life. Only the words and numbers changed, kept to the fewest that are true: the paragraph, the waiting label, both emails' expiry line and the wait. The waiting label counts down as m:ss, from the design review of PR #113. Each is marked USE-119 below. The layout, the states and the Stitch screens are unchanged; the screens' numbers were already only the text's. Where this section still speaks of a live code that cannot be replaced, it describes USE-31.
+
 Stitch: Sign in - Code, 10 digits, wait 30 minutes; Sign in - Code, service busy; Sign in - Code, service busy, dark; Sign in - Code, short wait (variant, not taken). All phone width, drawn before the change to 60 minutes; the words here are the text. The email step, the wrong-length error and the two emails change words only and are specified here.
 
 Copy in the tables and the email blocks is exact. In the emails, `{code}` stands for the 10 digits; the templates write `{{ .Token }}`.
@@ -3449,9 +3451,9 @@ Copy in the tables and the email blocks is exact. In the emails, `{code}` stands
 ### Decisions
 
 - **One reply for every outcome of a code request.** Unchanged from USE-12, and still the rule now that the browser asks the sign-in service itself. Sent, already live, no such account, too many requests or any other refusal: the code step shows the same paragraph. Only a request that never reached the service shows "Something went wrong. Check your connection and try again." on the email step, as today.
-- **The paragraph says where the code is, not that one was just sent.** While a code is live a new request sends nothing, so "a code is on its way" would be untrue for an owner who asks twice. "You'll find a code in your email" is true either way.
+- **The paragraph says where the code is, not that one was just sent.** Within a minute of the last code a new request sends nothing, so "a code is on its way" would be untrue for someone who asks twice. "You'll find a code in your email" is true either way.
 - **Nobody else is mentioned.** No screen and no email says or suggests that someone other than the reader asked for a code. The emails say "If you didn't ask for it", which leaves the judgement to the reader.
-- **"Send a new code" waits the full 60 minutes, counted in minutes.** See the variant table under [2](#2-send-a-new-code-and-the-wait).
+- **"Send a new code" waits the service's whole interval, counted down as m:ss:** 60 seconds since USE-119, so it reads "1:00" right after a request, then 0:59 down to 0:01; 60 minutes in USE-31, counted in minutes. See the variant table under [2](#2-send-a-new-code-and-the-wait).
 - **"Busy" is not a verdict on the code.** The code was never checked, so the field is not marked wrong: no red, no error icon, the clock icon and `pending` instead, and focus goes to "Sign in", the next thing to press.
 - **Ten digits as one unbroken run,** in the email and in the field. Copying with a long press, the mail app's code detection and the browser's code autofill all need one run; a space would make it two words.
 - **Both emails have the subject "Your Tuckaway sign-in code".** The working code can be in either, and "try the newest first" must lead the owner to it. The reset email says in its body why it came.
@@ -3463,7 +3465,8 @@ Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as befo
 
 | Element | Text |
 |---|---|
-| Paragraph | If this address has an account, you'll find a code in your email. A code works for 60 minutes, and no new one is sent while an earlier one still works. Try the newest code you have first, then any that arrived at the same time. |
+| Paragraph | If this address has an account, you'll find a code in your email. A code works for 10 minutes, and a new code replaces the one before it. Try the newest code you have first, then any that arrived at the same time. |
+| Paragraph in USE-31, replaced in USE-119 | If this address has an account, you'll find a code in your email. A code works for 60 minutes, and no new one is sent while an earlier one still works. Try the newest code you have first, then any that arrived at the same time. |
 
 - Shown after every code request that reached the sign-in service, whatever it answered: after "Send code", after "Send a new code", and after "Change" then "Send code". Nothing on the step changes with the answer.
 - It replaces "If this address has an account, a code is on its way. Codes can be requested once a minute."
@@ -3478,18 +3481,16 @@ Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as befo
 
 | Moment | Label | State |
 |---|---|---|
-| Right after a request | Send a new code in 60 minutes | Disabled, `muted` label |
-| Every minute after that | Send a new code in 59 minutes, … Send a new code in 2 minutes | Disabled |
-| Last minute | Send a new code in 1 minute | Disabled |
+| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Disabled, `muted` label |
 | Wait over | Send a new code | Usable, `accent` label |
 | While sending | Sending… | As before |
 
-- **Minutes, not seconds.** The number is the minutes left, rounded up: 60 for the first minute, 1 for the last. It changes once a minute. A count of seconds ticking for an hour is noise on a calm screen.
-- **The wait is 3,600 seconds (`RESEND_WAIT_SECONDS`), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
-- **It restarts with every request from this page,** as before, including "Change" then "Send code". The email step's "Send code" is never held back, so a mistyped address can always be put right. A request for an address whose code is still live sends nothing, and the step says the same paragraph.
+- **Seconds, as m:ss.** Whole minutes, then the seconds as two digits, in tabular figures (`tabular-nums`) so the button's width does not jitter each second. Never rounded up to minutes, and never "seconds" in words. A label that said "1 minute" for all 60 seconds would claim more time than is left for 59 of them, and one that never changes looks stuck while the person waits for an email. USE-31 counted in minutes because seconds ticking for an hour is noise on a calm screen; that does not apply to a 60-second wait. m:ss is USE-12's form, stays short at 320px with 200% text, and works for any wait up to a code's 10 minutes. The page already ticks every 500 ms; the changing label is not announced.
+- **The wait is 60 seconds (`RESEND_WAIT_SECONDS`, 3,600 in USE-31), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
+- **It restarts with every request from this page,** as before, including "Change" then "Send code". The email step's "Send code" is never held back, so a mistyped address can always be put right. A request within a minute of the last code for that address sends nothing, and the step says the same paragraph.
 - **A reload starts afresh** on the email step, as before.
 - **Said once, when the wait ends:** "You can send a new code now." through the existing status region. The changing label is not announced.
-- **A code used on another device** reopens the service's interval at once, so that device or this one can get a new code straight away. A page that asked before the other device signed in still counts down; "Change" then "Send code" on it, or a reload, sends a new code sooner. Nothing on screen says so: it is rare and the owner is already signed in on the other device.
+- **A code used on another device** no longer reopens the service's interval (USE-119 removed the trigger that did): the other device waits out the rest of the minute, as this page does. Nothing on screen says so.
 
 ### 3. Code step, service busy
 
@@ -3510,7 +3511,7 @@ Shown when the code check is answered `over_request_rate_limit`: the service tur
 |---|---|
 | Notice, sign-in service busy | Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. |
 
-- "Try the same code again": a new code would not help, and none is sent while this one is live.
+- "Try the same code again": the code was not checked and still works until it expires, and a new code would replace it.
 - It does not say why the service is busy or who else is signing in. The README tells the owner what to do if it keeps happening (Attack Mode).
 - It is the same for every address and every code, so it reveals nothing about any account.
 
@@ -3552,7 +3553,7 @@ Your Tuckaway sign-in code is
 
 {code}
 
-It works once and expires 60 minutes after it was sent. If you have more than one code, try the newest first, then any that arrived at the same time.
+It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.
 
 If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.
 ```
@@ -3562,12 +3563,12 @@ HTML:
 ```html
 <p>Your Tuckaway sign-in code is</p>
 <p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
-<p>It works once and expires 60 minutes after it was sent. If you have more than one code, try the newest first, then any that arrived at the same time.</p>
+<p>It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.</p>
 <p>If you didn't ask for it, you can ignore this email. Nobody can sign in without this code.</p>
 ```
 
 - The code is `{{ .Token }}`, whole, on a line of its own: no spaces, no link, no image. No colour is set anywhere, so the mail app's own text colour works in its light and dark modes. `word-break: break-all` lets the code wrap only when it is wider than the screen, as at 200% text in a mail app; copying it still gives one run of digits.
-- "Expires 60 minutes after it was sent", not "in 60 minutes": the email may be read later than it was sent, and the service counts from the sending.
+- "Expires 10 minutes after it was sent" (60 in USE-31), not "in 10 minutes": the email may be read later than it was sent, and the service counts from the sending.
 - "Try the newest first, then any that arrived at the same time": requests that arrive together each send a code, and only one of them works (threat 149).
 
 ### 6. Reset email
@@ -3585,7 +3586,7 @@ Your Tuckaway sign-in code is
 
 {code}
 
-It works once and expires 60 minutes after it was sent. If you have more than one code, try the newest first, then any that arrived at the same time.
+It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.
 
 This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.
 
@@ -3597,7 +3598,7 @@ HTML:
 ```html
 <p>Your Tuckaway sign-in code is</p>
 <p style="font-family: Menlo, Consolas, 'Courier New', monospace; font-size: 28px; line-height: 1.2; letter-spacing: 0.12em; word-break: break-all;">{{ .Token }}</p>
-<p>It works once and expires 60 minutes after it was sent. If you have more than one code, try the newest first, then any that arrived at the same time.</p>
+<p>It works once and expires 10 minutes after it was sent. A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time.</p>
 <p>This code was sent because a password reset was asked for. Tuckaway has no passwords, so there is nothing to reset.</p>
 <p>If you didn't ask for this, you can ignore this email. Nobody can sign in without this code.</p>
 ```
@@ -3610,8 +3611,8 @@ HTML:
 
 | Words | Where |
 |---|---|
-| Paragraph, busy notice, "not 10 digits" error, the wait | `src/lib/auth/sign-in-state.ts` (`CODE_SENT_MESSAGE`, a new busy constant, `CODE_FORMAT_MESSAGE`, `RESEND_WAIT_SECONDS` = 3600) |
-| Email step helper, field label, the waiting label in minutes | `src/app/sign-in/sign-in-form.tsx` |
+| Paragraph, busy notice, "not 10 digits" error, the wait | `src/lib/auth/sign-in-state.ts` (`CODE_SENT_MESSAGE`, a new busy constant, `CODE_FORMAT_MESSAGE`, `RESEND_WAIT_SECONDS` = 60 since USE-119, 3600 in USE-31) |
+| Email step helper, field label, the waiting label as m:ss in tabular figures | `src/app/sign-in/sign-in-form.tsx` |
 | Sign-in email | `supabase/templates/magic_link.html`; subject unchanged in `supabase/config.toml` |
 | Reset email | `supabase/templates/recovery.html`; its subject in `supabase/config.toml`, where the comment that groups it with the notices that carry no code must change |
 | Hosted templates and "8-digit", "10 minutes" | The README's hosted settings table (the "Magic Link" and "Reset Password" rows), its line that only the sign-in email may contain a code, and the sign-in steps (architect's plan, section 7) |
@@ -3627,7 +3628,7 @@ HTML:
 
 - **Desktop:** the 400px column, starting 20% down the window, as before.
 - **Dark:** tokens only. Stitch: Sign in - Code, service busy, dark. The busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1; the waiting label is `muted` `#A99F92`, 6.9 to 1.
-- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 60 minutes" wraps onto as many lines as it needs (four at 320px) and the button grows; it never clips its label. The code field scrolls its text, as above.
+- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 1:00" wraps onto as many lines as it needs ("in 60 minutes" took four at 320px) and the button grows; it never clips its label. The code field scrolls its text, as above.
 
 ### Accessibility
 
@@ -3642,14 +3643,14 @@ HTML:
 - The paragraph word for word. Nothing on the code step changes with the service's answer to a code request.
 - No words, on screen or in either email, that say or suggest that someone else asked for a code.
 - The busy notice is never red and never marks the field as wrong, and focus goes to "Sign in".
-- "Send a new code" waits the full 60 minutes, counted in whole minutes.
+- "Send a new code" waits the service's whole interval, 60 seconds since USE-119, counted down as m:ss in tabular figures: "1:00", then "0:59" … "0:01". Never rounded to minutes, never "seconds" in words.
 - One run of 10 digits: no grouping in the field or the email, no `maxlength`, spaces and invisible characters removed.
-- Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own, no link, "expires 60 minutes after it was sent", "try the newest first, then any that arrived at the same time".
+- Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own, no link, "expires 10 minutes after it was sent" (USE-119), "A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time".
 
 ### Open points (USE-31)
 
 - **Threat 149's wording** is settled: the code step and both emails name codes that arrived at the same time (see Decisions above; the owner's decision 74).
-- **The code shows in the email's preview line and in phone notifications,** as it does today, now for 60 minutes instead of 10. That lets the owner read it without leaving Tuckaway, and lets anyone who can see the phone's lock screen read it too. Moving the code below a longer first paragraph would keep it out of previews, at the cost of opening the email at every sign-in. Not changed. Accepted by the owner on 7 December 2026 (72), for up to 60 minutes since decision 74. Android's "hide sensitive content" setting for notifications keeps it off the lock screen (USE-26's post-deploy list).
+- **The code shows in the email's preview line and in phone notifications,** as it does today, for up to 10 minutes since USE-119 (60 in USE-31). That lets the owner read it without leaving Tuckaway, and lets anyone who can see the phone's lock screen read it too. Moving the code below a longer first paragraph would keep it out of previews, at the cost of opening the email at every sign-in. Not changed. Accepted by the owner on 7 December 2026 (72), for up to 60 minutes with decision 74, and up to 10 since decision 115. Android's "hide sensitive content" setting for notifications keeps it off the lock screen (USE-26's post-deploy list).
 - **Ten digits in a row can look like a phone number** to some mail apps, which may underline the code and offer to call it. Copying still works with a long press. QA to check on the owner's Android phone, in Gmail.
 - **Fixed in USE-75:** the text field's side padding was 1rem until it was focused and 15px when focused or in error, so at large text sizes the text jumped sideways when the field took focus, and at 320px with 200% text the app code's sixth digit was hidden while the field was not focused. It is now 16px, in px, at rest, in the text field, the text area (the add sheet) and the edit sheet's title and add fields (see Text field under [Components](#components)).
 
@@ -3950,7 +3951,7 @@ The sign-in page's layout: one column with 24px side margins, starting 96px from
 - **The page loads timed out** when this sign-in's email code was used more than 15 minutes ago: a sign-in left half done on a phone and opened the next day lands straight on "Sign-in timed out". While the page is open it does not change by itself when the 15 minutes pass; the next press answers.
 - **The ended view** shows when "Sign in" finds this sign-in already ended: a sign-in finished on another device ends every unfinished one (the sign-in service's rule), and so does "Sign out everywhere". When the proxy finds it first, the page lands on sign-in with USE-48's "You were signed out on this device." line instead. Both say what to do.
 - **"Use a different account" and "Start again"** are form posts, never links. Each signs this device out of the unfinished sign-in, if anything is left of it, and loads the email step with `next` kept, so the share line stays. The email field is empty and takes focus.
-- **"Start again" can send a code at once.** The email code that was used reopened the code window (USE-31's trigger), so the code step's 60-minute wait applies only to a code nobody has used. On Supabase's built-in mail, a sign-in that times out twice within an hour can use up the hour's two emails; the code step then shows its usual paragraph and no email comes, as USE-31 designed for every refusal.
+- **"Start again" can send a code at once** when the last code was sent more than a minute ago, which it nearly always was (USE-119's interval; before that, USE-31's trigger reopened the window when the email code was used). Within the minute, and once the app's emails for the hour are used up, the code step shows its usual paragraph and no email comes, as USE-31 designed for every refusal.
 - **Every other page sends an unfinished sign-in here,** with `next`: home, settings, an item, the share page, and `/sign-in` itself. The installed app opens here. Endpoints answer 401 and draw nothing. A finished sign-in that opens this address goes to `next`, or home.
 - **The address line** shows the address of this sign-in, which the person has just typed and confirmed with its code. It shows nothing else about the account.
 - **Switching to the authenticator app and back** keeps the page as it was, with whatever was typed. The page does not reload when it comes back to the front.

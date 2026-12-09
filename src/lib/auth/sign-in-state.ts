@@ -45,11 +45,12 @@ export const INVALID_EMAIL_MESSAGE = "Enter a valid email address, like name@exa
 export const REQUEST_FAILED_MESSAGE = "Something went wrong. Check your connection and try again.";
 // The same words for every answer the service gives, so the screen cannot be
 // used to find out which addresses have an account, or whether an email was
-// just sent: while a code is live, a request sends none (USE-31). Requests
-// sent at the same moment can each send one, and only one of those codes
-// works, so the last sentence names them too (threat 149).
+// just sent: within a minute of the last code, a request sends none (USE-119).
+// A new code replaces the one before it, and requests sent at the same moment
+// can each send one with only one of those codes working, so the last
+// sentence names them too (threat 149).
 export const CODE_SENT_MESSAGE =
-  "If this address has an account, you'll find a code in your email. A code works for 60 minutes, and no new one is sent while an earlier one still works. Try the newest code you have first, then any that arrived at the same time.";
+  "If this address has an account, you'll find a code in your email. A code works for 10 minutes, and a new code replaces the one before it. Try the newest code you have first, then any that arrived at the same time.";
 export const WRONG_CODE_MESSAGE = "That code is wrong or has expired.";
 export const CODE_FORMAT_MESSAGE = "Enter the 10-digit code from the email.";
 // The sign-in service turned the check away before looking at the code
@@ -78,15 +79,21 @@ export function codeStepView(
 /**
  * How long the screen waits before offering another code: the sign-in
  * service's interval between codes for one address (`max_frequency`). A press
- * sooner would send nothing while the code just asked for still works. The
- * service saves a code's time before it answers, so this wait, counted from
- * the answer, never ends before the service's. The real limit is the service's.
+ * sooner would send nothing. The service saves a code's time before it
+ * answers, so this wait, counted from the answer, never ends before the
+ * service's. The real limit is the service's.
  */
-export const RESEND_WAIT_SECONDS = 3600;
+export const RESEND_WAIT_SECONDS = 60;
 
-/** "Send a new code" while it waits: the whole minutes left, rounded up, so 60 for the first minute and 1 for the last. */
+/**
+ * "Send a new code" while it waits: the time left as m:ss, so "1:00" right
+ * after a request, then 0:59 down to 0:01 (USE-119's design review). Whole
+ * seconds, rounded up, so the label never shows 0:00 while still waiting.
+ */
 export function resendLabel(secondsLeft: number): string {
   if (secondsLeft <= 0) return "Send a new code";
-  const minutes = Math.ceil(secondsLeft / 60);
-  return `Send a new code in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const whole = Math.ceil(secondsLeft);
+  const minutes = Math.floor(whole / 60);
+  const seconds = String(whole % 60).padStart(2, "0");
+  return `Send a new code in ${minutes}:${seconds}`;
 }

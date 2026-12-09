@@ -65,3 +65,21 @@ describe("the sign-in form, a field in error", () => {
     expectFieldInError(screen.getByRole("textbox", { name: "10-digit code" }), WRONG_CODE_MESSAGE);
   });
 });
+
+// USE-119's design review: the wait counts down as m:ss in tabular figures,
+// and only its end is announced.
+describe("the sign-in form, waiting to send a new code", () => {
+  it("shows 1:00 right after a request, disabled, in tabular figures, and announces nothing yet", async () => {
+    auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/" }));
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+
+    const resend = await screen.findByRole("button", { name: /^Send a new code in \d:\d\d$/ });
+    expect(resend.textContent).toMatch(/^Send a new code in (1:00|0:59)$/);
+    expect((resend as HTMLButtonElement).disabled).toBe(true);
+    expect(resend.className.split(/\s+/)).toContain("tabular-nums");
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+});
