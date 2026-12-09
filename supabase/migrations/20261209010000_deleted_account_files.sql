@@ -5,12 +5,12 @@
 --     from the folder's name instead of being joined to auth.users, so the
 --     folder of an account that no longer exists is listed like any other
 --
--- Replaces decision 113 (a deleted account's folder is left alone). The
--- replacement is awaiting the owner's decision: do not apply this to the
--- hosted project until the owner confirms it. Once applied and deployed, the
--- scheduled runs remove every file more than 24 hours old in a folder with
--- no account, including folders left by accounts deleted before this, 200
--- files per account per run.
+-- Decision 114, the owner's of 9 December 2026, which replaces decision 113
+-- (a deleted account's folder is left alone). Only the owner applies this
+-- to the hosted project. Once applied and deployed, the scheduled runs
+-- remove every file more than 24 hours old in a folder with no account,
+-- including folders left by accounts deleted before this, 200 files per
+-- account per run.
 --
 -- list_orphan_files and private.in_own_folder do not change: the listing
 -- never read auth.users, and a deleted account's items went with it

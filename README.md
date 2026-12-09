@@ -614,7 +614,7 @@ Newest first.
 
 ### USE-89: the images of deleted accounts are removed
 
-Awaiting the owner's decision (it replaces decision 113): **do not apply `20261209010000_deleted_account_files.sql` to the hosted project until the owner confirms.** It is irreversible in effect: once it is applied and deployed, the scheduled runs remove every file more than 24 hours old in a folder whose account no longer exists, including folders left by accounts deleted before, 200 files per account per run, and nothing keeps a copy. Before applying, run the second count in health check 17 and note the numbers; afterwards, run it again over the next hours and see `older_than_a_day` fall. The migration changes one function, `orphan_file_owners`, and writes nothing itself.
+Decided by the owner on 9 December 2026 (decision 114, which replaces decision 113). **Only the owner applies `20261209010000_deleted_account_files.sql` to the hosted project.** It is irreversible in effect: once it is applied and deployed, the scheduled runs remove every file more than 24 hours old in a folder whose account no longer exists, including folders left by accounts deleted before, 200 files per account per run, and nothing keeps a copy. Before applying, run the second count in health check 17 and note the numbers; afterwards, run it again over the next hours and see `older_than_a_day` fall. The migration changes one function, `orphan_file_owners`, and writes nothing itself.
 
 ### USE-70: every device signs in again once
 
