@@ -16,6 +16,8 @@ import { SignInForm } from "./sign-in-form";
 const auth = vi.hoisted(() => ({ requestCode: vi.fn(), verifyCode: vi.fn() }));
 vi.mock("@/lib/auth/request-code", () => ({ requestCode: auth.requestCode }));
 vi.mock("@/lib/auth/actions", () => ({ verifyCode: auth.verifyCode }));
+// The Google button's font is made by Next.js's compiler, which tests do not run.
+vi.mock("next/font/google", () => ({ Google_Sans: () => ({ variable: "google-sans-variable", className: "google-sans" }) }));
 
 const EMAIL = "someone@example.com";
 

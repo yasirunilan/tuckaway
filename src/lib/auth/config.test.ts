@@ -91,6 +91,34 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(auth.additional_redirect_urls).not.toContain("*");
   });
 
+  // USE-119, threat 38: one exact address, "Continue with Google"'s return.
+  it("allows exactly one redirect address, the local app's Google callback", () => {
+    expect(JSON.parse(auth.additional_redirect_urls)).toEqual([`${JSON.parse(auth.site_url)}/sign-in/google/callback`]);
+  });
+
+  // USE-119, threat 200. Off locally, so no test reaches Google; the
+  // client's values only ever come from the environment; the nonce check is
+  // never skipped; manual linking stays off, so a stolen session cannot
+  // link the thief's own Google account.
+  it("keeps Google off locally, with its client from the environment and the nonce check on", () => {
+    const google = section("auth.external.google");
+    expect(google.enabled).toBe("false");
+    expect(google.client_id).toBe('"env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"');
+    expect(google.secret).toBe('"env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"');
+    expect(google.skip_nonce_check).toBe("false");
+    expect(google.email_optional).toBe("false");
+    expect(auth.enable_manual_linking).toBe("false");
+  });
+
+  it("has every other external provider off, and no nonce check skipped anywhere", () => {
+    const providers = [...config.matchAll(/^\[(auth\.external\.[a-z_]+)\]$/gm)].map((match) => match[1]);
+    expect(providers).toContain("auth.external.google");
+    for (const provider of providers) {
+      expect(section(provider).enabled, provider).toBe("false");
+      if ("skip_nonce_check" in section(provider)) expect(section(provider).skip_nonce_check, provider).toBe("false");
+    }
+  });
+
   it("rotates refresh tokens", () => {
     expect(auth.enable_refresh_token_rotation).toBe("true");
   });

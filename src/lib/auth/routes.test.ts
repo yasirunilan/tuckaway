@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { APP_CODE_PATH, appCodePathFor, decideRoute, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, signInAgainPathFor, signInPathFor, trailingSlashTarget } from "./routes";
+import { APP_CODE_PATH, appCodePathFor, decideRoute, GOOGLE_CALLBACK_PATH, GOOGLE_START_PATH, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, signInAgainPathFor, signInPathFor, trailingSlashTarget } from "./routes";
 
 describe("safeNextPath", () => {
   it.each([
@@ -178,8 +178,51 @@ describe("decideRoute", () => {
   // deliberate change to this test.
   // Changed with USE-22: the share target's fallback, which reads nothing and
   // saves nothing, so a signed-out share is not replayed to the sign-in page.
-  it("lists exactly the sign-in page, the worker trigger, the two capture endpoints and the share target's fallback as public", () => {
-    expect(PUBLIC_PATHS).toEqual(["/sign-in", "/api/worker/run", "/api/capture", "/api/capture/upload", "/share-target"]);
+  // Changed with USE-119: the two steps of "Continue with Google", which are
+  // reached signed out.
+  it("lists exactly the sign-in page, Google's start and return, the worker trigger, the two capture endpoints and the share target's fallback as public", () => {
+    expect(PUBLIC_PATHS).toEqual([
+      "/sign-in",
+      "/sign-in/google",
+      "/sign-in/google/callback",
+      "/api/worker/run",
+      "/api/capture",
+      "/api/capture/upload",
+      "/share-target",
+    ]);
+  });
+
+  // USE-119. Both are reached by any visitor: the start sends a signed-in one
+  // home itself, and the return writes a new session whoever arrives.
+  it.each([GOOGLE_START_PATH, GOOGLE_CALLBACK_PATH])("lets every kind of visitor through to %s", (path) => {
+    expect(decideRoute(path, "none")).toEqual({ action: "continue" });
+    expect(decideRoute(path, "none", "?code=x")).toEqual({ action: "continue" });
+    expect(decideRoute(path, "complete")).toEqual({ action: "continue" });
+    expect(decideRoute(path, "email_code")).toEqual({ action: "continue" });
+  });
+
+  it.each([
+    "/sign-in/googlex",
+    "/sign-in/Google",
+    "/sign-in/google/x",
+    "/sign-in/google/callbacks",
+    "/sign-in/google/callback/x",
+    "/sign-in/google/Callback",
+    "/sign-in/google%2Fcallback",
+    "/sign-in%2Fgoogle",
+    "/sign-in/google/callback/..",
+    "/sign-in//google",
+    "/x/sign-in/google",
+  ])("still sends a signed-out visitor on %s, which only looks like a Google step, to sign-in", (path) => {
+    expect(decideRoute(path, "none")).toEqual({ action: "redirect", to: expect.stringMatching(/^\/sign-in(\?|$)/) });
+    expect(decideRoute(path, "email_code").action).toBe("redirect");
+  });
+
+  it("never sends anyone to a Google step after sign-in", () => {
+    expect(safeNextPath(GOOGLE_START_PATH)).toBe("/");
+    expect(safeNextPath(`${GOOGLE_CALLBACK_PATH}?code=x`)).toBe("/");
+    expect(safeNextPath("/sign-in/google%2Fcallback")).toBe("/");
+    expect(safeNextPath("/sign-in%2Fgoogle")).toBe("/");
   });
 
   it("lets a share target POST through signed out, so it is not replayed to sign-in", () => {
@@ -278,7 +321,7 @@ describe("decideRoute for a session that has given only the email code", () => {
     },
   );
 
-  it.each(["/api/capture", "/api/capture/upload", "/api/worker/run", "/share-target"])("passes the public path %s on (without the session's cookies, in the proxy)", (path) => {
+  it.each(["/api/capture", "/api/capture/upload", "/api/worker/run", "/share-target", "/sign-in/google", "/sign-in/google/callback"])("passes the public path %s on (without the session's cookies, in the proxy)", (path) => {
     expect(decideRoute(path, "email_code")).toEqual({ action: "continue" });
   });
 

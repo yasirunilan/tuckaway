@@ -67,6 +67,11 @@ describe("the proxy matcher", () => {
     expect(runsOn(url)).toBe(false);
   });
 
+  // USE-119: the signed-out sign-in page shows Google's G.
+  it.each(["/google-g-light.png", "/google-g-dark.png", "/google-g-light.png?x=1"])("skips Google's G for the sign-in page, %s", (url) => {
+    expect(runsOn(url)).toBe(false);
+  });
+
   it.each([
     "/",
     "/sign-in",
@@ -149,6 +154,21 @@ describe("the proxy matcher", () => {
     "/share",
     "/share-target",
     "/share?id=x",
+    // Google's G is skipped by exact name only (USE-119).
+    "/google-g-light.pngx",
+    "/google-g-light.png/x",
+    "/google-g-light.png/",
+    "/google-g-light.jpg",
+    "/google-g-lightXpng",
+    "/google-g-blue.png",
+    "/google-g-.png",
+    "/google-g-Light.png",
+    "/x/google-g-light.png",
+    "/sign-in/google-g-light.png",
+    "/google-g-light%2Epng",
+    "/%67oogle-g-light.png",
+    "/sign-in/google",
+    "/sign-in/google/callback",
     // The Digital Asset Links file is skipped by exact address only (USE-74).
     "/.well-known/assetlinks.jsonX",
     "/.well-known/assetlinks.jsonx",

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { googleSignInEnabled } from "@/lib/auth/google-flow";
 import { SIGN_IN_AGAIN_PARAM } from "@/lib/auth/routes";
 
 import { SignInForm } from "./sign-in-form";
@@ -29,5 +30,6 @@ async function Form({ searchParams }: Pick<PageProps<"/sign-in">, "searchParams"
   const { next, [SIGN_IN_AGAIN_PARAM]: again } = await searchParams;
   // Passed through as typed; the server checks it before redirecting. After
   // "Use a different account" or "Start again" the email field takes focus.
-  return <SignInForm next={typeof next === "string" ? next : ""} focusEmail={again === "1"} />;
+  // "Continue with Google" shows only where the deployment turned it on.
+  return <SignInForm next={typeof next === "string" ? next : ""} focusEmail={again === "1"} google={googleSignInEnabled()} />;
 }

@@ -1,36 +1,47 @@
-import { CheckCircleIcon, InfoIcon } from "@/components/icons";
+import { CheckCircleIcon, ErrorIcon, InfoIcon } from "@/components/icons";
 import type { SignInNotice } from "@/lib/auth/ended-marker";
+import { GOOGLE_NOTICES } from "@/lib/auth/google";
 
 // The line above "Sign in" after a sign-out from elsewhere or everywhere
-// (USE-48, docs/DESIGN.md "After signing out everywhere"). No box, no close
-// button, and not in `danger`: being signed out is expected.
+// (USE-48, docs/DESIGN.md "After signing out everywhere"), or after a Google
+// sign-in that did not finish (USE-119, "Notices after Google"). No box, no
+// close button. Only a failed Google sign-in is in `danger`: being signed
+// out, cancelling, and an address with no account are not errors.
 
-const LINES: Record<Exclude<SignInNotice, null>, { first: string; second: string }> = {
+type Line = { first: string; second: string | null; icon: "done" | "info" | "error" };
+
+const LINES: Record<Exclude<SignInNotice, null>, Line> = {
   everywhere: {
     first: "Signed out on every device.",
     // With the per-request session check, awaiting the owner's decision
     // (USE-48, question 1). Without it: "Other devices may stay signed in for up to an hour."
     second: "Each one needs a new code to get back in.",
+    icon: "done",
   },
   ended: {
     first: "You were signed out on this device.",
     // "expect", not "do" (USE-49): turning the authenticator app on elsewhere
     // signs this device out too, and the owner did do that.
     second: "Sign in again to continue. If you didn't expect this, sign in and check your capture tokens in Settings.",
+    icon: "info",
   },
+  no_account: { ...GOOGLE_NOTICES.no_account, icon: "info" },
+  cancelled: { ...GOOGLE_NOTICES.cancelled, icon: "info" },
+  failed: { ...GOOGLE_NOTICES.failed, icon: "error" },
 };
 
 /** The line, or nothing. Drawn inside the page's polite status region, so it is announced once. */
 export function SignInNoticeLine({ notice }: { notice: SignInNotice }) {
   if (notice === null) return null;
-  const { first, second } = LINES[notice];
-  const Icon = notice === "everywhere" ? CheckCircleIcon : InfoIcon;
+  const { first, second, icon } = LINES[notice];
+  const error = icon === "error";
+  const Icon = icon === "done" ? CheckCircleIcon : error ? ErrorIcon : InfoIcon;
   return (
-    <div className="mt-6 flex items-start gap-2">
+    <div className={error ? "mt-6 flex items-start gap-2 text-danger" : "mt-6 flex items-start gap-2"}>
       <Icon className="mt-0.5" />
       <div>
         <p className="text-label font-medium">{first}</p>
-        <p className="text-meta text-muted">{second}</p>
+        {second === null ? null : <p className="text-meta text-muted">{second}</p>}
       </div>
     </div>
   );

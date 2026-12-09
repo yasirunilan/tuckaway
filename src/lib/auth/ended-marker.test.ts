@@ -37,12 +37,33 @@ describe("the sign-in page's notice", () => {
     }
   });
 
-  it("removes only its own parameter from the address", () => {
+  it("removes only its own parameters from the address", () => {
     expect(withoutNoticeParam("?signed_out=everywhere")).toBe("");
     expect(withoutNoticeParam("?next=%2Fsettings&signed_out=everywhere")).toBe("?next=%2Fsettings");
     expect(withoutNoticeParam("?next=%2Fsettings")).toBeNull();
     expect(withoutNoticeParam("")).toBeNull();
+    // USE-119: Google's, with next kept.
+    expect(withoutNoticeParam("?google=failed")).toBe("");
+    expect(withoutNoticeParam("?next=%2Fsettings&google=no_account")).toBe("?next=%2Fsettings");
+    expect(withoutNoticeParam("?google=nonsense&next=%2Fx")).toBe("?next=%2Fx");
+    expect(withoutNoticeParam("?google=failed&signed_out=everywhere")).toBe("");
   });
+
+  // USE-119, docs/DESIGN.md "Notices after Google".
+  it.each(["no_account", "cancelled", "failed"])("is the Google line %s only for that exact value, and it wins over the others", (value) => {
+    expect(signInNotice(`?google=${value}`, "")).toBe(value);
+    expect(signInNotice(`?next=%2Fsettings&google=${value}`, "")).toBe(value);
+    expect(signInNotice(`?signed_out=everywhere&google=${value}`, `${SESSION_ENDED_COOKIE}=1`)).toBe(value);
+    expect(signInNotice(`?google=${value}`, `${SESSION_ENDED_COOKIE}=1`)).toBe(value);
+  });
+
+  it.each(["", "Failed", "failed ", "refused", "toString", "__proto__", "constructor", "hasOwnProperty", "no_account\u0000", "error_description"])(
+    "shows no Google line for google=%s",
+    (value) => {
+      expect(signInNotice(`?google=${encodeURIComponent(value)}`, "")).toBeNull();
+      expect(signInNotice(`?google=${encodeURIComponent(value)}&signed_out=everywhere`, "")).toBe("everywhere");
+    },
+  );
 
   it("sets a marker that holds no data, lasts ten minutes, and that page scripts can delete", () => {
     expect(SESSION_ENDED_COOKIE_OPTIONS).toMatchObject({ path: "/", maxAge: 600, sameSite: "lax", httpOnly: false });
@@ -98,7 +119,7 @@ describe("takeSignInNotice", () => {
     const { replaced, doc } = page("?next=%2F&signed_out=everywhere", `${SESSION_ENDED_COOKIE}=1`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("everywhere");
-    expect(takeSignInNotice()).toBe("everywhere");
+    expect(takeSignInNotice()).toEqual({ notice: "everywhere", ended: true });
     // Tests run in the development mode: no prefix, so no Secure, even on an https page.
     expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
     expect(replaced).toEqual(["/sign-in?next=%2F"]);
@@ -106,10 +127,28 @@ describe("takeSignInNotice", () => {
     expect(signInNoticeOnce()).toBe("everywhere");
   });
 
+  // USE-119: shown once, then gone from the address with next kept; the
+  // ended marker still counts for the device, though its line is not shown.
+  it("takes a Google notice once, removes it from the address, and still reports the ended marker", async () => {
+    const { replaced, doc } = page("?next=%2Fsettings&google=failed", `${SESSION_ENDED_COOKIE}=1`);
+    const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
+    expect(signInNoticeOnce()).toBe("failed");
+    expect(takeSignInNotice()).toEqual({ notice: "failed", ended: true });
+    expect(replaced).toEqual(["/sign-in?next=%2Fsettings"]);
+    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+    expect(signInNoticeOnce()).toBe("failed");
+  });
+
+  it("reports no ended marker when there is none", async () => {
+    page("?google=cancelled", "");
+    const { takeSignInNotice } = await import("./ended-marker");
+    expect(takeSignInNotice()).toEqual({ notice: "cancelled", ended: false });
+  });
+
   it("leaves the address alone when it has no marker", async () => {
     const { replaced } = page("?next=%2Fsettings", `${SESSION_ENDED_COOKIE}=1`);
     const { takeSignInNotice } = await import("./ended-marker");
-    expect(takeSignInNotice()).toBe("ended");
+    expect(takeSignInNotice()).toEqual({ notice: "ended", ended: true });
     expect(replaced).toEqual([]);
   });
 
@@ -118,14 +157,14 @@ describe("takeSignInNotice", () => {
   it.each(["https:", "http:"])("in production, deletes the __Host- marker with Secure on an %s page", async (protocol) => {
     const { doc } = page("", "__Host-tuckaway-session-ended=1", protocol);
     const { takeSignInNotice } = await markerIn("production");
-    expect(takeSignInNotice()).toBe("ended");
+    expect(takeSignInNotice().notice).toBe("ended");
     expect(doc.cookie).toBe("__Host-tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax; Secure");
   });
 
   it("in development, deletes the plain marker without Secure", async () => {
     const { doc } = page("", "tuckaway-session-ended=1", "http:");
     const { takeSignInNotice } = await markerIn("development");
-    expect(takeSignInNotice()).toBe("ended");
+    expect(takeSignInNotice().notice).toBe("ended");
     expect(doc.cookie).toBe("tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax");
   });
 });

@@ -38,7 +38,25 @@ export const CAPTURE_UPLOAD_PATH = "/api/capture/upload";
  * the proxy's 307, which would replay the multipart POST to the sign-in page.
  */
 export const SHARE_TARGET_PATH = "/share-target";
-export const PUBLIC_PATHS: readonly string[] = [SIGN_IN_PATH, WORKER_RUN_PATH, CAPTURE_PATH, CAPTURE_UPLOAD_PATH, SHARE_TARGET_PATH];
+/**
+ * "Continue with Google" (USE-119): the link that starts it, and the address
+ * Supabase sends the browser back to with a one-time code. Both are reached
+ * signed out, so both are public, matched exactly like the sign-in page.
+ * Neither reads or writes anything of an account's: the start asks nothing of
+ * the database, and the return checks the code's shape and the browser's own
+ * verifier before it asks Supabase for a session (src/lib/auth/google-flow.ts).
+ */
+export const GOOGLE_START_PATH = "/sign-in/google";
+export const GOOGLE_CALLBACK_PATH = "/sign-in/google/callback";
+export const PUBLIC_PATHS: readonly string[] = [
+  SIGN_IN_PATH,
+  GOOGLE_START_PATH,
+  GOOGLE_CALLBACK_PATH,
+  WORKER_RUN_PATH,
+  CAPTURE_PATH,
+  CAPTURE_UPLOAD_PATH,
+  SHARE_TARGET_PATH,
+];
 
 /**
  * The body of every 401 from an endpoint, whether the proxy or the endpoint's

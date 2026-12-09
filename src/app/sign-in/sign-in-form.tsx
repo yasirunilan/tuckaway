@@ -20,6 +20,7 @@ import {
 } from "@/lib/auth/sign-in-state";
 import { leadsToShare } from "@/lib/share/sign-in";
 
+import { GoogleButton } from "./google-button";
 import { SignInNoticeLine } from "./sign-in-notice";
 
 /**
@@ -48,8 +49,12 @@ async function verifyCodeFromBrowser(previous: VerifyState, formData: FormData):
 /** The notice never changes while the page is open: there is nothing to subscribe to. */
 const noSubscription = () => () => {};
 
-/** `focusEmail`: the email field takes focus as the page loads, after "Use a different account" or "Start again" (USE-49). */
-export function SignInForm({ next, focusEmail = false }: { next: string; focusEmail?: boolean }) {
+/**
+ * `focusEmail`: the email field takes focus as the page loads, after "Use a
+ * different account" or "Start again" (USE-49). `google`: this deployment
+ * offers "Continue with Google" (USE-119); without it, step 1 is as before.
+ */
+export function SignInForm({ next, focusEmail = false, google = false }: { next: string; focusEmail?: boolean; google?: boolean }) {
   const [request, requestAction, requesting] = useActionState(requestCodeFromBrowser, INITIAL_STATE);
   const [verify, verifyAction, verifying] = useActionState(verifyCodeFromBrowser, INITIAL_VERIFY);
 
@@ -135,6 +140,19 @@ export function SignInForm({ next, focusEmail = false }: { next: string; focusEm
         <Button type="submit" variant="primary" disabled={requesting} className="mt-6">
           {requesting ? "Sending…" : "Send code"}
         </Button>
+        {google ? (
+          <>
+            {/* "or" is read; its hairlines are decoration. */}
+            <div className="mt-6 flex items-center gap-3 text-meta text-muted">
+              <span aria-hidden="true" className="h-px flex-1 bg-border" />
+              <span>or</span>
+              <span aria-hidden="true" className="h-px flex-1 bg-border" />
+            </div>
+            <div className="mt-4">
+              <GoogleButton next={next} onClick={() => setNoticeGone(true)} />
+            </div>
+          </>
+        ) : null}
         <p className="mt-8 flex items-start gap-2 text-meta text-muted">
           <PadlockIcon className="mt-px" />
           <span>Private by default. Only you can see what you save.</span>
