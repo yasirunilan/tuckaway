@@ -3,6 +3,7 @@ import "server-only";
 import { after } from "next/server";
 
 import { getUser } from "@/lib/auth/session";
+import { takeSessionRequest } from "@/lib/limits/requests";
 import { cookieSessionEnded } from "@/lib/auth/session-live";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
@@ -18,6 +19,7 @@ export const searchDeps: SearchDeps = {
     if (!user) return null;
     return { userId: user.id, supabase: await createClient() };
   },
+  takeRequest: takeSessionRequest,
   meaning: () => meaningFromEnv(),
   storageBase: () => supabaseEnv().url,
   log: createSearchLogger(),

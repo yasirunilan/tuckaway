@@ -257,7 +257,7 @@ describe("capture tokens and the worker", () => {
 
     // The worker's client: the service role reads and calls as before.
     expect((await admin.from("items").select("id").eq("user_id", a.id)).error).toBeNull();
-    const verified = await admin.rpc("verify_capture_token", { p_token_hash: hashToken(generateToken()) });
+    const verified = await admin.rpc("verify_capture_token", { p_token_hash: hashToken(generateToken()), p_per_minute: 60, p_per_day: 300 });
     expect(verified.error).toBeNull();
     await admin.from("items").delete().eq("id", id);
   });

@@ -7,6 +7,7 @@ import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIco
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ListItem } from "@/lib/items/summary";
 import { isLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
+import { SHARE_WAITING_STATUS, SHARE_WAITING_TEXT, shareSlowDownView, type SlowDown } from "@/lib/limits/slow-down";
 import { shareLimitView } from "@/lib/limits/words";
 import { safeHttpUrl } from "@/lib/items/url";
 import { shrinkImage } from "@/lib/save/shrink";
@@ -39,12 +40,15 @@ type Shared = {
 type Phase =
   | { name: "loading" }
   | { name: "check" }
-  | { name: "saving" }
+  /** `waiting`: turned away for a minute by the account's request limits, and saving again by itself after it (USE-116). */
+  | { name: "saving"; waiting?: boolean }
   | { name: "saved"; item: ListItem; skipAi: boolean | null; at: number }
   | { name: "discarded" }
   | { name: "failed"; cause: FailCause; held: boolean }
   /** One of the account's limits (USE-102). Never tried again by itself, and the share is let go. `at`: when it was refused. */
-  | { name: "limited"; refusal: LimitRefusal; at: number };
+  | { name: "limited"; refusal: LimitRefusal; at: number }
+  /** Too many requests from the account today (USE-116). Never tried again by itself, and the share is let go. */
+  | { name: "slowed"; slowDown: SlowDown };
 
 type ShareScreenProps = {
   owner: string;
@@ -92,6 +96,18 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       // Another try cannot pass it today, or before items or images are deleted: the words say to share it again.
       await deleteEntry(storage, shareId);
       setPhase({ name: "limited", refusal: result, at: Date.now() });
+      return;
+    }
+    if (result.outcome === "slow_down") {
+      if (!result.slowDown.forTheDay) {
+        // A minute's wait: it stays "Saving", says so, and saves by itself once it is over.
+        setPhase({ name: "saving", waiting: true });
+        await new Promise((resolve) => setTimeout(resolve, result.slowDown.retryAfter * 1000));
+        return save(entry);
+      }
+      // Nothing waits for the day: the words say when to share it again.
+      await deleteEntry(storage, shareId);
+      setPhase({ name: "slowed", slowDown: result.slowDown });
       return;
     }
     if (result.outcome === "unusable_image") {
@@ -162,7 +178,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       <Body phase={phase} shared={shared} skipAiByDefault={skipAiByDefault} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
       {/* Polite: "Saving…", then "Saved." or "Nothing was saved." once each. Never anything shared. */}
       <p role="status" className="sr-only">
-        {phase.name === "saving" ? "Saving…" : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
+        {phase.name === "saving" ? (phase.waiting ? SHARE_WAITING_STATUS : "Saving…") : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
       </p>
       {/* Every "Not saved" is announced once: its heading and paragraph, both fixed words. */}
       <div role="alert" className="sr-only">
@@ -170,7 +186,9 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
           ? `${failView(phase.cause, phase.held).heading}. ${failView(phase.cause, phase.held).paragraph}`
           : phase.name === "limited"
             ? `${shareLimitView(phase.refusal, phase.at).heading}. ${shareLimitView(phase.refusal, phase.at).paragraph}`
-            : ""}
+            : phase.name === "slowed"
+              ? `${shareSlowDownView(phase.slowDown).heading}. ${shareSlowDownView(phase.slowDown).paragraph}`
+              : ""}
       </div>
     </>
   );
@@ -209,6 +227,7 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
         <>
           <Status icon={<><SpinnerIcon size={20} className="animate-spin motion-reduce:hidden" /><ClockIcon size={20} className="hidden motion-reduce:block" /></>}>Saving…</Status>
           {title("Saving to Tuckaway")}
+          {phase.waiting ? <Paragraph>{SHARE_WAITING_TEXT}</Paragraph> : null}
           {shared?.what.kind === "image" ? <Paragraph>Made smaller and location removed before upload.</Paragraph> : null}
           {shared ? <SharedBlock shared={shared} /> : null}
         </>
@@ -257,6 +276,19 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
       return (
         <>
           <Status icon={view.icon === "pause" ? <PauseCircleIcon size={20} className="text-pending" /> : <InfoIcon size={20} />}>Not saved</Status>
+          {title(view.heading)}
+          <Paragraph>{view.paragraph}</Paragraph>
+          {shared ? <SharedBlock shared={shared} /> : null}
+          <div className="mt-6">{goHome}</div>
+        </>
+      );
+    }
+    case "slowed": {
+      // No "Try again": nothing lets it in before the time the words give (docs/DESIGN.md, "Limits", section 7).
+      const view = shareSlowDownView(phase.slowDown);
+      return (
+        <>
+          <Status icon={<PauseCircleIcon size={20} className="text-pending" />}>Not saved</Status>
           {title(view.heading)}
           <Paragraph>{view.paragraph}</Paragraph>
           {shared ? <SharedBlock shared={shared} /> : null}

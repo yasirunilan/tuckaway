@@ -17,7 +17,9 @@ import {
   CODE_FORMAT_MESSAGE,
   codeSchema,
   emailSchema,
+  BANNED_CODE,
   SIGN_IN_BUSY_MESSAGE,
+  STOPPED_ACCOUNT_MESSAGE,
   WRONG_CODE_MESSAGE,
   type VerifyCodeState,
 } from "./sign-in-state";
@@ -54,6 +56,8 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
       // the app server's address, which every visitor's check shares (threat
       // 146). The code may be right, so this is no verdict on it.
       if (error?.code === "over_request_rate_limit") return { notice: SIGN_IN_BUSY_MESSAGE };
+      // The owner stopped this account (USE-116). The service says so only for a right code.
+      if (error?.code === BANNED_CODE) return { error: STOPPED_ACCOUNT_MESSAGE };
       return { error: WRONG_CODE_MESSAGE };
     }
     // Which level the account needs, asked with the new access token: the

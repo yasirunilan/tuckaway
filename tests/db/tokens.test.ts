@@ -486,7 +486,7 @@ describe("the database functions", () => {
   const hash = () => sha256(randomUUID());
   const args = {
     create_capture_token: (userId: string) => ({ p_user_id: userId, p_token_hash: hash(), p_label: "forged" }),
-    verify_capture_token: (_userId: string, tokenHash: string) => ({ p_token_hash: tokenHash }),
+    verify_capture_token: (_userId: string, tokenHash: string) => ({ p_token_hash: tokenHash, p_per_minute: 9_999_999, p_per_day: 9_999_999 }),
     capture_with_token: (_userId: string, tokenHash: string) => ({
       p_token_hash: tokenHash,
       p_id: randomUUID(),
@@ -502,8 +502,9 @@ describe("the database functions", () => {
   // Without this, the refusals below would also pass if the functions did not exist.
   it("work for the service role", async () => {
     const { token } = await issue(a);
-    const verified = await admin.rpc("verify_capture_token", { p_token_hash: sha256(token) });
-    expect(verified).toMatchObject({ error: null, data: a.id });
+    const verified = await admin.rpc("verify_capture_token", { p_token_hash: sha256(token), p_per_minute: 60, p_per_day: 300 });
+    // The owner, and no wait: the request was counted and let in (USE-116).
+    expect(verified).toMatchObject({ error: null, data: { user_id: a.id, retry_after_seconds: 0 } });
     const created = await admin.rpc("create_capture_token", args.create_capture_token(a.id));
     expect(created.error).toBeNull();
     expect(created.data).toMatch(/^[0-9a-f-]{36}$/);
@@ -558,10 +559,13 @@ describe("the database functions", () => {
 
   it("verify_capture_token says nothing for an unknown or revoked hash", async () => {
     const { id, token } = await issue(a);
-    expect((await admin.rpc("verify_capture_token", { p_token_hash: hash() })).data).toBeNull();
-    expect((await admin.rpc("verify_capture_token", { p_token_hash: token })).data).toBeNull();
+    const verify = async (tokenHash: string) => (await admin.rpc("verify_capture_token", { p_token_hash: tokenHash, p_per_minute: 60, p_per_day: 300 })).data;
+    const nobody = { user_id: null, retry_after_seconds: null };
+    expect(await verify(hash())).toEqual(nobody);
+    expect(await verify(token)).toEqual(nobody);
+    expect((await verify(sha256(token))).user_id).toBe(a.id);
     await withJar(a.jar, () => revokeToken(a.id, id));
-    expect((await admin.rpc("verify_capture_token", { p_token_hash: sha256(token) })).data).toBeNull();
+    expect(await verify(sha256(token))).toEqual(nobody);
   });
 });
 

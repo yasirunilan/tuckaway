@@ -4,6 +4,7 @@ import { getUser, requireUser } from "@/lib/auth/session";
 import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
+import { takeSessionRequest } from "@/lib/limits/requests";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -22,6 +23,7 @@ export const itemsDeps: ItemsDeps = {
     if (!user) return null;
     return { userId: user.id, supabase: await createClient() };
   },
+  takeRequest: takeSessionRequest,
   storageBase: () => supabaseEnv().url,
   log: (line) => console.log(line),
   budget: (supabase) => readOwnBudgetStatus(supabase, Date.now()),

@@ -4,6 +4,7 @@ import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import type { BudgetStatus } from "@/lib/budget/status";
+import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 
 import { decodeCursor } from "./cursor";
 import { ItemsCursorError, listItems } from "./list";
@@ -11,6 +12,12 @@ import { ItemsCursorError, listItems } from "./list";
 export type ItemsDeps = {
   /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
+  /**
+   * Count this request against the account's limits for the item page's
+   * data (USE-116), with the caller's own client: "Show more", the item, its
+   * whole text and its picture's link. Edits and deletes are not counted.
+   */
+  takeRequest: TakeRequest;
   storageBase(): string;
   log(line: string): void;
   /** The caller's daily AI ceiling, read with their own client (USE-38). Null when it could not be read. Never throws. */
@@ -59,6 +66,14 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
     // the first account's (see page-account.ts).
     const changed = accountChanged(request, who.userId);
     if (changed) return changed;
+
+    // The first database call: over the account's limits, nothing is read (USE-116).
+    const verdict = await deps.takeRequest(who.supabase, "item");
+    const turnedAway = refusedRequest(verdict);
+    if (turnedAway) {
+      deps.log(JSON.stringify({ source: "items", event: "list", outcome: verdict.outcome }));
+      return turnedAway;
+    }
 
     const params = new URL(request.url).searchParams;
     for (const name of params.keys()) {

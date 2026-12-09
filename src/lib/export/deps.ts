@@ -2,6 +2,7 @@ import "server-only";
 
 import { getUser } from "@/lib/auth/session";
 import { cookieSessionEnded } from "@/lib/auth/session-live";
+import { takeSessionRequest } from "@/lib/limits/requests";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -15,6 +16,7 @@ export const exportDeps: ExportDeps = {
     if (!user) return null;
     return { userId: user.id, supabase: await createClient() };
   },
+  takeRequest: takeSessionRequest,
   storageBase: () => supabaseEnv().url,
   weeklyImageCap: () => readWeeklyImageCap(),
   log: (line) => console.log(line),

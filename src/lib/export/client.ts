@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PAGE_ACCOUNT_HEADER, SESSION_CHECK_PATH } from "@/lib/auth/page-account";
 import { isUuid } from "@/lib/items/cursor";
 import { safeStorageUrl } from "@/lib/items/url";
+import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 import { cleanStoredImage, WEBP_PADDING } from "@/lib/worker/enrichers/image-bytes";
 
 import type { DayCount } from "./allowance";
@@ -21,7 +22,8 @@ export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 /** Why a call did not give an answer. `network`: no answer at all, so the connection may be gone. */
 export type CallError = "signed_out" | "account_changed" | "too_large" | "server" | "network";
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: CallError };
+/** `slow_down`: turned away for the account's request limits (USE-116), with how long to wait. */
+export type Result<T> = { ok: true; value: T } | { ok: false; error: CallError } | { ok: false; error: "slow_down"; slowDown: SlowDown };
 
 const TIMEOUT_MS = 30_000;
 
@@ -77,6 +79,8 @@ async function call<T>(fetcher: Fetcher, path: string, init: RequestInit, owner:
   } catch {
     return { ok: false, error: "network" };
   }
+  const slowDown = await readSlowDown(response, Date.now());
+  if (slowDown) return { ok: false, error: "slow_down", slowDown };
   if (response.status !== 200) return { ok: false, error: await errorOf(response) };
   try {
     const parsed = schema.safeParse(await response.json());
@@ -113,6 +117,8 @@ export async function fetchLinks(fetcher: Fetcher, owner: string, ids: readonly 
   } catch {
     return { ok: false, error: "network" };
   }
+  const slowDown = await readSlowDown(response, Date.now());
+  if (slowDown) return { ok: false, error: "slow_down", slowDown };
   if (response.status === 429) {
     try {
       const parsed = limitReply.safeParse(await response.json());

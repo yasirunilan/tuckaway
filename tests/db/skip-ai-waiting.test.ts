@@ -834,6 +834,10 @@ describe("the catalog", () => {
     expect(readers.map((row) => ({ ...row }))).toEqual([
       { name: "private.imports_before_insert", locks: true },
       { name: "private.items_before_insert", locks: true },
+      // The owner's stop of an account (USE-116) turns the setting on as the
+      // settings page does, with a write; the change's own trigger then takes
+      // the lock, exclusive, before it looks for waiting items.
+      { name: "private.stop_account", locks: false },
       // The change itself reads the row it was fired for (`new`), not the table.
       { name: "public.analyze_item", locks: true },
       { name: "public.retry_item", locks: true },

@@ -28,6 +28,8 @@ const LINES: Record<Exclude<SignInNotice, null>, Line> = {
   no_account: { ...GOOGLE_NOTICES.no_account, icon: "info" },
   cancelled: { ...GOOGLE_NOTICES.cancelled, icon: "info" },
   failed: { ...GOOGLE_NOTICES.failed, icon: "error" },
+  // In the step's error slot, as the code step shows it (docs/DESIGN.md, "Limits", section 8).
+  stopped: { ...GOOGLE_NOTICES.stopped, icon: "error" },
 };
 
 /** The line, or nothing. Drawn inside the page's polite status region, so it is announced once. */

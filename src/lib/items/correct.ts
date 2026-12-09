@@ -5,7 +5,7 @@ import { namesBearerScheme } from "@/lib/tokens/format";
 import { parseCorrection, type Correction } from "./corrections";
 import { isUuid } from "./cursor";
 import { loadItem, toItemDetail } from "./detail";
-import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemDetailDeps, type Who } from "./detail-handlers";
+import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemEditDeps, type Who } from "./detail-handlers";
 import { BACKEND_TIMEOUT_MS } from "./list";
 import { itemLogLine } from "./log";
 
@@ -61,11 +61,11 @@ async function askDatabase(supabase: Who["supabase"], id: string, change: Correc
   }
 }
 
-export async function handleCorrect(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
+export async function handleCorrect(request: Request, id: unknown, deps: ItemEditDeps): Promise<Response> {
   return signedOutIfEnded(await correct(request, id, deps), deps.sessionEnded);
 }
 
-async function correct(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
+async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promise<Response> {
   const started = deps.now();
   const log = (outcome: string, itemId?: string, kind?: string) => deps.log(itemLogLine({ event: "correct", itemId, kind, outcome, ms: Math.max(0, deps.now() - started) }));
   /** What is left of the budget for the next call, or 0 when it is spent. */

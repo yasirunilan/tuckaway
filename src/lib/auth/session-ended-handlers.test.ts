@@ -14,6 +14,7 @@ import { handleImageLink, handleItemDetail, handleItemText, type ItemDetailDeps 
 import { handleList, type ItemsDeps } from "@/lib/items/handlers";
 import { handleRetry } from "@/lib/items/retry";
 import { handleSearch, type SearchDeps } from "@/lib/search/handlers";
+import { allowEveryRequest } from "@/lib/limits/requests-testing";
 
 import { UNAUTHORIZED_BODY } from "./routes";
 
@@ -63,6 +64,7 @@ function itemDeps(ended: boolean) {
   // The list also reads the AI ceiling (USE-38); it is never reached here, because the list read fails first.
   const deps: ItemDetailDeps & ItemsDeps = {
     authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
+    takeRequest: allowEveryRequest,
     storageBase: () => "http://127.0.0.1:54321",
     log: () => {},
     now: () => 0,
@@ -100,6 +102,7 @@ describe("search", () => {
   it.each([true, false])("answers signed out only for an ended session (ended: %s)", async (ended) => {
     const deps: SearchDeps = {
       authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
+      takeRequest: allowEveryRequest,
       meaning: () => ({ state: "off" }),
       storageBase: () => "http://127.0.0.1:54321",
       log: () => {},
@@ -140,6 +143,7 @@ describe("the import endpoints", () => {
 describe("the export endpoints", () => {
   const exportDeps = (ended: boolean, refusal: typeof ENDED | typeof SECOND_STEP): ExportDeps => ({
     authenticate: async () => ({ userId: USER, supabase: refusedClient(refusal) }),
+    takeRequest: allowEveryRequest,
     storageBase: () => "http://127.0.0.1:54321",
     weeklyImageCap: () => 100,
     log: () => {},
@@ -173,6 +177,7 @@ describe("the capture endpoints", () => {
     return {
       auth,
       userId: USER,
+      takeRequest: async () => ({ outcome: "allowed" }),
       insertItem: async () => {
         throw new CaptureBackendError("insert");
       },

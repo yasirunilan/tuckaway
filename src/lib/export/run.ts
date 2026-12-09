@@ -1,3 +1,5 @@
+import type { SlowDown } from "@/lib/limits/slow-down";
+
 import { allowanceFor } from "./allowance";
 import { bookmarksFile } from "./bookmarks";
 import type { CallError, Downloaded, DownloadFailure, ExportPlan, LinksResult, Result, SessionVerdict } from "./client";
@@ -60,17 +62,22 @@ type Running = { plan: ExportPlan; withImages: boolean; part: number; sent: Sent
 
 export type ExportState =
   | { phase: "counting" }
+  /** `slow_down`: the plan was turned away for the account's request limits (USE-116). */
   | { phase: "count_failed"; reason: "server" | "network" }
+  | { phase: "count_failed"; reason: "slow_down"; slowDown: SlowDown }
   | { phase: "empty" }
   | { phase: "too_large" }
   | { phase: "ready"; plan: ExportPlan }
-  | (Running & { phase: "building"; gathered: number | null; counts: PartCounts; offline: boolean })
+  /** `waiting`: waiting out a minute of too many requests (USE-116); it carries on by itself. */
+  | (Running & { phase: "building"; gathered: number | null; counts: PartCounts; offline: boolean; waiting?: boolean })
   /** `failedIds`: could not be downloaded, and can be tried again. `notCleanIds`: cannot be cleaned, and never are. */
   | (Running & { phase: "part_ready"; file: HeldFile; counts: PartCounts; failedIds: string[]; notCleanIds: string[] })
   | (Running & { phase: "part_saved"; file: HeldFile })
   | (Running & { phase: "done"; file: HeldFile })
   | (Running & { phase: "stopped" })
   | (Running & { phase: "limit"; from: string | null })
+  /** Too many requests from the account today (USE-116): the export stops, to be started again from `slowDown`'s time. */
+  | (Running & { phase: "slowed"; slowDown: SlowDown })
   | { phase: "signed_out"; sent: Sent | null }
   | { phase: "account_changed" };
 
@@ -78,8 +85,9 @@ export type Phase = ExportState["phase"];
 
 class Stop extends Error {
   constructor(
-    readonly reason: "signed_out" | "account_changed" | "server" | "limit" | "aborted",
+    readonly reason: "signed_out" | "account_changed" | "server" | "limit" | "slowed" | "aborted",
     readonly from: string | null = null,
+    readonly slowDown: SlowDown | null = null,
   ) {
     super(reason);
   }
@@ -177,6 +185,16 @@ export function createExportRun(deps: RunDeps): ExportRun {
       const result = await work();
       if (signal.aborted) throw new Stop("aborted");
       if (result.ok) return result.value;
+      if (result.error === "slow_down") {
+        // Too many requests (USE-116). For the day nothing waits; for a
+        // minute the build waits it out, says so, and spends no try.
+        if (result.slowDown.forTheDay) throw new Stop("slowed", null, result.slowDown);
+        if (state.phase === "building") set({ ...state, waiting: true });
+        await deps.sleep(result.slowDown.retryAfter * 1000, signal);
+        if (state.phase === "building") set({ ...state, waiting: false });
+        if (signal.aborted) throw new Stop("aborted");
+        continue;
+      }
       const error: CallError = result.error;
       if (error === "signed_out" || error === "account_changed") throw new Stop(error);
       if (error === "network" && !online) {
@@ -345,6 +363,9 @@ export function createExportRun(deps: RunDeps): ExportRun {
       case "limit":
         dropEverything();
         return set({ ...run, phase: "limit", from: stop.from });
+      case "slowed":
+        dropEverything();
+        return set({ ...run, phase: "slowed", slowDown: stop.slowDown! });
       case "server":
         // The part is dropped; the plan and what was sent stay, so "Try part n again" can carry on.
         abort();
@@ -415,6 +436,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
         if (result.error === "signed_out") return set({ phase: "signed_out", sent: null });
         if (result.error === "account_changed") return set({ phase: "account_changed" });
         if (result.error === "too_large") return set({ phase: "too_large" });
+        if (result.error === "slow_down") return set({ phase: "count_failed", reason: "slow_down", slowDown: result.slowDown });
         return set({ phase: "count_failed", reason: result.error === "network" ? "network" : "server" });
       }
       set(result.value.items === 0 ? { phase: "empty" } : { phase: "ready", plan: result.value });

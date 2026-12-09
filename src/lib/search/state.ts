@@ -1,3 +1,5 @@
+import type { SlowDown } from "@/lib/limits/slow-down";
+
 import { cleanQuery } from "./query";
 import type { SearchItem, SearchPage } from "./types";
 
@@ -22,7 +24,8 @@ export type SearchView =
   | { kind: "recent" }
   | { kind: "results"; query: string; items: SearchItem[]; more: boolean }
   | { kind: "none"; query: string }
-  | { kind: "error"; query: string }
+  /** It did not work. `slowDown`: it was turned away for the account's request limits (USE-116). */
+  | { kind: "error"; query: string; slowDown?: SlowDown }
   | { kind: "signed_out"; query: string };
 
 export type SearchState = {
@@ -45,7 +48,7 @@ export type SearchState = {
 };
 
 /** What a finished request hands over: rows, or why there are none to show. */
-export type SearchOutcome = SearchPage | "signed_out" | null;
+export type SearchOutcome = SearchPage | "signed_out" | { slowDown: SlowDown } | null;
 
 export type SearchAction =
   | { type: "type"; text: string }
@@ -82,6 +85,9 @@ function viewQuery(view: SearchView): string | null {
 function settled(query: string, outcome: SearchOutcome): { view: SearchView; say: string } {
   if (outcome === "signed_out") return { view: { kind: "signed_out", query }, say: "You've been signed out" };
   if (outcome === null) return { view: { kind: "error", query }, say: "Search didn't work" };
+  if ("slowDown" in outcome) {
+    return { view: { kind: "error", query, slowDown: outcome.slowDown }, say: outcome.slowDown.forTheDay ? "Too many searches today" : "Too many searches" };
+  }
   if (outcome.items.length === 0) return { view: { kind: "none", query }, say: "No matches" };
   const view: SearchView = { kind: "results", query, items: outcome.items, more: outcome.more };
   if (outcome.more) return { view, say: "Best 50 matches shown. More items matched." };
@@ -155,9 +161,14 @@ export function queryToSubmit(state: SearchState): string | null {
   return answered && viewQuery(state.view) === query ? null : query;
 }
 
-/** The query "Try again" sends: the one that failed, unless it is already on its way. */
+/**
+ * The query "Try again" sends: the one that failed, unless it is already on
+ * its way. Not one turned away for the day: nothing would let it in before
+ * the time on screen (USE-116).
+ */
 export function queryToRetry(state: SearchState): string | null {
-  return state.view.kind === "error" && state.pending === null ? state.view.query : null;
+  if (state.view.kind !== "error" || state.pending !== null || state.view.slowDown?.forTheDay) return null;
+  return state.view.query;
 }
 
 /**

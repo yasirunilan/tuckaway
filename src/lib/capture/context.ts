@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
+
 /** The columns a capture may set. The owner and the status are not among them. */
 export type NewItem = {
   id: string;
@@ -50,6 +52,14 @@ export type FileSpace = { used: number; max: number };
 export type CaptureContext = {
   auth: "session" | "token";
   userId: string;
+  /**
+   * Whether this request is within the account's capture limits (USE-116).
+   * A session's request is counted here, with its own client; a token's was
+   * counted when the token was looked up, and this gives that answer. The
+   * endpoints ask before anything else is read or stored. Throws when the
+   * count could not be taken.
+   */
+  takeRequest(): Promise<RequestVerdict>;
   /**
    * `duplicate`: the caller already has an item with this id. `conflict`: the
    * id is taken and not the caller's. Throws `CaptureRefused` when the caller
@@ -212,6 +222,10 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
   return {
     auth: "session",
     userId,
+
+    // The deployment's limit, read for each request. A wrong setting throws,
+    // and the request fails rather than going on uncounted.
+    takeRequest: () => takeRequest(supabase, "capture", requestLimitOrReport("capture"), timeoutMs),
 
     async insertItem(row) {
       // Only the stored "don't analyze" comes back, because the database may

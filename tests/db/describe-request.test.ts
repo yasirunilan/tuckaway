@@ -19,6 +19,7 @@ import { enrichNote } from "@/lib/worker/enrichers/note";
 import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
 import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
+import { takeSessionRequest } from "@/lib/limits/requests";
 
 import { admin } from "./helpers";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
@@ -170,7 +171,7 @@ describe("text read out of a screenshot", () => {
     expect(toItemDetail(row!).text).toEqual({ start: terminal, more: false });
 
     // "Show all" fetches the whole text from this route.
-    const deps: ItemDetailDeps = { authenticate: async () => ({ userId: a.id, supabase: a.client }), storageBase: () => local.url, log: () => {}, now: Date.now };
+    const deps: ItemDetailDeps = { authenticate: async () => ({ userId: a.id, supabase: a.client }), takeRequest: takeSessionRequest, storageBase: () => local.url, log: () => {}, now: Date.now };
     const reply = await handleItemText(new Request(`https://tuckaway.example/api/items/${job.itemId}/text`), job.itemId, deps);
     expect(reply.status).toBe(200);
     expect(await reply.json()).toEqual({ text: terminal, owner: a.id });

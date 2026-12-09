@@ -3,7 +3,7 @@
 // again. Pure functions only; the driver (run.ts) does the work and the
 // screen draws what is here. Wording is in docs/DESIGN.md, "Screenshot import".
 
-import type { LimitRefusal } from "@/lib/limits/limits";
+import type { ImportStop, LimitRefusal } from "@/lib/limits/limits";
 
 /** Why a file could not be imported. `rejected` is a refusal that the same request would get again. */
 export type FailReason = "unsupported_type" | "too_large" | "failed" | "server" | "refused" | "rejected";
@@ -74,7 +74,12 @@ export type Batch = {
   streak: number[];
   nextFailedOrder: number;
   /** The limit that stopped the import, once it is `limited`. */
-  limit: LimitRefusal | null;
+  limit: ImportStop | null;
+  /**
+   * Lanes waiting out a minute of too many requests (USE-116) before they
+   * send again. The import carries on by itself; the screen says so.
+   */
+  waiting: number;
   /** The limit that holds the `held` files back, named when the files sent before them are done. */
   plannedStop: LimitRefusal | null;
 };
@@ -90,7 +95,9 @@ export type BatchAction =
   | { type: "preparing" | "uploading" | "saved" | "requeue"; index: number }
   | { type: "failed"; index: number; reason: FailReason }
   /** A save of this file was refused by one of the account's limits: it was not saved, and the import stops. */
-  | { type: "limit"; index: number; stop: LimitRefusal }
+  | { type: "limit"; index: number; stop: ImportStop }
+  /** A lane starts, or ends, waiting out a minute of too many requests (USE-116). */
+  | { type: "wait" | "waited" }
   | { type: "pause" | "resume" | "offline" | "online" | "signed_out" | "account_changed" | "cancel" | "retry" | "analysis_stopped" };
 
 /** After this many files in a row lose their connection, the import pauses instead of failing the rest. */
@@ -107,7 +114,7 @@ export function newBatch(importId: string, skipAi: boolean, createdAt: number, e
     }
     return { ...entry, state: "held" as const };
   });
-  return { importId, skipAi, analysisStopped: analysisStopped && !skipAi, createdAt, entries: planned, phase: "running", streak: [], nextFailedOrder: 0, limit: null, plannedStop: plan?.stop ?? null };
+  return { importId, skipAi, analysisStopped: analysisStopped && !skipAi, createdAt, entries: planned, phase: "running", streak: [], nextFailedOrder: 0, limit: null, waiting: 0, plannedStop: plan?.stop ?? null };
 }
 
 const inFlight = (entry: Entry) => entry.state === "preparing" || entry.state === "uploading";
@@ -190,6 +197,10 @@ export function batchReducer(batch: Batch, action: BatchAction): Batch {
       if (!IN_PROGRESS.includes(batch.phase)) return { ...batch, entries };
       return { ...batch, entries, phase: "limited", limit: action.stop, streak: [] };
     }
+    case "wait":
+      return { ...batch, waiting: batch.waiting + 1 };
+    case "waited":
+      return batch.waiting > 0 ? { ...batch, waiting: batch.waiting - 1 } : batch;
     case "pause":
       return batch.phase === "running" ? { ...batch, phase: "paused" } : batch;
     case "offline":

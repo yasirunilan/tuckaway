@@ -71,6 +71,12 @@ export type LimitRefusal =
   | { outcome: "item_limit"; limit: number | null }
   | { outcome: "storage_full"; limitBytes: number | null };
 
+/**
+ * What can stop an import part of the way: one of the account's limits, or
+ * its requests for the day (USE-116), which say when it works again.
+ */
+export type ImportStop = LimitRefusal | { outcome: "slow_down"; resetsAt: string };
+
 const LIMIT_OUTCOMES: ReadonlySet<string> = new Set<LimitRefusal["outcome"]>(["daily_limit", "item_limit", "storage_full"]);
 
 /** Whether a save's result is one of the account's limits. None of them is ever retried by itself. */

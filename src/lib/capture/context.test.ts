@@ -26,6 +26,10 @@ function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknow
   const selected: string[] = [];
   const client = {
     storage: { from: () => storage },
+    // The request count (USE-116) lets every request in. Nothing else is asked this way here.
+    rpc: (name: string) => ({
+      abortSignal: async () => (name === "take_request" ? { data: { allowed: true, retry_after_seconds: 0 }, error: null } : { data: null, error: { message: "no" } }),
+    }),
     from: (table: string) => ({
       // The caller's own tombstones (USE-45): none here.
       select: () => ({ eq: () => ({ abortSignal: () => ({ maybeSingle: async () => (table === "item_deletions" ? { data: null, error: null } : { data: null, error: { message: "no" } }) }) }) }),

@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
+import { allowEveryRequest, recordRequests } from "@/lib/limits/requests-testing";
+
 import { handleItems, handleLinks, handlePlan, MAX_BODY_BYTES, type ExportDeps } from "./handlers";
 
 // The checks every export endpoint makes before it reads anything, and the
@@ -55,6 +57,7 @@ function setup(options: { signedIn?: boolean; tables?: Tables; cap?: number | nu
   const lines: string[] = [];
   const deps: ExportDeps = {
     authenticate: async () => (options.signedIn === false ? null : { userId: USER, supabase: fakeClient(options.tables ?? {}, calls) }),
+    takeRequest: allowEveryRequest,
     storageBase: () => STORAGE,
     weeklyImageCap: () => (options.cap === undefined ? 4000 : options.cap),
     log: (line) => lines.push(line),
@@ -270,5 +273,30 @@ describe("the plan endpoint", () => {
       imageAllowance: { left: 4000, fullExportFrom: "2026-12-06", cap: 4000, today: "2026-12-06", week: [] },
       owner: USER,
     });
+  });
+});
+
+describe.each(ROUTES)("the %s endpoint and the account's request limits (USE-116)", (_name, handler, ask) => {
+  it("counts every request as an export, after the token, session, origin and account checks", async () => {
+    const { deps } = setup();
+    const requests = recordRequests();
+    deps.takeRequest = requests.take;
+    await handler(request({ ...(ask as Ask), headers: { authorization: "Bearer tka_x" } }), deps);
+    await handler(request({ ...(ask as Ask), headers: { "sec-fetch-site": "cross-site" } }), deps);
+    await handler(request({ ...(ask as Ask), headers: { "x-tuckaway-account": "22222222-2222-4222-8222-222222222222" } }), deps);
+    expect(requests.kinds).toEqual([]);
+    await handler(request(ask as Ask), deps);
+    expect(requests.kinds).toEqual(["export"]);
+  });
+
+  it("answers 429 slow_down with Retry-After over a limit, and reads, counts and signs nothing", async () => {
+    const { deps, calls, lines } = setup();
+    deps.takeRequest = recordRequests({ outcome: "slow_down", retryAfter: 51 }).take;
+    const response = await handler(request(ask as Ask), deps);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("51");
+    expect((await response.json()).error).toBe("slow_down");
+    expect(calls).toEqual({ tables: [], rpc: [], signed: [] });
+    expect(JSON.parse(lines.at(-1)!).outcome).toBe("slow_down");
   });
 });

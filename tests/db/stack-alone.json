@@ -18,6 +18,7 @@
   "tests/db/orphan-files.test.ts": "lists every account with an old unconfirmed upload, and runs the sweep and the worker",
   "tests/db/queue.test.ts": "claims from the job queue",
   "tests/db/release.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
+  "tests/db/request-limits.test.ts": "times one account's requests while another account's count is held",
   "tests/db/retry.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
   "tests/db/search-route.test.ts": "times searches against 1,000 items",
   "tests/db/second-step.test.ts": "runs the worker, which claims from both queues",

@@ -3,6 +3,7 @@ import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { nextUtcMidnight, secondsUntil } from "@/lib/limits/limits";
+import { slowDownResponse } from "@/lib/limits/requests";
 
 import { captureItem, storeUpload } from "./capture";
 import { CaptureRefused, type CaptureContext, type LimitReached } from "./context";
@@ -144,7 +145,11 @@ async function readJsonBody(request: Request): Promise<Body> {
 
 type Checked<T> = { ok: true; ctx: CaptureContext; input: T } | { ok: false; response: Response; outcome: string; auth?: string };
 
-/** The checks both endpoints start with, in order: who, from where, for which account. */
+/**
+ * The checks both endpoints start with, in order: who, from where, for which
+ * account, and how many (USE-116). Over the account's capture limits, nothing
+ * is read, stored or saved.
+ */
 async function checkCaller(request: Request, deps: CaptureDeps): Promise<Checked<null>> {
   const ctx = await deps.authenticate(request);
   if (!ctx) return { ok: false, response: refuse(401, "unauthorized"), outcome: "unauthorized" };
@@ -161,6 +166,10 @@ async function checkCaller(request: Request, deps: CaptureDeps): Promise<Checked
   // Session requests only: a token names its own account.
   const changed = auth === "session" ? accountChanged(request, ctx.userId) : null;
   if (changed) return { ok: false, response: changed, outcome: "account_changed", auth };
+  const verdict = await ctx.takeRequest();
+  if (verdict.outcome === "slow_down") return { ok: false, response: slowDownResponse(verdict.retryAfter), outcome: "slow_down", auth };
+  // The database refused the session before counting: it has ended.
+  if (verdict.outcome === "signed_out") return { ok: false, response: refuse(401, "unauthorized"), outcome: "unauthorized", auth };
   return { ok: true, ctx, input: null };
 }
 

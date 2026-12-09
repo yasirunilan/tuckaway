@@ -52,6 +52,12 @@ export const REQUEST_FAILED_MESSAGE = "Something went wrong. Check your connecti
 export const CODE_SENT_MESSAGE =
   "If this address has an account, you'll find a code in your email. A code works for 10 minutes, and a new code replaces the one before it. Try the newest code you have first, then any that arrived at the same time.";
 export const WRONG_CODE_MESSAGE = "That code is wrong or has expired.";
+// The sign-in service's "banned" answer: the owner stopped this account
+// (USE-116, README "Stopping an account"). Said only after a code was
+// checked: asking for a code gets the one reply every address gets.
+export const STOPPED_ACCOUNT_MESSAGE = "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.";
+/** The sign-in service's code for an account the owner has stopped. */
+export const BANNED_CODE = "user_banned";
 export const CODE_FORMAT_MESSAGE = "Enter the 10-digit code from the email.";
 // The sign-in service turned the check away before looking at the code
 // (threat 146). The code may well be right, so this is a notice, not an error.

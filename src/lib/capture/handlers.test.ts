@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { RequestCountError, type RequestVerdict } from "@/lib/limits/requests";
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
 import { authenticate } from "./authenticate";
@@ -35,6 +36,10 @@ function fakeBackend() {
   const limits = new Map<string, LimitReached>();
   /** Each owner's space used and its limit (USE-101). Absent: nothing used. */
   const space = new Map<string, FileSpace>();
+  /** What the request count answers each owner (USE-116). Absent: let in. */
+  const verdicts = new Map<string, RequestVerdict | "fails">();
+  /** Every call the endpoints made, in order, as `<method> <owner>`. */
+  const asked: string[] = [];
   let spaceUnreadable = false;
   let failing = false;
   // The owners whose "Don't analyze new items" is on. The database fills a
@@ -45,7 +50,14 @@ function fakeBackend() {
   const context = (userId: string): CaptureContext => ({
     auth: "session",
     userId,
+    async takeRequest() {
+      asked.push(`takeRequest ${userId}`);
+      const verdict = verdicts.get(userId) ?? { outcome: "allowed" };
+      if (verdict === "fails") throw new RequestCountError();
+      return verdict;
+    },
     async insertItem(row) {
+      asked.push(`insertItem ${userId}`);
       if (failing) throw new CaptureBackendError("insert");
       // The composite reference: an item may only name its owner's own import.
       if (row.import_id !== undefined && imports.get(row.import_id) !== userId) return { outcome: "unknown_import" };
@@ -61,6 +73,7 @@ function fakeBackend() {
       return { outcome: "created", skipAi: stored(item) };
     },
     async storeFile(path, bytes, contentType) {
+      asked.push(`storeFile ${userId}`);
       if (failing) throw new Error(`storage said: ${SENTINEL}`);
       if (files.has(path)) return "exists";
       // Storage's trigger refuses a file that would take the account past its limit (USE-101).
@@ -71,13 +84,16 @@ function fakeBackend() {
       return "stored";
     },
     async idDeleted(id) {
+      asked.push(`idDeleted ${userId}`);
       if (failing) throw new CaptureBackendError("lookup");
       return deleted.get(id) === userId;
     },
     async fileInfo(path) {
+      asked.push(`fileInfo ${userId}`);
       return files.get(path) ?? null;
     },
     async fileSpace() {
+      asked.push(`fileSpace ${userId}`);
       // As my_limits(): unreadable is null, never an error.
       if (failing || spaceUnreadable) return null;
       return space.get(userId) ?? { used: 0, max: SPACE_MAX };
@@ -95,6 +111,8 @@ function fakeBackend() {
     expired,
     limits,
     space,
+    verdicts,
+    asked,
     context,
     fail: () => (failing = true),
     spaceUnreadable: () => (spaceUnreadable = true),
@@ -1038,6 +1056,67 @@ describe("the account's limits (USE-102)", () => {
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
     expect(response.headers.get("retry-after")).toBe("9000");
+  });
+});
+
+describe("the account's request limits (USE-116)", () => {
+  const SLOW_DOWN = { error: "slow_down", message: "Too many requests. Try again after the number of seconds in Retry-After.", retryAfter: 37 };
+
+  it("counts every capture and every upload, each once, before anything else is asked", async () => {
+    await capture({ kind: "note", note: "x", id: ID });
+    await upload({ contentType: "image/png", size: 5, id: OTHER_ID });
+    expect(backend.asked.filter((call) => call.startsWith("takeRequest"))).toEqual([`takeRequest ${USER}`, `takeRequest ${USER}`]);
+    expect(backend.asked[0]).toBe(`takeRequest ${USER}`);
+    expect(backend.asked[backend.asked.indexOf(`insertItem ${USER}`) + 1]).toBe(`takeRequest ${USER}`);
+  });
+
+  it.each([
+    ["a save", () => capture({ kind: "note", note: "x", id: ID })],
+    ["an image's confirm", () => capture({ kind: "image", contentType: "image/png", id: ID })],
+    ["an upload", () => upload({ contentType: "image/png", size: 5, id: ID })],
+  ])("answers %s over a limit with 429 slow_down and Retry-After, and reads, stores and saves nothing", async (_name, send) => {
+    backend.verdicts.set(USER, { outcome: "slow_down", retryAfter: 37 });
+    const response = await send();
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("37");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toEqual(SLOW_DOWN);
+    expect(backend.asked).toEqual([`takeRequest ${USER}`]);
+    expect(backend.items.size).toBe(0);
+    expect(backend.storedPaths).toEqual([]);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ auth: "session", outcome: "slow_down" });
+  });
+
+  it("starts no worker run for a capture over a limit", async () => {
+    backend.verdicts.set(USER, { outcome: "slow_down", retryAfter: 37 });
+    const reply = await handleCaptureRequest(post("/api/capture", { kind: "note", note: "x", id: ID }), deps);
+    expect(reply.startsRun).toBe(false);
+  });
+
+  it("answers signed out when the database refused the session before counting", async () => {
+    backend.verdicts.set(USER, { outcome: "signed_out" });
+    await expectRefused(await capture({ kind: "note", note: "x", id: ID }), 401, "unauthorized");
+    await expectRefused(await upload({ contentType: "image/png", size: 5, id: ID }), 401, "unauthorized");
+    expect(backend.asked).toEqual([`takeRequest ${USER}`, `takeRequest ${USER}`]);
+  });
+
+  it("fails, and does nothing else, when the count cannot be taken", async () => {
+    backend.verdicts.set(USER, "fails");
+    await expectRefused(await capture({ kind: "note", note: "x", id: ID }), 500, "server_error");
+    await expectRefused(await upload({ contentType: "image/png", size: 5, id: ID }), 500, "server_error");
+    expect(backend.asked).toEqual([`takeRequest ${USER}`, `takeRequest ${USER}`]);
+  });
+
+  it("does not count a request turned away before it: from another site, or for another account", async () => {
+    await capture({ kind: "note", note: "x", id: ID }, { headers: { origin: "https://evil.example" } });
+    await capture({ kind: "note", note: "x", id: ID }, { headers: { "x-tuckaway-account": OTHER } });
+    await upload({ contentType: "image/png", size: 5, id: ID }, { headers: { origin: null } });
+    expect(backend.asked).toEqual([]);
+  });
+
+  it("counts one account's requests only against that account: another's at its limit changes nothing", async () => {
+    backend.verdicts.set(OTHER, { outcome: "slow_down", retryAfter: 37 });
+    expect((await capture({ kind: "note", note: "x", id: ID })).status).toBe(201);
   });
 });
 

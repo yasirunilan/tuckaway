@@ -9,7 +9,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
-import { analyzeItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, type Fetcher, type Refusal } from "@/lib/items/detail-client";
+import { analyzeItem, fetchImageLink, fetchItem, fetchText, isRefusal, isSlowed, retryItem, type Fetcher, type Refusal, type Slowed } from "@/lib/items/detail-client";
 import {
   collapsed,
   detailTitle,
@@ -26,11 +26,13 @@ import {
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { displayTitle, rowView, toListItem, type ItemSource } from "@/lib/items/summary";
+import { itemDataText, type SlowDown } from "@/lib/limits/slow-down";
 
 import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
 import { useSave } from "../../save-provider";
+import { SlowDownLine } from "../../slow-down-line";
 import { DeleteItem } from "./delete-item";
 import { EditTitleAndTags } from "./edit-sheet";
 
@@ -83,6 +85,11 @@ function ErrorLine({ children }: { children: ReactNode }) {
       <span>{children}</span>
     </p>
   );
+}
+
+/** A read turned away for the request limits (USE-116), where the page has no words of its own for it: no usable answer. */
+function orFailed<T>(result: T | Slowed): T | "failed" {
+  return isSlowed(result) ? "failed" : result;
 }
 
 /** Under the control that was pressed, when the reply says the session is gone. */
@@ -439,7 +446,8 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
   // the page's own words, as before. Not for an item saved "don't analyze",
   // which no paid call holds back (design review of PR #116).
   const paused = !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
-  const [problem, setProblem] = useState<"signed_out" | "failed" | null>(null);
+  // `slowDown`: turned away for the account's request limits (USE-116).
+  const [problem, setProblem] = useState<"signed_out" | "failed" | SlowDown | null>(null);
   const busy = useRef(false);
   const checkNow = useTakeFocus<HTMLButtonElement>(focus);
 
@@ -455,6 +463,10 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
     await shown;
     busy.current = false;
     if (pressed) setChecking(false);
+    if (isSlowed(result)) {
+      if (pressed) setProblem(result.slowDown);
+      return;
+    }
     if (isRefusal(result)) {
       const left = settle(result);
       if (pressed) setProblem(left);
@@ -491,13 +503,17 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
       ) : (
         <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
       )}
-      <Button ref={checkNow} variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
-        {checking ? "Checking…" : "Check now"}
-      </Button>
+      {/* Turned away for the day (USE-116): no button until it works again. */}
+      {typeof problem === "object" && problem?.forTheDay ? null : (
+        <Button ref={checkNow} variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
+          {checking ? "Checking…" : "Check now"}
+        </Button>
+      )}
       {/* Always present, so a screen reader announces a problem when it appears. */}
       <div role="alert" className="empty:hidden">
         {problem === "signed_out" ? <SignedOut /> : null}
         {problem === "failed" ? <ErrorLine>Couldn&apos;t check. Check your connection and try again.</ErrorLine> : null}
+        {typeof problem === "object" && problem !== null ? <SlowDownLine slowDown={problem}>{itemDataText(problem)}</SlowDownLine> : null}
       </div>
     </section>
   );
@@ -573,8 +589,9 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
       return;
     }
     if (result === "ready") {
-      // Ready already: the page shows what was read.
-      const fresh = await fetchItem(browserFetch, item.id, STORAGE_BASE, owner);
+      // Ready already: the page shows what was read. A read turned away for
+      // the request limits is no usable answer here.
+      const fresh = orFailed(await fetchItem(browserFetch, item.id, STORAGE_BASE, owner));
       busy.current = false;
       if (isRefusal(fresh)) {
         setPhase(settle(fresh) ?? "idle");
@@ -673,7 +690,7 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus }: An
     }
     if (result === "changed" || result === "failed") {
       // Read once before saying anything: a lost answer can hide a press that did queue the item.
-      const fresh = await fetchItem(browserFetch, item.id, STORAGE_BASE, owner);
+      const fresh = orFailed(await fetchItem(browserFetch, item.id, STORAGE_BASE, owner));
       busy.current = false;
       if (isRefusal(fresh)) {
         // After no usable answer the read's own refusal is not shown: the next press meets it and shows it.
@@ -784,7 +801,7 @@ type LongTextProps = {
   start: string;
   more: boolean;
   /** Fetches the whole text. Needed when `more` is true. */
-  load?: () => Promise<{ text: string } | Refusal>;
+  load?: () => Promise<{ text: string } | Refusal | Slowed>;
   bodyClass: string;
   settle: Settle;
 };
@@ -797,7 +814,7 @@ type LongTextProps = {
 function LongText({ label, what, start, more, load, bodyClass, settle }: LongTextProps) {
   const [open, setOpen] = useState(false);
   const [fetched, setFetched] = useState<string | null>(null);
-  const [phase, setPhase] = useState<"idle" | "loading" | "failed" | "signed_out">("idle");
+  const [phase, setPhase] = useState<"idle" | "loading" | "failed" | "signed_out" | SlowDown>("idle");
   const heading = useRef<HTMLDivElement>(null);
 
   const whole = more ? fetched : start;
@@ -812,6 +829,10 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
     if (!load || phase === "loading") return;
     setPhase("loading");
     const result = await load();
+    if (isSlowed(result)) {
+      setPhase(result.slowDown);
+      return;
+    }
     if (isRefusal(result)) {
       setPhase(settle(result) ?? "idle");
       return;
@@ -838,13 +859,17 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
       </p>
       {short === null ? null : (
         <>
-          <Button variant="outlined" onClick={open ? showLess : () => void showAll()} aria-disabled={phase === "loading" || undefined} aria-expanded={open} className={`mt-2 w-auto! ${BUSY}`}>
-            {phase === "loading" ? "Loading…" : open ? "Show less" : "Show all"}
-            <span className="sr-only"> {what}</span>
-          </Button>
+          {/* Turned away for the day (USE-116): no button until it works again. */}
+          {typeof phase === "object" && phase.forTheDay ? null : (
+            <Button variant="outlined" onClick={open ? showLess : () => void showAll()} aria-disabled={phase === "loading" || undefined} aria-expanded={open} className={`mt-2 w-auto! ${BUSY}`}>
+              {phase === "loading" ? "Loading…" : open ? "Show less" : "Show all"}
+              <span className="sr-only"> {what}</span>
+            </Button>
+          )}
           {/* Always present, so a screen reader announces a problem when it appears. */}
           <div role="alert" className="mt-2 empty:hidden">
             {phase === "failed" ? <ErrorLine>Couldn&apos;t load the rest. Try again.</ErrorLine> : null}
+            {typeof phase === "object" ? <SlowDownLine slowDown={phase}>{itemDataText(phase)}</SlowDownLine> : null}
             {phase === "signed_out" ? <SignedOut /> : null}
           </div>
         </>
@@ -1027,6 +1052,8 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
   const linkAt = useRef(0);
   const image = useRef<HTMLImageElement>(null);
   const [phase, setPhase] = useState<"loading" | "shown" | "failed" | "signed_out">("loading");
+  // Why it failed, when it was the account's request limits (USE-116).
+  const [slowed, setSlowed] = useState<SlowDown | null>(null);
   const [full, setFull] = useState(false);
   // One new link is asked for without a press; after that, only "Try again" asks.
   const askedAlone = useRef(false);
@@ -1039,6 +1066,11 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     setPhase("loading");
     const result = await fetchImageLink(browserFetch, id, STORAGE_BASE, owner);
     asking.current = false;
+    setSlowed(isSlowed(result) ? result.slowDown : null);
+    if (isSlowed(result)) {
+      setPhase("failed");
+      return false;
+    }
     if (isRefusal(result)) {
       // A picture that is not there is this block's failure, not a missing page.
       setPhase(result === "not_found" ? "failed" : (settle(result) ?? "failed"));
@@ -1145,10 +1177,12 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       ) : null}
       {/* Always present, so a screen reader announces a problem when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
-        {phase === "failed" ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
+        {phase === "failed" && slowed ? <SlowDownLine slowDown={slowed}>{itemDataText(slowed)}</SlowDownLine> : null}
+        {phase === "failed" && !slowed ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
         {phase === "signed_out" ? <SignedOut /> : null}
       </div>
-      {phase === "failed" ? (
+      {/* Turned away for the day (USE-116): no button until it works again. */}
+      {phase === "failed" && !slowed?.forTheDay ? (
         <Button variant="text" onClick={() => void renew()}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>

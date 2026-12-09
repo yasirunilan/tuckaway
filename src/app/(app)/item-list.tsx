@@ -14,6 +14,7 @@ import { fetchMore } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, type ListState } from "@/lib/items/list-state";
 import { clearDeletedNotice } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
+import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type SearchState } from "@/lib/search/state";
 
@@ -23,6 +24,7 @@ import { InstallHint } from "./install-guidance";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
+import { SlowDownLine } from "./slow-down-line";
 
 const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 
@@ -205,9 +207,10 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
       dispatch({ type: "account_changed" });
       return;
     }
-    if (page && typeof page === "object" && page.budget) setBudget(page.budget);
+    if (page && typeof page === "object" && "budget" in page && page.budget) setBudget(page.budget);
     setHeld((current) => {
       if (page === "signed_out") return setMore(current, owner, "signed_out");
+      if (page && "slowDown" in page) return setMore(current, owner, page.slowDown);
       return page ? appendPage(current, owner, page) : setMore(current, owner, "failed");
     });
   }
@@ -260,6 +263,7 @@ type RecentListProps = {
 
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
 function RecentList({ list, items, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore }: RecentListProps) {
+  const slowedForTheDay = typeof list.more === "object" && list.more.forTheDay;
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
@@ -274,15 +278,17 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
       {list.nextCursor ? (
         <div className="px-4 pt-4 md:px-0">
           {/* Always present, so a screen reader announces the failure when it appears. */}
-          <div role="alert" className={`empty:hidden ${list.more === "signed_out" ? "" : "mb-3"}`}>
+          <div role="alert" className={`empty:hidden ${list.more === "signed_out" || slowedForTheDay ? "" : "mb-3"}`}>
             {list.more === "failed" || list.more === "signed_out" ? (
               <p className="flex items-start gap-2 text-label text-danger">
                 <ErrorIcon className="mt-0.5" />
                 <span>{list.more === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
               </p>
             ) : null}
+            {typeof list.more === "object" ? <SlowDownLine slowDown={list.more}>{itemDataText(list.more)}</SlowDownLine> : null}
           </div>
-          {list.more === "signed_out" ? (
+          {/* Turned away for the day (USE-116): no button until it works again. */}
+          {slowedForTheDay ? null : list.more === "signed_out" ? (
             // A plain link, so the sign-in page loads as a new document.
             <a href={SIGN_IN_PATH} className={TEXT_LINK}>
               Sign in again
@@ -290,7 +296,7 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
           ) : (
             // A button, never loading on scroll: the page does not move on its own.
             <Button variant="outlined" onClick={onShowMore} disabled={list.more === "loading"}>
-              {list.more === "loading" ? "Loading…" : list.more === "failed" ? "Try again" : "Show more"}
+              {list.more === "loading" ? "Loading…" : list.more === "failed" || typeof list.more === "object" ? "Try again" : "Show more"}
             </Button>
           )}
         </div>

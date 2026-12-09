@@ -1,6 +1,7 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { parseBudgetStatus } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
+import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import type { ItemsPage, ListItem } from "./summary";
 import { safeStorageUrl } from "./url";
@@ -41,6 +42,8 @@ export type MoreResult =
   | "signed_out"
   /** The session now belongs to another account than the page was drawn for. Nothing may be drawn. */
   | "account_changed"
+  /** Turned away for the account's request limits (USE-116). */
+  | { slowDown: SlowDown }
   /** It could not be loaded. */
   | null;
 
@@ -61,6 +64,8 @@ export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: s
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       return refusal?.error === "account_changed" ? "account_changed" : null;
     }
+    const slowDown = await readSlowDown(response, Date.now());
+    if (slowDown) return { slowDown };
     if (response.status !== 200) return null;
     const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown; budget?: unknown } | null;
     if (!body) return null;

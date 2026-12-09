@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
+import { RequestCountError } from "@/lib/limits/requests";
+import { allowEveryRequest, recordRequests } from "@/lib/limits/requests-testing";
+
 import { fetchMore } from "./client";
 import { handleList, type ItemsDeps } from "./handlers";
 
@@ -30,6 +33,7 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string):
   const supabase = { from: () => query } as unknown as SupabaseClient;
   const deps: ItemsDeps = {
     authenticate: async () => (signedIn ? { userId: USER, supabase } : null),
+    takeRequest: allowEveryRequest,
     storageBase: () => STORAGE,
     log: (line) => lines.push(line),
     budget: async () => null,
@@ -232,6 +236,11 @@ describe("fetchMore", () => {
   const reply = (body: unknown, status = 200) => async () => Response.json(body, { status });
   const OTHER = "22222222-2222-4222-8222-222222222222";
 
+  it("brings back the wait when \"Show more\" is turned away for the account's request limits (USE-116)", async () => {
+    const slowed = async () => Response.json({ error: "slow_down", message: "m", retryAfter: 25 }, { status: 429, headers: { "retry-after": "25" } });
+    expect(await fetchMore(slowed, "c", STORAGE, USER)).toMatchObject({ slowDown: { retryAfter: 25, forTheDay: false } });
+  });
+
   it("asks for the page after the cursor, naming the account the page was drawn for", async () => {
     let asked = "";
     let named: string | null = null;
@@ -254,7 +263,7 @@ describe("fetchMore", () => {
     const own = `${STORAGE}/storage/v1/object/sign/items/u/i.webp?token=t`;
     for (const [thumbUrl, kept] of [[own, own], ["https://evil.example/pixel.gif", null], ["javascript:alert(1)", null]] as const) {
       const page = await fetchMore(reply({ items: [{ ...item, thumbUrl }], nextCursor: null, owner: USER }), "c", STORAGE, USER);
-      expect(page && typeof page === "object" ? page.items[0].thumbUrl : "no page").toBe(kept);
+      expect(page && typeof page === "object" && "items" in page ? page.items[0].thumbUrl : "no page").toBe(kept);
     }
   });
 
@@ -295,5 +304,46 @@ describe("fetchMore", () => {
         USER,
       ),
     ).toBeNull();
+  });
+});
+
+describe("GET /api/items: the account's request limits (USE-116)", () => {
+  it("counts \"Show more\" as the item page's data, after the session, origin and account checks", async () => {
+    const { deps, seen } = fakeDeps([]);
+    const requests = recordRequests();
+    deps.takeRequest = requests.take;
+    expect((await handleList(get("?cursor=x", { "sec-fetch-site": "cross-site" }), deps)).status).toBe(403);
+    expect((await handleList(get("", { "x-tuckaway-account": "22222222-2222-4222-8222-222222222222" }), deps)).status).toBe(409);
+    expect(requests.kinds).toEqual([]);
+    expect((await handleList(get(), deps)).status).toBe(200);
+    expect(requests.kinds).toEqual(["item"]);
+    expect(seen.asked).toBe(1);
+  });
+
+  it("answers 429 slow_down with Retry-After over a limit, and reads nothing", async () => {
+    const { deps, seen, lines } = fakeDeps([]);
+    deps.takeRequest = recordRequests({ outcome: "slow_down", retryAfter: 33 }).take;
+    const response = await handleList(get(), deps);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("33");
+    expect((await response.json()).error).toBe("slow_down");
+    expect(seen.asked).toBe(0);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["slow_down"]);
+  });
+
+  it("answers signed out, and reads nothing, when the database refused the session before counting", async () => {
+    const { deps, seen } = fakeDeps([]);
+    deps.takeRequest = recordRequests({ outcome: "signed_out" }).take;
+    expect((await handleList(get(), deps)).status).toBe(401);
+    expect(seen.asked).toBe(0);
+  });
+
+  it("fails, reading nothing, when the count cannot be taken", async () => {
+    const { deps, seen } = fakeDeps([]);
+    deps.takeRequest = async () => {
+      throw new RequestCountError();
+    };
+    expect((await handleList(get(), deps)).status).toBe(500);
+    expect(seen.asked).toBe(0);
   });
 });

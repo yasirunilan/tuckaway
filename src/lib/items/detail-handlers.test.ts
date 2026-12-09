@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { allowEveryRequest, recordRequests } from "@/lib/limits/requests-testing";
+
 import { A as FOLDER_OWNER, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
 import { handleImageLink, handleItemDetail, handleItemText, MAX_BODY_BYTES, type ItemDetailDeps } from "./detail-handlers";
 import { IMAGE_LINK_SECONDS } from "./detail";
@@ -15,6 +17,7 @@ function fake(options: FakeOptions & { signedIn?: boolean; user?: string } = {})
   let clock = 1000;
   const deps: ItemDetailDeps = {
     authenticate: async () => (options.signedIn === false ? null : { userId: options.user ?? USER, supabase }),
+    takeRequest: allowEveryRequest,
     storageBase: () => STORAGE,
     log: (line) => lines.push(line),
     now: () => (clock += 5),
@@ -394,5 +397,37 @@ describe("POST /api/items/[id]/image-link", () => {
     expect(text).not.toContain(OTHER);
     expect(calls.reads).toBe(0);
     expect(calls.signed).toEqual([]);
+  });
+});
+
+describe.each(ROUTES)("the %s endpoint and the account's request limits (USE-116)", (route) => {
+  const rows = () => [route === "image-link" ? imageRow() : storedRow()];
+
+  it("counts the request as the item page's data", async () => {
+    const { deps } = fake({ rows: rows() });
+    const requests = recordRequests();
+    deps.takeRequest = requests.take;
+    expect((await ask(route, deps)).status).toBe(200);
+    expect(requests.kinds).toEqual(["item"]);
+  });
+
+  it("answers 429 slow_down with Retry-After over a limit, and reads and signs nothing", async () => {
+    const { deps, calls, lines } = fake({ rows: rows() });
+    deps.takeRequest = recordRequests({ outcome: "slow_down", retryAfter: 48 }).take;
+    const response = await ask(route, deps);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("48");
+    expect(await response.json()).toEqual({ error: "slow_down", message: "Too many requests. Try again after the number of seconds in Retry-After.", retryAfter: 48 });
+    expect(calls.reads).toBe(0);
+    expect(calls.signed).toEqual([]);
+    expect(JSON.parse(lines.at(-1)!).outcome).toBe("slow_down");
+  });
+
+  it("does not count a request from another account's page", async () => {
+    const { deps } = fake({ rows: rows() });
+    const requests = recordRequests();
+    deps.takeRequest = requests.take;
+    expect((await ask(route, deps, { headers: { [ACCOUNT]: OTHER } })).status).toBe(409);
+    expect(requests.kinds).toEqual([]);
   });
 });

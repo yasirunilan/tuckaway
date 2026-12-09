@@ -23,7 +23,7 @@ beforeEach(() => {
   calls = [];
   storageCalls = [];
   replies = {
-    verify_capture_token: { data: OWNER, error: null },
+    verify_capture_token: { data: { user_id: OWNER, retry_after_seconds: 0 }, error: null },
     capture_with_token: { data: "created", error: null },
   };
   // Only what the token context may touch exists on this stand-in. A call to
@@ -48,7 +48,9 @@ beforeEach(() => {
   } as unknown as SupabaseClient;
 });
 
-const open = (hash = HASH) => openTokenContext(hash, { client, dailyCap: 500 });
+const LIMIT = { perMinute: 7, perDay: 70 };
+const VERIFY_ARGS = { p_token_hash: HASH, p_per_minute: 7, p_per_day: 70 };
+const open = (hash = HASH) => openTokenContext(hash, { client, dailyCap: 500, requestLimit: LIMIT });
 const note: NewItem = { id: ID, kind: "note", user_note: "x", skip_ai: false };
 
 describe("a token's save at one of the account's limits (USE-102)", () => {
@@ -83,15 +85,56 @@ describe("a token's save at one of the account's limits (USE-102)", () => {
 });
 
 describe("openTokenContext", () => {
-  it("asks the database whose token the hash is, and becomes that user", async () => {
+  it("asks the database whose token the hash is, with the capture limits to count against, and becomes that user", async () => {
     const ctx = await open();
     expect(ctx).toMatchObject({ auth: "token", userId: OWNER });
-    expect(calls).toEqual([{ name: "verify_capture_token", args: { p_token_hash: HASH } }]);
+    expect(calls).toEqual([{ name: "verify_capture_token", args: VERIFY_ARGS }]);
+    expect(await ctx!.takeRequest()).toEqual({ outcome: "allowed" });
+    // Counted in that one call: asking again asks the database nothing.
+    expect(calls).toHaveLength(1);
   });
 
-  it("is null for a hash the database does not know or has revoked", async () => {
-    replies.verify_capture_token = { data: null, error: null };
+  it("reads the capture limits from the deployment's setting when none is given (USE-116)", async () => {
+    vi.stubEnv("REQUEST_LIMIT_CAPTURE", "3/30");
+    try {
+      await openTokenContext(HASH, { client, dailyCap: 500 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(calls).toEqual([{ name: "verify_capture_token", args: { p_token_hash: HASH, p_per_minute: 3, p_per_day: 30 } }]);
+  });
+
+  it("asks the database nothing when the setting is wrong, and fails", async () => {
+    vi.stubEnv("REQUEST_LIMIT_CAPTURE", "lots");
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(openTokenContext(HASH, { client, dailyCap: 500 })).rejects.toThrow("REQUEST_LIMIT_CAPTURE");
+    } finally {
+      vi.unstubAllEnvs();
+      quiet.mockRestore();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("says to slow down, with the wait, when the owner is over a capture limit (USE-116)", async () => {
+    replies.verify_capture_token = { data: { user_id: OWNER, retry_after_seconds: 12 }, error: null };
+    const ctx = await open();
+    expect(await ctx!.takeRequest()).toEqual({ outcome: "slow_down", retryAfter: 12 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["no row", null],
+    ["an empty row", { user_id: null, retry_after_seconds: null }],
+    ["a list with an empty row", [{ user_id: null, retry_after_seconds: null }]],
+  ])("is null for a hash the database does not know or has revoked: %s", async (_name, data) => {
+    replies.verify_capture_token = { data, error: null };
     expect(await open()).toBeNull();
+  });
+
+  it.each([null, -1, 1.5, "3"])("fails with a fixed error when the wait is %j", async (wait) => {
+    replies.verify_capture_token = { data: { user_id: OWNER, retry_after_seconds: wait }, error: null };
+    await expect(open()).rejects.toBeInstanceOf(CaptureBackendError);
   });
 
   it.each([
@@ -105,7 +148,7 @@ describe("openTokenContext", () => {
   });
 
   it("is null when the database returns something that is not a user id", async () => {
-    replies.verify_capture_token = { data: "not-a-uuid", error: null };
+    replies.verify_capture_token = { data: { user_id: "not-a-uuid", retry_after_seconds: 0 }, error: null };
     expect(await open()).toBeNull();
   });
 
@@ -116,9 +159,9 @@ describe("openTokenContext", () => {
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
   });
 
-  it("offers insert, storing one image, file lookup, the deleted-id check and the space read, and nothing else", async () => {
+  it("offers the request's verdict, insert, storing one image, file lookup, the deleted-id check and the space read, and nothing else", async () => {
     const ctx = await open();
-    expect(Object.keys(ctx!).sort()).toEqual(["auth", "fileInfo", "fileSpace", "idDeleted", "insertItem", "storeFile", "userId"]);
+    expect(Object.keys(ctx!).sort()).toEqual(["auth", "fileInfo", "fileSpace", "idDeleted", "insertItem", "storeFile", "takeRequest", "userId"]);
   });
 
   it("asks whether an id was deleted with the hash and the id only, never a user (USE-45)", async () => {
@@ -256,7 +299,7 @@ describe("storage with a token", () => {
   // The worker's list: every spelling it refuses before a read is refused
   // here before a file is stored or looked up. One rule, two callers.
   it.each(REFUSED_PATHS)("refuses %s, as the worker does, before any storage request", async (_name, path) => {
-    replies.verify_capture_token = { data: PATH_OWNER, error: null };
+    replies.verify_capture_token = { data: { user_id: PATH_OWNER, retry_after_seconds: 0 }, error: null };
     const ctx = await open();
     expect(ctx?.userId).toBe(PATH_OWNER);
     await expect(ctx!.storeFile(path, new Uint8Array(1), "image/png")).rejects.toBeInstanceOf(CaptureBackendError);
@@ -267,7 +310,7 @@ describe("storage with a token", () => {
   });
 
   it("still reaches storage for a good path of that owner, so the refusals above are the rule's", async () => {
-    replies.verify_capture_token = { data: PATH_OWNER, error: null };
+    replies.verify_capture_token = { data: { user_id: PATH_OWNER, retry_after_seconds: 0 }, error: null };
     const ctx = await open();
     const path = `${PATH_OWNER}/${PATH_FILE}`;
     await ctx!.storeFile(path, new Uint8Array(1), "image/png");

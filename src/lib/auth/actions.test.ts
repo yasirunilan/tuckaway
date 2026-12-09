@@ -42,7 +42,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import * as actions from "./actions";
 import { signInAgain, signOut, signOutEverywhere, verifyAppCode, verifyCode } from "./actions";
-import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
+import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, STOPPED_ACCOUNT_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
 
 const PAGE = { host: "tuckaway.example", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
 
@@ -130,6 +130,14 @@ describe("verifyCode", () => {
   it("says sign-in is busy, as a notice and not an error, when the service turns the check away", async () => {
     mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status: 429, code: "over_request_rate_limit", message: "Request rate limit reached" } });
     expect(await verify({ email: EMAIL, code: CODE })).toEqual({ notice: SIGN_IN_BUSY_MESSAGE });
+    expect(mocks.redirect).not.toHaveBeenCalled();
+  });
+
+  // USE-116: the owner stopped this account. The service answers so only for a right code.
+  it("says the account can't sign in when the service answers that it is banned", async () => {
+    mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status: 403, code: "user_banned", message: "User is banned" } });
+    expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: STOPPED_ACCOUNT_MESSAGE });
+    expect(STOPPED_ACCOUNT_MESSAGE).toBe("This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.");
     expect(mocks.redirect).not.toHaveBeenCalled();
   });
 

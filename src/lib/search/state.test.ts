@@ -342,3 +342,19 @@ describe("why a row matched", () => {
     expect(line({ match: { in: [], meaning: false } })).toBeNull();
   });
 });
+
+describe("too many searches (USE-116)", () => {
+  const slowDown = (retryAfter: number) => ({ slowDown: { retryAfter, forTheDay: retryAfter > 60, resetsAt: "2026-12-10T00:00:00.000Z", at: 0 } });
+
+  it("shows the error block with its own words, and offers Try again for a minute only", () => {
+    const minute = answered("pricing", slowDown(30));
+    expect(minute.view).toEqual({ kind: "error", query: "pricing", ...slowDown(30) });
+    expect(minute.announcement).toBe("Too many searches");
+    expect(queryToRetry(minute)).toBe("pricing");
+    const day = answered("pricing", slowDown(3000));
+    expect(day.announcement).toBe("Too many searches today");
+    expect(queryToRetry(day)).toBeNull();
+    // Nothing searches it again by itself.
+    expect(queryToSearch(day)).toBeNull();
+  });
+});

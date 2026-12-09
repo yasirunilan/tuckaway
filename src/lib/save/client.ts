@@ -1,5 +1,6 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { isLimitRefusal, parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
+import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 // How the add box saves, from the browser. It goes through the same two
 // endpoints as every other way of saving, so the checks live in one place. An
@@ -55,10 +56,10 @@ function post(fetcher: Fetcher, path: string, body: unknown, owner: string | nul
  *   page was drawn for. Nothing was stored.
  * - `rejected`: the server or storage said no to this request, and the same
  *   request would get the same answer. A 409 `id_conflict` is one of these.
- * - `refused`: said no for now (a conflict, too many requests); trying again
- *   can work. A 429 that names one of the account's limits is not this: it
- *   comes back as `daily_limit` or `item_limit` (USE-102), or as
- *   `storage_full` (USE-101).
+ * - `refused`: said no for now (a conflict); trying again can work. A 429
+ *   that names one of the account's limits is not this: it comes back as
+ *   `daily_limit` or `item_limit` (USE-102), as `storage_full` (USE-101), or
+ *   as `slow_down` with its wait (USE-116).
  * - `server`: the server or storage failed.
  * - `failed`: no usable answer arrived, so the connection is the likely cause.
  */
@@ -69,17 +70,30 @@ export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected
  * item as "don't analyze", which may come from the owner's setting; null
  * when the reply did not say.
  */
-export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcome: Exclude<SaveOutcome, "saved"> } | LimitRefusal;
+/**
+ * Too many requests from the account for now, or for today (USE-116). The
+ * import and the share page wait a minute's and carry on; the add sheet asks
+ * the person to try again. Nothing waits for the day's.
+ */
+export type SlowRefusal = { outcome: "slow_down"; slowDown: SlowDown };
+
+export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcome: Exclude<SaveOutcome, "saved"> } | LimitRefusal | SlowRefusal;
 
 /**
  * Why a save did not happen, as a screen keeps it: the outcome's name, or the
  * limit that was reached with its numbers (USE-102). A limit is never retried
  * by itself, and never called "refused for now".
  */
-export type SaveFailure = Exclude<SaveOutcome, "saved"> | LimitRefusal;
+export type SaveFailure = Exclude<SaveOutcome, "saved"> | LimitRefusal | SlowRefusal;
 
 export function failureOf(result: Exclude<SaveResult, { outcome: "saved" }>): SaveFailure {
-  return isLimitRefusal(result) ? result : result.outcome;
+  return isLimitRefusal(result) || result.outcome === "slow_down" ? result : result.outcome;
+}
+
+/** A 429 for the account's request limits, or null for any other reply. */
+async function slowedOf(response: Response): Promise<SlowRefusal | null> {
+  const slowDown = await readSlowDown(response, Date.now());
+  return slowDown ? { outcome: "slow_down", slowDown } : null;
 }
 
 function refusalOf(status: number, code: unknown): Exclude<SaveOutcome, "saved"> {
@@ -124,7 +138,7 @@ async function limitOf(response: Response): Promise<LimitRefusal | null> {
 /** What the app's reply means. 201 is a new item and 200 a repeat of one already saved. */
 async function resultOf(response: Response): Promise<SaveResult> {
   if (response.status === 201 || response.status === 200) return { outcome: "saved", skipAi: await storedSkipAi(response) };
-  if (response.status === 429) return (await limitOf(response)) ?? { outcome: "refused" };
+  if (response.status === 429) return (await slowedOf(response)) ?? (await limitOf(response)) ?? { outcome: "refused" };
   return { outcome: refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined) };
 }
 
@@ -160,8 +174,9 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: strin
     });
     if (uploaded.status !== 201 && uploaded.status !== 200) {
       // The account's space for images (USE-101): never retried by itself.
+      // Too many requests (USE-116): the caller decides whether to wait.
       if (uploaded.status === 429) {
-        const limit = await limitOf(uploaded);
+        const limit = (await slowedOf(uploaded)) ?? (await limitOf(uploaded));
         if (limit) return limit;
       }
       // 409 with `upload_exists`: an earlier try already stored the file and

@@ -1,3 +1,5 @@
+import type { SlowDown } from "@/lib/limits/slow-down";
+
 import type { ItemsPage, ListItem } from "./summary";
 
 // What the home list holds in the browser: the pages loaded so far, and whose
@@ -9,7 +11,8 @@ export type ListState = {
   owner: string;
   loaded: ListItem[];
   nextCursor: string | null;
-  more: "idle" | "loading" | "failed" | "signed_out";
+  /** `SlowDown`: "Show more" was turned away for the account's request limits (USE-116). */
+  more: "idle" | "loading" | "failed" | "signed_out" | SlowDown;
 };
 
 export function startList(owner: string, first: ItemsPage): ListState {

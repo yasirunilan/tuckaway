@@ -779,7 +779,7 @@ describe("the daily ceiling", () => {
     const client = {
       rpc(name: string, args: Record<string, unknown>) {
         calls.push(name === "capture_with_token" ? args.p_daily_cap : name);
-        return { abortSignal: async () => ({ data: name === "verify_capture_token" ? a.id : "created", error: null }) };
+        return { abortSignal: async () => ({ data: name === "verify_capture_token" ? { user_id: a.id, retry_after_seconds: 0 } : "created", error: null }) };
       },
     };
     const ctx = await openTokenContext(sha256(tokenA.token), { client: client as never });
@@ -950,7 +950,7 @@ describe("cross-account", () => {
       p_token_hash: sha256(tokenA.token), p_id: randomUUID(), p_kind: "note", p_source_url: null, p_file_path: null, p_user_note: "planted", p_skip_ai: true, p_daily_cap: 500,
     });
     expect(viaB.error?.code).toBe("42501");
-    const whose = await b.client.rpc("verify_capture_token", { p_token_hash: sha256(tokenA.token) });
+    const whose = await b.client.rpc("verify_capture_token", { p_token_hash: sha256(tokenA.token), p_per_minute: 60, p_per_day: 300 });
     expect(whose.error?.code).toBe("42501");
     expect(whose.data).toBeNull();
     expect(await snapshot(a)).toBe(before);
@@ -1075,7 +1075,7 @@ describe("a valid token is refused everywhere else", () => {
     const response = await fetch(`${local.url}/rest/v1/rpc/verify_capture_token`, {
       method: "POST",
       headers: { apikey: local.anonKey, ...bearer(), "content-type": "application/json" },
-      body: JSON.stringify({ p_token_hash: sha256(tokenA.token) }),
+      body: JSON.stringify({ p_token_hash: sha256(tokenA.token), p_per_minute: 60, p_per_day: 300 }),
     });
     expect(response.status).toBe(401);
   });

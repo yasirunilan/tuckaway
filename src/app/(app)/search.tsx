@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { searchSlowDownView } from "@/lib/limits/slow-down";
 import { fetchSearch } from "@/lib/search/client";
 import { setHomeAction, takeListWanted } from "@/lib/search/home-action";
 import { MAX_QUERY_LENGTH } from "@/lib/search/query";
@@ -287,6 +288,13 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
     );
   }
 
+  // Too many searches (USE-116) is the error block with its own words, and
+  // for the day it has no "Try again".
+  const failed =
+    view.kind === "error" && view.slowDown
+      ? searchSlowDownView(view.slowDown, { timeZone })
+      : { heading: "Search didn't work", paragraph: "Check your connection and try again.", retry: true };
+
   return (
     <>
       {slow ? <SectionLabel>{SEARCHING_LABEL}</SectionLabel> : null}
@@ -309,18 +317,20 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
           </>
         ) : view.kind === "error" ? (
           <>
-            <h2 className="font-serif text-heading font-medium">Search didn&apos;t work</h2>
-            <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+            <h2 className="font-serif text-heading font-medium">{failed.heading}</h2>
+            <p className="mt-3 text-body-sm text-muted">{failed.paragraph}</p>
             <div className="mt-5 flex flex-col items-start gap-1">
               {/* The outlined button, but as wide as its label and 44px tall, as the design gives it here. */}
-              <button
-                type="button"
-                onClick={onRetry}
-                disabled={pending !== null}
-                className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
-              >
-                Try again
-              </button>
+              {!failed.retry ? null : (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  disabled={pending !== null}
+                  className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
+                >
+                  Try again
+                </button>
+              )}
               <Button variant="text" onClick={onClear}>
                 Clear search
               </Button>

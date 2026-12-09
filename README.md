@@ -238,6 +238,8 @@ A capture token (Settings > Save from other apps) lets a script, a shortcut or a
 
   `413 file_too_large`, `415 unsupported_file_type` and `429 storage_full` (with `limitBytes`, see "Item limits for each account") are not worth trying again as they are.
 
+Each request, both steps of an image included, counts against the account's capture requests: 60 a minute and 300 a UTC day by default, shared with the account's own pages (see "Request limits for each account"). Past either, the app answers `429 slow_down` with `Retry-After` in seconds; wait that long before sending again.
+
 **This changed in USE-101, and it breaks older clients.** Until then, step 1 sent JSON `{"contentType", "size"}`, got an upload link back and sent the bytes to storage with a `PUT`. That is gone: the app signs no upload links any more (decision 116, the owner's of 9 December 2026), and storage refuses to sign one for the bucket. A client written for the old steps now gets `415 unsupported_file_type` at step 1 and must send the bytes to the app instead. Saving links and notes did not change. The owner uses no image-uploading token client, so nothing of the owner's needs changing.
 
 ## Android app (Play Store)
@@ -415,6 +417,7 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 | `AI_DAILY_CEILING_PER_USER_USD`, `AI_DAILY_CEILING_APP_USD`, `AI_DESCRIBE_INPUT_PRICE_PER_MTOK`, `AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK`, `AI_EMBED_PRICE_PER_MTOK` | No | Production | Blank for $0.10 a user a day, $1.00 a day for the whole app, and the default prices of the default models. The ceilings take up to 4 decimal places. Another model needs its prices. See "The daily AI ceiling" |
 | `GOOGLE_SIGN_IN` | No | Production, optional | `on` shows "Continue with Google" and opens its two steps; anything else, or blank, leaves them off. Set it only after "Continue with Google (optional)" steps 1 to 7, then redeploy |
 | `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
 | `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_STRONG_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. `SEARCH_DAILY_EMBED_CAP` is at most 1000, the most the database counts (USE-100). `SEARCH_STRONG_SIMILARITY` must be above `SEARCH_MIN_SIMILARITY`; both were measured for text-embedding-3-small and must be measured again when the embedding model changes. Keep `WORKER_PER_USER_CONCURRENCY` below `WORKER_GLOBAL_CONCURRENCY` once more than one account saves, so that one account cannot hold every slot. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
 **Per-account limits, sized for many accounts.** The defaults were sized for one owner until the owner decided, on 9 December 2026, to open Tuckaway to other people (USE-98, USE-100, USE-117). The project's own deployment uses these values, which are now the defaults:
@@ -427,6 +430,7 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 | `SEARCH_DAILY_EMBED_CAP` | `200` queries a day | `1000` |
 | `EXPORT_WEEKLY_IMAGE_CAP` | `100` images in 7 days | `4000` |
 | `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | Blank (4 and 2) | The same |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE` | Blank (`20/300`, `30/200`, `60/1000` and `60/300` a minute and a UTC day; USE-116) | None: there were no request limits |
 
 Leave these settings blank on Vercel, or set them to the values above. A value set on Vercel wins over the default, so after upgrading from a version before USE-117, delete any of the four that still holds the old number, then redeploy.
 
@@ -477,7 +481,7 @@ Anything else that can send `Authorization: Bearer <CRON_SECRET>` to `/api/worke
 
 ### What can pause the deployment
 
-- **Vercel pauses every deployment of a Hobby account** (they answer `503 DEPLOYMENT_PAUSED`) when the month's free allowance of function time, memory or invocations (1 million) runs out. It does not resume by itself until the next month (threat 94). One account's use is far below this. Once other people can sign in, any signed-in account can spend it with ordinary requests until per-account request limits exist (planned, USE-116). Requests that are refused also count as invocations.
+- **Vercel pauses every deployment of a Hobby account** (they answer `503 DEPLOYMENT_PAUSED`) when the month's free allowance of function time, memory or invocations (1 million) runs out. It does not resume by itself until the next month (threat 94). One account's use is far below this. Since USE-116 each account's ordinary requests are limited (see "Request limits for each account"): one account at all four limits makes at most about 54,000 requests a month, about 5% of the allowance. What the limits do not cover: a refused request still counts as an invocation, page loads and the proxy are not counted, and 30 accounts working together at their limits could still use it up; stop an account that does (see "Stopping an account").
 - **Supabase pauses a free project** that shows low activity for 7 days. Visiting the dashboard and requests from the app count. The 15-minute schedule calls the database on every run, about 96 times a day, so it will probably keep the project awake, but Supabase does not promise that automated requests count. Supabase emails a warning about a week before it pauses a project. While the project is paused, saving and signing in fail. Nothing is lost: you can restore the project from the dashboard for up to a year.
 
 ### Sign-in emails
@@ -571,6 +575,43 @@ $$;
 It takes effect for the next save or upload; nothing needs redeploying. The grants stay as they are. If you lower a limit below what an account already holds, nothing is deleted: that account's saves (or images) are refused until it has room. Check the result with `select * from private.account_limits();`. Settings shows the space limit as a whole number of MB, so use a multiple of 1,048,576 bytes.
 
 `CAPTURE_TOKEN_DAILY_CAP` stays as a separate, stricter limit for capture tokens only: a value below 50 stops token saves first, and a value at or above it never binds. A token is told the account's limits first, so at the default of 50 a token at the day's limit gets 429 `daily_limit` with `limit`, `resetsAt` and `Retry-After`, as the app does. When a lower token ceiling is what refuses, the token gets 429 `over_limit` with that ceiling as `limit`, `resetsAt` and `Retry-After`.
+
+### Request limits for each account
+
+Every account, the owner's included, has a limit a minute and a limit a UTC day on four kinds of request (USE-116, threats 94 and 207; the owner's decision of 9 December 2026, USE-100 question 3):
+
+| Kind | Requests | Setting | Default, a minute / a day |
+|---|---|---|---|
+| Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 20 / 300 |
+| Export | the plan, each page of item records and each batch of image links | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
+| The item page's data | "Show more" on home, an item, its whole text, a new link to its picture | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
+| Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |
+
+They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at all four limits makes at most about 54,000 requests a month, about 5% of the million. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
+
+The count is kept in the database, one row for each account and kind (`private.request_counts`), so it holds across function instances and regions. Requests sent at the same moment are counted one after the other, so none gets past a limit. A minute starts at its first request; the day is the UTC day. A request over either limit is counted too, so a script that keeps sending stays refused. It gets `429 slow_down` with `Retry-After` in seconds and nothing else is done for it: no other database, storage or AI work. The app's pages say "Too many requests at once. Wait a minute, then try again." for a minute, or that it works again from a time in the person's own time zone for the day. The import, the share page and the export wait a minute out by themselves and carry on.
+
+The numbers are Vercel settings, not database numbers, because only the app's own server spends the allowance: a person who calls the database's counting function with larger numbers changes only that answer, to themselves. Change one by setting it on Vercel, as `<per minute>/<per day>`, and redeploying.
+
+**What they do not cover.** A refused request still counts as an invocation. Page loads and the proxy are not counted. Requests straight to the database API with an account's own session load Supabase, not Vercel. 30 accounts working together at their limits could still use up the month's allowance. For any of these, stop the account.
+
+### Stopping an account
+
+To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
+
+```sql
+select * from private.stop_account('someone@example.com');
+```
+
+In one step it bans the account from signing in, ends every session it has, revokes its capture tokens and turns on its "Don't analyze new items", which also stops its items still waiting to be read, so no more AI is spent for it. It answers with how many sessions it ended and tokens it revoked. Nothing is deleted. Its next request is refused by the session check alone: the proxy finds its session gone and signs the browser out, and the database refuses the session before anything else runs. Signing in again shows "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." A ban lasts 100 years, the sign-in service's own form; it is not "infinity", which the sign-in service cannot read and which would break its account list.
+
+To let the account sign in again:
+
+```sql
+select private.restart_account('someone@example.com');
+```
+
+That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" stays on until its owner turns it off in Settings. Both functions can be run only from the SQL Editor (the database owner); no signed-in person and not the app's secret key can call them. To delete the account instead, see "Deleting an account".
 
 ### Deleting an account
 
@@ -738,6 +779,7 @@ Do these after the first deployment and after any change to the settings. Use on
       -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '%s' "$IMAGE_PATH" | base64 | tr -d '\n')" | head -5
     ```
     Send nothing more to it: only this creation request. **`201` with a `location` means the gap is open**, as it is on the local stack. A `400` means it is closed only if both commands named the same path; with different paths storage answers `400` either way. Write down the status the hosted storage gives and tell the team; USE-130 closes this before sign-ups open. Your image is not touched: an upload that is never finished stores nothing at that name. Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
+21. **Stopping an account works at the hosted sign-in service** (USE-116, threats 94 and 207). It rests on the sign-in service refusing a banned account, which was checked on the local stack only. Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8, sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended. At its next click the private window should go to the sign-in page, and a new code for the test address should get "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.". Then run `select private.restart_account('<the test address>');` and sign in again with a new code: it should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account"). If the stopped account can still sign in, tell the team: the hosted sign-in service then does not read the ban the way the local one does.
 
 ### Phones
 
@@ -756,6 +798,10 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-116: request limits for each account
+
+**Only the owner applies `20261209080000_request_limits.sql` to the hosted project,** after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`. **Apply the migration and deploy the new app together:** the old app asks `verify_capture_token` with one argument, which the migration replaces, so between the two steps saving with a capture token fails with a server error; the app's own pages are unaffected until the new deployment, which needs the new functions. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
 
 ### USE-101: each account has 25 MB for images
 
@@ -805,7 +851,7 @@ These were open for the project's own deployment and were decided by the owner o
 2. **The gateway settings:** the owner has bought gateway credit, so per-request zero data retention is free. `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and `AI_GATEWAY_ONLY_PROVIDERS` lists a company offering zero data retention for each model (`azure` for the embedding model). The USE-39 live check recommends `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure`; adding `bedrock`, `claudeaws` or `vertexAnthropic` gives describe fallbacks but sends content to more companies, so they are not added: `anthropic,azure` only, with no fallbacks.
 3. **Which service sends sign-in emails:** Supabase's own, with the owner's address as a member of the Supabase organisation. Replaced at the first deployment, on 8 December 2026: on the free plan Supabase refused every change to the email templates until custom SMTP was set, so the owner set up Resend's free plan with the project's own domain, a sending-only key limited to that domain, and an interval of 3600 seconds between emails. See "Sign-in emails".
 4. **An item that waits for a later try may wait up to about 30 minutes,** which is what the free Schedules give. No pg_cron. The alternative was a once-a-minute job inside the database (Supabase's pg_cron and pg_net) that calls the worker route; it is free, but the worker secret and the app address would then be stored in the database, and the SQL would be set up by hand per deployment.
-5. **The open risks in the threat model** that matter for deploying: threat 86 (an item that looks like a wrong setting) was accepted for the first deployment and is now built (USE-52): such an item fails after five runs, using a settings probe the owner approved on 7 December 2026 (threat 139); threat 89 (a deleted account's session) is accepted, and the JWT expiry stays at 3600; threat 92 (deleting an account while its items are being processed) is accepted, and no account is deleted while its items are being processed. That stops holding once people can delete their own accounts (planned, USE-105). Threats 94 to 96 (the Hobby allowance, previews, Schedules in Beta) are accepted: threat 94 with no general rate limit planned on free plans (kept so on 7 December 2026; per-account request limits for when other people can sign in are planned, USE-116), threat 95 with secrets set for production only, and threat 96 with the fallback this README gives. Threat 97 (an SMTP password) now applies, since the deployment sends through its own mail provider (item 3): the password is a sending-only key limited to the domain. Accepting the risk that remains is awaiting the owner's decision.
+5. **The open risks in the threat model** that matter for deploying: threat 86 (an item that looks like a wrong setting) was accepted for the first deployment and is now built (USE-52): such an item fails after five runs, using a settings probe the owner approved on 7 December 2026 (threat 139); threat 89 (a deleted account's session) is accepted, and the JWT expiry stays at 3600; threat 92 (deleting an account while its items are being processed) is accepted, and no account is deleted while its items are being processed. That stops holding once people can delete their own accounts (planned, USE-105). Threats 94 to 96 (the Hobby allowance, previews, Schedules in Beta) are accepted: threat 94 with no general rate limit planned on free plans (kept so on 7 December 2026; per-account request limits for when other people can sign in are built, USE-116, with the owner's numbers of 9 December 2026), threat 95 with secrets set for production only, and threat 96 with the fallback this README gives. Threat 97 (an SMTP password) now applies, since the deployment sends through its own mail provider (item 3): the password is a sending-only key limited to the domain. Accepting the risk that remains is awaiting the owner's decision.
 6. **The daily AI ceiling (USE-38):** one ceiling for each user, and since USE-100 one for the whole app, $1.00 a day (the owner's decision of 9 December 2026, with imports and background vectors held at 80% of it); the few cents a ceiling can be passed by (threat 110) are accepted; an already-described item still gets its vector at the ceiling; the direct Anthropic provider uses the gateway's published prices by default. Pausing imports early and a warning before a large import move to a follow-up issue.
 7. **Screenshot import (USE-24):** the import page's check starts worker runs (threat 104), imported images count apart from captures (threat 108), at most 1,000 files an import (threat 109), imports use one of the account's worker slots (threat 105), imported images are dated by the import, and "Cancel import" stops uploads only. Large imports with a live model wait until the AI spending ceiling (USE-38) has merged; it now has.
 8. **Sign-in codes (USE-31, USE-119):** a code works for 10 minutes, the interval between emails to one address is 60 seconds, a new code replaces the one before it, and the whole app sends at most 20 emails an hour (decided by the owner on 9 December 2026, decision 115, which replaces decision 74: a code and the interval were both 60 minutes, with Supabase's own mail service kept; 60 had replaced the first decision's 30; the mail service was replaced by the owner's own provider on 8 December 2026, item 3); codes have 10 digits, kept on 9 December 2026; no CAPTCHA (on 9 December 2026 the owner decided on a bot check, Vercel BotID's free mode, before other people can sign up; planned, USE-103). Accepted for now: a flood of wrong codes through the sign-in page (threat 146); a code readable in email previews and notifications for up to 10 minutes (threat 35); guessing from many network addresses, until the authenticator-app second step of USE-49 (threat 147); a stranger replacing the code you are waiting for, at most once a minute, with the new code in your own inbox; and for requests sent together, several emails with one working code, and a burst for one address using up the whole app's emails for the hour or the day (threats 36 and 149).
