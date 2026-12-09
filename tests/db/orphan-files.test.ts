@@ -57,6 +57,8 @@ let a: SessionUser;
 let b: SessionUser;
 let tokenA: string;
 const others: string[] = [];
+/** Accounts deleted with their folders kept, for the tests of USE-89; their files are removed at the end. */
+const deleted: string[] = [];
 
 beforeAll(async () => {
   const [userA, userB] = await Promise.all([createUserWithData("orphans-alice"), createUserWithData("orphans-bob")]);
@@ -79,7 +81,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  for (const user of [a, b]) await removeEverywhere(await namesIn(user.id));
+  for (const id of [a.id, b.id, ...deleted]) await removeEverywhere(await namesIn(id));
   await Promise.all([deleteAccount(a.id), deleteAccount(b.id), ...others.map((id) => deleteAccount(id))]);
   await sql.end();
 });
@@ -129,10 +131,10 @@ async function age(path: string, interval: string) {
 }
 
 /**
- * The real queue, with its list of accounts held to `users`. The listing and
- * the removal are the real ones.
+ * The real queue, with its list of accounts held to `users`, live or deleted.
+ * The listing and the removal are the real ones.
  */
-function scopedQueue(users: TestUser[], overrides: Partial<OrphanQueue> = {}): OrphanQueue {
+function scopedQueue(users: { id: string }[], overrides: Partial<OrphanQueue> = {}): OrphanQueue {
   const real = createQueue(admin);
   const ids = new Set(users.map((user) => user.id));
   return {
@@ -401,10 +403,11 @@ describe("one account at a time", () => {
   });
 
   it("names both accounts as having something to sweep, oldest first, and ids only", async () => {
+    // Older than anything a shared stack holds, so the limit cannot cut them off.
     const orphanA = await upload(a);
-    await age(orphanA, "3 days");
+    await age(orphanA, "1000 days");
     const orphanB = await upload(b);
-    await age(orphanB, "2 days");
+    await age(orphanB, "999 days");
 
     const { data, error } = await admin.rpc("orphan_file_owners", { p_limit: 50 });
 
@@ -453,25 +456,6 @@ describe("one account at a time", () => {
     expect(await stored(orphanB)).toBe(true);
   });
 
-  it("leaves alone the folder of an account that was deleted", async () => {
-    const gone: TestUser = await createUserWithData("orphans-gone");
-    others.push(gone.id);
-    const path = `${gone.id}/${randomUUID()}.png`;
-    expect((await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" })).error).toBeNull();
-    await age(path, "3 days");
-    await removeEverywhere([gone.filePath]);
-    await deleteAccount(gone.id);
-    const orphanA = await upload(a);
-    await age(orphanA, "3 days");
-
-    const { data } = await admin.rpc("orphan_file_owners", { p_limit: 50 });
-
-    expect(data).toContain(a.id);
-    expect(data).not.toContain(gone.id);
-    expect(await stored(path)).toBe(true);
-    await removeEverywhere([path]);
-  });
-
   it("refuses both functions to visitors and to signed-in users", async () => {
     const orphanA = await upload(a);
     await age(orphanA, "3 days");
@@ -497,6 +481,288 @@ describe("one account at a time", () => {
   ])("refuses a bad argument to the %s list", async (_what, fn, args) => {
     const { error } = await admin.rpc(fn, args);
     expect(error?.code).toBe("22023");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// USE-89: the folders of deleted accounts are swept like any other. The
+// account id is the folder's name; nothing is read from auth.users.
+// ---------------------------------------------------------------------------
+
+describe("the folders of deleted accounts", () => {
+  /**
+   * An account made and then deleted with its folder kept, holding one file
+   * of each age, stored with the service key while the account lived.
+   */
+  async function deletedFolder(ages: string[]): Promise<{ id: string; paths: string[] }> {
+    const id = await createAccount(`orphans-deleted-${randomUUID()}@example.test`);
+    deleted.push(id);
+    const paths: string[] = [];
+    for (const interval of ages) {
+      const path = `${id}/${randomUUID()}.png`;
+      const { error } = await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+      if (error) throw new Error(`upload: ${error.message}`);
+      await age(path, interval);
+      paths.push(path);
+    }
+    await deleteAccount(id, { keepFiles: true });
+    return { id, paths: paths.sort() };
+  }
+
+  const listed = async (id: string) => (await admin.rpc("list_orphan_files", { p_user_id: id, p_after: null, p_limit: 100 })).data as string[];
+  const owners = async () => {
+    const { data, error } = await admin.rpc("orphan_file_owners", { p_limit: 50 });
+    expect(error).toBeNull();
+    return data as string[];
+  };
+  const isAccount = async (id: string) => (await sql`select 1 from auth.users where id = ${id}`).length === 1;
+
+  it("sweeps a deleted account's folder: its item's file and its old upload go, and a young upload goes once it is 24 hours old", async () => {
+    const d = await createUserWithData("orphans-deleted");
+    others.push(d.id);
+    deleted.push(d.id);
+    await parkQueuedJobs(d);
+    const orphan = await upload(d);
+    const young = await upload(d);
+    await age(d.filePath, "1000 days");
+    await age(orphan, "1000 days");
+    await age(young, "1 hour");
+    // While the account lives, its item names its file.
+    expect(await listed(d.id)).toEqual([orphan]);
+
+    await deleteAccount(d.id, { keepFiles: true });
+    expect(await isAccount(d.id)).toBe(false);
+
+    expect(await owners()).toContain(d.id);
+    expect(await listed(d.id)).toEqual([d.filePath, orphan].sort());
+    const { counts } = await sweep(scopedQueue([d]));
+    expect(counts).toEqual({ orphansRemoved: 2, orphansNotRemoved: 0 });
+    expect(await stored(d.filePath)).toBe(false);
+    expect(await stored(orphan)).toBe(false);
+    expect(await stored(young)).toBe(true);
+
+    await age(young, "24 hours 5 minutes");
+    expect((await sweep(scopedQueue([d]))).counts).toEqual({ orphansRemoved: 1, orphansNotRemoved: 0 });
+    expect(await namesIn(d.id)).toEqual([]);
+  });
+
+  // Done when 3: deleting account A never touches B's files. Run both ways.
+  it.each([
+    ["the first", 0],
+    ["the second", 1],
+  ])("deleting %s of two accounts never touches the other's files, and every call names one account's own folder", async (_which, goneIndex) => {
+    const pair = await Promise.all([createUserWithData("orphans-pair-x"), createUserWithData("orphans-pair-y")]);
+    others.push(...pair.map((user) => user.id));
+    deleted.push(...pair.map((user) => user.id));
+    await parkQueuedJobs(...pair);
+    const files = new Map<string, { orphan: string; young: string; confirmed: string }>();
+    for (const user of pair) {
+      await age(user.filePath, "1000 days");
+      const orphan = await upload(user);
+      await age(orphan, "1000 days");
+      const young = await upload(user);
+      await age(young, "2 hours");
+      files.set(user.id, { orphan, young, confirmed: user.filePath });
+    }
+    const gone = pair[goneIndex];
+    const kept = pair[1 - goneIndex];
+    const keptFiles = files.get(kept.id)!;
+    const keptItems = (await snapshot(kept)).items;
+
+    await deleteAccount(gone.id, { keepFiles: true });
+
+    const real = createQueue(admin);
+    const calls: { owner: string; names: string[] }[] = [];
+    const recording = scopedQueue(pair, {
+      listOrphans: async (owner, after, limit) => {
+        const names = await real.listOrphans(owner, after, limit);
+        calls.push({ owner: owner.userId, names });
+        return names;
+      },
+      removeFiles: async (owner, paths) => {
+        calls.push({ owner: owner.userId, names: [...paths] });
+        return real.removeFiles(owner, paths);
+      },
+    });
+    for (let run = 0; run < 5 && (await listed(gone.id)).length > 0; run++) await sweep(recording);
+
+    // The deleted account's folder holds only its young upload.
+    expect(await namesIn(gone.id)).toEqual([files.get(gone.id)!.young]);
+    // The live account keeps its item's file and its young upload, byte for
+    // byte, and its items as they were; its old unconfirmed upload goes, as
+    // USE-28 says.
+    expect(await namesIn(kept.id)).toEqual([keptFiles.confirmed, keptFiles.young].sort());
+    for (const path of [keptFiles.confirmed, keptFiles.young]) {
+      const { data } = await admin.storage.from("items").download(path);
+      expect(Buffer.from(await data!.arrayBuffer()).equals(PNG)).toBe(true);
+    }
+    expect((await snapshot(kept)).items).toEqual(keptItems);
+    // Every listing and every removal named one account and only that
+    // account's own folder, and the deleted account's files were really sent.
+    expect(calls.filter((call) => call.owner === gone.id && call.names.length > 0).length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect([gone.id, kept.id]).toContain(call.owner);
+      expect(call.names.every((name) => name.startsWith(`${call.owner}/`))).toBe(true);
+    }
+  }, 60_000);
+
+  it("lists nothing that climbs out of a deleted folder, and the lane sends storage nothing of B's when told to for it", async () => {
+    const d = await deletedFolder(["3 days"]);
+    const planted = [`${d.id}/../${b.filePath}`, `${d.id}0/x.png`, `${d.id}-x/x.png`, `${d.id}//x.png`];
+    await sql`insert into storage.objects (bucket_id, name, created_at)
+              select 'items', name, now() - interval '3 days' from unnest(${planted}::text[]) as name`;
+    try {
+      expect(await listed(d.id)).toEqual(d.paths);
+
+      // A listing for D that names B's file anyway, as a broken database would.
+      const real = createQueue(admin);
+      const asked: string[] = [];
+      expect(await real.removeFiles({ userId: d.id }, [b.filePath])).toEqual({ removed: 0, refused: 1 });
+      await sweep(
+        scopedQueue([{ id: d.id }], {
+          listOrphans: async (_owner, after) => (after === null ? [b.filePath] : []),
+          removeFiles: async (owner, paths) => {
+            asked.push(...paths);
+            return real.removeFiles(owner, paths);
+          },
+        }),
+      );
+      expect(asked).toEqual([]);
+
+      const { counts } = await sweep(scopedQueue([{ id: d.id }]));
+      expect(counts).toEqual({ orphansRemoved: 1, orphansNotRemoved: 0 });
+      expect(await stored(d.paths[0])).toBe(false);
+      expect(await stored(b.filePath)).toBe(true);
+      for (const name of planted) expect(await stored(name)).toBe(true);
+    } finally {
+      await removeEverywhere(planted);
+    }
+  });
+
+  it("names no folder that is not a lower-case account id, and does not fail on one", async () => {
+    // A folder no account ever had, in forms other than the canonical one.
+    const ghost = randomUUID();
+    const planted = [
+      "NOT-A-UUID/x.png",
+      "not-a-uuid/x.png",
+      `${ghost.toUpperCase()}/x.png`,
+      `${ghost.replaceAll("-", "")}/x.png`,
+      `{${ghost}}/x.png`,
+      ghost,
+      `orphans-root-${randomUUID()}.png`,
+    ];
+    const orphanA = await upload(a);
+    try {
+      // Older than A's upload, so a list that counted them would put them first.
+      await sql`insert into storage.objects (bucket_id, name, created_at)
+                select 'items', name, now() - interval '1000 days' from unnest(${planted}::text[]) as name`;
+      await age(orphanA, "999 days");
+
+      const named = await owners();
+
+      expect(named).toContain(a.id);
+      expect(named).not.toContain(ghost);
+      await sweep(scopedQueue([a]));
+      expect(await stored(orphanA)).toBe(false);
+      for (const name of planted) expect(await stored(name)).toBe(true);
+    } finally {
+      await removeEverywhere(planted);
+    }
+  });
+
+  it("does not wait on an account deletion in progress, and a deletion does not wait on it (threat 92)", async () => {
+    const id = await createAccount(`orphans-locks-${randomUUID()}@example.test`);
+    others.push(id);
+    deleted.push(id);
+    const path = `${id}/${randomUUID()}.png`;
+    expect((await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" })).error).toBeNull();
+    await age(path, "1000 days");
+    const other = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    class RolledBack {}
+    try {
+      // A deletion holds its locks, uncommitted, while the sweep's two reads run.
+      let finish!: () => void;
+      const finished = new Promise<void>((resolve) => (finish = resolve));
+      let holding!: () => void;
+      const held = new Promise<void>((resolve) => (holding = resolve));
+      const deletion = other
+        .begin(async (tx) => {
+          await tx`delete from auth.users where id = ${id}`;
+          holding();
+          await finished;
+          throw new RolledBack();
+        })
+        .catch((error: unknown) => error);
+      await held;
+      const reads = await sql
+        .begin(async (tx) => {
+          await tx`set local lock_timeout = '1s'`;
+          await tx`set local statement_timeout = '2s'`;
+          const named = await tx<{ id: string }[]>`select f as id from public.orphan_file_owners(50) f`;
+          const files = await tx<{ name: string }[]>`select f as name from public.list_orphan_files(${id}::uuid, null, 100) f`;
+          return { named: named.map((row) => row.id), files: files.map((row) => row.name) };
+        })
+        .catch((error: unknown) => error);
+      finish();
+      expect(await deletion).toBeInstanceOf(RolledBack);
+      expect(reads).toEqual({ named: expect.arrayContaining([id]), files: [path] });
+      expect(await isAccount(id)).toBe(true);
+
+      // The reverse: the sweep's reads open in a repeatable-read transaction
+      // while the account is deleted through the admin API.
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let reading!: () => void;
+      const read = new Promise<void>((resolve) => (reading = resolve));
+      const reader = other
+        .begin("isolation level repeatable read", async (tx) => {
+          await tx`select f from public.orphan_file_owners(50) f`;
+          await tx`select f from public.list_orphan_files(${id}::uuid, null, 100) f`;
+          reading();
+          await released;
+        })
+        .catch((error: unknown) => error);
+      await read;
+      const timedOut = Symbol("timed out");
+      const outcome = await Promise.race([deleteAccount(id, { keepFiles: true }), new Promise((resolve) => setTimeout(resolve, 10_000, timedOut))]);
+      release();
+      expect(await reader).toBeUndefined();
+      expect(outcome).not.toBe(timedOut);
+      expect(await isAccount(id)).toBe(false);
+      expect(await stored(path)).toBe(true);
+    } finally {
+      await other.end();
+    }
+  }, 30_000);
+
+  it("names a deleted folder whose only file is 24 hours 5 minutes old, and not one whose only file is 23 hours 55 minutes old", async () => {
+    const young = await deletedFolder(["23 hours 55 minutes"]);
+    const old = await deletedFolder(["24 hours 5 minutes"]);
+
+    const named = await owners();
+
+    // Well short of the limit, so the young folder is missing because of its
+    // file's age and not because the list was cut short.
+    expect(named.length).toBeLessThan(40);
+    expect(named).toContain(old.id);
+    expect(named).not.toContain(young.id);
+    expect(await listed(young.id)).toEqual([]);
+  });
+
+  it("removes at most its caps from a deleted folder in a run, goes on in the next, and logs counts only", async () => {
+    const caps = { owners: 20, filesPerOwner: 3, filesPerRun: 500, pageSize: 2 };
+    const d = await deletedFolder(Array.from({ length: caps.filesPerOwner + 1 }, () => "3 days"));
+
+    const first = await sweep(scopedQueue([{ id: d.id }]), caps);
+    const second = await sweep(scopedQueue([{ id: d.id }]), caps);
+    const third = await sweep(scopedQueue([{ id: d.id }]), caps);
+
+    expect([first, second, third].map((run) => run.counts.orphansRemoved)).toEqual([3, 1, 0]);
+    expect(await namesIn(d.id)).toEqual([]);
+    expect(first.lines).toHaveLength(1);
+    expect(first.lines[0]).not.toMatch(UUID);
+    expect(first.lines[0]).not.toContain(".png");
+    expect(JSON.parse(first.lines[0])).toEqual({ source: "worker", event: "orphan_sweep", outcome: "ok", removed: 3, notRemoved: 0, skipped: 0, owners: 1, ms: expect.any(Number) });
   });
 });
 
@@ -624,7 +890,10 @@ describe("names the sweep can never remove", () => {
     (id) => `${id}/${"😀".repeat(238)}`,
   ];
 
-  it("do not keep another account's old upload from being swept, however many accounts hold them", async () => {
+  it.each([
+    ["live", false],
+    ["deleted", true],
+  ])("do not keep another account's old upload from being swept, however many %s accounts hold them", async (_state, gone) => {
     // One more account than a run's places, made one at a time (USE-29).
     const crowd: string[] = [];
     for (let i = 0; i <= ORPHAN_LIMITS.owners; i++) {
@@ -632,6 +901,8 @@ describe("names the sweep can never remove", () => {
       others.push(id);
       crowd.push(id);
     }
+    // Deleted before their names are stored, as a folder left behind would be (USE-89).
+    if (gone) for (const id of crowd) await deleteAccount(id, { keepFiles: true });
     // Stored directly, as nothing can store them now, and older than A's upload,
     // so that a list that counted them would put all of them first.
     const planted = crowd.flatMap((id, i) => [UNREMOVABLE[i % UNREMOVABLE.length](id), UNREMOVABLE[(i + 4) % UNREMOVABLE.length](id)]);
