@@ -540,7 +540,7 @@ The database enforces both in the items insert trigger, so a save over either is
 
 **Space for images.** Every account, the owner's included, can also keep **25 MB** of images, where 25 MB is 25 × 1024 × 1024 = 26,214,400 bytes (the owner's decisions of 9 December 2026, USE-98 question 20 and USE-100 question 7; USE-101, threat 206). Every image counts from the moment it is stored, however it came: the add button, the share sheet, a capture token's upload link, the screenshot import, or an upload straight to storage with the account's own session. An upload that never became an item counts too, until the sweep removes it about 24 hours later (USE-28). Deleting an image, or an item with its image, frees its space at once. Links and notes use none, so they still save when the space is full.
 
-The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads in parts (storage's resumable uploads and the S3 protocol's multipart uploads) are refused for the `items` bucket altogether, because their unfinished parts are kept where no limit can count them; the app never uses them. Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. Before signing an upload link, the app checks the space used against the image's size and answers 429 `storage_full` (with `limitBytes`) instead of a link; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
+The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads in parts (storage's resumable uploads and the S3 protocol's multipart uploads) are refused for the `items` bucket, because their unfinished parts are kept where no limit can count them; the app never uses them. **One gap is open** (threat 206): a resumable upload through an upload link's signed route is not refused, so its unfinished bytes, up to 10 MB a link, are not counted. How to close it awaits your decision. Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. Before signing an upload link, the app checks the space used against the image's size and answers 429 `storage_full` (with `limitBytes`) instead of a link; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
 
 **The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API or uploads straight to storage. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500, 50 and 26214400 (the space in bytes):
 
@@ -706,6 +706,19 @@ Do these after the first deployment and after any change to the settings. Use on
       -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '<your id>/00000000-0000-4000-8000-000000000102.png' | base64)"
     ```
     It should be refused, with `TS002` in the answer, and print no `location`. If it is accepted (an empty answer, and `-i` shows `201` with a `location`), tell the team: resumable uploads into the bucket are then possible and uncounted until they finish. Send nothing more to it.
+
+    Then try the signed resumable route, which the database cannot see (threat 206, open). Get an upload link from the app with your session, as the add sheet does. Copy the `Cookie` header of any request the app's pages make (the browser's developer tools, Network tab), and send it with the `x-tuckaway-account` header holding your account's id:
+    ```sh
+    curl -s -X POST "https://<app>/api/capture/upload" -H "content-type: application/json" -H "origin: https://<app>" \
+      -H "cookie: <your cookie header>" -H "x-tuckaway-account: <your id>" -d '{"contentType":"image/png","size":1024}'
+    ```
+    Copy the `token=` value from the `url` in the answer, and the `id`. Then:
+    ```sh
+    curl -si -X POST "https://<project ref>.supabase.co/storage/v1/upload/resumable/sign" \
+      -H "apikey: <publishable key>" -H "x-signature: <token>" -H "tus-resumable: 1.0.0" -H "upload-length: 1024" \
+      -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '<your id>/<id>.png' | base64)" | head -5
+    ```
+    On the local stack this answers `201` with a `location`: the open gap. Write down what the hosted storage answers, send nothing more to it, and tell the team, since it decides how much the gap matters on the hosted project. The link expires by itself within 2 hours.
 
 ### Phones
 
