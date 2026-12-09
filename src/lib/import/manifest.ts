@@ -12,7 +12,8 @@ import { isUnfinished, MAX_FILES, type Batch, type Entry } from "./state";
 // Threat 106: a file name can say something private. So the record is kept
 // per account and only the signed-in account's is ever read or shown. It is
 // deleted when the owner is done with the import ("Done", "Import more",
-// "Stop import", "Discard"), after 7 days, on an explicit "Sign out", and
+// "Stop import", "Discard"), 7 days after this device last worked on it, on
+// an explicit "Sign out", and
 // when another account is signed in on this device (the coordinator's
 // decision of 6 Dec 2026; signing in again as the same account keeps it).
 
@@ -111,7 +112,10 @@ export async function readUnfinished(store: RecordStore, account: string, now: n
       continue;
     }
     const record = parsed.data;
-    if (now - record.createdAt > RECORD_MAX_AGE_MS || record.createdAt > now + RECORD_MAX_AGE_MS) {
+    // Seven days from the last time this device worked on it, so an import a
+    // daily limit cuts into parts can be carried on day after day (USE-102).
+    const last = Math.max(record.createdAt, record.savedAt);
+    if (now - last > RECORD_MAX_AGE_MS || record.createdAt > now + RECORD_MAX_AGE_MS || record.savedAt > now + RECORD_MAX_AGE_MS) {
       await store.delete(record.importId);
       continue;
     }

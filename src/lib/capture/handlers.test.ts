@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
 import { authenticate } from "./authenticate";
-import { CaptureBackendError, CaptureRefused, type CaptureContext, type NewItem, type StoredFile } from "./context";
+import { CaptureBackendError, CaptureRefused, type CaptureContext, type LimitReached, type NewItem, type StoredFile } from "./context";
 import { handleCapture, handleCaptureRequest, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
 import { createCaptureLogger } from "./log";
 
@@ -28,6 +28,8 @@ function fakeBackend() {
   const deleted = new Map<string, string>();
   /** Files uploaded more than 23 hours ago: the confirm deadline (USE-28). */
   const expired = new Set<string>();
+  /** Owners at one of their limits (USE-102), and what the database answers them. */
+  const limits = new Map<string, LimitReached>();
   let failing = false;
   // The owners whose "Don't analyze new items" is on. The database fills a
   // missing skip_ai from it; the fake does the same in what it answers.
@@ -44,6 +46,9 @@ function fakeBackend() {
       if (row.import_id !== undefined && fullImports.has(row.import_id)) return { outcome: "import_full" };
       const existing = items.get(row.id);
       if (existing) return existing.owner === userId ? { outcome: "duplicate", skipAi: stored(existing) } : { outcome: "conflict" };
+      // The account's limits (USE-102), checked after the repeat, as the AFTER trigger is.
+      const limit = limits.get(userId);
+      if (limit) return limit;
       if (row.file_path !== undefined && expired.has(row.file_path)) return { outcome: "upload_expired" };
       const item = { ...row, owner: userId };
       items.set(row.id, item);
@@ -64,7 +69,7 @@ function fakeBackend() {
     },
   });
 
-  return { items, files, signed, imports, fullImports, settingOn, deleted, expired, context, fail: () => (failing = true) };
+  return { items, files, signed, imports, fullImports, settingOn, deleted, expired, limits, context, fail: () => (failing = true) };
 }
 
 let backend: ReturnType<typeof fakeBackend>;
@@ -890,6 +895,73 @@ describe("the account a page was drawn for", () => {
       expect((await response.json()).error).toBe("account_changed");
       expect(backend.items.size).toBe(0);
     });
+  });
+});
+
+describe("the account's limits (USE-102)", () => {
+  // 21:30:00.250 UTC: two and a half hours, rounded up, before the next UTC midnight.
+  const NOW = Date.parse("2026-12-09T21:30:00.250Z");
+
+  beforeEach(() => {
+    deps = { ...deps, now: () => NOW };
+  });
+
+  it("answers today's limit with 429 daily_limit, the number, when it opens again and Retry-After, and saves nothing", async () => {
+    backend.limits.set(USER, { outcome: "daily_limit", limit: 50 });
+    const { response, startsRun } = await handleCaptureRequest(post("/api/capture", { kind: "note", note: "one more", id: ID }), deps);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({
+      error: "daily_limit",
+      message: "This account has reached its daily limit of new items. Try again after the time in resetsAt.",
+      limit: 50,
+      resetsAt: "2026-12-10T00:00:00.000Z",
+    });
+    expect(response.headers.get("retry-after")).toBe("9000");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(startsRun).toBe(false);
+    expect(backend.items.size).toBe(0);
+    expect(lines.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({ event: "capture", outcome: "daily_limit" }));
+  });
+
+  it("answers the item limit with 429 item_limit and the number, with no time: only deleting makes room", async () => {
+    backend.limits.set(USER, { outcome: "item_limit", limit: 500 });
+    const response = await capture({ kind: "link", url: "https://example.com/full", id: ID });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: "item_limit", message: "This account has reached its limit of items. Delete items in Tuckaway to save more.", limit: 500 });
+    expect(response.headers.get("retry-after")).toBeNull();
+    expect(backend.items.size).toBe(0);
+  });
+
+  it("leaves the number out when it could not be read, and still refuses", async () => {
+    backend.limits.set(USER, { outcome: "item_limit", limit: null });
+    const response = await capture({ kind: "note", note: "x", id: ID });
+    expect(response.status).toBe(429);
+    expect(Object.keys(await response.json()).sort()).toEqual(["error", "message"]);
+  });
+
+  it("still answers a repeat of a save that already succeeded as saved, at the limit", async () => {
+    expect((await capture({ kind: "note", note: "first", id: ID })).status).toBe(201);
+    backend.limits.set(USER, { outcome: "daily_limit", limit: 50 });
+    const again = await capture({ kind: "note", note: "first", id: ID });
+    expect(again.status).toBe(200);
+    expect((await again.json()).status).toBe("saved");
+  });
+
+  it("refuses a confirmed image the same way", async () => {
+    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: "image/png" });
+    backend.limits.set(USER, { outcome: "daily_limit", limit: 50 });
+    const response = await capture({ kind: "image", id: ID, contentType: "image/png" });
+    expect(response.status).toBe(429);
+    expect((await response.json()).error).toBe("daily_limit");
+  });
+
+  it("gives a token's request the same answer", async () => {
+    deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
+    backend.limits.set(OTHER, { outcome: "daily_limit", limit: 50 });
+    const response = await capture({ kind: "note", note: "from a shortcut" }, { headers: { origin: null } });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
+    expect(response.headers.get("retry-after")).toBe("9000");
   });
 });
 

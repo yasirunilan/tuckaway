@@ -25,7 +25,17 @@ export type NewItem = {
  * capture token never is. `upload_expired`: the file was uploaded more than
  * 23 hours ago and can no longer become an item (USE-28).
  */
-export type Inserted = { outcome: "created" | "duplicate"; skipAi: boolean | null } | { outcome: "conflict" | "unknown_import" | "import_full" | "upload_expired" };
+export type Inserted =
+  | { outcome: "created" | "duplicate"; skipAi: boolean | null }
+  | { outcome: "conflict" | "unknown_import" | "import_full" | "upload_expired" }
+  | LimitReached;
+
+/**
+ * The account has reached a limit of USE-102, and nothing was stored:
+ * `daily_limit` is today's new items, `item_limit` the items it holds.
+ * `limit` is the number that was passed, or null when it could not be read.
+ */
+export type LimitReached = { outcome: "daily_limit" | "item_limit"; limit: number | null };
 
 export type StoredFile = { size: number; contentType: string };
 
@@ -79,6 +89,15 @@ const IMPORT_FULL = "TI001";
 // Raised by the same trigger when the file was uploaded more than 23 hours
 // ago: the sweep of unconfirmed uploads may remove it soon (USE-28).
 const UPLOAD_EXPIRED = "TI002";
+// Raised by the same trigger when the account has reached its new items for
+// today (TI003) or the items it may hold (TI004), USE-102. Its DETAIL is the
+// number that was passed: the account's own limit, nothing from the row.
+const LIMITS: Readonly<Record<string, LimitReached["outcome"]>> = { TI003: "daily_limit", TI004: "item_limit" };
+
+/** The trigger's DETAIL as a limit, or null when it is not a plain whole number. */
+export function limitFromDetail(detail: unknown): number | null {
+  return typeof detail === "string" && /^\d{1,9}$/.test(detail) ? Number(detail) : null;
+}
 // Capture is one small write. A database or a storage service that has not
 // answered by now is not going to in time for "saved in under a second", so
 // give up and say so.
@@ -166,6 +185,8 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
       if (error.code === FOREIGN_KEY_VIOLATION && row.import_id !== undefined) return { outcome: "unknown_import" };
       if (error.code === IMPORT_FULL && row.import_id !== undefined) return { outcome: "import_full" };
       if (error.code === UPLOAD_EXPIRED && row.file_path !== undefined) return { outcome: "upload_expired" };
+      const limit = Object.hasOwn(LIMITS, error.code) ? LIMITS[error.code] : undefined;
+      if (limit) return { outcome: limit, limit: limitFromDetail(error.details) };
       if (error.code !== UNIQUE_VIOLATION) throw new CaptureBackendError("insert");
 
       // The id is taken. Row-level security shows the row only to its owner,

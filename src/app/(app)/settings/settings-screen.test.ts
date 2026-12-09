@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
+import type { MyLimits } from "@/lib/limits/limits";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { initialSkipAiSection, skipAiReducer, type SkipAiAction, type SkipAiSection } from "@/lib/settings/screen";
 import { initialTokenScreen, tokenScreenReducer, type Sheet, type TokenScreenAction, type TokenScreenState } from "@/lib/tokens/screen";
@@ -20,6 +21,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {} 
 vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
 vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));
 vi.mock("@/lib/auth/actions", () => ({ signOut: vi.fn(), signOutEverywhere: vi.fn(), signInAgain: vi.fn() }));
+vi.mock("@/lib/limits/actions", () => ({ getMyLimits: vi.fn() }));
 vi.mock("@/lib/auth/second-step", () => ({ readSecondStep: vi.fn(), startSecondStep: vi.fn(), confirmSecondStep: vi.fn(), cancelSecondStepSetup: vi.fn(), turnOffSecondStep: vi.fn() }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
@@ -35,11 +37,23 @@ const USED = token(1, { label: "iPhone Shortcut", createdAt: "2026-12-05T08:00:0
 const NEVER = token(2, { label: "iPad", createdAt: "2026-11-28T09:00:00Z" });
 const REVOKED = token(3, { label: "Old phone", createdAt: "2026-11-01T09:00:00Z", lastUsedAt: "2026-11-30T09:00:00Z", revokedAt: "2026-12-01T09:00:00Z" });
 
+// What `my_limits()` says for an account part of the way to both limits (USE-102).
+const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-06T00:00:00.000Z" };
+
 type Everywhere = { open: boolean; busy?: boolean; problem?: "offline" | "server_error" | "signed_out" };
 
 function render(
   state: TokenScreenState,
-  options: { email?: string | null; stale?: boolean; skipAi?: SkipAiSection; everywhere?: Everywhere; importOnDevice?: boolean; searchSendsQueries?: boolean; secondStep?: SecondStepStatus | null } = {},
+  options: {
+    email?: string | null;
+    stale?: boolean;
+    skipAi?: SkipAiSection;
+    everywhere?: Everywhere;
+    importOnDevice?: boolean;
+    searchSendsQueries?: boolean;
+    secondStep?: SecondStepStatus | null;
+    limits?: MyLimits | null;
+  } = {},
 ): string {
   const shared = { ...INITIAL_SAVE_STATE, stale: options.stale ?? false };
   const skipAiState = options.skipAi ?? initialSkipAiSection(false);
@@ -52,6 +66,7 @@ function render(
     secondStep: options.secondStep === undefined ? { on: false, since: null } : options.secondStep,
     signedInAt: null,
     serverNow: NOW,
+    limits: options.limits === undefined ? LIMITS : options.limits,
     state,
     skipAiState,
     everywhereState: options.everywhere,
@@ -96,7 +111,7 @@ function tagsOf(html: string): Tag[] {
   }));
 }
 
-const TAGS = new Set(["h1", "h2", "section", "div", "p", "span", "bdi", "time", "ul", "li", "button", "a", "form", "dialog", "input", "label", "svg", "path", "rect", "circle"]);
+const TAGS = new Set(["h1", "h2", "section", "div", "p", "span", "bdi", "time", "ul", "li", "button", "a", "form", "dialog", "input", "label", "svg", "path", "rect", "circle", "dl", "dt", "dd"]);
 
 /** Every tag is one the page wrote, and `marker` is in no attribute. */
 function expectTextOnly(html: string, marker: string) {
@@ -670,5 +685,48 @@ describe("sign out everywhere", () => {
     expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-3 h-12 w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full"></div>');
     expect(html).not.toContain(">Sign out everywhere</button>");
     expect(html).toContain(">Sign out</button>");
+  });
+});
+
+describe("the limits section (USE-102)", () => {
+  it("comes after Export and before the capture tokens, with the intro and both rows", () => {
+    const html = render(initialTokenScreen([]));
+    const at = (text: string) => html.indexOf(text);
+    expect(at(">Export</h2>")).toBeLessThan(at(">Limits</h2>"));
+    expect(at(">Limits</h2>")).toBeLessThan(at(">Capture tokens</h2>"));
+    expect(html).toContain("Every account on this Tuckaway has the same limits.");
+    expect(html).toContain('<dt class="text-body-sm text-muted">Items</dt><dd class="text-right font-sans text-body font-medium text-foreground tabular-nums">312 of 500</dd>');
+    expect(html).toContain('<dt class="text-body-sm text-muted">New items today</dt><dd class="text-right font-sans text-body font-medium text-foreground tabular-nums">12 of 50</dd>');
+  });
+
+  it("renders the count line up to 'since.' on the server, leaving the time to the browser", () => {
+    const html = render(initialTokenScreen([]));
+    expect(html).toContain(">New items today counts everything saved, imported or added with a token, including items deleted since.</p>");
+    expect(html).not.toContain("The count starts again");
+  });
+
+  it("says Full and Reached in words at or over a limit, and shows the real number when over", () => {
+    const html = render(initialTokenScreen([]), { limits: { ...LIMITS, items: 612, itemsToday: 50 } });
+    expect(html).toContain(">Full: 612 of 500</dd>");
+    expect(html).toContain(">Reached: 50 of 50</dd>");
+  });
+
+  it("leaves out the space row until USE-101 fills it", () => {
+    expect(render(initialTokenScreen([]))).not.toContain("Space for images");
+  });
+
+  it("couldn't load: the message and Try again, never made-up numbers", () => {
+    const html = render(initialTokenScreen([]), { limits: null });
+    expect(html).toContain("Couldn&#x27;t load your limits. Check your connection and try again.");
+    expect(html).not.toContain(" of 500");
+    const section = html.slice(html.indexOf(">Limits</h2>"), html.indexOf(">Capture tokens</h2>"));
+    expect(section).toContain(">Try again</button>");
+  });
+
+  it("is drawn in the loading page as stand-ins", () => {
+    const html = withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)));
+    expect(html).toContain(">Limits</h2>");
+    expect(html).toContain("Every account on this Tuckaway has the same limits.");
+    expect(html).not.toContain(" of 50");
   });
 });

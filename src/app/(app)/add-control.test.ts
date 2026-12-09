@@ -24,6 +24,8 @@ vi.mock("react", async (original) => ({
   useState: (initial: unknown) => [typeof initial === "function" ? (initial as () => unknown)() : initial, () => {}],
   useRef: (initial: unknown) => ({ current: initial }),
   useEffect: (effect: () => void) => void effect(),
+  // The clock the limit messages read (USE-102): the browser's value.
+  useSyncExternalStore: (_subscribe: unknown, browser: () => unknown) => browser(),
 }));
 vi.mock("./save-provider", () => ({ useSave: () => ({ state: save.state, dispatch: vi.fn(), previews: save.previews }) }));
 vi.mock("@/lib/save/shrink", () => ({ shrinkImage: async () => save.shrunk }));

@@ -103,7 +103,8 @@ describe("the switch and its note on Start and Chosen (lines 4 to 4d)", () => {
 
   it("are what the page passes: the Import button's count, or none before images are chosen", () => {
     const source = readFileSync(fileURLToPath(new URL("./import-screen.tsx", import.meta.url)), "utf8");
-    expect(source).toContain("<AnalyzeChoice setting={setting} skipAi={skipAi} onChange={setSkipAi} count={chosen ? importCount(chosen.choice) : null}>");
+    // With a limit in the way (USE-102), the count is what fits now, and none when nothing does.
+    expect(source).toContain("<AnalyzeChoice setting={setting} skipAi={skipAi} onChange={setSkipAi} count={chosen ? (chosenFit ? chosenFit.fit.fits || null : importCount(chosen.choice)) : null}>");
   });
 
   it("keep the switch's description: helper and line 2 stay its aria-describedby targets", () => {

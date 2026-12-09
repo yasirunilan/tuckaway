@@ -10,7 +10,10 @@ import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/
 import type { BudgetStatus } from "@/lib/budget/status";
 import { createImport, type CallError } from "@/lib/import/client";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
-import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match } from "@/lib/import/state";
+import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match, type Plan } from "@/lib/import/state";
+import { getMyLimits } from "@/lib/limits/actions";
+import { importFit, planStop, type Fit, type MyLimits } from "@/lib/limits/limits";
+import { fitNote } from "@/lib/limits/words";
 import { getSkipAiByDefault } from "@/lib/settings/manage";
 import { callServer } from "@/lib/tokens/call";
 
@@ -58,7 +61,44 @@ type Props = {
   budget?: BudgetStatus | null;
   /** When the server read it, for the first render. */
   serverNow?: number;
+  /** The account's item limits as the page loaded (USE-102), or null when they could not be read. Read again when images are chosen. */
+  limits?: MyLimits | null;
 };
+
+/**
+ * How many of `wanted` images fit now, the note that says so, and the plan
+ * the import starts with. Null when the limits are not known: then nothing is
+ * said before starting, and a refusal part of the way stops the import.
+ */
+type FitNow = { fit: Fit; note: ReturnType<typeof fitNote>; plan: Plan | null };
+
+/** Exported for tests. */
+export function fitNow(limits: MyLimits | null, wanted: number, now: number): FitNow | null {
+  if (!limits || wanted <= 0) return null;
+  const fit = importFit(limits, wanted);
+  const stop = planStop(limits, fit.binding);
+  return { fit, note: fitNote(fit, limits, wanted, now), plan: stop && fit.fits > 0 ? { room: fit.fits, stop } : null };
+}
+
+const FIT_NOTE_ID = "import-fit-note";
+
+/** The note before starting when not every image fits (docs/DESIGN.md, "Limits", section 4). Exported for tests. */
+export function FitNoteLine({ note }: { note: NonNullable<FitNow["note"]> }) {
+  const icon = note.icon === "pause" ? <PauseCircleIcon className={note.blocking ? "mt-0.5 text-pending" : "text-pending"} /> : <InfoIcon className={note.blocking ? "mt-0.5" : undefined} />;
+  if (note.blocking) {
+    return (
+      <p id={FIT_NOTE_ID} className="flex items-start gap-2 text-label text-foreground">
+        {icon}
+        <span>{note.text}</span>
+      </p>
+    );
+  }
+  return (
+    <Note id={FIT_NOTE_ID} icon={icon} tone={note.icon === "pause" ? "pending" : "muted"}>
+      {note.text}
+    </Note>
+  );
+}
 
 type Chosen = { files: File[]; choice: Choice };
 
@@ -70,8 +110,9 @@ type View =
   | { kind: "batch"; started: Started }
   | { kind: "account_changed" };
 
-export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = null, serverNow = 0 }: Props) {
+export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = null, serverNow = 0, limits: firstLimits = null }: Props) {
   const clock = usePauseClock(serverNow);
+  const [limits, setLimits] = useState<MyLimits | null>(firstLimits);
   const paused = pausedNow(budget, clock.now);
   const router = useRouter();
   const [view, setView] = useState<View>({ kind: "loading" });
@@ -130,6 +171,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (picker.current) picker.current.value = "";
     if (files.length === 0) return;
     setStartError(null);
+    // Read again before Import, so the note counts saves made since the page loaded, on this device or another.
+    void refreshLimits();
     if (view.kind === "interrupted" || view.kind === "rechosen") {
       focusNext.current = "heading";
       setWithExtras(false);
@@ -138,6 +181,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     }
     focusNext.current = "summary";
     setView({ kind: "start", chosen: { files, choice: classifyChoice(files) } });
+  }
+
+  /** The limits as they stand now. A read that fails keeps what the page had: the server refuses what does not fit either way. */
+  async function refreshLimits() {
+    const result = await callServer(() => getMyLimits(owner), fetcher, owner);
+    if (result.ok) setLimits(result.value);
   }
 
   async function dropRecord(importId: string) {
@@ -161,8 +210,10 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 
   async function startNew(chosen: Chosen) {
     if (chosen.choice.kind !== "ok" || starting) return;
+    const fit = fitNow(limits, chosen.choice.usable.length, Date.now());
+    if (fit && fit.fit.fits === 0) return;
     // As it stands when Import is pressed: shown word for word while uploading.
-    const note = noteFor(!skipAi, chosen.choice.usable.length);
+    const note = noteFor(!skipAi, fit ? fit.fit.fits : chosen.choice.usable.length);
     setStarting(true);
     setStartError(null);
     const importId = crypto.randomUUID();
@@ -179,7 +230,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const usable = chosen.choice.usable.map((index) => chosen.files[index]);
     const entries = usable.map((file) => entryFor(file, crypto.randomUUID()));
     // The server fixed the batch's choice; a batch it made "don't analyze" has no note.
-    setView({ kind: "batch", started: { batch: newBatch(importId, created.skipAi, Date.now(), entries), files: usable, note: created.skipAi ? null : note } });
+    // Only what fits is sent now; the rest stays in the device's record for another day (USE-102).
+    setView({ kind: "batch", started: { batch: newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null), files: usable, note: created.skipAi ? null : note } });
   }
 
   function continueOld(record: ImportRecord, files: File[], match: Match) {
@@ -205,8 +257,14 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       }
     }
     if (entries.length > MAX_FILES) return;
-    const note = noteFor(!record.skipAi && record.analysisStopped !== true, aligned.filter((file) => file !== null).length);
-    setView({ kind: "batch", started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true), files: aligned, note } });
+    const sending = aligned.filter((file) => file !== null).length;
+    const fit = fitNow(limits, sending, Date.now());
+    if (fit && fit.fit.fits === 0) return;
+    const note = noteFor(!record.skipAi && record.analysisStopped !== true, fit ? fit.fit.fits : sending);
+    setView({
+      kind: "batch",
+      started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null), files: aligned, note },
+    });
   }
 
   async function reloadSetting() {
@@ -277,6 +335,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
             view={view}
             headingRef={heading}
             noteFor={noteFor}
+            fitFor={(wanted) => fitNow(limits, wanted, clock.now)}
             withExtras={withExtras}
             onExtras={setWithExtras}
             onImport={() => continueOld(view.record, view.files, view.match)}
@@ -313,6 +372,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 
   // Start, and Chosen.
   const chosen = view.kind === "start" ? view.chosen : null;
+  const chosenFit = chosen?.choice.kind === "ok" ? fitNow(limits, chosen.choice.usable.length, clock.now) : null;
   const settingKnown = setting !== null;
   return (
     <Page>
@@ -329,7 +389,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       ) : null}
 
       {settingKnown ? (
-        <AnalyzeChoice setting={setting} skipAi={skipAi} onChange={setSkipAi} count={chosen ? importCount(chosen.choice) : null}>
+        <AnalyzeChoice setting={setting} skipAi={skipAi} onChange={setSkipAi} count={chosen ? (chosenFit ? chosenFit.fit.fits || null : importCount(chosen.choice)) : null}>
           {backlogWaiting ? (
             budget && paused ? (
               // While the daily AI ceiling or run-out AI credit holds reading back: no spinner, and why (USE-38).
@@ -360,7 +420,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       ) : chosen ? (
         <ChosenBlock
           chosen={chosen}
-          note={chosen.choice.kind === "ok" ? noteFor(!skipAi, chosen.choice.usable.length) : null}
+          fit={chosenFit}
+          note={chosen.choice.kind === "ok" ? noteFor(!skipAi, chosenFit ? chosenFit.fit.fits : chosen.choice.usable.length) : null}
           summaryRef={summary}
           starting={starting}
           error={startError}
@@ -498,6 +559,8 @@ function Spinner() {
 
 type ChosenProps = {
   chosen: Chosen;
+  /** What fits now (USE-102), or null when the limits are not known or everything is unusable. */
+  fit?: FitNow | null;
   /** The note before starting (USE-56), or null for none. It follows the switch. */
   note: StartNote | null;
   summaryRef: RefObject<HTMLParagraphElement | null>;
@@ -508,15 +571,22 @@ type ChosenProps = {
 };
 
 /** Exported for tests. */
-export function ChosenBlock({ chosen, note, summaryRef, starting, error, onImport, onChooseAgain }: ChosenProps) {
+export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, error, onImport, onChooseAgain }: ChosenProps) {
   const { choice } = chosen;
-  const usable = importCount(choice) ?? 0;
+  const fitNote = fit?.note ?? null;
+  // Nothing fits now: there is no Import button, and "Choose again" is the only way on.
+  const blocked = fitNote?.blocking === true;
+  const usable = fit ? fit.fit.fits : (importCount(choice) ?? 0);
+  // With no Import button, the summary line carries the note, so it is heard when focus lands there.
+  const summaryNotes = [choice.kind !== "ok" || choice.unusable > 0 ? "import-chosen-note" : null, blocked ? FIT_NOTE_ID : null].filter(Boolean).join(" ");
+  // The fit note, then the estimate note, in that order (USE-102).
+  const buttonNotes = [fitNote ? FIT_NOTE_ID : null, note ? START_NOTE_ID : null].filter(Boolean).join(" ");
   return (
     <div className="mt-6">
       <p
         ref={summaryRef}
         tabIndex={-1}
-        aria-describedby={choice.kind !== "ok" || choice.unusable > 0 ? "import-chosen-note" : undefined}
+        aria-describedby={summaryNotes || undefined}
         className="text-body font-medium text-foreground outline-none"
       >
         {images(choice.chosen)} chosen
@@ -539,7 +609,12 @@ export function ChosenBlock({ chosen, note, summaryRef, starting, error, onImpor
           </ErrorLine>
         </div>
       ) : null}
-      {choice.kind === "ok" && note ? (
+      {choice.kind === "ok" && fitNote ? (
+        <div className="mt-3">
+          <FitNoteLine note={fitNote} />
+        </div>
+      ) : null}
+      {choice.kind === "ok" && note && !blocked ? (
         <div className="mt-3">
           <StartNoteLine note={note} id={START_NOTE_ID} />
         </div>
@@ -549,14 +624,14 @@ export function ChosenBlock({ chosen, note, summaryRef, starting, error, onImpor
         {error === "signed_out" ? <SignedOut /> : error ? <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine> : null}
       </div>
       <div className={BUTTONS}>
-        {choice.kind === "ok" ? (
+        {choice.kind === "ok" && !blocked ? (
           <>
             {/* The note is heard when the button is reached; the button itself is unchanged. */}
             <Button
               variant="primary"
               onClick={onImport}
               aria-disabled={starting || undefined}
-              aria-describedby={note ? START_NOTE_ID : undefined}
+              aria-describedby={buttonNotes || undefined}
               className={`aria-disabled:bg-disabled aria-disabled:text-muted ${BUTTON_WIDTH}`}
             >
               {starting ? "Starting…" : `Import ${images(usable)}`}
@@ -580,6 +655,8 @@ type RechosenProps = {
   headingRef: RefObject<HTMLHeadingElement | null>;
   /** The note before starting for `chosen` images (USE-56). */
   noteFor(analyzed: boolean, chosen: number): StartNote | null;
+  /** What fits now of `wanted` images (USE-102), or null when the limits are not known. */
+  fitFor?(wanted: number): FitNow | null;
   withExtras: boolean;
   onExtras(value: boolean): void;
   onImport(): void;
@@ -589,15 +666,20 @@ type RechosenProps = {
 };
 
 /** After the same images were chosen again (docs/DESIGN.md, "Interrupted import found"). Exported for tests. */
-export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
+export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
   const { match, files, record } = view;
   const toImport = match.toImport.size;
   const extras = match.extras.length;
   // An import holds at most 1,000 images, however it grows (threat 109).
   const { extrasFit } = continueRoom(entriesOf(record), match);
-  const total = toImport + (withExtras && extrasFit ? extras : 0);
+  const wanted = toImport + (withExtras && extrasFit ? extras : 0);
+  // Only what fits now is imported (USE-102); the button and the estimate follow it.
+  const fit = fitFor(wanted);
+  const fitNote = fit?.note ?? null;
+  const total = fit ? fit.fit.fits : wanted;
   // "Also import the 12 that weren't in it" changes the count, so the number can change.
   const note = total > 0 ? noteFor(!record.skipAi && record.analysisStopped !== true, total) : null;
+  const buttonNotes = [fitNote ? FIT_NOTE_ID : null, note ? START_NOTE_ID : null].filter(Boolean).join(" ");
   // The analyze note follows the import's images, those that join included (USE-88).
   const importImages = entriesOf(record).length + (withExtras && extrasFit ? extras : 0);
   // The lines of the two screens below follow the images chosen (USE-83).
@@ -688,11 +770,12 @@ export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onIm
       ) : null}
       <div className="mt-4 flex flex-col gap-2">
         <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted count={importImages} />
+        {fitNote ? <FitNoteLine note={fitNote} /> : null}
         {note ? <StartNoteLine note={note} id={START_NOTE_ID} /> : null}
       </div>
       <div className={BUTTONS}>
         {total > 0 ? (
-          <Button variant="primary" onClick={onImport} aria-describedby={note ? START_NOTE_ID : undefined} className={BUTTON_WIDTH}>
+          <Button variant="primary" onClick={onImport} aria-describedby={buttonNotes || undefined} className={BUTTON_WIDTH}>
             Import {images(total)}
           </Button>
         ) : null}

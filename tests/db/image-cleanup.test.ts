@@ -87,6 +87,8 @@ afterEach(async () => {
   addedItems = [];
   addedFiles = [];
   await parkCleanups(a, b);
+  // The day's count of new items (USE-102): the file saves far more than 50 items a day for each account.
+  await sql`update public.usage set captures = 0, imported = 0 where user_id in (${a.id}, ${b.id})`;
 });
 
 afterAll(async () => {

@@ -24,12 +24,14 @@ import {
   type TokenScreenAction,
   type TokenScreenState,
 } from "@/lib/tokens/screen";
+import type { MyLimits } from "@/lib/limits/limits";
 import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { InstallSection } from "../install-guidance";
 import { ExportSection } from "./export-section";
 import { ImportSection, useUnfinishedImport } from "./import-section";
+import { LimitsLoading, LimitsSection } from "./limits-section";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
@@ -149,6 +151,7 @@ export function SettingsLoading() {
       <InstallSection />
       <ImportSection unfinished={null} headingClassName={SECTION_LABEL} />
       <ExportSection headingClassName={SECTION_LABEL} />
+      <LimitsLoading headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
@@ -189,6 +192,8 @@ type SettingsScreenProps = {
   /** When this session's email sign-in happened, or null when not known: a setup asks for a recent one. */
   signedInAt: number | null;
   serverNow: number;
+  /** The account's item limits (USE-102), or null when they could not be read. */
+  limits?: MyLimits | null;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
   /** For tests: the "New items" section's state to start from. */
@@ -227,6 +232,7 @@ function Settings({
   secondStep,
   signedInAt,
   serverNow,
+  limits,
   state,
   skipAiState,
   everywhereState,
@@ -361,6 +367,7 @@ function Settings({
       <InstallSection />
       <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
       <ExportSection headingClassName={SECTION_LABEL} />
+      <LimitsSection owner={owner} initial={limits ?? null} serverNow={serverNow} headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">

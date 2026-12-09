@@ -33,6 +33,24 @@ function fakeFetch(replies: Response[]): { fetcher: Fetcher; calls: Call[] } {
 const saved = (body: unknown = { id: ID, status: "saved" }) => Response.json(body, { status: 201 });
 const ready: () => Promise<PreparedImage> = async () => ({ ok: true, image: SHRUNK });
 
+describe("a share's save at one of the account's limits (USE-102)", () => {
+  it.each<[string, Saveable, Response[]]>([
+    ["a note", { kind: "note", note: "n" }, [Response.json({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" }, { status: 429 })]],
+    [
+      "an image",
+      { kind: "image" },
+      [
+        Response.json({ id: ID, upload: { url: UPLOAD_URL, method: "PUT" } }),
+        new Response(null, { status: 200 }),
+        Response.json({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" }, { status: 429 }),
+      ],
+    ],
+  ])("brings back the limit for %s, with its number, so the page can say it and not offer Try again", async (_what, what, replies) => {
+    const { fetcher } = fakeFetch(replies);
+    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
+  });
+});
+
 describe("a share's save", () => {
   // The owner's setting decides (USE-25): a share never says whether to analyze.
   it.each<[string, Saveable, Response[]]>([

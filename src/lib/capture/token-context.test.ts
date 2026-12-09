@@ -51,6 +51,37 @@ beforeEach(() => {
 const open = (hash = HASH) => openTokenContext(hash, { client, dailyCap: 500 });
 const note: NewItem = { id: ID, kind: "note", user_note: "x", skip_ai: false };
 
+describe("a token's save at one of the account's limits (USE-102)", () => {
+  it.each([
+    ["daily_limit", 50],
+    ["item_limit", 500],
+  ] as const)("answers %s with the number, asked of the database for the token's own owner", async (outcome, limit) => {
+    replies.capture_with_token = { data: outcome, error: null };
+    replies.capture_token_limits = { data: [{ items_max: 500, items_per_day: 50 }], error: null };
+    const ctx = await open();
+    expect(await ctx!.insertItem(note)).toEqual({ outcome, limit });
+    // The hash names the owner, never a user id from here.
+    expect(calls.at(-1)).toEqual({ name: "capture_token_limits", args: { p_token_hash: HASH } });
+  });
+
+  it("asks for the numbers only after a refusal", async () => {
+    const ctx = await open();
+    await ctx!.insertItem(note);
+    expect(calls.map((call) => call.name)).toEqual(["verify_capture_token", "capture_with_token"]);
+  });
+
+  it.each([
+    ["an error", { data: null, error: { message: SENTINEL } }],
+    ["no row (a token revoked meanwhile)", { data: [], error: null }],
+    ["a number that is not one", { data: [{ items_max: "500", items_per_day: -1 }], error: null }],
+  ])("still refuses, with no number, when the numbers come back as %s", async (_name, reply) => {
+    replies.capture_with_token = { data: "daily_limit", error: null };
+    replies.capture_token_limits = reply;
+    const ctx = await open();
+    expect(await ctx!.insertItem(note)).toEqual({ outcome: "daily_limit", limit: null });
+  });
+});
+
 describe("openTokenContext", () => {
   it("asks the database whose token the hash is, and becomes that user", async () => {
     const ctx = await open();
@@ -226,7 +257,7 @@ describe("storage with a token", () => {
 });
 
 describe("readDailyCap", () => {
-  it("is 50 unless set, the same as the 50 new items a day planned for every account (USE-102)", () => {
+  it("is 50 unless set, the same as the 50 new items a day every account may add (USE-102)", () => {
     expect(DEFAULT_DAILY_CAP).toBe(50);
     expect(readDailyCap({})).toBe(50);
     expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "" })).toBe(50);
