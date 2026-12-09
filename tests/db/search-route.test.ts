@@ -217,7 +217,7 @@ describe("POST /api/search with the fake embedding model (line 3)", () => {
     expect((await searchUsage(a)).searches).toBe(used);
     expect(searchLines().at(-1)).toMatchObject({ outcome: "ok", embed: "capped" });
     // B has their own count, and is not capped by A's.
-    process.env.SEARCH_DAILY_EMBED_CAP = String(used + 1000);
+    process.env.SEARCH_DAILY_EMBED_CAP = "1000"; // The most the setting takes since USE-100.
     expect((await results(b, "car")).items.map((row) => row.id)).toEqual([bIds.meaning]);
   });
 

@@ -97,6 +97,10 @@ function harness(
         budgetChecks.push(line);
         return options.checkBudget ? options.checkBudget(job, pending, budget, line) : "open";
       },
+      // USE-100: the admission is the user's check here; the whole app has room.
+      async admitJob(job, pending, budget, line) {
+        return this.checkBudget(job, pending, budget, line);
+      },
     },
     embeds: {
       async claimEmbedJobs() {

@@ -9,7 +9,7 @@ import { enrichNote } from "./enrichers/note";
 import type { EnricherRegistry } from "./enrichers/types";
 import { EnrichError } from "./errors";
 import type { WorkerLogger } from "./log";
-import { MAX_SKIPPED_BACKGROUND_USERS, MAX_SKIPPED_USERS, QueueError, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
+import { MAX_SKIPPED_BACKGROUND_USERS, MAX_SKIPPED_USERS, QueueError, type AdmitVerdict, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
 
 /**
  * One enricher per kind of item. The worker claims only jobs whose item kind
@@ -95,11 +95,31 @@ export type RunState = {
    */
   heldImports: Set<string>;
   /**
+   * The whole app's spend today is at its ceiling, or the room left under it
+   * is taken by admitted jobs still in flight (USE-100): every job of the run
+   * still to be checked is held, keeping its place, the run claims no more
+   * AI work, and it says so in its log.
+   */
+  appHeld: boolean;
+  /**
+   * The whole app is at 80% of its ceiling (USE-100): background jobs of the
+   * run are held as at their user's 80% line, and the run claims no more
+   * embed-only jobs.
+   */
+  appBackground: boolean;
+  /** A job of the run whose spend was written since the run last checked the whole app (USE-100). */
+  spent: ClaimedJob | null;
+  /**
    * The first job whose describe or embed call was answered "the account
    * cannot pay" (USE-37's `account`): the run records that the AI credit has
    * run out. Null when no call met it.
    */
   creditOut: ClaimedJob | null;
+  /**
+   * The first job whose call the AI Gateway's own daily budget refused
+   * (`quota`, USE-100): the run records that, and not that credit is out.
+   */
+  quotaOut: ClaimedJob | null;
   /**
    * The first job that went through fully: its describe call was answered,
    * and its embed call too when one was made. Both accounts can pay, which is
@@ -121,7 +141,11 @@ export const createRunState = (): RunState => ({
   embedBusy: false,
   ceilingUsers: new Set(),
   heldImports: new Set(),
+  appHeld: false,
+  appBackground: false,
+  spent: null,
   creditOut: null,
+  quotaOut: null,
   answered: null,
 });
 
@@ -170,8 +194,8 @@ const atCeiling = (run: RunState, userId: string) =>
  * leave out: the next claim would take the same job again. That one waits
  * for the next UTC day.
  */
-const importHeld = (run: RunState, userId: string) =>
-  new EnrichError("ai_ceiling_import", true, {
+const importHeld = (run: RunState, userId: string, code = "ai_ceiling_import") =>
+  new EnrichError(code, true, {
     giveBackAttempt: true,
     notBeforeSeconds: 0,
     ...(run.heldImports.has(userId) || run.ceilingUsers.has(userId) ? {} : { nextUtcDay: true }),
@@ -186,6 +210,17 @@ function holdImports(run: RunState, userId: string) {
 function holdUser(run: RunState, userId: string) {
   if (run.ceilingUsers.size < MAX_SKIPPED_USERS) run.ceilingUsers.add(userId);
 }
+
+/**
+ * The whole app is at its ceiling, or the room left is taken by admitted jobs
+ * in flight (USE-100): the job goes back with its attempt and keeps its
+ * place. The run claims no more AI work, so it never takes the job again; the
+ * next run asks again once those jobs have ended.
+ */
+const appHeldError = (busy: boolean) => new EnrichError(busy ? "ai_ceiling_app_busy" : "ai_ceiling_app", true, { giveBackAttempt: true, notBeforeSeconds: 0 });
+
+/** The job's lock was lost while it waited for its check: nothing is called, and the release answers `stale`. */
+const lockLost = () => new EnrichError("lock_lost", true, { giveBackAttempt: true, notBeforeSeconds: 0 });
 
 /** How long a job waits when the ceiling could not be checked: the same hold as a lost lock. */
 export const CEILING_UNKNOWN_HOLD_SECONDS = 300;
@@ -202,11 +237,23 @@ const knownWrong = (run: RunState, type: InputType) => run.describeSetting !== n
  * user's screen and for search. It is not anyone's spending, so it counts
  * against no ceiling. Said once per run, never with a value.
  */
-function cannotPay(run: RunState, job: ClaimedJob, log: WorkerLogger) {
-  if (!run.describeSetting) log({ event: "ai_settings_wrong", step: "describe", setting: "account" });
-  run.describeSetting ??= "account";
-  run.creditOut ??= job;
+function cannotPay(run: RunState, job: ClaimedJob, log: WorkerLogger, setting: "account" | "quota" = "account") {
+  if (!run.describeSetting) log({ event: "ai_settings_wrong", step: "describe", setting });
+  run.describeSetting ??= setting;
+  noteCannotPay(run, job, setting);
 }
+
+/** Which job to record "cannot pay" for: credit that ran out, or the gateway's daily budget (USE-100). */
+export function noteCannotPay(run: RunState, job: ClaimedJob, setting: AiSetting) {
+  if (setting === "account") run.creditOut ??= job;
+  if (setting === "quota") run.quotaOut ??= job;
+}
+
+/** Whether a setting says that nothing can be paid for: credit, or the gateway's daily budget. */
+const unpaid = (setting: AiSetting): setting is "account" | "quota" => setting === "account" || setting === "quota";
+
+/** What a check allows. Anything but `open` holds the job (`heldBy`). */
+export type Verdict = BudgetVerdict | "imports" | "app_imports" | "app" | "app_busy" | "stale" | "unknown";
 
 /**
  * Whether a paid call may be made for this job now. An imported image
@@ -218,34 +265,82 @@ function cannotPay(run: RunState, job: ClaimedJob, log: WorkerLogger) {
  * the database again. `unknown`: the check failed, and the caller makes no
  * paid call. An embed-only job (USE-51) is background work, priority 1, and
  * is checked as an import is.
+ *
+ * With `admit`, the check made just before a paid call (USE-100) also asks
+ * about the whole app's ceiling: `app` (reached), `app_imports` (a
+ * background job, with the app at 80%), `app_busy` (the room left is taken
+ * by admitted jobs in flight, told as the ceiling reached), or `stale` (the
+ * job's lock was lost). Without, it is a
+ * plain read of the user's own line. What the run already knows of the
+ * app's ceiling comes before both.
  */
 export async function budgetVerdict(
   job: ClaimedJob,
-  deps: { queue: Pick<Queue, "checkBudget">; budget: BudgetSettings; run: RunState },
+  deps: { queue: Pick<Queue, "checkBudget" | "admitJob">; budget: BudgetSettings; run: RunState },
   pending: TokenUsage,
-): Promise<BudgetVerdict | "imports" | "unknown"> {
+  admit = false,
+): Promise<Verdict> {
   const background = job.priority === 1;
+  if (deps.run.appHeld) return "app";
   // Held imports keep their place, even when the whole ceiling is reached too.
   if (background && deps.run.heldImports.has(job.userId)) return "imports";
   if (deps.run.ceilingUsers.has(job.userId)) return background ? "imports" : "user";
-  let verdict: BudgetVerdict;
+  if (background && deps.run.appBackground) {
+    holdImports(deps.run, job.userId);
+    return "app_imports";
+  }
+  let verdict: AdmitVerdict;
   try {
-    verdict = await deps.queue.checkBudget(job, { ...pending }, deps.budget, background ? "imports" : "whole");
+    const line = background ? "imports" : "whole";
+    verdict = admit ? await deps.queue.admitJob(job, { ...pending }, deps.budget, line) : await deps.queue.checkBudget(job, { ...pending }, deps.budget, line);
   } catch {
     return "unknown";
   }
-  if (verdict === "open") return verdict;
-  // 100% is past 80%: a user at the whole ceiling has their imports held too.
-  holdImports(deps.run, job.userId);
-  if (background) return "imports";
-  holdUser(deps.run, job.userId);
-  return "user";
+  switch (verdict) {
+    case "open":
+    case "stale":
+      return verdict;
+    case "app":
+      deps.run.appHeld = true;
+      return "app";
+    case "app_busy":
+      // Told as the ceiling reached (the database wrote it so too), so the
+      // run's log line and everyone's notice say why reading waits.
+      deps.run.appHeld = true;
+      return "app_busy";
+    case "app_background":
+      // As at the user's own 80% line: this user's imports are left out of
+      // the run's later claims, and every background job still to be checked
+      // is held without asking.
+      deps.run.appBackground = true;
+      holdImports(deps.run, job.userId);
+      return "app_imports";
+    case "user":
+      // 100% is past 80%: a user at the whole ceiling has their imports held too.
+      holdImports(deps.run, job.userId);
+      if (background) return "imports";
+      holdUser(deps.run, job.userId);
+      return "user";
+  }
 }
 
 /** The error that holds a job whose verdict allows no paid call. */
-export function heldBy(verdict: "user" | "imports" | "unknown", run: RunState, job: ClaimedJob): EnrichError {
-  if (verdict === "unknown") return ceilingUnknown();
-  return verdict === "imports" ? importHeld(run, job.userId) : atCeiling(run, job.userId);
+export function heldBy(verdict: Exclude<Verdict, "open">, run: RunState, job: ClaimedJob): EnrichError {
+  switch (verdict) {
+    case "unknown":
+      return ceilingUnknown();
+    case "stale":
+      return lockLost();
+    case "app":
+    case "app_busy":
+      return appHeldError(verdict === "app_busy");
+    case "app_imports":
+      return importHeld(run, job.userId, "ai_ceiling_app_import");
+    case "imports":
+      return importHeld(run, job.userId);
+    case "user":
+      return atCeiling(run, job.userId);
+  }
 }
 
 /**
@@ -310,13 +405,13 @@ async function buildResult(
 
   // The daily ceiling, checked before every paid call. Here first, so that no
   // page is fetched and no file is read for a job that cannot be described.
-  const ensureUnderCeiling = async () => {
-    const verdict = await budgetVerdict(job, deps, spent);
+  const ensureUnderCeiling = async (admit: boolean) => {
+    const verdict = await budgetVerdict(job, deps, spent, admit);
     if (verdict === "open") return;
     // Fail closed: a check that cannot be made allows no call.
     throw heldBy(verdict, deps.run, job);
   };
-  await ensureUnderCeiling();
+  await ensureUnderCeiling(false);
 
   const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
@@ -341,8 +436,10 @@ async function buildResult(
   // Checked again: a job beside this one may have met the wrong setting
   // while this one fetched its page, read its file or waited.
   if (knownWrong(deps.run, type)) throw settingsWrong();
-  // And the ceiling again: spend moves while a page is fetched.
-  await ensureUnderCeiling();
+  // And the ceiling again: spend moves while a page is fetched. This one is
+  // the admission (USE-100): it is also asked about the whole app's ceiling,
+  // with every other job in flight counted.
+  await ensureUnderCeiling(true);
 
   /**
    * The run's settings probe of `probeType`, sent by this job or by another
@@ -358,8 +455,9 @@ async function buildResult(
       deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome: "skipped" });
       return "skip_ai";
     }
-    // An imported image is checked against 80% here too (USE-56).
-    const verdict = await budgetVerdict(job, deps, spent);
+    // An imported image is checked against 80% here too (USE-56), and the
+    // whole app's ceiling as before any paid call (USE-100).
+    const verdict = await budgetVerdict(job, deps, spent, true);
     if (verdict !== "open") {
       // Another suspect may send it instead.
       deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome: "skipped" });
@@ -375,7 +473,7 @@ async function buildResult(
       deps.log({ event: "config_probe", jobId: job.jobId, input: probeType, outcome, ms: deps.now() - started });
       if (outcome === "ok") deps.run.evidence.add(probeType);
       if (outcome === "wrong_setting") deps.run.brokenTypes.add(probeType);
-      if (outcome === "account") cannotPay(deps.run, job, deps.log);
+      if (outcome === "account" || outcome === "quota") cannotPay(deps.run, job, deps.log, outcome);
       if (outcome === "busy") deps.run.busy = true;
       if (outcome === "unknown") deps.run.undecided = true;
       return outcome;
@@ -419,7 +517,7 @@ async function buildResult(
    * of the type met a wrong setting (USE-67).
    */
   const judge = async (setting: AiSetting): Promise<"count" | "keep" | "skip_ai"> => {
-    const settled = () => deps.run.describeSetting !== null || deps.run.creditOut !== null;
+    const settled = () => deps.run.describeSetting !== null || deps.run.creditOut !== null || deps.run.quotaOut !== null;
     if (settled() || knownWrong(deps.run, type)) return "keep";
     if (deps.run.evidence.has(type)) return "count";
     const probe = await probeOf(type);
@@ -446,8 +544,8 @@ async function buildResult(
       const failure = error.failure;
       switch (failure.kind) {
         case "config":
-          if (failure.setting !== "account") return { status: "wrong_setting", setting: failure.setting };
-          cannotPay(deps.run, job, deps.log);
+          if (!unpaid(failure.setting)) return { status: "wrong_setting", setting: failure.setting };
+          cannotPay(deps.run, job, deps.log, failure.setting);
           throw settingsWrong();
         case "busy":
           deps.run.busy = true;
@@ -543,7 +641,7 @@ async function buildResult(
       if (error instanceof AiCallError && error.failure.kind === "config") {
         if (!deps.run.embedSetting) deps.log({ event: "ai_settings_wrong", step: "embed", setting: error.failure.setting });
         deps.run.embedSetting ??= error.failure.setting;
-        if (error.failure.setting === "account") deps.run.creditOut ??= job;
+        noteCannotPay(deps.run, job, error.failure.setting);
       }
       notes.vector = "failed";
     }
@@ -575,6 +673,12 @@ function toFailure(error: unknown): { code: string; retryable: boolean } {
   if (error instanceof QueueError) return { code: "database_error", retryable: true };
   return { code: "internal", retryable: true };
 }
+
+/** Whether a job's end was written, and with it the job's spend. */
+export const wrote = (outcome: string) => outcome !== "error" && outcome !== "stale";
+
+/** Whether a provider billed the job anything. */
+export const spentAny = (spent: TokenUsage) => spent.aiInputTokens > 0 || spent.aiOutputTokens > 0 || spent.embeddingTokens > 0;
 
 /** Take one claimed job from item to stored result, or to a recorded failure. */
 export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs: number): Promise<JobOutcome> {
@@ -623,6 +727,9 @@ export async function processJob(job: ClaimedJob, deps: EnrichDeps, jobTimeoutMs
       outcome = "error";
     }
   }
+
+  // Its spend is written: the run checks the whole app after the round (USE-100).
+  if (wrote(outcome) && spentAny(spent)) run.spent = job;
 
   deps.log({
     event: "job_finished",

@@ -2,7 +2,7 @@ import type { AiAdapter, CallOptions } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
 import { AiCallError } from "@/lib/ai/errors";
 
-import { budgetVerdict, EMBED_MAX_MS, EMBED_RESERVE_MS, heldBy, type RunState } from "./enrich";
+import { budgetVerdict, EMBED_MAX_MS, EMBED_RESERVE_MS, heldBy, noteCannotPay, spentAny, wrote, type RunState } from "./enrich";
 import { EnrichError } from "./errors";
 import type { WorkerLogger } from "./log";
 import { QueueError, type ClaimedJob, type EmbedDecision, type EmbedFinishAnswer, type EmbedQueue, type EmbedSource, type Queue, type TokenUsage } from "./queue";
@@ -41,8 +41,8 @@ export function embedOnlyText(source: EmbedSource): string {
 }
 
 export type EmbedDeps = {
-  /** For the daily ceiling, checked against the job's own user. */
-  queue: Pick<Queue, "checkBudget">;
+  /** For the daily ceilings, checked for the job's own user. */
+  queue: Pick<Queue, "checkBudget" | "admitJob">;
   embeds: EmbedQueue;
   ai: AiAdapter;
   budget: BudgetSettings;
@@ -84,8 +84,9 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
   if (deps.run.embedSetting) return hold("ai_config", 0);
   if (deps.run.embedBusy) return hold("ai_busy", BUSY_HOLD_SECONDS.min);
 
-  // A new paid call: checked against 80% of the user's ceiling, as an import is.
-  const verdict = await budgetVerdict(job, deps, spent);
+  // A new paid call: checked against 80% of the user's ceiling, as an import
+  // is, and against the whole app's ceiling (USE-100).
+  const verdict = await budgetVerdict(job, deps, spent, true);
   if (verdict !== "open") return heldDecision(heldBy(verdict, deps.run, job));
 
   // "Don't analyze" may have been switched on, or the item deleted, while the
@@ -112,7 +113,7 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
         // Said once per run, by the kind of setting and never its value.
         if (!deps.run.embedSetting) deps.log({ event: "ai_settings_wrong", step: "embed", setting: failure.setting });
         deps.run.embedSetting ??= failure.setting;
-        if (failure.setting === "account") deps.run.creditOut ??= job;
+        noteCannotPay(deps.run, job, failure.setting);
         return hold("ai_config", 0);
       case "busy":
         deps.run.embedBusy = true;
@@ -166,6 +167,9 @@ export async function processEmbedJob(job: ClaimedJob, deps: EmbedDeps, timeoutM
   } catch {
     outcome = "error";
   }
+
+  // Its spend is written: the run checks the whole app after the round (USE-100).
+  if (wrote(outcome) && spentAny(spent)) deps.run.spent = job;
 
   deps.log({
     event: "job_finished",

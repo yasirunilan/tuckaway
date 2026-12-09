@@ -336,6 +336,8 @@ describe("a link job through the worker", () => {
         throw new Error("a link job must not read a file");
       },
       checkBudget: async () => "open",
+      admitJob: async () => "open",
+      checkApp: async () => "open",
       recordCredit: async () => {},
     };
     return { queue, completed, failures };

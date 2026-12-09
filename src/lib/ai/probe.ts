@@ -26,12 +26,13 @@ export type InputType = DescribeInput["kind"];
  * - `wrong_setting`: answered as if the key, the model, the key's permission
  *   or the gateway's terms were wrong.
  * - `account`: answered "the account cannot pay".
+ * - `quota`: answered that the AI Gateway's own daily budget is reached (USE-100).
  * - `busy`: the provider was rate-limiting or overloaded.
  * - `unknown`: anything else: refused, no usable reply, a failed call, a
  *   timeout, or no time left to send it. None of these says whether the
  *   settings work.
  */
-export type ProbeOutcome = "ok" | "wrong_setting" | "account" | "busy" | "unknown";
+export type ProbeOutcome = "ok" | "wrong_setting" | "account" | "quota" | "busy" | "unknown";
 
 /** The made-up note sent as the text probe. */
 export const PROBE_NOTE = "Shopping list for Saturday: two lemons, a loaf of rye bread, oat milk and a box of candles.";
@@ -63,7 +64,7 @@ function outcomeOf(error: unknown): ProbeOutcome {
   // A stopped call, and anything the adapter did not sort, says nothing.
   if (!(error instanceof AiCallError)) return "unknown";
   const failure = error.failure;
-  if (failure.kind === "config") return failure.setting === "account" ? "account" : "wrong_setting";
+  if (failure.kind === "config") return failure.setting === "account" || failure.setting === "quota" ? failure.setting : "wrong_setting";
   if (failure.kind === "busy") return "busy";
   // A refusal of this request, or a failure another try may not repeat.
   return "unknown";

@@ -78,6 +78,13 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
       if (verdict === "throw") throw new Error("database down");
       return verdict;
     },
+    // USE-100: the admission is the user's check here; the whole app has room.
+    async admitJob(job, pending, budget, line) {
+      return queue.checkBudget(job, pending, budget, line);
+    },
+    async checkApp() {
+      return "open";
+    },
     async recordCredit(state) {
       credits.push(state);
       if (credit.fails) throw new Error("database down");
@@ -292,6 +299,20 @@ describe("wrong budget settings", () => {
     expect(result).toMatchObject({ status: "ai_config", claimed: 0 });
     expect(memory.claims).toEqual([]);
     expect(lines).toContainEqual({ event: "ai_settings_wrong", step: "budget", setting: "ai_daily_ceiling_per_user_usd" });
+    expect(JSON.stringify(lines)).not.toContain(value);
+  });
+
+  // USE-100, Done when line 1: "a value in the wrong form stops the app with a
+  // message that names the setting but not its value", met as the per-user
+  // setting meets it: paid calls stop, one log line names the setting.
+  it("end the run the same way for the whole app's ceiling in the wrong form", async () => {
+    const memory = ceilingQueue([ALICE], () => "open");
+    const value = "1.00001";
+    const { result, lines } = await run(memory, { readBudget: () => readBudgetSettings({ AI_DAILY_CEILING_APP_USD: value }) });
+
+    expect(result).toMatchObject({ status: "ai_config", claimed: 0 });
+    expect(memory.claims).toEqual([]);
+    expect(lines).toContainEqual({ event: "ai_settings_wrong", step: "budget", setting: "ai_daily_ceiling_app_usd" });
     expect(JSON.stringify(lines)).not.toContain(value);
   });
 

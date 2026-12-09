@@ -1,4 +1,4 @@
-import { cutText } from "@/lib/text";
+import { utf8Length } from "@/lib/text";
 
 import { ITEM_TYPE_DEFINITIONS, ITEM_TYPES } from "./schema";
 
@@ -25,8 +25,44 @@ export type DescribeInput =
   | { kind: "text"; source: "page"; text: string; url: string }
   | { kind: "image"; data: Uint8Array; mediaType: "image/jpeg" | "image/png" | "image/webp" };
 
-/** Note and page text beyond this is cut before it is sent, to bound cost per item. */
-export const MAX_INPUT_CHARS = 60_000;
+/**
+ * The most the item part of a request may take, in UTF-8 bytes, as it is
+ * sent: the JSON value, keys, the saved address and escapes included. Note
+ * and page text beyond it is cut before it is sent. Bytes, not characters
+ * (USE-100): a tokenizer that works on bytes never spends more than one
+ * token on a byte, so this bounds what one describe request costs whatever
+ * the script, and whatever a hostile page fills itself with. A control
+ * character, which JSON writes as six bytes, counts as six. The whole-app
+ * ceiling's R rests on it (`job-bound.ts`). 60,000 bytes is 60,000 letters
+ * of English, as the earlier limit of 60,000 characters was.
+ */
+export const MAX_ITEM_BYTES = 60_000;
+
+/** The bytes one code point takes inside a JSON string, as `JSON.stringify` writes it. */
+function jsonBytes(codePoint: number): number {
+  if (codePoint === 0x22 || codePoint === 0x5c) return 2;
+  if (codePoint === 0x08 || codePoint === 0x09 || codePoint === 0x0a || codePoint === 0x0c || codePoint === 0x0d) return 2;
+  if (codePoint < 0x20) return 6;
+  // A lone half of a surrogate pair is written as a \udxxx escape.
+  if (codePoint >= 0xd800 && codePoint <= 0xdfff) return 6;
+  return codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+}
+
+/**
+ * The longest start of `text` whose JSON string, quotes left out, is at most
+ * `maxBytes` long in UTF-8. The cut falls between code points, never inside
+ * a surrogate pair.
+ */
+export function cutToJsonBytes(text: string, maxBytes: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const character of text) {
+    bytes += jsonBytes(character.codePointAt(0)!);
+    if (bytes > maxBytes) break;
+    end += character.length;
+  }
+  return text.slice(0, end);
+}
 
 const TYPE_LIST = ITEM_TYPES.map((type) => `- ${type}: ${ITEM_TYPE_DEFINITIONS[type]}`).join("\n");
 
@@ -94,15 +130,16 @@ const textPart = (text: string): TextPart => ({ type: "text", text });
  * its kind, the item, and the fixed closing. Nothing of the item is anywhere
  * but the middle part. The saved address of a page goes inside the JSON,
  * because whoever saved the link chose it. Text is cut between characters
- * before it is encoded: half of an emoji would be ill-formed.
+ * before it is encoded, so that the whole item part fits `MAX_ITEM_BYTES`:
+ * half of an emoji would be ill-formed.
  */
 export function itemContent(input: DescribeInput): [TextPart, TextPart | ImagePart, TextPart] {
   if (input.kind === "image") {
     return [textPart(OPENING.image), { type: "file", mediaType: input.mediaType, data: input.data }, textPart(CLOSING)];
   }
-  const text = cutText(input.text, MAX_INPUT_CHARS);
-  const item = input.source === "note" ? { note: text } : { address: input.url, page: text };
-  return [textPart(OPENING[input.source]), textPart(JSON.stringify(item)), textPart(CLOSING)];
+  const shape = (text: string) => (input.source === "note" ? { note: text } : { address: input.url, page: text });
+  const room = Math.max(0, MAX_ITEM_BYTES - utf8Length(JSON.stringify(shape(""))));
+  return [textPart(OPENING[input.source]), textPart(JSON.stringify(shape(cutToJsonBytes(input.text, room)))), textPart(CLOSING)];
 }
 
 /**
@@ -137,7 +174,7 @@ export function readItemContent(parts: readonly ItemPart[]): ReadItem | null {
   const keys = Object.keys(fields);
   const only = (...names: string[]) => keys.length === names.length && names.every((name, index) => keys[index] === name);
   const text = source === "note" ? fields.note : fields.page;
-  if (typeof text !== "string" || text.length > MAX_INPUT_CHARS) return null;
+  if (typeof text !== "string" || utf8Length(item.text) > MAX_ITEM_BYTES) return null;
   if (source === "note") return only("note") ? { source, text } : null;
   return only("address", "page") && typeof fields.address === "string" ? { source, address: fields.address, text } : null;
 }

@@ -358,12 +358,18 @@ describe("POST /api/search: the meaning half never fails a search", () => {
   it.each([
     ["user", "ceiling", "at the user's daily AI ceiling"],
     ["credit", "credit_out", "while the AI credit has run out"],
+    // USE-100: the whole app's ceiling, the gateway's own budget, and an app ceiling of 0.
+    ["app", "app_ceiling", "while the whole app is at its ceiling"],
+    ["quota", "app_ceiling", "while the AI Gateway's daily budget refuses"],
+    ["app_zero", "app_ceiling", "with the whole app's ceiling at 0"],
   ])("%s: %s: calls no provider, searches by keyword, and replies in the same shape", async (verdict, outcome) => {
     const model = embedder(async () => vector());
     meaning = on(model.embedder);
     // Far ceilings and prices of 0 in these tests: the user's case sets their own ceiling to 0, the credit case sends its bit.
     if (verdict === "user") meaning = () => ({ state: "on", embedder: model.embedder, settings: DEFAULT_SEARCH_SETTINGS, budget: { ...FAR_CEILINGS, userCeilingUsd: 0 } });
-    use({ budget: { data: [{ input_tokens: 5, output_tokens: 5, embedding_tokens: 5, credit_out: verdict === "credit" }], error: null }, search: [{ data: [row()], error: null }] });
+    if (verdict === "app_zero") meaning = () => ({ state: "on", embedder: model.embedder, settings: DEFAULT_SEARCH_SETTINGS, budget: { ...FAR_CEILINGS, appCeilingUsd: 0 } });
+    const bits = { credit_out: verdict === "credit", app_paused: verdict === "app", app_held_imports: verdict === "app", app_quota: verdict === "quota" };
+    use({ budget: { data: [{ input_tokens: 5, output_tokens: 5, embedding_tokens: 5, ...bits }], error: null }, search: [{ data: [row()], error: null }] });
     const response = await searchFor({ q: QUERY });
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -651,8 +657,9 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expectNoLeak();
   });
 
-  it("counts tokens as a whole number from 0 to 10,000, whatever the provider reports", async () => {
-    for (const [reported, counted] of [[-4, 0], [2.5, 0], [Number.NaN, 0], [50_000, 10_000], [12, 12]] as const) {
+  // USE-100: the database refuses more than 1,000 a call (threat 204).
+  it("counts tokens as a whole number from 0 to 1,000, whatever the provider reports", async () => {
+    for (const [reported, counted] of [[-4, 0], [2.5, 0], [Number.NaN, 0], [50_000, 1_000], [1_001, 1_000], [12, 12]] as const) {
       const model = embedder(async () => vector(VECTOR, reported));
       meaning = on(model.embedder);
       use({ search: [{ data: [], error: null }] });

@@ -48,6 +48,7 @@ async function Settings() {
         signedInAt={page.signedInAt}
         limits={page.limits}
         serverNow={page.loadedAt}
+        budget={page.budget}
       />
     </>
   );

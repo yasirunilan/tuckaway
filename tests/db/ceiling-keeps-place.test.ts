@@ -56,7 +56,7 @@ afterAll(async () => {
 
 const DOLLAR = 1_000_000;
 /** $1 per million tokens of every kind, and a ceiling of $1: a million tokens is the whole day. */
-const BUDGET: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
+const BUDGET: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
 
 /** An imported image needs no file here: its enricher hands the model words, as a note's does. */
 const imageAsWords: Enricher = async (item) => ({

@@ -27,14 +27,28 @@ describe("readBudgetSettings", () => {
     // No key is needed to price a model.
     expect(readBudgetSettings({})).toEqual({
       userCeilingUsd: DEFAULT_CEILINGS_USD.perUser,
+      appCeilingUsd: DEFAULT_CEILINGS_USD.app,
       prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 },
       typicalImageTokens: TYPICAL_IMPORTED_IMAGE_TOKENS,
     });
-    expect(DEFAULT_CEILINGS_USD).toEqual({ perUser: 0.1 });
+    // The owner's numbers of 9 December 2026 (USE-100, USE-117).
+    expect(DEFAULT_CEILINGS_USD).toEqual({ perUser: 0.1, app: 1 });
   });
 
-  it("has no ceiling for the whole deployment, and ignores the old setting (the owner's decision of 6 December 2026)", () => {
-    expect(Object.keys(readBudgetSettings({ AI_DAILY_CEILING_DEPLOYMENT_USD: "not a number" })).sort()).toEqual(["prices", "typicalImageTokens", "userCeilingUsd"]);
+  // The owner's decision of 6 December 2026 ("no ceiling for the whole
+  // deployment") was replaced by the one of 9 December 2026 (USE-100). The
+  // old name of a deployment-wide setting is still not read.
+  it("reads the whole app's ceiling from its own setting, and ignores the old name", () => {
+    expect(readBudgetSettings({ AI_DAILY_CEILING_DEPLOYMENT_USD: "not a number" }).appCeilingUsd).toBe(1);
+    expect(readBudgetSettings({ AI_DAILY_CEILING_APP_USD: "2.5" }).appCeilingUsd).toBe(2.5);
+    expect(readBudgetSettings({ AI_DAILY_CEILING_APP_USD: "" }).appCeilingUsd).toBe(1);
+    expect(readBudgetSettings({ AI_DAILY_CEILING_APP_USD: "0" }).appCeilingUsd).toBe(0);
+  });
+
+  it("stops paid calls on a whole-app ceiling in the wrong form, naming the setting and never its value", () => {
+    const error = failure({ AI_DAILY_CEILING_APP_USD: "1.00001" });
+    expect(error.setting).toBe("ai_daily_ceiling_app_usd");
+    expect(error.message).toBe("AI_DAILY_CEILING_APP_USD must be a plain decimal from 0 to 1000 with at most 4 decimal places.");
   });
 
   it("takes the default prices of the gateway models, embed included", () => {
@@ -52,16 +66,17 @@ describe("readBudgetSettings", () => {
     expect(cost).toBeCloseTo(0.0049, 4);
   });
 
-  it("reads the four settings", () => {
+  it("reads the five settings", () => {
     expect(
       readBudgetSettings({
         ...GATEWAY,
+        AI_DAILY_CEILING_APP_USD: "1",
         AI_DAILY_CEILING_PER_USER_USD: " 1.5 ",
         AI_DESCRIBE_INPUT_PRICE_PER_MTOK: "0.25",
         AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK: "1000",
         AI_EMBED_PRICE_PER_MTOK: ".5",
       }),
-    ).toEqual({ userCeilingUsd: 1.5, prices: { describeInput: 0.25, describeOutput: 1000, embed: 0.5 }, typicalImageTokens: TYPICAL_IMPORTED_IMAGE_TOKENS });
+    ).toEqual({ userCeilingUsd: 1.5, appCeilingUsd: 1, prices: { describeInput: 0.25, describeOutput: 1000, embed: 0.5 }, typicalImageTokens: TYPICAL_IMPORTED_IMAGE_TOKENS });
   });
 
   it("accepts 0 everywhere, which turns paid calls off", () => {
@@ -93,6 +108,7 @@ describe("readBudgetSettings", () => {
 
   const SETTINGS = [
     "AI_DAILY_CEILING_PER_USER_USD",
+    "AI_DAILY_CEILING_APP_USD",
     "AI_DESCRIBE_INPUT_PRICE_PER_MTOK",
     "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK",
     "AI_EMBED_PRICE_PER_MTOK",

@@ -27,6 +27,9 @@ export type LineTokens = { inputTokens: number; outputTokens: number; embeddingT
 /** The settings a line is drawn from. */
 export type LineBudget = Pick<BudgetSettings, "userCeilingUsd" | "prices">;
 
+/** The settings the whole app's line is drawn from (USE-100). */
+export type AppBudget = Pick<BudgetSettings, "appCeilingUsd" | "prices">;
+
 const SETTING_DECIMALS = 12;
 const SETTING_MAX = 1000;
 /** Ceiling units (10⁻¹² $) to spend units (10⁻¹⁸ $). */
@@ -96,9 +99,30 @@ function decimal(units: bigint, scale: number): string {
 export function lineArgs(budget: LineBudget, line: Line) {
   const ceiling = settingUnits(budget.userCeilingUsd);
   return {
-    p_price_input: decimal(settingUnits(budget.prices.describeInput), SETTING_DECIMALS),
-    p_price_output: decimal(settingUnits(budget.prices.describeOutput), SETTING_DECIMALS),
-    p_price_embed: decimal(settingUnits(budget.prices.embed), SETTING_DECIMALS),
+    ...priceArgs(budget.prices),
     p_user_ceiling: line === "whole" ? decimal(ceiling, SETTING_DECIMALS) : decimal(ceiling * 8n, SETTING_DECIMALS + 1),
+  };
+}
+
+/**
+ * The whole app's ceiling and R, the most one job can spend, as
+ * `ai_admit_job` takes them (USE-100): exact decimal text. R is `bound`
+ * priced at the current prices, in dollars, to 18 places, which holds it
+ * exactly. `bound` comes from src/lib/ai/job-bound.ts; it is passed in so
+ * that this file loads nothing from src/lib/ai.
+ */
+export function appArgs(budget: AppBudget, bound: LineTokens) {
+  return {
+    p_app_ceiling: decimal(settingUnits(budget.appCeilingUsd), SETTING_DECIMALS),
+    p_reserve: decimal(spendUnits(bound, budget.prices), 18),
+  };
+}
+
+/** The prices alone, as `ai_check_app` takes them. */
+export function priceArgs(prices: LineBudget["prices"]) {
+  return {
+    p_price_input: decimal(settingUnits(prices.describeInput), SETTING_DECIMALS),
+    p_price_output: decimal(settingUnits(prices.describeOutput), SETTING_DECIMALS),
+    p_price_embed: decimal(settingUnits(prices.embed), SETTING_DECIMALS),
   };
 }

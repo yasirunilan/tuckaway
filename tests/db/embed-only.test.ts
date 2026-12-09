@@ -219,7 +219,7 @@ async function setSpend(user: TestUser, tokens: number) {
 }
 
 /** $1 per million tokens of every kind and a ceiling of $1: a million tokens is the whole day, 800,000 the 80% line. */
-const BUDGET: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
+const BUDGET: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
 
 // ---------------------------------------------------------------------------
 // Done when, line 1: a ready item with no vector gets one later, without
@@ -395,8 +395,8 @@ describe("an item marked \"don't analyze\"", () => {
   it("when marked between the job's first read and its call: the second read catches it", async () => {
     const id = await described(a);
     const queue = createQueue(admin);
-    // The ceiling check comes between the two reads.
-    const marking = { ...queue, checkBudget: async (...args: Parameters<Queue["checkBudget"]>) => (await sql`update public.items set skip_ai = true where id = ${id}`, queue.checkBudget(...args)) };
+    // The ceiling check comes between the two reads. Since USE-100 it is the admission.
+    const marking = { ...queue, admitJob: async (...args: Parameters<Queue["admitJob"]>) => (await sql`update public.items set skip_ai = true where id = ${id}`, queue.admitJob(...args)) };
     const { ai, meter } = metered();
     expect(await run(ai, { queue: marking }).result).toMatchObject({ claimed: 1, done: 1 });
     expect(meter.embed).toEqual([]);
@@ -573,9 +573,10 @@ describe("the daily limit", () => {
   it("holds the job for five minutes when the limit cannot be checked, and makes no call", async () => {
     await described(a);
     const queue = createQueue(admin);
+    // Since USE-100 the check before an embed-only call is the admission.
     const unchecked = {
       ...queue,
-      checkBudget: async () => {
+      admitJob: async () => {
         throw new Error("no answer");
       },
     };

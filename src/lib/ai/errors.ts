@@ -4,11 +4,13 @@ import { AISDKError, LoadAPIKeyError, NoSuchModelError, RetryError } from "ai";
  * Which setting a provider says is wrong. `key`: the key is wrong, expired
  * or missing. `model`: no model by that name (or, for an endpoint of its own,
  * nothing at that address). `permission`: the key is valid but may not use
- * this model. `account`: the account cannot pay for the call. `terms`: the
- * gateway has no company that serves this model under the gateway settings:
- * none that keeps no data, or none among those the `only` list names.
+ * this model. `account`: the account cannot pay for the call. `quota`: the
+ * AI Gateway's own daily budget for the deployment is reached (USE-100); like
+ * `account`, nothing can be paid for until it resets. `terms`: the gateway
+ * has no company that serves this model under the gateway settings: none
+ * that keeps no data, or none among those the `only` list names.
  */
-export type AiSetting = "key" | "model" | "permission" | "account" | "terms";
+export type AiSetting = "key" | "model" | "permission" | "account" | "quota" | "terms";
 
 /**
  * What a failed provider call means for the caller, in fixed words. The
@@ -75,6 +77,11 @@ const SETTING_CODES: Readonly<Record<string, AiSetting>> = {
   // OpenAI's, sent with status 429, which would otherwise read as busy.
   insufficient_funds: "account",
   insufficient_quota: "account",
+  // Vercel AI Gateway's team budget, once reached (status 402, USE-117). It
+  // resets by itself each day, so it is told apart from credit that has run
+  // out: people are told reading is paused for everyone, not that credit
+  // must be added (the owner's decision of 9 December 2026, USE-100).
+  quota_for_entity_exceeded: "quota",
 };
 
 /**

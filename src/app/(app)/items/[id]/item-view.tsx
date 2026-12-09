@@ -6,6 +6,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, LinkIcon, NoteIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { pausedNow } from "@/lib/budget/notice";
+import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
 import { analyzeItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, type Fetcher, type Refusal } from "@/lib/items/detail-client";
 import {
@@ -25,6 +27,7 @@ import {
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { displayTitle, rowView, toListItem, type ItemSource } from "@/lib/items/summary";
 
+import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
 import { useSave } from "../../save-provider";
@@ -129,10 +132,14 @@ type ItemScreenProps = {
    * are drawn, and a press is refused.
    */
   retryPaused?: boolean | null;
+  /** The daily AI ceilings as the server saw them when the page was read (USE-100). Null when they could not be read. */
+  budget?: BudgetStatus | null;
+  /** When the page was read, for the notice's first render. */
+  serverNow?: number;
 };
 
 /** One saved item, or the out-of-date notice in its place. */
-export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenProps) {
+export function ItemScreen({ owner, initial, retryPaused = null, budget = null, serverNow = 0 }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const router = useRouter();
   const [item, setItem] = useState(initial);
@@ -223,7 +230,19 @@ export function ItemScreen({ owner, initial, retryPaused = null }: ItemScreenPro
       <p role="status" className="sr-only">
         {announcement}
       </p>
-      {item.status === "pending" ? <PendingBlock item={item} owner={owner} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "check" ? focusTo : null} /> : null}
+      {item.status === "pending" ? (
+        <PendingBlock
+          item={item}
+          owner={owner}
+          onItem={setItem}
+          say={say}
+          settle={settle}
+          moveFocus={moveFocus}
+          focus={focusTo?.target === "check" ? focusTo : null}
+          budget={budget}
+          serverNow={serverNow}
+        />
+      ) : null}
       {item.status === "failed" ? <FailedBlock item={item} owner={owner} paused={retryPaused === true} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
       {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} finalUrl={item.finalUrl} /> : null}
@@ -343,11 +362,14 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
   );
 }
 
-function StatusWords({ tone, children }: { tone: "pending" | "danger"; children: string }) {
+/** `still`: reading is paused, so the clock stands still in place of the spinner (USE-100). */
+function StatusWords({ tone, still = false, children }: { tone: "pending" | "danger"; still?: boolean; children: string }) {
   return (
     <p className={`flex items-center gap-1.5 text-label font-medium ${tone === "danger" ? "text-danger" : "text-pending"}`}>
       {tone === "danger" ? (
         <ErrorIcon />
+      ) : still ? (
+        <ClockIcon />
       ) : (
         <>
           <SpinnerIcon className="animate-spin motion-reduce:hidden" />
@@ -371,6 +393,9 @@ type PendingProps = {
   moveFocus(target: FocusTarget): void;
   /** Set when this block's button should take the focus. */
   focus: FocusRequest;
+  /** For a waiting item's notice (USE-100). */
+  budget?: BudgetStatus | null;
+  serverNow?: number;
 };
 
 const failedWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "failed", site: null }).status?.text ?? "";
@@ -407,8 +432,13 @@ export function afterRetryFound(item: Pick<ItemDetail, "kind" | "status">): { sa
  * When the answer removes "Check now" while it has focus, focus goes to what
  * replaced it: the title when ready, "Try again" when failed.
  */
-function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus }: PendingProps) {
+function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budget = null, serverNow = 0 }: PendingProps) {
   const [checking, setChecking] = useState(false);
+  const clock = usePauseClock(serverNow);
+  // Only the whole app's pause is shown here (USE-100): the other pauses keep
+  // the page's own words, as before. Not for an item saved "don't analyze",
+  // which no paid call holds back (design review of PR #116).
+  const paused = !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
   const [problem, setProblem] = useState<"signed_out" | "failed" | null>(null);
   const busy = useRef(false);
   const checkNow = useTakeFocus<HTMLButtonElement>(focus);
@@ -452,8 +482,15 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus }: Pe
 
   return (
     <section className="mt-5">
-      <StatusWords tone="pending">{readingWords(item.kind)}</StatusWords>
-      <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
+      <StatusWords tone="pending" still={paused !== null}>
+        {readingWords(item.kind)}
+      </StatusWords>
+      {budget && paused ? (
+        // In place of the paragraph, 8px below the status line; not a live region.
+        <PausedNotice budget={budget} paused={paused} now={clock.now} inBrowser={clock.inBrowser} where={{ place: "item" }} className="mt-2" />
+      ) : (
+        <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
+      )}
       <Button ref={checkNow} variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
         {checking ? "Checking…" : "Check now"}
       </Button>

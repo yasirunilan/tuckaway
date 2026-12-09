@@ -9,7 +9,9 @@ import { AiCallError } from "./errors";
 // is reached the gateway refuses every call with 402 and the type
 // `quota_for_entity_exceeded`. The installed gateway package has no class for
 // that type, so it arrives as the package's internal-server error carrying
-// the 402. The real gateway package builds the error here; only `fetch` is
+// the 402. Since USE-100 it is told apart from credit that has run out, by
+// that type: `quota`, so people see "Reading is paused for everyone", not
+// that credit must be added (the owner's decision of 9 December 2026). The real gateway package builds the error here; only `fetch` is
 // replaced, so no call leaves the machine.
 
 // Built at run time so that nothing in the repository looks like a key.
@@ -57,12 +59,12 @@ afterEach(() => {
 });
 
 describe("the gateway's daily budget, once reached", () => {
-  it.each(BODIES)("is read as `account`, for describe and embed: the item waits, as when the credit runs out (%j)", async (body) => {
+  it.each(BODIES)("is read as `quota`, for describe and embed: the item waits, as when the credit runs out, but people are told reading is paused for everyone (USE-100) (%j)", async (body) => {
     stubBudgetReached(body);
     const adapter = createAiAdapterFromConfig(readAiConfig(GATEWAY_JOBS));
 
-    expect(await failureOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "config", setting: "account" });
-    expect(await failureOf(adapter.embed("a note", { maxRetries: 0 }))).toEqual({ kind: "config", setting: "account" });
+    expect(await failureOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { maxRetries: 0 }))).toEqual({ kind: "config", setting: "quota" });
+    expect(await failureOf(adapter.embed("a note", { maxRetries: 0 }))).toEqual({ kind: "config", setting: "quota" });
   });
 
   it("is not asked again by the SDK's own retries: one request, and no tokens counted", async () => {
@@ -70,7 +72,7 @@ describe("the gateway's daily budget, once reached", () => {
     const adapter = createAiAdapterFromConfig(readAiConfig(GATEWAY_JOBS));
     const onUsage = vi.fn();
 
-    expect(await failureOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { onUsage }))).toEqual({ kind: "config", setting: "account" });
+    expect(await failureOf(adapter.describe({ kind: "text", source: "note", text: "a note" }, { onUsage }))).toEqual({ kind: "config", setting: "quota" });
     expect(calls.count).toBe(1);
     expect(onUsage).not.toHaveBeenCalled();
   });

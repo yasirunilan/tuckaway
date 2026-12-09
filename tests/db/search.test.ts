@@ -423,14 +423,22 @@ describe("record_search_embedding", () => {
     [-2147483648, 0],
     [0, 0],
     [null, 0],
-    [10000, 10000],
-    [10001, 10000],
-    [2147483647, 10000],
-  ])("counts %s tokens as %s: it only adds, and at most 10,000 a call", async (tokens, added) => {
+    [1000, 1000],
+  ])("counts %s tokens as %s: it only adds, and at most 1,000 a call", async (tokens, added) => {
     const before = await searchUsage(a);
     const { error } = await a.client.rpc("record_search_embedding", { p_tokens: tokens });
     expect(error).toBeNull();
     expect(await searchUsage(a)).toEqual({ ...before, searches: before.searches + 1, tokens: before.tokens + added });
+  });
+
+  // USE-100 (threat 204): it was clamped to 10,000 a call; now more than
+  // 1,000 is refused and adds nothing, so the whole app's ceiling cannot be
+  // reached through it. tests/db/app-ceiling.test.ts has the daily bound.
+  it.each([1001, 10000, 2147483647])("refuses %s tokens, adding nothing", async (tokens) => {
+    const before = await searchUsage(a);
+    const { error } = await a.client.rpc("record_search_embedding", { p_tokens: tokens });
+    expect(error).not.toBeNull();
+    expect(await searchUsage(a)).toEqual(before);
   });
 
   it("has no way to name another user", async () => {

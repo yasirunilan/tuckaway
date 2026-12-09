@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_CEILINGS_USD, readBudgetSettings } from "@/lib/ai/budget";
+import { JOB_TOKEN_BOUND } from "@/lib/ai/job-bound";
 
 import { IMPORT_SHARE } from "./args";
-import { lineArgs, lineUnits, reached, roomUsd, settingUnits, spendUnits, unitsToUsd, type LineBudget, type LineTokens } from "./lines";
+import { appArgs, lineArgs, lineUnits, priceArgs, reached, roomUsd, settingUnits, spendUnits, unitsToUsd, type LineBudget, type LineTokens } from "./lines";
 
 // USE-76: the 80% and 100% lines, drawn with whole numbers as the database
 // draws them. Every case starts from token counts.
@@ -131,5 +132,29 @@ describe("lineArgs", () => {
   it("draws the import line at exactly the share the words say", () => {
     expect(IMPORT_SHARE).toBe(4 / 5);
     expect(lineUnits(0.3, "imports")).toBe((lineUnits(0.3, "whole") * 4n) / 5n);
+  });
+});
+
+// USE-100: the whole app's ceiling and R, the most one job can spend, as the
+// admission takes them.
+describe("appArgs", () => {
+  it("sends the app's ceiling at 12 places and R exactly, priced at the current prices", () => {
+    const budget = { appCeilingUsd: 1, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 } };
+    // 240,000 input × $0.10 + 24,000 output × $0.50 + 9,200 embed × $0.02, per million.
+    expect(appArgs(budget, JOB_TOKEN_BOUND)).toEqual({ p_app_ceiling: "1.000000000000", p_reserve: "0.036184000000000000" });
+  });
+
+  it("is exact where floating point is not", () => {
+    const budget = { appCeilingUsd: 0.3, prices: { describeInput: 0.1, describeOutput: 0.2, embed: 0 } };
+    // 0.1 + 0.2 would be 0.30000000000000004.
+    expect(appArgs(budget, { inputTokens: 1_000_000, outputTokens: 1_000_000, embeddingTokens: 0 })).toEqual({ p_app_ceiling: "0.300000000000", p_reserve: "0.300000000000000000" });
+  });
+
+  it("sends R as 0 when every price is 0, so nothing is held for jobs in flight", () => {
+    expect(appArgs({ appCeilingUsd: 1000, prices: { describeInput: 0, describeOutput: 0, embed: 0 } }, JOB_TOKEN_BOUND).p_reserve).toBe("0.000000000000000000");
+  });
+
+  it("sends the prices alone for the check after a job", () => {
+    expect(priceArgs({ describeInput: 0.1, describeOutput: 0.5, embed: 0.02 })).toEqual({ p_price_input: "0.100000000000", p_price_output: "0.500000000000", p_price_embed: "0.020000000000" });
   });
 });

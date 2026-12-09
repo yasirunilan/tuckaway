@@ -2346,7 +2346,7 @@ Every design question above is decided. The AI spending ceiling (USE-38) is buil
 
 ## AI spending ceiling (USE-38)
 
-Each day the AI spending of each account stops at its own ceiling. There is no ceiling for the whole deployment: one person's spending never holds another back (the owner's decision of 6 December 2026). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
+Each day the AI spending of each account stops at its own ceiling. Since USE-100 all accounts also share a daily AI limit for the whole app (decided by the owner on 9 December 2026); see [Limits](#limits-use-100-use-101-use-102-use-116). At the ceiling nothing is lost: saves still work at once, and items wait to be read until the next day (00:00 UTC). Separately, when the Tuckaway's AI account runs out of credit, reading pauses for everyone until credit is added. The architect's plan is in USE-38 ("Agent notes: architect's plan"). This section covers what the owner sees.
 
 Stitch: Home - Reading paused, daily limit, and Import - Reading paused. Both phone width, light theme. The other states are in the tables below, in words.
 
@@ -2372,7 +2372,7 @@ Variants considered for home:
 The server reads the account's verdict with the user's own session (`ai_budget_for_me`) and sends `{ spentUsd, ceilingUsd, paused, resumesAt }` with home and with `GET /api/items`, as the plan says. Home shows the notice when `paused` is not null and either:
 
 - the account has at least one pending item (folded imported images count), or
-- `paused` is `"credit"`: every signed-in user is told, whether or not something waits, because search also turns to keywords.
+- `paused` is `"credit"` or `"app"` (USE-100): every signed-in user is told, whether or not something waits, because search also turns to keywords.
 
 | `paused` | Meaning | Notice |
 |---|---|---|
@@ -2381,8 +2381,10 @@ The server reads the account's verdict with the user's own session (`ai_budget_f
 | `"off"` | The daily limit is set to 0, so reading never starts | Off, below |
 | `"credit"` | The Tuckaway's AI account has run out of credit | Credit, below |
 | `"imports"` (USE-56) | This account's use today has reached 80% of its limit, and is under 100%: imported images wait, everything else is still read | Imports, shown only while imported images wait. See [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56) |
+| `"app"` (USE-100) | Everyone's use together has reached the app's daily limit | [Limits](#limits-use-100-use-101-use-102-use-116), section 5 |
+| `"app_imports"` (USE-100) | Everyone's use together has reached 80% of the app's daily limit: imported images wait | [Limits](#limits-use-100-use-101-use-102-use-116), section 5, shown only while imported images wait |
 
-**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. "off" comes first, then "credit", then "user", then "imports" (USE-56).
+**Two additions to the plan's contract.** `"off"`: the server sends it when the per-user ceiling is 0. With `"off"`, `resumesAt` is null. Without it, a ceiling of 0 would show "paused until 01:00 tomorrow" every day, for ever. `"credit"` (the owner's decision of 6 December 2026): the AI provider said the account cannot pay; `resumesAt` is null, since no time lifts it. The order is off, credit, app, user, app_imports, imports (USE-56, USE-100).
 
 Not shown: while home is loading (skeleton), in the empty state (there is nothing pending, and nothing to search), in "Couldn't load your items", and in "This tab is out of date". While the search box holds a query, the notice stays where it is, so nothing jumps under the person's thumb as they type.
 
@@ -2482,7 +2484,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 
 ### Not designed in this issue
 
-- **The item page** of a pending item while paused. It says "Reading this page…" as now, because the item page does not get the verdict. If the developer can send it cheaply, the item's status block can take line 1 of the notice below its status; otherwise it waits for a later issue.
+- **The item page** of a pending item while paused: designed in [Limits](#limits-use-100-use-101-use-102-use-116), section 5.
 - **A wrong budget setting** (the plan's `ai_config` path). Items wait with no notice, as under USE-37 today. A deployer sees it in the logs.
 - **Showing today's use when not paused**, for example in settings. Not asked for.
 - **Warning before a large import** that it will take several days at the ceiling, and pausing imports early (at 80% of the ceiling) so that new saves are still read: designed and built in USE-56, see [Big imports leave room for new saves (USE-56)](#big-imports-leave-room-for-new-saves-use-56).
@@ -4915,7 +4917,9 @@ These settle what the spec above left open. The designer agreed with all three o
 
 Each account can hold 500 items, add 50 new items a day and use 25 MB for images. All accounts together share a daily AI limit, and each account has request limits. The numbers come from the server. Decided by the owner on 9 December 2026. No Stitch: every state reuses an existing layout.
 
-**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Not built yet: section 3 and the space parts of sections 4 and 6, with `TYPICAL_IMPORT_BYTES` (USE-101); section 5 (USE-100); sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7 and 8.
+
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Not built yet: section 3 and the space parts of sections 4 and 6, with `TYPICAL_IMPORT_BYTES` (USE-101); sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
 ### 0. Rules for every string
 
@@ -4993,6 +4997,62 @@ Each account can hold 500 items, add 50 new items a day and use 25 MB for images
 * With one left: "The other 1 can be imported…" and "the other 1 wasn't imported. To import it, …". "Choose the same images" stays plural (USE-88).
 * "Your last import didn't finish", "Continue your last import" and Settings' "Your last import didn't finish: 38 of 400 saved." are unchanged. They already carry the import on.
 
+### 5. Whole-app AI ceiling: reading paused for everyone
+
+There are two new kinds of `paused`.
+
+* **`"app"`.** Everyone's AI use together has reached the app's daily limit.
+* **`"app_imports"`.** Imports and background embeds are held at 80% of that limit (owner answer 4).
+
+The ranking becomes **off, credit, app, user, app_imports, imports**. Neither new kind shows an amount: not the app's total, not its limit, and not the person's own use. The signal is a single bit.
+
+**How it differs from the other pauses:**
+
+| | Line 1 | What it tells the person |
+| -- | -- | -- |
+| user (today) | Reading is paused until 01:00 tomorrow at the latest | Their own use and their own limit, with amounts |
+| **app** | Reading is paused for everyone until 01:00 tomorrow at the latest | A limit everyone shares. No amounts. Their own limit is not the cause |
+| credit (owner's words, unchanged) | Reading is paused: this Tuckaway's AI credit has run out. | No time. It lifts only when someone adds credit |
+
+**`"app"`.** The notice layout of USE-38: a 20px pause-circle in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`.
+
+| Place | Line 1 | Line 2 |
+| -- | -- | -- |
+| Home, under the search box | Reading is paused for everyone until 01:00 tomorrow at the latest | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do. |
+| Item page, pending item: it replaces the paragraph "The summary and tags will show here…". 8px below the status line, and "Check now" stays below it | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. This item is read after that, with nothing for you to do. |
+| Settings, in the Limits section (section 6) | the same | the same as home |
+| Import, the Reading block | the same | Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
+| Import, the Start note | 292 imported images are waiting. Reading is paused for everyone until 01:00 tomorrow at the latest. | |
+
+**On home** the notice shows whether or not anything is waiting, as the credit notice does, because search also turns to keywords. It is not shown while loading, in the empty state, in the error state or in the out-of-date state. The same rule applies in Settings.
+
+**Small cases.**
+* For one image: "The 1 waiting is read after that by itself, which may take about a day." and "1 imported image is waiting. Reading is paused for everyone…".
+* When there is no estimate, ", which may take about 2 days" is left out.
+
+**What the server renders first.** Line 1 stops at "Reading is paused for everyone". The browser adds " until 01:00 tomorrow at the latest".
+
+**Spinners and search.** Every pending row and the import row show the still clock. Search answers by keyword, with no sign that it did.
+
+**`"app_imports"`.** Only imported images wait. Only the import row shows the clock, and home shows the notice only while imported images wait, as `"imports"` does.
+
+| Place | Line 1 | Line 2 |
+| -- | -- | -- |
+| Home | Reading imported images is paused for everyone until 01:00 tomorrow at the latest | When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They're read after that, with nothing for you to do. |
+| Import, the Reading block | the same | The first sentence and the second as on home, then: The 292 waiting are read after that by themselves, which may take about 2 days. You can close this screen. |
+| Import, the Start note | 292 imported images are waiting. Reading them is paused for everyone until 01:00 tomorrow at the latest. | |
+
+**Assistive tech.**
+* The notices are not live regions. They are read in page order: on home after the search box, and on the item page after the status line.
+* The import page announces once a visit, through its status region: "Reading paused for everyone until 01:00 tomorrow at the latest." (for `app_imports`: "Reading imported images paused for everyone until 01:00 tomorrow at the latest.").
+
+**The item page for the other pauses.** The item page uses the same slot for `user`, `credit` and `off`. It takes home's words, with the last sentence changed for the item:
+* user: "… This item is read after that, with nothing for you to do."
+* credit: "This item is kept and read once credit is added."
+* off: "This Tuckaway's daily AI limit is $0, so this item won't be described. You can find it by its link and your note."
+
+The `app` case is required by USE-100. If the others are left out, those pauses show today's words on the item page, as now.
+
 ### 6. Settings: the "Limits" section
 
 **Place.** A new section, 5th: New items, Save from other apps, Import, Export, **Limits**, Capture tokens, Sign-in, Account. It is 40px above, as every section is. The rows use the summary-row component of "Continue your last import": label on the left, value on the right, and hairlines above, between and below, at every width.
@@ -5014,6 +5074,13 @@ Each account can hold 500 items, add 50 new items a day and use 25 MB for images
 * The space row and line 2 are left out while `files_bytes` is null, which is the case before USE-101.
 * "Full" is shown only when `files_bytes ≥ files_bytes_max`. Rounding down keeps "25.0" from showing too early.
 * The rows are a `dl` and not live. A screen reader hears "Items, Full: 500 of 500".
+
+### Built in USE-100
+
+* **Built:** the `app` notice on home, on a waiting item's page and in Settings; `app_imports` on home and the import page; the import page's Reading block, Start note and announcement for both. On the item page only `app` is shown: `user`, `credit` and `off` keep today's words there, as section 5 allows.
+* **Settings.** The notice is in the Limits section, 16px below line 1 (or below "Couldn't load your limits" and its "Try again"), for `off`, `credit`, `app` and `user`. It is not shown while the section loads.
+* **The AI Gateway's own daily budget** (402 `quota_for_entity_exceeded`, at $1.50): the owner decided on 9 December 2026 ("sounds good for now") that it shows `app` with no time, not the credit words. Line 1: "Reading is paused for everyone". Line 2: "This Tuckaway's daily AI limit has been reached. What you save is kept and read once it resets, with nothing for you to do." On the item page the last sentence is "This item is read once it resets, with nothing for you to do."; in the import page's Reading block, "The 292 waiting are read by themselves once it resets. You can close this screen." and for one, "The 1 waiting is read by itself once it resets. You can close this screen." (confirmed by the designer, 9 December 2026). It lasts until a job goes through again or the UTC day ends, and the import Start note and announcement say "Reading is paused for everyone." and "Reading paused for everyone." with no time.
+* **A whole-app limit of $0** shows "Reading is turned off", as a per-account limit of $0 does.
 
 ## Accessibility checks
 

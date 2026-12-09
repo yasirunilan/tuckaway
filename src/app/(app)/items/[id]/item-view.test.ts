@@ -870,3 +870,50 @@ describe("Analyze this", () => {
     }
   });
 });
+
+// USE-100: a waiting item while reading is paused for everyone
+// (docs/DESIGN.md, "Limits", section 5).
+describe("a waiting item while the whole app's ceiling holds reading back", () => {
+  const RESUMES = "2026-12-07T00:00:00.000Z";
+  const app = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app" as const, resumesAt: RESUMES };
+  const drawn = (budget: Parameters<typeof ItemScreen>[0]["budget"], status: ItemDetail["status"] = "pending") =>
+    renderToStaticMarkup(
+      createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemScreen, { owner: OWNER, initial: detail({ status }), budget, serverNow: Date.parse("2026-12-06T15:30:00Z") })),
+    );
+
+  it("says so in place of the paragraph, keeps \"Check now\", and stills the clock", () => {
+    const html = drawn(app);
+    expect(html).toContain("Reading is paused for everyone</p>");
+    expect(html).toContain(
+      "Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. This item is read after that, with nothing for you to do.",
+    );
+    expect(html).not.toContain("The summary and tags will show here");
+    expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf("Check now"));
+    expect(html).not.toContain("animate-spin");
+    expect(html).not.toMatch(/\$0/);
+  });
+
+  it("keeps today's words for the other pauses, and for no status", () => {
+    for (const budget of [null, { ...app, paused: "user" as const }, { ...app, paused: "credit" as const, resumesAt: null }]) {
+      const html = drawn(budget);
+      expect(html).not.toContain("Reading is paused for everyone");
+      expect(html).toContain("animate-spin");
+    }
+  });
+
+  it("is not shown for an item that is not waiting", () => {
+    expect(drawn(app, "ready")).not.toContain("Reading is paused for everyone");
+  });
+
+  // Design review of PR #116: no paid call holds back an item saved "don't analyze".
+  it("is not shown for a waiting item saved \"don't analyze\"", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        SaveProvider,
+        { initial: INITIAL_SAVE_STATE },
+        createElement(ItemScreen, { owner: OWNER, initial: detail({ status: "pending", skipAi: true }), budget: app, serverNow: Date.parse("2026-12-06T15:30:00Z") }),
+      ),
+    );
+    expect(html).not.toContain("Reading is paused for everyone");
+  });
+});

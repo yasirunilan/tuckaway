@@ -41,7 +41,7 @@ async function SavedItem({ id }: { id: string }) {
       ) : (
         // Keyed by the account and the item: another account's item, or
         // another item, is a new screen and never this one updated.
-        <ItemScreen key={`${loaded.owner}:${loaded.result.id}`} owner={loaded.owner} initial={loaded.result} retryPaused={loaded.retryPaused} />
+        <ItemScreen key={`${loaded.owner}:${loaded.result.id}`} owner={loaded.owner} initial={loaded.result} retryPaused={loaded.retryPaused} budget={loaded.budget} serverNow={loaded.loadedAt} />
       )}
     </>
   );

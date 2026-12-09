@@ -730,3 +730,66 @@ describe("the limits section (USE-102)", () => {
     expect(html).not.toContain(" of 50");
   });
 });
+
+// USE-100: the reading notice in Settings (docs/DESIGN.md, "Limits", section
+// 6): home's words for off, credit, app and user, as the Limits section's
+// last part, whether or not the limits could be read, and not while the
+// section loads.
+describe("the reading notice", () => {
+  const RESUMES = "2026-12-07T00:00:00.000Z";
+  const app = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app" as const, resumesAt: RESUMES };
+  const drawn = (budget: unknown, limits: MyLimits | null = LIMITS) =>
+    withoutFormScript(
+      renderToStaticMarkup(
+        createElement(
+          SaveProvider,
+          { initial: INITIAL_SAVE_STATE },
+          createElement(SettingsScreen, {
+            owner: OWNER,
+            email: "owner@example.com",
+            initial: [],
+            skipAiByDefault: false,
+            searchSendsQueries: false,
+            secondStep: { on: false, since: null },
+            signedInAt: null,
+            serverNow: NOW,
+            limits,
+            budget: budget as Parameters<typeof SettingsScreen>[0]["budget"],
+          }),
+        ),
+      ),
+    );
+
+  it("says reading is paused for everyone, with no amount, at the end of the Limits section", () => {
+    const html = drawn(app);
+    expect(html).toContain("Reading is paused for everyone</p>");
+    expect(html).toContain(
+      "Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do.",
+    );
+    expect(html.indexOf("Reading is paused for everyone")).toBeGreaterThan(html.indexOf('id="limits-heading"'));
+    expect(html.indexOf("Reading is paused for everyone")).toBeGreaterThan(html.indexOf("New items today counts everything saved"));
+    expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf('id="tokens-heading"'));
+    // Once, in the section, 16px below what comes before it.
+    expect(html.split("Reading is paused for everyone").length - 1).toBe(1);
+    expect(html).toMatch(/<div class="flex items-start gap-2 mt-4 px-4 md:px-0">/);
+  });
+
+  it("still shows when the limits could not be read, after their message and Try again", () => {
+    const html = drawn(app, null);
+    expect(html.indexOf("Couldn&#x27;t load your limits")).toBeGreaterThan(0);
+    expect(html.indexOf("Reading is paused for everyone")).toBeGreaterThan(html.indexOf(">Try again</button>", html.indexOf('id="limits-heading"')));
+    expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf('id="tokens-heading"'));
+  });
+
+  it("is not shown while the section loads", () => {
+    expect(withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)))).not.toContain("Reading is");
+  });
+
+  it("shows the user's own pause, credit and off, and not the pauses of imports", () => {
+    expect(drawn({ ...app, spentUsd: 0.1, paused: "user" })).toContain("Reading is paused</p>");
+    expect(drawn({ ...app, paused: "credit", resumesAt: null })).toContain("this Tuckaway&#x27;s AI credit has run out.");
+    expect(drawn({ ...app, paused: "off", resumesAt: null })).toContain("Reading is turned off");
+    for (const paused of ["imports", "app_imports"]) expect(drawn({ ...app, paused })).not.toContain("Reading imported images");
+    expect(drawn(null)).not.toContain("Reading is");
+  });
+});

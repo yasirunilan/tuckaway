@@ -8,21 +8,37 @@ import type { MyLimits } from "@/lib/limits/limits";
 import { DAILY_COUNT_LINE, dailyCountRestarts, LIMITS_INTRO, LIMITS_UNREADABLE, limitRows } from "@/lib/limits/words";
 import { callServer } from "@/lib/tokens/call";
 
+import type { BudgetStatus } from "@/lib/budget/status";
+
 import { usePauseClock } from "../budget-notice";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
+import { SettingsReadingNotice } from "./reading-notice";
 
 // Settings, section "Limits" (USE-102): the fifth section, after "Export".
 // The account's items and today's new items against the limits every account
 // has, from `my_limits()`. Nothing here can change a limit. Wording is in
-// docs/DESIGN.md, "Limits", section 6. USE-101 adds the space for images and
-// USE-100 the reading notice.
+// docs/DESIGN.md, "Limits", section 6. USE-101 adds the space for images.
+// The reading notice (USE-100) is the section's last part, whether or not
+// the limits could be read: it reads `ai_budget_for_me` on its own.
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 type Load = { busy: boolean; error: "signed_out" | "failed" | null };
 
-export function LimitsSection({ owner, initial, serverNow, headingClassName }: { owner: string; initial: MyLimits | null; serverNow: number; headingClassName: string }) {
+export function LimitsSection({
+  owner,
+  initial,
+  budget = null,
+  serverNow,
+  headingClassName,
+}: {
+  owner: string;
+  initial: MyLimits | null;
+  budget?: BudgetStatus | null;
+  serverNow: number;
+  headingClassName: string;
+}) {
   const { dispatch: tell } = useSave();
   const [limits, setLimits] = useState(initial);
   const [load, setLoad] = useState<Load>({ busy: false, error: null });
@@ -67,6 +83,7 @@ export function LimitsSection({ owner, initial, serverNow, headingClassName }: {
           )}
         </div>
       )}
+      <SettingsReadingNotice budget={budget} serverNow={serverNow} />
     </section>
   );
 }

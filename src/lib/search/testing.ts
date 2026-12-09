@@ -17,7 +17,7 @@ export type Script = {
 };
 
 /** `ai_budget_for_me` with both ceilings far off. */
-export const OPEN_BUDGET: Answer = { data: [{ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false }], error: null };
+export const OPEN_BUDGET: Answer = { data: [{ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false, app_paused: false, app_held_imports: false, app_quota: false }], error: null };
 
 export type Calls = {
   usage: { filters: [string, unknown][] }[];

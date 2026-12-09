@@ -388,3 +388,89 @@ describe("a pause that can end sooner", () => {
     expect(JSON.stringify([noticeText(off, "off", { place: "home" }, NOW, true), noticeText(credit, "credit", { place: "home" }, NOW, true)])).not.toMatch(/sooner|latest/);
   });
 });
+
+// USE-100: reading paused for everyone. The words are the designer's,
+// docs/DESIGN.md, "Limits", section 5, and the owner's decision of 9 December
+// 2026 for the AI Gateway's own budget.
+describe("the whole app's ceiling", () => {
+  const app: BudgetStatus = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app", resumesAt: MIDNIGHT };
+  const appImports: BudgetStatus = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app_imports", resumesAt: MIDNIGHT };
+  const gateway: BudgetStatus = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app", resumesAt: null };
+  const SHARED = "Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised.";
+
+  it("on home, in Settings and on a waiting item's page: paused for everyone, with no amount", () => {
+    expect(noticeText(app, "app", { place: "home" }, NOW, true, LONDON)).toEqual({
+      icon: "pause",
+      line1: "Reading is paused for everyone until 12:00 AM tomorrow at the latest",
+      line2: `${SHARED} What you save is kept and read after that, with nothing for you to do.`,
+    });
+    expect(noticeText(app, "app", { place: "item" }, NOW, true, LONDON).line2).toBe(`${SHARED} This item is read after that, with nothing for you to do.`);
+    for (const where of [{ place: "home" as const }, { place: "item" as const }, { place: "import" as const, waiting: 3 }]) {
+      expect(JSON.stringify(noticeText(app, "app", where, NOW, true, LONDON))).not.toMatch(/\$/);
+    }
+  });
+
+  it("leaves the time out of the server's render", () => {
+    expect(noticeText(app, "app", { place: "home" }, NOW, false).line1).toBe("Reading is paused for everyone");
+  });
+
+  it("on the import page: the waiting count and the estimate", () => {
+    expect(noticeText(app, "app", { place: "import", waiting: 292, days: 2 }, NOW, false).line2).toBe(
+      `${SHARED} The 292 waiting are read after that by themselves, which may take ${aboutDays(2)}. You can close this screen.`,
+    );
+    expect(noticeText(app, "app", { place: "import", waiting: 1, days: 1 }, NOW, false).line2).toBe(
+      `${SHARED} The 1 waiting is read after that by itself, which may take ${aboutDays(1)}. You can close this screen.`,
+    );
+    expect(noticeText(app, "app", { place: "import", waiting: 292 }, NOW, false).line2).toBe(`${SHARED} The 292 waiting are read after that by themselves. You can close this screen.`);
+  });
+
+  it("imports held at the app's 80%", () => {
+    const first = "When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised.";
+    expect(noticeText(appImports, "app_imports", { place: "home" }, NOW, true, LONDON)).toEqual({
+      icon: "pause",
+      line1: "Reading imported images is paused for everyone until 12:00 AM tomorrow at the latest",
+      line2: `${first} They're read after that, with nothing for you to do.`,
+    });
+    expect(noticeText(appImports, "app_imports", { place: "import", waiting: 292, days: 2 }, NOW, false).line2).toBe(
+      `${first} The 292 waiting are read after that by themselves, which may take ${aboutDays(2)}. You can close this screen.`,
+    );
+  });
+
+  it("the AI Gateway's own daily budget: paused for everyone, with no time and not the credit words", () => {
+    const text = noticeText(gateway, "app", { place: "home" }, NOW, true, LONDON);
+    expect(text).toEqual({
+      icon: "pause",
+      line1: "Reading is paused for everyone",
+      line2: "This Tuckaway's daily AI limit has been reached. What you save is kept and read once it resets, with nothing for you to do.",
+    });
+    expect(JSON.stringify(text)).not.toMatch(/credit|\$|AM|PM|tomorrow|today/);
+    // The import page's Reading block: the designer's words of 9 December 2026.
+    expect(noticeText(gateway, "app", { place: "import", waiting: 292, days: 2 }, NOW, true, LONDON).line2).toBe(
+      "This Tuckaway's daily AI limit has been reached. The 292 waiting are read by themselves once it resets. You can close this screen.",
+    );
+    expect(noticeText(gateway, "app", { place: "import", waiting: 1 }, NOW, true, LONDON).line2).toBe(
+      "This Tuckaway's daily AI limit has been reached. The 1 waiting is read by itself once it resets. You can close this screen.",
+    );
+    expect(noticeText(gateway, "app", { place: "item" }, NOW, true, LONDON).line2).toBe(
+      "This Tuckaway's daily AI limit has been reached. This item is read once it resets, with nothing for you to do.",
+    );
+    // It lasts until the server says otherwise, as credit does.
+    expect(pausedNow(gateway, NOW + 3 * 86_400_000)).toBe("app");
+    expect(pausedNow(app, Date.parse(MIDNIGHT))).toBeNull();
+  });
+
+  it("the import start page's note and the announcement", () => {
+    expect(backlogNote(292, app, "app", NOW, false)).toBe("292 imported images are waiting. Reading is paused for everyone.");
+    expect(backlogNote(1, app, "app", NOW, true)).toMatch(/^1 imported image is waiting\. Reading is paused for everyone until .+ at the latest\.$/);
+    expect(backlogNote(292, appImports, "app_imports", NOW, false)).toBe("292 imported images are waiting. Reading them is paused for everyone.");
+    expect(pauseAnnouncement(app, "app", NOW)).toMatch(/^Reading paused for everyone until .+ (today|tomorrow) at the latest\.$/);
+    expect(pauseAnnouncement(appImports, "app_imports", NOW)).toMatch(/^Reading imported images paused for everyone until .+ at the latest\.$/);
+    expect(pauseAnnouncement(gateway, "app", NOW)).toBe("Reading paused for everyone.");
+  });
+
+  it("is taken from a reply", () => {
+    expect(parseBudgetStatus(app)).toEqual(app);
+    expect(parseBudgetStatus(appImports)).toEqual(appImports);
+    expect(parseBudgetStatus(gateway)).toEqual(gateway);
+  });
+});
