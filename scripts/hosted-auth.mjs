@@ -1,5 +1,6 @@
 // Applies Tuckaway's sign-in emails and code settings to a hosted Supabase
-// project through the Management API, then reads them back. A deployer tool,
+// project through the Management API, then reads them back, waiting up to a
+// minute for the change to apply (USE-125). A deployer tool,
 // run by hand (README, "On a hosted Supabase project"):
 //
 //   pnpm hosted:auth <project ref>
@@ -30,8 +31,10 @@
 //
 // The personal access token is read from standard input. When standard input
 // is empty or a terminal, on macOS it is read from the clipboard, which is
-// then cleared. Either way it never appears on a command line, on screen, in a
-// file or in the shell history:
+// cleared straight away, before anything is sent, so that stopping the script
+// (Ctrl-C during the read-back's wait) cannot leave the token there. Either way
+// it never appears on a command line, on screen, in a file or in the shell
+// history:
 //
 //   pnpm hosted:auth <project ref>                      # macOS, token copied first
 //   read -rs T; printf %s "$T" | pnpm hosted:auth <ref>; unset T
@@ -45,7 +48,7 @@
 // status, the error message when a call fails, and a fixed list of
 // non-secret values from the read-back. Exit code 1 means the token or the ref
 // was refused, a template failed its checks, a call failed, or a value it set
-// did not read back as sent.
+// did not read back as sent within READBACK_WAIT_S.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -55,6 +58,13 @@ import { pathToFileURL } from "node:url";
 const API = "https://api.supabase.com/v1/projects";
 const TIMEOUT_MS = 20_000;
 const TOKEN_PREFIX = "sbp_";
+// Supabase answers the PATCH before the change reaches every server: on the
+// first real run the read-back straight after it still held the old values,
+// and the dashboard showed the new ones minutes later (USE-125). So the
+// settings are read again every READBACK_EVERY_S until all that was sent
+// comes back, and only after READBACK_WAIT_S is a difference reported.
+const READBACK_EVERY_S = 5;
+const READBACK_WAIT_S = 60;
 const USAGE = "Usage: pnpm hosted:auth <project ref>   (the token on standard input, or on the clipboard on macOS)";
 
 // Email-code checks per network address in 5 minutes (`rate_limit_verify`;
@@ -368,6 +378,20 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
     platform,
     paste: () => execFileSync("pbpaste", { encoding: "utf8" }),
   });
+  if (read.source === "clipboard") {
+    execFileSync("pbcopy", { input: "" });
+    console.log("Clipboard cleared.");
+  }
+  const remind = () => {
+    if (read.token) console.log("Delete the access token in the Supabase dashboard now.");
+  };
+  // Ctrl-C skips the finally below, and the reminder with it.
+  const onInterrupt = () => {
+    console.log("Stopped.");
+    remind();
+    process.exit(130);
+  };
+  process.once("SIGINT", onInterrupt);
   try {
     if (read.error) {
       console.error(read.error);
@@ -387,22 +411,43 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
       return 1;
     }
 
-    const get = await call(ref, read.token);
-    const getText = await get.text();
-    if (!get.ok) {
-      console.log(`Read-back status: ${get.status}`);
-      console.log(`Error: ${apiError(getText)}`);
-      return 1;
+    let waited = 0;
+    let result;
+    for (;;) {
+      const get = await call(ref, read.token);
+      const getText = await get.text();
+      if (!get.ok) {
+        console.log(`Read-back status: ${get.status}`);
+        console.log(`Error: ${apiError(getText)}`);
+        return 1;
+      }
+      let held;
+      try {
+        held = JSON.parse(getText);
+      } catch {
+        // The parser's own message quotes the text, which is the configuration.
+        console.log("The read-back is not JSON.");
+        return 1;
+      }
+      result = readBack(held, payload);
+      // Only what was sent can still be on its way; a wrong redirect URL,
+      // which is not sent, will not change by waiting.
+      const pending = result.mismatches.filter((key) => Object.hasOwn(payload, key)).length;
+      if (pending === 0) {
+        if (waited > 0) console.log(`The change read back after ${waited} s.`);
+        break;
+      }
+      if (waited >= READBACK_WAIT_S) {
+        console.log(`Gave up waiting after ${READBACK_WAIT_S} s.`);
+        break;
+      }
+      console.log(
+        `Waiting for Supabase to apply the change: ${pending} setting(s) do not read back as sent yet. Reading again in ${READBACK_EVERY_S} s (${waited} of ${READBACK_WAIT_S} s waited).`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, READBACK_EVERY_S * 1000));
+      waited += READBACK_EVERY_S;
     }
-    let held;
-    try {
-      held = JSON.parse(getText);
-    } catch {
-      // The parser's own message quotes the text, which is the configuration.
-      console.log("The read-back is not JSON.");
-      return 1;
-    }
-    const { lines, mismatches } = readBack(held, payload);
+    const { lines, mismatches } = result;
     console.log("Read back:");
     for (const line of lines) console.log(line);
     if (mismatches.length > 0) {
@@ -413,11 +458,8 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
     console.log("Every setting the script sent reads back as sent.");
     return 0;
   } finally {
-    if (read.source === "clipboard") {
-      execFileSync("pbcopy", { input: "" });
-      console.log("Clipboard cleared.");
-    }
-    if (read.token) console.log("Delete the access token in the Supabase dashboard now.");
+    process.off("SIGINT", onInterrupt);
+    remind();
   }
 }
 
