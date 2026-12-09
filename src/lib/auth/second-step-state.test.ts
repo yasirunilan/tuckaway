@@ -44,6 +44,14 @@ describe("when the email sign-in happened, from the token's amr", () => {
     expect(signInAge(amr, NOW)).toBeNull();
   });
 
+  // USE-119: a Google sign-in's token says `oauth`; the window counts from it the same way.
+  it("reads a Google sign-in's time too, and times its app-code step out after 15 minutes", () => {
+    expect(signInAge([{ method: "oauth", timestamp: secondsAgo(60) }], NOW)).toBe(60_000);
+    expect(signedInAt([{ method: "totp", timestamp: secondsAgo(10) }, { method: "oauth", timestamp: secondsAgo(300) }])).toBe((Math.floor(NOW / 1000) - 300) * 1000);
+    expect(appCodeTimedOut([{ method: "oauth", timestamp: secondsAgo(14 * 60) }], NOW)).toBe(false);
+    expect(appCodeTimedOut([{ method: "oauth", timestamp: secondsAgo(16 * 60) }], NOW)).toBe(true);
+  });
+
   it("is never a negative age when the clocks differ", () => {
     expect(signInAge([{ method: "otp", timestamp: secondsAgo(-30) }], NOW)).toBe(0);
   });

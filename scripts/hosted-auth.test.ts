@@ -5,7 +5,7 @@ import { inspect } from "node:util";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiError, buildPayload, main, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
+import { apiError, buildPayload, expectedRedirect, main, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
 // hosted project. USE-95: its main routine too, with fetch replaced and fake
@@ -24,6 +24,13 @@ describe("the payload", () => {
 
   it("sets the code settings and the email allowance the owner decided on 9 December 2026 (USE-119)", () => {
     expect(payload).toMatchObject({ smtp_max_frequency: 60, mailer_otp_exp: 600, mailer_otp_length: 10, rate_limit_email_sent: 20 });
+  });
+
+  // USE-119, threat 200: off on every project, Google or not. The provider,
+  // its client ID and secret, and the redirect URL are not sent.
+  it("keeps Supabase's nonce check and turns manual linking off, and sends nothing else of Google's", () => {
+    expect(payload).toMatchObject({ external_google_skip_nonce_check: false, security_manual_linking_enabled: false });
+    expect(Object.keys(payload).filter((key) => /google|uri_allow_list|site_url|linking/.test(key)).sort()).toEqual(["external_google_skip_nonce_check", "security_manual_linking_enabled"]);
   });
 
   it("takes the code settings and the email allowance from supabase/config.toml", () => {
@@ -217,6 +224,70 @@ describe("the read-back", () => {
     expect(printed).not.toContain("{{ .Token }}");
     expect(printed).not.toContain("<p");
     expect(printed).toContain("  smtp_host: \"smtp.example.com\"");
+  });
+
+  // USE-119, threat 200: "Continue with Google".
+  describe("for Google", () => {
+    const googleSecret = ["GOCSPX", "z".repeat(28)].join("-");
+    const google = {
+      ...held,
+      site_url: "https://app.example.com",
+      uri_allow_list: "https://app.example.com/sign-in/google/callback",
+      external_google_enabled: true,
+      external_google_client_id: "1234-abc.apps.googleusercontent.example",
+      external_google_secret: googleSecret,
+    };
+
+    it("compares the two switches it sends", () => {
+      expect(readBack(google, payload).mismatches).toEqual([]);
+      const { lines, mismatches } = readBack({ ...google, external_google_skip_nonce_check: true, security_manual_linking_enabled: true }, payload);
+      expect(mismatches).toEqual(["external_google_skip_nonce_check", "security_manual_linking_enabled"]);
+      expect(lines).toContain("  external_google_skip_nonce_check: true  DIFFERS, sent false");
+      expect(lines).toContain("  security_manual_linking_enabled: true  DIFFERS, sent false");
+    });
+
+    it("shows whether the provider is on, and only whether the client ID and secret are set, never their values", () => {
+      const { lines } = readBack(google, payload);
+      expect(lines).toContain("  external_google_enabled: true");
+      expect(lines).toContain("  external_google_client_id: set");
+      expect(lines).toContain("  external_google_secret: set");
+      const printed = lines.join("\n");
+      expect(printed).not.toContain(googleSecret);
+      expect(printed).not.toContain("googleusercontent");
+      const off = readBack({ ...held, external_google_enabled: false, external_google_client_id: "", external_google_secret: null }, payload).lines;
+      expect(off).toContain("  external_google_client_id: not set");
+      expect(off).toContain("  external_google_secret: not set");
+      expect(readBack(held, payload).lines).toContain("  external_google_secret: not in the reply");
+    });
+
+    it("accepts exactly the callback on the Site URL's address as the redirect URL", () => {
+      expect(readBack(google, payload).lines).toContain('  uri_allow_list: "https://app.example.com/sign-in/google/callback"');
+    });
+
+    it.each([
+      "",
+      "https://app.example.com",
+      "https://app.example.com/**",
+      "https://*.example.com/sign-in/google/callback",
+      "https://app.example.com/sign-in/google/callback,https://evil.example/sign-in/google/callback",
+      "http://app.example.com/sign-in/google/callback",
+    ])("marks the redirect URL %j, without failing", (list) => {
+      const { lines, mismatches } = readBack({ ...google, uri_allow_list: list }, payload);
+      expect(mismatches).toEqual([]);
+      const line = lines.find((each) => each.startsWith("  uri_allow_list:")) ?? "";
+      expect(line).toContain('<- the README asks for "https://app.example.com/sign-in/google/callback"');
+      if (list.includes("*")) expect(line).toContain("<- never a wildcard (threat 38)");
+    });
+
+    it("asks for no redirect URL before the Site URL is the app's https address", () => {
+      expect(expectedRedirect("http://localhost:3000")).toBeNull();
+      expect(expectedRedirect("")).toBeNull();
+      expect(expectedRedirect(undefined)).toBeNull();
+      expect(expectedRedirect("https://user:x@app.example.com")).toBeNull();
+      expect(expectedRedirect("https://app.example.com/")).toBe("https://app.example.com/sign-in/google/callback");
+      const line = readBack({ ...held, site_url: "http://localhost:3000", uri_allow_list: "" }, payload).lines.find((each) => each.startsWith("  uri_allow_list:"));
+      expect(line).toBe('  uri_allow_list: ""');
+    });
   });
 });
 

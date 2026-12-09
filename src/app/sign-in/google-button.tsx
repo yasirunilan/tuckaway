@@ -1,0 +1,42 @@
+import { Google_Sans } from "next/font/google";
+
+import { FOCUS } from "@/components/button";
+import { googleStartPath } from "@/lib/auth/google";
+
+// "Continue with Google" (USE-119), as docs/DESIGN.md "Continue with Google"
+// specifies from Google's branding guidelines: Google's colours, label, font
+// and G inside the button; the app's height, focus ring and spacing around it.
+
+// Downloaded at build time and served by the app, like the other fonts, and
+// loaded on this page only.
+const googleSans = Google_Sans({
+  variable: "--font-google-sans",
+  subsets: ["latin"],
+  weight: "500",
+});
+
+// Google's Light and Dark themes. The 8% overlay of the label's colour is
+// drawn over the whole button, the G included, on hover and press.
+const LOOK =
+  "relative inline-flex min-h-12 max-w-full items-center gap-2.5 rounded-[4px] border py-1 pr-3 pl-3 text-left " +
+  "border-[#747775] bg-[#FFFFFF] text-[#1F1F1F] dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] " +
+  "after:pointer-events-none after:absolute after:-inset-px after:rounded-[4px] " +
+  "hover:after:bg-[#1F1F1F]/8 active:after:bg-[#1F1F1F]/8 dark:hover:after:bg-[#E3E3E3]/8 dark:active:after:bg-[#E3E3E3]/8";
+
+/**
+ * A plain link, never a form: a link and two redirects need nothing from
+ * the content security policy (src/app/sign-in/google/route.ts). `next` is
+ * the page's own, checked again by the start step.
+ */
+export function GoogleButton({ next, onClick }: { next: string; onClick?: () => void }) {
+  return (
+    <a href={googleStartPath(next)} onClick={onClick} className={`${LOOK} ${googleSans.variable} ${FOCUS}`}>
+      {/* Google's own G from its asset bundle, one file per theme, 20px at every text size. */}
+      <picture className="shrink-0">
+        <source media="(prefers-color-scheme: dark)" srcSet="/google-g-dark.png" />
+        <img src="/google-g-light.png" alt="" width={20} height={20} className="block h-[20px] w-[20px]" />
+      </picture>
+      <span className="font-google text-[0.875rem] leading-[1.25rem] font-medium">Continue with Google</span>
+    </a>
+  );
+}

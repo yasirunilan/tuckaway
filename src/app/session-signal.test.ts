@@ -9,11 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // records (threat 106, USE-48).
 
 const storage = { name: "fake cache storage" };
-const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as "everywhere" | "ended" | null, steps: [] as string[] }));
+const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as string | null, ended: false, steps: [] as string[] }));
 
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useEffect: (effect: () => void) => effect() }));
 vi.mock("@/lib/auth/session-watch", () => ({ announceSessionChange: () => (calls.announce += 1) }));
-vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => calls.notice }));
+vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => ({ notice: calls.notice, ended: calls.ended }) }));
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: (now: number) => calls.steps.push(`mark ${typeof now}`) }));
 vi.mock("@/lib/import/manifest", () => ({ clearAllImportRecords: async () => void calls.steps.push("clear") }));
 vi.mock("@/lib/share/inbox", () => ({
@@ -35,6 +35,7 @@ beforeEach(() => {
   calls.clear = [];
   calls.announce = 0;
   calls.notice = null;
+  calls.ended = false;
   calls.steps = [];
 });
 
@@ -63,11 +64,20 @@ describe("the sign-in page", () => {
 
   it("clears this device's import records, the marker first, when the proxy found the session ended from elsewhere", async () => {
     calls.notice = "ended";
+    calls.ended = true;
     await signInPageAt("");
     expect(calls.steps).toEqual(["mark number", "clear"]);
   });
 
-  it.each([null, "everywhere"] as const)("keeps the import records otherwise (%s): an expired session can still carry its import on, and this device already cleared them", async (notice) => {
+  // USE-119: a Google notice wins the line, but the session was still ended.
+  it.each(["no_account", "cancelled", "failed"])("clears them too when a Google notice (%s) is shown over the ended marker", async (notice) => {
+    calls.notice = notice;
+    calls.ended = true;
+    await signInPageAt("");
+    expect(calls.steps).toEqual(["mark number", "clear"]);
+  });
+
+  it.each([null, "everywhere", "failed"] as const)("keeps the import records otherwise (%s): an expired session can still carry its import on, and this device already cleared them", async (notice) => {
     calls.notice = notice;
     await signInPageAt("");
     expect(calls.steps).toEqual([]);

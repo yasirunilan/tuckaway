@@ -30,6 +30,17 @@ describe("the production policy", () => {
     expect(contentSecurityPolicy({ nonce: NONCE, storageOrigin: STORAGE, development: false })).toBe(PRODUCTION);
   });
 
+  // USE-119: "Continue with Google" is a link and two redirects, its G a file
+  // of the app's own, and its font served by the app, so the policy names no
+  // address of Google's and form-action stays 'self'.
+  it("names no Google address for Continue with Google", () => {
+    for (const nonce of [NONCE, null]) {
+      const policy = contentSecurityPolicy({ nonce, storageOrigin: STORAGE, development: false });
+      expect(policy).not.toMatch(/google|gstatic|googleapis/i);
+      expect(directives(policy).get("form-action")).toEqual(["'self'"]);
+    }
+  });
+
   it("allows no script at all in its fixed form, which has no nonce", () => {
     expect(contentSecurityPolicy({ nonce: null, storageOrigin: STORAGE, development: false })).toBe(FIXED);
   });

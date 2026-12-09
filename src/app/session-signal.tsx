@@ -29,7 +29,7 @@ import { leadsToShare } from "@/lib/share/sign-in";
 export function SessionSignal() {
   useEffect(() => {
     announceSessionChange();
-    if (takeSignInNotice() === "ended") {
+    if (takeSignInNotice().ended) {
       // The marker first, so a tab that is importing writes no record back after the clear.
       markSignedOut(Date.now());
       void clearAllImportRecords();

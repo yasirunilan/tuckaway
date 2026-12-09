@@ -2,12 +2,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { ErrorIcon } from "@/components/icons";
+import type { SignInNotice } from "@/lib/auth/ended-marker";
+
 import { SignInNoticeLine } from "./sign-in-notice";
 
 // The line above "Sign in" (USE-48). Text only, so a link that fakes the
 // done line shows a harmless sentence.
 
-const draw = (notice: "everywhere" | "ended" | null) => renderToStaticMarkup(createElement(SignInNoticeLine, { notice }));
+const draw = (notice: SignInNotice) => renderToStaticMarkup(createElement(SignInNoticeLine, { notice }));
 
 describe("the sign-in page's line", () => {
   it("after sign out everywhere on this device: a check icon and the done line", () => {
@@ -32,6 +35,42 @@ describe("the sign-in page's line", () => {
   });
 
   it("has no link and no button: it is text only", () => {
-    for (const notice of ["everywhere", "ended"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
+    for (const notice of ["everywhere", "ended", "no_account", "cancelled", "failed"] as const) expect(draw(notice)).not.toMatch(/<(a|button|form)\b/);
+  });
+});
+
+// USE-119, docs/DESIGN.md "Notices after Google". Only "failed" is in
+// danger, icon and line 1, with the error icon; the other two are not errors.
+describe("the sign-in page's line after Google", () => {
+  it("no account: an info icon, both lines, not in danger", () => {
+    const html = draw("no_account");
+    expect(html).toContain('<div class="mt-6 flex items-start gap-2">');
+    expect(html).toContain('<p class="text-label font-medium">No Tuckaway account uses this Google address.</p>');
+    expect(html).toContain('<p class="text-meta text-muted">Try a different Google account, or sign in with an email code to the address your account uses.</p>');
+    expect(html).not.toContain("danger");
+  });
+
+  it("cancelled: an info icon and one line only, not in danger", () => {
+    const html = draw("cancelled");
+    expect(html).toContain('<p class="text-label font-medium">Google sign-in was cancelled.</p>');
+    expect(html).not.toContain("text-meta");
+    expect(html).not.toContain("danger");
+  });
+
+  it("failed: the error icon and line 1 in danger, line 2 muted", () => {
+    const html = draw("failed");
+    expect(html).toContain('<div class="mt-6 flex items-start gap-2 text-danger">');
+    expect(html).toContain('<p class="text-label font-medium">Google sign-in didn&#x27;t work.</p>');
+    expect(html).toContain(
+      '<p class="text-meta text-muted">It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code.</p>',
+    );
+    expect(html).toBe(renderToStaticMarkup(createElement(SignInNoticeLine, { notice: "failed" })));
+    expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
+  });
+
+  it("hides every icon from screen readers", () => {
+    for (const notice of ["no_account", "cancelled", "failed"] as const) {
+      for (const svg of draw(notice).match(/<svg[^>]*>/g) ?? []) expect(svg).toContain('aria-hidden="true"');
+    }
   });
 });

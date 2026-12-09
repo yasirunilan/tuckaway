@@ -193,7 +193,11 @@ export const config = {
   // address: Android fetches it with no cookie and fails on any redirect, so
   // through the proxy the app would never be verified. Its route reads no
   // session and no data. Nothing else under /.well-known/ is skipped.
+  //
+  // So are Google's G for the "Continue with Google" button (USE-119), one
+  // file per theme, by exact name: the signed-out sign-in page shows it, so
+  // through the proxy it would be sent to sign-in itself and never load.
   matcher: [
-    "/((?!_next/static/(?:[^%]|%5B|%5D|%40)*$|_next/image$|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512|monochrome-512)\\.png$|\\.well-known/assetlinks\\.json$).*)",
+    "/((?!_next/static/(?:[^%]|%5B|%5D|%40)*$|_next/image$|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512|monochrome-512)\\.png$|google-g-(?:light|dark)\\.png$|\\.well-known/assetlinks\\.json$).*)",
   ],
 };
