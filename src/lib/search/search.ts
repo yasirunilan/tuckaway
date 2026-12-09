@@ -26,7 +26,9 @@ const COUNTER_TIMEOUT_MS = 2000;
 // these bounds would be ignored there; it is dropped here first.
 const MAX_VECTOR_LENGTH = 4096;
 const MAX_VECTOR_VALUE = 1e30;
-const MAX_COUNTED_TOKENS = 10_000;
+// The most tokens one query embedding is counted at: the database refuses
+// more (USE-100, threat 204). A query of 200 characters is far below it.
+const MAX_COUNTED_TOKENS = 1_000;
 /**
  * How long, from its start, a query embedding that missed the search's
  * deadline is still waited for in the background, so that the tokens the
@@ -49,12 +51,14 @@ export class SearchBackendError extends Error {
  * `off` no model is set, or the cap is 0; `ok` a vector was used;
  * `failed` the provider threw or returned something unusable; `timeout` it
  * was too slow; `capped` today's cap is reached; `ceiling` the user's daily
- * AI ceiling is reached; `credit_out` the AI provider said the account is
+ * AI ceiling is reached; `app_ceiling` the whole app's is, or the AI
+ * Gateway's own daily budget refused (USE-100), or the app's ceiling is 0;
+ * `credit_out` the AI provider said the account is
  * out of credit; `skipped` the counter or the ceiling could not be read;
  * `config_error` the settings are wrong. Only `ok` searched by meaning. The
  * reply to the browser is the same shape in every case.
  */
-export type EmbedOutcome = "off" | "ok" | "failed" | "timeout" | "capped" | "ceiling" | "credit_out" | "skipped" | "config_error";
+export type EmbedOutcome = "off" | "ok" | "failed" | "timeout" | "capped" | "ceiling" | "app_ceiling" | "credit_out" | "skipped" | "config_error";
 
 export type Meaning =
   | { state: "off" }
@@ -263,15 +267,16 @@ function settingsMayEmbed(meaning: Meaning): meaning is Extract<Meaning, { state
 
 /**
  * Whether these settings let any search reach the embedding provider: the
- * meaning half is on, the daily embed cap is above 0, and so is the per-user
- * daily AI ceiling. A ceiling of 0 stops every call through `readOwnBudget`,
- * whose verdict is "user" whatever was spent (`spend >= ceiling`). A user's
- * own count, spend or credit can still stop a call on a given day; this says
- * how search works when they do not. Settings shows its line about searching
- * from this (USE-55).
+ * meaning half is on, the daily embed cap is above 0, and so are the per-user
+ * daily AI ceiling and the whole app's (USE-100). A ceiling of 0 stops every
+ * call through `readOwnBudget`, whose verdict is "user" whatever was spent
+ * (`spend >= ceiling`), or through the screens' "off". A user's own count,
+ * spend or credit, or the whole app's ceiling, can still stop a call on a
+ * given day; this says how search works when they do not. Settings shows its
+ * line about searching from this (USE-55).
  */
 export function queriesReachProvider(meaning: Meaning): boolean {
-  return settingsMayEmbed(meaning) && meaning.budget.userCeilingUsd > 0;
+  return settingsMayEmbed(meaning) && meaning.budget.userCeilingUsd > 0 && meaning.budget.appCeilingUsd > 0;
 }
 
 /**
@@ -307,6 +312,10 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
       embed = "credit_out";
     } else if (own.verdict !== "open") {
       embed = "ceiling";
+    } else if (meaning.budget.appCeilingUsd === 0 || own.app === "ceiling" || own.app === "quota") {
+      // USE-100: the whole app is at its ceiling, or the gateway's daily
+      // budget refused: search answers by keyword, with no sign that it did.
+      embed = "app_ceiling";
     } else {
       const embedded = await embedQuery(meaning.embedder, query, meaning.settings.embedTimeoutMs);
       embed = embedded.outcome;

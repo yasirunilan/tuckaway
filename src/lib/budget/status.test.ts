@@ -10,7 +10,7 @@ import { mayCall, ownVerdict, readOwnBudget, toBudgetStatus, type OwnUsage } fro
 const TYPICAL = { input: 6000, output: 2000, embed: 1000 };
 const NOW = Date.parse("2026-12-06T15:30:00Z");
 const MIDNIGHT = "2026-12-07T00:00:00.000Z";
-const budget = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 }, typicalImageTokens: TYPICAL });
+const budget = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 }, appCeilingUsd: 1000, typicalImageTokens: TYPICAL });
 
 // Every status starts from token counts, as the database sends them: at
 // these prices 100,000 input tokens are $0.01 and 100,000 output tokens $0.05.
@@ -50,6 +50,37 @@ describe("toBudgetStatus", () => {
     expect(status({}, budget(0)).paused).toBe("off");
   });
 
+  // USE-100: the whole app's ceiling, from the bits ai_budget_for_me sends.
+  it("ranks the pauses off, credit, app, user, app_imports, imports (the designer's order)", () => {
+    const atCeiling = { outputTokens: 600_000 };
+    const at80 = { outputTokens: 480_000 };
+    expect(status({ appPaused: true, creditOut: true }, budget(0)).paused).toBe("off");
+    expect(status({ appPaused: true, creditOut: true }, budget(0.3)).paused).toBe("credit");
+    expect(status({ appPaused: true, ...atCeiling }, budget(0.3)).paused).toBe("app");
+    expect(status({ appQuota: true, ...atCeiling }, budget(0.3)).paused).toBe("app");
+    expect(status({ appHeldImports: true, ...atCeiling }, budget(0.3)).paused).toBe("user");
+    expect(status({ appHeldImports: true, ...at80 }, budget(0.3)).paused).toBe("app_imports");
+    expect(status({ ...at80 }, budget(0.3)).paused).toBe("imports");
+  });
+
+  it("is off when the whole app's ceiling is 0", () => {
+    expect(status({}, { ...budget(0.3), appCeilingUsd: 0 })).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: "off", resumesAt: null });
+  });
+
+  it("pauses the app's reading until the next UTC midnight, and the gateway's budget with no time", () => {
+    expect(status({ appPaused: true }, budget(0.3))).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: "app", resumesAt: MIDNIGHT });
+    expect(status({ appHeldImports: true }, budget(0.3))).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: "app_imports", resumesAt: MIDNIGHT });
+    // The gateway's own budget resets by itself, at a time the app does not know.
+    expect(status({ appQuota: true }, budget(0.3))).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: "app", resumesAt: null });
+    expect(status({ appQuota: true, appPaused: true }, budget(0.3)).resumesAt).toBeNull();
+  });
+
+  it("allows no paid call while the whole app is at its ceiling or the gateway refuses, and allows one at the app's 80%", () => {
+    expect(mayCall(ownVerdict(usage({ appPaused: true }), budget(0.3)))).toBe(false);
+    expect(mayCall(ownVerdict(usage({ appQuota: true }), budget(0.3)))).toBe(false);
+    expect(mayCall(ownVerdict(usage({ appHeldImports: true }), budget(0.3)))).toBe(true);
+  });
+
   it("carries the import pace only when it was asked for, as whole images and never a price", () => {
     const perItem = { tokens: TYPICAL, basis: "typical" as const };
     expect(status({ inputTokens: 1_000_000 }, budget(0.3))).not.toHaveProperty("importPace");
@@ -62,7 +93,7 @@ describe("toBudgetStatus", () => {
 // USE-76: the screens draw the lines exactly as the database does. With
 // floating point, QA's mix came out as 0.23999999999999996 and no pause.
 describe("QA's example (USE-76)", () => {
-  const QA: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 }, typicalImageTokens: TYPICAL };
+  const QA: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 }, appCeilingUsd: 1000, typicalImageTokens: TYPICAL };
   const AT_80 = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
   const AT_100 = { inputTokens: 202_874, outputTokens: 442_126, embeddingTokens: 143_110 };
 
@@ -101,7 +132,7 @@ describe("QA's example (USE-76)", () => {
 // Rounded to the nearest, one token under the ceiling showed "$0.30 of your
 // $0.30" while reading went on.
 describe("the spend shown, one token under a line (USE-80)", () => {
-  const QA: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 }, typicalImageTokens: TYPICAL };
+  const QA: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 }, appCeilingUsd: 1000, typicalImageTokens: TYPICAL };
   const AT_80 = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
   const AT_100 = { inputTokens: 202_874, outputTokens: 442_126, embeddingTokens: 143_110 };
   const shown = (tokens: Partial<OwnUsage>, settings = QA) => toBudgetStatus(ownVerdict(usage(tokens), settings), settings, NOW);
@@ -241,7 +272,7 @@ function client(answer: () => unknown): { client: SupabaseClient; asked: unknown
   };
 }
 
-const row = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false, ...change });
+const row = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false, app_paused: false, app_held_imports: false, app_quota: false, ...change });
 
 describe("readOwnBudget", () => {
   it("asks with no argument at all, so nothing the app sends can change what the database reveals", async () => {
@@ -258,7 +289,14 @@ describe("readOwnBudget", () => {
     const read = (change: Record<string, unknown>, settings = budget(0.3)) => readOwnBudget(client(() => ({ data: [row(change)], error: null })).client, settings, 100);
     expect((await read({ input_tokens: 2_999_999 }))?.verdict).toBe("open");
     expect((await read({ input_tokens: 3_000_000 }))?.verdict).toBe("user");
-    expect(await read({ credit_out: true })).toEqual({ verdict: "open", importsHeld: false, usage: usage({ creditOut: true }), spentUsd: 0, creditOut: true });
+    expect(await read({ credit_out: true })).toEqual({
+      verdict: "open",
+      importsHeld: false,
+      usage: usage({ creditOut: true, appPaused: false, appHeldImports: false, appQuota: false }),
+      spentUsd: 0,
+      creditOut: true,
+      app: null,
+    });
     expect((await read({ input_tokens: 2_400_000 }))?.importsHeld).toBe(true);
     expect((await read({ input_tokens: 2_399_999 }))?.importsHeld).toBe(false);
     expect((await read({}, budget(0)))?.verdict).toBe("user");

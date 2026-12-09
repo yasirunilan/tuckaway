@@ -92,6 +92,13 @@ export type ItemPage = {
    * buttons are then drawn and the database still refuses a press.
    */
   retryPaused: boolean | null;
+  /**
+   * The daily AI ceilings as the server saw them, for a waiting item's
+   * notice (USE-100). Null when they could not be read: no notice is shown.
+   */
+  budget: BudgetStatus | null;
+  /** When the page was read: the notice's first render needs the time. */
+  loadedAt: number;
 };
 
 /**
@@ -103,17 +110,22 @@ export async function loadItemPage(id: unknown): Promise<ItemPage> {
   const user = await requireUser();
   try {
     const supabase = await createClient();
-    // Read beside the item. It never throws: null when it could not be read.
-    const [row, setting] = await Promise.all([loadItem(supabase, user.id, id), readSkipAiByDefault(supabase, user.id)]);
+    // Read beside the item. Neither throws: null when it could not be read.
+    const [row, setting, budget] = await Promise.all([
+      loadItem(supabase, user.id, id),
+      readSkipAiByDefault(supabase, user.id),
+      readOwnBudgetStatus(supabase, Date.now()),
+    ]);
     const retryPaused = setting === null ? null : setting.skipAiByDefault;
-    if (!row) return { owner: user.id, result: "not_found", retryPaused };
+    const loadedAt = Date.now();
+    if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, loadedAt };
     const base = supabaseEnv().url;
-    return { owner: user.id, result: toItemDetail(row, await signImageLink(supabase, user.id, row, base)), retryPaused };
+    return { owner: user.id, result: toItemDetail(row, await signImageLink(supabase, user.id, row, base)), retryPaused, budget, loadedAt };
   } catch (error) {
     // Only a failed read becomes the error screen. The framework's own
     // signals must pass through.
     if (!(error instanceof ItemsBackendError)) throw error;
     await signInIfEnded();
-    return { owner: user.id, result: "failed", retryPaused: null };
+    return { owner: user.id, result: "failed", retryPaused: null, budget: null, loadedAt: Date.now() };
   }
 }

@@ -73,7 +73,7 @@ afterAll(async () => {
 
 const DOLLAR = 1_000_000;
 /** $1 per million tokens of every kind, and a ceiling of $1: a million tokens is the whole day. */
-const BUDGET: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
+const BUDGET: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
 
 /** An imported image needs no file here: its enricher hands the model words, as a note's does. */
 const imageAsWords: Enricher = async (item) => ({
@@ -469,6 +469,8 @@ describe("each account's screens", () => {
   // ceiling is stated, since the default became $0.10 (USE-117).
   it("at QA's exact 80%, A's status and check say imports and start no run, B's start one, and a run holds A's image only", async () => {
     vi.stubEnv("AI_DAILY_CEILING_PER_USER_USD", "0.3");
+    // The whole app's ceiling (USE-100) far away: other files' spend on the stack is not this test's.
+    vi.stubEnv("AI_DAILY_CEILING_APP_USD", "1000");
     vi.stubEnv("AI_DESCRIBE_INPUT_PRICE_PER_MTOK", "0.15");
     vi.stubEnv("AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK", "0.6");
     vi.stubEnv("AI_EMBED_PROVIDER", "fake");

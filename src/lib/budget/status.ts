@@ -9,16 +9,21 @@ import { importPace, readPerItem, tokenCount, type ImportPace, type PerItem } fr
 
 // The signed-in user's side of the daily AI ceiling (USE-38), read through
 // `ai_budget_for_me` with their own session. The function takes no argument:
-// it returns the caller's own token counts for the UTC day and one bit, that
-// the worker recorded the AI provider saying the account is out of credit.
-// The verdict is worked out here, from those and the app's own settings.
-// Never the service key, and never another account's figure.
+// it returns the caller's own token counts for the UTC day and four bits:
+// the worker recorded the AI provider saying the account is out of credit;
+// the whole app's spend today is at its ceiling, or at 80% of it (USE-100);
+// and the AI Gateway's own daily budget refused a call (USE-100). The
+// verdict is worked out here, from those and the app's own settings. Never
+// the service key, and never another account's figure or the app's total.
 
 const rowSchema = z.object({
   input_tokens: tokenCount,
   output_tokens: tokenCount,
   embedding_tokens: tokenCount,
   credit_out: z.boolean(),
+  app_paused: z.boolean(),
+  app_held_imports: z.boolean(),
+  app_quota: z.boolean(),
 });
 
 /**
@@ -29,12 +34,29 @@ const rowSchema = z.object({
  * dollars, rounded down to four decimal places (USE-80), for display only;
  * it decides nothing. `creditOut`: the AI
  * provider said the deployment's account cannot pay, which holds every user
- * back and is never counted against anyone's ceiling.
+ * back and is never counted against anyone's ceiling. `app`: the whole
+ * app's ceiling holds everyone back (USE-100): `ceiling` it is reached,
+ * `imports` 80% of it is, so imported images wait, `quota` the AI Gateway's
+ * own daily budget refused a call; null for none.
  */
-export type OwnBudget = { verdict: BudgetVerdict; importsHeld: boolean; usage: OwnUsage; spentUsd: number; creditOut: boolean };
+export type OwnBudget = { verdict: BudgetVerdict; importsHeld: boolean; usage: OwnUsage; spentUsd: number; creditOut: boolean; app: AppPause };
 
-/** The caller's counts and the credit bit, as the database sent them. */
-export type OwnUsage = { inputTokens: number; outputTokens: number; embeddingTokens: number; creditOut: boolean };
+/** Why the whole app holds reading back (USE-100), or null. */
+export type AppPause = null | "ceiling" | "imports" | "quota";
+
+/** The caller's counts and the bits, as the database sent them. */
+export type OwnUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  embeddingTokens: number;
+  creditOut: boolean;
+  /** The whole app's spend today is at its ceiling (USE-100). */
+  appPaused?: boolean;
+  /** The whole app's spend today is at 80% of its ceiling or more (USE-100). */
+  appHeldImports?: boolean;
+  /** The AI Gateway's own daily budget refused a call today (USE-100). */
+  appQuota?: boolean;
+};
 
 /**
  * The caller's verdict, from their own counts and their own ceiling only.
@@ -48,6 +70,7 @@ export function ownVerdict(usage: OwnUsage, budget: BudgetSettings): OwnBudget {
     usage,
     spentUsd: spentDown(spendUnits(usage, budget.prices)),
     creditOut: usage.creditOut,
+    app: usage.appQuota ? "quota" : usage.appPaused ? "ceiling" : usage.appHeldImports ? "imports" : null,
   };
 }
 
@@ -66,8 +89,12 @@ function spentDown(units: bigint): number {
   return Number(units / UNITS_PER_TEN_THOUSANDTH) / 10_000;
 }
 
-/** Whether a paid call may be made for the caller: under their ceiling, and credit not run out. */
-export const mayCall = (own: OwnBudget) => own.verdict === "open" && !own.creditOut;
+/**
+ * Whether a paid call that is not background work may be made for the
+ * caller: under their ceiling, credit not run out, and the whole app neither
+ * at its ceiling nor refused by the gateway's budget (USE-100).
+ */
+export const mayCall = (own: OwnBudget) => own.verdict === "open" && !own.creditOut && own.app !== "ceiling" && own.app !== "quota";
 
 /** The caller's verdict and spend, or null when the database did not answer usefully. Never throws. */
 export async function readOwnBudget(supabase: SupabaseClient, budget: BudgetSettings, timeoutMs: number): Promise<OwnBudget | null> {
@@ -79,7 +106,18 @@ export async function readOwnBudget(supabase: SupabaseClient, budget: BudgetSett
     const rows = z.array(rowSchema).length(1).safeParse(data);
     if (!rows.success) return null;
     const row = rows.data[0];
-    return ownVerdict({ inputTokens: row.input_tokens, outputTokens: row.output_tokens, embeddingTokens: row.embedding_tokens, creditOut: row.credit_out }, budget);
+    return ownVerdict(
+      {
+        inputTokens: row.input_tokens,
+        outputTokens: row.output_tokens,
+        embeddingTokens: row.embedding_tokens,
+        creditOut: row.credit_out,
+        appPaused: row.app_paused,
+        appHeldImports: row.app_held_imports,
+        appQuota: row.app_quota,
+      },
+      budget,
+    );
   } catch {
     return null;
   }
@@ -94,11 +132,15 @@ export async function readOwnBudget(supabase: SupabaseClient, budget: BudgetSett
  * credit, which holds every user back until credit is added; `imports`
  * their spend has reached 80% of their ceiling, so imported images wait
  * until `resumesAt` at the latest while everything else is still read
- * (USE-56). `resumesAt`, the next UTC midnight as an ISO time for the page to
- * show in the browser's time zone, is the latest either pause lasts, not
+ * (USE-56). `app`: everyone's AI use together has reached the whole app's
+ * daily limit, or the AI Gateway's own daily budget refused (USE-100);
+ * `app_imports`: it has reached 80% of that limit, so imported images wait.
+ * `resumesAt`, the next UTC midnight as an ISO time for the page to
+ * show in the browser's time zone, is the latest a pause lasts, not
  * when reading starts: a raised limit or a lower price ends it at the next
  * worker run, and reading then starts at the first run after (USE-69). It is
- * null except for `user` and `imports`. `importPace`, only
+ * null for `off`, `credit` and the gateway's budget (`app` with no time: the
+ * owner's decision of 9 December 2026). `importPace`, only
  * when it was asked for: how many imported images today and a whole day
  * hold, or null when there is no number to give. No price and no total is
  * ever sent.
@@ -106,7 +148,7 @@ export async function readOwnBudget(supabase: SupabaseClient, budget: BudgetSett
 export type BudgetStatus = {
   spentUsd: number;
   ceilingUsd: number;
-  paused: null | "user" | "off" | "credit" | "imports";
+  paused: null | "user" | "off" | "credit" | "app" | "app_imports" | "imports";
   resumesAt: string | null;
   importPace?: ImportPace | null;
 };
@@ -155,23 +197,33 @@ export function readOwnBudgetStatus(supabase: SupabaseClient, now: number, pace:
  */
 export function toBudgetStatus(own: OwnBudget, budget: BudgetSettings, now: number, perItem?: PerItem): BudgetStatus {
   // "off" first: with a ceiling of 0 nothing would be read even with credit.
-  // Then credit, which no midnight lifts. Then the user's own ceiling, then
-  // its share for imports, both drawn exactly as the worker's check draws them.
+  // Then credit, which no midnight lifts. Then the whole app's ceiling, which
+  // holds everyone back whatever their own use (USE-100). Then the user's own
+  // ceiling, then the app's 80% line for imports, then the user's own share
+  // for imports, drawn exactly as the worker's check draws them. The order
+  // is the designer's: off, credit, app, user, app_imports, imports.
   const paused =
-    budget.userCeilingUsd === 0
+    budget.userCeilingUsd === 0 || budget.appCeilingUsd === 0
       ? "off"
       : own.creditOut
         ? "credit"
-        : own.verdict === "user"
-          ? "user"
-          : own.importsHeld
-            ? "imports"
-            : null;
+        : own.app === "ceiling" || own.app === "quota"
+          ? "app"
+          : own.verdict === "user"
+            ? "user"
+            : own.app === "imports"
+              ? "app_imports"
+              : own.importsHeld
+                ? "imports"
+                : null;
+  // The gateway's budget resets by itself, but the app does not know when:
+  // no time is shown for it.
+  const timed = paused !== null && paused !== "off" && paused !== "credit" && !(paused === "app" && own.app === "quota");
   const status: BudgetStatus = {
     spentUsd: own.spentUsd,
     ceilingUsd: budget.userCeilingUsd,
     paused,
-    resumesAt: paused === "user" || paused === "imports" ? nextUtcMidnight(now).toISOString() : null,
+    resumesAt: timed ? nextUtcMidnight(now).toISOString() : null,
   };
   if (perItem) {
     status.importPace = importPace({ budget, usage: own.usage, creditOut: own.creditOut }, perItem);

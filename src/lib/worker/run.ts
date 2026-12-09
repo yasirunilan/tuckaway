@@ -5,7 +5,7 @@ import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
 
 import { runCleanupLane } from "./cleanup";
 import { EMBED_JOB_TIMEOUT_MS, processEmbedJob, type EmbedJobOutcome } from "./embed-only";
-import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob, supportedItemKinds, type JobOutcome } from "./enrich";
+import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob, supportedItemKinds, type JobOutcome, type RunState } from "./enrich";
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
 import { runOrphanLane } from "./orphans";
@@ -24,7 +24,9 @@ import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, 
  *   sweep of unconfirmed uploads (USE-28) also starts no step after that
  *   moment, and its slowest step is one listing (a database call) and one
  *   removal (its own 10 s limit), well inside the clean-up's. Then
- *   the run records what it learned about the AI credit, one more call. That
+ *   the run records what it learned about the AI credit, one more call, with
+ *   its check of the whole app's ceiling (USE-100) beside it; after a round
+ *   that ends with less than the margin left, that check waits for this. That
  *   worst case must end before the route's maxDuration, and maxDuration <
  *   visibility timeout, so a lock can only expire after the run that took it
  *   is certainly over. A unit test checks these relations.
@@ -285,15 +287,30 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   // the log and changes nothing else: the next run tries again. The run then
   // waits for the clean-up lane (`finish`).
   const settle = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
-    const state = run.creditOut ? { out: true, job: run.creditOut } : run.answered ? { out: false, job: run.answered } : null;
-    if (state) {
+    // Credit that ran out wins over the gateway's daily budget (USE-100):
+    // its words ask for credit to be added.
+    const state = run.creditOut
+      ? { out: true, job: run.creditOut }
+      : run.quotaOut
+        ? { out: true, quota: true as const, job: run.quotaOut }
+        : run.answered
+          ? { out: false, job: run.answered }
+          : null;
+    const credit = async () => {
+      if (!state) return;
       try {
         await deps.queue.recordCredit(state);
-        if (state.out) deps.log({ event: "ai_credit", outcome: "out" });
+        if (state.out) deps.log({ event: "ai_credit", outcome: "quota" in state ? "quota" : "out" });
       } catch {
         deps.log({ event: "ai_credit", outcome: "write_failed" });
       }
-    }
+    };
+    // Side by side, so the run's last writes take no longer than before.
+    await Promise.all([credit(), checkApp(deps.queue, budget, run, deps.log)]);
+    // USE-100: one fixed line when the run found the whole app at its
+    // ceiling, with no user and no amount, so the owner can see it the same
+    // day in the hosting logs.
+    if (run.appHeld) deps.log({ event: "ai_app_ceiling" });
     return finish(status);
   };
   const embedLane = deps.embedOnly;
@@ -305,6 +322,10 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     // until the window closes, and `settle` waits for it.
     const kinds = itemKinds.filter((kind) => !run.brokenTypes.has(INPUT_TYPES[kind]));
     if (kinds.length === 0 || run.suspects.size > MAX_SKIPPED_JOBS) break;
+    // USE-100: the whole app is at its ceiling, or had no room for a job
+    // with the jobs in flight: no more AI work is claimed in this run. Held
+    // jobs kept their place, for the next run.
+    if (run.appHeld || run.appBusy) break;
     let jobs;
     try {
       jobs = await deps.queue.claimJobs({
@@ -336,7 +357,10 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     let embedding: Promise<EmbedJobOutcome[]> = Promise.resolve([]);
     let embedClaimFailed = false;
     const room = Math.min(settings.runConcurrency - jobs.length, MAX_EMBED_ONLY_PER_RUN - embedClaimed);
-    if (embedLane && room > 0 && typeof ai.embedModel === "string" && !run.embedSetting && !run.embedBusy) {
+    // Embed-only jobs are background work: none while the whole app is at 80%
+    // of its ceiling or more (USE-100).
+    const appClosed = run.appHeld || run.appBusy || run.appBackground;
+    if (embedLane && room > 0 && typeof ai.embedModel === "string" && !run.embedSetting && !run.embedBusy && !appClosed) {
       let embedJobs: ClaimedJob[] = [];
       try {
         embedJobs = await embedLane.claimEmbedJobs({
@@ -362,6 +386,9 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     const [outcomes, embedOutcomes] = await Promise.all([working, embedding]);
     for (const outcome of outcomes) counts[COUNTED[outcome]] += 1;
     for (const outcome of embedOutcomes) counts[EMBED_COUNTED[outcome]] += 1;
+    // While another round can start; otherwise `settle` checks, beside its
+    // other write, so the last round ends in time.
+    if (open()) await checkApp(deps.queue, budget, run, deps.log);
     if (embedClaimFailed) return settle("queue_error");
     if (outcomes.length === 0 && embedOutcomes.length === 0) break;
     if (run.describeSetting || run.undecided) return settle("ai_config");
@@ -369,4 +396,25 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   }
 
   return settle(run.brokenTypes.size > 0 ? "ai_config" : "ok");
+}
+
+/**
+ * After a job's spend is written, the whole app's spend against its ceiling
+ * (USE-100), recorded on that job's user's row: the screens then learn of the
+ * ceiling as soon as the spend that reached it lands, not only at the next
+ * admission. What it finds holds for the rest of the run, as an admission's
+ * answer would. A check that fails is said in the log and changes nothing:
+ * every paid call is still admitted first.
+ */
+async function checkApp(queue: Queue, budget: BudgetSettings, run: RunState, log: WorkerLogger): Promise<void> {
+  const job = run.spent;
+  if (!job) return;
+  run.spent = null;
+  try {
+    const level = await queue.checkApp(job, budget);
+    if (level === "app") run.appHeld = true;
+    if (level !== "open") run.appBackground = true;
+  } catch {
+    log({ event: "ai_app_check", outcome: "write_failed" });
+  }
 }

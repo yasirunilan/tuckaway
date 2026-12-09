@@ -170,3 +170,48 @@ describe("home while imported images wait at 80%", () => {
     expect(importRow(html)).toContain("The rest may take about 2\u00a0days");
   });
 });
+
+// USE-100: the whole app's ceiling (docs/DESIGN.md, "Limits", section 5).
+describe("home while reading is paused for everyone", () => {
+  const app: BudgetStatus = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app", resumesAt: RESUMES };
+  const appImports: BudgetStatus = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app_imports", resumesAt: RESUMES };
+  const WAITING = { waiting: 292, total: 388, latest: "2026-12-05T11:59:30+00:00" };
+  const LINE2 =
+    "Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do.";
+
+  it("says so under the search box with nothing waiting too, with no amount, and stops every spinner", () => {
+    for (const items of [[pending()], [ready()]]) {
+      const html = draw(items, app);
+      // The server's render stops before the time; the browser adds it.
+      expect(html).toContain("Reading is paused for everyone</p>");
+      expect(html).toContain(LINE2);
+      expect(html.indexOf('role="search"')).toBeLessThan(html.indexOf("Reading is paused for everyone"));
+      expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf(">Recent<"));
+      expect(html.slice(html.indexOf("mt-4 mb-5"), html.indexOf(">Recent<"))).not.toMatch(/\$|midnight|UTC|\d:\d\d|text-danger/);
+      expect(html).not.toContain("animate-spin");
+    }
+  });
+
+  it("is not shown in the empty state", () => {
+    expect(draw([], app)).not.toContain("Reading is paused");
+  });
+
+  it("holds imported images back at the app's 80% only while they wait, and stops only the import row's spinner", () => {
+    const html = draw([pending()], appImports, { importBacklog: WAITING });
+    expect(html).toContain("Reading imported images is paused for everyone</p>");
+    expect(html).toContain(
+      "When this Tuckaway&#x27;s shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised. They&#x27;re read after that, with nothing for you to do.",
+    );
+    expect(html.split("animate-spin").length - 1).toBe(1);
+    const others = draw([pending()], appImports);
+    expect(others).not.toContain("Reading imported images is paused");
+    expect(others).toContain("animate-spin");
+  });
+
+  it("for the AI Gateway's own budget: paused for everyone, with no time and not the credit words", () => {
+    const html = draw([ready()], { ...app, resumesAt: null });
+    expect(html).toContain("Reading is paused for everyone</p>");
+    expect(html).toContain("This Tuckaway&#x27;s daily AI limit has been reached. What you save is kept and read once it resets, with nothing for you to do.");
+    expect(html).not.toContain("credit");
+  });
+});

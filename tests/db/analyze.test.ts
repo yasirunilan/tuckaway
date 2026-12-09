@@ -622,7 +622,7 @@ describe("an analyzed item and the worker", () => {
 
   it("at the owner's whole daily AI limit: still queued, no paid call, and the job keeps its place with its attempt given back", async () => {
     const DOLLAR = 1_000_000;
-    const budget: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
+    const budget: BudgetSettings = { userCeilingUsd: 1, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
     await sql`insert into public.usage (user_id, day, ai_input_tokens) values (${a.id}, (now() at time zone 'utc')::date, ${DOLLAR})
               on conflict (user_id, day) do update set ai_input_tokens = ${DOLLAR}`;
     const id = await markedAtSave(a);

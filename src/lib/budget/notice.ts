@@ -8,7 +8,7 @@ import type { BudgetStatus } from "./status";
 // comes from an item, and no amount but the user's own use and limit
 // reaches the browser to be shown.
 
-const PAUSED = [null, "user", "off", "credit", "imports"];
+const PAUSED = [null, "user", "off", "credit", "app", "app_imports", "imports"];
 
 /** The words for an AI account out of credit, given by the owner on 6 December 2026. Line 1 and line 2 of the notice. */
 export const CREDIT_OUT = { line1: "Reading is paused: this Tuckaway's AI credit has run out.", line2: "What you save is kept and read once credit is added." } as const;
@@ -43,14 +43,17 @@ export function parseBudgetStatus(value: unknown): BudgetStatus | null {
 }
 
 /**
- * Whether reading is held back right now. The user's own pause, and the
- * pause of imports at 80%, end at `resumesAt` at the latest, even before the
- * page hears of it. They can end sooner (USE-69), which the page learns only
- * from a new reply. "off" and "credit" last until the server says otherwise.
+ * Whether reading is held back right now. The user's own pause, the whole
+ * app's (USE-100), and the pauses of imports at 80%, end at `resumesAt` at
+ * the latest, even before the page hears of it. They can end sooner
+ * (USE-69), which the page learns only from a new reply. "off", "credit"
+ * and the app's pause with no time (the gateway's own budget) last until the
+ * server says otherwise.
  */
 export function pausedNow(budget: BudgetStatus | null, now: number): BudgetStatus["paused"] {
   if (!budget?.paused) return null;
   if (budget.paused === "off" || budget.paused === "credit") return budget.paused;
+  if (budget.paused === "app" && budget.resumesAt === null) return budget.paused;
   const resumes = budget.resumesAt ? Date.parse(budget.resumesAt) : Number.NaN;
   return Number.isFinite(resumes) && resumes > now ? budget.paused : null;
 }
@@ -114,11 +117,12 @@ export function untilText(resumesAt: string, now: number, options: { timeZone?: 
 export type NoticeText = { icon: "pause" | "off"; line1: string; line2: string };
 
 /**
- * Home, or the import page's Reading block with this import's `waiting` and
- * the estimate for every imported image still waiting (`days`, from
- * `daysLeft`; null or below 1 for none).
+ * Home (and Settings, which uses home's words), a waiting item's own page
+ * (USE-100), or the import page's Reading block with this import's
+ * `waiting` and the estimate for every imported image still waiting
+ * (`days`, from `daysLeft`; null or below 1 for none).
  */
-type Where = { place: "home" } | { place: "import"; waiting: number; days?: number | null };
+type Where = { place: "home" } | { place: "item" } | { place: "import"; waiting: number; days?: number | null };
 
 const n = (value: number) => value.toLocaleString("en-GB");
 
@@ -154,6 +158,13 @@ const SHARE = `${Math.round(IMPORT_SHARE * 100)}%`;
  * nothing. Lower prices end it too; the notice never talks about prices.
  */
 const SOONER = "The pause can end sooner if this Tuckaway's limit is raised.";
+
+/** The whole app's limit, shared by everyone (USE-100). No amount, ever: not the app's total, not its limit, not the person's own use. */
+const SHARED = "Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised.";
+const SHARED_IMPORTS =
+  "When this Tuckaway's shared daily AI limit is nearly reached, imported images wait so that what everyone saves is still read. The pause can end sooner if that limit is raised.";
+/** The AI Gateway's own daily budget (the owner's decision of 9 December 2026): no time, since the app does not know when it resets. */
+const GATEWAY = "This Tuckaway's daily AI limit has been reached.";
 
 /** How many images count as "large" when the status could not be read, so there is no estimate (designer's decision). */
 export const LARGE_IMPORT = 150;
@@ -201,20 +212,38 @@ export function noticeText(
   // the rest may take, when there is an estimate (USE-56).
   const estimate = where.place === "import" && where.days && where.days >= 1 ? `, which may take ${aboutDays(where.days)}` : "";
   const after =
-    where.place === "home"
-      ? paused === "imports"
-        ? "They're read after that, with nothing for you to do."
-        : "What you save is kept and read after that, with nothing for you to do."
-      : `The ${n(where.waiting)} waiting ${where.waiting === 1 ? "is read after that by itself" : "are read after that by themselves"}${estimate}. You can close this screen.`;
+    where.place === "import"
+      ? `The ${n(where.waiting)} waiting ${where.waiting === 1 ? "is read after that by itself" : "are read after that by themselves"}${estimate}. You can close this screen.`
+      : where.place === "item"
+        ? "This item is read after that, with nothing for you to do."
+        : paused === "imports" || paused === "app_imports"
+          ? "They're read after that, with nothing for you to do."
+          : "What you save is kept and read after that, with nothing for you to do.";
   if (paused === "off") {
     return {
       icon: "off",
       line1: "Reading is turned off",
       line2:
-        where.place === "home"
-          ? "This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note."
-          : `This Tuckaway's daily AI limit is $0, so the ${n(where.waiting)} waiting won't be described. ${where.waiting === 1 ? "It's" : "They're"} in your list.`,
+        where.place === "import"
+          ? `This Tuckaway's daily AI limit is $0, so the ${n(where.waiting)} waiting won't be described. ${where.waiting === 1 ? "It's" : "They're"} in your list.`
+          : "This Tuckaway's daily AI limit is $0, so new items aren't described. They're kept, and you can find them by their link and your note.",
     };
+  }
+  if (paused === "app" && !budget.resumesAt) {
+    // The gateway's own daily budget: no time, and the words say it resets.
+    const reset =
+      where.place === "import"
+        ? `The ${n(where.waiting)} waiting ${where.waiting === 1 ? "is read once it resets, by itself" : "are read once it resets, by themselves"}. You can close this screen.`
+        : where.place === "item"
+          ? "This item is read once it resets, with nothing for you to do."
+          : "What you save is kept and read once it resets, with nothing for you to do.";
+    return { icon: "pause", line1: "Reading is paused for everyone", line2: `${GATEWAY} ${reset}` };
+  }
+  if (paused === "app") {
+    return { icon: "pause", line1: `Reading is paused for everyone${until}`, line2: `${SHARED} ${after}` };
+  }
+  if (paused === "app_imports") {
+    return { icon: "pause", line1: `Reading imported images is paused for everyone${until}`, line2: `${SHARED_IMPORTS} ${after}` };
   }
   if (paused === "credit") {
     // No amount and no time: credit comes back when someone adds it.
@@ -242,6 +271,8 @@ export function backlogNote(waiting: number, budget: BudgetStatus, paused: NonNu
   if (paused === "off") return `${lead} Reading is turned off.`;
   if (paused === "credit") return `${lead} ${CREDIT_OUT.line1}`;
   const until = inBrowser && budget.resumesAt ? untilText(budget.resumesAt, now) : "";
+  if (paused === "app") return `${lead} Reading is paused for everyone${until}.`;
+  if (paused === "app_imports") return `${lead} Reading ${waiting === 1 ? "it" : "them"} is paused for everyone${until}.`;
   if (paused === "imports") return `${lead} Reading ${waiting === 1 ? "it" : "them"} is paused${until}.`;
   return `${lead} Reading is paused${until}.`;
 }
@@ -251,6 +282,8 @@ export function pauseAnnouncement(budget: BudgetStatus, paused: NonNullable<Budg
   if (paused === "off") return "Reading is turned off.";
   if (paused === "credit") return CREDIT_OUT.line1;
   const until = budget.resumesAt ? untilText(budget.resumesAt, now) : "";
+  if (paused === "app") return `Reading paused for everyone${until}.`;
+  if (paused === "app_imports") return `Reading imported images paused for everyone${until}.`;
   if (paused === "imports") return `Reading imported images paused${until}.`;
   return `Reading paused${until}.`;
 }

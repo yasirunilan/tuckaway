@@ -85,8 +85,8 @@ async function forJob(user: TestUser, ceilings: { user: number }, pending?: { in
   return data as string;
 }
 
-type OwnRow = { input_tokens: number; output_tokens: number; embedding_tokens: number; credit_out: boolean };
-const own = (input: number, creditOut = false, output = 0, embedding = 0): OwnRow[] => [{ input_tokens: input, output_tokens: output, embedding_tokens: embedding, credit_out: creditOut }];
+type OwnRow = { input_tokens: number; output_tokens: number; embedding_tokens: number; credit_out: boolean; app_paused: boolean; app_held_imports: boolean; app_quota: boolean };
+const own = (input: number, creditOut = false, output = 0, embedding = 0): OwnRow[] => [{ input_tokens: input, output_tokens: output, embedding_tokens: embedding, credit_out: creditOut, app_paused: false, app_held_imports: false, app_quota: false }];
 
 /** What a signed-in user is told: asked with no argument, as the app asks. */
 async function forMe(user: TestUser) {
@@ -132,7 +132,7 @@ describe("the sums", () => {
     expect(await forJob(a, { user: 0.01 })).toBe("open");
     await setSpend(a, 0.01 * DOLLAR);
     expect(await forJob(a, { user: 0.01 })).toBe("user");
-    // There is no ceiling for the whole deployment to pass.
+    // It takes no ceiling for the whole app: that check is ai_admit_job's (USE-100, tests/db/app-ceiling.test.ts).
     const { error } = await admin.rpc("ai_budget_for_job", { ...jobArgs(a, { user: 1 }), p_deployment_ceiling: 0 });
     expect(error?.code).toBe("PGRST202");
   });
@@ -524,7 +524,7 @@ function fakeAi(failures: (FakeFailure | null)[] = []) {
 }
 
 /** $1 per million tokens of every kind, and a user ceiling of `user` dollars. */
-const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
+const ceilings = (user: number): BudgetSettings => ({ userCeilingUsd: user, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
 
 /** A note saved by its owner, as the app saves it, and its job. */
 async function saveNote(user: TestUser, text = "budget test note about a red bicycle") {

@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { budgetArgs, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
-import type { Line } from "@/lib/budget/lines";
+import { JOB_TOKEN_BOUND } from "@/lib/ai/job-bound";
+import { appArgs, priceArgs, type Line } from "@/lib/budget/lines";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -285,6 +286,18 @@ export class QueueError extends Error {
   }
 }
 
+/**
+ * What `ai_admit_job` answered (USE-100), beside the user's own verdict.
+ * `app`: the whole app's spend today is at its ceiling. `app_background`: a
+ * background job, with the app at 80% of its ceiling. `app_busy`: under
+ * both, but not with every other job in flight counted at the most one job
+ * can spend. `stale`: the job is no longer this claim's.
+ */
+export type AdmitVerdict = BudgetVerdict | "app" | "app_background" | "app_busy" | "stale";
+
+/** What `ai_check_app` found the whole app's spend to be against its ceiling. */
+export type AppLevel = "open" | "app_background" | "app";
+
 export type Queue = {
   claimJobs(options: ClaimOptions): Promise<ClaimedJob[]>;
   /** The job's item, or null when it no longer exists. */
@@ -312,11 +325,27 @@ export type Queue = {
    */
   checkBudget(job: ClaimedJob, pending: TokenUsage, budget: BudgetSettings, line: Line): Promise<BudgetVerdict>;
   /**
-   * Record, for the job's own user only, that a call of theirs was answered
-   * "the account cannot pay" (`out`) or that a describe call of theirs was
-   * answered (`!out`). Throws `QueueError` when it cannot be written.
+   * The check made just before a paid call (USE-100): the user's line as in
+   * `checkBudget`, then the whole app's ceiling, with every other job in
+   * flight counted at the most one job can spend. Records on the job's own
+   * user's row what it found of the whole app. Throws `QueueError` when the
+   * check cannot be made; the caller then makes no paid call.
    */
-  recordCredit(state: { out: boolean; job: ClaimedJob }): Promise<void>;
+  admitJob(job: ClaimedJob, pending: TokenUsage, budget: BudgetSettings, line: Line): Promise<AdmitVerdict>;
+  /**
+   * The whole app's spend today against its ceiling, recorded on `job`'s
+   * user's row: made after a job of theirs spent, so the screens learn of
+   * the ceiling as soon as that spend is written. Throws `QueueError`.
+   */
+  checkApp(job: ClaimedJob, budget: BudgetSettings): Promise<AppLevel>;
+  /**
+   * Record, for the job's own user only, that a call of theirs was answered
+   * "the account cannot pay" (`out`), that the AI Gateway's own daily budget
+   * refused it (`out` and `quota`, USE-100), or that a describe call of
+   * theirs was answered (`!out`). Throws `QueueError` when it cannot be
+   * written.
+   */
+  recordCredit(state: { out: boolean; quota?: true; job: ClaimedJob }): Promise<void>;
 };
 
 /**
@@ -571,11 +600,42 @@ export function createQueue(
       return verdict.data;
     },
 
-    async recordCredit(state) {
-      const { error } = await bounded("credit", timeoutMs, (signal) => client.rpc("record_ai_credit", {
-        p_user_id: state.job.userId,
-        p_out: state.out,
+    async admitJob(job, pending, budget, line) {
+      // The job's own claim, its user's line, and the whole app's ceiling
+      // with R for every other job in flight. The amounts as exact decimal
+      // text.
+      const { data, error } = await bounded("budget", timeoutMs, (signal) => client.rpc("ai_admit_job", {
+        p_user_id: job.userId,
+        p_job_id: job.jobId,
+        p_lock_token: job.lockToken,
+        p_pending_input: pending.aiInputTokens,
+        p_pending_output: pending.aiOutputTokens,
+        p_pending_embed: pending.embeddingTokens,
+        ...budgetArgs(budget, line),
+        ...appArgs(budget, JOB_TOKEN_BOUND),
       }).abortSignal(signal));
+      const verdict = z.enum(["open", "user", "app", "app_background", "app_busy", "stale"]).safeParse(data);
+      if (error || !verdict.success) throw new QueueError("budget");
+      return verdict.data;
+    },
+
+    async checkApp(job, budget) {
+      const { data, error } = await bounded("budget", timeoutMs, (signal) => client.rpc("ai_check_app", {
+        p_user_id: job.userId,
+        ...priceArgs(budget.prices),
+        p_app_ceiling: appArgs(budget, JOB_TOKEN_BOUND).p_app_ceiling,
+      }).abortSignal(signal));
+      const level = z.enum(["open", "app_background", "app"]).safeParse(data);
+      if (error || !level.success) throw new QueueError("budget");
+      return level.data;
+    },
+
+    async recordCredit(state) {
+      const { error } = await bounded("credit", timeoutMs, (signal) =>
+        state.out && state.quota
+          ? client.rpc("record_ai_quota", { p_user_id: state.job.userId }).abortSignal(signal)
+          : client.rpc("record_ai_credit", { p_user_id: state.job.userId, p_out: state.out }).abortSignal(signal),
+      );
       if (error) throw new QueueError("credit");
     },
 

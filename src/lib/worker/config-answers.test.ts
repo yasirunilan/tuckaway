@@ -176,6 +176,13 @@ function memoryQueue(options: QueueOptions = {}) {
       if (answer === "throw") throw new QueueError("budget");
       return answer;
     },
+    // USE-100: the admission is the user's check here; the whole app has room.
+    async admitJob(job, pending, budget, line) {
+      return queue.checkBudget(job, pending, budget, line);
+    },
+    async checkApp() {
+      return "open";
+    },
     async recordCredit(state) {
       credits.push({ out: state.out, userId: state.job.userId });
     },

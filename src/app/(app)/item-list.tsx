@@ -180,14 +180,17 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
   // Kept up to date by "Show more", whose reply carries it while a row waits.
   const [budget, setBudget] = useState(firstBudget);
   // The user's own pause and "off" only while something waits: with nothing
-  // pending there is nothing paused to explain. AI credit that has run out is
-  // shown to every signed-in user, waiting or not, since it also turns search
-  // to keywords. A pause ends at its time even if no reply says so.
+  // pending there is nothing paused to explain. AI credit that has run out,
+  // and the whole app's pause (USE-100), are shown to every signed-in user,
+  // waiting or not, since they also turn search to keywords. A pause ends at
+  // its time even if no reply says so.
   const waiting = importBacklog !== null || items.some((item) => item.status === "pending");
   const current = pausedNow(budget, now);
-  // Imports held at 80% (USE-56) only while imported images wait: everything
-  // else that waits is still read, so there is nothing paused to explain.
-  const paused = current === "imports" ? (importBacklog ? current : null) : current === "credit" || waiting ? current : null;
+  // Imports held at 80%, the user's (USE-56) or the app's (USE-100), only
+  // while imported images wait: everything else that waits is still read, so
+  // there is nothing paused to explain.
+  const importsOnly = current === "imports" || current === "app_imports";
+  const paused = importsOnly ? (importBacklog ? current : null) : current === "credit" || current === "app" || waiting ? current : null;
   // The import row's estimate, from the counts home loaded with: the row does
   // not refresh on its own, and nor does its estimate.
   const importDays = importBacklog ? estimateDays(importBacklog.waiting, firstBudget?.importPace) : null;
@@ -221,7 +224,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
 
   return (
     // Under "imports" every other row is still read, and keeps its spinner.
-    <ReadingPaused value={paused !== null && paused !== "imports"}>
+    <ReadingPaused value={paused !== null && !importsOnly}>
       <SearchArea owner={owner} now={now} timeZone={timeZone} initial={search} notice={notice}>
         {(searching) => (
           <RecentList

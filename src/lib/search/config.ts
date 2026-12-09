@@ -25,13 +25,16 @@ export const DEFAULT_SEARCH_SETTINGS: SearchSettings = { minSimilarity: 0.3, str
 
 export const SEARCH_LIMITS = {
   embedTimeoutMs: { min: 100, max: 5000 },
-  dailyEmbedCap: { max: 1_000_000 },
+  // The database counts at most 1,000 query embeddings a day per account
+  // (record_search_embedding, USE-100): a cap above it could embed queries
+  // it would not count.
+  dailyEmbedCap: { max: 1000 },
 } as const;
 
 export class SearchConfigError extends Error {
   constructor() {
     super(
-      "SEARCH_MIN_SIMILARITY must be a number from 0 to 1; SEARCH_STRONG_SIMILARITY a number from 0 to 1 above SEARCH_MIN_SIMILARITY; SEARCH_DAILY_EMBED_CAP a whole number from 0 to 1000000; SEARCH_EMBED_TIMEOUT_MS a whole number from 100 to 5000.",
+      "SEARCH_MIN_SIMILARITY must be a number from 0 to 1; SEARCH_STRONG_SIMILARITY a number from 0 to 1 above SEARCH_MIN_SIMILARITY; SEARCH_DAILY_EMBED_CAP a whole number from 0 to 1000; SEARCH_EMBED_TIMEOUT_MS a whole number from 100 to 5000.",
     );
     this.name = "SearchConfigError";
   }

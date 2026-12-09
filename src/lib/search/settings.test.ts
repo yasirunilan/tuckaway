@@ -76,7 +76,7 @@ describe("the meaning half, from settings", () => {
     expect(meaning.embedder.model).toBe("fake/embed-v2");
     expect(meaning.settings).toEqual({ ...DEFAULT_SEARCH_SETTINGS, minSimilarity: 0.4 });
     // The ceiling's settings come with it: the default ceilings, the default describe model's prices, the fake embed's 0.
-    expect(meaning.budget).toEqual({ userCeilingUsd: 0.1, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
+    expect(meaning.budget).toEqual({ userCeilingUsd: 0.1, appCeilingUsd: 1, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
     expect((await meaning.embedder.embed("car", { maxRetries: 0 }))?.embedding).toHaveLength(64);
   });
 
@@ -115,6 +115,18 @@ describe("the meaning half, from settings", () => {
     expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_PER_USER_USD: "0.01" })).toBe(true);
   });
 
+  it("sends none when the whole app's daily AI ceiling is 0, or in the wrong form (USE-100)", () => {
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_APP_USD: "0" })).toBe(false);
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_APP_USD: "1e3" })).toBe(false);
+    expect(meaningFromEnv({ AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_APP_USD: "1e3" }).state).toBe("config_error");
+    expect(searchSendsQueries({ AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_APP_USD: "0.01" })).toBe(true);
+  });
+
+  it("takes no daily embed cap above the 1,000 query embeddings the database counts (USE-100)", () => {
+    expect(meaningFromEnv({ AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "1000" }).state).toBe("on");
+    expect(meaningFromEnv({ AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "1001" }).state).toBe("config_error");
+  });
+
   // The Settings line and search itself must agree: run a real search for each
   // setting, nothing spent and nothing counted, and see whether the embedder is asked.
   it.each([
@@ -125,6 +137,7 @@ describe("the meaning half, from settings", () => {
     ["a cap of 0", { AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "0" }],
     ["a ceiling of 0", { AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_PER_USER_USD: "0" }],
     ["a cap of 0 and a ceiling of 0", { AI_EMBED_PROVIDER: "fake", SEARCH_DAILY_EMBED_CAP: "0", AI_DAILY_CEILING_PER_USER_USD: "0" }],
+    ["the whole app's ceiling at 0", { AI_EMBED_PROVIDER: "fake", AI_DAILY_CEILING_APP_USD: "0" }],
   ])("agrees with search itself, with %s", async (_, env: Record<string, string>) => {
     const meaning = meaningFromEnv(env);
     let asked = 0;

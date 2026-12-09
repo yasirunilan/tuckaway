@@ -47,6 +47,7 @@ async function Settings() {
         secondStep={page.secondStep}
         signedInAt={page.signedInAt}
         serverNow={page.loadedAt}
+        budget={page.budget}
       />
     </>
   );

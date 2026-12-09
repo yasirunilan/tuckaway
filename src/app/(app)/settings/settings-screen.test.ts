@@ -672,3 +672,49 @@ describe("sign out everywhere", () => {
     expect(html).toContain(">Sign out</button>");
   });
 });
+
+// USE-100: the reading notice in Settings (docs/DESIGN.md, "Limits", section
+// 6): home's words for off, credit, app and user, after Export and before
+// Capture tokens, until the Limits section holds it.
+describe("the reading notice", () => {
+  const RESUMES = "2026-12-07T00:00:00.000Z";
+  const app = { spentUsd: 0.02, ceilingUsd: 0.1, paused: "app" as const, resumesAt: RESUMES };
+  const drawn = (budget: unknown) =>
+    withoutFormScript(
+      renderToStaticMarkup(
+        createElement(
+          SaveProvider,
+          { initial: INITIAL_SAVE_STATE },
+          createElement(SettingsScreen, {
+            owner: OWNER,
+            email: "owner@example.com",
+            initial: [],
+            skipAiByDefault: false,
+            searchSendsQueries: false,
+            secondStep: { on: false, since: null },
+            signedInAt: null,
+            serverNow: NOW,
+            budget: budget as Parameters<typeof SettingsScreen>[0]["budget"],
+          }),
+        ),
+      ),
+    );
+
+  it("says reading is paused for everyone, with no amount, between Export and Capture tokens", () => {
+    const html = drawn(app);
+    expect(html).toContain("Reading is paused for everyone</p>");
+    expect(html).toContain(
+      "Everyone using this Tuckaway shares one daily AI limit, and it has been reached. The pause can end sooner if that limit is raised. What you save is kept and read after that, with nothing for you to do.",
+    );
+    expect(html.indexOf("Reading is paused for everyone")).toBeGreaterThan(html.indexOf('id="export-heading"'));
+    expect(html.indexOf("Reading is paused for everyone")).toBeLessThan(html.indexOf('id="tokens-heading"'));
+  });
+
+  it("shows the user's own pause, credit and off, and not the pauses of imports", () => {
+    expect(drawn({ ...app, spentUsd: 0.1, paused: "user" })).toContain("Reading is paused</p>");
+    expect(drawn({ ...app, paused: "credit", resumesAt: null })).toContain("this Tuckaway&#x27;s AI credit has run out.");
+    expect(drawn({ ...app, paused: "off", resumesAt: null })).toContain("Reading is turned off");
+    for (const paused of ["imports", "app_imports"]) expect(drawn({ ...app, paused })).not.toContain("Reading imported images");
+    expect(drawn(null)).not.toContain("Reading is");
+  });
+});

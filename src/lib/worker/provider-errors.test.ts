@@ -142,6 +142,13 @@ function memoryQueue(count: number) {
     async checkBudget() {
       return "open";
     },
+    // USE-100: the admission is the user's check here; the whole app has room.
+    async admitJob(job, pending, budget, line) {
+      return queue.checkBudget(job, pending, budget, line);
+    },
+    async checkApp() {
+      return "open";
+    },
     async recordCredit() {},
   };
   return {
@@ -432,14 +439,17 @@ describe("the AI Gateway's daily budget, once reached", () => {
     AI_EMBED_API_KEY: key,
   };
 
-  it("leaves every item waiting with no attempt used, records the credit as out for the job's user, and stops the run", async () => {
+  // USE-100: the owner's decision of 9 December 2026. The record is the
+  // gateway's budget, not credit: people see "Reading is paused for
+  // everyone", with no time.
+  it("leaves every item waiting with no attempt used, records the gateway's budget as reached for the job's user, and stops the run", async () => {
     const reply = { error: { message: "fake: budget reached", type: "quota_for_entity_exceeded" } };
     const requests = vi.fn(async () => new Response(JSON.stringify(reply), { status: 402, headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", requests);
     const memory = memoryQueue(3);
-    const recorded: { out: boolean; userId: string }[] = [];
+    const recorded: { out: boolean; quota?: true; userId: string }[] = [];
     memory.queue.recordCredit = async (state) => {
-      recorded.push({ out: state.out, userId: state.job.userId });
+      recorded.push({ out: state.out, ...(state.quota ? { quota: state.quota } : {}), userId: state.job.userId });
     };
     const { result, lines } = run(memory, createAiAdapterFromConfig(readAiConfig(gatewayJobs)));
 
@@ -449,9 +459,9 @@ describe("the AI Gateway's daily budget, once reached", () => {
     expect(lines.filter((line) => line.event === "config_probe")).toEqual([]);
     expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0 && job.dueAt === 0 && job.configAnswers === 0)).toBe(true);
     expect(memory.usage).toEqual({ input: 0, output: 0, embedding: 0 });
-    expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "account" }]);
-    // The record behind every user's "AI credit has run out" notice.
-    expect(recorded).toEqual([{ out: true, userId: USER }]);
-    expect(lines).toContainEqual({ event: "ai_credit", outcome: "out" });
+    expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "quota" }]);
+    // The record behind every user's "Reading is paused for everyone" notice.
+    expect(recorded).toEqual([{ out: true, quota: true, userId: USER }]);
+    expect(lines).toContainEqual({ event: "ai_credit", outcome: "quota" });
   });
 });

@@ -253,7 +253,9 @@ describe("the rest of the schema", () => {
   // cross-account tests for the function. One entry per line, in
   // alphabetical order.
   const SERVICE_FUNCTIONS = [
+    "ai_admit_job",
     "ai_budget_for_job",
+    "ai_check_app",
     "capture_id_deleted",
     "capture_with_token",
     "claim_embed_jobs",
@@ -267,6 +269,7 @@ describe("the rest of the schema", () => {
     "list_orphan_files",
     "orphan_file_owners",
     "record_ai_credit",
+    "record_ai_quota",
     "release_job",
     "verify_capture_token",
   ];

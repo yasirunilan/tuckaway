@@ -19,7 +19,7 @@ const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0
 const ALICE = uuid(901);
 const BOB = uuid(902);
 
-const BUDGET: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
+const BUDGET: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
 
 // Spend today, in describe input tokens: at $1 per million, 240,000 is $0.24.
 const AT_80 = 240_000;
@@ -92,6 +92,13 @@ function memoryQueue(jobs: { userId: string; priority: 0 | 1 }[], spend: Record<
     async checkBudget(job, _pending, budget, line) {
       checks.push({ userId: job.userId, priority: job.priority, line });
       return verdictFor(spend[job.userId] ?? 0, budget, line);
+    },
+    // USE-100: the admission is the user's check here; the whole app has room.
+    async admitJob(job, pending, budget, line) {
+      return queue.checkBudget(job, pending, budget, line);
+    },
+    async checkApp() {
+      return "open";
     },
     async recordCredit() {},
   };

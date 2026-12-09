@@ -15,8 +15,8 @@ const SENTINEL = "SENTINEL-c0ffee";
 type Stored = { owner: string; skipAi: boolean };
 
 /** $1 a million tokens of every kind, and $0.30 a user. */
-const CEILINGS: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
-const usageRow = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false, ...change });
+const CEILINGS: BudgetSettings = { userCeilingUsd: 0.3, prices: { describeInput: 1, describeOutput: 1, embed: 1 }, appCeilingUsd: 1000, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } };
+const usageRow = (change: Record<string, unknown> = {}) => ({ input_tokens: 0, output_tokens: 0, embedding_tokens: 0, credit_out: false, app_paused: false, app_held_imports: false, app_quota: false, ...change });
 type CheckRow = { pending: number; ready: number; failed: number; run: boolean };
 
 /**

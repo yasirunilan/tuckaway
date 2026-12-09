@@ -76,6 +76,13 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
     async checkBudget() {
       return "open";
     },
+    // USE-100: the admission is the user's check here; the whole app has room.
+    async admitJob(job, pending, budget, line) {
+      return queue.checkBudget(job, pending, budget, line);
+    },
+    async checkApp() {
+      return "open";
+    },
     async recordCredit() {},
     ...overrides,
   };

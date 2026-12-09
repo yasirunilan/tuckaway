@@ -1,13 +1,13 @@
 import { embedSettingsGiven, readDescribeModel, readEmbedModel } from "./config";
 import { defaultDescribePrice, defaultEmbedPrice, TYPICAL_IMPORTED_IMAGE_TOKENS, type DescribePrice, type ItemTokens } from "./prices";
 
-// The daily AI ceiling (USE-38): one for each user, never one for the whole
-// deployment (the owner's decision of 6 December 2026: one user's spending
-// must never block another's). Its settings, and the arguments the database
-// checks take. Spend is money, worked out from the user's own token counters
-// for the UTC day and the prices here. The check is made by the worker
-// (`Queue.checkBudget`) and by search (`ai_budget_for_me`), before each paid
-// call. `spend >= ceiling` means stop, so a ceiling of 0 turns paid calls off.
+// The daily AI ceilings: one for each user (USE-38), and since USE-100 one
+// for the whole app (the owner's decision of 9 December 2026). Their
+// settings, and the arguments the database checks take. Spend is money,
+// worked out from the token counters for the UTC day and the prices here.
+// The checks are made by the worker (`Queue.checkBudget`) and by search
+// (`ai_budget_for_me`), before each paid call. `spend >= ceiling` means stop,
+// so a ceiling of 0 turns paid calls off.
 
 export type BudgetPrices = {
   /** US dollars per million describe input tokens. */
@@ -21,6 +21,8 @@ export type BudgetPrices = {
 export type BudgetSettings = {
   /** US dollars one user may spend in a UTC day. */
   userCeilingUsd: number;
+  /** US dollars all users together may spend in a UTC day (USE-100). */
+  appCeilingUsd: number;
   prices: BudgetPrices;
   /**
    * The tokens of a typical imported screenshot, for the import estimate
@@ -33,10 +35,14 @@ export type BudgetSettings = {
 /** What a check found. `user`: the user's own ceiling is reached. */
 export type BudgetVerdict = "open" | "user";
 
-/** $0.10 an account a day: the owner's number of 9 December 2026, for many accounts (USE-100, USE-117). It was $0.30 for one owner. */
-export const DEFAULT_CEILINGS_USD = { perUser: 0.1 } as const;
+/**
+ * $0.10 an account a day, and $1.00 a day for the whole app: the owner's
+ * numbers of 9 December 2026, for many accounts (USE-100, USE-117). The
+ * per-account one was $0.30 for one owner.
+ */
+export const DEFAULT_CEILINGS_USD = { perUser: 0.1, app: 1 } as const;
 
-/** The largest value any of the four settings takes. The database refuses anything larger. */
+/** The largest value any of the five settings takes. The database refuses anything larger. */
 export const BUDGET_SETTING_MAX = 1000;
 
 /**
@@ -48,6 +54,7 @@ export const CEILING_DECIMALS = 4;
 
 export const BUDGET_SETTINGS = [
   "AI_DAILY_CEILING_PER_USER_USD",
+  "AI_DAILY_CEILING_APP_USD",
   "AI_DESCRIBE_INPUT_PRICE_PER_MTOK",
   "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK",
   "AI_EMBED_PRICE_PER_MTOK",
@@ -64,7 +71,7 @@ export class BudgetConfigError extends Error {
   readonly setting: string;
   constructor(setting: BudgetSettingName) {
     super(
-      setting === "AI_DAILY_CEILING_PER_USER_USD"
+      setting === "AI_DAILY_CEILING_PER_USER_USD" || setting === "AI_DAILY_CEILING_APP_USD"
         ? `${setting} must be a plain decimal from 0 to ${BUDGET_SETTING_MAX} with at most ${CEILING_DECIMALS} decimal places.`
         : `${setting} is not a valid budget setting.`,
     );
@@ -98,7 +105,7 @@ function readAmount(env: Record<string, string | undefined>, name: BudgetSetting
 }
 
 /**
- * The four budget settings. A price left blank takes the default for the
+ * The five budget settings. A price left blank takes the default for the
  * configured model; a model with no default needs its price stated. The
  * embed price is read only when embeddings are on. Throws `BudgetConfigError`.
  */
@@ -122,6 +129,7 @@ export function readBudgetSettings(env: Record<string, string | undefined> = pro
   }
   return {
     userCeilingUsd: readAmount(env, "AI_DAILY_CEILING_PER_USER_USD", DEFAULT_CEILINGS_USD.perUser, CEILING_DECIMALS),
+    appCeilingUsd: readAmount(env, "AI_DAILY_CEILING_APP_USD", DEFAULT_CEILINGS_USD.app, CEILING_DECIMALS),
     prices: {
       describeInput: readAmount(env, "AI_DESCRIBE_INPUT_PRICE_PER_MTOK", describe?.input ?? null),
       describeOutput: readAmount(env, "AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK", describe?.output ?? null),
