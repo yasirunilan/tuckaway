@@ -2,7 +2,7 @@
 .env
 .env.*
 !.env.example
-*.pem
+*.[pP][eE][mM]
 .claude/settings.local.json
 .claude/worktrees/
 
@@ -31,9 +31,12 @@ supabase/.branches/
 !/android/twa-manifest.example.json
 !/android/twa-manifest.test.ts
 twa-manifest.json
-*.keystore
-*.jks
-*.p12
-*.aab
-*.apk
-*.idsig
+# Key and build files in any letter case: git matches these patterns
+# case-sensitively wherever core.ignoreCase is off, as on Linux (USE-97).
+*.[kK][eE][yY][sS][tT][oO][rR][eE]
+*.[jJ][kK][sS]
+*.[pP]12
+*.[pP][fF][xX]
+*.[aA][aA][bB]
+*.[aA][pP][kK]
+*.[iI][dD][sS][iI][gG]
