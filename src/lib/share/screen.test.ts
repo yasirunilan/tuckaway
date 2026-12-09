@@ -14,7 +14,7 @@ describe("the not-saved states", () => {
     [
       "too_large",
       "This image is too large",
-      "Nothing was saved. Images can be up to 10 MB after they are made smaller, and this one can't be made small enough on this phone.",
+      "Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone.",
       false,
       "home",
       true,

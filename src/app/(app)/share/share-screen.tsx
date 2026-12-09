@@ -26,9 +26,6 @@ import { ItemRow } from "../item-row";
 // src/lib/share/screen.ts. What was shared is drawn as text only, never in
 // an attribute, the title or a live region (threat 17).
 
-// Public by design: it is the address the browser uploads to. See ../add-control.tsx.
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-
 /** What the page holds of the share, in memory, for as long as it is shown. */
 type Shared = {
   what: Interpretation;
@@ -81,7 +78,6 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       id: shareId,
       owner,
       fetcher: (input, init) => fetch(input, init),
-      storageBase: STORAGE_BASE,
       // Made ready once, and the same bytes sent on every try.
       image: async () => (prepared.current ??= entry.file ? await prepareImage(entry.file, shrinkImage) : { ok: false, cause: "unsupported_type" }),
     });

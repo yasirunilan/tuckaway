@@ -56,15 +56,20 @@ export type CaptureContext = {
    * may not save at all.
    */
   insertItem(row: NewItem): Promise<Inserted>;
-  /** A link that can create one file at exactly this path. `exists`: a file is already there. */
-  createUploadUrl(path: string): Promise<{ url: string } | "exists">;
+  /**
+   * Store one image's bytes at exactly this path, in one request, never
+   * over a file already there (USE-101). `exists`: a file is already there.
+   * Throws `CaptureBackendError("store")` when storage refuses it otherwise,
+   * the account's space included.
+   */
+  storeFile(path: string, bytes: Uint8Array, contentType: string): Promise<"stored" | "exists">;
   /** True when `id` is one of the caller's own deleted items (USE-45): no file may be uploaded for it again. */
   idDeleted(id: string): Promise<boolean>;
   /** What storage holds at this path, or null when there is no file the caller can see. */
   fileInfo(path: string): Promise<StoredFile | null>;
   /**
    * The space the caller's files use and its limit (USE-101), or null when
-   * it could not be read. Only for the upload link's check, which is a
+   * it could not be read. Only for the upload route's check, which is a
    * courtesy: the trigger on storage.objects holds the limit. Never throws.
    */
   fileSpace(): Promise<FileSpace | null>;
@@ -72,7 +77,7 @@ export type CaptureContext = {
 
 /** Thrown when the database or storage answers in a way capture cannot use. Carries nothing from the answer. */
 export class CaptureBackendError extends Error {
-  constructor(readonly step: "insert" | "lookup" | "sign" | "file_info") {
+  constructor(readonly step: "insert" | "lookup" | "store" | "file_info") {
     super(`capture backend failed: ${step}`);
     this.name = "CaptureBackendError";
   }
@@ -116,6 +121,9 @@ export function limitFromDetail(detail: unknown): number | null {
 // answered by now is not going to in time for "saved in under a second", so
 // give up and say so.
 export const BACKEND_TIMEOUT_MS = 5000;
+// Storing an image sends up to MAX_FILE_BYTES from the app's region to
+// storage's, which is longer than a small write.
+export const STORE_TIMEOUT_MS = 15_000;
 
 /**
  * Give up on a storage call after `ms`. The storage client takes no abort
@@ -145,16 +153,18 @@ function storageStatus(error: unknown): string {
  * the folder policy to both calls. A context built on any other client must
  * check that the path is inside the right folder before it calls these.
  */
-export function storageSteps(supabase: SupabaseClient, timeoutMs: number): Pick<CaptureContext, "createUploadUrl" | "fileInfo"> {
+export function storageSteps(supabase: SupabaseClient, timeoutMs: number, storeTimeoutMs: number = STORE_TIMEOUT_MS): Pick<CaptureContext, "storeFile" | "fileInfo"> {
   return {
-    async createUploadUrl(path) {
-      // `upsert` is never set, so the link cannot overwrite.
-      const { data, error } = await within(supabase.storage.from(BUCKET).createSignedUploadUrl(path), timeoutMs, "sign");
+    async storeFile(path, bytes, contentType) {
+      // `upsert` is never set, so a file already there is never overwritten.
+      // The bytes go up in one request, which storage records with its size
+      // in one transaction: the account's space is held there (USE-101).
+      const { error } = await within(supabase.storage.from(BUCKET).upload(path, bytes, { contentType, upsert: false }), storeTimeoutMs, "store");
       if (error) {
         if (storageStatus(error) === "409") return "exists";
-        throw new CaptureBackendError("sign");
+        throw new CaptureBackendError("store");
       }
-      return { url: data.signedUrl };
+      return "stored";
     },
 
     async fileInfo(path) {
@@ -198,7 +208,7 @@ function storedSkipAi(row: unknown): boolean | null {
  * Errors from the database and storage are never passed on or logged: Postgres
  * puts the failing row, note text included, into its error details.
  */
-export function sessionContext(userId: string, supabase: SupabaseClient, timeoutMs: number = BACKEND_TIMEOUT_MS): CaptureContext {
+export function sessionContext(userId: string, supabase: SupabaseClient, timeoutMs: number = BACKEND_TIMEOUT_MS, storeTimeoutMs: number = STORE_TIMEOUT_MS): CaptureContext {
   return {
     auth: "session",
     userId,
@@ -238,7 +248,7 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
 
     async fileSpace() {
       // my_limits() answers for auth.uid() only. A failure is not passed on:
-      // the link is then signed, and storage's trigger decides.
+      // the image is then sent, and storage's trigger decides.
       try {
         const { data, error } = await supabase.rpc("my_limits").abortSignal(AbortSignal.timeout(timeoutMs));
         return error ? null : fileSpaceOf(data);
@@ -247,8 +257,8 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
       }
     },
 
-    // Signed and looked up with the user's own rights: storage applies the
+    // Stored and looked up with the user's own rights: storage applies the
     // folder policy to both.
-    ...storageSteps(supabase, timeoutMs),
+    ...storageSteps(supabase, timeoutMs, storeTimeoutMs),
   };
 }

@@ -96,12 +96,19 @@ async function once502<T extends { error: unknown }>(call: () => Promise<T>): Pr
   return String(status) === "502" ? call() : first;
 }
 
-/** An upload through a link signed with `user`'s own session, as the app's add sheet makes it. */
-async function linkUpload(user: TestUser, size: number, path = newPath(user)) {
-  const signed = await once502(() => user.client.storage.from("items").createSignedUploadUrl(path));
-  if (signed.error) return { path, error: signed.error, step: "sign" as const };
-  const put = await once502(() => user.client.storage.from("items").uploadToSignedUrl(path, signed.data.token, bytes(size), { contentType: "image/png" }));
-  return { path, error: put.error, step: "put" as const };
+/** An image's bytes to the app's upload route with `user`'s session, as the add sheet sends them (USE-101). */
+function imageRequest(user: TestUser, size: number, id: string = randomUUID()): Request {
+  return new Request(`http://localhost:3000/api/capture/upload?id=${id}`, {
+    method: "POST",
+    headers: { ...PAGE_HEADERS, "content-type": "image/png", "x-tuckaway-account": user.id },
+    body: new Uint8Array(size),
+  });
+}
+
+/** An upload through the app, as the add sheet makes it: its path, status and reply. */
+async function appUpload(user: SessionUser, size: number, id: string = randomUUID()) {
+  const response = await withJar(user.jar, () => uploadRoute(imageRequest(user, size, id)));
+  return { path: `${user.id}/${id}.png`, status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
 /** An upload straight to storage with `user`'s own session, without the app. */
@@ -113,13 +120,6 @@ const rowExists = async (path: string) => (await sql`select 1 from storage.objec
 /** Storage's answer to the trigger's refusal: a database error naming TS001. */
 const refusedForSpace = (error: unknown) => expect(String((error as { message?: unknown } | null)?.message)).toContain("TS001");
 
-function pageRequest(path: string, body: unknown, user: TestUser): Request {
-  return new Request(`http://localhost:3000${path}`, {
-    method: "POST",
-    headers: { ...PAGE_HEADERS, "content-type": "application/json", "x-tuckaway-account": user.id },
-    body: JSON.stringify(body),
-  });
-}
 
 describe("the limit itself", () => {
   it("is the owner's decided 25 MB, which is 25 x 1024 x 1024 bytes, held in the database", () => {
@@ -128,20 +128,19 @@ describe("the limit itself", () => {
 });
 
 describe("uploads at the limit", () => {
-  it("refuses A's upload link past the limit at storage, keeping no row, while B uploads", async () => {
+  it("refuses A's upload through the app past the limit, keeping nothing, while B uploads", async () => {
     await standAt(a, max - 1000);
-    const over = await linkUpload(a, 1001);
-    expect(over.step).toBe("put");
-    refusedForSpace(over.error);
+    const over = await appUpload(a, 1001);
+    expect(over.status).toBe(429);
+    expect(over.body).toMatchObject({ error: "storage_full", limitBytes: max });
     expect(await rowExists(over.path)).toBe(false);
     expect(await used(a)).toBe(max - 1000);
 
     // Positive cases: exactly filling the space is allowed, and B is untouched by A.
-    const exact = await linkUpload(a, 1000);
-    expect(exact.error).toBeNull();
+    const exact = await appUpload(a, 1000);
+    expect(exact.status).toBe(201);
     expect(await used(a)).toBe(max);
-    const other = await linkUpload(b, 1000);
-    expect(other.error).toBeNull();
+    expect((await appUpload(b, 1000)).status).toBe(201);
   });
 
   it("refuses a direct upload with A's own session past the limit", async () => {
@@ -153,22 +152,10 @@ describe("uploads at the limit", () => {
     expect(await used(a)).toBe(max);
   });
 
-  it("refuses to sign a link for an account already at its limit", async () => {
-    await standAt(a, max);
-    const signed = await once502(() => a.client.storage.from("items").createSignedUploadUrl(newPath(a)));
-    refusedForSpace(signed.error);
-    // B signs.
-    expect((await b.client.storage.from("items").createSignedUploadUrl(newPath(b))).error).toBeNull();
-  });
-
-  it("refuses a file the service key uploads into A's folder (a capture token's link), counting it for A only", async () => {
+  it("counts a file the service key stores in A's folder (a capture token's upload) for A only, and refuses it past the limit", async () => {
     await standAt(a, max - 100);
     const before = await used(b);
-    const path = newPath(a);
-    const signed = await admin.storage.from("items").createSignedUploadUrl(path);
-    expect(signed.error).toBeNull();
-    const put = await admin.storage.from("items").uploadToSignedUrl(path, signed.data!.token, bytes(100), { contentType: "image/png" });
-    expect(put.error).toBeNull();
+    expect((await once502(() => admin.storage.from("items").upload(newPath(a), bytes(100), { contentType: "image/png" }))).error).toBeNull();
     expect(await used(a)).toBe(max);
     expect(await used(b)).toBe(before);
     refusedForSpace((await once502(() => admin.storage.from("items").upload(newPath(a), bytes(1), { contentType: "image/png" }))).error);
@@ -200,18 +187,16 @@ describe("uploads sent at the same moment", () => {
     }
   });
 
-  it("store no more than the limit through upload links signed beforehand", async () => {
+  it("store no more than the limit through the app: each sees room, two are kept, the rest are told storage_full", async () => {
     const size = 200 * 1024;
     await standAt(a, max - 2 * size);
-    // All five links are signed while there is room, then the bytes are sent together.
-    const links = await Promise.all(Array.from({ length: 5 }, async () => {
-      const path = newPath(a);
-      const signed = await a.client.storage.from("items").createSignedUploadUrl(path);
-      if (signed.error) throw new Error(`sign: ${signed.error.message}`);
-      return { path, token: signed.data.token };
-    }));
-    const results = await Promise.all(links.map((link) => a.client.storage.from("items").uploadToSignedUrl(link.path, link.token, bytes(size), { contentType: "image/png" })));
-    expect(results.filter((result) => result.error === null)).toHaveLength(2);
+    const results = await Promise.all(Array.from({ length: 5 }, () => appUpload(a, size)));
+    expect(results.filter((result) => result.status === 201)).toHaveLength(2);
+    for (const refused of results.filter((result) => result.status !== 201)) {
+      expect(refused.status).toBe(429);
+      expect(refused.body).toMatchObject({ error: "storage_full" });
+      expect(await rowExists(refused.path)).toBe(false);
+    }
     expect(await used(a)).toBe(max);
   });
 });
@@ -219,8 +204,8 @@ describe("uploads sent at the same moment", () => {
 describe("what counts", () => {
   it("counts an upload that is never confirmed, and frees it once it is removed", async () => {
     const start = await used(a);
-    const unconfirmed = await linkUpload(a, 5000);
-    expect(unconfirmed.error).toBeNull();
+    const unconfirmed = await appUpload(a, 5000);
+    expect(unconfirmed.status).toBe(201);
     // No item names it, and it counts.
     expect((await sql`select 1 from public.items where file_path = ${unconfirmed.path}`).length).toBe(0);
     expect(await used(a)).toBe(start + 5000);
@@ -342,6 +327,52 @@ async function s3(user: TestUser, method: "POST" | "PUT", key: string, query: Re
 }
 
 const multipartRows = async (user: TestUser) => Number((await sql`select count(*) as n from storage.s3_multipart_uploads where bucket_id = 'items' and starts_with(key, ${`${user.id}/`})`)[0].n);
+
+/** Start a resumable upload through an upload link's signed route, as QA's probe did (PR #119, round 2). */
+async function tusSignedCreate(token: string, path: string, length: number) {
+  const response = await fetch(`${local.url}/storage/v1/upload/resumable/sign`, {
+    method: "POST",
+    headers: {
+      apikey: local.anonKey,
+      "x-signature": token,
+      "tus-resumable": "1.0.0",
+      "upload-length": String(length),
+      "upload-metadata": `bucketName ${b64("items")},objectName ${b64(path)},contentType ${b64("image/png")}`,
+    },
+  });
+  return { status: response.status, body: await response.text() };
+}
+
+describe("upload links, which open storage's signed resumable route (decision 116)", () => {
+  // QA's probe on PR #119, round 2: a link signed with a session, or with the
+  // service key as the token path's was, let a resumable upload keep about
+  // 41 MB of unfinished parts that no limit counted. No link is signed now.
+  it.each([
+    ["A's own session", () => a.client],
+    ["the service key", () => admin],
+  ])("refuses to sign an upload link for the items bucket with %s, so the signed resumable route never opens", async (_who, client) => {
+    const path = newPath(a);
+    const signed = await once502(() => client().storage.from("items").createSignedUploadUrl(path));
+    expect(signed.error).not.toBeNull();
+    expect(String(signed.error?.message)).toContain("TS002");
+    // Had a link been signed, this is what it would have opened: an
+    // unfinished upload outside every limit.
+    const started = await tusSignedCreate(signed.data?.token ?? "no-link-was-signed", path, 9 * 1024 * 1024);
+    expect(started.status).not.toBe(201);
+    expect(await rowExists(path)).toBe(false);
+  });
+
+  it("still lets the service key sign a link for another bucket, so the refusal above is the items bucket's own", async () => {
+    const bucket = `sign-probe-${randomUUID().slice(0, 8)}`;
+    expect((await admin.storage.createBucket(bucket, { public: false })).error).toBeNull();
+    try {
+      expect((await admin.storage.from(bucket).createSignedUploadUrl(`probe/${randomUUID()}.png`)).error).toBeNull();
+    } finally {
+      await admin.storage.emptyBucket(bucket);
+      await admin.storage.deleteBucket(bucket);
+    }
+  });
+});
 
 describe("uploads in parts, which storage keeps outside storage.objects until they finish", () => {
   it("refuses a resumable (TUS) upload into the items bucket at its start, with A's session and with the service key", async () => {
@@ -479,50 +510,65 @@ describe("capture_token_space", () => {
   });
 });
 
-describe("the app's answer before any bytes are sent", () => {
-  it("answers A's session 429 storage_full with the limit and gives no link, while B gets one", async () => {
+describe("the app's upload route", () => {
+  it("answers A's session 429 storage_full with the limit and stores nothing, while B stores", async () => {
     await standAt(a, max - 100);
-    const response = await withJar(a.jar, () => uploadRoute(pageRequest("/api/capture/upload", { contentType: "image/png", size: 101 }, a)));
-    expect(response.status).toBe(429);
-    expect(await response.json()).toEqual({
+    const over = await appUpload(a, 101);
+    expect(over.status).toBe(429);
+    expect(over.body).toEqual({
       error: "storage_full",
       message: "There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved.",
       limitBytes: max,
     });
-    // An image that exactly fits gets its link.
-    expect((await withJar(a.jar, () => uploadRoute(pageRequest("/api/capture/upload", { contentType: "image/png", size: 100 }, a)))).status).toBe(200);
-    expect((await withJar(b.jar, () => uploadRoute(pageRequest("/api/capture/upload", { contentType: "image/png", size: 101 }, b)))).status).toBe(200);
+    expect(await rowExists(over.path)).toBe(false);
+    // An image that exactly fits is stored.
+    expect((await appUpload(a, 100)).status).toBe(201);
+    expect((await appUpload(b, 101)).status).toBe(201);
   });
 
   it("answers storage_full, not a server error, for an account already at its limit", async () => {
     await standAt(a, max);
-    const response = await withJar(a.jar, () => uploadRoute(pageRequest("/api/capture/upload", { contentType: "image/png", size: 1 }, a)));
+    const response = await appUpload(a, 1);
     expect(response.status).toBe(429);
-    expect((await response.json()).error).toBe("storage_full");
+    expect(response.body.error).toBe("storage_full");
   });
 
-  it("answers a real capture token the same way, for its own owner only", async () => {
+  it("refuses an image over 4 MB before storing anything, by session and by token", async () => {
+    const over = await appUpload(a, 4 * 1024 * 1024 + 1);
+    expect(over.status).toBe(413);
+    expect(over.body.error).toBe("file_too_large");
+    expect(await rowExists(over.path)).toBe(false);
+    expect((await appUpload(a, 4 * 1024 * 1024)).status).toBe(201);
+  });
+
+  it("answers a real capture token the same way, storing in its own owner's folder only", async () => {
     const issued = await withJar(a.jar, () => createToken(a.id, "space"));
     if (!issued.ok) throw new Error(`issue: ${issued.error}`);
-    const ask = () =>
+    const ask = (size: number, id: string = randomUUID()) =>
       uploadRoute(
-        new Request("http://localhost:3000/api/capture/upload", {
+        new Request(`http://localhost:3000/api/capture/upload?id=${id}`, {
           method: "POST",
-          headers: { host: "localhost:3000", "content-type": "application/json", authorization: `Bearer ${issued.token}` },
-          body: JSON.stringify({ contentType: "image/png", size: 2048 }),
+          headers: { host: "localhost:3000", "content-type": "image/png", authorization: `Bearer ${issued.token}` },
+          body: new Uint8Array(size),
         }),
       );
     await standAt(b, max);
-    expect((await ask()).status).toBe(200);
+    const id = randomUUID();
+    const first = await ask(2048, id);
+    expect(first.status).toBe(201);
+    expect(await rowExists(`${a.id}/${id}.png`)).toBe(true);
+    expect(await rowExists(`${b.id}/${id}.png`)).toBe(false);
     await standAt(a, max - 2047);
-    const response = await ask();
+    const response = await ask(2048);
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: max });
+    const tooBig = await ask(4 * 1024 * 1024 + 1);
+    expect(tooBig.status).toBe(413);
   });
 
   it("still saves a link or a note for an account whose space is full", async () => {
     await standAt(a, max);
-    const response = await withJar(a.jar, () => uploadRoute(pageRequest("/api/capture/upload", { contentType: "image/png", size: 1 }, a)));
+    const response = await appUpload(a, 1);
     expect(response.status).toBe(429);
     const { error } = await a.client.from("items").insert({ kind: "note", user_note: "still fits", skip_ai: true });
     expect(error).toBeNull();

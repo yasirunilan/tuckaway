@@ -9,7 +9,7 @@ const context = (auth: CaptureContext["auth"], userId: string): CaptureContext =
   auth,
   userId,
   insertItem: async () => ({ outcome: "created", skipAi: null }),
-  createUploadUrl: async () => "exists",
+  storeFile: async () => "exists",
   idDeleted: async () => false,
   fileInfo: async () => null,
   fileSpace: async () => null,

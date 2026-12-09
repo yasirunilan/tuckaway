@@ -1,12 +1,15 @@
 import { z } from "zod";
 
-// The limits match the database checks on `items` and the settings of the
-// `items` storage bucket (supabase/migrations/20261204170000_initial_schema.sql).
-// The database and storage enforce them again; these copies exist so a bad
-// request gets a clear reason instead of a database error.
+import { MAX_FILE_BYTES, MAX_FILE_MB } from "./file-size";
+
+// The limits match the database checks on `items` (supabase/migrations/
+// 20261204170000_initial_schema.sql). The database enforces them again; these
+// copies exist so a bad request gets a clear reason instead of a database
+// error. The image size is the app's own cap (./file-size.ts), held by the
+// upload route; the bucket's own limit is larger.
 export const MAX_URL_LENGTH = 2048;
 export const MAX_NOTE_LENGTH = 10_000;
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export { MAX_FILE_BYTES };
 
 /** The file extension for each accepted image type. The client never names a file. */
 export const IMAGE_TYPES = {
@@ -33,8 +36,8 @@ export const VALIDATION_MESSAGES = {
   invalid_note: "The note must be text without invalid characters.",
   invalid_skip_ai: '"skipAi" must be true or false.',
   unsupported_file_type: "Only JPEG, PNG and WebP images can be saved.",
-  invalid_size: 'The "size" must be the file size in bytes, as a whole number above zero.',
-  file_too_large: "The image is larger than 10 MB.",
+  file_too_large: `The image is larger than ${MAX_FILE_MB}.`,
+  incomplete_body: "The image did not arrive whole. Send it again.",
   invalid_import: '"importId" must be a UUID, and is sent without "skipAi": an imported image follows its import.',
 } as const;
 
@@ -164,19 +167,35 @@ const captureSchema = z.discriminatedUnion(
   issue("invalid_kind"),
 );
 
-const uploadSchema = z.strictObject({
-  id,
-  contentType,
-  size: z
-    .number(issue("invalid_size"))
-    .check((context) => {
-      if (!Number.isSafeInteger(context.value) || context.value <= 0) fail(context, "invalid_size");
-      else if (context.value > MAX_FILE_BYTES) fail(context, "file_too_large");
-    }),
-});
-
 export type CaptureInput = z.infer<typeof captureSchema>;
-export type UploadInput = z.infer<typeof uploadSchema>;
+
+/**
+ * An image's upload (USE-101): its bytes are the request's body, its type the
+ * `Content-Type`, and the item id, when the client chose one, the query's
+ * only parameter, `id`. `bytes` is filled in by the handler once the body is
+ * read within MAX_FILE_BYTES.
+ */
+export type UploadInput = { id?: string; contentType: ImageType; bytes: Uint8Array };
+
+const uploadId = z.uuid(issue("invalid_id")).transform((value) => value.toLowerCase());
+
+/**
+ * The upload's id and type from its address and its `Content-Type` header.
+ * Any query parameter but one `id` is refused, as an unlisted field is in a
+ * JSON request. A type that is not one of the three images is refused: an
+ * HTML form cannot send one of them, which is half of the cross-site defence.
+ */
+export function parseUploadTarget(url: URL, contentTypeHeader: string | null): Parsed<Omit<UploadInput, "bytes">> {
+  const type = (contentTypeHeader ?? "").split(";")[0].trim().toLowerCase();
+  const parsedType = contentType.safeParse(type);
+  if (!parsedType.success) return { ok: false, code: "unsupported_file_type" };
+  const names = [...url.searchParams.keys()];
+  if (names.some((name) => name !== "id") || names.length > 1) return { ok: false, code: "unknown_field" };
+  const raw = url.searchParams.get("id");
+  if (raw === null) return { ok: true, value: { contentType: parsedType.data } };
+  const parsedId = uploadId.safeParse(raw);
+  return parsedId.success ? { ok: true, value: { id: parsedId.data, contentType: parsedType.data } } : { ok: false, code: "invalid_id" };
+}
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; code: ValidationCode };
 
@@ -205,6 +224,3 @@ export function parseCapture(body: unknown): Parsed<CaptureInput> {
   return parse(captureSchema, body);
 }
 
-export function parseUpload(body: unknown): Parsed<UploadInput> {
-  return parse(uploadSchema, body);
-}

@@ -156,14 +156,16 @@ type Who = { token: string } | { session: SessionUser };
 const ROUTES = { "/api/capture": captureRoute, "/api/capture/upload": uploadRoute } as const;
 
 /** One request the way the app receives it: through the proxy, then the route. */
-async function send(path: keyof typeof ROUTES, body: unknown, who: Who): Promise<Response> {
-  const headers = new Headers({ host: HOST, "content-type": "application/json" });
+async function send(path: keyof typeof ROUTES, body: unknown, who: Who, image?: { id: string; bytes: Uint8Array }): Promise<Response> {
+  // An image's upload (USE-101) carries its bytes, its type and its id.
+  const headers = new Headers({ host: HOST, "content-type": image ? "image/png" : "application/json" });
   if ("token" in who) headers.set("authorization", `Bearer ${who.token}`);
   else {
     headers.set("cookie", cookieHeader(who.session.jar));
     headers.set("origin", SITE);
   }
-  const request = new NextRequest(`${SITE}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const url = image ? `${SITE}${path}?id=${image.id}` : `${SITE}${path}`;
+  const request = new NextRequest(url, { method: "POST", headers, body: image ? (Buffer.from(image.bytes) as BodyInit) : JSON.stringify(body) });
   const gate = await proxy(request);
   if (gate.headers.get("x-middleware-next") !== "1") return gate;
   return withJar("session" in who ? who.session.jar : undefined, () => ROUTES[path](request));
@@ -359,16 +361,13 @@ describe("the confirm deadline", () => {
     const path = await upload(a, id);
     await age(path, "25 hours");
     expect((await confirm(id, { session: a })).status).toBe(409);
-    // While the old file is there, a new link for the same id is refused.
-    expect((await send("/api/capture/upload", { id, contentType: "image/png", size: PNG.length }, { session: a })).status).toBe(409);
+    // While the old file is there, a new upload for the same id is answered upload_exists.
+    expect((await send("/api/capture/upload", null, { session: a }, { id, bytes: PNG })).status).toBe(409);
 
     await sweep(scopedQueue([a]));
     expect(await stored(path)).toBe(false);
 
-    const reserved = await send("/api/capture/upload", { id, contentType: "image/png", size: PNG.length }, { session: a });
-    expect(reserved.status).toBe(200);
-    const { upload: link } = await reserved.json();
-    expect((await realFetch(link.url, { method: "PUT", headers: { "content-type": "image/png" }, body: PNG })).status).toBe(200);
+    expect((await send("/api/capture/upload", null, { session: a }, { id, bytes: PNG })).status).toBe(201);
     expect((await confirm(id, { session: a })).status).toBe(201);
     expect(await traces(id)).toEqual({ items: 1, jobs: 1, cleanups: 1 });
   });

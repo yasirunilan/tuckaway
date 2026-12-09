@@ -981,7 +981,7 @@ Not rendered.
 
 - **Removing a revoked token for good** is not designed. It belongs with the later issue for "delete what this token added", because deleting a token row loses the trace to the items it saved.
 - **A long list of revoked tokens** is shown in full. If it grows past a screen, a later issue can fold revoked rows behind a "Show revoked" button.
-- **An upload link issued just before a revoke** stays usable for up to two hours and can store one file that never becomes an item. The confirmation says saving stops "starting now", which is true for items. The owner may want this mentioned in the documentation rather than on the screen.
+- **An upload link issued just before a revoke** stayed usable for up to two hours and could store one file that never becomes an item. Since USE-101 no upload links are issued. The confirmation says saving stops "starting now", which is true for items. The owner may want this mentioned in the documentation rather than on the screen.
 
 ### Built in USE-17
 
@@ -1722,7 +1722,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What you shared | Outlined "Go to your items" only |
-| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 10 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
+| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
 | Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What you shared (first 6 lines) | Outlined "Go to your items" only |
 | Wrong type | error, "Not saved", `danger` | This can't be saved | Tuckaway saves links, text and images in JPEG, PNG or WebP. What was shared is none of these, so nothing was saved. | None | Outlined "Go to your items" only |
 | Several images | error, "Not saved", `danger` | One image at a time | Nothing was saved. Share each image on its own. | "3 images" with the first preview | Outlined "Go to your items" only |
@@ -1741,7 +1741,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
 - **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
 - **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
-- **Too large.** A file the phone cannot decode because of its size, or one still over 10 MB after shrinking. Shared screenshots are far below either limit.
+- **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
 
 ### The saved item and the privacy line
@@ -1973,7 +1973,7 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 ## Screenshot import (USE-24)
 
-The owner picks hundreds of existing screenshots at once and imports them. Each one is made smaller and has its location removed on the device, then goes straight to storage, as a single image save does. The architect's plan is in USE-24 ("Agent notes: architect's plan"); this section covers what the screens show and say.
+The owner picks hundreds of existing screenshots at once and imports them. Each one is made smaller and has its location removed on the device, then goes to the app, which stores it, as a single image save does (since USE-101; before, straight to storage). The architect's plan is in USE-24 ("Agent notes: architect's plan"); this section covers what the screens show and say.
 
 Stitch: Import - Start, Import - Running, Import - Paused, connection lost, Import - Finished with failures, Import - Interrupted import found, Import - Continue last import, Home - Importing, folded. All phone width, light theme. The other states are in the tables below, in words.
 
@@ -4921,7 +4921,7 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 **Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below). Not built yet: sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
-**Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. When storage itself refuses an image's bytes (another upload took the room after the link was given), the page asks the app for a link again with the same id and size, and shows `storage_full` only if the app answers it; nothing is uploaded again.
+**Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
 
 ### 0. Rules for every string
 
@@ -4969,7 +4969,7 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | Token reply | There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved. | | | |
 | Confirm finds no file and `my_limits()` is full (plan section 3) | The same words as above for that place | | | |
 
-* **Built in USE-101:** the last row is reached another way. The app answers `storage_full` before it gives a link, and when storage refuses the bytes the page asks for the link again, as said under "Built in USE-101" above; the confirm does not know the refused file's size, so it is not asked. Without `limitBytes` the add sheet leaves out " (25 MB)" and the share page's second sentence reads "There isn't enough space left for this image."
+* **Built in USE-101:** the last row is reached another way. The app takes the image's bytes and answers `storage_full` itself, before storing them or when storage refuses them, as said under "Built in USE-101" above; the confirm is never reached. Without `limitBytes` the add sheet leaves out " (25 MB)" and the share page's second sentence reads "There isn't enough space left for this image."
 
 ### 4. Import: what fits now, and continuing another day
 

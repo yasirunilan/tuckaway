@@ -1,3 +1,4 @@
+import { MAX_FILE_MB } from "@/lib/capture/file-size";
 import type { SaveOutcome } from "@/lib/save/client";
 
 import type { Refusal } from "./interpret";
@@ -50,7 +51,7 @@ const COPY: Record<FailCause, Copy> = {
   rejected: { heading: CANT, sentences: ["Tuckaway refused it, and trying again won't help."], showShared: true },
   too_large: {
     heading: "This image is too large",
-    sentences: ["Nothing was saved.", "Images can be up to 10 MB after they are made smaller, and this one can't be made small enough on this phone."],
+    sentences: ["Nothing was saved.", `Images can be up to ${MAX_FILE_MB} after they are made smaller, and this one can't be made small enough on this phone.`],
     showShared: true,
   },
   too_long: { heading: "This is too long to save", sentences: ["Nothing was saved.", "A note can be up to 10,000 characters and a link up to 2,048."], showShared: true },

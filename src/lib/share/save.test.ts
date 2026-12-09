@@ -13,8 +13,6 @@ import { saveShare, type Saveable } from "./save";
 const ROOT = process.cwd();
 const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
 const OWNER = "11111111-1111-4111-8111-111111111111";
-const STORAGE = "http://127.0.0.1:54321";
-const UPLOAD_URL = `${STORAGE}/storage/v1/object/upload/sign/items/u/${ID}.webp?token=t`;
 const SHRUNK: ShrunkImage = { blob: new Blob(["pixels"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
 
 type Call = { url: string; body: unknown };
@@ -31,6 +29,8 @@ function fakeFetch(replies: Response[]): { fetcher: Fetcher; calls: Call[] } {
 }
 
 const saved = (body: unknown = { id: ID, status: "saved" }) => Response.json(body, { status: 201 });
+// The app stored the image's bytes (USE-101).
+const uploaded = () => Response.json({ id: ID, status: "uploaded" }, { status: 201 });
 const ready: () => Promise<PreparedImage> = async () => ({ ok: true, image: SHRUNK });
 
 describe("a share's save at one of the account's limits (USE-102)", () => {
@@ -40,14 +40,13 @@ describe("a share's save at one of the account's limits (USE-102)", () => {
       "an image",
       { kind: "image" },
       [
-        Response.json({ id: ID, upload: { url: UPLOAD_URL, method: "PUT" } }),
-        new Response(null, { status: 200 }),
+        uploaded(),
         Response.json({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" }, { status: 429 }),
       ],
     ],
   ])("brings back the limit for %s, with its number, so the page can say it and not offer Try again", async (_what, what, replies) => {
     const { fetcher } = fakeFetch(replies);
-    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
+    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
   });
 });
 
@@ -59,11 +58,11 @@ describe("a share's save", () => {
     [
       "an image",
       { kind: "image" },
-      [Response.json({ id: ID, upload: { url: UPLOAD_URL, method: "PUT" } }), new Response(null, { status: 200 }), saved()],
+      [uploaded(), saved()],
     ],
   ])("of %s sends no skipAi, uses the share's id, and names the page's account", async (_what, what, replies) => {
     const { fetcher, calls } = fakeFetch(replies);
-    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: null });
+    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
     for (const call of calls) {
       if (call.body instanceof Blob) continue;
       expect(call.body).not.toHaveProperty("skipAi");
@@ -82,22 +81,22 @@ describe("a share's save", () => {
     ["x", null],
   ])("reads whether the item will be analyzed from the server's reply %j only when it says true or false", async (reply, stored) => {
     const { fetcher } = fakeFetch([saved(reply)]);
-    expect(await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: stored });
+    expect(await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: stored });
   });
 
   it("reads it from the confirm step of an image", async () => {
-    const { fetcher } = fakeFetch([Response.json({ id: ID, upload: { url: UPLOAD_URL, method: "PUT" } }), new Response(null, { status: 200 }), saved({ id: ID, status: "saved", skipAi: true })]);
-    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "saved", skipAi: true });
+    const { fetcher } = fakeFetch([uploaded(), saved({ id: ID, status: "saved", skipAi: true })]);
+    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: true });
   });
 
   it("passes on a refusal and never reports it as saved", async () => {
     const { fetcher } = fakeFetch([Response.json({ error: "account_changed" }, { status: 409 })]);
-    expect(await saveShare({ what: { kind: "link", url: "https://example.com/" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: ready })).toEqual({ outcome: "account_changed" });
+    expect(await saveShare({ what: { kind: "link", url: "https://example.com/" }, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "account_changed" });
   });
 
   it("uploads nothing for a picture that cannot be made ready", async () => {
     const { fetcher, calls } = fakeFetch([]);
-    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, storageBase: STORAGE, image: async () => ({ ok: false, cause: "too_large" }) });
+    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: async () => ({ ok: false, cause: "too_large" }) });
     expect(result).toEqual({ outcome: "unusable_image", cause: "too_large" });
     expect(calls).toEqual([]);
   });

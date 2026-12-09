@@ -191,7 +191,6 @@ async function reach(client: SupabaseClient, token: string, own: TestUser, other
   met["storage list"] = list.error ? "error" : `files ${list.data?.length}`;
   met["storage download"] = (await bucket.download(own.filePath)).error ? "error" : "ok";
   met["storage signed link"] = (await bucket.createSignedUrl(own.filePath, 60)).error ? "error" : "ok";
-  met["storage upload link"] = (await bucket.createSignedUploadUrl(`${own.id}/${fresh}.png`)).error ? "error" : "ok";
   const uploaded = await bucket.upload(`${own.id}/${fresh}.png`, PNG, { contentType: "image/png" });
   met["storage upload"] = uploaded.error ? "error" : "ok";
   if (!uploaded.error) await admin.storage.from("items").remove([`${own.id}/${fresh}.png`]);
@@ -317,12 +316,13 @@ describe("a session that has given only the email code (A1)", () => {
     const issued = await withJar(a.jar, () => tokens.createToken(a.id, "shortcut"));
     if (!issued.ok) throw new Error(`issue: ${issued.error}`);
     const id = randomUUID();
-    for (const [path, body, route] of [
-      ["/api/capture", { id, kind: "note", note: "from an email-code session" }, captureRoute],
-      ["/api/capture/upload", { id, contentType: "image/png", size: PNG.length }, uploadRoute],
+    // The upload carries the image itself (USE-101).
+    for (const [path, type, body, route] of [
+      ["/api/capture", "application/json", JSON.stringify({ id, kind: "note", note: "from an email-code session" }), captureRoute],
+      [`/api/capture/upload?id=${id}`, "image/png", "image bytes, not read before the session is", uploadRoute],
     ] as const) {
       const request = (headers: Record<string, string> = {}) =>
-        pageRequest(path, a1.jar, { method: "POST", headers: { host: "tuckaway.example", origin: SITE, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+        pageRequest(path, a1.jar, { method: "POST", headers: { host: "tuckaway.example", origin: SITE, "content-type": type, ...headers }, body });
       // Through the proxy: passed on, without the session's cookies.
       const gate = await proxy(request());
       expect(gate.headers.get("x-middleware-next")).toBe("1");

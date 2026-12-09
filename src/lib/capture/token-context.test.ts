@@ -35,9 +35,9 @@ beforeEach(() => {
     },
     storage: {
       from: (bucket: string) => ({
-        async createSignedUploadUrl(path: string) {
-          storageCalls.push(`sign ${bucket} ${path}`);
-          return { data: { signedUrl: `https://storage.invalid/${path}?token=t` }, error: null };
+        async upload(path: string, bytes: Uint8Array, options: { contentType?: string; upsert?: boolean }) {
+          storageCalls.push(`upload ${bucket} ${path} ${bytes.byteLength} ${options.contentType} upsert=${options.upsert}`);
+          return { data: { path }, error: null };
         },
         async info(path: string) {
           storageCalls.push(`info ${bucket} ${path}`);
@@ -116,9 +116,9 @@ describe("openTokenContext", () => {
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
   });
 
-  it("offers insert, upload link, file lookup, the deleted-id check and the space read, and nothing else", async () => {
+  it("offers insert, storing one image, file lookup, the deleted-id check and the space read, and nothing else", async () => {
     const ctx = await open();
-    expect(Object.keys(ctx!).sort()).toEqual(["auth", "createUploadUrl", "fileInfo", "fileSpace", "idDeleted", "insertItem", "userId"]);
+    expect(Object.keys(ctx!).sort()).toEqual(["auth", "fileInfo", "fileSpace", "idDeleted", "insertItem", "storeFile", "userId"]);
   });
 
   it("asks whether an id was deleted with the hash and the id only, never a user (USE-45)", async () => {
@@ -230,12 +230,12 @@ describe("saving with a token", () => {
 });
 
 describe("storage with a token", () => {
-  it("signs and looks up a path in the owner's folder", async () => {
+  it("stores, never over a file, and looks up a path in the owner's folder (USE-101: no upload link is signed)", async () => {
     const ctx = await open();
     const path = `${OWNER}/${ID}.png`;
-    expect(await ctx!.createUploadUrl(path)).toEqual({ url: expect.stringContaining(path) });
+    expect(await ctx!.storeFile(path, new Uint8Array(68), "image/png")).toBe("stored");
     expect(await ctx!.fileInfo(path)).toEqual({ size: 68, contentType: "image/png" });
-    expect(storageCalls).toEqual([`sign items ${path}`, `info items ${path}`]);
+    expect(storageCalls).toEqual([`upload items ${path} 68 image/png upsert=false`, `info items ${path}`]);
   });
 
   // The service key is not held to the folder rules, so this check is the rule.
@@ -248,18 +248,18 @@ describe("storage with a token", () => {
     ["an empty path", ""],
   ])("refuses %s without calling storage", async (_name, path) => {
     const ctx = await open();
-    await expect(ctx!.createUploadUrl(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx!.storeFile(path, new Uint8Array(1), "image/png")).rejects.toBeInstanceOf(CaptureBackendError);
     await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
     expect(storageCalls).toEqual([]);
   });
 
   // The worker's list: every spelling it refuses before a read is refused
-  // here before a link is signed or a file looked up. One rule, two callers.
+  // here before a file is stored or looked up. One rule, two callers.
   it.each(REFUSED_PATHS)("refuses %s, as the worker does, before any storage request", async (_name, path) => {
     replies.verify_capture_token = { data: PATH_OWNER, error: null };
     const ctx = await open();
     expect(ctx?.userId).toBe(PATH_OWNER);
-    await expect(ctx!.createUploadUrl(path)).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx!.storeFile(path, new Uint8Array(1), "image/png")).rejects.toBeInstanceOf(CaptureBackendError);
     await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
     expect(storageCalls).toEqual([]);
     // Only the token lookup reached the database.
@@ -270,9 +270,9 @@ describe("storage with a token", () => {
     replies.verify_capture_token = { data: PATH_OWNER, error: null };
     const ctx = await open();
     const path = `${PATH_OWNER}/${PATH_FILE}`;
-    await ctx!.createUploadUrl(path);
+    await ctx!.storeFile(path, new Uint8Array(1), "image/png");
     await ctx!.fileInfo(path);
-    expect(storageCalls).toEqual([`sign items ${path}`, `info items ${path}`]);
+    expect(storageCalls).toEqual([`upload items ${path} 1 image/png upsert=false`, `info items ${path}`]);
   });
 });
 

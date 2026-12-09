@@ -18,7 +18,7 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, fileSpaceOf, s
 //     that `verify_capture_token` returned for this hash.
 //
 // The client never leaves this module, and the context offers these things
-// only: insert one item, sign one upload link, look one file up, ask whether
+// only: insert one item, store one image, look one file up, ask whether
 // an id is one of the owner's deleted items, and read the owner's space used
 // and its limit (two numbers, USE-101). It cannot read item content, list,
 // change or delete anything.
@@ -156,9 +156,10 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
       return outcome === "conflict" || outcome === "upload_expired" ? { outcome } : { outcome, skipAi: null };
     },
 
-    async createUploadUrl(path) {
-      if (!ownFolder(path)) throw new CaptureBackendError("sign");
-      return storage.createUploadUrl(path);
+    async storeFile(path, bytes, contentType) {
+      // Into the token owner's folder only, checked before storage is asked.
+      if (!ownFolder(path)) throw new CaptureBackendError("store");
+      return storage.storeFile(path, bytes, contentType);
     },
 
     async idDeleted(id) {
@@ -175,7 +176,7 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
 
     async fileSpace() {
       // The owner comes from the token inside the database, never from here.
-      // A failure is not passed on: the link is then signed, and storage's
+      // A failure is not passed on: the image is then sent, and storage's
       // trigger decides.
       try {
         const { data, error } = await client.rpc("capture_token_space", { p_token_hash: tokenHash }).abortSignal(AbortSignal.timeout(timeoutMs));

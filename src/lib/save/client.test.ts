@@ -4,8 +4,6 @@ import { failureOf, saveImage, saveText, type Fetcher, type ImageSave, type Save
 import { fitWithin } from "./shrink";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
-const STORAGE = "http://127.0.0.1:54321";
-const UPLOAD_URL = `${STORAGE}/storage/v1/object/upload/sign/items/u/${ID}.webp?token=t`;
 
 type Call = { url: string; method?: string; type: string | null; body: unknown; account?: string | null };
 
@@ -31,7 +29,7 @@ function fakeFetch(replies: (Response | Error)[]): { fetcher: Fetcher; calls: Ca
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
 const image: ImageSave = { id: ID, blob: new Blob(["pixels"], { type: "image/webp" }), contentType: "image/webp", note: "", skipAi: false };
-const reserved = () => json(200, { id: ID, upload: { url: UPLOAD_URL, method: "PUT", contentType: "image/webp" } });
+const uploaded = () => json(201, { id: ID, status: "uploaded" });
 const outcome = async (result: Promise<SaveResult>) => (await result).outcome;
 
 describe("a save refused by one of the account's limits (USE-102)", () => {
@@ -61,9 +59,9 @@ describe("a save refused by one of the account's limits (USE-102)", () => {
   });
 
   it("brings back a limit met at an image's confirm, after the upload", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(429, { error: "item_limit", limit: 500 })]);
-    expect(await saveImage(fetcher, image, STORAGE)).toEqual({ outcome: "item_limit", limit: 500 });
-    expect(calls).toHaveLength(3);
+    const { fetcher, calls } = fakeFetch([uploaded(), json(429, { error: "item_limit", limit: 500 })]);
+    expect(await saveImage(fetcher, image)).toEqual({ outcome: "item_limit", limit: 500 });
+    expect(calls).toHaveLength(2);
   });
 });
 
@@ -145,94 +143,61 @@ describe("saveText", () => {
 });
 
 describe("saveImage", () => {
-  it("reserves, uploads straight to storage, then confirms", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, { id: ID, status: "saved", skipAi: true })]);
-    expect(await saveImage(fetcher, { ...image, note: "caption", skipAi: true }, STORAGE)).toEqual({ outcome: "saved", skipAi: true });
+  it("sends the bytes to the app, then confirms; nothing goes anywhere else (USE-101)", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, { id: ID, status: "saved", skipAi: true })]);
+    expect(await saveImage(fetcher, { ...image, note: "caption", skipAi: true })).toEqual({ outcome: "saved", skipAi: true });
     expect(calls).toEqual([
-      { url: "/api/capture/upload", method: "POST", type: "application/json", body: { id: ID, contentType: "image/webp", size: 6 } },
-      { url: UPLOAD_URL, method: "PUT", type: "image/webp", body: image.blob },
+      { url: `/api/capture/upload?id=${ID}`, method: "POST", type: "image/webp", body: image.blob },
       { url: "/api/capture", method: "POST", type: "application/json", body: { kind: "image", id: ID, contentType: "image/webp", skipAi: true, note: "caption" } },
     ]);
   });
 
   it("sends no note when the field was left blank", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, {})]);
-    await saveImage(fetcher, { ...image, note: "  \n" }, STORAGE);
-    expect(calls[2].body).not.toHaveProperty("note");
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, {})]);
+    await saveImage(fetcher, { ...image, note: "  \n" });
+    expect(calls[1].body).not.toHaveProperty("note");
   });
 
   it("leaves skipAi out of the confirm when it is not given, and reads what the server stored", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, { id: ID, status: "saved", skipAi: true })]);
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, { id: ID, status: "saved", skipAi: true })]);
     const unset: ImageSave = { id: ID, blob: image.blob, contentType: "image/webp", note: "" };
-    expect(await saveImage(fetcher, unset, STORAGE)).toEqual({ outcome: "saved", skipAi: true });
-    expect(calls[2].body).toEqual({ kind: "image", id: ID, contentType: "image/webp" });
+    expect(await saveImage(fetcher, unset)).toEqual({ outcome: "saved", skipAi: true });
+    expect(calls[1].body).toEqual({ kind: "image", id: ID, contentType: "image/webp" });
   });
 
   it("names the import in the confirm only, and never sends skipAi with it (USE-24)", async () => {
     const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, {})]);
-    await saveImage(fetcher, { ...image, skipAi: true, importId: IMPORT }, STORAGE);
-    expect(calls[0].body).toEqual({ id: ID, contentType: "image/webp", size: 6 });
-    expect(calls[2].body).toEqual({ kind: "image", id: ID, contentType: "image/webp", importId: IMPORT });
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, {})]);
+    await saveImage(fetcher, { ...image, skipAi: true, importId: IMPORT });
+    expect(calls[0].url).toBe(`/api/capture/upload?id=${ID}`);
+    expect(calls[1].body).toEqual({ kind: "image", id: ID, contentType: "image/webp", importId: IMPORT });
   });
 
-  it("goes straight to confirming when an earlier try already uploaded the file", async () => {
+  it("goes straight to confirming when an earlier try already stored the file", async () => {
     const { fetcher, calls } = fakeFetch([json(409, { error: "upload_exists" }), json(201, {})]);
-    expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("saved");
-    expect(calls.map((call) => call.url)).toEqual(["/api/capture/upload", "/api/capture"]);
+    expect(await outcome(saveImage(fetcher, image))).toBe("saved");
+    expect(calls.map((call) => call.url)).toEqual([`/api/capture/upload?id=${ID}`, "/api/capture"]);
   });
 
-  it.each([
-    ["another host", "https://evil.example/upload"],
-    ["a host that only starts the same", `${STORAGE}.evil.example/upload`],
-    ["a script address", "javascript:alert(1)"],
-    ["no address", undefined],
-  ])("never sends the image to %s", async (_what, url) => {
-    const { fetcher, calls } = fakeFetch([json(200, { id: ID, upload: { url, method: "PUT" } })]);
-    expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("failed");
+  it("does not confirm when the upload was refused", async () => {
+    const { fetcher, calls } = fakeFetch([json(413, { error: "file_too_large" })]);
+    expect(await outcome(saveImage(fetcher, image))).toBe("rejected");
     expect(calls).toHaveLength(1);
-  });
-
-  it("does not confirm when the upload was refused, and only asks the app whether it was the space (USE-101)", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 413 }), reserved()]);
-    expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("rejected");
-    // The third call asks for a link again, with the same id and size; nothing is uploaded or confirmed.
-    expect(calls.map((call) => call.url)).toEqual(["/api/capture/upload", UPLOAD_URL, "/api/capture/upload"]);
-    expect(calls[2].body).toEqual(calls[0].body);
-  });
-
-  it("does not take storage's own 401 for the end of the app's session", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 401 })]);
-    expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("refused");
-    expect(calls).toHaveLength(2);
-    expect(await outcome(saveImage(fakeFetch([reserved(), new Response(null, { status: 503 }), reserved()]).fetcher, image, STORAGE))).toBe("server");
-  });
-
-  it("keeps the upload's own failure when the question about space gets no answer", async () => {
-    const { fetcher } = fakeFetch([reserved(), new Response(null, { status: 500 }), new Error("offline")]);
-    expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("server");
   });
 
   describe("the account's space for images (USE-101)", () => {
     const full = () => json(429, { error: "storage_full", message: "m", limitBytes: 26214400 });
 
-    it("is told storage_full with the space when no link is given, and uploads nothing", async () => {
+    it("is told storage_full with the space, and confirms nothing", async () => {
       const { fetcher, calls } = fakeFetch([full()]);
-      expect(await saveImage(fetcher, image, STORAGE)).toEqual({ outcome: "storage_full", limitBytes: 26214400 });
+      expect(await saveImage(fetcher, image)).toEqual({ outcome: "storage_full", limitBytes: 26214400 });
       expect(calls).toHaveLength(1);
     });
 
-    it("names storage_full when storage refused the bytes because another upload took the room", async () => {
-      // Storage's 500 says nothing the app relies on; the app's answer to the same question does.
-      const { fetcher, calls } = fakeFetch([reserved(), json(500, { statusCode: "500", error: "DatabaseError" }), full()]);
-      expect(await saveImage(fetcher, image, STORAGE)).toEqual({ outcome: "storage_full", limitBytes: 26214400 });
-      expect(calls).toHaveLength(3);
-    });
-
-    it("never tries the upload again, even when the second answer is a new link", async () => {
-      const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 500 }), reserved()]);
-      expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("server");
-      expect(calls.filter((call) => call.url === UPLOAD_URL)).toHaveLength(1);
+    it("never sends the image again by itself", async () => {
+      const { fetcher, calls } = fakeFetch([full()]);
+      await saveImage(fetcher, image);
+      expect(calls.filter((call) => call.url.startsWith("/api/capture/upload"))).toHaveLength(1);
     });
 
     it("is a limit, not a failure to try again", () => {
@@ -240,47 +205,47 @@ describe("saveImage", () => {
     });
   });
 
-  it("names the account to the app and never to storage", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(201, {})]);
-    expect(await outcome(saveImage(fetcher, image, STORAGE, OWNER))).toBe("saved");
-    expect(calls.map((call) => call.account)).toEqual([OWNER, undefined, OWNER]);
-    expect(calls[1].url).toBe(UPLOAD_URL);
+  it("names the account the page was drawn for in both requests", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, {})]);
+    expect(await outcome(saveImage(fetcher, image, OWNER))).toBe("saved");
+    expect(calls.map((call) => call.account)).toEqual([OWNER, OWNER]);
   });
 
-  it("uploads nothing when the reservation is refused for another account", async () => {
+  it("stores nothing more when the upload is refused for another account", async () => {
     const { fetcher, calls } = fakeFetch([json(409, { error: "account_changed" })]);
-    expect(await outcome(saveImage(fetcher, image, STORAGE, OWNER))).toBe("account_changed");
+    expect(await outcome(saveImage(fetcher, image, OWNER))).toBe("account_changed");
     expect(calls).toHaveLength(1);
     // And when the account changes between the upload and the confirm.
-    expect(await outcome(saveImage(fakeFetch([reserved(), new Response(null, { status: 200 }), json(409, { error: "account_changed" })]).fetcher, image, STORAGE, OWNER))).toBe("account_changed");
+    expect(await outcome(saveImage(fakeFetch([uploaded(), json(409, { error: "account_changed" })]).fetcher, image, OWNER))).toBe("account_changed");
   });
 
-  it("stops at a refused reservation", async () => {
+  it("stops at a refused upload", async () => {
     for (const [reply, expected] of [
-      [json(400, { error: "unsupported_file_type" }), "rejected"],
+      [json(415, { error: "unsupported_file_type" }), "rejected"],
       [json(409, { error: "id_conflict" }), "rejected"],
       [json(409, { error: "x" }), "refused"],
+      [json(429, { error: "slow_down" }), "refused"],
       [json(401, { error: "unauthorized" }), "signed_out"],
       [json(500, { error: "server_error" }), "server"],
     ] as const) {
       const { fetcher, calls } = fakeFetch([reply]);
-      expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe(expected);
+      expect(await outcome(saveImage(fetcher, image))).toBe(expected);
       expect(calls).toHaveLength(1);
     }
   });
 
-  it("reports a refused confirm, a session that ended mid-save, a dropped connection and a reply that is not JSON", async () => {
-    expect(await outcome(saveImage(fakeFetch([reserved(), new Response(null, { status: 200 }), json(400, { error: "upload_invalid" })]).fetcher, image, STORAGE))).toBe("rejected");
-    expect(await outcome(saveImage(fakeFetch([reserved(), new Response(null, { status: 200 }), json(401, { error: "unauthorized" })]).fetcher, image, STORAGE))).toBe("signed_out");
-    expect(await outcome(saveImage(fakeFetch([reserved(), new TypeError("Failed to fetch")]).fetcher, image, STORAGE))).toBe("failed");
-    expect(await outcome(saveImage(fakeFetch([new Response("<html>", { status: 200 })]).fetcher, image, STORAGE))).toBe("failed");
+  it("reports a refused confirm, a session that ended mid-save and a dropped connection", async () => {
+    expect(await outcome(saveImage(fakeFetch([uploaded(), json(400, { error: "upload_invalid" })]).fetcher, image))).toBe("rejected");
+    expect(await outcome(saveImage(fakeFetch([uploaded(), json(401, { error: "unauthorized" })]).fetcher, image))).toBe("signed_out");
+    expect(await outcome(saveImage(fakeFetch([new TypeError("Failed to fetch")]).fetcher, image))).toBe("failed");
+    expect(await outcome(saveImage(fakeFetch([uploaded(), new TypeError("Failed to fetch")]).fetcher, image))).toBe("failed");
   });
 
   it("treats a confirm past the upload's deadline as one to try again (USE-28)", async () => {
     // The file already uploaded is too old to save; once the sweep has
     // removed it, the same id uploads and saves.
     const expired = json(409, { error: "upload_expired", message: "This upload is too old to save. Start again with a new id." });
-    expect(await outcome(saveImage(fakeFetch([json(409, { error: "upload_exists" }), expired]).fetcher, image, STORAGE))).toBe("refused");
+    expect(await outcome(saveImage(fakeFetch([json(409, { error: "upload_exists" }), expired]).fetcher, image))).toBe("refused");
   });
 });
 

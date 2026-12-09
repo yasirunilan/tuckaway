@@ -26,7 +26,6 @@ import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Headi
 // signed out, another account, cancelled and finished (docs/DESIGN.md,
 // "Running", "Paused, stopped and the other interruptions", "Finished").
 
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 /** Counts and the bar are redrawn at most this often; a change of phase is drawn at once. */
@@ -163,7 +162,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
   const [driver] = useState(() =>
     createDriver(store, started.files, {
       prepare: (file) => prepareImage(file, shrinkImage),
-      save: (input) => saveImage(fetcher, input, STORAGE_BASE, owner),
+      save: (input) => saveImage(fetcher, input, owner),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     }),
   );

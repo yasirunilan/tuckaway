@@ -11,21 +11,24 @@
 --   * folder_bytes: the space one account's files use
 --   * my_limits: fills files_bytes and files_bytes_max
 --   * capture_token_space: the space a token's owner uses, for the upload
---     link's check
+--     route's check
+--   * upload_way_refused, and the trigger on storage.s3_multipart_uploads:
+--     no upload links, resumable or multipart uploads for the items bucket
 --
 -- Why a trigger on storage.objects. A signed-in person can upload straight
--- to storage with their own session, and an upload link, once signed, is
--- used without the app. Storage records every file it keeps as one row of
--- storage.objects, with the stored size in metadata, in one transaction
--- (storage-api's completeUpload, read in v1.48.28): when that transaction
--- fails, storage deletes the bytes it was given. The row is the only place
--- that sees every upload with its real size, so the limit is held there.
+-- to storage with their own session, without the app. Storage records every
+-- file it finishes as one row of storage.objects, with the stored size in
+-- metadata, in one transaction (storage-api's completeUpload, read in
+-- v1.48.28): when that transaction fails, storage deletes the bytes it was
+-- given. The row is the only place that sees every finished upload with its
+-- real size, so the limit is held there. The ways of uploading whose
+-- unfinished bytes it cannot see are refused (upload_way_refused).
 --
 -- What counts: every file in the account's folder of the items bucket, from
 -- the moment it is stored, whether an item names it yet or not. An upload
 -- that is never confirmed uses its owner's space until the sweep removes it
--- (USE-28, about 24 hours). Signing a link stores nothing and uses nothing.
--- Deleting a file frees its space at once: the sum reads the live rows.
+-- (USE-28, about 24 hours). Deleting a file frees its space at once: the sum
+-- reads the live rows.
 
 -- ---------------------------------------------------------------------------
 -- account_limits: the numbers every account is held to
@@ -119,30 +122,43 @@ $$;
 revoke all on function private.folder_bytes(uuid, text) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
--- upload_in_parts: whether this transaction is storage serving an upload
--- that arrives in parts
+-- upload_way_refused: whether this transaction is storage serving a way of
+-- uploading that the items bucket does not take
 --
--- Storage has two ways to send a file in parts besides its single-request
+-- Storage has ways to send a file in parts besides its single-request
 -- uploads: resumable (TUS) uploads and the S3 protocol's multipart uploads.
 -- Both keep the bytes received so far outside storage.objects until the
 -- upload finishes, so no sum over storage.objects sees them, and nothing
 -- limits how many an account opens (QA on PR #119: five unfinished 9 MB
--- uploads stored about 41 MB for an account counted at 9 MB). The app uses
--- neither: it uploads every image in one request through a signed link. So
--- the items bucket refuses both rather than count them.
+-- uploads stored about 41 MB for an account counted at 9 MB).
+--
+-- Upload links are refused too (QA on PR #119, round 2; the owner's
+-- decision of 9 December 2026, decision 116). Any upload link, signed by the
+-- app or by a signed-in person for their own folder, also opens storage's
+-- signed resumable route (/upload/resumable/sign with the link's token),
+-- and on that route storage only reads: it checks the token, reads the
+-- bucket and takes a lock, so nothing in the database can see or refuse its
+-- unfinished parts. Signing a link, though, runs storage's policy test, a
+-- write this trigger sees. So no link is ever signed for the bucket, by any
+-- role, and none can be used. The app takes each image's bytes itself and
+-- stores them in one request (POST /api/capture/upload).
 --
 -- Storage names each request's operation in `storage.operation`, and its
 -- path in `request.path`, for every transaction it opens (storage-api
--- v1.48.28, `setScope`), its policy test before the bytes included. A TUS
--- request is any `storage.tus.*` operation (create and each chunk, signed or
--- not) or a path under /upload/resumable; an S3 part is any
--- `storage.s3.upload.*` operation (create, part, part copy, complete). A
--- single S3 PutObject (`storage.s3.upload`, no dot after it) is one request
--- with its size, counted like any upload. The S3 protocol's own record of a
--- multipart upload is refused as well, below, whatever the operation is
--- named.
+-- v1.48.28, `setScope`), its policy test before the bytes included. Refused:
+--   * any `storage.tus.*` operation, or a path under /upload/resumable:
+--     resumable uploads, created or sent to, signed or not;
+--   * any `storage.s3.upload.*` operation: the S3 protocol's multipart
+--     create, part, part copy and complete. A single S3 PutObject
+--     (`storage.s3.upload`, no dot after it) is one request with its size,
+--     counted like any upload;
+--   * `storage.object.sign_upload_url`: signing an upload link;
+--   * `storage.object.upload_signed`: using one, for a link signed before
+--     this migration (they last 2 hours).
+-- The S3 protocol's own record of a multipart upload is refused as well,
+-- below, whatever the operation is named.
 -- ---------------------------------------------------------------------------
-create function private.upload_in_parts()
+create function private.upload_way_refused()
 returns boolean
 language sql
 stable
@@ -150,9 +166,10 @@ set search_path = ''
 as $$
   select coalesce(pg_catalog.current_setting('storage.operation', true), '') like 'storage.tus.%'
       or coalesce(pg_catalog.current_setting('storage.operation', true), '') like 'storage.s3.upload.%'
+      or coalesce(pg_catalog.current_setting('storage.operation', true), '') in ('storage.object.sign_upload_url', 'storage.object.upload_signed')
       or coalesce(pg_catalog.current_setting('request.path', true), '') like '%/upload/resumable%'
 $$;
-revoke all on function private.upload_in_parts() from public, anon, authenticated, service_role;
+revoke all on function private.upload_way_refused() from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
 -- file_limit_check: refuse a file that would take its account past the limit
@@ -177,7 +194,7 @@ revoke all on function private.upload_in_parts() from public, anon, authenticate
 -- name and may gain one padding byte (WEBP_PADDING). Without it an account
 -- at its limit could never have an image cleaned, and the image would keep
 -- its location details. Only the service role can replace a file: there is
--- no update policy for users, and an upload link cannot overwrite.
+-- no update policy for users, and the app's upload route never overwrites.
 --
 -- The lock: two uploads of one account wait for each other here, so the
 -- second sums after the first has committed or rolled back. The sum is its
@@ -197,10 +214,11 @@ declare
   v_old   bigint;
   v_used  bigint;
 begin
-  -- Resumable and multipart uploads are not accepted into this bucket at
-  -- all (upload_in_parts): refused at their creation and at every chunk.
-  if private.upload_in_parts() then
-    raise exception 'uploads in parts are not accepted' using errcode = 'TS002';
+  -- Upload links, resumable and multipart uploads are not accepted into
+  -- this bucket at all (upload_way_refused), for any role: a link is refused
+  -- when it would be signed, the others at their creation and every chunk.
+  if private.upload_way_refused() then
+    raise exception 'this way of uploading is not accepted' using errcode = 'TS002';
   end if;
 
   v_owner := case when new.name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
@@ -262,7 +280,7 @@ create trigger items_file_limit
 -- every update for the items bucket stops a multipart upload before it holds
 -- a byte, and stops any part of one that already exists, whatever name the
 -- storage service gives the operation. Bytes in parts are refused, not
--- counted (see upload_in_parts).
+-- counted (see upload_way_refused).
 -- ---------------------------------------------------------------------------
 create function private.refuse_multipart()
 returns trigger
@@ -329,8 +347,8 @@ grant execute on function public.my_limits() to authenticated;
 -- ---------------------------------------------------------------------------
 -- capture_token_space: the space a token's owner uses, and the limit
 --
--- For the upload link's check on the token path: a link for a file that
--- cannot fit is not signed. The owner comes from the token inside the
+-- For the upload route's check on the token path: an image that cannot fit
+-- is not sent to storage. The owner comes from the token inside the
 -- database, as in capture_token_limits: no user id is a parameter. An
 -- unknown or revoked token gets no row. For the service role only.
 -- ---------------------------------------------------------------------------

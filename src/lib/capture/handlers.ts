@@ -4,10 +4,10 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { nextUtcMidnight, secondsUntil } from "@/lib/limits/limits";
 
-import { captureItem, reserveUpload } from "./capture";
+import { captureItem, storeUpload } from "./capture";
 import { CaptureRefused, type CaptureContext, type LimitReached } from "./context";
 import type { CaptureLogger } from "./log";
-import { parseCapture, parseUpload, VALIDATION_MESSAGES, type Parsed } from "./schema";
+import { MAX_FILE_BYTES, parseCapture, parseUploadTarget, VALIDATION_MESSAGES, type Parsed } from "./schema";
 
 /**
  * The largest valid request, written the longest way JSON allows, with room
@@ -144,8 +144,8 @@ async function readJsonBody(request: Request): Promise<Body> {
 
 type Checked<T> = { ok: true; ctx: CaptureContext; input: T } | { ok: false; response: Response; outcome: string; auth?: string };
 
-/** The checks both endpoints share, in order: who, from where, what format, what content. */
-async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unknown) => Parsed<T>): Promise<Checked<T>> {
+/** The checks both endpoints start with, in order: who, from where, for which account. */
+async function checkCaller(request: Request, deps: CaptureDeps): Promise<Checked<null>> {
   const ctx = await deps.authenticate(request);
   if (!ctx) return { ok: false, response: refuse(401, "unauthorized"), outcome: "unauthorized" };
   const auth = ctx.auth;
@@ -161,6 +161,15 @@ async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unkno
   // Session requests only: a token names its own account.
   const changed = auth === "session" ? accountChanged(request, ctx.userId) : null;
   if (changed) return { ok: false, response: changed, outcome: "account_changed", auth };
+  return { ok: true, ctx, input: null };
+}
+
+/** The capture's checks, in order: who, from where, what format, what content. */
+async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unknown) => Parsed<T>): Promise<Checked<T>> {
+  const caller = await checkCaller(request, deps);
+  if (!caller.ok) return caller;
+  const { ctx } = caller;
+  const auth = ctx.auth;
   // JSON only: a plain HTML form cannot send this content type, which is the
   // second half of the cross-site defence.
   if (!isJson(request)) {
@@ -270,39 +279,88 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
   }
 }
 
-/** `POST /api/capture/upload`: get a link to upload one image. Saves nothing. */
+type ImageBody = { ok: true; bytes: Uint8Array } | { ok: false; code: "file_too_large" | "empty_request" | "incomplete_body" };
+
+/**
+ * Read an image's bytes, at most MAX_FILE_BYTES, counted while reading: the
+ * Content-Length header is the sender's claim. With the proxy in front, a
+ * body over the proxy's own buffer (10 MB) reaches the route cut short
+ * rather than refused, so a body whose length differs from what the header
+ * declared is refused as incomplete.
+ */
+async function readImageBody(request: Request): Promise<ImageBody> {
+  const header = request.headers.get("content-length");
+  const declared = header === null ? null : Number(header);
+  if (declared !== null && Number.isFinite(declared) && declared > MAX_FILE_BYTES) return { ok: false, code: "file_too_large" };
+  if (!request.body) return { ok: false, code: "empty_request" };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_FILE_BYTES) {
+      await reader.cancel().catch(() => {});
+      return { ok: false, code: "file_too_large" };
+    }
+    chunks.push(value);
+  }
+  if (size === 0) return { ok: false, code: "empty_request" };
+  if (declared !== null && declared !== size) return { ok: false, code: "incomplete_body" };
+  return { ok: true, bytes: new Uint8Array(Buffer.concat(chunks)) };
+}
+
+/**
+ * `POST /api/capture/upload?id=<uuid>`: store one image, sent as the body
+ * with its own type as `Content-Type`, at the path its id gives (USE-101).
+ * Saves no item: `POST /api/capture` confirms it. The app signs no upload
+ * links: every image's bytes come here, in one request.
+ */
 export async function handleUpload(request: Request, deps: CaptureDeps): Promise<Response> {
   const started = deps.now();
   const ms = () => Math.max(0, deps.now() - started);
+  const log = (fields: Omit<Parameters<CaptureLogger>[0], "event" | "ms">) => deps.log({ event: "upload_store", ...fields, ms: ms() });
   let auth: CaptureContext["auth"] | undefined;
   try {
-    const checked = await check(request, deps, parseUpload);
-    if (!checked.ok) {
-      deps.log({ event: "upload_reserve", auth: checked.auth, outcome: checked.outcome, ms: ms() });
-      return checked.response;
+    const caller = await checkCaller(request, deps);
+    if (!caller.ok) {
+      log({ auth: caller.auth, outcome: caller.outcome });
+      return caller.response;
     }
-    const { ctx, input } = checked;
+    const { ctx } = caller;
     auth = ctx.auth;
-    const result = await reserveUpload(ctx, input);
+    // The type and the id before the body: a refusal reads nothing more.
+    const target = parseUploadTarget(new URL(request.url), request.headers.get("content-type"));
+    if (!target.ok) {
+      log({ auth, outcome: target.code });
+      return refuse(target.code === "unsupported_file_type" ? 415 : 400, target.code);
+    }
+    const body = await readImageBody(request);
+    if (!body.ok) {
+      log({ auth, outcome: body.code });
+      return refuse(body.code === "file_too_large" ? 413 : 400, body.code);
+    }
+    const result = await storeUpload(ctx, { ...target.value, bytes: body.bytes });
     if (result.outcome === "upload_exists") {
-      deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
+      log({ kind: "image", auth, outcome: result.outcome });
       return refuse(409, "upload_exists");
     }
     if (result.outcome === "conflict") {
       // The same reply as the save gives for this id, so it says nothing new.
-      deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
+      log({ kind: "image", auth, outcome: result.outcome });
       return refuse(409, "id_conflict");
     }
     if (result.outcome === "storage_full") {
       // 429 with the account's own space, so a page can name it (USE-101).
       // No Retry-After: only deleting makes room, and no client retries it.
-      deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
+      log({ kind: "image", auth, outcome: result.outcome });
       return reply(429, { error: "storage_full", message: HTTP_MESSAGES.storage_full, limitBytes: result.limitBytes });
     }
-    deps.log({ event: "upload_reserve", itemId: result.id, kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
-    return reply(200, { id: result.id, upload: result.upload });
+    log({ itemId: result.id, kind: "image", auth, outcome: result.outcome });
+    return reply(201, { id: result.id, status: "uploaded" });
   } catch {
-    deps.log({ event: "upload_reserve", outcome: "server_error", ms: ms() });
+    log({ outcome: "server_error" });
     return failed(auth, deps);
   }
 }

@@ -169,29 +169,28 @@ type Who = { token: string; user: SessionUser } | { session: SessionUser };
 const ROUTES = { "/api/capture": captureRoute, "/api/capture/upload": uploadRoute } as const;
 
 /** One request the way the app receives it: through the proxy, then the route. */
-async function send(path: keyof typeof ROUTES, body: unknown, who: Who): Promise<Response> {
-  const headers = new Headers({ host: HOST, "content-type": "application/json" });
+async function send(path: keyof typeof ROUTES, body: unknown, who: Who, image?: { bytes: Uint8Array; label: Label }): Promise<Response> {
+  // An image's upload (USE-101) carries its bytes, with its own type.
+  const headers = new Headers({ host: HOST, "content-type": image ? image.label : "application/json" });
   if ("token" in who) headers.set("authorization", `Bearer ${who.token}`);
   else {
     headers.set("cookie", cookieHeader(who.session.jar));
     headers.set("origin", SITE);
   }
-  const request = new NextRequest(`${SITE}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const request = new NextRequest(`${SITE}${path}`, { method: "POST", headers, body: image ? (Buffer.from(image.bytes) as BodyInit) : JSON.stringify(body) });
   const gate = await proxy(request);
   if (gate.headers.get("x-middleware-next") !== "1") return gate;
   return withJar("session" in who ? who.session.jar : undefined, () => ROUTES[path](request));
 }
 
-/** Save an image as a client does: reserve, upload straight to storage, confirm. */
+/** Save an image as a client does: its bytes to the app, which stores them (USE-101), then confirm. */
 async function capture(bytes: Uint8Array, label: Label, who: Who) {
-  const reserved = await send("/api/capture/upload", { contentType: label, size: bytes.length }, who);
-  if (reserved.status !== 200) throw new Error(`reserve: ${reserved.status} ${await reserved.text()}`);
-  const { id, upload } = await reserved.json();
+  const uploaded = await send("/api/capture/upload", null, who, { bytes, label });
+  if (uploaded.status !== 201) throw new Error(`upload: ${uploaded.status} ${await uploaded.text()}`);
+  const { id } = await uploaded.json();
   const owner = "token" in who ? who.user : who.session;
   const path = `${owner.id}/${id}.${EXTENSION[label]}`;
   addedFiles.push(path);
-  const put = await realFetch(upload.url, { method: "PUT", headers: { "content-type": label }, body: Buffer.from(bytes) });
-  if (put.status !== 200) throw new Error(`upload: ${put.status}`);
   const saved = await send("/api/capture", { kind: "image", id, contentType: label }, who);
   if (saved.status !== 201) throw new Error(`capture: ${saved.status} ${await saved.text()}`);
   addedItems.push(id);
@@ -396,12 +395,13 @@ describe("saving with a capture token (threat 14)", () => {
   it("still only looks the file up when the save is confirmed: no download and no write, and the stored file waits for the clean-up", async () => {
     const original = cameraJpeg({ marker: MARKER });
     const who = { token: tokenA, user: a };
-    const reserved = await send("/api/capture/upload", { contentType: "image/jpeg", size: original.length }, who);
-    expect(reserved.status).toBe(200);
-    const { id, upload } = await reserved.json();
+    const uploaded = await send("/api/capture/upload", null, who, { bytes: original, label: "image/jpeg" });
+    expect(uploaded.status).toBe(201);
+    const { id } = await uploaded.json();
     const path = `${a.id}/${id}.jpg`;
     addedFiles.push(path);
-    expect((await realFetch(upload.url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: Buffer.from(original) })).status).toBe(200);
+    // Stored as it was sent: the app passes the bytes on and reads nothing in them.
+    expect((await storedAt(path))!.equals(Buffer.from(original))).toBe(true);
 
     const storage: string[] = [];
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {

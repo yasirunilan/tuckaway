@@ -34,9 +34,6 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 // The database's limit on a note. The field stops there, so the endpoint
 // never has to refuse a note for its length.
 const MAX_NOTE_LENGTH = 10_000;
-// Public by design: it is the address the browser uploads to. An upload link
-// from the server is used only if it points here.
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 
 const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
 
@@ -127,7 +124,7 @@ export function AddControl() {
       // The row is there before the upload starts, and the sheet is gone.
       dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
       dispatch({ type: "close_if", key });
-      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE, sheet.owner);
+      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, sheet.owner);
       if (result.outcome === "saved") {
         const done = settled(result.skipAi);
         dispatch({ type: "update", key, id, change: { status: done.status, notAnalyzed: done.skipAi }, announce: "Saved." });

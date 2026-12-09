@@ -456,7 +456,7 @@ describe("a page drawn for one account, in a browser now signed in as another (t
   it.each([
     ["A's page, B's cookies", () => [b, a] as const],
     ["B's page, A's cookies", () => [a, b] as const],
-  ])("stores nothing for %s: not a note, not a link, not an upload link", async (_what, who) => {
+  ])("stores nothing for %s: not a note, not a link, not an upload", async (_what, who) => {
     const [cookies, page] = who();
     const before = [await countItems(a), await countItems(b), await countFiles(a), await countFiles(b)];
     const id = crypto.randomUUID();
