@@ -34,9 +34,10 @@ describe("the payload", () => {
   });
 
   // USE-117, the owner's decision of 9 December 2026 (threat 146).
-  it("raises the code checks per network address to 150 in 5 minutes, not to the local stack's test value", () => {
-    expect(VERIFY_PER_5_MINUTES).toBe(150);
-    expect(payload.rate_limit_verify).toBe(150);
+  // Lowered from USE-117's 150 by the owner on 9 December 2026 (USE-100).
+  it("raises the code checks per network address to 60 in 5 minutes, not to the local stack's test value", () => {
+    expect(VERIFY_PER_5_MINUTES).toBe(60);
+    expect(payload.rate_limit_verify).toBe(60);
     expect(config["auth.rate_limit"].token_verifications).toBe(1000);
   });
 
@@ -176,10 +177,14 @@ describe("the read-back", () => {
   });
 
   it("shows the code-check limit, and fails when the project still holds the service's default", () => {
-    expect(readBack(held, payload).lines).toContain("  rate_limit_verify: 150");
+    expect(readBack(held, payload).lines).toContain("  rate_limit_verify: 60");
     const { lines, mismatches } = readBack({ ...held, rate_limit_verify: 30 }, payload);
     expect(mismatches).toEqual(["rate_limit_verify"]);
-    expect(lines).toContain("  rate_limit_verify: 30  DIFFERS, sent 150");
+    expect(lines).toContain("  rate_limit_verify: 30  DIFFERS, sent 60");
+    // A project that took USE-117's 150 before the owner lowered it.
+    const before = readBack({ ...held, rate_limit_verify: 150 }, payload);
+    expect(before.mismatches).toEqual(["rate_limit_verify"]);
+    expect(before.lines).toContain("  rate_limit_verify: 150  DIFFERS, sent 60");
   });
 
   it("marks a dashboard setting the README asks for differently, without failing", () => {
@@ -375,7 +380,7 @@ describe("the script", () => {
     expect(JSON.parse(String(patchInit.body))).toEqual(payload);
     // USE-117's code-check limit and USE-119's code settings, in the one PATCH.
     expect(JSON.parse(String(patchInit.body))).toMatchObject({
-      rate_limit_verify: 150,
+      rate_limit_verify: 60,
       smtp_max_frequency: 60,
       mailer_otp_exp: 600,
       mailer_otp_length: 10,

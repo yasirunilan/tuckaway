@@ -50,10 +50,11 @@ const USAGE = "Usage: pnpm hosted:auth <project ref>   (the token on standard in
 
 // Email-code checks per network address in 5 minutes (`rate_limit_verify`;
 // the service's default is 30). The app checks every code from its server, so
-// every visitor's check counts against the host's few addresses: 150 lets
-// about 30 sign-ins a minute through, and 10-digit codes keep guessing
-// impractical (the owner's decision of 9 December 2026, USE-100 question 8).
-export const VERIFY_PER_5_MINUTES = 150;
+// every visitor's check counts against the host's few addresses: 60 lets
+// about 12 sign-ins a minute through, twice the default, while keeping
+// guessing from one address slow (threat 147). The owner's decision of
+// 9 December 2026, recorded on USE-100, which lowered USE-117's 150.
+export const VERIFY_PER_5_MINUTES = 60;
 
 // The email templates, by their name in supabase/config.toml and in the API.
 const TEMPLATES = ["magic_link", "recovery", "confirmation", "invite", "email_change", "reauthentication"];

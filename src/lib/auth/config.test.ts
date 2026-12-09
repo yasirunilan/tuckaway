@@ -159,7 +159,7 @@ describe("sign-in settings in supabase/config.toml", () => {
   });
 
   // Raised locally because every database test signs its users in with a
-  // code. The hosted project gets 150 from `pnpm hosted:auth` instead
+  // code. The hosted project gets 60 from `pnpm hosted:auth` instead
   // (scripts/hosted-auth.test.ts), never this value (threats 35 and 146).
   it("raises the local code-verification limit for the database tests", () => {
     expect(Number(section("auth.rate_limit").token_verifications)).toBe(1000);
