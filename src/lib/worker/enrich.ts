@@ -95,9 +95,10 @@ export type RunState = {
    */
   heldImports: Set<string>;
   /**
-   * The whole app's spend today is at its ceiling (USE-100): every job of the
-   * run still to be checked is held, keeping its place, and the run claims
-   * no more AI work.
+   * The whole app's spend today is at its ceiling, or the room left under it
+   * is taken by admitted jobs still in flight (USE-100): every job of the run
+   * still to be checked is held, keeping its place, the run claims no more
+   * AI work, and it says so in its log.
    */
   appHeld: boolean;
   /**
@@ -106,12 +107,6 @@ export type RunState = {
    * embed-only jobs.
    */
   appBackground: boolean;
-  /**
-   * A job found no room under the app's ceiling with the jobs in flight
-   * counted (USE-100): the run claims no more AI work. The jobs in flight, or
-   * the next run, take it up.
-   */
-  appBusy: boolean;
   /** A job of the run whose spend was written since the run last checked the whole app (USE-100). */
   spent: ClaimedJob | null;
   /**
@@ -148,7 +143,6 @@ export const createRunState = (): RunState => ({
   heldImports: new Set(),
   appHeld: false,
   appBackground: false,
-  appBusy: false,
   spent: null,
   creditOut: null,
   quotaOut: null,
@@ -218,9 +212,10 @@ function holdUser(run: RunState, userId: string) {
 }
 
 /**
- * The whole app is at its ceiling, or has no room with the jobs in flight
- * (USE-100): the job goes back with its attempt and keeps its place. The run
- * claims no more AI work, so it never takes the job again.
+ * The whole app is at its ceiling, or the room left is taken by admitted jobs
+ * in flight (USE-100): the job goes back with its attempt and keeps its
+ * place. The run claims no more AI work, so it never takes the job again; the
+ * next run asks again once those jobs have ended.
  */
 const appHeldError = (busy: boolean) => new EnrichError(busy ? "ai_ceiling_app_busy" : "ai_ceiling_app", true, { giveBackAttempt: true, notBeforeSeconds: 0 });
 
@@ -273,8 +268,9 @@ export type Verdict = BudgetVerdict | "imports" | "app_imports" | "app" | "app_b
  *
  * With `admit`, the check made just before a paid call (USE-100) also asks
  * about the whole app's ceiling: `app` (reached), `app_imports` (a
- * background job, with the app at 80%), `app_busy` (no room with the jobs
- * in flight counted), or `stale` (the job's lock was lost). Without, it is a
+ * background job, with the app at 80%), `app_busy` (the room left is taken
+ * by admitted jobs in flight, told as the ceiling reached), or `stale` (the
+ * job's lock was lost). Without, it is a
  * plain read of the user's own line. What the run already knows of the
  * app's ceiling comes before both.
  */
@@ -308,7 +304,9 @@ export async function budgetVerdict(
       deps.run.appHeld = true;
       return "app";
     case "app_busy":
-      deps.run.appBusy = true;
+      // Told as the ceiling reached (the database wrote it so too), so the
+      // run's log line and everyone's notice say why reading waits.
+      deps.run.appHeld = true;
       return "app_busy";
     case "app_background":
       // As at the user's own 80% line: this user's imports are left out of

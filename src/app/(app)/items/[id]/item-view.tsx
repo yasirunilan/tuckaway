@@ -436,8 +436,9 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
   const [checking, setChecking] = useState(false);
   const clock = usePauseClock(serverNow);
   // Only the whole app's pause is shown here (USE-100): the other pauses keep
-  // the page's own words, as before.
-  const paused = pausedNow(budget, clock.now) === "app" ? "app" : null;
+  // the page's own words, as before. Not for an item saved "don't analyze",
+  // which no paid call holds back (design review of PR #116).
+  const paused = !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
   const [problem, setProblem] = useState<"signed_out" | "failed" | null>(null);
   const busy = useRef(false);
   const checkNow = useTakeFocus<HTMLButtonElement>(focus);

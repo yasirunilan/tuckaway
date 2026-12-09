@@ -233,7 +233,7 @@ export function noticeText(
     // The gateway's own daily budget: no time, and the words say it resets.
     const reset =
       where.place === "import"
-        ? `The ${n(where.waiting)} waiting ${where.waiting === 1 ? "is read once it resets, by itself" : "are read once it resets, by themselves"}. You can close this screen.`
+        ? `The ${n(where.waiting)} waiting ${where.waiting === 1 ? "is read by itself" : "are read by themselves"} once it resets. You can close this screen.`
         : where.place === "item"
           ? "This item is read once it resets, with nothing for you to do."
           : "What you save is kept and read once it resets, with nothing for you to do.";

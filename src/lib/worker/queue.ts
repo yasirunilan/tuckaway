@@ -289,9 +289,12 @@ export class QueueError extends Error {
 /**
  * What `ai_admit_job` answered (USE-100), beside the user's own verdict.
  * `app`: the whole app's spend today is at its ceiling. `app_background`: a
- * background job, with the app at 80% of its ceiling. `app_busy`: under
- * both, but not with every other job in flight counted at the most one job
- * can spend. `stale`: the job is no longer this claim's.
+ * background job, with the app at 80% of its ceiling counting the jobs in
+ * flight. `app_busy`: spend is under the ceiling, but not with every other
+ * admitted job still running counted at the most one job can spend; the
+ * database records it as the ceiling reached. `stale`: the job is no longer
+ * this claim's. `open`: admitted, and the job now reserves that much until
+ * its claim ends.
  */
 export type AdmitVerdict = BudgetVerdict | "app" | "app_background" | "app_busy" | "stale";
 
@@ -623,7 +626,7 @@ export function createQueue(
       const { data, error } = await bounded("budget", timeoutMs, (signal) => client.rpc("ai_check_app", {
         p_user_id: job.userId,
         ...priceArgs(budget.prices),
-        p_app_ceiling: appArgs(budget, JOB_TOKEN_BOUND).p_app_ceiling,
+        ...appArgs(budget, JOB_TOKEN_BOUND),
       }).abortSignal(signal));
       const level = z.enum(["open", "app_background", "app"]).safeParse(data);
       if (error || !level.success) throw new QueueError("budget");

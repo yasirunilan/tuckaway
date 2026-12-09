@@ -2,10 +2,11 @@ import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
-import { createAiAdapter, MAX_INPUT_CHARS, type AiAdapter } from "@/lib/ai/adapter";
+import { createAiAdapter, MAX_ITEM_BYTES, type AiAdapter } from "@/lib/ai/adapter";
 import { CLOSING, OPENING } from "@/lib/ai/item-message";
 import type { FetchPage } from "@/lib/fetcher";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
+import { utf8Length } from "@/lib/text";
 import { enrichers as realEnrichers } from "@/lib/worker/enrich";
 import { createLinkEnricher } from "@/lib/worker/enrichers/link";
 import { EnrichError } from "@/lib/worker/errors";
@@ -277,7 +278,9 @@ describe("a very large page", () => {
     const sent = JSON.parse(item) as { address: string; page: string };
     expect(Object.keys(sent)).toEqual(["address", "page"]);
     expect(sent.address).toBe(url);
-    expect(sent.page).toHaveLength(MAX_INPUT_CHARS);
+    // Cut by bytes as sent since USE-100: the item part fills MAX_ITEM_BYTES, short of it by less than one character.
+    expect(utf8Length(item)).toBeLessThanOrEqual(MAX_ITEM_BYTES);
+    expect(utf8Length(item)).toBeGreaterThan(MAX_ITEM_BYTES - 7);
     expect(`Huge\n\n${content!.extracted_text}`.startsWith(sent.page)).toBe(true);
     const usage = await usageTotal(a);
     expect(usage.input - usageBefore.input).toBe(50);

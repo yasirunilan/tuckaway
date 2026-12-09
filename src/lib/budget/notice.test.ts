@@ -444,6 +444,16 @@ describe("the whole app's ceiling", () => {
       line2: "This Tuckaway's daily AI limit has been reached. What you save is kept and read once it resets, with nothing for you to do.",
     });
     expect(JSON.stringify(text)).not.toMatch(/credit|\$|AM|PM|tomorrow|today/);
+    // The import page's Reading block: the designer's words of 9 December 2026.
+    expect(noticeText(gateway, "app", { place: "import", waiting: 292, days: 2 }, NOW, true, LONDON).line2).toBe(
+      "This Tuckaway's daily AI limit has been reached. The 292 waiting are read by themselves once it resets. You can close this screen.",
+    );
+    expect(noticeText(gateway, "app", { place: "import", waiting: 1 }, NOW, true, LONDON).line2).toBe(
+      "This Tuckaway's daily AI limit has been reached. The 1 waiting is read by itself once it resets. You can close this screen.",
+    );
+    expect(noticeText(gateway, "app", { place: "item" }, NOW, true, LONDON).line2).toBe(
+      "This Tuckaway's daily AI limit has been reached. This item is read once it resets, with nothing for you to do.",
+    );
     // It lasts until the server says otherwise, as credit does.
     expect(pausedNow(gateway, NOW + 3 * 86_400_000)).toBe("app");
     expect(pausedNow(app, Date.parse(MIDNIGHT))).toBeNull();

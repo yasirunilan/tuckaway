@@ -904,4 +904,16 @@ describe("a waiting item while the whole app's ceiling holds reading back", () =
   it("is not shown for an item that is not waiting", () => {
     expect(drawn(app, "ready")).not.toContain("Reading is paused for everyone");
   });
+
+  // Design review of PR #116: no paid call holds back an item saved "don't analyze".
+  it("is not shown for a waiting item saved \"don't analyze\"", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        SaveProvider,
+        { initial: INITIAL_SAVE_STATE },
+        createElement(ItemScreen, { owner: OWNER, initial: detail({ status: "pending", skipAi: true }), budget: app, serverNow: Date.parse("2026-12-06T15:30:00Z") }),
+      ),
+    );
+    expect(html).not.toContain("Reading is paused for everyone");
+  });
 });

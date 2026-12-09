@@ -322,10 +322,10 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     // until the window closes, and `settle` waits for it.
     const kinds = itemKinds.filter((kind) => !run.brokenTypes.has(INPUT_TYPES[kind]));
     if (kinds.length === 0 || run.suspects.size > MAX_SKIPPED_JOBS) break;
-    // USE-100: the whole app is at its ceiling, or had no room for a job
-    // with the jobs in flight: no more AI work is claimed in this run. Held
-    // jobs kept their place, for the next run.
-    if (run.appHeld || run.appBusy) break;
+    // USE-100: the whole app is at its ceiling, or the room left is taken by
+    // jobs in flight: no more AI work is claimed in this run. Held jobs kept
+    // their place, for the next run.
+    if (run.appHeld) break;
     let jobs;
     try {
       jobs = await deps.queue.claimJobs({
@@ -359,7 +359,7 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     const room = Math.min(settings.runConcurrency - jobs.length, MAX_EMBED_ONLY_PER_RUN - embedClaimed);
     // Embed-only jobs are background work: none while the whole app is at 80%
     // of its ceiling or more (USE-100).
-    const appClosed = run.appHeld || run.appBusy || run.appBackground;
+    const appClosed = run.appHeld || run.appBackground;
     if (embedLane && room > 0 && typeof ai.embedModel === "string" && !run.embedSetting && !run.embedBusy && !appClosed) {
       let embedJobs: ClaimedJob[] = [];
       try {

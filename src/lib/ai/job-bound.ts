@@ -1,10 +1,10 @@
 import { MAX_EMBED_BYTES, MAX_OUTPUT_TOKENS, SHORT_EMBED_BYTES } from "./adapter";
 
 // The most tokens one worker job can be billed for, from the adapter's own
-// limits. The whole-app ceiling (USE-100) counts every other job in flight
-// at this much, priced with the current prices (src/lib/budget/lines.ts,
-// `reserveArgs`), so that jobs admitted at the same moment cannot together
-// pass the ceiling by more than one job's cost.
+// limits. The whole-app ceiling (USE-100) counts every other admitted job in
+// flight at this much, priced with the current prices (src/lib/budget/lines.ts,
+// `appArgs`), so that jobs admitted at the same moment cannot together pass
+// the ceiling by more than one job's cost.
 //
 // A job makes at most:
 //   * one describe call, of at most two requests (a reply that cannot be used
@@ -13,13 +13,18 @@ import { MAX_EMBED_BYTES, MAX_OUTPUT_TOKENS, SHORT_EMBED_BYTES } from "./adapter
 //   * two settings probes (USE-52: the job's own input type, then the other),
 //     each of at most two requests of the fixed probe input;
 //   * one embed call, of the whole text and at most once more the short text.
-//     A byte-level tokenizer never spends more than one token on a byte.
+//
+// Every input bound below rests on one rule: a tokenizer that works on bytes
+// never spends more than one token on a byte of UTF-8. The adapter enforces
+// the bytes; job-bound.test.ts checks that the sums hold.
 
 /**
- * The input a describe request is counted at. Not a limit the adapter
- * enforces: the price tier boundary the default prices hold for (threat 112),
- * which a note or a page, cut at 60,000 characters, and a phone screenshot
- * stay well under. The costliest job measured was $0.0049 (threat 110).
+ * The input a describe request is counted at, in tokens. A text request is
+ * the instructions, the fixed texts and the item part, which the adapter cuts
+ * to `MAX_ITEM_BYTES` as sent (item-message.ts), plus the output schema the
+ * AI SDK sends: about 66,500 bytes in all, so at most that many tokens. An
+ * image request is the fixed texts and one picture, which the providers bill
+ * at a few thousand tokens at most after their own resizing.
  */
 export const DESCRIBE_INPUT_TOKENS = 100_000;
 

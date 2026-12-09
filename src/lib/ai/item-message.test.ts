@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { fakeFingerprint } from "./fake";
 import { HOSTILE_TEXTS, markOf, OTHER_SCRIPTS } from "./hostile-samples";
-import { CLOSING, INSTRUCTIONS, itemContent, MAX_INPUT_CHARS, OPENING, readItemContent, RULE, type DescribeInput, type ItemPart } from "./item-message";
+import { utf8Length } from "@/lib/text";
+
+import { CLOSING, cutToJsonBytes, INSTRUCTIONS, itemContent, MAX_ITEM_BYTES, OPENING, readItemContent, RULE, type DescribeInput, type ItemPart } from "./item-message";
+import { sampleText } from "./samples";
 
 // USE-40, threat 131: saved content cannot pass for the app's own words. The
 // item is one JSON value between two fixed texts, so whatever it says, it
@@ -127,22 +130,63 @@ describe("saved content that tries to pass for the app's own words", () => {
   });
 });
 
+// USE-100: the item part is cut by its UTF-8 bytes as sent, so one describe
+// request is bounded in bytes, and so in tokens, whatever the text is made
+// of. The whole-app ceiling's R rests on it (job-bound.ts).
 describe("text longer than is sent", () => {
-  it("is cut to its first MAX_INPUT_CHARS units before it is encoded", () => {
-    const long = "a".repeat(MAX_INPUT_CHARS + 500);
-    expect(itemOf(note(long)).parsed).toEqual({ note: long.slice(0, MAX_INPUT_CHARS) });
-    expect(itemOf(page(long)).parsed).toEqual({ address: ADDRESS, page: long.slice(0, MAX_INPUT_CHARS) });
+  const NOTE_KEYS = utf8Length(JSON.stringify({ note: "" }));
+  const PAGE_KEYS = utf8Length(JSON.stringify({ address: ADDRESS, page: "" }));
+
+  it("is cut so that the item part, keys and address included, is at most MAX_ITEM_BYTES", () => {
+    const long = "a".repeat(MAX_ITEM_BYTES + 500);
+    expect(itemOf(note(long)).parsed).toEqual({ note: long.slice(0, MAX_ITEM_BYTES - NOTE_KEYS) });
+    expect(itemOf(page(long)).parsed).toEqual({ address: ADDRESS, page: long.slice(0, MAX_ITEM_BYTES - PAGE_KEYS) });
+    expect(utf8Length(itemOf(note(long)).json)).toBe(MAX_ITEM_BYTES);
   });
 
-  it("is cut one unit short when the cut falls inside a surrogate pair, and the item part stays well-formed", () => {
+  it("holds a long page in a script of three bytes a character to the same bytes, and so far fewer characters", () => {
+    const long = sampleText("sinhala", MAX_ITEM_BYTES);
+    const { json, parsed } = itemOf(page(long));
+    const sent = (parsed as { page: string }).page;
+    expect(utf8Length(json)).toBeLessThanOrEqual(MAX_ITEM_BYTES);
+    expect(utf8Length(json)).toBeGreaterThan(MAX_ITEM_BYTES - 3);
+    // Mostly three-byte letters, with spaces: well under half the characters a Latin page keeps.
+    expect(sent.length).toBeLessThan((MAX_ITEM_BYTES - PAGE_KEYS) / 2);
+    expect(long.startsWith(sent)).toBe(true);
+  });
+
+  it.each([
+    ["control characters, six bytes each once escaped", "\u0001"],
+    ["quotes and backslashes, two bytes each once escaped", '"\\'],
+    ["emoji, four bytes each", "\u{1F600}"],
+    ["lone surrogate halves, six bytes each once escaped", "\ud800"],
+    ["combining marks", "á̂̃"],
+    ["line separators", " \n\t"],
+  ])("holds a hostile page of %s to MAX_ITEM_BYTES as sent", (_name, unit) => {
+    const hostile = unit.repeat(Math.ceil((MAX_ITEM_BYTES * 3) / unit.length));
+    const { json, parsed } = itemOf(page(hostile));
+    expect(utf8Length(json)).toBeLessThanOrEqual(MAX_ITEM_BYTES);
+    // Well short of the limit only by what one more character would take.
+    expect(utf8Length(json)).toBeGreaterThan(MAX_ITEM_BYTES - 12);
+    expect(hostile.startsWith((parsed as { page: string }).page)).toBe(true);
+  });
+
+  it("is cut before a surrogate pair, never inside one, and the item part stays well-formed", () => {
     // One letter first, so the limit falls between the two halves of a pair.
-    const long = `a${"\u{1F600}".repeat(MAX_INPUT_CHARS)}`;
+    const long = `a${"\u{1F600}".repeat(MAX_ITEM_BYTES)}`;
     const { json, parsed } = itemOf(note(long));
     const sent = (parsed as { note: string }).note;
-    expect(sent).toHaveLength(MAX_INPUT_CHARS - 1);
     expect(sent.isWellFormed()).toBe(true);
     expect(long.startsWith(sent)).toBe(true);
     expect(json).not.toMatch(/\\ud[89a-f]/i);
+    expect(utf8Length(json)).toBeLessThanOrEqual(MAX_ITEM_BYTES);
+  });
+
+  it("cutToJsonBytes counts what JSON.stringify writes", () => {
+    for (const text of ["plain", '"q"\\', "\u0000\u001f\b", "\u{1F600}é漢", "\ud800x", " "]) {
+      expect(utf8Length(JSON.stringify(cutToJsonBytes(text, 1000))) - 2).toBe(utf8Length(JSON.stringify(text)) - 2);
+      for (let max = 0; max < 30; max++) expect(utf8Length(JSON.stringify(cutToJsonBytes(text, max))) - 2).toBeLessThanOrEqual(max);
+    }
   });
 });
 
@@ -180,7 +224,7 @@ describe("reading a message back", () => {
     ["JSON that is a string", [opening, text('"x"'), closing]],
     ["JSON that is a list", [opening, text('["x"]'), closing]],
     ["text that is not JSON", [opening, text("<item>\nx\n</item>"), closing]],
-    ["a note longer than is ever sent", [opening, text(JSON.stringify({ note: "a".repeat(MAX_INPUT_CHARS + 1) })), closing]],
+    ["a note longer than is ever sent", [opening, text(JSON.stringify({ note: "a".repeat(MAX_ITEM_BYTES) })), closing]],
     ["an image in a note's message", [opening, file, closing]],
     ["a page whose keys are in another order", [text(OPENING.page), text('{"page":"x","address":"https://a.test/"}'), closing]],
     ["a page without its address", [text(OPENING.page), text('{"page":"x"}'), closing]],

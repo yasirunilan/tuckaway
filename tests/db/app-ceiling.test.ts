@@ -113,8 +113,8 @@ async function admit(job: ClaimedJob, options: Admit, as: { userId?: string; loc
   return data as string;
 }
 
-async function checkApp(user: TestUser, appCeiling: number) {
-  const { data, error } = await admin.rpc("ai_check_app", { p_user_id: user.id, ...PRICES, p_app_ceiling: appCeiling });
+async function checkApp(user: TestUser, appCeiling: number, reserve = 0) {
+  const { data, error } = await admin.rpc("ai_check_app", { p_user_id: user.id, ...PRICES, p_app_ceiling: appCeiling, p_reserve: reserve });
   if (error) throw new Error(`ai_check_app: ${error.message}`);
   return data as string;
 }
@@ -183,21 +183,53 @@ describe("ai_admit_job", () => {
     expect(await admit(imported, { appCeiling: ceiling })).toBe("open");
   });
 
-  it("counts every other running job at R, of any account, and never the job itself", async () => {
+  it("counts every other admitted job still running at R, of any account, and never the job itself", async () => {
     const base = await appSpend();
     const ceiling = dollars(base + 0.5);
     const mine = await claimedNote(a);
-    // Alone: R is not counted for the job itself.
-    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("open");
-    // Bob's job running: $0.30 of R would reach the line, so no room.
     const theirs = await claimedNote(b);
-    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("app_busy");
-    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.499999 })).toBe("open");
-    // Not reached, so no pause is marked for anyone: busy is this run's only.
-    expect((await bitsFor(b)).app_paused).toBe(false);
-    // Once Bob's job ends, it no longer counts.
-    await admin.from("jobs").update({ status: "done", locked_at: null, lock_token: null }).eq("id", theirs.jobId);
+    // Bob's job is claimed but not admitted: it reserves nothing (QA's finding on PR #116).
     expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("open");
+    // Mine is admitted now, and reserves R for Bob's admission, never for its own.
+    expect(await admit(theirs, { appCeiling: ceiling, reserve: 0.5 })).toBe("app_busy");
+    expect(await admit(theirs, { appCeiling: ceiling, reserve: 0.499999 })).toBe("open");
+    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("app_busy");
+    // A new claim of the same job is a new lock: the old admission no longer counts.
+    await admin.from("jobs").update({ lock_token: randomUUID() }).eq("id", theirs.jobId);
+    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("open");
+    // Once a job ends, it no longer counts.
+    const bobs = await claimedNote(b);
+    expect(await admit(bobs, { appCeiling: ceiling, reserve: 0.4 })).toBe("open");
+    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("app_busy");
+    await admin.from("jobs").update({ status: "done", locked_at: null, lock_token: null }).eq("id", bobs.jobId);
+    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("open");
+  });
+
+  it("tells everyone the ceiling is reached when the room left is taken by jobs in flight", async () => {
+    const base = await appSpend();
+    const ceiling = dollars(base + 0.5);
+    const mine = await claimedNote(a);
+    const theirs = await claimedNote(b);
+    expect(await admit(theirs, { appCeiling: ceiling, reserve: 0.5 })).toBe("open");
+    expect((await bitsFor(b)).app_paused).toBe(false);
+    expect(await admit(mine, { appCeiling: ceiling, reserve: 0.5 })).toBe("app_busy");
+    expect(await bitsFor(b)).toMatchObject({ app_paused: true, app_held_imports: true });
+    expect((await marks(a)).app_held_at).not.toBeNull();
+    // The check after Bob's job ended finds room again, and says so.
+    await admin.from("jobs").update({ status: "done", locked_at: null, lock_token: null }).eq("id", theirs.jobId);
+    expect(await checkApp(b, ceiling, 0.5)).toBe("open");
+    expect((await bitsFor(a)).app_paused).toBe(false);
+  });
+
+  it("counts admitted jobs in flight in the check after a round, too", async () => {
+    const base = await appSpend();
+    const ceiling = dollars(base + 0.5);
+    const theirs = await claimedNote(b);
+    expect(await checkApp(a, ceiling, 0.5)).toBe("open");
+    expect(await admit(theirs, { appCeiling: ceiling, reserve: 0.5 })).toBe("open");
+    expect(await checkApp(a, ceiling, 0.5)).toBe("app");
+    expect(await checkApp(a, ceiling, 0.39)).toBe("open");
+    expect(await checkApp(a, ceiling, 0.4)).toBe("app_background");
   });
 
   it("answers stale for another claim's token, or for another account's id, and writes nothing", async () => {
@@ -311,7 +343,7 @@ describe("what every signed-in user is told", () => {
 describe("who may call what", () => {
   it.each([
     ["ai_admit_job", () => ({ p_user_id: randomUUID(), p_job_id: randomUUID(), p_lock_token: randomUUID(), p_pending_input: 0, p_pending_output: 0, p_pending_embed: 0, ...PRICES, p_user_ceiling: 1, p_app_ceiling: 1, p_reserve: 0 })],
-    ["ai_check_app", () => ({ p_user_id: randomUUID(), ...PRICES, p_app_ceiling: 1 })],
+    ["ai_check_app", () => ({ p_user_id: randomUUID(), ...PRICES, p_app_ceiling: 1, p_reserve: 0 })],
     ["record_ai_quota", () => ({ p_user_id: randomUUID() })],
   ])("%s is the service role's only", async (name, args) => {
     for (const client of [anon, a.client]) {
@@ -366,8 +398,8 @@ describe("two accounts saving at the same moment near the ceiling (Done when, li
     expect(after).toBeLessThan(ceiling + R);
   });
 
-  it("jobs of two accounts checked at once cannot together pass it by more than R, every time", async () => {
-    const heldBusy: string[] = [];
+  it("jobs of two accounts checked at once cannot together pass it by more than R, and one of them is read, every time", async () => {
+    const held: string[] = [];
     for (let round = 0; round < 8; round++) {
       await admin.from("usage").delete().in("user_id", [a.id, b.id]);
       const base = await appSpend();
@@ -379,14 +411,143 @@ describe("two accounts saving at the same moment near the ceiling (Done when, li
       const outcomes = await Promise.all(jobs.map((job) => processJob(job, { queue: createQueue(admin), ai, budget: settings(ceiling), log: () => {}, now: Date.now, enrichers: NOTES_ONLY, run }, 60_000)));
       const after = await appSpend();
       expect(after, `round ${round}`).toBeLessThan(ceiling + R);
+      // Admissions are one at a time, so the first is read and the other held (QA's finding on PR #116).
+      expect(outcomes.filter((outcome) => outcome === "done"), `round ${round}`).toHaveLength(1);
       for (const [index, outcome] of outcomes.entries()) {
-        if (outcome === "released") heldBusy.push((await getJob(jobs[index].jobId)).last_error ?? "");
+        if (outcome === "released") held.push((await getJob(jobs[index].jobId)).last_error ?? "");
       }
       await deleteNotes(a, b);
     }
-    // What held them was the count of jobs in flight.
-    expect(heldBusy.length).toBeGreaterThan(0);
-    expect(new Set(heldBusy)).toEqual(new Set(["ai_ceiling_app_busy"]));
+    // What held the other was the first one's reservation, or its spend once it had ended.
+    expect(held).toHaveLength(8);
+    for (const code of held) expect(["ai_ceiling_app_busy", "ai_ceiling_app"]).toContain(code);
+  });
+});
+
+// QA's finding 1 on PR #116: two jobs claimed together each reserved R for
+// the other, both were held, the next run claimed the same pair, and nobody
+// was told. Default prices and concurrency, $0.98 of $1.00 spent.
+describe("QA's repro: $0.98 of $1.00, three accounts each with one note, four runs", () => {
+  const real = (appCeilingUsd: number): BudgetSettings => ({
+    userCeilingUsd: 0.1,
+    appCeilingUsd,
+    prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0.02 },
+    typicalImageTokens: { input: 6000, output: 2000, embed: 1000 },
+  });
+  let c: TestUser;
+  let d: TestUser;
+
+  beforeAll(async () => {
+    [c, d] = await Promise.all([createUserWithData("app-carol"), createUserWithData("app-dave")]);
+    await parkQueuedJobs(c, d);
+  });
+
+  afterAll(async () => {
+    await sql`update private.ai_credit_events set app_level = null, app_checked_at = null, app_held_at = null where user_id in (${c.id}, ${d.id})`;
+    await Promise.all([deleteUser(c), deleteUser(d)]);
+  });
+
+  /** Total spend today at the default prices, in dollars. */
+  async function spendAtDefaults(): Promise<number> {
+    const [row] = await sql`select coalesce(sum(ai_input_tokens * 0.1 + ai_output_tokens * 0.5 + embedding_tokens * 0.02), 0)::float8 / 1000000 as usd from public.usage where day = (now() at time zone 'utc')::date`;
+    return row.usd;
+  }
+
+  async function at98() {
+    await admin.from("usage").delete().in("user_id", [a.id, b.id, c.id, d.id]);
+    const base = await spendAtDefaults();
+    // $0.98 in all, on Dave's row: no one with a note is at their own $0.10.
+    await sql`insert into public.usage (user_id, day, ai_input_tokens) values (${d.id}, (now() at time zone 'utc')::date, ${Math.round((0.98 - base) * 10 * DOLLAR)})`;
+  }
+
+  async function notes() {
+    const ids: string[] = [];
+    for (const owner of [a, b, c]) {
+      const item = await owner.client.from("items").insert({ kind: "note", user_note: "app ceiling note about a yellow boat" }).select("id").single();
+      if (item.error) throw new Error(`save: ${item.error.message}`);
+      ids.push(item.data.id);
+    }
+    return ids;
+  }
+
+  it("each run either reads a job or tells everyone why it waits, and no pair stays stuck", async () => {
+    await at98();
+    const ids = await notes();
+    // A small note bills a few thousand tokens, about $0.001.
+    const ai = billing(2000);
+    for (let run = 0; run < 4; run++) {
+      const before = ai.described();
+      const lines: Record<string, unknown>[] = [];
+      await runWorker({ queue: createQueue(admin), createAi: () => ai, readBudget: () => real(1), now: Date.now, log: (line) => lines.push(line), enrichers: NOTES_ONLY });
+      const read = ai.described() - before;
+      const paused = (await bitsFor(d)).app_paused;
+      const waiting = (await Promise.all(ids.map(itemStatus))).filter((status) => status === "pending").length;
+      if (waiting > 0) expect(read > 0 || paused, `run ${run}: read ${read}, paused ${paused}`).toBe(true);
+      if (read === 0 && waiting > 0) expect(lines).toContainEqual({ event: "ai_app_ceiling" });
+    }
+    // At about $0.001 each, all three fit under $1.00: none is left waiting.
+    expect(await Promise.all(ids.map(itemStatus))).toEqual(["ready", "ready", "ready"]);
+    expect(await spendAtDefaults()).toBeLessThan(1);
+  }, 120_000);
+
+  it("at the ceiling itself, says so to everyone and in the log, and reads nothing", async () => {
+    await at98();
+    await sql`update public.usage set ai_input_tokens = ai_input_tokens + ${0.03 * 10 * DOLLAR} where user_id = ${d.id} and day = (now() at time zone 'utc')::date`;
+    const ids = await notes();
+    const ai = billing(2000);
+    const lines: Record<string, unknown>[] = [];
+    await runWorker({ queue: createQueue(admin), createAi: () => ai, readBudget: () => real(1), now: Date.now, log: (line) => lines.push(line), enrichers: NOTES_ONLY });
+    expect(ai.described()).toBe(0);
+    expect((await bitsFor(c)).app_paused).toBe(true);
+    expect(lines).toContainEqual({ event: "ai_app_ceiling" });
+    expect(await Promise.all(ids.map(itemStatus))).toEqual(["pending", "pending", "pending"]);
+    for (const id of ids) await admin.from("items").delete().eq("id", id);
+  }, 60_000);
+});
+
+// QA's finding 3 on PR #116: the spend and the count are read in one
+// statement. A job that ends while an admission waits to read must be seen
+// either as running or as spent, never as neither. The test holds the jobs
+// table locked while the admission waits, ends the other job (its spend
+// written in the same transaction, as release_job does), and lets go. With
+// the spend read in a statement of its own before the count, the spend is
+// read before the lock and the count after it, and the admission answers
+// open with the day already over: this test fails (checked on purpose). A
+// split that reads the jobs table first waits at the lock before either read,
+// so this lock cannot tell it apart; the one statement is what rules it out.
+describe("the admission's one read, while another job ends", () => {
+  it("sees the ended job's spend, and never misses it", async () => {
+    const side = postgres(inject("supabase").dbUrl, { max: 3, onnotice: () => {} });
+    try {
+      const base = await appSpend();
+      const ceiling = dollars(base + 1);
+      const reserve = 0.3;
+      // $0.85 spent: with Bob's admitted job at R it is full; with his $0.20 spent too.
+      await setSpend(a, 0.85 * DOLLAR);
+      const theirs = await claimedNote(b);
+      expect(await admit(theirs, { appCeiling: ceiling, reserve })).toBe("open");
+      const mine = await claimedNote(a);
+
+      let verdict: Promise<string> | undefined;
+      await side.begin(async (tx) => {
+        await tx`lock table public.jobs in access exclusive mode`;
+        verdict = side`select public.ai_admit_job(${mine.userId}, ${mine.jobId}, ${mine.lockToken}, 0, 0, 0, 1, 1, 1, 1000, ${ceiling}, ${reserve}) as v`.then((rows) => rows[0].v as string);
+        // Wait until the admission is waiting on the lock.
+        for (let tries = 0; tries < 100; tries++) {
+          const [row] = await side`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%ai_admit_job%' and pid <> pg_backend_pid()`;
+          if (row.n > 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        // Bob's job ends, its spend written with it.
+        await tx`insert into public.usage as u (user_id, day, ai_input_tokens) values (${b.id}, (now() at time zone 'utc')::date, ${0.2 * DOLLAR})
+                 on conflict (user_id, day) do update set ai_input_tokens = u.ai_input_tokens + excluded.ai_input_tokens`;
+        await tx`update public.jobs set status = 'done', locked_at = null, lock_token = null where id = ${theirs.jobId}`;
+      });
+      // $1.05 spent with nothing in flight: the ceiling is reached.
+      expect(await verdict).toBe("app");
+    } finally {
+      await side.end();
+    }
   });
 });
 

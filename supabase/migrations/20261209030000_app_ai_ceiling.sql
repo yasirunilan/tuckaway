@@ -8,10 +8,12 @@
 --   * ai_admit_job: the worker's check just before a paid call. It answers
 --     for one job of one user, and sums every account's spend today only to
 --     return a verdict (the owner's answer 6 of 9 December 2026: within rule
---     2 as written). The jobs now `running` are the reservations: a job is
---     admitted only while today's spend, with R for every other running job,
---     stays under the ceiling. The sum and the count are one statement, so
---     they share one snapshot.
+--     2 as written). Admissions are made one at a time, and admitted jobs
+--     still running are the reservations: a job is admitted only while
+--     today's spend, with R for every other admitted job still running, stays
+--     under the ceiling. The sum and the count are one statement, so they
+--     share one snapshot. When the room left is taken, everyone is told, as
+--     at the ceiling.
 --   * ai_check_app: the same reading of the whole app, made by a run after a
 --     round in which a job spent, so the screens learn of the ceiling as soon
 --     as the last spend lands.
@@ -92,28 +94,45 @@ revoke execute on function private.record_ai_app_level(uuid, smallint) from publ
 grant execute on function private.record_ai_app_level(uuid, smallint) to service_role;
 
 -- ---------------------------------------------------------------------------
+-- jobs.admitted_lock: the lock token of the claim that ai_admit_job admitted.
+--
+-- A job reserves R from the moment it is admitted until its claim ends: while
+-- it is `running` and this equals its `lock_token`. A job claimed and not yet
+-- admitted reserves nothing, so two jobs claimed together no longer hold each
+-- other back (QA's finding on PR #116). A new claim gives the job a new lock
+-- token, so an old admission never counts again; nothing has to clear it.
+-- Users have no privilege on jobs (tests/db/catalog.test.ts).
+-- ---------------------------------------------------------------------------
+alter table public.jobs add column admitted_lock uuid;
+
+-- ---------------------------------------------------------------------------
 -- ai_admit_job: whether the worker may make a paid call for this job now.
 --
--- Answers, in this order:
+-- Admissions take one transaction lock, so they are made one at a time: each
+-- sees every admission before it. Answers, in this order:
 --   `stale`          the job is not this claim's (lock lost, or ids that do
 --                    not belong together). Nothing is written.
 --   `user`           the job's own user is at `p_user_ceiling` (the worker
 --                    sends 80% of it for an imported image), as
 --                    ai_budget_for_job answers.
 --   `app`            the whole app's spend today is at its ceiling.
+--   `app_busy`       under it, but not with every other admitted job still
+--                    running counted at `p_reserve`, the most one job can
+--                    spend: the room left is taken. It is told as the ceiling
+--                    reached (level 2), so every user sees the pause.
 --   `app_background` a background job (priority 1: an imported image or an
---                    embed-only job) and the app is at 80% of its ceiling.
---   `app_busy`       under those lines, but not with every other running
---                    job counted at `p_reserve`, the most one job can spend.
---   `open`           admitted.
+--                    embed-only job), and spend with the reservations is at
+--                    80% of the ceiling.
+--   `open`           admitted: the job now reserves R until its claim ends.
 --
--- Why this bounds the total: every job holds status `running` from its claim
--- until the statement that writes its spend to `usage` ends it, and the
--- worker asks here before each paid call. So each admitted job counted
--- every other job in flight at up to R, and the day's spend stays under
--- ceiling + R. The spend and the count below are one statement, and so one
--- snapshot: a job that ends between two reads cannot be missed by both. A
--- dead worker's job counts until its lock is reclaimed.
+-- Why this bounds the total: a job makes no paid call before it is admitted,
+-- and an admitted job holds `running` until the statement that writes its
+-- spend to `usage` ends it. Each admission counted every earlier admitted job
+-- still running at R, and the spend of every one that ended. So the day's
+-- spend stays under ceiling + R. The spend and the count are read in one
+-- statement, one snapshot, so a job that ends while they are read is either
+-- still counted at R or its spend is in the sum, never neither. A dead
+-- worker's admitted job counts until its lock is reclaimed.
 --
 -- Rule 2: every read and write about a user names `p_user_id`, the job's own
 -- user. The sum over all accounts leaves only as the verdict.
@@ -145,8 +164,8 @@ declare
   v_user     numeric;
   v_app      numeric;
   v_others   bigint;
+  v_spent    smallint;
   v_level    smallint;
-  v_line     numeric;
 begin
   if p_user_id is null or p_job_id is null or p_lock_token is null
      or p_pending_input is null or p_pending_output is null or p_pending_embed is null
@@ -160,12 +179,16 @@ begin
     raise exception 'ai_admit_job: invalid arguments' using errcode = '22023';
   end if;
 
+  -- One admission at a time. Held to the end of the call's transaction, a
+  -- few milliseconds; the statement below takes its snapshot after it.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('tuckaway.ai_admit_job'));
+
   v_pending := p_pending_input * p_price_input
              + p_pending_output * p_price_output
              + p_pending_embed * p_price_embed;
 
   -- One statement: the job, its user's spend, the whole app's spend and the
-  -- other running jobs, all from one snapshot.
+  -- other admitted jobs still running, all from one snapshot.
   select j.priority,
          coalesce((select sum(u.ai_input_tokens * p_price_input
                             + u.ai_output_tokens * p_price_output
@@ -179,7 +202,7 @@ begin
                     where u.day = v_day), 0),
          (select count(*)
             from public.jobs o
-           where o.status = 'running' and o.id <> p_job_id)
+           where o.status = 'running' and o.admitted_lock = o.lock_token and o.id <> p_job_id)
     into v_priority, v_user, v_app, v_others
     from public.jobs j
    where j.id = p_job_id and j.user_id = p_user_id
@@ -194,21 +217,21 @@ begin
   end if;
 
   v_app := v_app + v_pending;
-  v_level := private.ai_app_level(v_app, p_app_ceiling);
+  -- What the spend alone reaches, and what it reaches with the reservations.
+  v_spent := private.ai_app_level(v_app, p_app_ceiling);
+  v_level := private.ai_app_level(v_app + p_reserve * 1000000 * v_others, p_app_ceiling);
   perform private.record_ai_app_level(p_user_id, v_level);
 
   if v_level = 2 then
-    return 'app';
+    return case when v_spent = 2 then 'app' else 'app_busy' end;
   end if;
   if v_priority = 1 and v_level >= 1 then
     return 'app_background';
   end if;
-  -- Strictly under, as the ceiling's own line: spend that reaches it stops.
-  -- A background job's line is 80% of the ceiling.
-  v_line := p_app_ceiling * (case when v_priority = 1 then 800000 else 1000000 end);
-  if v_app + p_reserve * 1000000 * v_others >= v_line then
-    return 'app_busy';
-  end if;
+
+  update public.jobs j
+     set admitted_lock = p_lock_token
+   where j.id = p_job_id and j.user_id = p_user_id and j.lock_token = p_lock_token;
   return 'open';
 end;
 $$;
@@ -220,17 +243,20 @@ grant execute on function public.ai_admit_job(uuid, uuid, uuid, bigint, bigint, 
 
 -- ---------------------------------------------------------------------------
 -- ai_check_app: the whole app's level today, written on the row of the user
--- whose job just spent, and returned: `open`, `app_background` or `app`. No
--- job, so no lock: the run calls it after the spend is written. For a user
--- deleted meanwhile the write fails, as record_ai_credit's does, and the run
--- says so in its log.
+-- whose job just spent, and returned: `open`, `app_background` or `app`. It
+-- counts admitted jobs still running at `p_reserve`, as an admission does, so
+-- the level it writes is the one the next admission would find. No job, so
+-- no lock: the run calls it after the spend is written. For a user deleted
+-- meanwhile the write fails, as record_ai_credit's does, and the run says so
+-- in its log.
 -- ---------------------------------------------------------------------------
 create function public.ai_check_app(
   p_user_id      uuid,
   p_price_input  numeric,
   p_price_output numeric,
   p_price_embed  numeric,
-  p_app_ceiling  numeric
+  p_app_ceiling  numeric,
+  p_reserve      numeric
 )
 returns text
 language plpgsql
@@ -239,32 +265,38 @@ set search_path = ''
 as $$
 declare
   v_day   date := (pg_catalog.now() at time zone 'utc')::date;
-  v_app   numeric;
-  v_level smallint;
+  v_app    numeric;
+  v_others bigint;
+  v_level  smallint;
 begin
   if p_user_id is null
      or p_price_input is null or p_price_output is null or p_price_embed is null
      or p_price_input < 0 or p_price_output < 0 or p_price_embed < 0
      or p_price_input > 1000 or p_price_output > 1000 or p_price_embed > 1000
-     or p_app_ceiling is null or p_app_ceiling < 0 or p_app_ceiling > 1000 then
+     or p_app_ceiling is null or p_app_ceiling < 0 or p_app_ceiling > 1000
+     or p_reserve is null or p_reserve < 0 or p_reserve > 1000 then
     raise exception 'ai_check_app: invalid arguments' using errcode = '22023';
   end if;
-  select coalesce(sum(u.ai_input_tokens * p_price_input
-                    + u.ai_output_tokens * p_price_output
-                    + u.embedding_tokens * p_price_embed), 0)
-    into v_app
-    from public.usage u
-   where u.day = v_day;
+  -- One statement, one snapshot, as in ai_admit_job.
+  select coalesce((select sum(u.ai_input_tokens * p_price_input
+                            + u.ai_output_tokens * p_price_output
+                            + u.embedding_tokens * p_price_embed)
+                     from public.usage u
+                    where u.day = v_day), 0),
+         (select count(*)
+            from public.jobs o
+           where o.status = 'running' and o.admitted_lock = o.lock_token)
+    into v_app, v_others;
 
-  v_level := private.ai_app_level(v_app, p_app_ceiling);
+  v_level := private.ai_app_level(v_app + p_reserve * 1000000 * v_others, p_app_ceiling);
   perform private.record_ai_app_level(p_user_id, v_level);
   return case v_level when 2 then 'app' when 1 then 'app_background' else 'open' end;
 end;
 $$;
 
-revoke execute on function public.ai_check_app(uuid, numeric, numeric, numeric, numeric)
+revoke execute on function public.ai_check_app(uuid, numeric, numeric, numeric, numeric, numeric)
   from public, anon, authenticated;
-grant execute on function public.ai_check_app(uuid, numeric, numeric, numeric, numeric)
+grant execute on function public.ai_check_app(uuid, numeric, numeric, numeric, numeric, numeric)
   to service_role;
 
 -- ---------------------------------------------------------------------------

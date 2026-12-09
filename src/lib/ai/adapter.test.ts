@@ -1,7 +1,9 @@
 import { MockEmbeddingModelV4, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
-import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_BYTES, MAX_INPUT_CHARS } from "./adapter";
+import { utf8Length } from "@/lib/text";
+
+import { createAiAdapter, createEmbedder, createEmbedderFromConfig, MAX_EMBED_BYTES, MAX_ITEM_BYTES } from "./adapter";
 import { AiCallError } from "./errors";
 import { CLOSING, INSTRUCTIONS, OPENING } from "./item-message";
 
@@ -144,26 +146,28 @@ describe("describe", () => {
     }
   });
 
-  it("caps the text it sends: the item part holds the first MAX_INPUT_CHARS characters and the rest is the app's fixed text", async () => {
+  it("caps the text it sends: the item part is at most MAX_ITEM_BYTES as sent and the rest is the app's fixed text", async () => {
     const { adapter, model } = adapterWith([JSON.stringify(good)]);
-    await adapter.describe({ kind: "text", source: "note", text: "a".repeat(MAX_INPUT_CHARS + 500) });
+    await adapter.describe({ kind: "text", source: "note", text: "a".repeat(MAX_ITEM_BYTES + 500) });
     const [system, user] = model.doGenerateCalls[0].prompt;
     expect(system.content).toBe(INSTRUCTIONS);
     const parts = (user.content as { type: string; text?: string }[]).map((part) => part.text);
-    expect(parts).toEqual([OPENING.note, JSON.stringify({ note: "a".repeat(MAX_INPUT_CHARS) }), CLOSING]);
-    // So the whole user message is bounded by the cap and the fixed texts alone.
-    expect(parts.join("").length).toBe(OPENING.note.length + `{"note":""}`.length + MAX_INPUT_CHARS + CLOSING.length);
+    const keys = `{"note":""}`.length;
+    expect(parts).toEqual([OPENING.note, JSON.stringify({ note: "a".repeat(MAX_ITEM_BYTES - keys) }), CLOSING]);
+    // So the whole user message is bounded by the cap and the fixed texts alone, in bytes.
+    expect(utf8Length(parts.join(""))).toBe(utf8Length(OPENING.note) + MAX_ITEM_BYTES + utf8Length(CLOSING));
   });
 
   it("sends well-formed text when the cut lands inside an emoji", async () => {
     const { adapter, model } = adapterWith([JSON.stringify(good)]);
     // One letter first, so the limit falls between the two halves of a pair.
-    await adapter.describe({ kind: "text", source: "note", text: `a${"\u{1F600}".repeat(MAX_INPUT_CHARS)}` });
+    await adapter.describe({ kind: "text", source: "note", text: `a${"\u{1F600}".repeat(MAX_ITEM_BYTES)}` });
     const user = model.doGenerateCalls[0].prompt.find((message) => message.role === "user")!;
     const parts = (user.content as { type: string; text?: string }[]).map((part) => part.text ?? "");
     for (const part of parts) expect(part.isWellFormed()).toBe(true);
     const sent = (JSON.parse(parts[1]) as { note: string }).note;
-    expect(sent.length).toBe(MAX_INPUT_CHARS - 1);
+    // One letter, then whole emoji, four bytes and two units each, within the item part's bytes.
+    expect(sent.length).toBe(1 + 2 * Math.floor((MAX_ITEM_BYTES - `{"note":""}`.length - 1) / 4));
     expect(sent.isWellFormed()).toBe(true);
   });
 

@@ -20,7 +20,7 @@ import { embeddingModelFor, languageModelFor, providerOptionsFor, reasoningFor, 
 import { describeSchema, normalizeDescription, shortDescribeSchema, type Description } from "./schema";
 
 // How an item is put to the model lives in ./item-message; these were here before.
-export { MAX_INPUT_CHARS, type DescribeInput } from "./item-message";
+export { MAX_ITEM_BYTES, type DescribeInput } from "./item-message";
 
 /**
  * `inputTokens` and `outputTokens` are the totals of every request made for

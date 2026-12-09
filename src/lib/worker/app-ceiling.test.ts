@@ -153,8 +153,9 @@ describe("the whole app at its ceiling", () => {
   });
 });
 
-describe("no room with the jobs in flight", () => {
-  it("holds the job in its place and claims no more in this run, with no ceiling line", async () => {
+describe("the room left taken by admitted jobs in flight", () => {
+  // QA's finding on PR #116: told as the ceiling reached, so the owner and everyone else learn why reading waits.
+  it("holds the job in its place, claims no more in this run, and says the ceiling is reached", async () => {
     const memory = appQueue([{ userId: ALICE }, { userId: BOB }], () => "app_busy");
     const { result, calls, lines } = await run(memory);
 
@@ -162,7 +163,7 @@ describe("no room with the jobs in flight", () => {
     expect(memory.releases.map((r) => r.release)).toEqual([{ code: "ai_ceiling_app_busy", giveBackAttempt: true, notBeforeSeconds: 0, ...NO_TOKENS }]);
     expect(memory.claims).toHaveLength(1);
     expect(result).toMatchObject({ status: "ok", released: 1 });
-    expect(lines.some((line) => line.event === "ai_app_ceiling")).toBe(false);
+    expect(lines.filter((line) => line.event === "ai_app_ceiling")).toEqual([{ event: "ai_app_ceiling" }]);
   });
 });
 
