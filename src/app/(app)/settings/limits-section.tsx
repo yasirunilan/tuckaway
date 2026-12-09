@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/button";
 import { getMyLimits } from "@/lib/limits/actions";
 import type { MyLimits } from "@/lib/limits/limits";
-import { DAILY_COUNT_LINE, dailyCountRestarts, LIMITS_INTRO, LIMITS_UNREADABLE, limitRows } from "@/lib/limits/words";
+import { DAILY_COUNT_LINE, dailyCountRestarts, LIMITS_INTRO, LIMITS_UNREADABLE, limitRows, SPACE_LINE } from "@/lib/limits/words";
 import { callServer } from "@/lib/tokens/call";
 
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -16,9 +16,10 @@ import { ErrorLine, SignedOut } from "./messages";
 import { SettingsReadingNotice } from "./reading-notice";
 
 // Settings, section "Limits" (USE-102): the fifth section, after "Export".
-// The account's items and today's new items against the limits every account
-// has, from `my_limits()`. Nothing here can change a limit. Wording is in
-// docs/DESIGN.md, "Limits", section 6. USE-101 adds the space for images.
+// The account's items, today's new items and the space its images use
+// (USE-101) against the limits every account has, from `my_limits()`.
+// Nothing here can change a limit. Wording is in docs/DESIGN.md, "Limits",
+// section 6.
 // The reading notice (USE-100) is the section's last part, whether or not
 // the limits could be read: it reads `ai_budget_for_me` on its own.
 
@@ -72,6 +73,8 @@ export function LimitsSection({
             {DAILY_COUNT_LINE}
             {clock.inBrowser ? dailyCountRestarts(limits.resetsAt, clock.now) : null}
           </p>
+          {/* With the space row only (USE-101). */}
+          {limits.filesBytes !== null && limits.filesBytesMax !== null ? <p className="mt-2 px-4 text-meta text-muted md:px-0">{SPACE_LINE}</p> : null}
         </>
       ) : (
         <div className="mt-4 px-4 md:px-0">
@@ -95,7 +98,8 @@ export function LimitRows({ limits }: { limits: MyLimits }) {
       {limitRows(limits).map((row) => (
         <div key={row.label} className="flex items-baseline justify-between gap-3 px-4 py-3 md:px-0">
           <dt className="text-body-sm text-muted">{row.label}</dt>
-          <dd className="text-right font-sans text-body font-medium text-foreground tabular-nums">{row.value}</dd>
+          {/* The value stays on one line ("Full: 25.0 MB of 25 MB" at 320px); the label wraps instead. */}
+          <dd className="text-right font-sans text-body font-medium whitespace-nowrap text-foreground tabular-nums">{row.value}</dd>
         </div>
       ))}
     </dl>
@@ -111,7 +115,7 @@ export function LimitsLoading({ headingClassName }: { headingClassName: string }
       </h2>
       <p className="mt-4 px-4 text-body-sm text-muted md:px-0">{LIMITS_INTRO}</p>
       <div aria-hidden="true" className="mt-4 divide-y divide-border border-y border-border">
-        {[0, 1].map((row) => (
+        {[0, 1, 2].map((row) => (
           <div key={row} className="flex items-center justify-between px-4 py-3 md:px-0">
             <span className="h-3.5 w-1/3 bg-sunken" />
             <span className="h-3.5 w-16 bg-sunken" />

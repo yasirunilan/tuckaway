@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { importFit, type MyLimits } from "./limits";
-import { DAILY_COUNT_LINE, dailyCountRestarts, fitNote, limitEnd, limitRows, shareLimitView, sheetLimitText } from "./words";
+import { importFit, TYPICAL_IMPORT_BYTES, type MyLimits } from "./limits";
+import {
+  DAILY_COUNT_LINE,
+  dailyCountRestarts,
+  fitNote,
+  limitEnd,
+  limitMb,
+  limitRows,
+  shareLimitView,
+  sheetLimitText,
+  SPACE_LINE,
+  spaceNote,
+  usedMb,
+} from "./words";
 
 // The words of docs/DESIGN.md, "Limits" (USE-102), word for word, in a time
 // zone an hour east of UTC, so that the reset is the design's "01:00 tomorrow" (written
@@ -167,5 +179,91 @@ describe("Settings' rows", () => {
     expect(DAILY_COUNT_LINE + dailyCountRestarts(RESETS, NOW, ZONE)).toBe(
       "New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 1:00 AM tomorrow.",
     );
+  });
+});
+
+describe("the space for images (USE-101)", () => {
+  const MIB = 1024 * 1024;
+  const MAX = 25 * MIB;
+  const FULL = { outcome: "storage_full", limitBytes: MAX } as const;
+  // The words are written here with plain spaces; the code puts a no-break space before "MB".
+  const plain = (text: string) => text.replaceAll(" ", " ");
+
+  it("writes the limit as a whole number and the space used rounded down to one decimal, with a no-break space", () => {
+    expect(limitMb(MAX)).toBe("25 MB");
+    expect(usedMb(Math.floor(3.29 * MIB))).toBe("3.2 MB");
+    expect(usedMb(MAX - 1)).toBe("24.9 MB");
+    expect(usedMb(MAX)).toBe("25.0 MB");
+    expect(usedMb(Math.floor(31.47 * MIB))).toBe("31.4 MB");
+  });
+
+  it("never makes space in use look like nothing, and writes exactly nothing as 0 MB", () => {
+    expect(usedMb(1)).toBe("under 0.1 MB");
+    expect(usedMb(Math.floor(0.1 * MIB) - 1)).toBe("under 0.1 MB");
+    expect(usedMb(Math.ceil(0.1 * MIB))).toBe("0.1 MB");
+    expect(usedMb(0)).toBe("0 MB");
+  });
+
+  it("the add sheet: an image refused for space, with and without text in the field, and the info icon", () => {
+    expect(sheetLimitText(FULL, NOW, ZONE, true)).toEqual({
+      icon: "info",
+      text: "Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need, or remove the image to save just the note.",
+    });
+    expect(plain(sheetLimitText(FULL, NOW, ZONE, false).text)).toBe(
+      "Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need to make room.",
+    );
+    expect(sheetLimitText({ outcome: "storage_full", limitBytes: null }, NOW, ZONE).text).toBe(
+      "Couldn't save this image: there isn't enough space left for images. Delete images you don't need to make room.",
+    );
+  });
+
+  it("the share page", () => {
+    const view = shareLimitView(FULL, NOW, ZONE);
+    expect({ ...view, paragraph: plain(view.paragraph) }).toEqual({
+      icon: "info",
+      heading: "No space for this image",
+      paragraph:
+        "Nothing was saved. Images can use up to 25 MB, and there isn't enough left for this one. Delete images you don't need, then share it again. Links and text can still be shared.",
+    });
+  });
+
+  it("the import's end state when the space stopped it: Stopped, as an alert, and nothing about waiting", () => {
+    expect(limitEnd(FULL, { total: 400, saved: 120, left: 280 }, NOW, ZONE)).toEqual({
+      kind: "items",
+      status: "Stopped",
+      heading: "120 of 400 imported",
+      paragraph:
+        "There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped.",
+      announcement: "Import stopped. 120 of 400 imported. No space left for images.",
+    });
+    expect(limitEnd(FULL, { total: 400, saved: 0, left: 400 }, NOW, ZONE)).toMatchObject({
+      heading: "Nothing was imported",
+      paragraph:
+        "There isn't enough space left for images, so the 400 images weren't imported. To import them, delete images you don't need, then open Import and choose the same images.",
+    });
+    expect(limitEnd(FULL, { total: 2, saved: 1, left: 1 }, NOW, ZONE).paragraph).toContain("so the other 1 wasn't imported. To import it,");
+  });
+
+  it("the import's space note, only when the space left may not hold what is imported now", () => {
+    const limits: MyLimits = { ...LIMITS, filesBytes: MAX - Math.floor(3.25 * MIB), filesBytesMax: MAX };
+    const many = Math.ceil((3.25 * MIB) / TYPICAL_IMPORT_BYTES) + 1;
+    expect(spaceNote(limits, many)).toEqual({
+      icon: "info",
+      text: "Your space for images has 3.2 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so.",
+    });
+    expect(spaceNote(limits, 1)).toBeNull();
+    // Full already: the fit note says none fit instead.
+    expect(spaceNote({ ...limits, filesBytes: MAX }, many)).toBeNull();
+    expect(spaceNote(LIMITS, many)).toBeNull();
+  });
+
+  it("Settings: the space row after the other two, Full in a word at the limit, and left out while unknown", () => {
+    expect(limitRows({ ...LIMITS, filesBytes: Math.floor(3.29 * MIB), filesBytesMax: MAX })[2]).toEqual({ label: "Space for images", value: "3.2 MB of 25 MB" });
+    expect(limitRows({ ...LIMITS, filesBytes: MAX - 1, filesBytesMax: MAX })[2].value).toBe("24.9 MB of 25 MB");
+    expect(limitRows({ ...LIMITS, filesBytes: MAX, filesBytesMax: MAX })[2].value).toBe("Full: 25.0 MB of 25 MB");
+    expect(limitRows({ ...LIMITS, filesBytes: Math.floor(31.47 * MIB), filesBytesMax: MAX })[2].value).toBe("Full: 31.4 MB of 25 MB");
+    expect(limitRows({ ...LIMITS, filesBytes: 0, filesBytesMax: MAX })[2].value).toBe("0 MB of 25 MB");
+    expect(limitRows(LIMITS)).toHaveLength(2);
+    expect(SPACE_LINE).toBe("Space for images counts images still uploading or not yet saved. Links and notes don't use it. Deleting an image frees its space at once.");
   });
 });

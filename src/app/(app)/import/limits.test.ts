@@ -61,6 +61,23 @@ describe("Chosen, when not every image fits", () => {
     }
   });
 
+  it("has no Import button when the space for images is full (USE-101)", () => {
+    const html = drawChosen(3, { ...LIMITS, filesBytes: 25 * 1024 * 1024, filesBytesMax: 25 * 1024 * 1024 });
+    expect(html).toContain("None of these fit. Your space for images is full: 25 MB.");
+    expect(html).not.toContain(">Import ");
+    expect(html).not.toContain("import-space-note");
+  });
+
+  it("notes that the space left may not hold them, between the fit note and the estimate, and still imports them (USE-101)", () => {
+    const max = 25 * 1024 * 1024;
+    const html = drawChosen(40, { ...LIMITS, itemsToday: 0, filesBytes: max - 1024 * 1024, filesBytesMax: max });
+    expect(html).toContain("Your space for images has 1.0 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so.");
+    expect(html).toContain(">Import 40 images</button>");
+    expect(html).toMatch(/aria-describedby="import-space-note"[^>]*>Import 40 images/);
+    // With room for these, no note.
+    expect(drawChosen(2, { ...LIMITS, itemsToday: 0, filesBytes: max - 1024 * 1024, filesBytesMax: max })).not.toContain("import-space-note");
+  });
+
   it("plans the import to stop at the limit it names, and plans nothing when all fit", () => {
     expect(fitNow(LIMITS, 400, NOW)?.plan).toEqual({ room: 38, stop: { outcome: "daily_limit", limit: 50, resetsAt: LIMITS.resetsAt } });
     expect(fitNow(LIMITS, 5, NOW)?.plan).toBeNull();
@@ -147,5 +164,19 @@ describe("the end state when a limit stops the import", () => {
     expect(html).toContain(">Stopped</span>");
     expect(html).toContain("Your library has reached its limit of 500 items, so the other 3 weren't imported.");
     expect(html).toContain(">Go to your items</a>");
+  });
+
+  it("the space for images, met part of the way: Stopped, and the way to make room (USE-101)", () => {
+    const entries = files(4).map((file, index) => entryFor(file, `44444444-4444-4444-8444-${String(index).padStart(12, "0")}`));
+    const refused: BatchAction = { type: "limit", index: 1, stop: { outcome: "storage_full", limitBytes: 25 * 1024 * 1024 } };
+    const batch = [...send(0), { type: "preparing", index: 1 } as const, { type: "uploading", index: 1 } as const, refused].reduce(batchReducer, newBatch(IMPORT, true, NOW, entries, false));
+    expect(batch.phase).toBe("limited");
+    const html = text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, onImportMore() {}, serverNow: NOW }));
+    expect(html).toContain(">Stopped</span>");
+    expect(html).toContain(">1 of 4 imported</h1>");
+    expect(html).toContain("There isn't enough space left for images, so the other 3 weren't imported.");
+    expect(html).toContain(">Go to your items</a>");
+    for (const gone of ["Try ", "Import more", "Cancel import", "Pause"]) expect(html).not.toContain(gone);
+    expect(html).not.toContain("text-danger");
   });
 });

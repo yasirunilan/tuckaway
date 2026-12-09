@@ -9,9 +9,10 @@ const context = (auth: CaptureContext["auth"], userId: string): CaptureContext =
   auth,
   userId,
   insertItem: async () => ({ outcome: "created", skipAi: null }),
-  createUploadUrl: async () => "exists",
+  storeFile: async () => "exists",
   idDeleted: async () => false,
   fileInfo: async () => null,
+  fileSpace: async () => null,
 });
 
 const SESSION_USER = "11111111-1111-4111-8111-111111111111";

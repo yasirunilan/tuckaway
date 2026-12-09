@@ -76,7 +76,10 @@ async function reach(client: SupabaseClient, user: TestUser) {
   const list = await bucket.list(user.id);
   const download = await bucket.download(user.filePath);
   const signed = await bucket.createSignedUrl(user.filePath, 60);
-  const upload = await bucket.createSignedUploadUrl(`${user.id}/${fresh}.png`);
+  // An upload straight to storage with the session. Upload links are refused
+  // for every caller since USE-101, so signing one says nothing about the session.
+  const upload = await bucket.upload(`${user.id}/${fresh}.png`, PNG, { contentType: "image/png" });
+  if (!upload.error) await admin.storage.from("items").remove([`${user.id}/${fresh}.png`]);
   return {
     items: items.error?.code ?? `rows ${items.data?.length}`,
     search: search.error?.code ?? "ok",
@@ -364,12 +367,12 @@ describe("the proxy", () => {
     const phone = await signIn(a);
     expect(await withJar(pressing.jar, () => signOutEverywhere(a.id))).toEqual({ ok: true });
     const id = randomUUID();
-    for (const [path, body, route] of [
-      ["/api/capture", { id, kind: "note", note: "from the lost phone" }, captureRoute],
-      ["/api/capture/upload", { id, contentType: "image/png", size: PNG.length }, uploadRoute],
+    // The upload carries the image itself (USE-101).
+    for (const [path, type, body, route] of [
+      ["/api/capture", "application/json", JSON.stringify({ id, kind: "note", note: "from the lost phone" }), captureRoute],
+      [`/api/capture/upload?id=${id}`, "image/png", new Uint8Array(PNG) as BodyInit, uploadRoute],
     ] as const) {
-      const request = () =>
-        new NextRequest(`${SITE}${path}`, { method: "POST", headers: { host: "tuckaway.example", origin: SITE, "content-type": "application/json", cookie: cookieHeader(phone.jar) }, body: JSON.stringify(body) });
+      const request = () => new NextRequest(`${SITE}${path}`, { method: "POST", headers: { host: "tuckaway.example", origin: SITE, "content-type": type, cookie: cookieHeader(phone.jar) }, body });
       // Through the proxy: it takes the ended session's cookies off the request.
       const gate = await proxy(request());
       expect(gate.headers.get("x-middleware-next")).toBe("1");

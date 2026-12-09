@@ -37,7 +37,16 @@ describe("parseLimitRefusal", () => {
   });
 
   it("is null for any other reply", () => {
-    for (const body of [null, "daily_limit", {}, { error: "slow_down" }, { error: "storage_full" }, { error: ["daily_limit"] }]) expect(parseLimitRefusal(body, NOW)).toBeNull();
+    for (const body of [null, "daily_limit", {}, { error: "slow_down" }, { error: "storage_ful" }, { error: ["daily_limit"] }]) expect(parseLimitRefusal(body, NOW)).toBeNull();
+  });
+
+  it("reads storage_full with the space in bytes, or with none when it is not a whole number (USE-101)", () => {
+    expect(parseLimitRefusal({ error: "storage_full", limitBytes: 26214400 }, NOW)).toEqual({ outcome: "storage_full", limitBytes: 26214400 });
+    for (const limitBytes of ["26214400", -1, 0.5, undefined]) {
+      expect(parseLimitRefusal({ error: "storage_full", limitBytes }, NOW)).toEqual({ outcome: "storage_full", limitBytes: null });
+    }
+    // `limit` is the item limits' field, not the space's.
+    expect(parseLimitRefusal({ error: "storage_full", limit: 50 }, NOW)).toEqual({ outcome: "storage_full", limitBytes: null });
   });
 
   it("takes a number only when it is a whole number, and the next UTC midnight when the time is unusable", () => {

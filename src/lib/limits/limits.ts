@@ -1,12 +1,17 @@
 import { z } from "zod";
 
-// The account's item limits (USE-102): how many items it may hold and how
-// many new items it may add in a UTC day. The numbers live in the database
-// (`private.account_limits()`), which enforces them for every way of saving;
-// the app only reads them to say where an account stands. Nothing here
-// decides whether a save is allowed. Words are in ./words.ts.
+// The account's limits: how many items it may hold and how many new items it
+// may add in a UTC day (USE-102), and the space its images may use (USE-101).
+// The numbers live in the database (`private.account_limits()`), which
+// enforces them for every way of saving and every upload; the app only reads
+// them to say where an account stands. Nothing here decides whether a save is
+// allowed. Words are in ./words.ts.
 
-/** What `my_limits()` says, for the signed-in account only. Space is null until USE-101 fills it. */
+/**
+ * What `my_limits()` says, for the signed-in account only. `filesBytes` is
+ * the space its files use now, uploads not yet saved included. The two space
+ * fields are null where a database without USE-101 answers.
+ */
 export type MyLimits = {
   items: number;
   itemsMax: number;
@@ -55,11 +60,25 @@ export function nextUtcMidnight(now: number): Date {
 }
 
 /**
- * A save refused by a limit, as the capture endpoint answers it (429).
+ * A save refused by a limit, as the capture endpoints answer it (429).
  * `limit` is the number that was passed, or null when the reply did not
  * carry one; `resetsAt` is when saving opens again (daily limit only).
+ * `storage_full`: the image would take the account past its space for
+ * images (USE-101); `limitBytes` is that space, in bytes.
  */
-export type LimitRefusal = { outcome: "daily_limit"; limit: number | null; resetsAt: string } | { outcome: "item_limit"; limit: number | null };
+export type LimitRefusal =
+  | { outcome: "daily_limit"; limit: number | null; resetsAt: string }
+  | { outcome: "item_limit"; limit: number | null }
+  | { outcome: "storage_full"; limitBytes: number | null };
+
+const LIMIT_OUTCOMES: ReadonlySet<string> = new Set<LimitRefusal["outcome"]>(["daily_limit", "item_limit", "storage_full"]);
+
+/** Whether a save's result is one of the account's limits. None of them is ever retried by itself. */
+export function isLimitRefusal<T extends { outcome: string }>(result: T): result is Extract<T, LimitRefusal> {
+  return LIMIT_OUTCOMES.has(result.outcome);
+}
+
+const wholeNumber = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
 
 /**
  * The refusal in a capture reply's body, or null when the body is not one.
@@ -67,8 +86,9 @@ export type LimitRefusal = { outcome: "daily_limit"; limit: number | null; reset
  * when it always opens again.
  */
 export function parseLimitRefusal(body: unknown, now: number): LimitRefusal | null {
-  const { error, limit, resetsAt } = (body ?? {}) as { error?: unknown; limit?: unknown; resetsAt?: unknown };
-  const number = typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0 ? limit : null;
+  const { error, limit, limitBytes, resetsAt } = (body ?? {}) as { error?: unknown; limit?: unknown; limitBytes?: unknown; resetsAt?: unknown };
+  const number = wholeNumber(limit);
+  if (error === "storage_full") return { outcome: "storage_full", limitBytes: wholeNumber(limitBytes) };
   if (error === "item_limit") return { outcome: "item_limit", limit: number };
   if (error !== "daily_limit") return null;
   const at = typeof resetsAt === "string" ? Date.parse(resetsAt) : NaN;
@@ -114,6 +134,39 @@ export function planStop(limits: MyLimits, binding: Binding | null): LimitRefusa
   if (binding === "daily") return { outcome: "daily_limit", limit: limits.itemsPerDay, resetsAt: limits.resetsAt };
   if (binding === "items") return { outcome: "item_limit", limit: limits.itemsMax };
   return null;
+}
+
+/**
+ * The size of a typical imported screenshot once the app has made it smaller
+ * (`shrinkImage`: WebP at 0.85, the long side at most 2000 px), for the
+ * import's note that the space left may not hold every chosen image.
+ *
+ * Measured on 9 December 2026 (USE-101): five 1080 x 2402 screenshots of
+ * typical phone screens (an article, a settings list, a dark photo feed, a
+ * shop page with a photo, a map), taken in headless Chromium and put through
+ * `shrinkImage` itself. They came out at 901 x 2000 and 57,992 to 179,206
+ * bytes, median 147,342. This is the median rounded up to 150 KiB. It only
+ * decides whether a note is shown: the database holds the real limit.
+ */
+export const TYPICAL_IMPORT_BYTES = 150 * 1024;
+
+/**
+ * Whether the space left for images may not hold `images` more, at a
+ * typical size each, while it is not yet full. False when the space is not
+ * known.
+ */
+export function spaceMayRunOut(limits: MyLimits, images: number): boolean {
+  if (limits.filesBytes === null || limits.filesBytesMax === null || images <= 0) return false;
+  const left = limits.filesBytesMax - limits.filesBytes;
+  return left > 0 && left < images * TYPICAL_IMPORT_BYTES;
+}
+
+/**
+ * Whether an image of `size` bytes fits in the space left. Used by the upload
+ * link's check; the trigger on storage.objects is the guard.
+ */
+export function fitsInSpace(space: { used: number; max: number }, size: number): boolean {
+  return space.used + size <= space.max;
 }
 
 /** The calendar day of `instant` in `timeZone` (the browser's own when undefined), as YYYY-MM-DD. */

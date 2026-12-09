@@ -1,4 +1,6 @@
-import type { CaptureContext, LimitReached, NewItem } from "./context";
+import { fitsInSpace } from "@/lib/limits/limits";
+
+import { CaptureBackendError, type CaptureContext, type LimitReached, type NewItem } from "./context";
 import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type UploadInput } from "./schema";
 
 export type CaptureResult =
@@ -7,10 +9,12 @@ export type CaptureResult =
   | { outcome: "conflict" | "upload_missing" | "upload_invalid" | "unknown_import" | "import_full" | "upload_expired" }
   | LimitReached;
 
-export type ReserveResult =
-  | { outcome: "reserved"; id: string; upload: { url: string; method: "PUT"; contentType: ImageType } }
+export type StoreResult =
+  | { outcome: "stored"; id: string }
   | { outcome: "upload_exists" }
-  | { outcome: "conflict" };
+  | { outcome: "conflict" }
+  /** The image would take the account past its space (USE-101). `limitBytes`: that space. */
+  | { outcome: "storage_full"; limitBytes: number };
 
 /**
  * Where an image lives. Every part comes from the server: the folder is the
@@ -62,21 +66,55 @@ export async function captureItem(
 }
 
 /**
- * First step of saving an image: hand out a link for one upload. Nothing is
- * saved. The declared size is only a courtesy check; storage enforces the real
- * limit when the bytes arrive, and `captureItem` checks what was stored.
+ * First step of saving an image: store its bytes at the one path this caller
+ * and this id can have. No item is saved; `captureItem` confirms the file.
+ *
+ * The bytes come to the app in one request and go to storage in one request
+ * (USE-101): no upload link is signed, because any upload link also opens
+ * storage's resumable route, whose unfinished parts no limit can count. The
+ * size was capped while the body was read (MAX_FILE_BYTES). The space check
+ * here is a courtesy that gives the person a clear answer; the trigger on
+ * storage.objects holds the limit, races included.
  */
-export async function reserveUpload(
+export async function storeUpload(
   ctx: CaptureContext,
   input: UploadInput,
   newId: () => string = () => crypto.randomUUID(),
-): Promise<ReserveResult> {
+): Promise<StoreResult> {
   const id = input.id ?? newId();
-  // A deleted item's id gets no link: the save would be refused, and the file
+  // A deleted item's id gets no file: the save would be refused, and the file
   // would be left in storage with no item (threats 46 and 115). Only an id
   // the client chose can be one.
   if (input.id !== undefined && (await ctx.idDeleted(id))) return { outcome: "conflict" };
-  const signed = await ctx.createUploadUrl(imagePath(ctx.userId, id, input.contentType));
-  if (signed === "exists") return { outcome: "upload_exists" };
-  return { outcome: "reserved", id, upload: { url: signed.url, method: "PUT", contentType: input.contentType } };
+
+  const path = imagePath(ctx.userId, id, input.contentType);
+  // Before the space is looked at: a file already uploaded for this id (an
+  // earlier try whose confirm was lost) is counted in the space used, and
+  // its confirm must still go through.
+  if (input.id !== undefined && (await ctx.fileInfo(path)) !== null) return { outcome: "upload_exists" };
+
+  const full = async (): Promise<StoreResult | null> => {
+    const space = await ctx.fileSpace();
+    return space !== null && !fitsInSpace(space, input.bytes.byteLength) ? { outcome: "storage_full", limitBytes: space.max } : null;
+  };
+  // An image that cannot fit is not sent to storage at all.
+  const refused = await full();
+  if (refused) return refused;
+
+  let stored: Awaited<ReturnType<CaptureContext["storeFile"]>>;
+  try {
+    stored = await ctx.storeFile(path, input.bytes, input.contentType);
+  } catch (error) {
+    // Another upload of the account's can take the room between the look
+    // above and the bytes: storage's trigger then refuses them. Read again,
+    // that is space, not a fault.
+    if (error instanceof CaptureBackendError) {
+      const late = await full();
+      if (late) return late;
+    }
+    throw error;
+  }
+  // The same id sent twice at the same moment: the first stored it.
+  if (stored === "exists") return { outcome: "upload_exists" };
+  return { outcome: "stored", id };
 }

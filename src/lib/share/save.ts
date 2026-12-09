@@ -24,18 +24,17 @@ export type ShareSaveInput = {
   /** The account the page was drawn for, named in every request. */
   owner: string;
   fetcher: Fetcher;
-  storageBase: string;
   /** The picture made ready, or why it cannot be. Called only for an image. */
   image(): Promise<PreparedImage>;
 };
 
 /** `skipAi` once saved: whether the server stored the item as "don't analyze", from its reply; null when the reply did not say. */
-export async function saveShare({ what, id, owner, fetcher, storageBase, image }: ShareSaveInput): Promise<ShareSaveResult> {
+export async function saveShare({ what, id, owner, fetcher, image }: ShareSaveInput): Promise<ShareSaveResult> {
   if (what.kind === "image") {
     const prepared = await image();
     if (!prepared.ok) return { outcome: "unusable_image", cause: prepared.cause };
     const { blob, contentType } = prepared.image;
-    return saveImage(fetcher, { id, blob, contentType, note: "" }, storageBase, owner);
+    return saveImage(fetcher, { id, blob, contentType, note: "" }, owner);
   }
   return saveText(fetcher, what.kind === "link" ? { kind: "link", id, url: what.url } : { kind: "note", id, note: what.note }, owner);
 }

@@ -1,12 +1,12 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
-import { safeStorageUrl } from "@/lib/items/url";
-import { parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
+import { isLimitRefusal, parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 
 // How the add box saves, from the browser. It goes through the same two
-// endpoints as every other way of saving, so the checks live in one place and
-// an image goes straight from the device to storage. Every request carries an
-// item id chosen here, which makes a retry harmless: the endpoint answers a
-// repeat with the first save.
+// endpoints as every other way of saving, so the checks live in one place. An
+// image's bytes go to the app's own upload endpoint, which stores them; the
+// app signs no upload links (USE-101). Every request carries an item id
+// chosen here, which makes a retry harmless: the endpoint answers a repeat
+// with the first save.
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -57,7 +57,8 @@ function post(fetcher: Fetcher, path: string, body: unknown, owner: string | nul
  *   request would get the same answer. A 409 `id_conflict` is one of these.
  * - `refused`: said no for now (a conflict, too many requests); trying again
  *   can work. A 429 that names one of the account's limits is not this: it
- *   comes back as `daily_limit` or `item_limit` (USE-102).
+ *   comes back as `daily_limit` or `item_limit` (USE-102), or as
+ *   `storage_full` (USE-101).
  * - `server`: the server or storage failed.
  * - `failed`: no usable answer arrived, so the connection is the likely cause.
  */
@@ -78,7 +79,7 @@ export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcom
 export type SaveFailure = Exclude<SaveOutcome, "saved"> | LimitRefusal;
 
 export function failureOf(result: Exclude<SaveResult, { outcome: "saved" }>): SaveFailure {
-  return result.outcome === "daily_limit" || result.outcome === "item_limit" ? result : result.outcome;
+  return isLimitRefusal(result) ? result : result.outcome;
 }
 
 function refusalOf(status: number, code: unknown): Exclude<SaveOutcome, "saved"> {
@@ -127,6 +128,7 @@ async function resultOf(response: Response): Promise<SaveResult> {
   return { outcome: refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined) };
 }
 
+
 /** `skipAi` goes in the body only when it was given. */
 function withSkipAi(body: Record<string, unknown>, skipAi: boolean | undefined): Record<string, unknown> {
   return skipAi === undefined ? body : { ...body, skipAi };
@@ -143,33 +145,29 @@ export async function saveText(fetcher: Fetcher, input: TextSave, owner: string 
 }
 
 /**
- * Save an image: reserve, upload straight to storage, confirm. `storageBase`
- * is the storage service this app is configured with; the upload link the
- * server hands back is used only if it points there, so the image bytes can
- * go nowhere else. Never throws.
+ * Save an image: send its bytes to the app, which stores them, then confirm.
+ * Both requests go to the app only (USE-101). Never throws.
  */
-export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase: string, owner: string | null = null): Promise<SaveResult> {
+export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: string | null = null): Promise<SaveResult> {
   try {
-    const reserved = await post(fetcher, UPLOAD_PATH, { id: input.id, contentType: input.contentType, size: input.blob.size }, owner);
-    if (reserved.status === 200) {
-      const reply = (await reserved.json()) as { upload?: { url?: unknown; method?: unknown } } | null;
-      const target = safeStorageUrl(reply?.upload?.url, storageBase);
-      if (!target || reply?.upload?.method !== "PUT") return { outcome: "failed" };
-      // To storage, which is another host: the account header is not sent there.
-      const uploaded = await fetcher(target, {
-        method: "PUT",
-        headers: { "content-type": input.contentType },
-        body: input.blob,
-        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
-      });
-      // Storage's own 401 says nothing about the app's session.
-      // A link that storage no longer honours is replaced by the next try.
-      if (!uploaded.ok) return { outcome: uploaded.status === 401 || uploaded.status === 403 ? "refused" : refusalOf(uploaded.status, undefined) };
-    } else {
-      // 409 with `upload_exists`: an earlier try already uploaded the file and
+    const headers: Record<string, string> = { "content-type": input.contentType };
+    if (owner) headers[PAGE_ACCOUNT_HEADER] = owner;
+    const uploaded = await fetcher(`${UPLOAD_PATH}?id=${encodeURIComponent(input.id)}`, {
+      method: "POST",
+      headers,
+      body: input.blob,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    if (uploaded.status !== 201 && uploaded.status !== 200) {
+      // The account's space for images (USE-101): never retried by itself.
+      if (uploaded.status === 429) {
+        const limit = await limitOf(uploaded);
+        if (limit) return limit;
+      }
+      // 409 with `upload_exists`: an earlier try already stored the file and
       // only the last step was lost. Anything else is the end of this attempt.
-      const code = reserved.status === 409 ? await errorCode(reserved) : undefined;
-      if (code !== "upload_exists") return { outcome: refusalOf(reserved.status, code) };
+      const code = uploaded.status === 409 ? await errorCode(uploaded) : undefined;
+      if (code !== "upload_exists") return { outcome: refusalOf(uploaded.status, code) };
     }
 
     const base = { kind: "image", id: input.id, contentType: input.contentType };

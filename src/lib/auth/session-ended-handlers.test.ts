@@ -176,11 +176,12 @@ describe("the capture endpoints", () => {
       insertItem: async () => {
         throw new CaptureBackendError("insert");
       },
-      createUploadUrl: async () => {
-        throw new CaptureBackendError("sign");
+      storeFile: async () => {
+        throw new CaptureBackendError("store");
       },
       idDeleted: async () => false,
       fileInfo: async () => null,
+      fileSpace: async () => null,
     };
   }
   function deps(auth: CaptureContext["auth"], ended: boolean) {
@@ -189,7 +190,9 @@ describe("the capture endpoints", () => {
     return { captureDeps, asked };
   }
   const save = () => post("/api/capture", { id: ITEM, kind: "note", note: "a note" });
-  const reserve = () => post("/api/capture/upload", { id: ITEM, contentType: "image/png", size: 100 });
+  // An image's bytes to the upload route (USE-101).
+  const reserve = () =>
+    new Request(`${ORIGIN}/api/capture/upload?id=${ITEM}`, { method: "POST", headers: { ...pageHeaders(), "content-type": "image/png" }, body: new Uint8Array(100) });
 
   it("a session's save and upload answer signed out for an ended session", async () => {
     await expectSignedOut((await handleCaptureRequest(save(), deps("session", true).captureDeps)).response);

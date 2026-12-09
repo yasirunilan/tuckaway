@@ -1,3 +1,4 @@
+import { isLimitRefusal } from "@/lib/limits/limits";
 import type { ImageSave, SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
@@ -83,8 +84,8 @@ export function createDriver(store: ImportStore, files: readonly (Blob | null)[]
       const result = await deps.save({ id: itemId, blob: image.blob, contentType: image.contentType, note: "", importId });
       if (result.outcome === "saved") return store.dispatch({ type: "saved", index });
       if (result.outcome === "signed_out" || result.outcome === "account_changed") return store.dispatch({ type: result.outcome });
-      // One of the account's limits (USE-102): never tried again, and nothing more is sent.
-      if (result.outcome === "daily_limit" || result.outcome === "item_limit") return store.dispatch({ type: "limit", index, stop: result });
+      // One of the account's limits (USE-102, USE-101): never tried again, and nothing more is sent.
+      if (isLimitRefusal(result)) return store.dispatch({ type: "limit", index, stop: result });
       const reason: FailReason = result.outcome;
       const wait = RETRY_WAITS_MS[attempt];
       if (!canRetry(reason) || wait === undefined) return store.dispatch({ type: "failed", index, reason });

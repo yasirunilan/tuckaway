@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_FILE_BYTES, parseCapture, parseUpload, VALIDATION_MESSAGES } from "./schema";
+import { MAX_FILE_BYTES, parseCapture, parseUploadTarget, VALIDATION_MESSAGES } from "./schema";
+
+/** The upload's address and type, as the upload route reads them (USE-101). */
+const target = (query: string, type: string | null = "image/png") => parseUploadTarget(new URL(`https://tuckaway.example/api/capture/upload${query}`), type);
 
 const ID = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
 
@@ -211,7 +214,7 @@ describe("parseCapture: the whole request", () => {
   ])("refuses the id %j", (id) => {
     expect(code(parseCapture({ kind: "note", note: "x", id }))).toBe("invalid_id");
     expect(code(parseCapture({ kind: "image", contentType: "image/png", id }))).toBe("invalid_id");
-    expect(code(parseUpload({ contentType: "image/png", size: 10, id }))).toBe("invalid_id");
+    if (typeof id === "string") expect(code(target(`?id=${encodeURIComponent(id)}`))).toBe("invalid_id");
   });
 
   it.each(["yes", 1, 0, null, "true"])("refuses skipAi = %j", (skipAi) => {
@@ -223,35 +226,30 @@ describe("parseCapture: the whole request", () => {
   });
 });
 
-describe("parseUpload", () => {
-  it.each(["image/jpeg", "image/png", "image/webp"])("accepts %s", (contentType) => {
-    expect(value(parseUpload({ contentType, size: 1234 }))).toEqual({ contentType, size: 1234 });
+describe("parseUploadTarget (USE-101)", () => {
+  it.each(["image/jpeg", "image/png", "image/webp"])("accepts %s, with and without an id", (contentType) => {
+    expect(value(target(`?id=${ID.toUpperCase()}`, contentType))).toEqual({ id: ID, contentType });
+    expect(value(target("", contentType))).toEqual({ contentType });
   });
 
-  it("accepts exactly 10 MB and refuses one byte more", () => {
-    expect(MAX_FILE_BYTES).toBe(10_485_760);
-    expect(parseUpload({ contentType: "image/png", size: MAX_FILE_BYTES }).ok).toBe(true);
-    expect(code(parseUpload({ contentType: "image/png", size: MAX_FILE_BYTES + 1 }))).toBe("file_too_large");
-    expect(code(parseUpload({ contentType: "image/png", size: Number.MAX_SAFE_INTEGER }))).toBe("file_too_large");
+  it("reads the type as a header is written: parameters and case aside", () => {
+    expect(value(target("", "Image/PNG; charset=binary"))).toEqual({ contentType: "image/png" });
   });
 
-  it.each([0, -1, 1.5, "100", null, undefined, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60])("refuses the size %j", (size) => {
-    expect(code(parseUpload({ contentType: "image/png", size }))).toBe("invalid_size");
+  it("caps an image at 4 MB: 4 x 1024 x 1024 bytes, under Vercel's 4.5 MB request limit", () => {
+    expect(MAX_FILE_BYTES).toBe(4_194_304);
+    expect(VALIDATION_MESSAGES.file_too_large).toBe("The image is larger than 4 MB.");
   });
 
-  it.each(["image/gif", "image/heic", "image/svg+xml", "application/octet-stream", "text/html", undefined])(
-    "refuses the type %j",
-    (contentType) => {
-      expect(code(parseUpload({ contentType, size: 10 }))).toBe("unsupported_file_type");
+  it.each(["image/gif", "image/heic", "image/svg+xml", "application/octet-stream", "application/json", "text/plain", "multipart/form-data", "", null])(
+    "refuses the type %j, which includes everything an HTML form can send",
+    (type) => {
+      expect(code(target(`?id=${ID}`, type))).toBe("unsupported_file_type");
     },
   );
 
-  it.each(["path", "file_path", "user_id", "bucket", "upsert", "kind"])("refuses the unlisted field %s", (field) => {
-    expect(code(parseUpload({ contentType: "image/png", size: 10, [field]: "x" }))).toBe("unknown_field");
-  });
-
-  it("refuses an empty request", () => {
-    expect(code(parseUpload({}))).toBe("empty_request");
+  it.each(["?path=x", "?file_path=x", "?user_id=x", `?id=${ID}&upsert=true`, `?id=${ID}&id=${ID}`, "?bucket=items"])("refuses the address %s", (query) => {
+    expect(code(target(query))).toBe("unknown_field");
   });
 });
 
@@ -278,7 +276,7 @@ describe("parseCapture: an image's import (USE-24)", () => {
   it("refuses an import id on a link, a note and an upload", () => {
     expect(code(parseCapture({ kind: "link", url: "https://example.com/", importId: IMPORT }))).toBe("unknown_field");
     expect(code(parseCapture({ kind: "note", note: "n", importId: IMPORT }))).toBe("unknown_field");
-    expect(code(parseUpload({ contentType: "image/png", size: 10, importId: IMPORT }))).toBe("unknown_field");
+    expect(code(target(`?importId=${IMPORT}`))).toBe("unknown_field");
   });
 });
 

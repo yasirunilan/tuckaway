@@ -227,6 +227,19 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
 
 The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size and opacity.
 
+## Saving with a capture token
+
+A capture token (Settings > Save from other apps) lets a script, a shortcut or another device save to your account without signing in. Send it as `Authorization: Bearer <token>`. Every request is a `POST`, and every refusal has a fixed `error` code and `message`.
+
+- **A link or a note:** `POST /api/capture` with JSON `{"kind": "link", "url": "https://…"}` or `{"kind": "note", "note": "…"}`, optionally with `"id"` (a UUID you choose, which makes a repeat harmless) and `"note"` on a link.
+- **An image, in two steps:**
+  1. `POST /api/capture/upload?id=<uuid>` with the image itself as the body and its type as `Content-Type`: `image/jpeg`, `image/png` or `image/webp`, at most 4 MB (4,194,304 bytes). The app stores it and answers `201 {"id": "…", "status": "uploaded"}`. Leave out `?id=` and the app chooses one. `409 upload_exists` means an earlier try already stored it: go on to step 2.
+  2. `POST /api/capture` with JSON `{"kind": "image", "id": "<the same id>", "contentType": "<the same type>"}`, optionally with `"note"`.
+
+  `413 file_too_large`, `415 unsupported_file_type` and `429 storage_full` (with `limitBytes`, see "Item limits for each account") are not worth trying again as they are.
+
+**This changed in USE-101, and it breaks older clients.** Until then, step 1 sent JSON `{"contentType", "size"}`, got an upload link back and sent the bytes to storage with a `PUT`. That is gone: the app signs no upload links any more (decision 116, the owner's of 9 December 2026), and storage refuses to sign one for the bucket. A client written for the old steps now gets `415 unsupported_file_type` at step 1 and must send the bytes to the app instead. Saving links and notes did not change. The owner uses no image-uploading token client, so nothing of the owner's needs changing.
+
 ## Android app (Play Store)
 
 Planned (USE-74). The app from Google Play is a Trusted Web Activity: a small Android app, made with [Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap), that opens this deployment's address in the phone's Chrome with no address bar. The web app stays the only code. Web changes reach the Play app as soon as they are deployed; the Android app is rebuilt only when the wrapper itself changes.
@@ -248,9 +261,9 @@ Steps 1 to 4 need no Google Play account.
 
 ## Importing screenshots
 
-Settings > Import, or "Import them" on an empty home, opens `/import`. Choose up to 1,000 JPEG, PNG or WebP images at once (Shift or Ctrl/Cmd click in the system picker). Each is made smaller (at most 2,000 pixels on its long side) and has its location removed on the device, then goes straight to storage. A "Don't analyze" switch applies to the whole import and is fixed when it starts; turning "Don't analyze new items" on in Settings while it runs stops the analysis of the rest. Keep the page open while it runs; if it is interrupted (a closed tab, a reload, a sign-out), open Import again and choose the same images: the ones already saved are skipped.
+Settings > Import, or "Import them" on an empty home, opens `/import`. Choose up to 1,000 JPEG, PNG or WebP images at once (Shift or Ctrl/Cmd click in the system picker). Each is made smaller (at most 2,000 pixels on its long side) and has its location removed on the device, then goes to the app, which stores it (at most 4 MB). A "Don't analyze" switch applies to the whole import and is fixed when it starts; turning "Don't analyze new items" on in Settings while it runs stops the analysis of the rest. Keep the page open while it runs; if it is interrupted (a closed tab, a reload, a sign-out), open Import again and choose the same images: the ones already saved are skipped.
 
-Storage: a 2,000-pixel WebP screenshot is usually a few hundred KB, so Supabase's free 1 GB holds roughly 3,000 imported screenshots, fewer with other images (threat 109). Reading: while the import page is open it asks the server every 30 seconds how reading is going, which starts a worker run while images wait (at most 300 such runs per account per day); with the page closed the rest are read by the 15-minute schedule, about 25 to 40 images an hour with the default settings. A new save is read first: imported images are background work in the queue. With a real AI provider each screenshot costs about $0.001 to describe; there is no spending ceiling in the app yet.
+Storage: a 2,000-pixel WebP screenshot is usually a few hundred KB, so Supabase's free 1 GB holds roughly 3,000 imported screenshots, fewer with other images (threat 109). Each account has 25 MB for images (USE-101, see "Item limits for each account"): about 170 screenshots at 150 KB, the typical size measured for `TYPICAL_IMPORT_BYTES`. The import page says so before starting when the space left may not hold the chosen images, and an import that fills the space stops and says so; the rest can be imported once images are deleted. Reading: while the import page is open it asks the server every 30 seconds how reading is going, which starts a worker run while images wait (at most 300 such runs per account per day); with the page closed the rest are read by the 15-minute schedule, about 25 to 40 images an hour with the default settings. A new save is read first: imported images are background work in the queue. With a real AI provider each screenshot costs about $0.001 to describe; there is no spending ceiling in the app yet.
 
 ## Exporting everything
 
@@ -538,20 +551,24 @@ Every account, the owner's included, can hold **500 items** and add **50 new ite
 
 The database enforces both in the items insert trigger, so a save over either is refused whatever sent it, and nothing of it is stored. A repeat of a save that already succeeded still answers as saved. The app answers 429 `daily_limit` (with `limit`, `resetsAt` and `Retry-After`) or 429 `item_limit` (with `limit`); the app's pages never retry either by themselves. Settings shows "Limits": the items held and today's new items against the two numbers. An import that won't all fit says so before it starts and imports only what fits; choosing the same images again carries on with the rest another day. The service key's own inserts and the SQL Editor's (the tests, a restore, your own repairs) are not held back, though they are counted in the day; a capture token's saves are held back.
 
-**The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500 and 50:
+**Space for images.** Every account, the owner's included, can also keep **25 MB** of images, where 25 MB is 25 × 1024 × 1024 = 26,214,400 bytes (the owner's decisions of 9 December 2026, USE-98 question 20 and USE-100 question 7; USE-101, threat 206). Every image counts from the moment it is stored, however it came: the add button, the share sheet, a capture token, the screenshot import, or an upload straight to storage with the account's own session. An upload that never became an item counts too, until the sweep removes it about 24 hours later (USE-28). Deleting an image, or an item with its image, frees its space at once. Links and notes use none, so they still save when the space is full.
+
+The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads in parts (storage's resumable uploads and the S3 protocol's multipart uploads) are refused for the `items` bucket, because their unfinished parts are kept where no limit can count them; the app never uses them. So is signing an upload link, for anyone, because any link also opens storage's resumable route (threat 206; decision 116, the owner's of 9 December 2026): every image's bytes go through the app, at most 4 MB each, and the app stores them in one request. **One gap stays open until USE-130** (threat 206): storage also opens that resumable route with the token of a signed download link, which the app makes for every image it shows. Such an upload's unfinished bytes are not counted (QA stored about 41 MB with 2,000 bytes counted). USE-130 serves images through the app so that no download link is signed, and it must land before sign-ups open (USE-113); until then only your account exists. Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. An image's bytes come to the app, which checks the space used against the image's real size before it stores anything, and answers 429 `storage_full` (with `limitBytes`) instead; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
+
+**The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API or uploads straight to storage. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500, 50 and 26214400 (the space in bytes):
 
 ```sql
-create or replace function private.account_limits(out items_max integer, out items_per_day integer)
+create or replace function private.account_limits(out items_max integer, out items_per_day integer, out files_bytes_max bigint)
 returns record
 language sql
 stable
 set search_path = ''
 as $$
-  select 500, 50
+  select 500, 50, 26214400::bigint
 $$;
 ```
 
-It takes effect for the next save; nothing needs redeploying. The grants stay as they are. If you lower a limit below what an account already holds, nothing is deleted: that account's saves are refused until it has room. Check the result with `select * from private.account_limits();`.
+It takes effect for the next save or upload; nothing needs redeploying. The grants stay as they are. If you lower a limit below what an account already holds, nothing is deleted: that account's saves (or images) are refused until it has room. Check the result with `select * from private.account_limits();`. Settings shows the space limit as a whole number of MB, so use a multiple of 1,048,576 bytes.
 
 `CAPTURE_TOKEN_DAILY_CAP` stays as a separate, stricter limit for capture tokens only: a value below 50 stops token saves first, and a value at or above it never binds. A token is told the account's limits first, so at the default of 50 a token at the day's limit gets 429 `daily_limit` with `limit`, `resetsAt` and `Retry-After`, as the app does. When a lower token ceiling is what refuses, the token gets 429 `over_limit` with that ceiling as `limit`, `resetsAt` and `Retry-After`.
 
@@ -675,6 +692,52 @@ Do these after the first deployment and after any change to the settings. Use on
     3. Press it once more and cancel on Google's screen: "Google sign-in was cancelled."
     4. In the SQL editor, `select provider, count(*) from auth.identities group by 1;` should show `google` only for accounts you signed in with Google.
     5. On your phone, in the Play app, sign in with Google once. Google refuses sign-in inside a WebView; the Play app is Chrome, so it should work. If it does not, tell the team; email codes still work there.
+20. **The space for images holds at the hosted storage** (USE-101, threat 206). The limit rests on the storage service writing each file's row, with its size, in one transaction, which was checked on the local stack only (storage-api v1.48.28). This check uploads past the limit straight to storage, without the app, using your own account and a stand-in row that holds no bytes. In SQL Editor, put your account's space at the limit:
+    ```sql
+    insert into storage.objects (bucket_id, name, metadata)
+    select 'items', u.id || '/00000000-0000-4000-8000-000000000101.png',
+           jsonb_build_object('size', greatest(0, l.files_bytes_max - private.folder_bytes(u.id, null)))
+      from auth.users u cross join private.account_limits() l
+     where u.email = '<your address>';
+    ```
+    Then, with the `access_token` from your session cookie (as in step 11) and your account's id (`select id from auth.users where email = '<your address>';`), upload a small image straight to storage:
+    ```sh
+    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/items/<your id>/$(uuidgen | tr A-Z a-z).png" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "content-type: image/png" --data-binary @<a small png>
+    ```
+    It should be refused, with `TS001` in the answer, and in the app's add sheet an image should get "Couldn't save this image: there isn't enough space left for images (25 MB)". If the upload is accepted instead, the hosted storage writes files differently and the limit does not hold there: tell the team. Either way, remove the stand-in row straight away (and the uploaded file, if it was kept, under Storage > `items`):
+    ```sql
+    begin;
+    select set_config('storage.allow_delete_query', 'true', true);
+    delete from storage.objects where bucket_id = 'items' and name like '%/00000000-0000-4000-8000-000000000101.png';
+    commit;
+    ```
+    Settings > Limits should show your space as it was before. Then check that a resumable upload into the bucket is refused at its start, which rests on the hosted storage naming its operations as the local one does:
+    ```sh
+    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/upload/resumable" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "tus-resumable: 1.0.0" -H "upload-length: 1024" \
+      -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '<your id>/00000000-0000-4000-8000-000000000102.png' | base64)"
+    ```
+    It should be refused, with `TS002` in the answer, and print no `location`. If it is accepted (an empty answer, and `-i` shows `201` with a `location`), tell the team: resumable uploads into the bucket are then possible and uncounted until they finish. Send nothing more to it.
+
+    Then check that no upload link can be signed for the bucket (threat 206, decision 116). A link would open storage's signed resumable route, `/upload/resumable/sign`, which the database cannot see, so the database refuses to sign one at all. Ask storage for one with your own session:
+    ```sh
+    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/upload/sign/items/<your id>/$(uuidgen | tr A-Z a-z).png" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>"
+    ```
+    It should be refused, with `TS002` in the answer, and hold no `url` or `token`. If it answers with a `url`, the hosted storage names its operations differently and links can still be signed: tell the team, and do not use the link. Then record what the signed resumable route does with a **download** link's token, the gap that stays open until USE-130 (threat 206). A download token opens the route only for the path it was signed for, so both commands below must name the same file. Pick one of your own images, find its path (`select file_path from public.items where kind = 'image' limit 1;` in SQL Editor, for example `<your id>/<item id>.png`), and set it once:
+    ```sh
+    IMAGE_PATH='<your id>/<item id>.png'
+    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "content-type: application/json" -d '{"expiresIn": 60}'
+    ```
+    Copy the `token=` value from the `signedURL` in the answer, and start a resumable upload of 1,024 bytes at that same path with it (not 0 bytes: an empty upload can finish as soon as it is made):
+    ```sh
+    curl -si -X POST "https://<project ref>.supabase.co/storage/v1/upload/resumable/sign" \
+      -H "apikey: <publishable key>" -H "x-signature: <token>" -H "tus-resumable: 1.0.0" -H "upload-length: 1024" \
+      -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '%s' "$IMAGE_PATH" | base64 | tr -d '\n')" | head -5
+    ```
+    Send nothing more to it: only this creation request. **`201` with a `location` means the gap is open**, as it is on the local stack. A `400` means it is closed only if both commands named the same path; with different paths storage answers `400` either way. Write down the status the hosted storage gives and tell the team; USE-130 closes this before sign-ups open. Your image is not touched: an upload that is never finished stores nothing at that name. Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
 
 ### Phones
 
@@ -693,6 +756,17 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-101: each account has 25 MB for images
+
+**Only the owner applies `20261209070000_file_limit.sql` to the hosted project,** after `20261209060000_app_ai_ceiling.sql`. From then on every account can keep 25 MB of images (see "Item limits for each account"). **Before applying, check your own space** (the owner's decision of 9 December 2026, USE-100 question 9): today there is only your account, so in SQL Editor run
+```sql
+select round(coalesce(sum((metadata->>'size')::bigint), 0) / 1048576.0, 1) as mb
+  from storage.objects where bucket_id = 'items' and metadata ? 'size';
+```
+If it shows more than 25, nothing is deleted, but you can't save images until you delete some or raise the limit for everyone; links and notes still save. After applying and deploying, Settings > Limits shows "Space for images" with the same number. The migration also changes the shape of `private.account_limits()` (it gains `files_bytes_max`), so the README's SQL Editor step to change a limit now has three numbers; the two-number version would fail. If the migration fails with a permission error on `storage.objects` or `storage.s3_multipart_uploads`, the hosted project does not let its database owner add the triggers: nothing is applied, and the team needs another plan.
+
+**Apply the migration and deploy the new app together.** The migration makes storage refuse to sign upload links for the bucket, and the app before this change saved every image with one; the new app sends the bytes itself (decision 116). Between the two steps, image saves from the old app fail with a server error and nothing is stored; links and notes are unaffected. So deploy straight after `supabase db push`, or at a quiet moment. **Capture-token clients that upload images** must change to the new upload (see "Saving with a capture token"); old ones get 415 at the upload step. Images are now capped at 4 MB after the device makes them smaller (it was 10 MB). Then run the new health check 20.
 
 ### USE-100: a daily AI ceiling for the whole app
 
@@ -725,7 +799,7 @@ The session cookie is now named `__Host-tuckaway-auth-token`. Browsers accept a 
 
 ## Owner decisions for the first deployment
 
-These were open for the project's own deployment and were decided by the owner on 6 December 2026, items 8 and 9 on 7 December 2026, and item 10 on 9 December 2026. Nothing in the code decides them.
+These were open for the project's own deployment and were decided by the owner on 6 December 2026, items 8 and 9 on 7 December 2026, and items 10 and 11 on 9 December 2026. Nothing in the code decides them.
 
 1. **Which AI setting to start with:** `fake` for the first checks, then delete the test items and switch to a real key. With no key at all items wait; they do not fail.
 2. **The gateway settings:** the owner has bought gateway credit, so per-request zero data retention is free. `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and `AI_GATEWAY_ONLY_PROVIDERS` lists a company offering zero data retention for each model (`azure` for the embedding model). The USE-39 live check recommends `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure`; adding `bedrock`, `claudeaws` or `vertexAnthropic` gives describe fallbacks but sends content to more companies, so they are not added: `anthropic,azure` only, with no fallbacks.
@@ -737,6 +811,7 @@ These were open for the project's own deployment and were decided by the owner o
 8. **Sign-in codes (USE-31, USE-119):** a code works for 10 minutes, the interval between emails to one address is 60 seconds, a new code replaces the one before it, and the whole app sends at most 20 emails an hour (decided by the owner on 9 December 2026, decision 115, which replaces decision 74: a code and the interval were both 60 minutes, with Supabase's own mail service kept; 60 had replaced the first decision's 30; the mail service was replaced by the owner's own provider on 8 December 2026, item 3); codes have 10 digits, kept on 9 December 2026; no CAPTCHA (on 9 December 2026 the owner decided on a bot check, Vercel BotID's free mode, before other people can sign up; planned, USE-103). Accepted for now: a flood of wrong codes through the sign-in page (threat 146); a code readable in email previews and notifications for up to 10 minutes (threat 35); guessing from many network addresses, until the authenticator-app second step of USE-49 (threat 147); a stranger replacing the code you are waiting for, at most once a minute, with the new code in your own inbox; and for requests sent together, several emails with one working code, and a burst for one address using up the whole app's emails for the hour or the day (threats 36 and 149).
 9. **The authenticator app (USE-49):** the rule lives in the database and the app (decision 76); the app code must follow the email code within 15 minutes, and turning it on needs a sign-in in the last 15 minutes (decision 77); one authenticator app per account, and removing it needs a code from the last 5 minutes, so the README's recovery uses the SQL Editor (decision 78); that code must come from the session that removes it, the account's only one, so turning it off signs your other devices out (decision 96, which amends decision 78); the notice emails only with your own mail provider (decision 79); capture tokens keep working, and creating, listing or revoking them needs both codes (decision 82); the setup suggests a backup of the key, and you turn on MFA for your Supabase account (decision 83); the one-tap "Add to authenticator app" link on phones (decision 85). Accepted: no lockout after wrong app codes on the free plan (threat 152, for now); a fake page relaying both codes (threat 153); app-code checks sharing one allowance per network address on the host (threat 157, for now); someone with an email code signing you out everywhere through Supabase directly (threat 159); a copy of a half-finished sign-in, taken by someone with access to the device, becoming complete with it when it is used within 10 seconds of the app code or kept refreshed (threat 150, decision 95).
 10. **Continue with Google (USE-119), decided on 9 December 2026:** stage 1 only, for existing accounts; Gmail and Google Workspace addresses only (a Workspace address needs a matching `hd`); no passwords; the Vercel rate-limit rule extended to `/sign-in/google`; Google's name and picture, which Supabase stores, disclosed in the privacy policy; free brand verification once the privacy policy is live, not Supabase's custom domain; the Google Cloud steps done by the owner under their own account with 2-Step Verification.
+11. **Images come through the app, with no upload links (USE-101, decision 116), decided on 9 December 2026:** every image's bytes go to the app's upload endpoint, which stores them in one request, and the database refuses to sign an upload link for the `items` bucket. Any upload link also opened storage's resumable route, whose unfinished parts no limit could count. Images are capped at 4 MB after the device makes them smaller (4 × 1024 × 1024 bytes, under Vercel's 4.5 MB request limit); it was 10 MB. Capture-token clients that uploaded images with a link must send the bytes to the app instead (see "Saving with a capture token"); the owner uses none.
 
 ## Checks
 

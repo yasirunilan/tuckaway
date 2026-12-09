@@ -197,7 +197,7 @@ describe("the import driver", () => {
 describe("the import driver at one of the account's limits (USE-102)", () => {
   const DAILY = { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" } as const;
 
-  it.each([DAILY, { outcome: "item_limit", limit: 500 } as const])("never tries $outcome again, stops sending, and keeps the rest to carry on", async (refusal) => {
+  it.each([DAILY, { outcome: "item_limit", limit: 500 } as const, { outcome: "storage_full", limitBytes: 26214400 } as const])("never tries $outcome again, stops sending, and keeps the rest to carry on", async (refusal) => {
     const store = createImportStore(batchOf(6));
     // The third save is refused; the ones before it are saved.
     const h = harness((save) => (save.id === "item-2" ? refusal : { outcome: "saved", skipAi: false }));

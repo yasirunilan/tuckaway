@@ -981,7 +981,7 @@ Not rendered.
 
 - **Removing a revoked token for good** is not designed. It belongs with the later issue for "delete what this token added", because deleting a token row loses the trace to the items it saved.
 - **A long list of revoked tokens** is shown in full. If it grows past a screen, a later issue can fold revoked rows behind a "Show revoked" button.
-- **An upload link issued just before a revoke** stays usable for up to two hours and can store one file that never becomes an item. The confirmation says saving stops "starting now", which is true for items. The owner may want this mentioned in the documentation rather than on the screen.
+- **An upload link issued just before a revoke** stayed usable for up to two hours and could store one file that never becomes an item. Since USE-101 no upload links are issued. The confirmation says saving stops "starting now", which is true for items. The owner may want this mentioned in the documentation rather than on the screen.
 
 ### Built in USE-17
 
@@ -1722,7 +1722,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What you shared | Outlined "Go to your items" only |
-| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 10 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
+| Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 4 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
 | Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What you shared (first 6 lines) | Outlined "Go to your items" only |
 | Wrong type | error, "Not saved", `danger` | This can't be saved | Tuckaway saves links, text and images in JPEG, PNG or WebP. What was shared is none of these, so nothing was saved. | None | Outlined "Go to your items" only |
 | Several images | error, "Not saved", `danger` | One image at a time | Nothing was saved. Share each image on its own. | "3 images" with the first preview | Outlined "Go to your items" only |
@@ -1741,7 +1741,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **Check before saving.** "What you shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing.
 - **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then saves or asks by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
 - **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either.
-- **Too large.** A file the phone cannot decode because of its size, or one still over 10 MB after shrinking. Shared screenshots are far below either limit.
+- **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
 
 ### The saved item and the privacy line
@@ -1973,7 +1973,7 @@ Stitch: Home - Add sheet, don't analyze by default.
 
 ## Screenshot import (USE-24)
 
-The owner picks hundreds of existing screenshots at once and imports them. Each one is made smaller and has its location removed on the device, then goes straight to storage, as a single image save does. The architect's plan is in USE-24 ("Agent notes: architect's plan"); this section covers what the screens show and say.
+The owner picks hundreds of existing screenshots at once and imports them. Each one is made smaller and has its location removed on the device, then goes to the app, which stores it, as a single image save does (since USE-101; before, straight to storage). The architect's plan is in USE-24 ("Agent notes: architect's plan"); this section covers what the screens show and say.
 
 Stitch: Import - Start, Import - Running, Import - Paused, connection lost, Import - Finished with failures, Import - Interrupted import found, Import - Continue last import, Home - Importing, folded. All phone width, light theme. The other states are in the tables below, in words.
 
@@ -4919,14 +4919,16 @@ Each account can hold 500 items, add 50 new items a day and use 25 MB for images
 
 The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7 and 8.
 
-**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Not built yet: section 3 and the space parts of sections 4 and 6, with `TYPICAL_IMPORT_BYTES` (USE-101); sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below). Not built yet: sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+
+**Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
 
 ### 0. Rules for every string
 
 * **Numbers come from the server and are never written into code.** Examples use the decided values: 500 items, 50 new items a day, 25 MB, $1.00 for the whole app. The numbers are read from `my_limits()`. The 429 body for `daily_limit` and `item_limit` also carries `limit`, and for `storage_full` it carries `limitBytes`, so that a refusal can name its number without a second read. They are the account's own numbers. The token path's fixed `message` has no number.
 * **Counts** are written as elsewhere, with grouping (`1,000`). Strings take the singular for a count of 1, as USE-82 does.
 * **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "01:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
-* **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB". Nothing is written as "0 MB". An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
+* **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB", so space in use never looks like nothing. Exactly 0 bytes is written "0 MB", with no decimal place ("Space for images · 0 MB of 25 MB"; the designer, 9 December 2026, answering USE-101). An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
 * **Icons and colour.** Every state has a word and an icon. Colour never carries it alone.
   * **A wait with a known end:** the daily limit, the AI pauses, and the request limit for the day. These use the pause-circle in `pending`, as the weekly export limit does.
   * **A state that asks the person to act:** the item limit and the space limit. These use the info icon. Its text is `foreground` where it stands in for an error, and `muted` in a note.
@@ -4954,6 +4956,20 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 * "Reached" stays true for an account that is already over the limit (owner answer 9). It never says "full at 500" when the account holds 612.
 * A number the reply does not carry is left out of the words, never guessed ("the daily limit of new items", "its limit of items").
+
+### 3. Storage full (`storage_full`)
+
+The refusal means "this file would pass the limit", not "you are at 25 MB". So the words say **there isn't enough space left**, and never "your space is full", unless Settings shows it full.
+
+| Where | Exact words | Icon, colour | Follows | Assistive tech |
+| -- | -- | -- | -- | -- |
+| Add sheet, image with text in the field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need, or remove the image to save just the note. | info, `foreground` | `limitBytes`, whether the field has text | Alert region, once |
+| Add sheet, image with an empty field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need to make room. | the same | the same | the same |
+| Share page | Status "Not saved". Heading **No space for this image**. Paragraph: Nothing was saved. Images can use up to 25 MB, and there isn't enough left for this one. Delete images you don't need, then share it again. Links and text can still be shared. Block: What you shared. Button: outlined "Go to your items" only | info, `foreground` | `limitBytes` | Alert, once. Focus goes to the `h1` |
+| Token reply | There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved. | | | |
+| Confirm finds no file and `my_limits()` is full (plan section 3) | The same words as above for that place | | | |
+
+* **Built in USE-101:** the last row is reached another way. The app takes the image's bytes and answers `storage_full` itself, before storing them or when storage refuses them, as said under "Built in USE-101" above; the confirm is never reached. Without `limitBytes` the add sheet leaves out " (25 MB)" and the share page's second sentence reads "There isn't enough space left for this image."
 
 ### 4. Import: what fits now, and continuing another day
 
@@ -5071,7 +5087,7 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 | Couldn't load | Couldn't load your limits. Check your connection and try again. Then an outlined "Try again" | |
 
 **Values and assistive tech.**
-* The space row and line 2 are left out while `files_bytes` is null, which is the case before USE-101.
+* The space row and line 2 are left out while `files_bytes` is null, which was the case before USE-101 and is now only so for a database without its migration.
 * "Full" is shown only when `files_bytes ≥ files_bytes_max`. Rounding down keeps "25.0" from showing too early.
 * The rows are a `dl` and not live. A screen reader hears "Items, Full: 500 of 500".
 

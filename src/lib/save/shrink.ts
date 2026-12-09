@@ -3,12 +3,15 @@
 // pixels and nothing else, so the camera's location, time and device details
 // are gone before anything leaves the device.
 
+import { MAX_FILE_BYTES } from "@/lib/capture/file-size";
+
 /** Long enough for a model to read the text in a screenshot, far below a camera's full size. */
 export const MAX_SIDE = 2000;
 const QUALITY = 0.85;
-// The bucket's limit. A 2000px image cannot reach it in practice; storage
-// would refuse one that did.
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+// The app's upload route takes at most this (USE-101). A 2000px screenshot is
+// far below it; a busy photo rarely passes 1.5 MB. Past it the image is not
+// sent, and the page says it can't be made small enough.
+const MAX_OUTPUT_BYTES = MAX_FILE_BYTES;
 // Decoding takes memory in proportion to the file. Past this it is not a photo.
 const MAX_INPUT_BYTES = 50 * 1024 * 1024;
 

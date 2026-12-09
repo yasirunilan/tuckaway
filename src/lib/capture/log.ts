@@ -21,7 +21,7 @@ const ALLOWED = {
 } as const;
 
 export type CaptureLogFields = {
-  event: "capture" | "upload_reserve";
+  event: "capture" | "upload_store";
   itemId?: string;
   kind?: string;
   auth?: string;

@@ -73,7 +73,7 @@ type SendOptions = {
 };
 
 /** One request the way the app receives it: through the proxy, then the route handler. */
-async function send(routePath: keyof typeof ROUTES, body: unknown, options: SendOptions = {}): Promise<Response> {
+async function send(routePath: keyof typeof ROUTES, body: unknown, options: SendOptions & { query?: string; raw?: BodyInit } = {}): Promise<Response> {
   const headers = new Headers({ host: HOST, "content-type": "application/json" });
   if (options.token !== undefined) headers.set("authorization", `Bearer ${options.token}`);
   if (options.session) {
@@ -84,7 +84,7 @@ async function send(routePath: keyof typeof ROUTES, body: unknown, options: Send
     if (value === null) headers.delete(name);
     else headers.set(name, value);
   }
-  const request = new NextRequest(`${SITE}${routePath}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const request = new NextRequest(`${SITE}${routePath}${options.query ?? ""}`, { method: "POST", headers, body: options.raw ?? JSON.stringify(body) });
 
   if (!options.skipProxy) {
     const gate = await proxy(request);
@@ -94,7 +94,24 @@ async function send(routePath: keyof typeof ROUTES, body: unknown, options: Send
 }
 
 const capture = (body: unknown, options?: SendOptions) => send("/api/capture", body, options);
-const reserve = (body: unknown, options?: SendOptions) => send("/api/capture/upload", body, options);
+/**
+ * An image's upload to the app (USE-101), described as `{ contentType, size,
+ * id, ... }`: the id and any other field go in the address, the type is the
+ * header, and the body is the image (PNG when `size` is its length, else
+ * `size` bytes). Since USE-101 the app stores the bytes itself and hands out
+ * no upload link.
+ */
+const reserve = (description: Record<string, unknown>, options: SendOptions = {}) => {
+  const { contentType, size, ...rest } = description;
+  const query = new URLSearchParams(Object.entries(rest).map(([name, value]) => [name, String(value)])).toString();
+  const bytes = size === PNG.byteLength ? PNG : new Uint8Array(typeof size === "number" ? size : 0);
+  return send("/api/capture/upload", null, {
+    ...options,
+    query: query ? `?${query}` : "",
+    raw: bytes as BodyInit,
+    headers: { "content-type": String(contentType), ...options.headers },
+  });
+};
 const show = async (response: Response) => `${response.status} ${await response.text()}`;
 
 type ItemRow = {
@@ -159,10 +176,6 @@ async function snapshot(user: TestUser): Promise<string> {
   return JSON.stringify(tables);
 }
 
-/** Upload straight to storage with the link from the reserve step. The app server is not involved. */
-function put(url: string, bytes: Uint8Array, contentType: string): Promise<Response> {
-  return fetch(url, { method: "PUT", headers: { "content-type": contentType }, body: bytes as BodyInit });
-}
 
 async function cleanUp(user: SessionUser | undefined) {
   if (!user) return;
@@ -230,23 +243,19 @@ describe("saving with a token", () => {
     expect(await jobsFor(quiet.id)).toEqual([]);
   });
 
-  it("saves an image: reserve, upload straight to storage, confirm", async () => {
-    const reserved = await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token });
-    expect(reserved.status).toBe(200);
-    const { id, upload } = await reserved.json();
+  it("saves an image: the bytes to the app, which stores them in the token owner's folder, then confirm (USE-101)", async () => {
+    const uploaded = await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token });
+    expect(uploaded.status).toBe(201);
+    const body = await uploaded.json();
+    const { id } = body;
     const filePath = `${a.id}/${id}.png`;
 
-    // The link names storage and exactly one path, in the token owner's folder.
-    const target = new URL(upload.url);
-    expect(target.origin).toBe(new URL(local.url).origin);
-    expect(target.pathname).toBe(`/storage/v1/object/upload/sign/items/${filePath}`);
-    // The capture token is not part of the link.
-    expect(upload.url).not.toContain(tokenA.token.slice(4));
-    expect(upload.url).not.toContain(sha256(tokenA.token));
-    // Reserving saves nothing.
+    // No upload link, and nothing of the token, comes back.
+    expect(body).toEqual({ id, status: "uploaded" });
+    // Storing saves no item; the file is in the token owner's folder.
     expect(await added(a)).toEqual([]);
+    expect(await filesOf(a)).toContain(filePath);
 
-    expect((await put(upload.url, PNG, "image/png")).status).toBe(200);
     const saved = await capture({ kind: "image", id, contentType: "image/png", note: "receipt" }, { token: tokenA.token });
     expect(saved.status).toBe(201);
     expect(await added(a)).toEqual([
@@ -261,26 +270,22 @@ describe("saving with a token", () => {
     expect(await filesOf(b)).toEqual([b.filePath]);
   });
 
-  it("gives an upload link that works once, cannot overwrite and cannot be aimed elsewhere", async () => {
-    const { id, upload } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token })).json();
-    const moved = new URL(upload.url);
-    moved.pathname = moved.pathname.replace(a.id, b.id);
-    expect((await put(moved.toString(), PNG, "image/png")).ok).toBe(false);
-    expect(await filesOf(b)).toEqual([b.filePath]);
-
-    expect((await put(upload.url, PNG, "image/png")).status).toBe(200);
-    expect((await put(upload.url, Buffer.concat([PNG, Buffer.from("x")]), "image/png")).ok).toBe(false);
-    expect((await fetch(upload.url)).ok).toBe(false);
-    const again = await reserve({ contentType: "image/png", size: PNG.byteLength, id }, { token: tokenA.token });
+  it("never overwrites a stored file, and stores nothing outside the owner's folder", async () => {
+    const { id } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token })).json();
+    const again = await reserve({ contentType: "image/png", size: 10, id }, { token: tokenA.token });
     expect(await show(again)).toMatch(/^409 .*upload_exists/);
+    const kept = await admin.storage.from("items").download(`${a.id}/${id}.png`);
+    expect(Buffer.from(await kept.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    // B's id names a file in A's folder, never in B's.
+    expect((await reserve({ contentType: "image/png", size: PNG.byteLength, id: b.imageItemId }, { token: tokenA.token })).status).toBe(201);
+    expect(await filesOf(b)).toEqual([b.filePath]);
   });
 
   it("refuses to confirm an upload that is missing or is not what was announced", async () => {
     const missing = await capture({ kind: "image", id: randomUUID(), contentType: "image/png" }, { token: tokenA.token });
     expect(await show(missing)).toMatch(/^400 .*upload_missing/);
 
-    const { id, upload } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token })).json();
-    await put(upload.url, PNG, "image/png");
+    const { id } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token })).json();
     const wrongType = await capture({ kind: "image", id, contentType: "image/jpeg" }, { token: tokenA.token });
     expect(await show(wrongType)).toMatch(/^400 .*upload_missing/);
     expect(await added(a)).toEqual([]);
@@ -415,8 +420,8 @@ describe("an Authorization header of another scheme", () => {
     expect(await itemById(id)).toMatchObject({ user_id: a.id, user_note: "behind a proxy", capture_token_id: null });
 
     const link = await reserve({ contentType: "image/png", size: PNG.byteLength }, { session: a, headers: { authorization: BASIC } });
-    expect(link.status).toBe(200);
-    expect((await link.json()).upload.url).toContain(`/${a.id}/`);
+    expect(link.status).toBe(201);
+    expect(await filesOf(a)).toContain(`${a.id}/${(await link.json()).id}.png`);
     expect(logged.map((line) => JSON.parse(line).auth)).toEqual(["session", "session"]);
   });
 
@@ -466,8 +471,8 @@ describe("the page-account header on a token request", () => {
       replies.push(`${saved.status} ${Object.keys(body).sort().join()} ${body.status}`);
       expect(await itemById(body.id)).toMatchObject({ user_id: a.id, capture_token_id: tokenA.id });
       const link = await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token, headers });
-      expect(link.status, `reserve, ${named}`).toBe(200);
-      expect((await link.json()).upload.url).toContain(`/${a.id}/`);
+      expect(link.status, `upload, ${named}`).toBe(201);
+      expect(await filesOf(a)).toContain(`${a.id}/${(await link.json()).id}.png`);
     }
     expect(new Set(replies)).toEqual(new Set(["201 id,status saved"]));
     expect(await added(a)).toHaveLength(5);
@@ -613,14 +618,12 @@ describe("revoking", () => {
     expect((await capture({ kind: "note", note: "other device" }, { token: tokenA.token })).status).toBe(201);
   });
 
-  it("stops the revoked token from confirming an image it reserved before the revoke", async () => {
+  it("stops the revoked token from confirming an image it stored before the revoke", async () => {
     const mine = await issue(a, "to be lost");
-    const { id, upload } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: mine.token })).json();
+    const { id } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: mine.token })).json();
     await revoke(a, mine.id);
 
-    // The link was signed before the revoke and storage still honours it...
-    expect((await put(upload.url, PNG, "image/png")).status).toBe(200);
-    // ...but the file cannot be confirmed with that token.
+    // The file was stored before the revoke, but it cannot be confirmed with that token.
     expect(await show(await capture({ kind: "image", id, contentType: "image/png" }, { token: mine.token }))).toBe(UNAUTHORIZED);
     expect(await added(a)).toEqual([]);
     expect(await itemById(id)).toBeNull();
@@ -628,14 +631,12 @@ describe("revoking", () => {
 
   // What a revoke does not do. The file is in the owner's folder, and whoever
   // may save for the owner may confirm it: it is not tied to the token that
-  // reserved the link. THREAT_MODEL.md, threat 45.
-  it("leaves a file uploaded with an old link confirmable by the owner's session or another live token of the owner, and by nobody else", async () => {
+  // stored it. THREAT_MODEL.md, threat 45.
+  it("leaves a file stored before a revoke confirmable by the owner's session or another live token of the owner, and by nobody else", async () => {
     const lost = await issue(a, "to be lost");
     const first = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: lost.token })).json();
     const second = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: lost.token })).json();
     await revoke(a, lost.id);
-    expect((await put(first.upload.url, PNG, "image/png")).status).toBe(200);
-    expect((await put(second.upload.url, PNG, "image/png")).status).toBe(200);
 
     // Not the revoked token, and not another account's token or session.
     expect(await show(await capture({ kind: "image", id: first.id, contentType: "image/png" }, { token: lost.token }))).toBe(UNAUTHORIZED);
@@ -815,8 +816,8 @@ describe("a deleted item's id (USE-45)", () => {
     expect((await bySession.json()).error).toBe("id_conflict");
     expect(await filesOf(a)).toEqual(filesBefore);
     expect(await itemById(id)).toBeNull();
-    // A fresh id still gets a link, so the refusals are about the deleted id.
-    expect((await reserve({ contentType: "image/png", size: 68, id: randomUUID() }, { token: tokenA.token })).status).toBe(200);
+    // A fresh id is still stored, so the refusals are about the deleted id.
+    expect((await reserve({ contentType: "image/png", size: 68, id: randomUUID() }, { token: tokenA.token })).status).toBe(201);
   });
 
   it("is answered conflict at the token ceiling, not over_limit", async () => {
@@ -920,15 +921,14 @@ describe("cross-account", () => {
     expect(await snapshot(b)).toBe(before);
   });
 
-  it("only ever gets an upload link into its own owner's folder", async () => {
+  it("only ever stores an upload in its own owner's folder", async () => {
     const before = await snapshot(b);
     for (const id of [undefined, b.imageItemId, b.itemId]) {
       const response = await reserve({ contentType: "image/png", size: PNG.byteLength, ...(id ? { id } : {}) }, { token: tokenA.token });
-      expect(response.status).toBe(200);
-      const { upload } = await response.json();
-      expect(new URL(upload.url).pathname.startsWith(`/storage/v1/object/upload/sign/items/${a.id}/`)).toBe(true);
-      expect(upload.url).not.toContain(b.id);
-      expect((await put(upload.url, PNG, "image/png")).status).toBe(200);
+      expect(response.status).toBe(201);
+      const stored = (await response.json()).id;
+      expect(await filesOf(a)).toContain(`${a.id}/${stored}.png`);
+      expect(await filesOf(b)).toEqual([b.filePath]);
     }
     expect(await snapshot(b)).toBe(before);
   });
@@ -1255,8 +1255,7 @@ describe("logs", () => {
     const revoked = await issue(a, "lost");
     await revoke(a, revoked.id);
     const stray = generateToken();
-    const { id, upload } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token })).json();
-    await put(upload.url, PNG, "image/png");
+    const { id } = await (await reserve({ contentType: "image/png", size: PNG.byteLength }, { token: tokenA.token })).json();
     const replies = [
       await capture({ kind: "image", id, contentType: "image/png" }, { token: tokenA.token }),
       await capture({ kind: "link", url: "https://example.com/" }, { token: tokenA.token }),
@@ -1271,7 +1270,8 @@ describe("logs", () => {
     replies.push(await capture({ kind: "note", note: "x" }, { token: tokenA.token }));
     process.env.CAPTURE_TOKEN_DAILY_CAP = "many";
     replies.push(await capture({ kind: "note", note: "x" }, { token: tokenA.token }));
-    expect(replies.map((response) => response.status)).toEqual([201, 201, 409, 400, 401, 401, 401, 400, 429, 500]);
+    // The GIF upload is refused as 415 since USE-101: the type is the request's own Content-Type.
+    expect(replies.map((response) => response.status)).toEqual([201, 201, 409, 400, 401, 401, 401, 415, 429, 500]);
 
     const texts = await Promise.all(replies.map(async (response) => `${[...response.headers].join(" ")} ${await response.text()}`));
     // The bad setting is named once per process, in fixed text, so it is here
@@ -1281,7 +1281,7 @@ describe("logs", () => {
     expect(fixed.length).toBeLessThanOrEqual(1);
     for (const line of fixed) expect(line).not.toContain("many");
     const requests = logged.filter((line) => !fixed.includes(line));
-    // One line per request, the reserve at the top included.
+    // One line per request, the upload at the top included.
     expect(requests).toHaveLength(11);
     const secrets = [tokenA.token, revoked.token, stray].flatMap((token) => [token, token.slice(4), sha256(token)]);
     for (const text of [...texts, ...logged]) {

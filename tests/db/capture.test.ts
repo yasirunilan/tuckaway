@@ -37,7 +37,8 @@ delete process.env.SUPABASE_SECRET_KEY;
 const { proxy } = await import("@/proxy");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
-const { captureItem, reserveUpload } = await import("@/lib/capture/capture");
+const { captureItem, storeUpload } = await import("@/lib/capture/capture");
+const { MAX_FILE_BYTES } = await import("@/lib/capture/schema");
 const { CaptureBackendError, sessionContext } = await import("@/lib/capture/context");
 
 const HOST = "tuckaway.example";
@@ -82,7 +83,7 @@ async function signIn(user: TestUser): Promise<User> {
   return { ...user, jar };
 }
 
-type SendOptions = { headers?: Record<string, string | null>; raw?: BodyInit; skipProxy?: boolean };
+type SendOptions = { headers?: Record<string, string | null>; raw?: BodyInit; skipProxy?: boolean; query?: string };
 
 /** One request the way the app receives it: through the proxy, then the route handler. */
 async function send(user: User | null, path: keyof typeof ROUTES, body: unknown, options: SendOptions = {}): Promise<Response> {
@@ -93,7 +94,7 @@ async function send(user: User | null, path: keyof typeof ROUTES, body: unknown,
     if (value === null) headers.delete(name);
     else headers.set(name, value);
   }
-  const request = new NextRequest(`${SITE}${path}`, { method: "POST", headers, body: options.raw ?? JSON.stringify(body) });
+  const request = new NextRequest(`${SITE}${path}${options.query ?? ""}`, { method: "POST", headers, body: options.raw ?? JSON.stringify(body) });
 
   if (!options.skipProxy) {
     const gate = await proxy(request);
@@ -103,7 +104,14 @@ async function send(user: User | null, path: keyof typeof ROUTES, body: unknown,
 }
 
 const capture = (user: User | null, body: unknown, options?: SendOptions) => send(user, "/api/capture", body, options);
-const reserve = (user: User | null, body: unknown, options?: SendOptions) => send(user, "/api/capture/upload", body, options);
+/** An image's bytes to the app's upload route, as the add sheet sends them (USE-101). */
+const upload = (user: User | null, bytes: Uint8Array, contentType: string, options: SendOptions & { id?: string } = {}) =>
+  send(user, "/api/capture/upload", null, {
+    ...options,
+    query: options.query ?? (options.id ? `?id=${options.id}` : ""),
+    raw: bytes as BodyInit,
+    headers: { "content-type": contentType, ...options.headers },
+  });
 
 type ItemRow = {
   id: string;
@@ -162,16 +170,11 @@ async function snapshot(user: TestUser): Promise<string> {
   return JSON.stringify(tables);
 }
 
-/** Upload straight to storage with the link from the reserve step. The app server is not involved. */
-function put(url: string, bytes: Uint8Array, contentType: string): Promise<Response> {
-  return fetch(url, { method: "PUT", headers: { "content-type": contentType }, body: bytes as BodyInit });
-}
-
-async function reserved(user: User, body: Record<string, unknown>): Promise<{ id: string; url: string }> {
-  const response = await reserve(user, body);
-  if (response.status !== 200) throw new Error(`reserve: ${response.status}`);
-  const json = await response.json();
-  return { id: json.id, url: json.upload.url };
+/** Store an image through the app and return its id. */
+async function stored(user: User, contentType: string, bytes: Uint8Array = PNG, id?: string): Promise<string> {
+  const response = await upload(user, bytes, contentType, { id });
+  if (response.status !== 201) throw new Error(`upload: ${response.status}`);
+  return (await response.json()).id;
 }
 
 async function cleanUp(user: TestUser | undefined) {
@@ -335,23 +338,15 @@ describe("saving the same request twice", () => {
 });
 
 describe("saving an image", () => {
-  it("reserves a link, takes the upload straight into storage, and saves an item that points at it", async () => {
-    const response = await reserve(a, { contentType: "image/png", size: PNG.byteLength });
-    expect(response.status).toBe(200);
-    const { id, upload } = await response.json();
+  it("takes the bytes through the app, stores them in the caller's folder, and saves an item that points at it", async () => {
+    const response = await upload(a, PNG, "image/png");
+    expect(response.status).toBe(201);
+    const { id, status } = await response.json();
+    expect(status).toBe("uploaded");
     const path = `${a.id}/${id}.png`;
-    expect(upload).toEqual({ url: expect.any(String), method: "PUT", contentType: "image/png" });
-
-    // The link names storage, not the app, and exactly one path in A's folder.
-    const target = new URL(upload.url);
-    expect(target.origin).toBe(new URL(local.url).origin);
-    expect(target.pathname).toBe(`/storage/v1/object/upload/sign/items/${path}`);
-    // Reserving saves nothing.
+    // Storing saves no item; the file is there, in A's folder, and nothing more.
     expect(await added(a)).toEqual([]);
-    expect(await filesOf(a)).toEqual([a.filePath]);
-
-    const uploaded = await put(upload.url, PNG, "image/png");
-    expect(uploaded.status).toBe(200);
+    expect(await filesOf(a)).toEqual([a.filePath, path].sort());
 
     const before = await capturesCounted(a);
     const saved = await capture(a, { kind: "image", id, contentType: "image/png", note: "receipt" });
@@ -363,7 +358,7 @@ describe("saving an image", () => {
     expect(await jobsFor(id)).toEqual([{ status: "queued", kind: "enrich", user_id: a.id }]);
     expect(await capturesCounted(a)).toBe(before + 1);
 
-    // The owner can read the file back through their own session.
+    // The owner can read the file back through their own session, byte for byte.
     const file = await a.client.storage.from("items").download(path);
     expect(Buffer.from(await file.data!.arrayBuffer()).equals(PNG)).toBe(true);
   });
@@ -372,127 +367,75 @@ describe("saving an image", () => {
     ["image/jpeg", "jpg"],
     ["image/webp", "webp"],
   ])("saves %s under .%s", async (contentType, extension) => {
-    const { id, url } = await reserved(a, { contentType, size: PNG.byteLength });
-    expect((await put(url, PNG, contentType)).status).toBe(200);
+    const id = await stored(a, contentType);
     expect((await capture(a, { kind: "image", id, contentType })).status).toBe(201);
     expect(await itemById(id)).toMatchObject({ file_path: `${a.id}/${id}.${extension}` });
   });
 
-  it("gives a link that works once and cannot overwrite the file", async () => {
-    const { id, url } = await reserved(a, { contentType: "image/png", size: PNG.byteLength });
-    expect((await put(url, PNG, "image/png")).status).toBe(200);
-
+  it("never overwrites: the same id again answers upload_exists and keeps the first file", async () => {
+    const id = await stored(a, "image/png");
     const other = Buffer.concat([PNG, Buffer.from("changed")]);
-    const second = await put(url, other, "image/png");
-    expect(second.status).toBe(400);
-    expect((await second.json()).error).toBe("Duplicate");
-    // A PUT with the upsert header set by the uploader does not help either.
-    const forced = await fetch(url, { method: "PUT", headers: { "content-type": "image/png", "x-upsert": "true" }, body: other as BodyInit });
-    expect(forced.ok).toBe(false);
-
-    const stored = await admin.storage.from("items").download(`${a.id}/${id}.png`);
-    expect(Buffer.from(await stored.data!.arrayBuffer()).equals(PNG)).toBe(true);
-    // And a new link for a path that already holds a file is refused.
-    const again = await reserve(a, { contentType: "image/png", size: PNG.byteLength, id });
+    const again = await upload(a, other, "image/png", { id });
     expect(again.status).toBe(409);
     expect((await again.json()).error).toBe("upload_exists");
+    const kept = await admin.storage.from("items").download(`${a.id}/${id}.png`);
+    expect(Buffer.from(await kept.data!.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
-  it("gives a link that cannot write to any other path or read anything", async () => {
-    const { id, url } = await reserved(a, { contentType: "image/png", size: PNG.byteLength });
-    const own = `${a.id}/${id}.png`;
-    const elsewhere = [
-      `${b.id}/${id}.png`,
-      `${a.id}/${randomUUID()}.png`,
-      `${a.id}/../${b.id}/${id}.png`,
-      `${a.id}/..%2F${b.id}/${id}.png`,
-      `${a.id}%2F..%2F${b.id}%2F${id}.png`,
-      `${a.id}/${id}.png/../../${b.id}/${id}.png`,
-      b.filePath,
-    ];
-    for (const path of elsewhere) {
-      const response = await put(url.replace(own, path), PNG, "image/png");
-      expect(response.ok, path).toBe(false);
-    }
-    expect(await filesOf(b)).toEqual([b.filePath]);
-    expect(await filesOf(a)).toEqual([a.filePath]);
-
-    // The link is for uploading only.
-    expect((await fetch(url)).ok).toBe(false);
-    expect((await fetch(url.replace("/object/upload/sign/", "/object/sign/"))).ok).toBe(false);
-    expect((await fetch(url.replace(own, b.filePath).replace("/object/upload/sign/", "/object/sign/"))).ok).toBe(false);
+  it("hands out no upload link, so nothing but the app can write the bytes", async () => {
+    const response = await upload(a, PNG, "image/png");
+    const body = await response.json();
+    expect(Object.keys(body).sort()).toEqual(["id", "status"]);
+    expect(JSON.stringify(body)).not.toContain("/storage/");
   });
 
   it("refuses to save when nothing was uploaded", async () => {
-    const { id } = await reserved(a, { contentType: "image/png", size: PNG.byteLength });
-    const response = await capture(a, { kind: "image", id, contentType: "image/png" });
+    const response = await capture(a, { kind: "image", id: randomUUID(), contentType: "image/png" });
     expect(response.status).toBe(400);
     expect((await response.json()).error).toBe("upload_missing");
     expect(await added(a)).toEqual([]);
   });
 
-  it("has storage refuse a file over 10 MB through the link, and then saves nothing", async () => {
-    // The declared size is the client's claim. Storage counts the real bytes.
-    const { id, url } = await reserved(a, { contentType: "image/png", size: 1024 });
-    const tooBig = await put(url, new Uint8Array(10 * 1024 * 1024 + 1), "image/png");
-    expect(tooBig.ok).toBe(false);
-    expect((await tooBig.json()).statusCode).toBe("413");
-
-    const response = await capture(a, { kind: "image", id, contentType: "image/png" });
-    expect((await response.json()).error).toBe("upload_missing");
-    expect(await added(a)).toEqual([]);
-    expect(await filesOf(a)).toEqual([a.filePath]);
+  it("takes an image of exactly 4 MB, and refuses one byte more before storing anything", async () => {
+    expect(MAX_FILE_BYTES).toBe(4 * 1024 * 1024);
+    const atCap = await upload(a, new Uint8Array(MAX_FILE_BYTES), "image/png");
+    expect(atCap.status).toBe(201);
+    const over = await upload(a, new Uint8Array(MAX_FILE_BYTES + 1), "image/png");
+    expect(over.status).toBe(413);
+    expect((await over.json()).error).toBe("file_too_large");
+    expect(await filesOf(a)).toEqual([a.filePath, `${a.id}/${(await atCap.json()).id}.png`].sort());
   });
 
-  it.each(["image/gif", "image/svg+xml", "text/html", "application/pdf", "application/octet-stream"])(
-    "has storage refuse a %s upload through the link, and then saves nothing",
+  it.each(["image/gif", "image/svg+xml", "text/html", "application/pdf", "application/octet-stream", "application/json"])(
+    "refuses a %s upload before storing anything",
     async (contentType) => {
-      const { id, url } = await reserved(a, { contentType: "image/png", size: 100 });
-      const wrong = await put(url, Buffer.from("<svg onload=alert(1)>"), contentType);
-      expect(wrong.ok).toBe(false);
-      expect((await wrong.json()).statusCode).toBe("415");
-
-      const response = await capture(a, { kind: "image", id, contentType: "image/png" });
-      expect((await response.json()).error).toBe("upload_missing");
-      expect(await added(a)).toEqual([]);
+      const response = await upload(a, Buffer.from("<svg onload=alert(1)>"), contentType);
+      expect(response.status).toBe(415);
+      expect((await response.json()).error).toBe("unsupported_file_type");
+      expect(await filesOf(a)).toEqual([a.filePath]);
     },
   );
 
-  it("refuses to save a file that was stored as a different type than announced", async () => {
-    // Reserved as PNG, uploaded as WebP: the name says .png, storage says WebP.
-    const { id, url } = await reserved(a, { contentType: "image/png", size: PNG.byteLength });
-    expect((await put(url, PNG, "image/webp")).status).toBe(200);
+  it("refuses an empty upload", async () => {
+    const response = await upload(a, new Uint8Array(0), "image/png");
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe("empty_request");
+    expect(await filesOf(a)).toEqual([a.filePath]);
+  });
 
+  it("looks for the file the confirm names by its type: another type finds nothing", async () => {
+    const id = await stored(a, "image/webp");
     const asPng = await capture(a, { kind: "image", id, contentType: "image/png" });
-    expect(asPng.status).toBe(400);
-    expect((await asPng.json()).error).toBe("upload_invalid");
-    // Announcing WebP now looks for <id>.webp, which does not exist.
-    const asWebp = await capture(a, { kind: "image", id, contentType: "image/webp" });
-    expect((await asWebp.json()).error).toBe("upload_missing");
+    expect((await asPng.json()).error).toBe("upload_missing");
     expect(await added(a)).toEqual([]);
   });
 
-  it("refuses the declared type and size before giving out a link", async () => {
-    for (const [body, code] of [
-      [{ contentType: "image/gif", size: 100 }, "unsupported_file_type"],
-      [{ contentType: "image/png", size: 10 * 1024 * 1024 + 1 }, "file_too_large"],
-      [{ contentType: "image/png", size: 0 }, "invalid_size"],
-    ] as const) {
-      const response = await reserve(a, body);
-      expect(response.status).toBe(400);
-      const json = await response.json();
-      expect(json.error).toBe(code);
-      expect(json).not.toHaveProperty("upload");
-    }
-  });
-
-  // Known limit, recorded as threat 18: storage believes the declared type and
+  // Known limit, recorded as threat 18: the declared type is believed and
   // capture does not read the bytes. The worker's image step checks the bytes
   // before anything is sent to a model (tests/db/image.test.ts). This test pins
   // capture's behaviour so that the limit is visible, not hidden.
   it("does not look inside the file: bytes that are not an image are saved if they are labelled as one", async () => {
-    const { id, url } = await reserved(a, { contentType: "image/png", size: 30 });
-    expect((await put(url, Buffer.from("<html><script>alert(1)</script>"), "image/png")).status).toBe(200);
+    const id = await stored(a, "image/png", Buffer.from("<html><script>alert(1)</script>"));
     expect((await capture(a, { kind: "image", id, contentType: "image/png" })).status).toBe(201);
     // It is stored and served as image/png, never as HTML.
     const info = await a.client.storage.from("items").info(`${a.id}/${id}.png`);
@@ -500,16 +443,14 @@ describe("saving an image", () => {
   });
 
   it('saves an image marked "don\'t analyze" as ready, with no job', async () => {
-    const { id, url } = await reserved(a, { contentType: "image/png", size: PNG.byteLength });
-    await put(url, PNG, "image/png");
+    const id = await stored(a, "image/png");
     expect((await capture(a, { kind: "image", id, contentType: "image/png", skipAi: true })).status).toBe(201);
     expect(await itemById(id)).toMatchObject({ status: "ready", skip_ai: true });
     expect(await jobsFor(id)).toEqual([]);
   });
 
   it("answers a repeated confirm with 200 and makes one item", async () => {
-    const { id, url } = await reserved(a, { contentType: "image/png", size: PNG.byteLength });
-    await put(url, PNG, "image/png");
+    const id = await stored(a, "image/png");
     const first = await capture(a, { kind: "image", id, contentType: "image/png" });
     const second = await capture(a, { kind: "image", id, contentType: "image/png" });
     expect([first.status, second.status]).toEqual([201, 200]);
@@ -564,7 +505,7 @@ describe("a signed-out request", () => {
   // with a capture token has no session. The handlers are the gate; the
   // assertions in this block did not change.
   it("is turned away", async () => {
-    for (const response of [await capture(null, { kind: "note", note: "x" }), await reserve(null, { contentType: "image/png", size: 1 })]) {
+    for (const response of [await capture(null, { kind: "note", note: "x" }), await upload(null, PNG, "image/png")]) {
       expect(response.status).toBe(401);
     }
   });
@@ -581,7 +522,7 @@ describe("a signed-out request", () => {
   it("is refused by the handlers themselves when the proxy is not in front", async () => {
     const before = [await snapshot(a), await snapshot(b)];
     const saved = await capture(null, { kind: "note", note: "x" }, { skipProxy: true });
-    const link = await reserve(null, { contentType: "image/png", size: 1 }, { skipProxy: true });
+    const link = await upload(null, PNG, "image/png", { skipProxy: true });
     for (const response of [saved, link]) {
       expect(response.status).toBe(401);
       expect((await response.json()).error).toBe("unauthorized");
@@ -622,7 +563,7 @@ describe("a request from another site", () => {
     ["a cross-site mark from the browser", { "sec-fetch-site": "cross-site" }],
   ])("is refused with a real session cookie and %s", async (_name, headers) => {
     const saved = await capture(a, { kind: "note", note: "planted" }, { headers });
-    const link = await reserve(a, { contentType: "image/png", size: 1 }, { headers });
+    const link = await upload(a, PNG, "image/png", { headers });
     for (const response of [saved, link]) {
       expect(response.status).toBe(403);
       expect((await response.json()).error).toBe("forbidden_origin");
@@ -672,33 +613,32 @@ describe("cross-account", () => {
     expect(await itemById(id)).toMatchObject({ user_id: a.id, status: "pending" });
   });
 
-  it("cannot reserve an upload into another user's folder", async () => {
+  it("cannot store an upload in another user's folder", async () => {
     const before = await snapshot(b);
-    for (const body of [
-      { contentType: "image/png", size: 10, id: `${b.id}/${randomUUID()}` },
-      { contentType: "image/png", size: 10, id: `../${b.id}/${randomUUID()}` },
-      { contentType: "image/png", size: 10, id: `..%2F${b.id}%2F${randomUUID()}` },
-      { contentType: "image/png", size: 10, id: b.id + "/" },
-      { contentType: "image/png", size: 10, path: b.filePath },
-      { contentType: "image/png", size: 10, id: randomUUID(), folder: b.id },
-      { contentType: `image/png/../../${b.id}/x`, size: 10 },
-    ]) {
-      const response = await reserve(a, body);
-      expect(response.status).toBe(400);
-      expect(await response.json()).not.toHaveProperty("upload");
+    for (const [query, type] of [
+      [`?id=${encodeURIComponent(`${b.id}/${randomUUID()}`)}`, "image/png"],
+      [`?id=${encodeURIComponent(`../${b.id}/${randomUUID()}`)}`, "image/png"],
+      [`?id=..%2F${b.id}%2F${randomUUID()}`, "image/png"],
+      [`?id=${b.id}/`, "image/png"],
+      [`?path=${encodeURIComponent(b.filePath)}`, "image/png"],
+      [`?id=${randomUUID()}&folder=${b.id}`, "image/png"],
+      ["", `image/png/../../${b.id}/x`],
+    ] as const) {
+      const response = await upload(a, PNG, type, { query });
+      expect(response.status, query || type).toBeGreaterThanOrEqual(400);
+      expect(response.status, query || type).toBeLessThan(500);
     }
+    expect(await filesOf(a)).toEqual([a.filePath]);
 
     // Using B's own item id only names a file in A's folder.
-    const { url } = await reserved(a, { contentType: "image/png", size: PNG.byteLength, id: b.imageItemId });
-    expect(new URL(url).pathname).toBe(`/storage/v1/object/upload/sign/items/${a.id}/${b.imageItemId}.png`);
-    expect((await put(url, PNG, "image/png")).status).toBe(200);
+    expect(await stored(a, "image/png", PNG, b.imageItemId)).toBe(b.imageItemId);
+    expect(await filesOf(a)).toEqual([a.filePath, `${a.id}/${b.imageItemId}.png`].sort());
     expect(await snapshot(b)).toBe(before);
   });
 
   it("cannot attach another user's file or confirm another user's upload", async () => {
     // B has uploaded an image and not yet saved it.
-    const pending = await reserved(b, { contentType: "image/png", size: PNG.byteLength });
-    expect((await put(pending.url, PNG, "image/png")).status).toBe(200);
+    const pending = { id: await stored(b, "image/png") };
     const before = await snapshot(b);
 
     // A confirms B's pending upload, and B's already-saved image.
@@ -737,8 +677,7 @@ describe("cross-account", () => {
     }
 
     // The same through the image flow: the file lands in A's folder, the item is refused.
-    const { url } = await reserved(a, { contentType: "image/png", size: PNG.byteLength, id });
-    await put(url, PNG, "image/png");
+    await stored(a, "image/png", PNG, id);
     expect((await capture(a, { kind: "image", id, contentType: "image/png" })).status).toBe(409);
 
     expect(await added(a)).toEqual([]);
@@ -765,7 +704,7 @@ describe("cross-account", () => {
   it("is stopped by the storage policy even if the endpoint built a path in another user's folder", async () => {
     const before = await snapshot(b);
     const confused = sessionContext(b.id, a.client);
-    await expect(reserveUpload(confused, { contentType: "image/png", size: 10 })).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(storeUpload(confused, { contentType: "image/png", bytes: PNG })).rejects.toBeInstanceOf(CaptureBackendError);
     // B's file is invisible to A's session, so it cannot be confirmed either.
     expect(await captureItem(confused, { kind: "image", id: b.imageItemId, contentType: "image/png" })).toEqual({ outcome: "upload_missing" });
     expect(await snapshot(b)).toBe(before);

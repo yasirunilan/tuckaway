@@ -34,9 +34,6 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 // The database's limit on a note. The field stops there, so the endpoint
 // never has to refuse a note for its length.
 const MAX_NOTE_LENGTH = 10_000;
-// Public by design: it is the address the browser uploads to. An upload link
-// from the server is used only if it points here.
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 
 const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover active:bg-accent-hover ${FOCUS}`;
 
@@ -127,7 +124,7 @@ export function AddControl() {
       // The row is there before the upload starts, and the sheet is gone.
       dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
       dispatch({ type: "close_if", key });
-      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, STORAGE_BASE, sheet.owner);
+      const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi }, sheet.owner);
       if (result.outcome === "saved") {
         const done = settled(result.skipAi);
         dispatch({ type: "update", key, id, change: { status: done.status, notAnalyzed: done.skipAi }, announce: "Saved." });
@@ -217,9 +214,14 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
   const { previews } = useSave();
 
   const typed = classifyText(text);
-  // A limit (USE-102) is not an error in `danger`: it has its own icon and the server's numbers.
+  // A limit (USE-102, USE-101) is not an error in `danger`: it has its own icon and the server's numbers.
+  // An image refused for space can still be saved as a note when the field had text. That is
+  // taken when the refusal arrives (the field is read-only while saving), so the alert's words
+  // do not change, and are not read out again, as the person types.
+  const [noted, setNoted] = useState({ error, hasText: text.trim() !== "" });
+  if (noted.error !== error) setNoted({ error, hasText: text.trim() !== "" });
   const { now } = usePauseClock(0);
-  const limit = !imageError && error !== null && typeof error !== "string" ? sheetLimitText(error, now) : null;
+  const limit = !imageError && error !== null && typeof error !== "string" ? sheetLimitText(error, now, {}, noted.hasText) : null;
   const shownError = imageError ?? (typeof error === "string" ? SAVE_ERRORS[error] : null);
   // The way out that goes with the message, when there is one.
   const way = imageError ? null : error;
