@@ -112,9 +112,11 @@ describe("the example TWA manifest", () => {
 
 describe(".gitignore", () => {
   // `git check-ignore --no-index` answers from the rules alone, whether or not a file exists.
+  // core.ignoreCase is off as on Linux: on macOS it is on by default, and every
+  // pattern would then match any letter case whatever .gitignore says (USE-97).
   const ignored = (path: string) => {
     try {
-      execFileSync("git", ["check-ignore", "--quiet", "--no-index", path], { cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: "ignore" });
+      execFileSync("git", ["-c", "core.ignoreCase=false", "check-ignore", "--quiet", "--no-index", path], { cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: "ignore" });
       return true;
     } catch {
       return false;
@@ -139,6 +141,31 @@ describe(".gitignore", () => {
     "android/manifest-checksum.txt",
   ])("keeps %s out of the repository", (path) => {
     expect(ignored(path)).toBe(true);
+  });
+
+  // Key and build files whatever their letter case, anywhere in the repository (USE-97).
+  it.each([
+    "Android.Keystore",
+    "ANDROID.KEYSTORE",
+    "docs/upload.KeyStore",
+    "UPLOAD.JKS",
+    "upload.Jks",
+    "upload.P12",
+    "upload.pfx",
+    "UPLOAD.PFX",
+    "docs/upload.Pfx",
+    "APP-RELEASE.APK",
+    "app-release-signed.Apk",
+    "APP-RELEASE-BUNDLE.AAB",
+    "app-release-signed.apk.IDSIG",
+    "private-key.PEM",
+    "docs/cert.Pem",
+  ])("keeps %s out of the repository, whatever its letter case", (path) => {
+    expect(ignored(path)).toBe(true);
+  });
+
+  it.each(["docs/keystore.md", "src/lib/apk.ts", "public/icons/icon-192.png"])("does not keep out %s, which only names such a file", (path) => {
+    expect(ignored(path)).toBe(false);
   });
 
   it.each(["android/twa-manifest.example.json", "android/twa-manifest.test.ts", "public/manifest.webmanifest"])("keeps %s in it", (path) => {
