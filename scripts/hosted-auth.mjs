@@ -1,0 +1,335 @@
+// Applies Tuckaway's sign-in emails and code settings to a hosted Supabase
+// project through the Management API, then reads them back. A deployer tool,
+// run by hand (README, "On a hosted Supabase project"):
+//
+//   pnpm hosted:auth <project ref>
+//
+// It sets, in one PATCH of /v1/projects/<ref>/config/auth:
+//   - the code length, the code's lifetime and the interval between emails to
+//     one address, from supabase/config.toml (threat 36);
+//   - the subject and body of every email template, from supabase/config.toml
+//     and supabase/templates/;
+//   - the four notification emails, all on, the authenticator-app ones
+//     included, because a hosted project now needs its own mail provider
+//     (decision 79).
+// It never sets the mail provider (SMTP) itself: that password goes into the
+// dashboard only.
+//
+// The personal access token is read from standard input. When standard input
+// is empty or a terminal, on macOS it is read from the clipboard, which is
+// then cleared. Either way it never appears on a command line, on screen, in a
+// file or in the shell history:
+//
+//   pnpm hosted:auth <project ref>                      # macOS, token copied first
+//   read -rs T; printf %s "$T" | pnpm hosted:auth <ref>; unset T
+//
+// The PATCH reply and the read-back are the whole sign-in configuration, the
+// SMTP password included, so neither is printed. The script prints the PATCH
+// status, the error message when a call fails, and a fixed list of
+// non-secret values from the read-back. Exit code 1 means the token or the ref
+// was refused, a template failed its checks, a call failed, or a value it set
+// did not read back as sent.
+
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const API = "https://api.supabase.com/v1/projects";
+const TIMEOUT_MS = 20_000;
+const USAGE = "Usage: pnpm hosted:auth <project ref>   (the token on standard input, or on the clipboard on macOS)";
+
+// The email templates, by their name in supabase/config.toml and in the API.
+const TEMPLATES = ["magic_link", "recovery", "confirmation", "invite", "email_change", "reauthentication"];
+const NOTIFICATIONS = ["password_changed", "email_changed", "mfa_factor_enrolled", "mfa_factor_unenrolled"];
+// Only these two emails may carry the sign-in code. A reset makes the same
+// code as a sign-in request, so its email carries it too (threat 36).
+const WITH_CODE = new Set(["mailer_templates_magic_link_content", "mailer_templates_recovery_content"]);
+const CODE = "{{ .Token }}";
+// What would put a link, or something that becomes one, into an email.
+const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
+
+// Values the script does not set but the README's table asks for. Shown next
+// to what the project holds, so a dashboard setting that was missed stands out.
+const DASHBOARD = [
+  ["disable_signup", true],
+  ["external_anonymous_users_enabled", false],
+  ["external_email_enabled", true],
+  ["mailer_autoconfirm", false],
+  ["mailer_secure_email_change_enabled", true],
+  ["security_update_password_require_reauthentication", true],
+  ["password_min_length", 73],
+  ["external_phone_enabled", false],
+  ["hook_send_sms_enabled", true],
+  ["mfa_totp_enroll_enabled", true],
+  ["mfa_totp_verify_enabled", true],
+  ["mfa_phone_enroll_enabled", false],
+  ["mfa_phone_verify_enabled", false],
+];
+// Non-secret values shown as they are, with nothing to compare them with.
+const SHOWN = ["site_url", "uri_allow_list", "jwt_exp", "rate_limit_email_sent", "smtp_host", "smtp_port", "smtp_user", "smtp_admin_email", "smtp_sender_name"];
+
+/**
+ * The sections of a TOML file, as plain objects of their string, number and
+ * boolean keys. Enough for supabase/config.toml; arrays and tables inside
+ * values are skipped.
+ *
+ * @param {string} text
+ * @returns {Record<string, Record<string, string | number | boolean>>}
+ */
+export function parseToml(text) {
+  /** @type {Record<string, Record<string, string | number | boolean>>} */
+  const sections = { "": {} };
+  let current = sections[""];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const header = /^\[([^\]]+)\]$/.exec(line);
+    if (header) {
+      current = sections[header[1]] ??= {};
+      continue;
+    }
+    const pair = /^([A-Za-z0-9_]+)\s*=\s*(.+?)\s*(#.*)?$/.exec(line);
+    if (!pair) continue;
+    const value = pair[2];
+    if (/^"([^"\\]*)"$/.test(value)) current[pair[1]] = value.slice(1, -1);
+    else if (value === "true" || value === "false") current[pair[1]] = value === "true";
+    else if (/^-?\d+$/.test(value)) current[pair[1]] = Number(value);
+  }
+  return sections;
+}
+
+/** "3600s" or 3600 as seconds. */
+function seconds(value, name) {
+  const match = /^(\d+)s?$/.exec(String(value ?? ""));
+  if (!match) throw new Error(`supabase/config.toml has no usable ${name}.`);
+  return Number(match[1]);
+}
+
+function required(section, key, where) {
+  const value = section?.[key];
+  if (typeof value !== "string" || value === "") throw new Error(`supabase/config.toml has no ${key} in [${where}].`);
+  return value;
+}
+
+/** The body of a template, from supabase/templates/, whichever folder config.toml counts from. */
+function templateBody(root, contentPath) {
+  return readFileSync(path.join(root, "supabase", "templates", path.basename(contentPath)), "utf8");
+}
+
+/**
+ * The PATCH body, built from supabase/config.toml and supabase/templates/.
+ *
+ * @param {string} root
+ * @returns {Record<string, string | number | boolean>}
+ */
+export function buildPayload(root) {
+  const config = parseToml(readFileSync(path.join(root, "supabase", "config.toml"), "utf8"));
+  const email = config["auth.email"];
+  /** @type {Record<string, string | number | boolean>} */
+  const payload = {
+    smtp_max_frequency: seconds(email?.max_frequency, "max_frequency"),
+    mailer_otp_exp: seconds(email?.otp_expiry, "otp_expiry"),
+    mailer_otp_length: Number(email?.otp_length),
+  };
+  for (const name of TEMPLATES) {
+    const where = `auth.email.template.${name}`;
+    const section = config[where];
+    payload[`mailer_subjects_${name}`] = required(section, "subject", where);
+    payload[`mailer_templates_${name}_content`] = templateBody(root, required(section, "content_path", where));
+  }
+  for (const name of NOTIFICATIONS) {
+    const where = `auth.email.notification.${name}`;
+    const section = config[where];
+    // On for every notification on the hosted project. The local stack keeps
+    // the authenticator-app ones off because it has no mail provider of its
+    // own; a hosted project must have one (decision 79).
+    payload[`mailer_notifications_${name}_enabled`] = true;
+    payload[`mailer_subjects_${name}_notification`] = required(section, "subject", where);
+    payload[`mailer_templates_${name}_notification_content`] = templateBody(root, required(section, "content_path", where));
+  }
+  return payload;
+}
+
+/** What is wrong with a payload, as messages that name a setting, never a body. */
+export function payloadProblems(payload) {
+  const problems = [];
+  if (!Number.isInteger(payload.mailer_otp_length) || payload.mailer_otp_length < 6) problems.push("mailer_otp_length is not a code length.");
+  if (payload.smtp_max_frequency !== payload.mailer_otp_exp) problems.push("smtp_max_frequency must equal mailer_otp_exp (threat 36).");
+  for (const [key, value] of Object.entries(payload)) {
+    if (!key.endsWith("_content")) continue;
+    if (typeof value !== "string" || value.trim() === "") {
+      problems.push(`${key} is empty.`);
+      continue;
+    }
+    const hasCode = value.includes(CODE);
+    if (WITH_CODE.has(key) && !hasCode) problems.push(`${key} does not contain ${CODE}.`);
+    if (!WITH_CODE.has(key) && value.includes(".Token")) problems.push(`${key} carries a code, and only the sign-in and reset emails may.`);
+    for (const marker of LINK_MARKERS) if (value.includes(marker)) problems.push(`${key} contains "${marker}": no email may carry a link.`);
+  }
+  return problems;
+}
+
+function show(value) {
+  return value === undefined ? "not in the reply" : JSON.stringify(value);
+}
+
+/**
+ * The lines to print for a read-back, and the settings the script sent that
+ * did not come back as sent. Template bodies are compared, never printed.
+ */
+export function readBack(config, payload) {
+  const lines = [];
+  const mismatches = [];
+  for (const [key, sent] of Object.entries(payload)) {
+    const held = config[key];
+    // A body may come back with its final newline trimmed; that is the same email.
+    const same = key.endsWith("_content") ? typeof held === "string" && held.trimEnd() === sent.trimEnd() : held === sent;
+    if (!same) mismatches.push(key);
+    if (key.endsWith("_content")) lines.push(`  ${key}: ${same ? "as in the repository" : "DIFFERS from the repository"}`);
+    else lines.push(`  ${key}: ${show(config[key])}${same ? "" : `  DIFFERS, sent ${JSON.stringify(sent)}`}`);
+  }
+  lines.push("Set in the dashboard (README table):");
+  for (const [key, expected] of DASHBOARD) {
+    const value = config[key];
+    lines.push(`  ${key}: ${show(value)}${value === expected ? "" : `  <- the README asks for ${JSON.stringify(expected)}`}`);
+  }
+  for (const key of SHOWN) lines.push(`  ${key}: ${show(config[key])}`);
+  return { lines, mismatches };
+}
+
+/** A project ref: the 20 lower-case letters in https://<ref>.supabase.co. */
+export function parseRef(raw) {
+  return typeof raw === "string" && /^[a-z]{20}$/.test(raw) ? raw : null;
+}
+
+/**
+ * The access token, and where it came from. `deps.stdin` is the text piped in,
+ * or null when standard input is a terminal.
+ */
+export function readToken({ stdin, platform, paste }) {
+  let token = (stdin ?? "").replace(/\s+/g, "");
+  let source = "stdin";
+  if (token === "") {
+    if (platform !== "darwin") return { error: "No access token on standard input. Pipe it in; see the top of scripts/hosted-auth.mjs." };
+    token = paste().replace(/\s+/g, "");
+    source = "clipboard";
+  }
+  // Printable ASCII only, so it cannot break the Authorization header.
+  if (token.length < 20 || !/^[\x21-\x7e]+$/.test(token)) {
+    const where = source === "stdin" ? "No access token on the standard input. Pipe in the whole token." : "No access token on the clipboard. Copy the token first.";
+    return { error: where, source };
+  }
+  return { token, source };
+}
+
+/** The message of an error reply, short. The reply to a refused call carries no settings. */
+export function apiError(text) {
+  try {
+    const body = JSON.parse(text);
+    const parts = ["message", "msg", "error", "code", "error_code"]
+      .filter((key) => typeof body?.[key] === "string" || typeof body?.[key] === "number")
+      .map((key) => `${key}: ${body[key]}`);
+    if (parts.length > 0) return parts.join(", ").slice(0, 500);
+  } catch {
+    // Not JSON: fall through to the start of the text.
+  }
+  return text.slice(0, 300);
+}
+
+async function readStdin() {
+  if (process.stdin.isTTY) return null;
+  let text = "";
+  for await (const chunk of process.stdin) text += chunk;
+  return text;
+}
+
+async function call(ref, token, init = {}) {
+  return fetch(`${API}/${ref}/config/auth`, {
+    ...init,
+    headers: { authorization: `Bearer ${token}`, ...init.headers },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const ref = parseRef(argv[0]);
+  if (!ref || argv.length !== 1) {
+    console.error(USAGE);
+    return 1;
+  }
+
+  const payload = buildPayload(path.join(import.meta.dirname, ".."));
+  const problems = payloadProblems(payload);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(problem);
+    console.error("Nothing was sent.");
+    return 1;
+  }
+
+  const read = readToken({
+    stdin: await readStdin(),
+    platform: process.platform,
+    paste: () => execFileSync("pbpaste", { encoding: "utf8" }),
+  });
+  try {
+    if (read.error) {
+      console.error(read.error);
+      return 1;
+    }
+
+    const patch = await call(ref, read.token, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    console.log(`PATCH status: ${patch.status}`);
+    // A successful reply is the whole configuration, SMTP password included.
+    const patchText = await patch.text();
+    if (!patch.ok) {
+      console.log(`Error: ${apiError(patchText)}`);
+      return 1;
+    }
+
+    const get = await call(ref, read.token);
+    const getText = await get.text();
+    if (!get.ok) {
+      console.log(`Read-back status: ${get.status}`);
+      console.log(`Error: ${apiError(getText)}`);
+      return 1;
+    }
+    let held;
+    try {
+      held = JSON.parse(getText);
+    } catch {
+      // The parser's own message quotes the text, which is the configuration.
+      console.log("The read-back is not JSON.");
+      return 1;
+    }
+    const { lines, mismatches } = readBack(held, payload);
+    console.log("Read back:");
+    for (const line of lines) console.log(line);
+    if (mismatches.length > 0) {
+      console.log(`${mismatches.length} setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).`);
+      return 1;
+    }
+    console.log("Every setting the script sent reads back as sent.");
+    return 0;
+  } finally {
+    if (read.source === "clipboard") {
+      execFileSync("pbcopy", { input: "" });
+      console.log("Clipboard cleared.");
+    }
+    if (read.token) console.log("Delete the access token in the Supabase dashboard now.");
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    // A network or file error names no token: the token is only ever in a header.
+    console.error(error instanceof Error ? `${error.name}: ${error.message}` : "Failed.");
+    process.exitCode = 1;
+  }
+}
