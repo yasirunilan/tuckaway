@@ -54,13 +54,28 @@ const listedBelow = (count: number) => (count === 1 ? "It is listed below." : "T
 const sameImages = (total: number) => (total === 1 ? "the same image" : "the same images");
 /**
  * The leave confirmation's paragraph. An import of one image still being
- * uploaded has nothing saved, so its line is written whole (USE-88).
+ * uploaded has nothing saved, so its line is written whole (USE-88). With
+ * nothing saved, "the rest" would have no first part (USE-91).
  * Exported for tests.
  */
 export const leaveText = (counts: BatchCounts) =>
   counts.total === 1 && counts.saved === 0
     ? "The 1 image isn't saved yet. To import it later, open Import and choose the same image again."
-    : `${n(counts.saved)} of ${n(counts.total)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. To import the rest later, open Import and choose ${sameImages(counts.total)} again.`;
+    : counts.saved === 0
+      ? `The ${n(counts.total)} images aren't saved yet. To import them later, open Import and choose the same images again.`
+      : `${n(counts.saved)} of ${n(counts.total)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. To import the rest later, open Import and choose ${sameImages(counts.total)} again.`;
+
+/**
+ * The "Stop this import?" paragraph. "The other N" is the Left count; with
+ * nothing saved it names the import's images instead, since failed files
+ * aren't imported either (USE-91). Exported for tests.
+ */
+export const stopText = (counts: BatchCounts) =>
+  counts.saved > 0
+    ? `${images(counts.saved)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. The other ${n(counts.left)} won't be imported.`
+    : counts.total === 1
+      ? "The 1 image isn't saved yet. It won't be imported."
+      : `The ${n(counts.total)} images aren't saved yet. They won't be imported.`;
 
 /** `note`: the note before starting as it stood when Import was pressed (USE-56), shown word for word while uploading. */
 export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null };
@@ -548,7 +563,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
       <Confirm
         open={confirm?.kind === "cancel" && inProgress}
         heading="Stop this import?"
-        text={`${images(counts.saved)} ${counts.saved === 1 ? "is saved and stays" : "are saved and stay"} in Tuckaway. The other ${n(counts.left)} won't be imported.`}
+        text={stopText(counts)}
         primary="Stop import"
         secondary="Keep importing"
         safe="secondary"
@@ -663,7 +678,9 @@ export function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts
       text = "This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.";
       break;
     case "cancelled":
-      text = `You stopped the import. The other ${n(counts.left)} ${counts.left === 1 ? "wasn't" : "weren't"} imported.`;
+      // With nothing saved it names the import's images, not Left: failed files weren't imported either (USE-91).
+      if (counts.saved === 0) text = counts.total === 1 ? "You stopped the import. The 1 image wasn't imported." : `You stopped the import. The ${n(counts.total)} images weren't imported.`;
+      else text = `You stopped the import. The other ${n(counts.left)} ${counts.left === 1 ? "wasn't" : "weren't"} imported.`;
       break;
     case "finished":
       if (counts.saved === 0) text = counts.total === 1 ? `The 1 image couldn't be saved. ${listedBelow(1)}` : `None of the ${n(counts.total)} images could be saved. ${listedBelow(counts.total)}`;

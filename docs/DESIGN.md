@@ -1928,7 +1928,7 @@ The status line, heading, paragraph and buttons change; the counts and lists sta
 | Signed in to another account meanwhile | error icon, "Stopped", `danger` | Import stopped | This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account. | Reload | None |
 | Cancelled by the owner | stop icon, "Stopped", `foreground` | 143 of 400 imported | You stopped the import. The other 245 weren't imported. | Go to your items (primary) | Import more |
 
-- **Cancel import** asks first, as an alert dialog: heading "Stop this import?", paragraph "143 images are saved and stay in Tuckaway. The other 245 won't be imported.", primary "Stop import", outlined "Keep importing" (focus starts here). Stopping drops the device's record: a cancelled import is not offered again. In this dialog and in the Cancelled paragraph, "the other N" is the Left count; files that already failed are in the lists.
+- **Cancel import** asks first, as an alert dialog: heading "Stop this import?", paragraph "143 images are saved and stay in Tuckaway. The other 245 won't be imported.", primary "Stop import", outlined "Keep importing" (focus starts here). Stopping drops the device's record: a cancelled import is not offered again. In this dialog and in the Cancelled paragraph, "the other N" is the Left count; files that already failed are in the lists. With nothing saved, both name the import's images instead (USE-91).
 - **Cancel stops uploads, not reading.** Images already saved are still read, as the architect's plan says (owner question 7). The cancelled state shows the Reading block (Finished) for them.
 - **Account changed:** the counts and lists go, along with every file name, because they belong to the other account. Only the status, heading, paragraph and "Reload" remain.
 - **Signed out** works because the device's record survives signing in again as the same account. See [Decided](#decided-use-24).
@@ -1992,9 +1992,24 @@ Stitch: Import - Finished with failures.
 - "The Import button's" count is the number on Chosen's "Import 1 image". On Start before any images are chosen, and in Chosen when none are usable or more than 1,000 are chosen, there is no Import button. The four lines then stay plural, because they speak of whatever is chosen next. With 2 chosen and 1 usable they take the singular, because only that one is imported.
 - Kept plural on purpose: "Choose JPEG, PNG or WebP images." (the next choice can be any number). "Choose the same images" follows the last import's images, as the button of that name does: singular only when that import holds one image. With one image left of several it stays plural, because the owner chooses them all again and the saved ones are skipped; "the other 1" stays, as in "The other 1 won't be imported."
 - "The import's images" is the batch's total, the number in "Importing 1 screenshot"; on Continue, plus the images that join through "Also import…". "The images to import" is the note's count: the Import button's on Chosen, Continue's count, and frozen while uploading. The Reading block's estimate line follows its Waiting count, not every imported image waiting, which only sets the days.
-- An interrupted import of one image always has 0 saved, so its lines are written whole. The 0-saved lines of imports of 2 or more are unchanged.
+- An interrupted import of one image always has 0 saved, so its lines are written whole. Imports of 2 or more with 0 saved have their own lines (USE-91, below).
 - Unchanged with one image: the USE-54 stopped note (it describes groups) and home's import row line 3, "The rest may take about 2 days" (line 2 gives "the rest" its meaning, and "may take" reads the same for one).
 - The Reading line follows Waiting, not Saved: "them" and "the rest" were the images still waiting.
+
+**When nothing is saved (USE-91).** A line that speaks of saved images takes these words when the count it follows is 0. With 1 or more saved, the lines above and below are unchanged. Nothing-saved lines name the images ("The 400 images…"); they never say "the other", "the rest", "the ones already saved" or "the 0 images".
+
+| Line | Saved 0, 2 or more images | Saved 0, 1 image | Count it follows |
+|---|---|---|---|
+| "Your last import didn't finish": paragraph | The 400 images you chose on 6 Dec weren't saved. To import them, choose the same images again. | As in USE-88: The 1 image you chose on 6 Dec wasn't saved. To import it, choose the same image again. | Saved, then the import's images |
+| Its line under the buttons | None: left out | None: left out | Saved |
+| "Discard this import?": paragraph | The 400 images in it won't be imported. | The 1 image in it won't be imported. | Saved, then the import's images |
+| "Stop this import?": paragraph | The 400 images aren't saved yet. They won't be imported. | The 1 image isn't saved yet. It won't be imported. | Saved, then the import's images (not Left) |
+| "Leave the import?": paragraph | The 400 images aren't saved yet. To import them later, open Import and choose the same images again. | As in USE-88: The 1 image isn't saved yet. To import it later, open Import and choose the same image again. | Saved, then the import's images |
+| Cancelled: paragraph | You stopped the import. The 400 images weren't imported. | You stopped the import. The 1 image wasn't imported. | Saved, then the import's images (not Left) |
+| "Continue your last import": paragraph | You chose 400 images. None of them were saved last time. | You chose 1 image. It wasn't saved last time. | Already saved, then images chosen |
+
+- "Stop this import?" and Cancelled follow the import's images when nothing is saved, so files that already failed are counted: with none saved, none are imported.
+- Kept as tallies with 0 saved: the Paused, Connection lost and Signed out paragraphs ("0 of 400 saved. …"), the Cancelled heading ("0 of 400 imported"), the announcements, and Settings' "Your last import didn't finish: 0 of 400 saved."
 
 ### Interrupted import found
 

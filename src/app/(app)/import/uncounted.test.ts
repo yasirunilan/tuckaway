@@ -371,13 +371,21 @@ describe("'Your last import didn't finish' (USE-88, 4)", () => {
     expect(draw(recordOf(1, 0, { skipAi: true }))).toContain(">Not analyzed. This image isn't sent to an AI provider, and search won't find it.</span>");
   });
 
-  it("2 images: today's lines", () => {
+  // With 0 saved the paragraph and the line under the buttons are USE-91's (none-saved.test.ts).
+  it("2 images: today's button and analyze note", () => {
     const page = draw(recordOf(2));
-    expect(page).toContain(">0 of 2 images were saved on 6 Dec. To import the other 2, choose the same images again. The ones already saved are skipped.</p>");
     expect(page).toContain("Choose the same images</button>");
     expect(page).toContain(">This import is analyzed: its images are sent to an AI provider to describe them for search.</span>");
-    expect(page).toContain(">Discarding keeps the 0 images already saved.</p>");
     expect(draw(recordOf(2, 0, { skipAi: true }))).toContain(">Not analyzed. These images aren't sent to an AI provider, and search won't find them.</span>");
+  });
+
+  it("2 images, 1 saved: the analyze note follows the import's images, not those left (QA, USE-88)", () => {
+    const analyzed = draw(recordOf(2, 1));
+    expect(analyzed).toContain(">This import is analyzed: its images are sent to an AI provider to describe them for search.</span>");
+    expect(analyzed).not.toContain("its image is sent");
+    const not = draw(recordOf(2, 1, { skipAi: true }));
+    expect(not).toContain(">Not analyzed. These images aren't sent to an AI provider, and search won't find them.</span>");
+    expect(not).not.toContain("This image");
   });
 
   it("one left of several: the button stays plural, 'the other 1' stays, the last sentence follows Saved", () => {
@@ -395,7 +403,6 @@ describe("'Your last import didn't finish' (USE-88, 4)", () => {
 
   it("'Discard this import?': 'The 1 image in it won't be imported.' for 1, today's line for 2", () => {
     expect(discardText({ total: 1, saved: 0 })).toBe("The 1 image in it won't be imported.");
-    expect(discardText({ total: 2, saved: 0 })).toBe("The 0 images already saved stay in Tuckaway. The other 2 won't be imported.");
     expect(discardText({ total: 2, saved: 1 })).toBe("The 1 image already saved stays in Tuckaway. The other 1 won't be imported.");
   });
 
@@ -407,17 +414,24 @@ describe("'Your last import didn't finish' (USE-88, 4)", () => {
 });
 
 describe("other lines that send the owner to the same button (USE-88, 4)", () => {
-  const signedOut = (total: number) => text(createElement(BatchView, { owner: ALICE, started: { batch: { ...newBatch(IMPORT, false, DEC_6, entries(total)), phase: "signed_out" }, files: [], note: null }, onImportMore() {} }));
+  const signedOut = (total: number, saved = 0) =>
+    text(createElement(BatchView, { owner: ALICE, started: { batch: { ...newBatch(IMPORT, false, DEC_6, entries(total, saved)), phase: "signed_out" }, files: [], note: null }, onImportMore() {} }));
 
   it("signed out: 'choose the same image' for 1, today's line for 2", () => {
     expect(signedOut(1)).toContain(">0 of 1 saved. Sign in again, then open Import and choose the same image to carry on.</p>");
     expect(signedOut(2)).toContain(">0 of 2 saved. Sign in again, then open Import and choose the same images to carry on.</p>");
   });
 
+  it("signed out with 2 images and 1 saved: follows the import's images, not those left (QA, USE-88)", () => {
+    expect(signedOut(2, 1)).toContain(">1 of 2 saved. Sign in again, then open Import and choose the same images to carry on.</p>");
+    expect(signedOut(2, 1)).not.toContain("the same image to");
+  });
+
   it("'Leave the import?': written whole for 1, today's line for 2", () => {
     const counts = (total: number, saved: number) => ({ total, saved, left: total - saved, failed: 0, retryable: 0 });
     expect(leaveText(counts(1, 0))).toBe("The 1 image isn't saved yet. To import it later, open Import and choose the same image again.");
-    expect(leaveText(counts(2, 0))).toBe("0 of 2 are saved and stay in Tuckaway. To import the rest later, open Import and choose the same images again.");
+    // With 0 saved, 2 images take USE-91's line (none-saved.test.ts).
+    expect(leaveText(counts(2, 1))).toBe("1 of 2 is saved and stays in Tuckaway. To import the rest later, open Import and choose the same images again.");
   });
 
   const rechosen = (record: ImportRecord, files: number, match: Match, withExtras = false, noteFor: (analyzed: boolean, chosen: number) => ReturnType<typeof startNote> = () => null) =>

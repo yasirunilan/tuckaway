@@ -384,10 +384,11 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 
 /**
  * The "Discard this import?" paragraph. An unfinished import of one image has
- * nothing saved, so its line is written whole (USE-88). Exported for tests.
+ * nothing saved, so its line is written whole (USE-88), as is one of 2 or
+ * more with nothing saved (USE-91). Exported for tests.
  */
 export const discardText = ({ total, saved }: { total: number; saved: number }) =>
-  total === 1 ? "The 1 image in it won't be imported." : `The ${images(saved)} already saved ${saved === 1 ? "stays" : "stay"} in Tuckaway. The other ${n(total - saved)} won't be imported.`;
+  total === 1 ? "The 1 image in it won't be imported." : saved === 0 ? `The ${n(total)} images in it won't be imported.` : `The ${images(saved)} already saved ${saved === 1 ? "stays" : "stay"} in Tuckaway. The other ${n(total - saved)} won't be imported.`;
 
 type InterruptedProps = {
   record: ImportRecord;
@@ -403,6 +404,8 @@ export function Interrupted({ record, headingRef, onChoose, onDiscard }: Interru
   // An unfinished import of one image has nothing saved (or it would be
   // finished), so its lines are written whole (USE-88).
   const one = counts.total === 1;
+  // With nothing saved, "the other N" and "the ones already saved" would imply some were (USE-91).
+  const none = counts.saved === 0;
   return (
     <>
       <StatusLine icon={<PauseCircleIcon size={20} />}>Not finished</StatusLine>
@@ -412,6 +415,10 @@ export function Interrupted({ record, headingRef, onChoose, onDiscard }: Interru
       <p className="mt-3 text-body-sm text-muted">
         {one ? (
           <>The 1 image you chose on {shortDate(record.createdAt)} wasn&apos;t saved. To import it, choose the same image again.</>
+        ) : none ? (
+          <>
+            The {n(counts.total)} images you chose on {shortDate(record.createdAt)} weren&apos;t saved. To import them, choose the same images again.
+          </>
         ) : (
           // "The same images" stays plural with one left of several: they are all chosen again, and the saved ones skipped.
           <>
@@ -434,7 +441,7 @@ export function Interrupted({ record, headingRef, onChoose, onDiscard }: Interru
         </Button>
       </div>
       {/* Nothing to keep when nothing was saved, as with one image. */}
-      {one ? null : <p className="mt-2 text-meta text-muted">Discarding keeps the {images(counts.saved)} already saved.</p>}
+      {none ? null : <p className="mt-2 text-meta text-muted">Discarding keeps the {images(counts.saved)} already saved.</p>}
     </>
   );
 }
@@ -639,8 +646,17 @@ export function Rechosen({ view, headingRef, noteFor, withExtras, onExtras, onIm
       <Heading headingRef={headingRef} afterStatus={false}>
         Continue your last import
       </Heading>
+      {/* Follows Already saved, not the record's Saved: "0 were saved … and are skipped" would skip nothing (USE-91). */}
       <p className="mt-3 text-body-sm text-muted">
-        You chose {images(files.length)}. {n(match.alreadySaved)} {match.alreadySaved === 1 ? "was" : "were"} saved last time and {match.alreadySaved === 1 ? "is" : "are"} skipped.
+        {match.alreadySaved > 0 ? (
+          <>
+            You chose {images(files.length)}. {n(match.alreadySaved)} {match.alreadySaved === 1 ? "was" : "were"} saved last time and {match.alreadySaved === 1 ? "is" : "are"} skipped.
+          </>
+        ) : one ? (
+          <>You chose 1 image. It wasn&apos;t saved last time.</>
+        ) : (
+          <>You chose {images(files.length)}. None of them were saved last time.</>
+        )}
       </p>
       <Counts
         rows
