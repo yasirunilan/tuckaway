@@ -22,14 +22,22 @@ const otherKey = ["re", "x".repeat(30)].join("_");
 describe("the payload", () => {
   const payload = buildPayload(root);
 
-  it("sets the code settings that keep one live code per address (threat 36)", () => {
-    expect(payload).toMatchObject({ smtp_max_frequency: 3600, mailer_otp_exp: 3600, mailer_otp_length: 10 });
+  it("sets the code settings and the email allowance the owner decided on 9 December 2026 (USE-119)", () => {
+    expect(payload).toMatchObject({ smtp_max_frequency: 60, mailer_otp_exp: 600, mailer_otp_length: 10, rate_limit_email_sent: 20 });
+  });
+
+  it("takes the code settings and the email allowance from supabase/config.toml", () => {
+    expect(payload.mailer_otp_exp).toBe(config["auth.email"].otp_expiry);
+    expect(payload.mailer_otp_length).toBe(config["auth.email"].otp_length);
+    expect(`${payload.smtp_max_frequency}s`).toBe(config["auth.email"].max_frequency);
+    expect(payload.rate_limit_email_sent).toBe(config["auth.rate_limit"].email_sent);
   });
 
   // USE-117, the owner's decision of 9 December 2026 (threat 146).
-  it("raises the code checks per network address to 150 in 5 minutes, not to the local stack's test value", () => {
-    expect(VERIFY_PER_5_MINUTES).toBe(150);
-    expect(payload.rate_limit_verify).toBe(150);
+  // Lowered from USE-117's 150 by the owner on 9 December 2026 (USE-100).
+  it("raises the code checks per network address to 60 in 5 minutes, not to the local stack's test value", () => {
+    expect(VERIFY_PER_5_MINUTES).toBe(60);
+    expect(payload.rate_limit_verify).toBe(60);
     expect(config["auth.rate_limit"].token_verifications).toBe(1000);
   });
 
@@ -85,9 +93,43 @@ describe("the checks on a payload", () => {
     },
   );
 
-  it("refuses an empty body and an interval that differs from the code's lifetime", () => {
+  it("refuses an empty body", () => {
     expect(payloadProblems({ ...good, mailer_templates_confirmation_content: " " })).toEqual(["mailer_templates_confirmation_content is empty."]);
-    expect(payloadProblems({ ...good, smtp_max_frequency: 60 })).toEqual(["smtp_max_frequency must equal mailer_otp_exp (threat 36)."]);
+  });
+
+  it.each([6, 8, 11, Number.NaN])("refuses a code length of %s", (length) => {
+    expect(payloadProblems({ ...good, mailer_otp_length: length })).toEqual([
+      "mailer_otp_length must be 10, the length the sign-in screen asks for (threat 147).",
+    ]);
+  });
+
+  it.each([300, 600, 900])("accepts a code lifetime of %i seconds", (lifetime) => {
+    expect(payloadProblems({ ...good, mailer_otp_exp: lifetime })).toEqual([]);
+  });
+
+  // 3600 was the lifetime of decision 74, which USE-119 replaced.
+  it.each([0, 299, 901, 3600, 600.5, Number.NaN])("refuses a code lifetime of %s seconds", (lifetime) => {
+    expect(payloadProblems({ ...good, mailer_otp_exp: lifetime })).toContain("mailer_otp_exp must be 300 to 900 seconds (threat 35).");
+  });
+
+  it.each([60, 300, 600])("accepts an interval of %i seconds for a code that lives 600", (interval) => {
+    expect(payloadProblems({ ...good, smtp_max_frequency: interval })).toEqual([]);
+  });
+
+  // Under a minute, a stranger could replace a code faster; over the code's
+  // lifetime, a person would wait for a code after theirs had expired.
+  it.each([0, 1, 59, 601, 3600, Number.NaN])("refuses an interval of %s seconds for a code that lives 600", (interval) => {
+    expect(payloadProblems({ ...good, smtp_max_frequency: interval })).toEqual([
+      "smtp_max_frequency must be at least 60 seconds and no more than mailer_otp_exp (threat 36).",
+    ]);
+  });
+
+  it.each([1, 20, 100])("accepts %i emails an hour", (hourly) => {
+    expect(payloadProblems({ ...good, rate_limit_email_sent: hourly })).toEqual([]);
+  });
+
+  it.each([0, -1, 101, 2.5, Number.NaN])("refuses %s emails an hour", (hourly) => {
+    expect(payloadProblems({ ...good, rate_limit_email_sent: hourly })).toEqual(["rate_limit_email_sent must be 1 to 100 (threat 149)."]);
   });
 
   it("never quotes a body in what it reports", () => {
@@ -121,11 +163,28 @@ describe("the read-back", () => {
     expect(lines).toContain("  mailer_templates_recovery_content: DIFFERS from the repository");
   });
 
+  // A project still on the settings of decision 74, as the hosted one was
+  // before the owner ran the script for USE-119.
+  it("names each code setting and the email allowance when the project still holds the old ones", () => {
+    const old = { ...held, smtp_max_frequency: 3600, mailer_otp_exp: 3600, rate_limit_email_sent: 30 };
+    const { lines, mismatches } = readBack(old, payload);
+    expect(mismatches).toEqual(["smtp_max_frequency", "mailer_otp_exp", "rate_limit_email_sent"]);
+    expect(lines).toContain("  smtp_max_frequency: 3600  DIFFERS, sent 60");
+    expect(lines).toContain("  mailer_otp_exp: 3600  DIFFERS, sent 600");
+    expect(lines).toContain("  rate_limit_email_sent: 30  DIFFERS, sent 20");
+    // Compared with what was sent, so shown once, not again among the values shown as they are.
+    expect(lines.filter((line) => line.startsWith("  rate_limit_email_sent"))).toHaveLength(1);
+  });
+
   it("shows the code-check limit, and fails when the project still holds the service's default", () => {
-    expect(readBack(held, payload).lines).toContain("  rate_limit_verify: 150");
+    expect(readBack(held, payload).lines).toContain("  rate_limit_verify: 60");
     const { lines, mismatches } = readBack({ ...held, rate_limit_verify: 30 }, payload);
     expect(mismatches).toEqual(["rate_limit_verify"]);
-    expect(lines).toContain("  rate_limit_verify: 30  DIFFERS, sent 150");
+    expect(lines).toContain("  rate_limit_verify: 30  DIFFERS, sent 60");
+    // A project that took USE-117's 150 before the owner lowered it.
+    const before = readBack({ ...held, rate_limit_verify: 150 }, payload);
+    expect(before.mismatches).toEqual(["rate_limit_verify"]);
+    expect(before.lines).toContain("  rate_limit_verify: 150  DIFFERS, sent 60");
   });
 
   it("marks a dashboard setting the README asks for differently, without failing", () => {
@@ -319,7 +378,14 @@ describe("the script", () => {
     expect(patchInit.method).toBe("PATCH");
     expect(patchInit.headers).toMatchObject({ authorization: `Bearer ${sampleToken}`, "content-type": "application/json" });
     expect(JSON.parse(String(patchInit.body))).toEqual(payload);
-    expect(JSON.parse(String(patchInit.body))).toMatchObject({ rate_limit_verify: 150 });
+    // USE-117's code-check limit and USE-119's code settings, in the one PATCH.
+    expect(JSON.parse(String(patchInit.body))).toMatchObject({
+      rate_limit_verify: 60,
+      smtp_max_frequency: 60,
+      mailer_otp_exp: 600,
+      mailer_otp_length: 10,
+      rate_limit_email_sent: 20,
+    });
     expect(getUrl).toBe(url);
     expect(getInit.method).toBeUndefined();
     expect(getInit.headers).toMatchObject({ authorization: `Bearer ${sampleToken}` });
