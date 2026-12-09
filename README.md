@@ -650,6 +650,10 @@ Do these after the first deployment and after any change to the settings. Use on
 
 Newest first.
 
+### USE-100: a daily AI ceiling for the whole app
+
+**Only the owner applies `20261209060000_app_ai_ceiling.sql` to the hosted project,** after `20261209040000_item_limits.sql`, which it follows. It adds the admission the worker asks before every paid call, the whole app's marks on `private.ai_credit_events`, three bits to `ai_budget_for_me`, and the bound on `record_search_embedding` (at most 1,000 tokens a call and 1,000 calls a UTC day per account). Then deploy: the app's default for `AI_DAILY_CEILING_APP_USD` is $1.00, so leave it blank on Vercel or set the number you decide. A `SEARCH_DAILY_EMBED_CAP` above 1000 set on Vercel is now a setting error and turns search to keywords: delete it or set it to 1000 or less. Apply the migration before the new deployment serves traffic: the new app's admission and screens need the new functions, and until then the worker's check fails closed (no paid call; items wait), search answers by keyword, and the screens show no notice. See "The whole app's daily ceiling (USE-100)" under "The daily AI ceiling".
+
 ### USE-102: each account has item limits
 
 **Only the owner applies `20261209040000_item_limits.sql` to the hosted project.** From then on every account can hold 500 items and add 50 new items a UTC day (see "Item limits for each account"). Before applying, check your own library: run `select count(*) from public.items;` in SQL Editor (today there is only your account). If it holds more than 500, nothing is deleted, but you can't save until you delete some or raise the limit for everyone (the owner's decision of 9 December 2026, USE-100 question 9). After applying and deploying, Settings shows both numbers under "Limits". The migration also makes the day's count, and the capture-token ceiling, use the UTC date whatever time zone a database API caller asks for; on Supabase, whose database runs in UTC, the stored counts mean the same as before.
