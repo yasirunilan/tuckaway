@@ -8,7 +8,7 @@ import { lineArgs, lineUnits, reached, roomUsd, settingUnits, spendUnits, unitsT
 // USE-76: the 80% and 100% lines, drawn with whole numbers as the database
 // draws them. Every case starts from token counts.
 
-/** QA's prices (USE-56): $0.15, $0.60 and $0.03 per million tokens, and the default $0.30 ceiling. */
+/** QA's prices (USE-56): $0.15, $0.60 and $0.03 per million tokens, and a $0.30 ceiling (the default until USE-117). */
 const QA: LineBudget = { userCeilingUsd: 0.3, prices: { describeInput: 0.15, describeOutput: 0.6, embed: 0.03 } };
 /** QA's mix: exactly $0.24, 80% of $0.30. Floating point makes it 0.23999999999999996. */
 const AT_80: LineTokens = { inputTokens: 20_731, outputTokens: 392_883, embeddingTokens: 38_685 };
@@ -123,8 +123,8 @@ describe("lineArgs", () => {
   it("sends the default settings as exact decimal text", () => {
     const defaults = readBudgetSettings({ AI_DESCRIBE_PROVIDER: "gateway", AI_DESCRIBE_MODEL: "anthropic/claude-haiku-5.5", AI_EMBED_PROVIDER: "gateway", AI_EMBED_MODEL: "openai/text-embedding-3-small" });
     expect(defaults.userCeilingUsd).toBe(DEFAULT_CEILINGS_USD.perUser);
-    expect(lineArgs(defaults, "whole")).toEqual({ p_price_input: "0.100000000000", p_price_output: "0.500000000000", p_price_embed: "0.020000000000", p_user_ceiling: "0.300000000000" });
-    expect(lineArgs(defaults, "imports").p_user_ceiling).toBe("0.2400000000000");
+    expect(lineArgs(defaults, "whole")).toEqual({ p_price_input: "0.100000000000", p_price_output: "0.500000000000", p_price_embed: "0.020000000000", p_user_ceiling: "0.100000000000" });
+    expect(lineArgs(defaults, "imports").p_user_ceiling).toBe("0.0800000000000");
     expect(lineArgs({ ...defaults, userCeilingUsd: 1000 }, "imports").p_user_ceiling).toBe("800.0000000000000");
   });
 

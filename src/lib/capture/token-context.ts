@@ -21,7 +21,10 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, storageSteps, 
 // only: insert one item, sign one upload link, look one file up. It cannot
 // read, list, change or delete anything.
 
-export const DEFAULT_DAILY_CAP = 500;
+// The same as the 50 new items a day every account will be allowed to save
+// (planned, USE-102), sized for many accounts: the owner's decision of
+// 9 December 2026 (USE-117). It was 500 for one owner.
+export const DEFAULT_DAILY_CAP = 50;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HASH = /^[0-9a-f]{64}$/;

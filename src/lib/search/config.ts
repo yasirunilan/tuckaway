@@ -19,8 +19,9 @@ export type SearchSettings = {
 // (USE-27, see docs/ARCHITECTURE.md section 4). The strong mark sits in the
 // middle of the paraphrase similarities measured there (0.31 to 0.56). Both
 // numbers differ from model to model and must be measured again when the
-// model changes.
-export const DEFAULT_SEARCH_SETTINGS: SearchSettings = { minSimilarity: 0.3, strongSimilarity: 0.45, dailyEmbedCap: 1000, embedTimeoutMs: 2500 };
+// model changes. The daily cap of 200 is the owner's number of 9 December 2026
+// for many accounts (USE-117); it was 1,000 for one owner.
+export const DEFAULT_SEARCH_SETTINGS: SearchSettings = { minSimilarity: 0.3, strongSimilarity: 0.45, dailyEmbedCap: 200, embedTimeoutMs: 2500 };
 
 export const SEARCH_LIMITS = {
   embedTimeoutMs: { min: 100, max: 5000 },

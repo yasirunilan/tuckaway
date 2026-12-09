@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { NextRequest } from "next/server";
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
@@ -26,6 +27,8 @@ process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
 process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
 process.env.SUPABASE_SECRET_KEY = local.serviceRoleKey;
 delete process.env.CAPTURE_TOKEN_DAILY_CAP;
+
+const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 
 const { proxy } = await import("@/proxy");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
@@ -190,12 +193,16 @@ afterEach(async () => {
   for (const spy of spies) spy.mockRestore();
   delete process.env.CAPTURE_TOKEN_DAILY_CAP;
   await Promise.all([cleanUp(a), cleanUp(b)]);
+  // Every test starts under the default ceiling, 50 a day since USE-117, with
+  // none of it used: together the tests make more captures than that.
+  await sql`update public.usage set captures = 0 where user_id in (${a.id}, ${b.id})`;
 });
 
 afterAll(async () => {
   await Promise.all([cleanUp(a), cleanUp(b)]);
   // The seeded items still have queued jobs; deleting the users removes them, and the tokens.
   await Promise.all([deleteUser(a), deleteUser(b)]);
+  await sql.end();
 });
 
 describe("saving with a token", () => {
@@ -763,7 +770,7 @@ describe("the daily ceiling", () => {
     expect(await show(await capture({ kind: "note", note: "one", id }, { token: mine.token }))).toBe(UNAUTHORIZED);
   });
 
-  it("is 500 a day unless set, and a setting that is not a number stops token captures instead of lifting it", async () => {
+  it("is 50 a day unless set, and a setting that is not a number stops token captures instead of lifting it", async () => {
     const calls: unknown[] = [];
     const { openTokenContext } = await import("@/lib/capture/token-context");
     const client = {
@@ -774,7 +781,7 @@ describe("the daily ceiling", () => {
     };
     const ctx = await openTokenContext(sha256(tokenA.token), { client: client as never });
     await ctx!.insertItem({ id: randomUUID(), kind: "note", user_note: "x", skip_ai: false });
-    expect(calls).toEqual(["verify_capture_token", 500]);
+    expect(calls).toEqual(["verify_capture_token", 50]);
 
     process.env.CAPTURE_TOKEN_DAILY_CAP = "unlimited";
     const response = await capture({ kind: "note", note: "x" }, { token: tokenA.token });

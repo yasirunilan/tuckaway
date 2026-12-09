@@ -203,7 +203,7 @@ token_refresh = 150
 sign_in_sign_ups = 30
 # Number of OTP / Magic link verifications that can be made in a 5 minute interval per IP address.
 # Local only: raised for the database tests, which sign every test user in with a code. The hosted
-# project keeps the sign-in service's default (threat 35).
+# project gets 150 from `pnpm hosted:auth`, not this value (threats 35 and 146, USE-117).
 token_verifications = 1000
 # Number of Web3 logins that can be made in a 5 minute interval per IP address.
 web3 = 30

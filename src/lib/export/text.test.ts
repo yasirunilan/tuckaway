@@ -41,9 +41,9 @@ describe("the export log", () => {
 });
 
 describe("the weekly cap setting", () => {
-  it("is 4,000 when blank, a whole number up to a million, and otherwise wrong", () => {
-    expect(readWeeklyImageCap({})).toBe(4000);
-    expect(readWeeklyImageCap({ EXPORT_WEEKLY_IMAGE_CAP: " " })).toBe(4000);
+  it("is 100 when blank, a whole number up to a million, and otherwise wrong", () => {
+    expect(readWeeklyImageCap({})).toBe(100);
+    expect(readWeeklyImageCap({ EXPORT_WEEKLY_IMAGE_CAP: " " })).toBe(100);
     expect(readWeeklyImageCap({ EXPORT_WEEKLY_IMAGE_CAP: "0" })).toBe(0);
     expect(readWeeklyImageCap({ EXPORT_WEEKLY_IMAGE_CAP: "1000000" })).toBe(1_000_000);
     for (const value of ["-1", "1.5", "1e3", "1000001", "lots"]) expect(readWeeklyImageCap({ EXPORT_WEEKLY_IMAGE_CAP: value })).toBeNull();

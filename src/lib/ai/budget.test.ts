@@ -30,7 +30,7 @@ describe("readBudgetSettings", () => {
       prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 },
       typicalImageTokens: TYPICAL_IMPORTED_IMAGE_TOKENS,
     });
-    expect(DEFAULT_CEILINGS_USD).toEqual({ perUser: 0.3 });
+    expect(DEFAULT_CEILINGS_USD).toEqual({ perUser: 0.1 });
   });
 
   it("has no ceiling for the whole deployment, and ignores the old setting (the owner's decision of 6 December 2026)", () => {
@@ -167,14 +167,14 @@ describe("budgetArgs", () => {
       p_price_input: "0.100000000000",
       p_price_output: "0.500000000000",
       p_price_embed: "0.020000000000",
-      p_user_ceiling: "0.300000000000",
+      p_user_ceiling: "0.100000000000",
     });
   });
 
   // USE-76: never a float, so the database draws exactly 80%.
   it("sends exactly 4/5 of the ceiling for an imported image", () => {
     const budget = readBudgetSettings(GATEWAY);
-    expect(budgetArgs(budget, "imports")).toEqual({ ...budgetArgs(budget, "whole"), p_user_ceiling: "0.2400000000000" });
+    expect(budgetArgs(budget, "imports")).toEqual({ ...budgetArgs(budget, "whole"), p_user_ceiling: "0.0800000000000" });
     // The finest ceiling the settings take (USE-81). lines.test.ts draws
     // twelve places, the most any setting has.
     const finest = readBudgetSettings({ ...GATEWAY, AI_DAILY_CEILING_PER_USER_USD: "999.9999" });
