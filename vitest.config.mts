@@ -16,6 +16,7 @@ export default defineConfig({
       {
         resolve: { alias },
         // scripts/: the rules that decide which CI checks a change runs.
+        // android/: the example manifest of the Android app (USE-74).
         // tests/*.test.ts: checks of the test set-up itself that need no
         // stack. The folders below tests/ are not theirs: tests/db and
         // tests/built belong to the projects further down, and
@@ -23,7 +24,7 @@ export default defineConfig({
         // Setting `exclude` replaces vitest's own list, so that list is kept.
         test: {
           name: "unit",
-          include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "tests/*.test.ts"],
+          include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "android/*.test.ts", "tests/*.test.ts"],
           exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
           environment: "node",
           setupFiles: ["tests/next-globals.ts"],

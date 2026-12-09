@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { createUserWithData, deleteUser, parkQueuedJobs } from "../db/helpers";
+import { type BuiltApp, startBuiltApp } from "./start-app";
 
 // Every reply of the built app carries the content security policy and its
 // companion headers, each exactly once, with exactly the expected value:
@@ -41,12 +42,12 @@ const COMPANION_HEADERS = [
 type Reply = { status: number; headers: Map<string, string[]>; body: string };
 
 /** One request, no redirects followed, every header line kept so a repeat is seen. */
-function send(pathname: string, options: { method?: string; cookie?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Reply> {
+function send(pathname: string, options: { method?: string; cookie?: string; headers?: Record<string, string>; body?: string; base?: string } = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = { ...options.headers };
     if (options.cookie) headers.cookie = options.cookie;
     // The path is sent exactly as written: new URL("//x", BASE) would read it as another host.
-    const base = new URL(BASE);
+    const base = new URL(options.base ?? BASE);
     const req = request({ host: base.hostname, port: base.port, path: pathname, method: options.method ?? "GET", headers }, (res) => {
       const lines = new Map<string, string[]>();
       for (let i = 0; i < res.rawHeaders.length; i += 2) {
@@ -119,13 +120,28 @@ function concrete(route: string, itemId: string): string {
   return route.replace("[[...rest]]", "no/such/endpoint").replace("[id]", itemId);
 }
 
-// The favicon and the Apple touch icon: files in src/app/ that Next.js serves itself, which the proxy skips.
-const STATIC_ROUTES = new Set(["/favicon.ico", "/apple-icon.png"]);
+// The routes the proxy skips, so their replies carry the fixed policy: the
+// favicon and the Apple touch icon, files in src/app/ that Next.js serves
+// itself, and the Android app's Digital Asset Links file (USE-74).
+const STATIC_ROUTES = new Set(["/favicon.ico", "/apple-icon.png", "/.well-known/assetlinks.json"]);
 
 describe("the route list of the build", () => {
   it("holds the pages and endpoints of the app", () => {
     expect(ROUTES).toEqual(
-      expect.arrayContaining(["/", "/sign-in", "/settings", "/items/[id]", "/share", "/share-target", "/api/[[...rest]]", "/api/items", "/api/search", "/api/capture", "/api/session"]),
+      expect.arrayContaining([
+        "/",
+        "/sign-in",
+        "/settings",
+        "/items/[id]",
+        "/share",
+        "/share-target",
+        "/api/[[...rest]]",
+        "/api/items",
+        "/api/search",
+        "/api/capture",
+        "/api/session",
+        "/.well-known/assetlinks.json",
+      ]),
     );
   });
 });
@@ -186,6 +202,94 @@ describe("the installable app and the share target (USE-22)", () => {
     expectNoncedPage(reply, nonce);
     expect(reply.body).toContain("<title>Save · Tuckaway</title>");
     expect(reply.body).toContain('<link rel="manifest" href="/manifest.webmanifest"');
+  });
+});
+
+describe("the Android app's Digital Asset Links file (USE-74)", () => {
+  // Android fetches it with no cookie, follows no redirect and needs JSON.
+  // The proxy skips this one address, so the reply carries the fixed policy
+  // whoever asks, and no session is read or refreshed: never a Set-Cookie.
+  const ADDRESS = "/.well-known/assetlinks.json";
+  // Made-up values, built here so that nothing in the repository looks like a real fingerprint.
+  const PACKAGE = ["com", "example", "tuckaway"].join(".");
+  const fingerprint = (pair: string) => Array.from({ length: 32 }, () => pair).join(":");
+  const FINGERPRINTS = [fingerprint("AB"), fingerprint("0F")];
+  const visitors = [
+    ["signed out", () => undefined],
+    ["as the owner", () => cookieHeader(owner.jar)],
+    ["as another account", () => cookieHeader(other.jar)],
+  ] as const;
+  const asked = visitors.flatMap(([who, cookie]) => ["GET", "HEAD"].map((method) => [method, who, cookie] as const));
+
+  /** A reply Android can use: no redirect, JSON, no cookie, and the fixed policy and its companions once each. */
+  function expectPlainJson(reply: Reply) {
+    expect(reply.headers.get("location")).toBeUndefined();
+    expect(reply.headers.get("set-cookie")).toBeUndefined();
+    expect(reply.headers.get("content-type")).toEqual(["application/json"]);
+    expectSecurityHeaders(reply, false);
+  }
+
+  describe("with both settings blank, as the shared server is started", () => {
+    it.each(asked)("%s, %s: 404", async (method, _who, cookie) => {
+      const reply = await send(ADDRESS, { method, cookie: cookie() });
+      expect(reply.status).toBe(404);
+      expectPlainJson(reply);
+      if (method === "GET") expect(JSON.parse(reply.body)).toEqual({ error: "not_found", message: "There is nothing at this address." });
+    });
+  });
+
+  describe("with both settings set", () => {
+    let app: BuiltApp | undefined;
+    const base = () => app!.base;
+
+    beforeAll(async () => {
+      app = await startBuiltApp({ ANDROID_APP_PACKAGE: PACKAGE, ANDROID_APP_SHA256: FINGERPRINTS.join(",") });
+    }, 90_000);
+
+    afterAll(() => app?.stop());
+
+    it.each(asked)("%s, %s: 200 with exactly the one statement", async (method, _who, cookie) => {
+      const reply = await send(ADDRESS, { method, cookie: cookie(), base: base() });
+      expect(reply.status).toBe(200);
+      expectPlainJson(reply);
+      if (method === "HEAD") {
+        expect(reply.body).toBe("");
+      } else {
+        expect(reply.body).toBe(
+          `[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"${PACKAGE}","sha256_cert_fingerprints":["${FINGERPRINTS[0]}","${FINGERPRINTS[1]}"]}}]`,
+        );
+      }
+    });
+
+    it.each(["POST", "PUT", "PATCH", "DELETE"])("%s gets no 200, and carries the fixed policy", async (method) => {
+      const reply = await send(ADDRESS, { method, cookie: cookieHeader(owner.jar), headers: { "content-type": "application/json" }, body: method === "DELETE" ? undefined : "{}", base: base() });
+      expect(reply.status).toBeGreaterThanOrEqual(400);
+      expect(reply.headers.get("set-cookie")).toBeUndefined();
+      expect(reply.body).not.toContain(PACKAGE);
+      expectSecurityHeaders(reply, false);
+    });
+
+    it("the trailing-slash form is the proxy's redirect to the exact address, not to sign-in", async () => {
+      const reply = await send(`${ADDRESS}/`, { base: base() });
+      expect(reply.status).toBe(308);
+      expect(new URL(reply.headers.get("location")?.[0] ?? "", base()).pathname).toBe(ADDRESS);
+      expectSecurityHeaders(reply, true);
+    });
+
+    it.each([
+      "/.well-known/assetlinks.jsonx",
+      "/.well-known/assetlinks.json/x",
+      "/.well-known/other.json",
+      "/x/.well-known/assetlinks.json",
+      "/%2Ewell-known/assetlinks.json",
+      "/.well-known/assetlinks%2Ejson",
+    ])("%s, signed out, is sent to sign-in like any address", async (address) => {
+      const reply = await send(address, { base: base() });
+      expect(reply.status).toBe(307);
+      expect(new URL(reply.headers.get("location")?.[0] ?? "", base()).pathname).toBe(SIGN_IN);
+      expect(reply.body).not.toContain(PACKAGE);
+      expectSecurityHeaders(reply, true);
+    });
   });
 });
 

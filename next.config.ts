@@ -1,12 +1,19 @@
 import type { NextConfig } from "next";
 
 // By relative path: the "@/" alias is not available to this file.
+import { androidApp } from "./src/lib/android/asset-links";
 import { fixedSecurityHeaders, storageOrigin } from "./src/lib/security/headers";
 
 // Read here, when the app is built and when it starts, so a storage setting
 // that cannot be used stops both. Unset is allowed: the policy is then built
 // without a storage origin (CI builds with no settings).
 const STORAGE_ORIGIN = storageOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL);
+
+// The same for the Android app's two settings, which
+// /.well-known/assetlinks.json serves (USE-74): a value in the wrong form, or
+// one set without the other, stops the build and the start. Both blank is
+// allowed: that address then answers 404.
+androidApp(process.env);
 
 const nextConfig: NextConfig = {
   /* config options here */
