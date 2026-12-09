@@ -422,6 +422,7 @@ describe("the script", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -430,6 +431,23 @@ describe("the script", () => {
   const fromClipboard = { stdin: async () => null, platform: "darwin" as const };
   const fromStdin = (text: string) => ({ stdin: async () => text, platform: "linux" as const });
   const output = () => printed.join("\n");
+
+  // Runs the script under fake timers, moving the clock to each wait as soon as
+  // the script has set it, and returns its exit code and the time it waited.
+  async function runWaiting(argv: string[], deps: Parameters<typeof main>[1]) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const start = Date.now();
+    let done = false;
+    const run = main(argv, deps).finally(() => {
+      done = true;
+    });
+    while (!done) {
+      // Real I/O, such as the fake clipboard and the stubbed replies, settles first.
+      await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersToNextTimerAsync();
+    }
+    return { code: await run, waited: (Date.now() - start) / 1000 };
+  }
 
   function expectNothingSecretPrinted() {
     const text = output();
@@ -536,17 +554,58 @@ describe("the script", () => {
     expect(printed).toContain("1 setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).");
     expect(printed).toContain("Redirect URLs must be exactly the Google callback on the Site URL's address, with no wildcard (README, step B5).");
     expect(printed).not.toContain("Every setting the script sent reads back as sent.");
+    // The redirect URL is not sent, so waiting would not change it.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(output()).not.toContain("Waiting");
     expectNothingSecretPrinted();
   });
 
-  it("fails, without printing either reply, when a setting does not read back as sent", async () => {
+  // USE-125: on the first real run the read-back straight after the PATCH
+  // still held the old values, which the project showed minutes later.
+  const stale = { ...getReply, smtp_max_frequency: 3600, mailer_otp_exp: 3600, rate_limit_email_sent: 30 };
+
+  it("reads again every 5 s while the change is on its way, and passes once it reads back as sent", async () => {
+    let reads = 0;
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") return Response.json(patchReply);
+      reads += 1;
+      return Response.json(reads < 3 ? stale : getReply);
+    });
+    writeFileSync(clipboard, sampleToken);
+    expect(await runWaiting([ref], fromClipboard)).toEqual({ code: 0, waited: 10 });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls.slice(1).every(([, init]) => (init as RequestInit).method === undefined)).toBe(true);
+    expect(printed).toContain(
+      "Waiting for Supabase to apply the change: 3 setting(s) do not read back as sent yet. Reading again in 5 s (0 of 60 s waited).",
+    );
+    expect(printed).toContain(
+      "Waiting for Supabase to apply the change: 3 setting(s) do not read back as sent yet. Reading again in 5 s (5 of 60 s waited).",
+    );
+    expect(printed).toContain("The change read back after 10 s.");
+    // Only the read that matched is shown, and the run passes.
+    expect(output()).not.toContain("DIFFERS");
+    expect(printed).toContain("  smtp_max_frequency: 60");
+    expect(printed).toContain("Every setting the script sent reads back as sent.");
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  it("gives up after 60 s when a setting never reads back as sent, and fails without printing either reply", async () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
       init?.method === "PATCH" ? Response.json(patchReply) : Response.json({ ...getReply, mailer_otp_length: 6 }),
     );
     writeFileSync(clipboard, sampleToken);
-    expect(await main([ref], fromClipboard)).toBe(1);
+    expect(await runWaiting([ref], fromClipboard)).toEqual({ code: 1, waited: 60 });
+    // The PATCH, then a read at 0 s and every 5 s up to 60 s.
+    expect(fetchMock).toHaveBeenCalledTimes(14);
+    expect(printed.filter((line) => line.startsWith("Waiting for Supabase to apply the change: 1 setting(s)"))).toHaveLength(12);
+    expect(printed).toContain(
+      "Waiting for Supabase to apply the change: 1 setting(s) do not read back as sent yet. Reading again in 5 s (55 of 60 s waited).",
+    );
+    expect(printed).toContain("Gave up waiting after 60 s.");
     expect(printed).toContain("  mailer_otp_length: 6  DIFFERS, sent 10");
     expect(output()).toContain("1 setting(s) did not read back as sent.");
+    expect(printed).not.toContain("Every setting the script sent reads back as sent.");
     expect(readFileSync(clipboard, "utf8")).toBe("");
     expectNothingSecretPrinted();
   });
