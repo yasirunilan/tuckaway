@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
 
@@ -527,6 +527,59 @@ describe("addresses the framework would answer before any header is added", () =
     expect(reply.status).toBe(status);
     expect(reply.headers.get("content-security-policy")).toBeUndefined();
     expect(reply.headers.get("x-frame-options")).toBeUndefined();
+  });
+
+  // OPEN RISK, threats 78 and 180 in docs/THREAT_MODEL.md (USE-97). TRACE to
+  // the three addresses the proxy skips that are not prerendered gets a 500
+  // with the fixed policy, not a 405. The Digital Asset Links route is a route
+  // handler: Next.js builds a fetch Request for it (NextRequestAdapter, in its
+  // app-route template), the fetch standard forbids TRACE, and the constructor
+  // throws before the route's code runs, so the error is logged. The manifest
+  // and the service worker are files in public/ and take the path of threat
+  // 180, which logs nothing. Only a prerendered route, such as the favicon,
+  // gets Next.js's 405, which base-server.js sends before any module runs.
+  // This records what happens today: when it starts failing, the documents
+  // and this test should say so.
+  const LOG = inject("builtAppLog");
+  /** The reply, and what the server logged for it once it has written nothing more for half a second. */
+  async function sendAndLog(address: string, method: string): Promise<{ reply: Reply; logged: string }> {
+    const start = statSync(LOG).size;
+    const reply = await send(address, { method });
+    let size = -1;
+    for (let waited = 0; waited < 5_000 && statSync(LOG).size !== size; waited += 500) {
+      size = statSync(LOG).size;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return { reply, logged: readFileSync(LOG).subarray(start).toString("utf8") };
+  }
+
+  it("OPEN RISK (USE-97): TRACE /.well-known/assetlinks.json gets a 500 with the fixed policy, and the error is logged", async () => {
+    const { reply, logged } = await sendAndLog("/.well-known/assetlinks.json", "TRACE");
+    expect(reply.status).toBe(500);
+    expect(reply.headers.get("allow")).toBeUndefined();
+    expect(reply.headers.get("content-type")?.[0]).toMatch(/^text\/plain/);
+    expect(reply.body).toBe("Internal Server Error");
+    expect(reply.headers.get("set-cookie")).toBeUndefined();
+    expectSecurityHeaders(reply, false);
+    expect(logged).toContain("'TRACE' HTTP method is unsupported");
+  });
+
+  it.each(["/manifest.webmanifest", "/sw.js"])("OPEN RISK (USE-97): TRACE %s gets the bare-text 500 of threat 180, with the fixed policy, and nothing is logged", async (address) => {
+    const { reply, logged } = await sendAndLog(address, "TRACE");
+    expect(reply.status).toBe(500);
+    expect(reply.headers.get("allow")).toEqual(["GET", "HEAD"]);
+    expect(reply.headers.get("content-type")?.[0]).toMatch(/^text\/plain/);
+    expect(reply.body).toBe("Internal Server Error");
+    expectSecurityHeaders(reply, false);
+    expect(logged).toBe("");
+  });
+
+  it.each(["/favicon.ico", "/apple-icon.png"])("TRACE %s, a prerendered route, gets 405 with the fixed policy, and nothing is logged", async (address) => {
+    const { reply, logged } = await sendAndLog(address, "TRACE");
+    expect(reply.status).toBe(405);
+    expect(reply.headers.get("allow")).toEqual(["GET", "HEAD"]);
+    expectSecurityHeaders(reply, false);
+    expect(logged).toBe("");
   });
 
   // OPEN RISK, threat 180 in docs/THREAT_MODEL.md; accepted in decision 98,
