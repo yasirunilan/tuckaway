@@ -168,9 +168,18 @@ begin
     return new;
   end if;
 
+  -- A row that records no size adds nothing, so it cannot take the account
+  -- past its limit: it needs neither the lock nor the sum, and is checked
+  -- when its size is set (UPDATE OF metadata). Storage's own writes carry a
+  -- size; this keeps a bulk insert of bare rows from taking one lock per
+  -- account in a single transaction.
+  v_size := private.object_bytes(new.metadata);
+  if v_size = 0 then
+    return new;
+  end if;
+
   perform pg_catalog.pg_advisory_xact_lock(private.file_limit_lock_key(v_owner));
   select l.files_bytes_max into v_max from private.account_limits() l;
-  v_size := private.object_bytes(new.metadata);
 
   v_used := private.folder_bytes(v_owner, new.name);
   if tg_op = 'UPDATE' and old.bucket_id = 'items' and old.name is distinct from new.name

@@ -240,6 +240,19 @@ describe("what counts", () => {
     expect(await used(a)).toBe(start - PNG.length);
   });
 
+  it("lets in a row that records no size, and checks it when its size is set", async () => {
+    await standAt(a, max);
+    const name = newPath(a);
+    // Adds nothing, so it is let in even at the limit, without the lock.
+    await sql`insert into storage.objects (bucket_id, name) values ('items', ${name})`;
+    ballast.push(name);
+    expect(await used(a)).toBe(max);
+    // Its size, once set, is checked like any upload's (2 bytes: a growth of 1 is the clean copy's allowance).
+    const refused = await sql`update storage.objects set metadata = ${sql.json({ size: 2 })} where bucket_id = 'items' and name = ${name}`.catch((error: unknown) => error);
+    expect((refused as { code?: string }).code).toBe("TS001");
+    expect(await used(a)).toBe(max);
+  });
+
   it("leaves names outside an account's folder alone", async () => {
     // Not a lower-case canonical account id: the folder policies and the sweep deal with these.
     for (const name of [`not-an-account/${randomUUID()}.png`, `${a.id.toUpperCase()}/${randomUUID()}.png`, `${a.id}.png`]) {
