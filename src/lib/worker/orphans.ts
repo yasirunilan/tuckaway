@@ -14,6 +14,10 @@ import type { OrphanQueue } from "./queue";
 // account's files that no item of that account names. Both list only names
 // the path rule below accepts (`private.in_own_folder`, USE-90), so an account
 // holding only names the lane would refuse never takes one of its places.
+// Since USE-89 the account may be a deleted one: the database reads the id
+// from the folder's name, not from the accounts, so a deleted account's
+// folder, whose items went with it, is swept like any other. The id is then
+// the folder, and the folder is the only thing the lane touches.
 // Items may name a file
 // only within 23 hours of its upload (the confirm deadline in the items
 // insert trigger), so no confirm can race a removal. The lane only removes,

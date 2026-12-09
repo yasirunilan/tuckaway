@@ -100,16 +100,40 @@ export async function parkQueuedJobs(...users: TestUser[]) {
 
 export async function deleteUser(user: TestUser | undefined) {
   if (!user) return;
-  await admin.storage.from("items").remove([user.filePath]);
   await deleteAccount(user.id);
 }
 
 /**
- * Delete an account and everything it owns. A failure is not ignored: an
- * account left behind keeps its queued work, which later files' claims would
- * meet. An account that is already gone counts as deleted.
+ * Remove every file the Storage API lists at the top of the account's
+ * folder, which is where the app stores them. Since USE-89 the sweep lists
+ * the folders of deleted accounts too, so a folder a test run leaves behind
+ * would age past 24 hours on a shared stack and take places in later runs'
+ * lists of accounts. A name the API cannot remove is left to the test that
+ * planted it.
  */
-export async function deleteAccount(id: string) {
+export async function emptyFolder(id: string) {
+  const bucket = admin.storage.from("items");
+  for (let before = Infinity; ; ) {
+    const { data, error } = await bucket.list(id, { limit: 1000 });
+    if (error) throw new Error(`list folder: ${error.message}`);
+    // Entries with no id are sub-folders.
+    const names = data.filter((entry) => entry.id !== null).map((entry) => `${id}/${entry.name}`);
+    if (names.length === 0 || names.length >= before) return;
+    before = names.length;
+    const removed = await bucket.remove(names);
+    if (removed.error) throw new Error(`empty folder: ${removed.error.message}`);
+  }
+}
+
+/**
+ * Delete an account and everything it owns, its files first. A failure is
+ * not ignored: an account left behind keeps its queued work, which later
+ * files' claims would meet. An account that is already gone counts as
+ * deleted. `keepFiles` leaves the folder as it is, for the tests of what
+ * happens to a deleted account's files.
+ */
+export async function deleteAccount(id: string, { keepFiles = false }: { keepFiles?: boolean } = {}) {
+  if (!keepFiles) await emptyFolder(id);
   const { error } = await admin.auth.admin.deleteUser(id);
   // The status only: the message can name the account.
   if (error && error.status !== 404) throw new Error(`delete account: status ${error.status ?? "unknown"}`);
