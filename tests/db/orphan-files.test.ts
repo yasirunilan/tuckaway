@@ -48,7 +48,6 @@ const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
 const { createToken } = await import("@/lib/tokens/manage");
 
 const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
-const realFetch = globalThis.fetch;
 const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
