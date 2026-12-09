@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -422,6 +423,7 @@ describe("the script", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -430,6 +432,23 @@ describe("the script", () => {
   const fromClipboard = { stdin: async () => null, platform: "darwin" as const };
   const fromStdin = (text: string) => ({ stdin: async () => text, platform: "linux" as const });
   const output = () => printed.join("\n");
+
+  // Runs the script under fake timers, moving the clock to each wait as soon as
+  // the script has set it, and returns its exit code and the time it waited.
+  async function runWaiting(argv: string[], deps: Parameters<typeof main>[1]) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const start = Date.now();
+    let done = false;
+    const run = main(argv, deps).finally(() => {
+      done = true;
+    });
+    while (!done) {
+      // Real I/O, such as the fake clipboard and the stubbed replies, settles first.
+      await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersToNextTimerAsync();
+    }
+    return { code: await run, waited: (Date.now() - start) / 1000 };
+  }
 
   function expectNothingSecretPrinted() {
     const text = output();
@@ -446,9 +465,16 @@ describe("the script", () => {
     expect(output()).toContain(patchSecret);
   });
 
-  it("sends one PATCH and one GET with the token from the clipboard, then clears the clipboard", async () => {
+  it("sends one PATCH and one GET with the token from the clipboard, clearing the clipboard first", async () => {
     writeFileSync(clipboard, `${sampleToken}\n`);
+    const onClipboard: string[] = [];
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      onClipboard.push(readFileSync(clipboard, "utf8"));
+      return init?.method === "PATCH" ? Response.json(patchReply) : Response.json(getReply);
+    });
     expect(await main([ref], fromClipboard)).toBe(0);
+    // Already empty when the PATCH went out (QA on PR #118).
+    expect(onClipboard).toEqual(["", ""]);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [[patchUrl, patchInit], [getUrl, getInit]] = fetchMock.mock.calls as [string, RequestInit][];
@@ -536,17 +562,58 @@ describe("the script", () => {
     expect(printed).toContain("1 setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).");
     expect(printed).toContain("Redirect URLs must be exactly the Google callback on the Site URL's address, with no wildcard (README, step B5).");
     expect(printed).not.toContain("Every setting the script sent reads back as sent.");
+    // The redirect URL is not sent, so waiting would not change it.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(output()).not.toContain("Waiting");
     expectNothingSecretPrinted();
   });
 
-  it("fails, without printing either reply, when a setting does not read back as sent", async () => {
+  // USE-125: on the first real run the read-back straight after the PATCH
+  // still held the old values, which the project showed minutes later.
+  const stale = { ...getReply, smtp_max_frequency: 3600, mailer_otp_exp: 3600, rate_limit_email_sent: 30 };
+
+  it("reads again every 5 s while the change is on its way, and passes once it reads back as sent", async () => {
+    let reads = 0;
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") return Response.json(patchReply);
+      reads += 1;
+      return Response.json(reads < 3 ? stale : getReply);
+    });
+    writeFileSync(clipboard, sampleToken);
+    expect(await runWaiting([ref], fromClipboard)).toEqual({ code: 0, waited: 10 });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls.slice(1).every(([, init]) => (init as RequestInit).method === undefined)).toBe(true);
+    expect(printed).toContain(
+      "Waiting for Supabase to apply the change: 3 setting(s) do not read back as sent yet. Reading again in 5 s (0 of 60 s waited).",
+    );
+    expect(printed).toContain(
+      "Waiting for Supabase to apply the change: 3 setting(s) do not read back as sent yet. Reading again in 5 s (5 of 60 s waited).",
+    );
+    expect(printed).toContain("The change read back after 10 s.");
+    // Only the read that matched is shown, and the run passes.
+    expect(output()).not.toContain("DIFFERS");
+    expect(printed).toContain("  smtp_max_frequency: 60");
+    expect(printed).toContain("Every setting the script sent reads back as sent.");
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  it("gives up after 60 s when a setting never reads back as sent, and fails without printing either reply", async () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
       init?.method === "PATCH" ? Response.json(patchReply) : Response.json({ ...getReply, mailer_otp_length: 6 }),
     );
     writeFileSync(clipboard, sampleToken);
-    expect(await main([ref], fromClipboard)).toBe(1);
+    expect(await runWaiting([ref], fromClipboard)).toEqual({ code: 1, waited: 60 });
+    // The PATCH, then a read at 0 s and every 5 s up to 60 s.
+    expect(fetchMock).toHaveBeenCalledTimes(14);
+    expect(printed.filter((line) => line.startsWith("Waiting for Supabase to apply the change: 1 setting(s)"))).toHaveLength(12);
+    expect(printed).toContain(
+      "Waiting for Supabase to apply the change: 1 setting(s) do not read back as sent yet. Reading again in 5 s (55 of 60 s waited).",
+    );
+    expect(printed).toContain("Gave up waiting after 60 s.");
     expect(printed).toContain("  mailer_otp_length: 6  DIFFERS, sent 10");
     expect(output()).toContain("1 setting(s) did not read back as sent.");
+    expect(printed).not.toContain("Every setting the script sent reads back as sent.");
     expect(readFileSync(clipboard, "utf8")).toBe("");
     expectNothingSecretPrinted();
   });
@@ -555,9 +622,89 @@ describe("the script", () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
       init?.method === "PATCH" ? Response.json(patchReply) : new Response(`{"smtp_pass":"${getSecret}"`),
     );
-    expect(await main([ref], fromStdin(sampleToken))).toBe(1);
+    expect(await runWaiting([ref], fromStdin(sampleToken))).toEqual({ code: 1, waited: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(printed).toContain("The read-back is not JSON.");
+    expect(output()).not.toContain("Waiting");
     expectNothingSecretPrinted();
+  });
+
+  it("stops at once, without waiting, when the read-back is refused", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? Response.json(patchReply)
+        : Response.json({ message: "Service unavailable", smtp_pass: getSecret, token: sampleToken }, { status: 503 }),
+    );
+    writeFileSync(clipboard, sampleToken);
+    expect(await runWaiting([ref], fromClipboard)).toEqual({ code: 1, waited: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(printed).toContain("Read-back status: 503");
+    expect(printed).toContain("Error: message: Service unavailable");
+    expect(output()).not.toContain("Waiting");
+    expect(output()).not.toContain("Read back:");
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  it("stops at once when a read-back during the wait is refused or is not JSON", async () => {
+    for (const bad of [
+      () => Response.json({ message: "Service unavailable", smtp_pass: getSecret }, { status: 503 }),
+      () => new Response(`{"smtp_pass":"${getSecret}"`),
+    ]) {
+      printed.length = 0;
+      let reads = 0;
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "PATCH") return Response.json(patchReply);
+        reads += 1;
+        return reads === 1 ? Response.json({ ...getReply, mailer_otp_exp: 3600 }) : bad();
+      });
+      fetchMock.mockClear();
+      expect(await runWaiting([ref], fromStdin(sampleToken))).toEqual({ code: 1, waited: 5 });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(printed.filter((line) => line.startsWith("Waiting"))).toHaveLength(1);
+      expect(output()).not.toContain("Read back:");
+      expectNothingSecretPrinted();
+      vi.useRealTimers();
+    }
+  });
+
+  // QA on PR #118: Ctrl-C during the wait skips every finally block, so the
+  // clipboard must be empty by then. A real process and a real SIGINT, with
+  // fetch replaced before the script loads and the fake clipboard on PATH.
+  it("leaves the clipboard empty, and says to delete the token, when stopped with Ctrl-C during the wait", async () => {
+    writeFileSync(clipboard, sampleToken);
+    // The PATCH answers 200 and every read-back holds an old value, so the
+    // script waits. "darwin", so the token comes from the clipboard anywhere.
+    const preload = `data:text/javascript,${encodeURIComponent(
+      [
+        'Object.defineProperty(process, "platform", { value: "darwin" });',
+        'globalThis.fetch = async (_url, init = {}) => Response.json(init.method === "PATCH" ? {} : { mailer_otp_length: 6 });',
+      ].join("\n"),
+    )}`;
+    const child = spawn(process.execPath, ["--import", preload, path.join(root, "scripts", "hosted-auth.mjs"), ref], {
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+        if (out.includes("Waiting for Supabase to apply the change")) resolve();
+      });
+      child.stderr.on("data", (chunk) => {
+        out += chunk;
+      });
+      child.on("exit", () => reject(new Error(`The script ended before it waited:\n${out}`)));
+    });
+    child.kill("SIGINT");
+    expect(await exited).toBe(130);
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    const lines = out.split("\n");
+    expect(lines).toContain("Clipboard cleared.");
+    expect(lines).toContain("Stopped.");
+    expect(lines).toContain("Delete the access token in the Supabase dashboard now.");
+    expect(out).not.toContain(sampleToken);
   });
 
   it("clears the clipboard when the call fails on the network", async () => {
