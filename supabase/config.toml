@@ -153,8 +153,10 @@ enabled = true
 # in emails.
 site_url = "http://127.0.0.1:3000"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-# Empty on purpose: sign-in is a code typed into the app, so nothing redirects. Never add a wildcard.
-additional_redirect_urls = []
+# Only "Continue with Google"'s return address (USE-119, threat 38). Email codes are typed into the
+# app, so nothing else redirects. Never add a wildcard. The hosted project holds its own address
+# instead (README, "Continue with Google").
+additional_redirect_urls = ["http://127.0.0.1:3000/sign-in/google/callback"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to the local API URL (http://127.0.0.1:<port>/auth/v1).
@@ -427,6 +429,20 @@ url = ""
 # If enabled, the nonce check will be skipped. Required for local sign in with Google auth.
 skip_nonce_check = false
 # If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
+email_optional = false
+
+# "Continue with Google" for existing accounts (USE-119). Off on this stack, so no test can reach
+# Google; the app's tests mock Supabase's side of the flow. To try it by hand,
+# make a Google OAuth client of your own whose redirect URI is http://127.0.0.1:54321/auth/v1/callback,
+# put its ID and secret in supabase/.env (git-ignored) as the two variables below, set enabled = true
+# here and restart the stack; never commit either value. skip_nonce_check stays false everywhere.
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+redirect_uri = ""
+url = ""
+skip_nonce_check = false
 email_optional = false
 
 # Allow Solana wallet holders to sign in to your project via the Sign in with Solana (SIWS, EIP-4361) standard.

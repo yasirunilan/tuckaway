@@ -12,6 +12,8 @@ Built in USE-61 (PR #91) and reviewed by the designer on 8 December 2026 at 513f
 
 The logo, chosen by the owner on 9 December 2026, is in the app's icons and favicon (USE-73), see [Logo (USE-73)](#logo-use-73).
 
+"Continue with Google" on the sign-in page and its three notices are designed for USE-119 (9 December 2026), see [Continue with Google (USE-119)](#continue-with-google-use-119). They replace the old rule of no social sign-in button.
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -514,10 +516,101 @@ The same column, 400px wide, centred horizontally, starting 20% down the window.
 
 ### Do not approximate
 
-- No password field, no "create account" link and no social sign-in button anywhere.
+- No password field and no "create account" link anywhere. Until 9 December 2026 this line also said "no social sign-in button anywhere". The owner then approved one button, "Continue with Google", for existing accounts (USE-119). It is specified in [Continue with Google (USE-119)](#continue-with-google-use-119). There is no other sign-in button.
 - The wording of the paragraph and of the two code errors, which come from the architect's plan.
 - Field text at 16px or more.
 - Error shown with icon, text and border together.
+
+## Continue with Google (USE-119)
+
+Designed 9 December 2026 for USE-119 part 2, Google stage 1. The owner decided on 9 December 2026 (USE-119, answers 2 and 3) that an existing account can sign in with Google, and only with a Gmail or Google Workspace address. This replaces USE-12's rule "no social sign-in button anywhere" for this one button. Passwords stay out (answer 8), and there is still no "create account" link. No new Stitch screen: the button and the notices go into the existing sign-in layout, and this section gives every measurement.
+
+Source for the button: Google's "Sign in with Google Branding Guidelines", https://developers.google.com/identity/branding-guidelines, read 9 December 2026 (the page shows no "last updated" date), and its asset bundle, https://developers.google.com/static/identity/images/signin-assets.zip, downloaded the same day. The button follows that page. Nothing is modelled on another product's sign-in screen (CLAUDE.md rule 6).
+
+### Decisions
+
+- **The email code stays the main way in.** "Send code" keeps the only filled `accent` button. The Google button is below it, after an "or" line, as wide as its content and in Google's neutral colours. Google's page asks that its button be "at least as prominently as other third party sign-in options". There are no other third-party options, so it can sit below the app's own sign-in.
+- **The label is "Continue with Google".** It is one of the three labels Google's page allows, and it is true both for a first Google sign-in, which links Google to the account, and for later ones. "Sign up with Google" would be false, because no account is created.
+- **Google's look inside the button, the app's look around it.** The fill, border, label colour, font and the G follow Google's page. The height, the focus ring and the spacing follow this file.
+- **Three notices, not four.** The app can't tell an address that isn't Gmail or Workspace from any other failure: Supabase turns the database's refusal into a general error, and the app never reads the error's text. So "failed" explains the rule too.
+
+### Where it goes
+
+Step 1 of [Sign-in (USE-12)](#sign-in-use-12) only. Step 2 (the code step) and the app-code step are unchanged and show no Google button.
+
+| Element | Position and style |
+|---|---|
+| "Send code" | Unchanged |
+| "or" line | 24px below "Send code". The word "or" in `meta`, `muted`, centred, with a 1px `border` hairline filling the space on each side, 12px from the word. The hairlines are decorative |
+| "Continue with Google" | 16px below the "or" line. Left aligned, as wide as its content, never wider than the column |
+| Quiet line, padlock icon | 32px below the Google button (was 32px below "Send code") |
+
+If the deployment has Google sign-in turned off, the "or" line and the button are not rendered, and the page is as before.
+
+### The button
+
+It is a link, not a form button: `/sign-in/google`, with the page's `next` value added when there is one. The architect's plan explains why it must not be a form.
+
+| Part | Light theme (Google "Light") | Dark theme (Google "Dark") |
+|---|---|---|
+| Fill | `#FFFFFF` | `#131314` |
+| Border | 1px `#747775`, inside | 1px `#8E918F`, inside |
+| Label | "Continue with Google", `#1F1F1F` | "Continue with Google", `#E3E3E3` |
+| Hover and pressed | An overlay of the label colour at 8% over the whole button, the G included (about `#EDEDED`) | The same overlay (about `#242425`) |
+
+- **Height:** at least 3rem, which is 48px, as the app's outlined button. It grows with the label at larger text sizes.
+- **Radius:** 4px, as in Google's rectangular button.
+- **Padding:** 12px left of the G, 10px between the G and the label, 12px right of the label. These are Google's numbers for Android and web.
+- **The G:** 20 by 20px, Google's standard-colour G, vertically centred. It keeps its size at every text size. Never monochrome, recoloured, redrawn or stretched, and never the older flat G.
+- **Label:** Google Sans, weight 500, 0.875rem on a 1.25rem line (14/20px at the default text size), as Google's page says. Self-host it through `next/font/google` with weight 500 and the `latin` subset, loaded only on the sign-in page. It is downloaded at build time and served by the app, as Newsreader is. Fallback: the app's Geist stack.
+- **Focus:** the app's 2px `accent` outline with a 2px offset.
+- **Pressed:** the button doesn't change its words or disable itself. The label is Google's fixed text, and the browser shows that the next page is loading. Pressing twice starts the flow twice, which does no harm.
+- **Contrast:** label 16.5 to 1 light and 14.5 to 1 dark. The border is 4.2 to 1 on `background` light and 5.6 to 1 on `background` dark. Its text says what it is, so it never relies on colour.
+
+**The G file.** The G comes from Google's asset bundle, "Android + Web", "Show text=No, Shape=Square", in the Light and Dark themes. Use the PNG @2x or @4x, cut to the 20 by 20px square the G occupies in that button (x 10 to 30, y 10 to 30 at 1x). There is one file for each theme, because the G's square keeps that theme's fill. Don't use the bundle's SVG as it is: it draws the G's gradient with an inline `style` inside a `foreignObject`. The app's `style-src 'self'` blocks that, so the G would show without its colours. Use the SVG only if the developer shows it rendering identically under the production headers. Serve the files from the app, as `img-src 'self'` needs. They must load for a signed-out visitor, so add them to the proxy's list of public files. `alt=""`: the label names the link.
+
+### Notices after Google
+
+When the flow returns to `/sign-in?google=…`, one line shows above the "Sign in" heading, in the place and layout of the [done line](#after-signing-out-everywhere) from USE-48: 24px below the tagline and 24px above "Sign in", with no box, no close button and no fading. There is a 16px icon, then 8px, then line 1 in `label` weight 500, with line 2 under line 1's text in `meta` `muted`.
+
+| `google=` | Icon and colour | Line 1 | Line 2 |
+|---|---|---|---|
+| `no_account` | info-circle, `foreground` | No Tuckaway account uses this Google address. | Try a different Google account, or sign in with an email code to the address your account uses. |
+| `cancelled` | info-circle, `foreground` | Google sign-in was cancelled. | None |
+| `failed` | error icon, `danger` (icon and line 1) | Google sign-in didn't work. | It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code. |
+
+- **Any other value, or none,** shows no line.
+- **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" uses `danger`, always with the error icon and words.
+- **Shown once.** After the line is drawn, `google` is removed from the address (with `next` kept), so a reload shows the plain page. The line goes when "Send code" or "Continue with Google" is pressed.
+- **Only one line.** If a USE-48 marker is also present, the Google line wins.
+- **Never in the line:** the address, Google's error text, or an error code.
+- **Contrast:** `danger` 6.9 to 1 light and 9.1 to 1 dark; `muted` 5.6 and 6.9.
+
+### Screen readers and focus
+
+- The button is a link named "Continue with Google". The G image is `alt=""`. The "or" is read as the word "or", and its hairlines are hidden.
+- A notice is drawn into the page's existing polite status region after load, as the USE-48 lines are, so it is announced once, line 1 then line 2. Example: "Google sign-in didn't work. It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code." Icons are hidden from screen readers. The words carry the meaning.
+- Focus is not moved by a notice. It stays where the sign-in page already puts it, so the next Tab reaches the email field, then "Send code", then "Continue with Google".
+
+### Phone, desktop, 320px, 200% text
+
+- **Phone.** At 390px the button is about 195px wide, left aligned under the full-width "Send code". It is in the lower middle of the screen, in thumb reach. A notice adds two to four lines above the heading.
+- **Desktop.** The same 400px column. Nothing else changes.
+- **320px and 200% text.** The label wraps onto a second line inside the button. The button grows taller and stays inside the column, and the G stays 20px and centred. Notices wrap under line 1's text, with the icon top-aligned to line 1. Nothing scrolls sideways.
+- **Dark theme.** Google's Dark button sits on `background` `#1A1714`, so its border is what shows its edge.
+
+### Do not approximate
+
+- The label "Continue with Google", exactly. No icon-only button, and never the word "Google" alone.
+- Google's colours, 4px radius, padding and 20px standard-colour G, from Google's own files. The G is never drawn by hand, recoloured or made monochrome.
+- The email code stays first and is the only filled button. The Google button is never full width and never `accent`.
+- The three notices' words, icons and colours, and that `cancelled` and `no_account` are not in `danger`.
+- No Google script, font or image loaded from Google at run time.
+
+### Open points
+
+- **For the architect, not blocking.** The "failed" and "no account" notices differ. Someone whose Google account uses a non-Gmail address they no longer own sees "failed" when that address has a Tuckaway account, and "no account" when it hasn't. That tells them an account exists. The "failed" words are general, so the signal is weak. Showing the "failed" words for `no_account` too would close it, at the cost of a less specific message for the common case. This is awaiting the architect's view on threat 37.
+- **Stage 2** (sign-up with Google, USE-106) will need its own design: the terms box before the button, and USE-106's "sign-ups are closed" words. Not designed here.
 
 ## Home (USE-18)
 

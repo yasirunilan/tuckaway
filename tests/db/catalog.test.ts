@@ -298,6 +298,18 @@ describe("the rest of the schema", () => {
     ]);
   });
 
+  // USE-119: a Google identity only for an address Google is authoritative
+  // for, and only on its own account (tests/db/google-identities.test.ts).
+  it("has exactly the reviewed trigger on the sign-in service's identities", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid
+      where t.tgrelid = 'auth.identities'::regclass and not t.tgisinternal order by 1`;
+    expect(triggers.map((row) => ({ ...row }))).toEqual([
+      { name: "google_identity_allowed", function: "private.google_identity_allowed()" },
+    ]);
+  });
+
   // USE-49: the app code must follow the email code within 15 minutes, an
   // account has one authenticator, and removing it through the sign-in
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
