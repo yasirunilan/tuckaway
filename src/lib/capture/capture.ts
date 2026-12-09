@@ -1,10 +1,11 @@
-import type { CaptureContext, NewItem } from "./context";
+import type { CaptureContext, LimitReached, NewItem } from "./context";
 import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type UploadInput } from "./schema";
 
 export type CaptureResult =
   /** `skipAi`: what the database stored, or null when the caller is not told. */
   | { outcome: "created" | "duplicate"; id: string; skipAi: boolean | null }
-  | { outcome: "conflict" | "upload_missing" | "upload_invalid" | "unknown_import" | "import_full" | "upload_expired" };
+  | { outcome: "conflict" | "upload_missing" | "upload_invalid" | "unknown_import" | "import_full" | "upload_expired" }
+  | LimitReached;
 
 export type ReserveResult =
   | { outcome: "reserved"; id: string; upload: { url: string; method: "PUT"; contentType: ImageType } }
@@ -55,6 +56,7 @@ export async function captureItem(
   }
 
   const inserted = await ctx.insertItem(row);
+  if (inserted.outcome === "daily_limit" || inserted.outcome === "item_limit") return inserted;
   if (!("skipAi" in inserted)) return { outcome: inserted.outcome };
   return { outcome: inserted.outcome, id, skipAi: inserted.skipAi };
 }

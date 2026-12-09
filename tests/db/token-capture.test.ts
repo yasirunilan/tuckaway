@@ -699,7 +699,9 @@ describe("the daily ceiling", () => {
     expect((await capture({ kind: "note", note: "two" }, { token: tokenA.token })).status).toBe(201);
     const third = await capture({ kind: "note", note: "three" }, { token: tokenA.token });
     expect(third.status).toBe(429);
-    expect(await third.json()).toEqual({ error: "over_limit", message: expect.any(String) });
+    // The ceiling and when it opens again (USE-102), as the account's daily limit is answered.
+    expect(await third.json()).toEqual({ error: "over_limit", message: expect.any(String), limit: start + 2, resetsAt: expect.any(String) });
+    expect(Number(third.headers.get("retry-after"))).toBeGreaterThan(0);
     const link = await capture({ kind: "link", url: "https://example.com/" }, { token: tokenA.token });
     expect(link.status).toBe(429);
     // A second token of the same account is under the same ceiling.

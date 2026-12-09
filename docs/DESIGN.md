@@ -682,7 +682,7 @@ The Save button opens a sheet. Focus goes to the text field.
 | Primary button while saving | Saving… |
 | Error, could not save: no usable answer came back | Couldn't save. Check your connection and try again. |
 | Error, could not save: the server or storage failed (a 5xx answer) | Couldn't save. Something went wrong on our side. Try again. |
-| Error, could not save: refused for now, another try can work (409, 429) | Couldn't save. Try again. |
+| Error, could not save: refused for now, another try can work (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | Couldn't save. Try again. |
 | Error, could not save: refused, and the same request would be refused again (400, 413, a 409 `id_conflict` and other 4xx) | Couldn't save this. |
 | Error, signed out | You've been signed out, so this wasn't saved. Signing in again clears this form, so copy your text first. |
 | Error, signed out, action | Sign in again |
@@ -820,7 +820,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Top bar action | Back |
 | Section label | Capture tokens |
 | What a token is | A capture token lets a device, such as an iPhone Shortcut, save to Tuckaway without signing in. A token can add items and nothing else. It cannot read anything. |
-| Daily limit line | Tokens stop saving once 500 items have been saved in a day. |
+| Daily limit line | Items saved with a token count towards “New items today”, under Limits. |
 | Create button | Create a token |
 | Empty paragraph | No tokens yet. Create one for each device, so you can revoke one without affecting the others. |
 | Ten active tokens | You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another. |
@@ -833,7 +833,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Account line | Signed in as, then the address |
 | Account button | Sign out |
 
-The 500 is the account's whole count of saves for the day, from any device and from the app itself. It is not a count per token, so the line does not say "per token".
+Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
 
 ### Create a token
 
@@ -1720,7 +1720,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 | Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What you shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
-| Not saved, refused for now (409, 429) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What you shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused (other 4xx) | error, "Not saved", `danger` | This can't be saved | Tuckaway refused it, and trying again won't help. | What you shared | Outlined "Go to your items" only |
 | Too large, image | error, "Not saved", `danger` | This image is too large | Nothing was saved. Images can be up to 10 MB after they are made smaller, and this one can't be made small enough on this phone. | What you shared | Outlined "Go to your items" only |
 | Too long, text | error, "Not saved", `danger` | This is too long to save | Nothing was saved. A note can be up to 10,000 characters and a link up to 2,048. | What you shared (first 6 lines) | Outlined "Go to your items" only |
@@ -1890,9 +1890,10 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
 | 4 | Export | USE-46, see [Export](#export-use-46) |
-| 5 | Capture tokens | USE-17 |
-| 6 | Sign-in | USE-49, see [Authenticator app second step](#authenticator-app-second-step-use-49) |
-| 7 | Account | USE-17 |
+| 5 | Limits | USE-102 (space USE-101, reading notice USE-100), see [Limits](#limits-use-100-use-101-use-102-use-116) |
+| 6 | Capture tokens | USE-17 |
+| 7 | Sign-in | USE-49, see [Authenticator app second step](#authenticator-app-second-step-use-49) |
+| 8 | Account | USE-17 |
 
 40px between sections, as between "Capture tokens" and "Account" today. "New items" sits 24px below the page heading, where "Capture tokens" sat. If USE-25 ships before USE-22, "Save from other apps" is simply absent.
 
@@ -2231,7 +2232,7 @@ One line each, in the file row's line 2.
 | `too_large` | Too large, or this device couldn't open it | No | Can't be imported |
 | `failed` (no usable answer) | Connection lost while uploading | Yes | Couldn't upload |
 | `server` (5xx) | Something went wrong on our side | Yes | Couldn't upload |
-| `refused` (409, 429 and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
+| `refused` (409, a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116) covers, and other refusals that can pass later) | Couldn't be saved | Yes | Couldn't upload |
 | `rejected` (400 and other refusals that the same request would get again) | Couldn't be saved | No | Can't be imported |
 
 `signed_out` and `account_changed` are not per file: they pause or stop the whole import (table above).
@@ -2474,7 +2475,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - Search looks the same at the ceiling as off it.
 - No button, link, close control, fill colour, warning triangle or `danger` colour on the notice. Waiting is not an error.
 - The search box does not move.
-- Saving is never blocked or slowed and never warns about the ceiling. "Saved" means what it always meant.
+- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116). "Saved" means what it always meant.
 - Spinners stop while paused; the still clock icon stands in.
 - The time is always followed by "at the latest". Never "not before", "from", "at", "by" or any other word that gives a time when reading starts again.
 - No button, link or hint that tells the person to raise the limit. Only whoever runs this Tuckaway can raise it, and no screen has a control for it.
@@ -4909,6 +4910,110 @@ These settle what the spec above left open. The designer agreed with all three o
 - **The limits are "Try again"'s, counted together with it:** 3 reads again of one item in any 24 hours and 50 a day for the account (UTC), whether by "Try again" or "Analyze this". Decision 109, taken on the owner's behalf under the 30-minute rule on 8 December 2026. The limit line is true for these limits.
 - **An item saved "don't analyze" gets one more press than an item the setting stopped.** The per-item count leaves out an item's first reading, exactly as for "Try again". For an item the setting stopped, that is the job its save queued, so it can be analyzed three times in 24 hours. For an item saved "don't analyze", which had no job, its first analyze is its first reading, so it can be analyzed four times. The limit line is true for both.
 - **A `ready` or `failed` answer whose read then fails** shows that read's answer as every other read on the page does: the not-found screen, the out-of-date notice, the signed-out line, or "Couldn't start" for no answer. Only the read after no usable answer keeps its own answer back.
+
+## Limits (USE-100, USE-101, USE-102, USE-116)
+
+Each account can hold 500 items, add 50 new items a day and use 25 MB for images. All accounts together share a daily AI limit, and each account has request limits. The numbers come from the server. Decided by the owner on 9 December 2026. No Stitch: every state reuses an existing layout.
+
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Not built yet: section 3 and the space parts of sections 4 and 6, with `TYPICAL_IMPORT_BYTES` (USE-101); section 5 (USE-100); sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+
+### 0. Rules for every string
+
+* **Numbers come from the server and are never written into code.** Examples use the decided values: 500 items, 50 new items a day, 25 MB, $1.00 for the whole app. The numbers are read from `my_limits()`. The 429 body for `daily_limit` and `item_limit` also carries `limit`, and for `storage_full` it carries `limitBytes`, so that a refusal can name its number without a second read. They are the account's own numbers. The token path's fixed `message` has no number.
+* **Counts** are written as elsewhere, with grouping (`1,000`). Strings take the singular for a count of 1, as USE-82 does.
+* **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "01:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
+* **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB". Nothing is written as "0 MB". An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
+* **Icons and colour.** Every state has a word and an icon. Colour never carries it alone.
+  * **A wait with a known end:** the daily limit, the AI pauses, and the request limit for the day. These use the pause-circle in `pending`, as the weekly export limit does.
+  * **A state that asks the person to act:** the item limit and the space limit. These use the info icon. Its text is `foreground` where it stands in for an error, and `muted` in a note.
+  * None of these uses `danger` or the error icon. Nothing is broken. The one exception is a per-minute `slow_down` in a place that already shows refusals in its error slot. That keeps the slot as it is today.
+* **Never retried by themselves:** `daily_limit`, `item_limit` and `storage_full`.
+
+### 1. Daily limit reached (`daily_limit`)
+
+| Where | Exact words | Icon, colour | Follows | Assistive tech |
+| -- | -- | -- | -- | -- |
+| Add sheet, error slot above Save | Couldn't save: you've reached the daily limit of 50 new items. You can save again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | `limit`, `resetsAt` | Read through the sheet's alert region, once |
+| Share page, a new state | Status "Not saved". Heading **Today's saving limit is reached**. Paragraph: Nothing was saved. You can save 50 new items a day. Share it again from 01:00 tomorrow. Block: What you shared. Button: outlined "Go to your items" only | pause-circle `pending` | `limit`, `resetsAt` | Alert, once, with the heading and the paragraph. Focus goes to the `h1` (the share page's rule) |
+| Token reply `message` | This account has reached its daily limit of new items. Try again after the time in resetsAt. | | | |
+| Import | Section 4 | | | |
+
+* The add sheet keeps everything filled in, as for every error, and "Save" stays enabled.
+
+### 2. Total item limit reached (`item_limit`)
+
+| Where | Exact words | Icon, colour | Follows | Assistive tech |
+| -- | -- | -- | -- | -- |
+| Add sheet | Couldn't save: your library has reached its limit of 500 items. Delete items you don't need to make room. | info, text `foreground` | `limit` | Alert region, once |
+| Share page | Status "Not saved". Heading **Your library is full**. Paragraph: Nothing was saved. Tuckaway holds up to 500 items for each account. Delete items you don't need, then share it again. Block: What you shared. Button: outlined "Go to your items" only | info, `foreground` | `limit` | Alert, once. Focus goes to the `h1` |
+| Token reply | This account has reached its limit of items. Delete items in Tuckaway to save more. | | | |
+
+* "Reached" stays true for an account that is already over the limit (owner answer 9). It never says "full at 500" when the account holds 612.
+* A number the reply does not carry is left out of the words, never guessed ("the daily limit of new items", "its limit of items").
+
+### 4. Import: what fits now, and continuing another day
+
+**Fits** = min(items left, saves left today). **Items left** = `items_max − items`. **Saves left today** = `items_per_day − items_today`. A value below 0 counts as 0. When the space for images is full (`files_bytes ≥ files_bytes_max`), fits = 0.
+
+**Which limit is named:** the one that gives the smaller number. When both give the same number, the item limit is named, because waiting a day doesn't help. **U** is the usable images chosen. On Continue, it is "To import", including "Also import…" when that is on.
+
+**Where.** On Chosen and on "Continue your last import", 12px below the summary line, or below its "aren't JPEG…" line, and before the USE-56 estimate note. It uses the page's Note style (16px icon, 8px gap, `meta`). The estimate note's count becomes the number being imported now.
+
+| Case | Exact words | Icon | Button |
+| -- | -- | -- | -- |
+| Fits ≥ U | No note | | Import 400 images (unchanged) |
+| 0 < fits < U, the daily limit named, some saved today | Only 38 of these fit today. Your account takes 50 new items a day, and 12 are saved already. The first 38 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | **Import 38 images** |
+| The same, none saved today | Only 50 of these fit today. Your account takes 50 new items a day. The first 50 are imported now; the rest can be imported from 01:00 tomorrow. | pause-circle `pending` | Import 50 images |
+| 0 < fits < U, the item limit named | Only 20 of these fit. Your library holds up to 500 items and has 480. The first 20 are imported now. To import the rest, delete items you don't need. | info `muted` | Import 20 images |
+| Fits = 0, the daily limit | None of these fit today. Your account takes 50 new items a day, and they're all saved already. Choose these again from 01:00 tomorrow. | pause-circle `pending`, text `label` `foreground` | No Import button. "Choose again" is the only action, as for "None usable" |
+| Fits = 0, the item limit | None of these fit. Your library has reached its limit of 500 items. Delete items you don't need, then choose these again. | info, `label` `foreground` | the same |
+| Fits = 0, the space for images is full | None of these fit. Your space for images is full: 25 MB. Delete images you don't need, then choose these again. | info, `label` `foreground` | the same |
+| Space left < the images to import × `TYPICAL_IMPORT_BYTES` | Your space for images has 3.2 MB of 25 MB left, which may not hold all of these. If it fills, the import stops and says so. | info `muted` | unchanged |
+| `my_limits()` couldn't be read | No note. Refusals part-way are handled by the end states below | | |
+
+* For one image: "Only 1 of these fits today.", "The first 1 is imported now", "None of these fit" stays as it is, and "Choose this again". "Import 1 image" as USE-82.
+* **Screen readers.**
+  * The Import button's `aria-describedby` is the fit note, then the space note, then the estimate note, in that order.
+  * When fits = 0 there is no Import button. The summary line's description gains the note, so it is heard when focus lands on the summary line.
+  * None of these notes is a live region.
+* **`TYPICAL_IMPORT_BYTES`.** The developer measures it: the size of a typical phone screenshot after the app's own shrinking, rounded up. It goes in `src/lib/limits/` with a comment saying how it was measured.
+* **Built in USE-102:** the page reads `my_limits()` when it loads and again when images are chosen. Only the first "fits" images still to send are sent, in the import's order; the rest stay in the device's record as not imported (`held`), so choosing the same images again carries them on with the same item ids.
+
+**End states when a limit stops the import.** These cover the planned cut (the last of the N saved), and a refusal part-way, for example from a save on another device. "The other N" is the Left count, not the failed ones. The counts, the failure lists and the Reading block stay. "Try N again" and "Import more" are **not** offered. The one button is primary **Go to your items**, which keeps the device's record; the record's 7 days count from the last time this device worked on the import, so an import of more than 350 can be finished at 50 a day.
+
+| Cause | Status line | Heading | Paragraph | Announced |
+| -- | -- | -- | -- | -- |
+| `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
+| `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 20 of 400 imported. Your library is full." |
+| `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 120 of 400 imported. No space left for images." |
+| `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 01:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
+
+* Focus goes to the `h1`.
+* When nothing was saved, the USE-91 rule applies. The heading is "Nothing was imported", and the paragraph names "the 400 images" instead of "the other 400", and leaves out "The ones already saved are skipped."
+* With one left: "The other 1 can be imported…" and "the other 1 wasn't imported. To import it, …". "Choose the same images" stays plural (USE-88).
+* "Your last import didn't finish", "Continue your last import" and Settings' "Your last import didn't finish: 38 of 400 saved." are unchanged. They already carry the import on.
+
+### 6. Settings: the "Limits" section
+
+**Place.** A new section, 5th: New items, Save from other apps, Import, Export, **Limits**, Capture tokens, Sign-in, Account. It is 40px above, as every section is. The rows use the summary-row component of "Continue your last import": label on the left, value on the right, and hairlines above, between and below, at every width.
+
+| Element | Exact words | Follows |
+| -- | -- | -- |
+| Section label (`h2`) | Limits | |
+| Paragraph, `body-sm` `muted`, 16px below | Every account on this Tuckaway has the same limits. | |
+| Row | Items · 312 of 500 | `items`, `items_max` |
+| Row | New items today · 12 of 50 | `items_today`, `items_per_day` |
+| Row | Space for images · 3.2 MB of 25 MB | `files_bytes`, `files_bytes_max` |
+| At or over a limit, the value | Full: 500 of 500 · Reached: 50 of 50 · Full: 25.0 MB of 25 MB | The same numbers. A word, not a colour |
+| Line 1, `meta` `muted`, 12px below the rows | New items today counts everything saved, imported or added with a token, including items deleted since. The count starts again at 01:00 tomorrow. | `resets_at`. The server renders it up to "since." |
+| Line 2, 8px below | Space for images counts images still uploading or not yet saved. Links and notes don't use it. Deleting an image frees its space at once. | |
+| The reading notice, 16px below | Section 5, for `off`, `credit`, `app` and `user` (not the import kinds) | `ai_budget_for_me` |
+| Couldn't load | Couldn't load your limits. Check your connection and try again. Then an outlined "Try again" | |
+
+**Values and assistive tech.**
+* The space row and line 2 are left out while `files_bytes` is null, which is the case before USE-101.
+* "Full" is shown only when `files_bytes ≥ files_bytes_max`. Rounding down keeps "25.0" from showing too early.
+* The rows are a `dl` and not live. A screen reader hears "Items, Full: 500 of 500".
 
 ## Accessibility checks
 

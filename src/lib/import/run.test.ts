@@ -193,3 +193,36 @@ describe("the import driver", () => {
     expect(h.saves.map((save) => save.id).sort()).toEqual(["item-0", "item-2"]);
   });
 });
+
+describe("the import driver at one of the account's limits (USE-102)", () => {
+  const DAILY = { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" } as const;
+
+  it.each([DAILY, { outcome: "item_limit", limit: 500 } as const])("never tries $outcome again, stops sending, and keeps the rest to carry on", async (refusal) => {
+    const store = createImportStore(batchOf(6));
+    // The third save is refused; the ones before it are saved.
+    const h = harness((save) => (save.id === "item-2" ? refusal : { outcome: "saved", skipAi: false }));
+    createDriver(store, chosen(6), h.deps).start();
+    await drain(h, store, 40);
+    const batch = store.get();
+    expect(batch.phase).toBe("limited");
+    expect(batch.limit).toEqual(refusal);
+    expect(h.sleeps).toEqual([]);
+    expect(h.saves.filter((save) => save.id === "item-2")).toHaveLength(1);
+    // Nothing is sent after the refusal but what was already on its way.
+    expect(h.saves.length).toBeLessThanOrEqual(4);
+    expect(batch.entries[2]).toMatchObject({ state: "waiting", reason: null });
+    expect(countsOf(batch.entries).failed).toBe(0);
+  });
+
+  it("sends only what fits, then stops at the planned limit with the rest held", async () => {
+    const entries = batchOf(5).entries;
+    const store = createImportStore(newBatch(IMPORT, false, 0, entries, false, { room: 2, stop: DAILY }));
+    const h = harness();
+    createDriver(store, chosen(5), h.deps).start();
+    await drain(h, store, 40);
+    expect(h.saves.map((save) => save.id).sort()).toEqual(["item-0", "item-1"]);
+    expect(store.get().phase).toBe("limited");
+    expect(store.get().limit).toEqual(DAILY);
+    expect(store.get().entries.map((entry) => entry.state)).toEqual(["saved", "saved", "held", "held", "held"]);
+  });
+});

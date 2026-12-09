@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
-import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
+import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ListItem } from "@/lib/items/summary";
+import type { LimitRefusal } from "@/lib/limits/limits";
+import { shareLimitView } from "@/lib/limits/words";
 import { safeHttpUrl } from "@/lib/items/url";
 import { shrinkImage } from "@/lib/save/shrink";
 import { mayAutoSave } from "@/lib/share/auto-save";
@@ -43,7 +45,9 @@ type Phase =
   | { name: "saving" }
   | { name: "saved"; item: ListItem; skipAi: boolean | null; at: number }
   | { name: "discarded" }
-  | { name: "failed"; cause: FailCause; held: boolean };
+  | { name: "failed"; cause: FailCause; held: boolean }
+  /** One of the account's limits (USE-102). Never tried again by itself, and the share is let go. `at`: when it was refused. */
+  | { name: "limited"; refusal: LimitRefusal; at: number };
 
 type ShareScreenProps = {
   owner: string;
@@ -86,6 +90,12 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       await deleteEntry(storage, shareId);
       const at = Date.now();
       setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, entry.previewUrl), skipAi: result.skipAi, at });
+      return;
+    }
+    if (result.outcome === "daily_limit" || result.outcome === "item_limit") {
+      // Another try cannot pass it today, or before items are deleted: the words say to share it again.
+      await deleteEntry(storage, shareId);
+      setPhase({ name: "limited", refusal: result, at: Date.now() });
       return;
     }
     if (result.outcome === "unusable_image") {
@@ -160,7 +170,11 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       </p>
       {/* Every "Not saved" is announced once: its heading and paragraph, both fixed words. */}
       <div role="alert" className="sr-only">
-        {phase.name === "failed" ? `${failView(phase.cause, phase.held).heading}. ${failView(phase.cause, phase.held).paragraph}` : ""}
+        {phase.name === "failed"
+          ? `${failView(phase.cause, phase.held).heading}. ${failView(phase.cause, phase.held).paragraph}`
+          : phase.name === "limited"
+            ? `${shareLimitView(phase.refusal, phase.at).heading}. ${shareLimitView(phase.refusal, phase.at).paragraph}`
+            : ""}
       </div>
     </>
   );
@@ -241,6 +255,19 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
           <div className="mt-6">{goHome}</div>
         </>
       );
+    case "limited": {
+      // No "Try again": a limit is never passed by trying again (docs/DESIGN.md, "Limits").
+      const view = shareLimitView(phase.refusal, phase.at);
+      return (
+        <>
+          <Status icon={view.icon === "pause" ? <PauseCircleIcon size={20} className="text-pending" /> : <InfoIcon size={20} />}>Not saved</Status>
+          {title(view.heading)}
+          <Paragraph>{view.paragraph}</Paragraph>
+          {shared ? <SharedBlock shared={shared} /> : null}
+          <div className="mt-6">{goHome}</div>
+        </>
+      );
+    }
     case "failed": {
       const view = failView(phase.cause, phase.held);
       return (

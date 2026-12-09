@@ -146,15 +146,35 @@ describe("storage that answers", () => {
 describe("the confirm deadline (USE-28)", () => {
   // A client whose insert is refused with `code`, and whose row carries text
   // that must never come back.
-  function refusing(code: string): SupabaseClient {
+  function refusing(code: string, details = "Failing row contains (receipt SENTINEL)"): SupabaseClient {
     return {
       from: () => ({
         insert: () => ({
-          select: () => ({ abortSignal: () => ({ single: async () => ({ data: null, error: { code, message: "upload too old", details: "Failing row contains (receipt SENTINEL)" } }) }) }),
+          select: () => ({ abortSignal: () => ({ single: async () => ({ data: null, error: { code, message: "upload too old", details } }) }) }),
         }),
       }),
     } as unknown as SupabaseClient;
   }
+
+  it.each([
+    ["TI003", "daily_limit", "50", 50],
+    ["TI004", "item_limit", "500", 500],
+  ] as const)("answers the trigger's %s as %s, with the number from DETAIL (USE-102)", async (code, outcome, details, limit) => {
+    const ctx = sessionContext(USER, refusing(code, details), TEST_TIMEOUT_MS);
+    expect(await ctx.insertItem({ id: ID, kind: "note", user_note: "x" })).toEqual({ outcome, limit });
+  });
+
+  it.each(["Failing row contains (receipt SENTINEL)", "", "-1", "1e3", "50 ", "12345678901"])("takes no number from a DETAIL that is not a plain whole number: %j", async (details) => {
+    const ctx = sessionContext(USER, refusing("TI003", details), TEST_TIMEOUT_MS);
+    const inserted = await ctx.insertItem({ id: ID, kind: "note", user_note: "receipt SENTINEL" });
+    expect(inserted).toEqual({ outcome: "daily_limit", limit: null });
+    expect(JSON.stringify(inserted)).not.toContain("SENTINEL");
+  });
+
+  it("refuses an image at a limit the same way as a note", async () => {
+    const ctx = sessionContext(USER, refusing("TI004", "500"), TEST_TIMEOUT_MS);
+    expect(await ctx.insertItem({ id: ID, kind: "image", file_path: `${USER}/${ID}.png` })).toEqual({ outcome: "item_limit", limit: 500 });
+  });
 
   it("answers the trigger's TI002 for an image as upload_expired, with nothing from the error", async () => {
     const ctx = sessionContext(USER, refusing("TI002"), TEST_TIMEOUT_MS);
