@@ -301,7 +301,7 @@ async function tusPatch(bearer: string, location: string, offset: number, chunk:
   const response = await fetch(location, {
     method: "PATCH",
     headers: { apikey: local.anonKey, authorization: `Bearer ${bearer}`, "tus-resumable": "1.0.0", "upload-offset": String(offset), "content-type": "application/offset+octet-stream" },
-    body: chunk,
+    body: new Uint8Array(chunk),
   });
   return { status: response.status, body: await response.text() };
 }
@@ -336,7 +336,7 @@ async function s3(user: TestUser, method: "POST" | "PUT", key: string, query: Re
   const response = await fetch(url, {
     method,
     headers: { ...headers, "content-type": "image/png", authorization: `AWS4-HMAC-SHA256 Credential=stub/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` },
-    body: method === "PUT" ? body : undefined,
+    body: method === "PUT" ? new Uint8Array(body) : undefined,
   });
   return { status: response.status, body: await response.text() };
 }
