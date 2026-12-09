@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -464,9 +465,16 @@ describe("the script", () => {
     expect(output()).toContain(patchSecret);
   });
 
-  it("sends one PATCH and one GET with the token from the clipboard, then clears the clipboard", async () => {
+  it("sends one PATCH and one GET with the token from the clipboard, clearing the clipboard first", async () => {
     writeFileSync(clipboard, `${sampleToken}\n`);
+    const onClipboard: string[] = [];
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      onClipboard.push(readFileSync(clipboard, "utf8"));
+      return init?.method === "PATCH" ? Response.json(patchReply) : Response.json(getReply);
+    });
     expect(await main([ref], fromClipboard)).toBe(0);
+    // Already empty when the PATCH went out (QA on PR #118).
+    expect(onClipboard).toEqual(["", ""]);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [[patchUrl, patchInit], [getUrl, getInit]] = fetchMock.mock.calls as [string, RequestInit][];
@@ -614,9 +622,89 @@ describe("the script", () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
       init?.method === "PATCH" ? Response.json(patchReply) : new Response(`{"smtp_pass":"${getSecret}"`),
     );
-    expect(await main([ref], fromStdin(sampleToken))).toBe(1);
+    expect(await runWaiting([ref], fromStdin(sampleToken))).toEqual({ code: 1, waited: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(printed).toContain("The read-back is not JSON.");
+    expect(output()).not.toContain("Waiting");
     expectNothingSecretPrinted();
+  });
+
+  it("stops at once, without waiting, when the read-back is refused", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH"
+        ? Response.json(patchReply)
+        : Response.json({ message: "Service unavailable", smtp_pass: getSecret, token: sampleToken }, { status: 503 }),
+    );
+    writeFileSync(clipboard, sampleToken);
+    expect(await runWaiting([ref], fromClipboard)).toEqual({ code: 1, waited: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(printed).toContain("Read-back status: 503");
+    expect(printed).toContain("Error: message: Service unavailable");
+    expect(output()).not.toContain("Waiting");
+    expect(output()).not.toContain("Read back:");
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  it("stops at once when a read-back during the wait is refused or is not JSON", async () => {
+    for (const bad of [
+      () => Response.json({ message: "Service unavailable", smtp_pass: getSecret }, { status: 503 }),
+      () => new Response(`{"smtp_pass":"${getSecret}"`),
+    ]) {
+      printed.length = 0;
+      let reads = 0;
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "PATCH") return Response.json(patchReply);
+        reads += 1;
+        return reads === 1 ? Response.json({ ...getReply, mailer_otp_exp: 3600 }) : bad();
+      });
+      fetchMock.mockClear();
+      expect(await runWaiting([ref], fromStdin(sampleToken))).toEqual({ code: 1, waited: 5 });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(printed.filter((line) => line.startsWith("Waiting"))).toHaveLength(1);
+      expect(output()).not.toContain("Read back:");
+      expectNothingSecretPrinted();
+      vi.useRealTimers();
+    }
+  });
+
+  // QA on PR #118: Ctrl-C during the wait skips every finally block, so the
+  // clipboard must be empty by then. A real process and a real SIGINT, with
+  // fetch replaced before the script loads and the fake clipboard on PATH.
+  it("leaves the clipboard empty, and says to delete the token, when stopped with Ctrl-C during the wait", async () => {
+    writeFileSync(clipboard, sampleToken);
+    // The PATCH answers 200 and every read-back holds an old value, so the
+    // script waits. "darwin", so the token comes from the clipboard anywhere.
+    const preload = `data:text/javascript,${encodeURIComponent(
+      [
+        'Object.defineProperty(process, "platform", { value: "darwin" });',
+        'globalThis.fetch = async (_url, init = {}) => Response.json(init.method === "PATCH" ? {} : { mailer_otp_length: 6 });',
+      ].join("\n"),
+    )}`;
+    const child = spawn(process.execPath, ["--import", preload, path.join(root, "scripts", "hosted-auth.mjs"), ref], {
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    const exited = new Promise<number | null>((resolve) => child.on("exit", (code) => resolve(code)));
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+        if (out.includes("Waiting for Supabase to apply the change")) resolve();
+      });
+      child.stderr.on("data", (chunk) => {
+        out += chunk;
+      });
+      child.on("exit", () => reject(new Error(`The script ended before it waited:\n${out}`)));
+    });
+    child.kill("SIGINT");
+    expect(await exited).toBe(130);
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    const lines = out.split("\n");
+    expect(lines).toContain("Clipboard cleared.");
+    expect(lines).toContain("Stopped.");
+    expect(lines).toContain("Delete the access token in the Supabase dashboard now.");
+    expect(out).not.toContain(sampleToken);
   });
 
   it("clears the clipboard when the call fails on the network", async () => {

@@ -146,7 +146,7 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 The interval between emails has no field in the dashboard, so the script `scripts/hosted-auth.mjs` sets it with Supabase's Management API, together with the code expiry and length, the whole app's emails an hour, the limit on code checks per address, the subject and body of every email template, the four notification emails, and two switches for Google that stay off on every project ("Skip nonce check" and manual linking). It then reads the configuration back. It does not set the mail provider: put the SMTP password into the dashboard only. Nor does it set the Google provider, its client ID or secret, or the redirect URL: the secret goes into the dashboard only, the provider is turned on there together with it, and the redirect URL holds your app's address. Create a personal access token (your account's Access Tokens page), use it for this script only, and delete the token afterwards:
 
 ```sh
-# macOS: copy the token, then run this. The token is read from the clipboard, which is then cleared.
+# macOS: copy the token, then run this. The token is read from the clipboard, which is cleared at once, before anything is sent.
 pnpm hosted:auth <project ref>
 
 # Elsewhere: give the token on standard input.

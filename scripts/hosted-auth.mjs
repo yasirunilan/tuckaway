@@ -31,8 +31,10 @@
 //
 // The personal access token is read from standard input. When standard input
 // is empty or a terminal, on macOS it is read from the clipboard, which is
-// then cleared. Either way it never appears on a command line, on screen, in a
-// file or in the shell history:
+// cleared straight away, before anything is sent, so that stopping the script
+// (Ctrl-C during the read-back's wait) cannot leave the token there. Either way
+// it never appears on a command line, on screen, in a file or in the shell
+// history:
 //
 //   pnpm hosted:auth <project ref>                      # macOS, token copied first
 //   read -rs T; printf %s "$T" | pnpm hosted:auth <ref>; unset T
@@ -376,6 +378,20 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
     platform,
     paste: () => execFileSync("pbpaste", { encoding: "utf8" }),
   });
+  if (read.source === "clipboard") {
+    execFileSync("pbcopy", { input: "" });
+    console.log("Clipboard cleared.");
+  }
+  const remind = () => {
+    if (read.token) console.log("Delete the access token in the Supabase dashboard now.");
+  };
+  // Ctrl-C skips the finally below, and the reminder with it.
+  const onInterrupt = () => {
+    console.log("Stopped.");
+    remind();
+    process.exit(130);
+  };
+  process.once("SIGINT", onInterrupt);
   try {
     if (read.error) {
       console.error(read.error);
@@ -442,11 +458,8 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
     console.log("Every setting the script sent reads back as sent.");
     return 0;
   } finally {
-    if (read.source === "clipboard") {
-      execFileSync("pbcopy", { input: "" });
-      console.log("Clipboard cleared.");
-    }
-    if (read.token) console.log("Delete the access token in the Supabase dashboard now.");
+    process.off("SIGINT", onInterrupt);
+    remind();
   }
 }
 
