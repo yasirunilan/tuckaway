@@ -232,7 +232,7 @@ describe("imports between accounts", () => {
       pending: 2,
       ready: 0,
       failed: 0,
-      budget: { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null, importPace: { today: 150, perDay: 150, basis: "typical" } },
+      budget: { spentUsd: 0, ceilingUsd: 0.1, paused: null, resumesAt: null, importPace: { today: 50, perDay: 50, basis: "typical" } },
       importsWaiting: 2,
       skipAi: false,
     });
@@ -244,7 +244,7 @@ describe("imports between accounts", () => {
     await addImported(a, mine, 1);
     const theirs = await newImport(b);
     await addImported(b, theirs, 1);
-    // A million describe output tokens at the default $0.50 per million: $0.50, over the $0.30 ceiling.
+    // A million describe output tokens at the default $0.50 per million: $0.50, over the default $0.10 ceiling.
     await sql`insert into public.usage (user_id, day, ai_output_tokens) values (${a.id}, (now() at time zone 'utc')::date, 1000000)
               on conflict (user_id, day) do update set ai_output_tokens = 1000000`;
 
@@ -258,11 +258,11 @@ describe("imports between accounts", () => {
       failed: 0,
       budget: {
         spentUsd: 0.5,
-        ceilingUsd: 0.3,
+        ceilingUsd: 0.1,
         paused: "user",
         resumesAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString(),
-        // USE-56: a typical screenshot at the default prices is $0.0016, so 80% of $0.30 holds 150 a day, and none today.
-        importPace: { today: 0, perDay: 150, basis: "typical" },
+        // USE-56: a typical screenshot at the default prices is $0.0016, so 80% of the default $0.10 holds 50 a day, and none today.
+        importPace: { today: 0, perDay: 50, basis: "typical" },
       },
       importsWaiting: 1,
       skipAi: false,
@@ -270,7 +270,7 @@ describe("imports between accounts", () => {
     expect(runs.count).toBe(0);
 
     const open = await checkImport(b, theirs);
-    expect((await open.json()).budget).toEqual({ spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null, importPace: { today: 150, perDay: 150, basis: "typical" } });
+    expect((await open.json()).budget).toEqual({ spentUsd: 0, ceilingUsd: 0.1, paused: null, resumesAt: null, importPace: { today: 50, perDay: 50, basis: "typical" } });
     expect(runs.count).toBe(1);
   });
 

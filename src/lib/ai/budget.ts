@@ -33,8 +33,8 @@ export type BudgetSettings = {
 /** What a check found. `user`: the user's own ceiling is reached. */
 export type BudgetVerdict = "open" | "user";
 
-/** The owner's number of 5 December 2026. */
-export const DEFAULT_CEILINGS_USD = { perUser: 0.3 } as const;
+/** $0.10 an account a day: the owner's number of 9 December 2026, for many accounts (USE-100, USE-117). It was $0.30 for one owner. */
+export const DEFAULT_CEILINGS_USD = { perUser: 0.1 } as const;
 
 /** The largest value any of the four settings takes. The database refuses anything larger. */
 export const BUDGET_SETTING_MAX = 1000;

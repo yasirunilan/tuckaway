@@ -7,6 +7,9 @@
 // It sets, in one PATCH of /v1/projects/<ref>/config/auth:
 //   - the code length, the code's lifetime and the interval between emails to
 //     one address, from supabase/config.toml (threat 36);
+//   - the limit on email-code checks per network address,
+//     `VERIFY_PER_5_MINUTES` (threat 146). Not from supabase/config.toml,
+//     whose value is raised for the database tests only;
 //   - the subject and body of every email template, from supabase/config.toml
 //     and supabase/templates/;
 //   - the four notification emails, all on, the authenticator-app ones
@@ -43,6 +46,13 @@ const API = "https://api.supabase.com/v1/projects";
 const TIMEOUT_MS = 20_000;
 const TOKEN_PREFIX = "sbp_";
 const USAGE = "Usage: pnpm hosted:auth <project ref>   (the token on standard input, or on the clipboard on macOS)";
+
+// Email-code checks per network address in 5 minutes (`rate_limit_verify`;
+// the service's default is 30). The app checks every code from its server, so
+// every visitor's check counts against the host's few addresses: 150 lets
+// about 30 sign-ins a minute through, and 10-digit codes keep guessing
+// impractical (the owner's decision of 9 December 2026, USE-100 question 8).
+export const VERIFY_PER_5_MINUTES = 150;
 
 // The email templates, by their name in supabase/config.toml and in the API.
 const TEMPLATES = ["magic_link", "recovery", "confirmation", "invite", "email_change", "reauthentication"];
@@ -136,6 +146,7 @@ export function buildPayload(root) {
     smtp_max_frequency: seconds(email?.max_frequency, "max_frequency"),
     mailer_otp_exp: seconds(email?.otp_expiry, "otp_expiry"),
     mailer_otp_length: Number(email?.otp_length),
+    rate_limit_verify: VERIFY_PER_5_MINUTES,
   };
   for (const name of TEMPLATES) {
     const where = `auth.email.template.${name}`;

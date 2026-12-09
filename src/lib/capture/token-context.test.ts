@@ -226,11 +226,11 @@ describe("storage with a token", () => {
 });
 
 describe("readDailyCap", () => {
-  it("is 500 unless set", () => {
-    expect(DEFAULT_DAILY_CAP).toBe(500);
-    expect(readDailyCap({})).toBe(500);
-    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "" })).toBe(500);
-    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "  " })).toBe(500);
+  it("is 50 unless set, the same as the 50 new items a day planned for every account (USE-102)", () => {
+    expect(DEFAULT_DAILY_CAP).toBe(50);
+    expect(readDailyCap({})).toBe(50);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "" })).toBe(50);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: "  " })).toBe(50);
   });
 
   it("takes a whole number, including zero, which stops token captures", () => {
@@ -249,7 +249,7 @@ describe("readDailyCap", () => {
   });
 
   it.each(["", " ", "\t", "\n"])("treats %j as not set, which is the default and not zero", (value) => {
-    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toBe(500);
+    expect(readDailyCap({ CAPTURE_TOKEN_DAILY_CAP: value })).toBe(50);
   });
 
   it.each([
