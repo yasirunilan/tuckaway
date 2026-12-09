@@ -10,6 +10,8 @@ Built in USE-57 (PR #89) and reviewed by the designer on 8 December 2026 at f1be
 
 Built in USE-61 (PR #91) and reviewed by the designer on 8 December 2026 at 513f327: "Analyze this" on a ready item that was not analyzed, and Settings line 2 pointing to it, see [Analyze this (USE-61)](#analyze-this-use-61).
 
+The logo, chosen by the owner on 9 December 2026, is in the app's icons and favicon (USE-73), see [Logo (USE-73)](#logo-use-73).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -370,6 +372,83 @@ A pending or failed item with no title shows its raw link or note as the title. 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45) and of [Sign out everywhere](#sign-out-everywhere-use-48); it still never appears on a page itself, only inside a confirmation.
 
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used once: "Delete item" at the end of the item page (USE-45).
+
+## Logo (USE-73)
+
+The logo is **D1, Label holder**, chosen by the owner on 9 December 2026. It replaces the "Tucked page" placeholder icon (candidate 1 of USE-22).
+
+**The mark.** A drawer front with a round thumb notch in its top edge, and a card-catalogue label holder with a label inside. The label's lower-right corner is clipped, like the old placeholder icon. It says "put it away, labelled, and find it again", which is what Tuckaway is for.
+
+**The wordmark.** "Tuckaway" in sentence case, Newsreader Medium, with the font's own spacing, converted to outlines. The lockup is the mark followed by the wordmark.
+
+The sources are SVG files on a 48-unit grid. Every coordinate is a multiple of 3, so every straight edge falls on a whole pixel at 16, 32 and 48 px.
+
+### Geometry
+
+| Part | 48-unit grid |
+|---|---|
+| App icon tile | 48 × 48, corner radius 10.5 |
+| Drawer front | x 9 to 39, y 12 to 36, corner radius 3 |
+| Thumb notch | Half circle, radius 6, centred on (24, 12) |
+| Label holder (a hole in the front) | x 15 to 33, y 21 to 33 |
+| Label (solid, inside the holder) | x 18 to 30, y 24 to 30, lower-right corner clipped by 3 |
+| Maskable and monochrome icons | The mark drawn 90% size about the centre (24, 24). Its farthest point is 33.8% of the side from the centre, inside Android's 40% safe circle |
+| Lockup | The drawer front is 1.3 times the wordmark's cap height and centred on it. The gap is half a cap height. Ratio 5.60 : 1 |
+
+### Clear space
+
+Let X be the width of the thumb notch, which is 40% of the drawer's width. Keep at least X of empty space on every side of the mark and of the lockup, measured at the size the mark is shown. Inside the app icon tile, the tile's own margin is the clear space. Nothing else goes on the tile.
+
+### Minimum size
+
+| Form | Smallest |
+|---|---|
+| App icon (tile) | 16 px. This is the favicon, checked at 1x and 2x |
+| Mark alone | 16 px wide. Below that, use the app icon |
+| Lockup | 18 px tall, about 100 px wide, where the cap height is about 12 px. Below that, use the mark or the app icon on its own |
+
+### Colours
+
+| Use | Mark | Wordmark | Background |
+|---|---|---|---|
+| App icon (both themes) | `#FAF7F2` on a `#2F5D50` tile | – | Any |
+| Light | `#2F5D50` | `#1F1B16` | `#FAF7F2` or `#FFFFFF` |
+| Dark | `#8FC7B4` | `#EFE9E0` | `#1A1714` |
+| One colour, on light | `#1F1B16` | `#1F1B16` | Light |
+| One colour, on dark or a photo | `#FAF7F2` or `#FFFFFF` | the same | Dark |
+
+The label holder is a hole and shows the background. The label is solid, in the mark's colour. In one colour, keep it that way round: never fill the holder or hollow out the label. The app icon stays green in the dark theme, because a launcher icon does not change with the theme.
+
+### Do not
+
+* Draw the handle as a plain bar or a rounded pill. That is the generic version this replaced.
+* Square off the thumb notch. With the label below it, the mark turns into the floppy-disk "save" icon.
+* Add a folded-over page corner. That turns it into the generic document icon.
+* Stretch, rotate, tilt, outline, add a shadow or gradient, or put the mark in a circle or another frame. Launchers and stores apply their own masks to the full-bleed files; do not add one yourself.
+* Recolour the mark and the wordmark separately, except as in the colour table.
+* Set the wordmark in live text in the lockup, or in any other font. (The app's top bar is separate: its "Tuckaway" stays live text in Newsreader.)
+* Put the mark on a background where it has less than 3 : 1 contrast.
+* Use the rounded-tile icon where a maskable icon is expected. Use the maskable file.
+* Scale the mark inside the tile, except for the 90% maskable and monochrome versions.
+
+### Files
+
+The SVG sources are in `docs/design/logo/`, listed with where each goes in its README. The PNG and `.ico` exports were rendered from them by the designer. In the app:
+* `public/icons/icon-192.png` and `icon-512.png` (`any`, rounded tile)
+* `icon-maskable-512.png` (`maskable`)
+* `icon-monochrome-512.png` (`monochrome`)
+* `src/app/apple-icon.png` (180, full bleed)
+* `src/app/favicon.ico` (16, 32, 48)
+
+The Play Store icon (512, 32-bit PNG, full bleed) and the feature graphic (1024 × 500) are uploaded in Play Console. The social preview (1200 × 630) is for the landing site. The 1024 px master is kept for a future iOS app.
+
+### Originality record (CLAUDE.md rule 6)
+
+* **How it was made.** Round one had three hand-drawn directions: A Slip, B Paper T and C Nook. Round two generated concepts in Google Stitch, in the Tuckaway project with the Quiet Paper design system. The prompts described Tuckaway's idea and named no product. The owner picked Stitch's "Archival Drawer" and then the D1 redraw. The final artwork has new coordinates, drawn by hand on our grid. No Stitch output is used as artwork.
+* **How it was checked.** The shapes were described in words and compared from memory with the marks of bookmarking and read-later products and of very well-known brands. No other product's logo, icon file or page was opened, traced or copied.
+* **Result.** No match found. The nearest generic shapes are a card-catalogue drawer, a filing-drawer front and a name badge. The layout, with something at the top and a label below, is a distant cousin of the floppy-disk "save" icon. The round notch, the rounded front and the clipped label keep it apart, and the "Do not" list guards against drifting towards it.
+* **Shapes avoided throughout:** a pocket with a downward chevron, a ribbon bookmark, a folder tab, a tray with an arrow, an envelope, a push pin, a paper plane, a chain link, stacked layers, a heart or star, and a page with a folded corner.
+* **Not done.** A trademark search was not part of this issue. Whether to run one before the Play Store listing is the owner's decision.
 
 ## Sign-in (USE-12)
 
@@ -1673,7 +1752,7 @@ All icon files ship with the app. Nothing is loaded from another site.
 | 1 (designer's recommendation) | Tucked page | A full-bleed `#2F5D50` square. In the middle a plain page shape in `#FAF7F2`, its lower-right corner folded under along a diagonal so a small triangle of the page is hidden. Says "tucked away" without a word, and stays readable at 48px |
 | 2 | Serif t | A full-bleed `#2F5D50` square with a lowercase "t" in Newsreader 500, `#FAF7F2`, drawn as an outline shape (Newsreader is under the SIL Open Font License). Ties to the wordmark; plainer |
 
-For either: the motif sits inside the centre 80% circle of the maskable icon (radius 40% of the side), so no launcher mask cuts it. The "any" icon is the same artwork on the full square. The monochrome icon is the motif alone. Candidate 1 is the final artwork.
+For either: the motif sits inside the centre 80% circle of the maskable icon (radius 40% of the side), so no launcher mask cuts it. The "any" icon is the same artwork on the full square. The monochrome icon is the motif alone. Candidate 1 was the artwork until USE-73 replaced it with the logo, see [Logo (USE-73)](#logo-use-73).
 
 ### Do not approximate
 
@@ -1687,7 +1766,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 
 ### Open points
 
-- The icon: candidate 1, decided by the owner on 6 December 2026.
+- The icon: candidate 1, decided by the owner on 6 December 2026; replaced by the logo in USE-73.
 - The words beside a shared link: dropped, decided by the owner on 6 December 2026.
 - Whether every share must be confirmed (threat 94 in the architect's plan): not needed, decided by the owner on 6 December 2026. The design supports both.
 - "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
@@ -1696,12 +1775,12 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
 - **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above.
-- **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. The monochrome icon, the 180 px `apple-touch-icon` and the favicon followed in USE-43.
+- **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. USE-73 replaced it with the logo and removed the script. The monochrome icon, the 180 px `apple-touch-icon` and the favicon followed in USE-43.
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
 - **The worker's offline page** has no "What you shared" block.
-- **The rest of the icon set (USE-43).** From the same artwork, by `scripts/make-icons.mjs`: the monochrome icon (512 px, the page alone in `#FAF7F2` on transparent, `purpose: "monochrome"`), the 180 px Apple touch icon (the full square, `src/app/apple-icon.png`) and the favicon (the full square at 16, 32 and 48 px, `src/app/favicon.ico`), which replaces the old one in the browser tab.
+- **The rest of the icon set (USE-43).** From the same artwork, by `scripts/make-icons.mjs`, until USE-73: the monochrome icon (512 px, the page alone in `#FAF7F2` on transparent, `purpose: "monochrome"`), the 180 px Apple touch icon (the full square, `src/app/apple-icon.png`) and the favicon (the full square at 16, 32 and 48 px, `src/app/favicon.ico`), which replaces the old one in the browser tab.
 - **"Discarded"** has no status line; its heading sits 56px below the top bar.
 
 ## Don't analyze by default (USE-25)

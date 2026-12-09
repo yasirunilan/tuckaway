@@ -10,8 +10,7 @@
 // Three shapes and a made-up word, drawn by the team for this purpose: a red
 // circle, a blue square and a green triangle above the word PLOMBIX in a 5 by
 // 7 pixel font, on white. It is a 240 by 128 pixel, 8-bit RGB PNG with no
-// metadata, written with node:zlib and no image library, as
-// scripts/make-icons.mjs writes the app icons.
+// metadata, written with node:zlib and no image library.
 
 import { pathToFileURL } from "node:url";
 import { deflateSync } from "node:zlib";
