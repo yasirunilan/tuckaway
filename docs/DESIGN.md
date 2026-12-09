@@ -486,7 +486,7 @@ Stitch: Sign in - Code, and Sign in - Code error.
 | Field label | 10-digit code (USE-31; was "8-digit code") |
 | Button | Sign in |
 | Button while checking | Signing in… |
-| Second button, waiting | Send a new code in 1 minute, for the whole 60-second wait (USE-119; 60 minutes in USE-31, counted down in minutes; was "Send a new code in 0:42"). See [2. "Send a new code" and the wait](#2-send-a-new-code-and-the-wait) |
+| Second button, waiting | Send a new code in {m}:{ss}, counted down in seconds from 1:00 to 0:01 (USE-119; 60 minutes in USE-31, counted down in minutes; "Send a new code in 0:42" in USE-12). See [2. "Send a new code" and the wait](#2-send-a-new-code-and-the-wait) |
 | Second button, ready | Send a new code |
 | Error, wrong or expired code | That code is wrong or has expired. |
 | Error, not 10 digits | Enter the 10-digit code from the email. (USE-31; was "Enter the 8-digit code from the email.") |
@@ -3440,7 +3440,7 @@ Anyone who knows the owner's address can ask the sign-in service for a code or a
 
 The owner decided on 7 December 2026: codes are 10 digits (60); no CAPTCHA (61); a code lives 60 minutes and the request interval is also 60 minutes, with the wording for codes that arrive at the same time (74, replacing the 30 minutes of 59).
 
-**Changed in USE-119.** The owner decided on 9 December 2026 (115, replacing 74): a code lives 10 minutes, a new one can be sent 60 seconds after the last, and it replaces the one before it, so an address no longer keeps one live code for its whole life. Only the words and numbers changed, kept to the fewest that are true: the paragraph, the waiting label, both emails' expiry line and the wait. Each is marked USE-119 below. The layout, the states and the Stitch screens are unchanged; the screens' numbers were already only the text's. Where this section still speaks of a live code that cannot be replaced, it describes USE-31.
+**Changed in USE-119.** The owner decided on 9 December 2026 (115, replacing 74): a code lives 10 minutes, a new one can be sent 60 seconds after the last, and it replaces the one before it, so an address no longer keeps one live code for its whole life. Only the words and numbers changed, kept to the fewest that are true: the paragraph, the waiting label, both emails' expiry line and the wait. The waiting label counts down as m:ss, from the design review of PR #113. Each is marked USE-119 below. The layout, the states and the Stitch screens are unchanged; the screens' numbers were already only the text's. Where this section still speaks of a live code that cannot be replaced, it describes USE-31.
 
 Stitch: Sign in - Code, 10 digits, wait 30 minutes; Sign in - Code, service busy; Sign in - Code, service busy, dark; Sign in - Code, short wait (variant, not taken). All phone width, drawn before the change to 60 minutes; the words here are the text. The email step, the wrong-length error and the two emails change words only and are specified here.
 
@@ -3449,9 +3449,9 @@ Copy in the tables and the email blocks is exact. In the emails, `{code}` stands
 ### Decisions
 
 - **One reply for every outcome of a code request.** Unchanged from USE-12, and still the rule now that the browser asks the sign-in service itself. Sent, already live, no such account, too many requests or any other refusal: the code step shows the same paragraph. Only a request that never reached the service shows "Something went wrong. Check your connection and try again." on the email step, as today.
-- **The paragraph says where the code is, not that one was just sent.** While a code is live a new request sends nothing, so "a code is on its way" would be untrue for an owner who asks twice. "You'll find a code in your email" is true either way.
+- **The paragraph says where the code is, not that one was just sent.** Within a minute of the last code a new request sends nothing, so "a code is on its way" would be untrue for someone who asks twice. "You'll find a code in your email" is true either way.
 - **Nobody else is mentioned.** No screen and no email says or suggests that someone other than the reader asked for a code. The emails say "If you didn't ask for it", which leaves the judgement to the reader.
-- **"Send a new code" waits the service's whole interval, counted in minutes:** 60 seconds since USE-119, so its label reads "in 1 minute" for the whole wait; 60 minutes in USE-31. See the variant table under [2](#2-send-a-new-code-and-the-wait).
+- **"Send a new code" waits the service's whole interval, counted down as m:ss:** 60 seconds since USE-119, so it reads "1:00" right after a request, then 0:59 down to 0:01; 60 minutes in USE-31, counted in minutes. See the variant table under [2](#2-send-a-new-code-and-the-wait).
 - **"Busy" is not a verdict on the code.** The code was never checked, so the field is not marked wrong: no red, no error icon, the clock icon and `pending` instead, and focus goes to "Sign in", the next thing to press.
 - **Ten digits as one unbroken run,** in the email and in the field. Copying with a long press, the mail app's code detection and the browser's code autofill all need one run; a space would make it two words.
 - **Both emails have the subject "Your Tuckaway sign-in code".** The working code can be in either, and "try the newest first" must lead the owner to it. The reset email says in its body why it came.
@@ -3479,13 +3479,13 @@ Stitch: Sign in - Code, 10 digits, wait 30 minutes. Same place and style as befo
 
 | Moment | Label | State |
 |---|---|---|
-| Right after a request, for the whole 60 seconds (USE-119) | Send a new code in 1 minute | Disabled, `muted` label |
+| Waiting (USE-119) | Send a new code in {m}:{ss}: whole minutes, then the seconds as two digits. Shows "Send a new code in 1:00" right after a request, then "0:59" … "0:01" | Disabled, `muted` label |
 | Wait over | Send a new code | Usable, `accent` label |
 | While sending | Sending… | As before |
 
-- **Minutes, not seconds.** The number is the minutes left, rounded up, so for USE-119's 60-second wait it is 1 throughout. In USE-31's 60-minute wait it went from 60 down to 1, changing once a minute: a count of seconds ticking for an hour is noise on a calm screen.
+- **Seconds, as m:ss.** Whole minutes, then the seconds as two digits, in tabular figures (`tabular-nums`) so the button's width does not jitter each second. Never rounded up to minutes, and never "seconds" in words. A label that said "1 minute" for all 60 seconds would claim more time than is left for 59 of them, and one that never changes looks stuck while the person waits for an email. USE-31 counted in minutes because seconds ticking for an hour is noise on a calm screen; that does not apply to a 60-second wait. m:ss is USE-12's form, stays short at 320px with 200% text, and works for any wait up to a code's 10 minutes. The page already ticks every 500 ms; the changing label is not announced.
 - **The wait is 60 seconds (`RESEND_WAIT_SECONDS`, 3,600 in USE-31), the same as the service's interval,** counted from when this page received the reply to its request. The service saves a new code's time before it replies, so the wait never ends before the service's interval for a code this request sent. After the wait a press can still send nothing, if another code was sent in the meantime; the step then says the same paragraph. If the interval changes, the wait changes with it.
-- **It restarts with every request from this page,** as before, including "Change" then "Send code". The email step's "Send code" is never held back, so a mistyped address can always be put right. A request for an address whose code is still live sends nothing, and the step says the same paragraph.
+- **It restarts with every request from this page,** as before, including "Change" then "Send code". The email step's "Send code" is never held back, so a mistyped address can always be put right. A request within a minute of the last code for that address sends nothing, and the step says the same paragraph.
 - **A reload starts afresh** on the email step, as before.
 - **Said once, when the wait ends:** "You can send a new code now." through the existing status region. The changing label is not announced.
 - **A code used on another device** no longer reopens the service's interval (USE-119 removed the trigger that did): the other device waits out the rest of the minute, as this page does. Nothing on screen says so.
@@ -3509,7 +3509,7 @@ Shown when the code check is answered `over_request_rate_limit`: the service tur
 |---|---|
 | Notice, sign-in service busy | Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. |
 
-- "Try the same code again": a new code would not help, and none is sent while this one is live.
+- "Try the same code again": the code was not checked and still works until it expires, and a new code would replace it.
 - It does not say why the service is busy or who else is signing in. The README tells the owner what to do if it keeps happening (Attack Mode).
 - It is the same for every address and every code, so it reveals nothing about any account.
 
@@ -3610,7 +3610,7 @@ HTML:
 | Words | Where |
 |---|---|
 | Paragraph, busy notice, "not 10 digits" error, the wait | `src/lib/auth/sign-in-state.ts` (`CODE_SENT_MESSAGE`, a new busy constant, `CODE_FORMAT_MESSAGE`, `RESEND_WAIT_SECONDS` = 60 since USE-119, 3600 in USE-31) |
-| Email step helper, field label, the waiting label in minutes | `src/app/sign-in/sign-in-form.tsx` |
+| Email step helper, field label, the waiting label as m:ss in tabular figures | `src/app/sign-in/sign-in-form.tsx` |
 | Sign-in email | `supabase/templates/magic_link.html`; subject unchanged in `supabase/config.toml` |
 | Reset email | `supabase/templates/recovery.html`; its subject in `supabase/config.toml`, where the comment that groups it with the notices that carry no code must change |
 | Hosted templates and "8-digit", "10 minutes" | The README's hosted settings table (the "Magic Link" and "Reset Password" rows), its line that only the sign-in email may contain a code, and the sign-in steps (architect's plan, section 7) |
@@ -3626,7 +3626,7 @@ HTML:
 
 - **Desktop:** the 400px column, starting 20% down the window, as before.
 - **Dark:** tokens only. Stitch: Sign in - Code, service busy, dark. The busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1; the waiting label is `muted` `#A99F92`, 6.9 to 1.
-- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 1 minute" wraps onto as many lines as it needs ("in 60 minutes" took four at 320px) and the button grows; it never clips its label. The code field scrolls its text, as above.
+- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 1:00" wraps onto as many lines as it needs ("in 60 minutes" took four at 320px) and the button grows; it never clips its label. The code field scrolls its text, as above.
 
 ### Accessibility
 
@@ -3641,7 +3641,7 @@ HTML:
 - The paragraph word for word. Nothing on the code step changes with the service's answer to a code request.
 - No words, on screen or in either email, that say or suggest that someone else asked for a code.
 - The busy notice is never red and never marks the field as wrong, and focus goes to "Sign in".
-- "Send a new code" waits the service's whole interval, 60 seconds since USE-119, counted in whole minutes.
+- "Send a new code" waits the service's whole interval, 60 seconds since USE-119, counted down as m:ss in tabular figures: "1:00", then "0:59" … "0:01". Never rounded to minutes, never "seconds" in words.
 - One run of 10 digits: no grouping in the field or the email, no `maxlength`, spaces and invisible characters removed.
 - Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own, no link, "expires 10 minutes after it was sent" (USE-119), "A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time".
 

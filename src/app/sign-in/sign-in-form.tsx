@@ -194,7 +194,8 @@ export function SignInForm({ next, focusEmail = false }: { next: string; focusEm
 
       <form action={requestAction} className="mt-3">
         <input type="hidden" name="email" value={request.email} />
-        <Button type="submit" variant="outlined" disabled={requesting || secondsLeft > 0}>
+        {/* Tabular figures, so the button's width does not jitter as the seconds change. */}
+        <Button type="submit" variant="outlined" disabled={requesting || secondsLeft > 0} className="tabular-nums">
           {requesting ? "Sending…" : resendLabel(secondsLeft)}
         </Button>
         {/* Said once, when the wait ends. The ticking label itself is not announced. */}

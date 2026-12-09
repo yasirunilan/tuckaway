@@ -109,16 +109,24 @@ describe("the wait before another code", () => {
     expect(RESEND_WAIT_SECONDS).toBe(60);
   });
 
-  it("counts down in whole minutes, rounded up: 60 for the first minute and 1 for the last", () => {
-    expect(resendLabel(3600)).toBe("Send a new code in 60 minutes");
-    expect(resendLabel(3541)).toBe("Send a new code in 60 minutes");
-    expect(resendLabel(3540)).toBe("Send a new code in 59 minutes");
-    expect(resendLabel(1800)).toBe("Send a new code in 30 minutes");
-    expect(resendLabel(121)).toBe("Send a new code in 3 minutes");
-    expect(resendLabel(120)).toBe("Send a new code in 2 minutes");
-    expect(resendLabel(61)).toBe("Send a new code in 2 minutes");
-    expect(resendLabel(60)).toBe("Send a new code in 1 minute");
-    expect(resendLabel(1)).toBe("Send a new code in 1 minute");
+  // The design review of USE-119: m:ss, never "seconds" in words, never rounded to minutes.
+  it("counts down as m:ss, from 1:00 right after a request to 0:01", () => {
+    expect(resendLabel(60)).toBe("Send a new code in 1:00");
+    expect(resendLabel(59)).toBe("Send a new code in 0:59");
+    expect(resendLabel(10)).toBe("Send a new code in 0:10");
+    expect(resendLabel(9)).toBe("Send a new code in 0:09");
+    expect(resendLabel(1)).toBe("Send a new code in 0:01");
+  });
+
+  // The wait may be longer than a minute, up to a code's 10 minutes (config.test.ts).
+  it("writes whole minutes before the two-digit seconds for a longer wait", () => {
+    expect(resendLabel(600)).toBe("Send a new code in 10:00");
+    expect(resendLabel(61)).toBe("Send a new code in 1:01");
+  });
+
+  it("rounds a part of a second up, so it never shows 0:00 while still waiting", () => {
+    expect(resendLabel(0.2)).toBe("Send a new code in 0:01");
+    expect(resendLabel(59.5)).toBe("Send a new code in 1:00");
   });
 
   it("offers a new code once the wait is over", () => {
@@ -126,9 +134,11 @@ describe("the wait before another code", () => {
     expect(resendLabel(-5)).toBe("Send a new code");
   });
 
-  it("shows one label for the whole one-minute wait", () => {
-    const shown = new Map<string, number>();
-    for (let left = RESEND_WAIT_SECONDS; left > 0; left -= 1) shown.set(resendLabel(left), (shown.get(resendLabel(left)) ?? 0) + 1);
-    expect([...shown]).toEqual([["Send a new code in 1 minute", 60]]);
+  it("shows each second of the wait once, from 1:00 down to 0:01", () => {
+    const shown: string[] = [];
+    for (let left = RESEND_WAIT_SECONDS; left > 0; left -= 1) shown.push(resendLabel(left));
+    expect(new Set(shown).size).toBe(60);
+    expect(shown[0]).toBe("Send a new code in 1:00");
+    expect(shown.at(-1)).toBe("Send a new code in 0:01");
   });
 });

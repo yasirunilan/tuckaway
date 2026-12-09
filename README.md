@@ -552,7 +552,7 @@ Do these after the first deployment and after any change to the settings. Use on
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
-10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the ten restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10 and 20 among the values.
+10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the four triggers, the pre-request setting, the ten restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10 and 20 among the values.
 11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise sign in on two browsers, one after the other, a minute apart: a code for your address can be asked for once a minute. In the second, open the browser's developer tools, find the `__Host-tuckaway-auth-token` cookie (if it is split into `.0` and `.1`, join their values in order before decoding), and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
 12. **Stored images are cleaned (USE-58, threats 48 and 134).** In the Supabase dashboard's SQL editor run:
     ```sql
@@ -611,6 +611,15 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-119: codes last 10 minutes, and a new one can be sent after a minute
+
+Decided by the owner on 9 December 2026 (decision 115, which replaces decision 74). A project set up before this still holds a code expiry and an interval of 3600 seconds. Apply the change in this order:
+
+1. Run `pnpm hosted:auth <project ref>`, as under "On a hosted Supabase project". It should end with "Every setting the script sent reads back as sent.", with `smtp_max_frequency: 60`, `mailer_otp_exp: 600`, `mailer_otp_length: 10` and `rate_limit_email_sent: 20`.
+2. Only then run `supabase db push`, which applies `20261209020000_drop_reopen_code_window.sql`, and check that the trigger query under step A3 lists four triggers.
+
+If the script stops instead, for example because Supabase refuses one of the values (`rate_limit_email_sent` is the one not yet tried on a hosted project, threat 148), nothing it sent is applied: leave the migration unpushed and tell the team. The old settings then keep working as before, because the trigger that lets a second device get a code at once is still there; with the new settings that trigger does no harm either. Pushing the migration first, and then having the script refused, would leave the hour-long wait without that trigger, so a second device, and every device after "Sign out everywhere", could wait up to an hour for a code.
 
 ### USE-89: the images of deleted accounts are removed
 

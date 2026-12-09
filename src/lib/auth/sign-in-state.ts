@@ -85,9 +85,15 @@ export function codeStepView(
  */
 export const RESEND_WAIT_SECONDS = 60;
 
-/** "Send a new code" while it waits: the whole minutes left, rounded up, so 1 for the whole of a one-minute wait. */
+/**
+ * "Send a new code" while it waits: the time left as m:ss, so "1:00" right
+ * after a request, then 0:59 down to 0:01 (USE-119's design review). Whole
+ * seconds, rounded up, so the label never shows 0:00 while still waiting.
+ */
 export function resendLabel(secondsLeft: number): string {
   if (secondsLeft <= 0) return "Send a new code";
-  const minutes = Math.ceil(secondsLeft / 60);
-  return `Send a new code in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const whole = Math.ceil(secondsLeft);
+  const minutes = Math.floor(whole / 60);
+  const seconds = String(whole % 60).padStart(2, "0");
+  return `Send a new code in ${minutes}:${seconds}`;
 }
