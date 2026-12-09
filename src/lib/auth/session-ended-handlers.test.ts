@@ -181,6 +181,7 @@ describe("the capture endpoints", () => {
       },
       idDeleted: async () => false,
       fileInfo: async () => null,
+      fileSpace: async () => null,
     };
   }
   function deps(auth: CaptureContext["auth"], ended: boolean) {

@@ -4919,14 +4919,16 @@ Each account can hold 500 items, add 50 new items a day and use 25 MB for images
 
 The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7 and 8.
 
-**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Not built yet: section 3 and the space parts of sections 4 and 6, with `TYPICAL_IMPORT_BYTES` (USE-101); sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below). Not built yet: sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+
+**Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. When storage itself refuses an image's bytes (another upload took the room after the link was given), the page asks the app for a link again with the same id and size, and shows `storage_full` only if the app answers it; nothing is uploaded again.
 
 ### 0. Rules for every string
 
 * **Numbers come from the server and are never written into code.** Examples use the decided values: 500 items, 50 new items a day, 25 MB, $1.00 for the whole app. The numbers are read from `my_limits()`. The 429 body for `daily_limit` and `item_limit` also carries `limit`, and for `storage_full` it carries `limitBytes`, so that a refusal can name its number without a second read. They are the account's own numbers. The token path's fixed `message` has no number.
 * **Counts** are written as elsewhere, with grouping (`1,000`). Strings take the singular for a count of 1, as USE-82 does.
 * **`{time}`** is the reset time from `resetsAt`, or from `Retry-After` for `slow_down`. It is written as "01:00 tomorrow" or "19:00 today", in the browser's own time zone and clock style, with "today" or "tomorrow" taken from the browser's calendar. These are USE-38's rules: never "midnight", never UTC. Saving, requests and the daily count reopen exactly at that moment, so these strings say "**from** {time}". Only the AI pauses keep "until {time} at the latest", because a raised limit can end them sooner. Where the server renders first (Settings, the notices), the server leaves out the clause that holds the time, and the browser adds it.
-* **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB". Nothing is written as "0 MB". An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
+* **Sizes.** Bytes ÷ 1,048,576, because the owner decided that 25 MB is 25 × 1024 × 1024 bytes. The limit is written as a whole number ("25 MB"). Space used has one decimal place and is **rounded down** ("3.2 MB"). An amount above 0 but below 0.1 MB is written "under 0.1 MB", so space in use never looks like nothing. Exactly 0 bytes is written "0 MB", with no decimal place ("Space for images · 0 MB of 25 MB"; the designer, 9 December 2026, answering USE-101). An account over its limit shows its real amount, not clamped ("31.4 MB of 25 MB"). A no-break space goes between the number and "MB".
 * **Icons and colour.** Every state has a word and an icon. Colour never carries it alone.
   * **A wait with a known end:** the daily limit, the AI pauses, and the request limit for the day. These use the pause-circle in `pending`, as the weekly export limit does.
   * **A state that asks the person to act:** the item limit and the space limit. These use the info icon. Its text is `foreground` where it stands in for an error, and `muted` in a note.
@@ -4954,6 +4956,20 @@ The designer's spec is the comment "Design: words for the cap states" on USE-100
 
 * "Reached" stays true for an account that is already over the limit (owner answer 9). It never says "full at 500" when the account holds 612.
 * A number the reply does not carry is left out of the words, never guessed ("the daily limit of new items", "its limit of items").
+
+### 3. Storage full (`storage_full`)
+
+The refusal means "this file would pass the limit", not "you are at 25 MB". So the words say **there isn't enough space left**, and never "your space is full", unless Settings shows it full.
+
+| Where | Exact words | Icon, colour | Follows | Assistive tech |
+| -- | -- | -- | -- | -- |
+| Add sheet, image with text in the field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need, or remove the image to save just the note. | info, `foreground` | `limitBytes`, whether the field has text | Alert region, once |
+| Add sheet, image with an empty field | Couldn't save this image: there isn't enough space left for images (25 MB). Delete images you don't need to make room. | the same | the same | the same |
+| Share page | Status "Not saved". Heading **No space for this image**. Paragraph: Nothing was saved. Images can use up to 25 MB, and there isn't enough left for this one. Delete images you don't need, then share it again. Links and text can still be shared. Block: What you shared. Button: outlined "Go to your items" only | info, `foreground` | `limitBytes` | Alert, once. Focus goes to the `h1` |
+| Token reply | There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved. | | | |
+| Confirm finds no file and `my_limits()` is full (plan section 3) | The same words as above for that place | | | |
+
+* **Built in USE-101:** the last row is reached another way. The app answers `storage_full` before it gives a link, and when storage refuses the bytes the page asks for the link again, as said under "Built in USE-101" above; the confirm does not know the refused file's size, so it is not asked. Without `limitBytes` the add sheet leaves out " (25 MB)" and the share page's second sentence reads "There isn't enough space left for this image."
 
 ### 4. Import: what fits now, and continuing another day
 
@@ -5071,7 +5087,7 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 | Couldn't load | Couldn't load your limits. Check your connection and try again. Then an outlined "Try again" | |
 
 **Values and assistive tech.**
-* The space row and line 2 are left out while `files_bytes` is null, which is the case before USE-101.
+* The space row and line 2 are left out while `files_bytes` is null, which was the case before USE-101 and is now only so for a database without its migration.
 * "Full" is shown only when `files_bytes ≥ files_bytes_max`. Rounding down keeps "25.0" from showing too early.
 * The rows are a `dl` and not live. A screen reader hears "Items, Full: 500 of 500".
 

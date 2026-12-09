@@ -39,6 +39,9 @@ export type LimitReached = { outcome: "daily_limit" | "item_limit"; limit: numbe
 
 export type StoredFile = { size: number; contentType: string };
 
+/** The space the account's files use now and its limit, in bytes (USE-101). */
+export type FileSpace = { used: number; max: number };
+
 /**
  * Everything the capture core needs from whoever is saving. The core never
  * learns how the caller was authenticated. There are two contexts: the session
@@ -59,6 +62,12 @@ export type CaptureContext = {
   idDeleted(id: string): Promise<boolean>;
   /** What storage holds at this path, or null when there is no file the caller can see. */
   fileInfo(path: string): Promise<StoredFile | null>;
+  /**
+   * The space the caller's files use and its limit (USE-101), or null when
+   * it could not be read. Only for the upload link's check, which is a
+   * courtesy: the trigger on storage.objects holds the limit. Never throws.
+   */
+  fileSpace(): Promise<FileSpace | null>;
 };
 
 /** Thrown when the database or storage answers in a way capture cannot use. Carries nothing from the answer. */
@@ -162,6 +171,20 @@ export function storageSteps(supabase: SupabaseClient, timeoutMs: number): Pick<
   };
 }
 
+/**
+ * The two space columns of a database row (`my_limits` or
+ * `capture_token_space`), or null when they are not plain whole numbers.
+ * PostgREST sends a bigint as a number while it fits.
+ */
+export function fileSpaceOf(value: unknown): FileSpace | null {
+  const row = (Array.isArray(value) ? value[0] : value) as { files_bytes?: unknown; files_bytes_max?: unknown } | null | undefined;
+  const used = row?.files_bytes;
+  const max = row?.files_bytes_max;
+  if (typeof used !== "number" || typeof max !== "number") return null;
+  if (!Number.isSafeInteger(used) || !Number.isSafeInteger(max) || used < 0 || max < 0) return null;
+  return { used, max };
+}
+
 function storedSkipAi(row: unknown): boolean | null {
   const value = (row as { skip_ai?: unknown } | null)?.skip_ai;
   return typeof value === "boolean" ? value : null;
@@ -211,6 +234,17 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
       const { data, error } = await supabase.from("item_deletions").select("item_id").eq("item_id", id).abortSignal(AbortSignal.timeout(timeoutMs)).maybeSingle();
       if (error) throw new CaptureBackendError("lookup");
       return data !== null;
+    },
+
+    async fileSpace() {
+      // my_limits() answers for auth.uid() only. A failure is not passed on:
+      // the link is then signed, and storage's trigger decides.
+      try {
+        const { data, error } = await supabase.rpc("my_limits").abortSignal(AbortSignal.timeout(timeoutMs));
+        return error ? null : fileSpaceOf(data);
+      } catch {
+        return null;
+      }
     },
 
     // Signed and looked up with the user's own rights: storage applies the

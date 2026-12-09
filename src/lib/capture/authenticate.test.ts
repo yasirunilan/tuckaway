@@ -12,6 +12,7 @@ const context = (auth: CaptureContext["auth"], userId: string): CaptureContext =
   createUploadUrl: async () => "exists",
   idDeleted: async () => false,
   fileInfo: async () => null,
+  fileSpace: async () => null,
 });
 
 const SESSION_USER = "11111111-1111-4111-8111-111111111111";

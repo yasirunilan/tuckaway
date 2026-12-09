@@ -1,23 +1,52 @@
-import { localTime, type Binding, type Fit, type LimitRefusal, type MyLimits } from "./limits";
+import { localTime, spaceMayRunOut, type Binding, type Fit, type LimitRefusal, type MyLimits } from "./limits";
 
-// The words for the account's item limits, word for word from docs/DESIGN.md,
-// "Limits" (USE-102). Every number comes from the server: the reply's
-// `limit`, or `my_limits()`. None is written here. A number that is not known
-// leaves its words out rather than guessing. Times are the browser's own
-// (`localTime`), and say "from", because saving opens exactly then.
+// The words for the account's limits, word for word from docs/DESIGN.md,
+// "Limits" (USE-102 for items, USE-101 for space). Every number comes from
+// the server: the reply's `limit` or `limitBytes`, or `my_limits()`. None is
+// written here. A number that is not known leaves its words out rather than
+// guessing. Times are the browser's own (`localTime`), and say "from",
+// because saving opens exactly then.
 
 const n = (value: number) => value.toLocaleString("en-GB");
 const items = (count: number) => `${n(count)} ${count === 1 ? "item" : "items"}`;
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
 const MIB = 1_048_576;
+// Between a size and its unit, so "25 MB" never breaks across two lines.
+const NBSP = " ";
+
+/** A space limit in MB, as a whole number ("25 MB"): 25 MB is 25 x 1024 x 1024 bytes. */
+export function limitMb(bytes: number): string {
+  return `${n(Math.round(bytes / MIB))}${NBSP}MB`;
+}
+
+/**
+ * Space used in MB, one decimal place, rounded down, so a full space never
+ * shows before it is full ("3.2 MB"). Above 0 but below 0.1 MB: "under
+ * 0.1 MB", so space in use never looks like nothing. Exactly 0: "0 MB"
+ * (the designer, 9 December 2026). Never clamped to the limit.
+ */
+export function usedMb(bytes: number): string {
+  if (bytes <= 0) return `0${NBSP}MB`;
+  const tenths = Math.floor((bytes * 10) / MIB);
+  if (tenths === 0) return `under 0.1${NBSP}MB`;
+  return `${(tenths / 10).toLocaleString("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}${NBSP}MB`;
+}
 
 /** Which icon a limit state carries. `pause`: a wait with a known end. `info`: the person has to act. Never the error icon. */
 export type LimitIcon = "pause" | "info";
 
 export type TimeOptions = { timeZone?: string; locale?: string };
 
-/** The add sheet's error slot. */
-export function sheetLimitText(refusal: LimitRefusal, now: number, options: TimeOptions = {}): { icon: LimitIcon; text: string } {
+/**
+ * The add sheet's error slot. `hasText`: whether the sheet's field holds
+ * text, which an image refused for space could still be saved as a note.
+ */
+export function sheetLimitText(refusal: LimitRefusal, now: number, options: TimeOptions = {}, hasText = false): { icon: LimitIcon; text: string } {
+  if (refusal.outcome === "storage_full") {
+    const space = refusal.limitBytes === null ? "" : ` (${limitMb(refusal.limitBytes)})`;
+    const way = hasText ? "Delete images you don't need, or remove the image to save just the note." : "Delete images you don't need to make room.";
+    return { icon: "info", text: `Couldn't save this image: there isn't enough space left for images${space}. ${way}` };
+  }
   if (refusal.outcome === "daily_limit") {
     const limit = refusal.limit === null ? "the daily limit of new items" : `the daily limit of ${n(refusal.limit)} new items`;
     return { icon: "pause", text: `Couldn't save: you've reached ${limit}. You can save again from ${localTime(refusal.resetsAt, now, options)}.` };
@@ -28,6 +57,17 @@ export function sheetLimitText(refusal: LimitRefusal, now: number, options: Time
 
 /** The share page's "Not saved" state for a limit: its heading and paragraph. */
 export function shareLimitView(refusal: LimitRefusal, now: number, options: TimeOptions = {}): { icon: LimitIcon; heading: string; paragraph: string } {
+  if (refusal.outcome === "storage_full") {
+    const room =
+      refusal.limitBytes === null
+        ? "There isn't enough space left for this image."
+        : `Images can use up to ${limitMb(refusal.limitBytes)}, and there isn't enough left for this one.`;
+    return {
+      icon: "info",
+      heading: "No space for this image",
+      paragraph: `Nothing was saved. ${room} Delete images you don't need, then share it again. Links and text can still be shared.`,
+    };
+  }
   if (refusal.outcome === "daily_limit") {
     const perDay = refusal.limit === null ? "" : ` You can save ${n(refusal.limit)} new items a day.`;
     return {
@@ -64,7 +104,7 @@ export function fitNote(fit: Fit, limits: MyLimits, chosen: number, now: number,
         return {
           icon: "info",
           blocking: true,
-          text: `None of these fit. Your space for images is full: ${n(Math.round((limits.filesBytesMax ?? 0) / MIB))} MB. Delete images you don't need, then choose ${these} again.`,
+          text: `None of these fit. Your space for images is full: ${limitMb(limits.filesBytesMax ?? 0)}. Delete images you don't need, then choose ${these} again.`,
         };
     }
   }
@@ -87,16 +127,29 @@ export function fitNote(fit: Fit, limits: MyLimits, chosen: number, now: number,
   };
 }
 
+/**
+ * The note under the fit note when the space left for images may not hold
+ * `images` more at a typical size (`spaceMayRunOut`), or null. It does not
+ * change what is imported: the import stops and says so if the space fills.
+ */
+export function spaceNote(limits: MyLimits, images: number): { icon: LimitIcon; text: string } | null {
+  if (!spaceMayRunOut(limits, images) || limits.filesBytes === null || limits.filesBytesMax === null) return null;
+  return {
+    icon: "info",
+    text: `Your space for images has ${usedMb(limits.filesBytesMax - limits.filesBytes)} of ${limitMb(limits.filesBytesMax)} left, which may not hold all of these. If it fills, the import stops and says so.`,
+  };
+}
+
 /** What a limit stopped an import with: the counts as the end state shows them. */
 export type StopCounts = { total: number; saved: number; left: number };
 
 export type LimitEnd = {
-  /** `daily`: pause-circle, "Done for today", in `pending`. `items`: the stop icon, "Stopped", in `foreground`. */
+  /** `daily`: pause-circle, "Done for today", in `pending`. `items`: the stop icon, "Stopped", in `foreground`, for the item limit and the space limit alike. */
   kind: "daily" | "items";
   status: string;
   heading: string;
   paragraph: string;
-  /** Said once: politely for the daily limit, as an alert for the item limit. */
+  /** Said once: politely for the daily limit, as an alert for the item and space limits. */
   announcement: string;
 };
 
@@ -124,8 +177,17 @@ export function limitEnd(stop: LimitRefusal, counts: StopCounts, now: number, op
       announcement: `Import done for today. ${progress}`,
     };
   }
-  const limit = stop.limit === null ? "its limit of items" : `its limit of ${items(stop.limit)}`;
   const rest = none ? `the ${images(counts.left)}` : `the other ${n(counts.left)}`;
+  if (stop.outcome === "storage_full") {
+    return {
+      kind: "items",
+      status: "Stopped",
+      heading,
+      paragraph: `There isn't enough space left for images, so ${rest} ${one ? "wasn't" : "weren't"} imported. To import ${one ? "it" : "them"}, delete images you don't need, then open Import and choose the same images.${skipped}`,
+      announcement: `Import stopped. ${progress} No space left for images.`,
+    };
+  }
+  const limit = stop.limit === null ? "its limit of items" : `its limit of ${items(stop.limit)}`;
   return {
     kind: "items",
     status: "Stopped",
@@ -135,15 +197,27 @@ export function limitEnd(stop: LimitRefusal, counts: StopCounts, now: number, op
   };
 }
 
-/** Settings' "Limits" rows: a label and its value. At or over a limit the value says so in a word, not a colour. */
+/**
+ * Settings' "Limits" rows: a label and its value. At or over a limit the
+ * value says so in a word, not a colour. The space row is left out while
+ * the space is not known.
+ */
 export function limitRows(limits: MyLimits): { label: string; value: string }[] {
   const itemsValue = `${n(limits.items)} of ${n(limits.itemsMax)}`;
   const todayValue = `${n(limits.itemsToday)} of ${n(limits.itemsPerDay)}`;
-  return [
+  const rows = [
     { label: "Items", value: limits.items >= limits.itemsMax ? `Full: ${itemsValue}` : itemsValue },
     { label: "New items today", value: limits.itemsToday >= limits.itemsPerDay ? `Reached: ${todayValue}` : todayValue },
   ];
+  if (limits.filesBytes !== null && limits.filesBytesMax !== null) {
+    const spaceValue = `${usedMb(limits.filesBytes)} of ${limitMb(limits.filesBytesMax)}`;
+    rows.push({ label: "Space for images", value: limits.filesBytes >= limits.filesBytesMax ? `Full: ${spaceValue}` : spaceValue });
+  }
+  return rows;
 }
+
+/** Settings' second line under the rows, shown with the space row only. */
+export const SPACE_LINE = "Space for images counts images still uploading or not yet saved. Links and notes don't use it. Deleting an image frees its space at once.";
 
 /** Settings' line under the rows. The server renders the first sentence; the browser adds the time. */
 export const DAILY_COUNT_LINE = "New items today counts everything saved, imported or added with a token, including items deleted since.";

@@ -116,9 +116,9 @@ describe("openTokenContext", () => {
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
   });
 
-  it("offers insert, upload link, file lookup and the deleted-id check, and nothing else", async () => {
+  it("offers insert, upload link, file lookup, the deleted-id check and the space read, and nothing else", async () => {
     const ctx = await open();
-    expect(Object.keys(ctx!).sort()).toEqual(["auth", "createUploadUrl", "fileInfo", "idDeleted", "insertItem", "userId"]);
+    expect(Object.keys(ctx!).sort()).toEqual(["auth", "createUploadUrl", "fileInfo", "fileSpace", "idDeleted", "insertItem", "userId"]);
   });
 
   it("asks whether an id was deleted with the hash and the id only, never a user (USE-45)", async () => {
@@ -140,6 +140,24 @@ describe("openTokenContext", () => {
     const failure = await ctx!.idDeleted(ID).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(CaptureBackendError);
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+
+  it("reads the owner's space with the hash only, never a user (USE-101)", async () => {
+    const ctx = await open();
+    calls = [];
+    replies.capture_token_space = { data: [{ files_bytes: 1234, files_bytes_max: 26214400 }], error: null };
+    expect(await ctx!.fileSpace()).toEqual({ used: 1234, max: 26214400 });
+    expect(calls).toEqual([{ name: "capture_token_space", args: { p_token_hash: HASH } }]);
+  });
+
+  it.each([
+    ["an error", { data: null, error: { message: SENTINEL } }],
+    ["no row (a token revoked since)", { data: [], error: null }],
+    ["a size that is not a whole number", { data: [{ files_bytes: "12", files_bytes_max: 26214400 }], error: null }],
+  ])("answers null, never throws, on %s from the space read", async (_name, reply) => {
+    const ctx = await open();
+    replies.capture_token_space = reply;
+    expect(await ctx!.fileSpace()).toBeNull();
   });
 });
 

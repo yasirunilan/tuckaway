@@ -711,8 +711,18 @@ describe("the limits section (USE-102)", () => {
     expect(html).toContain(">Reached: 50 of 50</dd>");
   });
 
-  it("leaves out the space row until USE-101 fills it", () => {
+  it("leaves out the space row and its line while the space is not known", () => {
     expect(render(initialTokenScreen([]))).not.toContain("Space for images");
+  });
+
+  it("shows the space for images third, its line under the count line, and Full in a word at the limit (USE-101)", () => {
+    const max = 25 * 1024 * 1024;
+    const html = render(initialTokenScreen([]), { limits: { ...LIMITS, filesBytes: Math.floor(3.29 * 1024 * 1024), filesBytesMax: max } });
+    expect(html).toMatch(/>New items today<\/dt>.*>Space for images<\/dt><dd[^>]*>3\.2 MB of 25 MB<\/dd>/s);
+    const line = ">Space for images counts images still uploading or not yet saved. Links and notes don&#x27;t use it. Deleting an image frees its space at once.</p>";
+    expect(html).toContain(line);
+    expect(html.indexOf("including items deleted since.")).toBeLessThan(html.indexOf(line));
+    expect(render(initialTokenScreen([]), { limits: { ...LIMITS, filesBytes: max, filesBytesMax: max } })).toContain(">Full: 25.0 MB of 25 MB</dd>");
   });
 
   it("couldn't load: the message and Try again, never made-up numbers", () => {

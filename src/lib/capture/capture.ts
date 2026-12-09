@@ -1,4 +1,6 @@
-import type { CaptureContext, LimitReached, NewItem } from "./context";
+import { fitsInSpace } from "@/lib/limits/limits";
+
+import { CaptureBackendError, type CaptureContext, type LimitReached, type NewItem } from "./context";
 import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type UploadInput } from "./schema";
 
 export type CaptureResult =
@@ -10,7 +12,9 @@ export type CaptureResult =
 export type ReserveResult =
   | { outcome: "reserved"; id: string; upload: { url: string; method: "PUT"; contentType: ImageType } }
   | { outcome: "upload_exists" }
-  | { outcome: "conflict" };
+  | { outcome: "conflict" }
+  /** The image would take the account past its space (USE-101). `limitBytes`: that space. */
+  | { outcome: "storage_full"; limitBytes: number };
 
 /**
  * Where an image lives. Every part comes from the server: the folder is the
@@ -64,7 +68,9 @@ export async function captureItem(
 /**
  * First step of saving an image: hand out a link for one upload. Nothing is
  * saved. The declared size is only a courtesy check; storage enforces the real
- * limit when the bytes arrive, and `captureItem` checks what was stored.
+ * limits when the bytes arrive (the bucket's file size, and the account's
+ * space through the trigger on storage.objects), and `captureItem` checks
+ * what was stored.
  */
 export async function reserveUpload(
   ctx: CaptureContext,
@@ -76,7 +82,30 @@ export async function reserveUpload(
   // would be left in storage with no item (threats 46 and 115). Only an id
   // the client chose can be one.
   if (input.id !== undefined && (await ctx.idDeleted(id))) return { outcome: "conflict" };
-  const signed = await ctx.createUploadUrl(imagePath(ctx.userId, id, input.contentType));
+
+  const full = async (): Promise<ReserveResult | null> => {
+    const space = await ctx.fileSpace();
+    return space !== null && !fitsInSpace(space, input.size) ? { outcome: "storage_full", limitBytes: space.max } : null;
+  };
+
+  let signed: Awaited<ReturnType<CaptureContext["createUploadUrl"]>>;
+  try {
+    signed = await ctx.createUploadUrl(imagePath(ctx.userId, id, input.contentType));
+  } catch (error) {
+    // Storage tests its rules when it signs, and its trigger refuses an
+    // account already at its limit. Read again, that is space, not a fault.
+    if (error instanceof CaptureBackendError) {
+      const refused = await full();
+      if (refused) return refused;
+    }
+    throw error;
+  }
+  // Before the space is looked at: a file already uploaded for this id is
+  // counted in the space used, and its confirm must still go through.
   if (signed === "exists") return { outcome: "upload_exists" };
+  // An image that cannot fit gets no link. The link signed above is dropped
+  // unused: a link stores nothing.
+  const refused = await full();
+  if (refused) return refused;
   return { outcome: "reserved", id, upload: { url: signed.url, method: "PUT", contentType: input.contentType } };
 }

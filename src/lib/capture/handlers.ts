@@ -59,6 +59,8 @@ const HTTP_MESSAGES = {
   // the reply's `limit` and `resetsAt` (docs/DESIGN.md, "Limits").
   daily_limit: "This account has reached its daily limit of new items. Try again after the time in resetsAt.",
   item_limit: "This account has reached its limit of items. Delete items in Tuckaway to save more.",
+  // USE-101. The app's own pages show their own words, with the space from `limitBytes`.
+  storage_full: "There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved.",
   server_error: "The item could not be saved. Try again.",
 } as const;
 
@@ -290,6 +292,12 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
       // The same reply as the save gives for this id, so it says nothing new.
       deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
       return refuse(409, "id_conflict");
+    }
+    if (result.outcome === "storage_full") {
+      // 429 with the account's own space, so a page can name it (USE-101).
+      // No Retry-After: only deleting makes room, and no client retries it.
+      deps.log({ event: "upload_reserve", kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
+      return reply(429, { error: "storage_full", message: HTTP_MESSAGES.storage_full, limitBytes: result.limitBytes });
     }
     deps.log({ event: "upload_reserve", itemId: result.id, kind: "image", auth: ctx.auth, outcome: result.outcome, ms: ms() });
     return reply(200, { id: result.id, upload: result.upload });

@@ -13,7 +13,7 @@ import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished,
 import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match, type Plan } from "@/lib/import/state";
 import { getMyLimits } from "@/lib/limits/actions";
 import { importFit, planStop, type Fit, type MyLimits } from "@/lib/limits/limits";
-import { fitNote } from "@/lib/limits/words";
+import { fitNote, spaceNote } from "@/lib/limits/words";
 import { getSkipAiByDefault } from "@/lib/settings/manage";
 import { callServer } from "@/lib/tokens/call";
 
@@ -70,17 +70,36 @@ type Props = {
  * the import starts with. Null when the limits are not known: then nothing is
  * said before starting, and a refusal part of the way stops the import.
  */
-type FitNow = { fit: Fit; note: ReturnType<typeof fitNote>; plan: Plan | null };
+type FitNow = { fit: Fit; note: ReturnType<typeof fitNote>; space: ReturnType<typeof spaceNote>; plan: Plan | null };
 
-/** Exported for tests. */
+/**
+ * Exported for tests. `space` is the note that the space left for images
+ * may not hold the images imported now (USE-101); it changes nothing that is
+ * imported, and is left out when nothing can be.
+ */
 export function fitNow(limits: MyLimits | null, wanted: number, now: number): FitNow | null {
   if (!limits || wanted <= 0) return null;
   const fit = importFit(limits, wanted);
   const stop = planStop(limits, fit.binding);
-  return { fit, note: fitNote(fit, limits, wanted, now), plan: stop && fit.fits > 0 ? { room: fit.fits, stop } : null };
+  return {
+    fit,
+    note: fitNote(fit, limits, wanted, now),
+    space: fit.fits > 0 ? spaceNote(limits, fit.fits) : null,
+    plan: stop && fit.fits > 0 ? { room: fit.fits, stop } : null,
+  };
 }
 
 const FIT_NOTE_ID = "import-fit-note";
+const SPACE_NOTE_ID = "import-space-note";
+
+/** The note that the space for images may run out (docs/DESIGN.md, "Limits", section 4). Exported for tests. */
+export function SpaceNoteLine({ note }: { note: NonNullable<FitNow["space"]> }) {
+  return (
+    <Note id={SPACE_NOTE_ID} icon={<InfoIcon />} tone="muted">
+      {note.text}
+    </Note>
+  );
+}
 
 /** The note before starting when not every image fits (docs/DESIGN.md, "Limits", section 4). Exported for tests. */
 export function FitNoteLine({ note }: { note: NonNullable<FitNow["note"]> }) {
@@ -579,8 +598,10 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
   const usable = fit ? fit.fit.fits : (importCount(choice) ?? 0);
   // With no Import button, the summary line carries the note, so it is heard when focus lands there.
   const summaryNotes = [choice.kind !== "ok" || choice.unusable > 0 ? "import-chosen-note" : null, blocked ? FIT_NOTE_ID : null].filter(Boolean).join(" ");
-  // The fit note, then the estimate note, in that order (USE-102).
-  const buttonNotes = [fitNote ? FIT_NOTE_ID : null, note ? START_NOTE_ID : null].filter(Boolean).join(" ");
+  // The space note (USE-101) shows only when something is imported now.
+  const spaceNote = blocked ? null : (fit?.space ?? null);
+  // The fit note, then the space note, then the estimate note, in that order (USE-102, USE-101).
+  const buttonNotes = [fitNote ? FIT_NOTE_ID : null, spaceNote ? SPACE_NOTE_ID : null, note ? START_NOTE_ID : null].filter(Boolean).join(" ");
   return (
     <div className="mt-6">
       <p
@@ -612,6 +633,11 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
       {choice.kind === "ok" && fitNote ? (
         <div className="mt-3">
           <FitNoteLine note={fitNote} />
+        </div>
+      ) : null}
+      {choice.kind === "ok" && spaceNote ? (
+        <div className="mt-3">
+          <SpaceNoteLine note={spaceNote} />
         </div>
       ) : null}
       {choice.kind === "ok" && note && !blocked ? (
@@ -679,7 +705,8 @@ export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withE
   const total = fit ? fit.fit.fits : wanted;
   // "Also import the 12 that weren't in it" changes the count, so the number can change.
   const note = total > 0 ? noteFor(!record.skipAi && record.analysisStopped !== true, total) : null;
-  const buttonNotes = [fitNote ? FIT_NOTE_ID : null, note ? START_NOTE_ID : null].filter(Boolean).join(" ");
+  const spaceNote = total > 0 ? (fit?.space ?? null) : null;
+  const buttonNotes = [fitNote ? FIT_NOTE_ID : null, spaceNote ? SPACE_NOTE_ID : null, note ? START_NOTE_ID : null].filter(Boolean).join(" ");
   // The analyze note follows the import's images, those that join included (USE-88).
   const importImages = entriesOf(record).length + (withExtras && extrasFit ? extras : 0);
   // The lines of the two screens below follow the images chosen (USE-83).
@@ -772,6 +799,7 @@ export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withE
       <div className="mt-4 flex flex-col gap-2">
         <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted count={importImages} />
         {fitNote ? <FitNoteLine note={fitNote} /> : null}
+        {spaceNote ? <SpaceNoteLine note={spaceNote} /> : null}
         {note ? <StartNoteLine note={note} id={START_NOTE_ID} /> : null}
       </div>
       <div className={BUTTONS}>

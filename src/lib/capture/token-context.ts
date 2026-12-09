@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
 
-import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, storageSteps, type CaptureContext } from "./context";
+import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, fileSpaceOf, storageSteps, type CaptureContext } from "./context";
 
 // Capture for a request that carries a capture token. A token is not a
 // database session, so this is one of the two places outside the worker that
@@ -17,9 +17,11 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, storageSteps, 
 //   * storage calls are made only for a path inside the folder of the user
 //     that `verify_capture_token` returned for this hash.
 //
-// The client never leaves this module, and the context offers three things
-// only: insert one item, sign one upload link, look one file up. It cannot
-// read, list, change or delete anything.
+// The client never leaves this module, and the context offers these things
+// only: insert one item, sign one upload link, look one file up, ask whether
+// an id is one of the owner's deleted items, and read the owner's space used
+// and its limit (two numbers, USE-101). It cannot read item content, list,
+// change or delete anything.
 
 // The same as the 50 new items a day every account may add however it saves
 // (USE-102), sized for many accounts: the owner's decision of 9 December 2026
@@ -169,6 +171,18 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
     async fileInfo(path) {
       if (!ownFolder(path)) throw new CaptureBackendError("file_info");
       return storage.fileInfo(path);
+    },
+
+    async fileSpace() {
+      // The owner comes from the token inside the database, never from here.
+      // A failure is not passed on: the link is then signed, and storage's
+      // trigger decides.
+      try {
+        const { data, error } = await client.rpc("capture_token_space", { p_token_hash: tokenHash }).abortSignal(AbortSignal.timeout(timeoutMs));
+        return error ? null : fileSpaceOf(data);
+      } catch {
+        return null;
+      }
     },
   };
 }

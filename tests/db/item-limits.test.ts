@@ -390,7 +390,8 @@ describe("my_limits", () => {
     const { data, error } = await a.client.rpc("my_limits");
     expect(error).toBeNull();
     expect(data).toHaveLength(1);
-    expect(data[0]).toMatchObject({ items: 7, items_max: limits.itemsMax, items_today: 3, items_per_day: limits.perDay, files_bytes: null, files_bytes_max: null });
+    // The space columns, filled since USE-101, are tested in tests/db/file-limit.test.ts.
+    expect(data[0]).toMatchObject({ items: 7, items_max: limits.itemsMax, items_today: 3, items_per_day: limits.perDay, files_bytes: expect.any(Number), files_bytes_max: 26214400 });
     const resets = Date.parse(data[0].resets_at);
     const midnight = new Date();
     midnight.setUTCHours(24, 0, 0, 0);

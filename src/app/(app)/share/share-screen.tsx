@@ -6,7 +6,7 @@ import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ListItem } from "@/lib/items/summary";
-import type { LimitRefusal } from "@/lib/limits/limits";
+import { isLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 import { shareLimitView } from "@/lib/limits/words";
 import { safeHttpUrl } from "@/lib/items/url";
 import { shrinkImage } from "@/lib/save/shrink";
@@ -92,8 +92,8 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, entry.previewUrl), skipAi: result.skipAi, at });
       return;
     }
-    if (result.outcome === "daily_limit" || result.outcome === "item_limit") {
-      // Another try cannot pass it today, or before items are deleted: the words say to share it again.
+    if (isLimitRefusal(result)) {
+      // Another try cannot pass it today, or before items or images are deleted: the words say to share it again.
       await deleteEntry(storage, shareId);
       setPhase({ name: "limited", refusal: result, at: Date.now() });
       return;

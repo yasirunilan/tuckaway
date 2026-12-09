@@ -259,6 +259,7 @@ describe("the rest of the schema", () => {
     "ai_check_app",
     "capture_id_deleted",
     "capture_token_limits",
+    "capture_token_space",
     "capture_with_token",
     "claim_embed_jobs",
     "claim_image_cleanups",
@@ -299,6 +300,19 @@ describe("the rest of the schema", () => {
     expect(triggers.map((row) => ({ ...row }))).toEqual([
       { name: "refuse_account_password", function: "private.refuse_account_password()" },
     ]);
+  });
+
+  // USE-101: the account's space for files, held where storage records every
+  // file it keeps (tests/db/file-limit.test.ts). The storage service's own
+  // triggers on the table are its business and not listed.
+  it("has exactly the reviewed trigger of ours on storage's files", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid join pg_namespace n on n.oid = p.pronamespace
+      where t.tgrelid = 'storage.objects'::regclass and not t.tgisinternal and n.nspname not in ('storage')
+      order by 1`;
+    expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([{ name: "items_file_limit", function: "private.file_limit_check()" }]);
+    expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
   });
 
   // USE-119: a Google identity only for an address Google is authoritative

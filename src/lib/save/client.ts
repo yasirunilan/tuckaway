@@ -1,6 +1,6 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { safeStorageUrl } from "@/lib/items/url";
-import { parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
+import { isLimitRefusal, parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 
 // How the add box saves, from the browser. It goes through the same two
 // endpoints as every other way of saving, so the checks live in one place and
@@ -57,7 +57,8 @@ function post(fetcher: Fetcher, path: string, body: unknown, owner: string | nul
  *   request would get the same answer. A 409 `id_conflict` is one of these.
  * - `refused`: said no for now (a conflict, too many requests); trying again
  *   can work. A 429 that names one of the account's limits is not this: it
- *   comes back as `daily_limit` or `item_limit` (USE-102).
+ *   comes back as `daily_limit` or `item_limit` (USE-102), or as
+ *   `storage_full` (USE-101).
  * - `server`: the server or storage failed.
  * - `failed`: no usable answer arrived, so the connection is the likely cause.
  */
@@ -78,7 +79,7 @@ export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcom
 export type SaveFailure = Exclude<SaveOutcome, "saved"> | LimitRefusal;
 
 export function failureOf(result: Exclude<SaveResult, { outcome: "saved" }>): SaveFailure {
-  return result.outcome === "daily_limit" || result.outcome === "item_limit" ? result : result.outcome;
+  return isLimitRefusal(result) ? result : result.outcome;
 }
 
 function refusalOf(status: number, code: unknown): Exclude<SaveOutcome, "saved"> {
@@ -127,6 +128,25 @@ async function resultOf(response: Response): Promise<SaveResult> {
   return { outcome: refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined) };
 }
 
+/**
+ * After storage refused an upload: whether it was the account's space.
+ * Storage's own reply does not say so in words the app can rely on, so the
+ * app is asked the same question again with the same id and size. A
+ * `storage_full` answer is the reason (another upload took the room between
+ * the link and the bytes); any other answer, a new link included, is dropped
+ * and the upload's own failure stands. Nothing is uploaded again here.
+ */
+async function spaceRefusal(fetcher: Fetcher, reserve: Record<string, unknown>, owner: string | null): Promise<LimitRefusal | null> {
+  try {
+    const asked = await post(fetcher, UPLOAD_PATH, reserve, owner);
+    if (asked.status !== 429) return null;
+    const limit = await limitOf(asked);
+    return limit?.outcome === "storage_full" ? limit : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `skipAi` goes in the body only when it was given. */
 function withSkipAi(body: Record<string, unknown>, skipAi: boolean | undefined): Record<string, unknown> {
   return skipAi === undefined ? body : { ...body, skipAi };
@@ -150,7 +170,8 @@ export async function saveText(fetcher: Fetcher, input: TextSave, owner: string 
  */
 export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase: string, owner: string | null = null): Promise<SaveResult> {
   try {
-    const reserved = await post(fetcher, UPLOAD_PATH, { id: input.id, contentType: input.contentType, size: input.blob.size }, owner);
+    const reserve = { id: input.id, contentType: input.contentType, size: input.blob.size };
+    const reserved = await post(fetcher, UPLOAD_PATH, reserve, owner);
     if (reserved.status === 200) {
       const reply = (await reserved.json()) as { upload?: { url?: unknown; method?: unknown } } | null;
       const target = safeStorageUrl(reply?.upload?.url, storageBase);
@@ -164,8 +185,14 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, storageBase:
       });
       // Storage's own 401 says nothing about the app's session.
       // A link that storage no longer honours is replaced by the next try.
-      if (!uploaded.ok) return { outcome: uploaded.status === 401 || uploaded.status === 403 ? "refused" : refusalOf(uploaded.status, undefined) };
+      if (uploaded.status === 401 || uploaded.status === 403) return { outcome: "refused" };
+      if (!uploaded.ok) return (await spaceRefusal(fetcher, reserve, owner)) ?? { outcome: refusalOf(uploaded.status, undefined) };
     } else {
+      // The account's space for images (USE-101): never retried by itself.
+      if (reserved.status === 429) {
+        const limit = await limitOf(reserved);
+        if (limit) return limit;
+      }
       // 409 with `upload_exists`: an earlier try already uploaded the file and
       // only the last step was lost. Anything else is the end of this attempt.
       const code = reserved.status === 409 ? await errorCode(reserved) : undefined;

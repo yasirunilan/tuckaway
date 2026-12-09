@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
 import { authenticate } from "./authenticate";
-import { CaptureBackendError, CaptureRefused, type CaptureContext, type LimitReached, type NewItem, type StoredFile } from "./context";
+import { CaptureBackendError, CaptureRefused, type CaptureContext, type FileSpace, type LimitReached, type NewItem, type StoredFile } from "./context";
 import { handleCapture, handleCaptureRequest, handleUpload, MAX_BODY_BYTES, type CaptureDeps } from "./handlers";
 import { createCaptureLogger } from "./log";
 
@@ -14,6 +14,8 @@ const HOST = "tuckaway.example";
 const ORIGIN = `https://${HOST}`;
 const SENTINEL = "SENTINEL-7f3a9c";
 const OTHER_ID = "4a3d2b65-0c2f-4d8b-9e3a-7b6c5d4e3f2a";
+/** The fake's space for images: a test value, not the deployment's number. */
+const SPACE_MAX = 1_000_000;
 
 /** An in-memory stand-in for the database and storage, as one user sees them. */
 function fakeBackend() {
@@ -30,6 +32,9 @@ function fakeBackend() {
   const expired = new Set<string>();
   /** Owners at one of their limits (USE-102), and what the database answers them. */
   const limits = new Map<string, LimitReached>();
+  /** Each owner's space used and its limit (USE-101). Absent: nothing used. */
+  const space = new Map<string, FileSpace>();
+  let spaceUnreadable = false;
   let failing = false;
   // The owners whose "Don't analyze new items" is on. The database fills a
   // missing skip_ai from it; the fake does the same in what it answers.
@@ -57,6 +62,9 @@ function fakeBackend() {
     async createUploadUrl(path) {
       if (failing) throw new Error(`storage said: ${SENTINEL}`);
       if (files.has(path)) return "exists";
+      // Storage's trigger refuses to sign for an account already at its limit (USE-101).
+      const own = space.get(userId);
+      if (own && own.used >= own.max) throw new CaptureBackendError("sign");
       signed.push(path);
       return { url: `https://storage.invalid/upload/${path}?token=t` };
     },
@@ -67,9 +75,28 @@ function fakeBackend() {
     async fileInfo(path) {
       return files.get(path) ?? null;
     },
+    async fileSpace() {
+      // As my_limits(): unreadable is null, never an error.
+      if (failing || spaceUnreadable) return null;
+      return space.get(userId) ?? { used: 0, max: SPACE_MAX };
+    },
   });
 
-  return { items, files, signed, imports, fullImports, settingOn, deleted, expired, limits, context, fail: () => (failing = true) };
+  return {
+    items,
+    files,
+    signed,
+    imports,
+    fullImports,
+    settingOn,
+    deleted,
+    expired,
+    limits,
+    space,
+    context,
+    fail: () => (failing = true),
+    spaceUnreadable: () => (spaceUnreadable = true),
+  };
 }
 
 let backend: ReturnType<typeof fakeBackend>;
@@ -970,6 +997,79 @@ describe("the account's limits (USE-102)", () => {
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
     expect(response.headers.get("retry-after")).toBe("9000");
+  });
+});
+
+describe("the account's space for images (USE-101)", () => {
+  const path = `${USER}/${ID}.png`;
+
+  it("gives no link for an image that would pass the space: 429 storage_full with the limit, no Retry-After", async () => {
+    backend.space.set(USER, { used: SPACE_MAX - 10, max: SPACE_MAX });
+    const response = await upload({ contentType: "image/png", size: 11, id: ID });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({
+      error: "storage_full",
+      message: "There isn't enough space left in this account for this image. Delete images in Tuckaway to make room. Links and notes can still be saved.",
+      limitBytes: SPACE_MAX,
+    });
+    expect(response.headers.get("retry-after")).toBeNull();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ event: "upload_reserve", outcome: "storage_full" });
+  });
+
+  it("gives a link for an image that exactly fills the space", async () => {
+    backend.space.set(USER, { used: SPACE_MAX - 10, max: SPACE_MAX });
+    const response = await upload({ contentType: "image/png", size: 10, id: ID });
+    expect(response.status).toBe(200);
+    expect((await response.json()).upload.url).toContain(path);
+  });
+
+  it("answers storage_full, not a server error, when storage refuses to sign for an account already at its limit", async () => {
+    backend.space.set(USER, { used: SPACE_MAX, max: SPACE_MAX });
+    const response = await upload({ contentType: "image/png", size: 1, id: ID });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: SPACE_MAX });
+  });
+
+  it("still answers a sign failure that is not space as a server error", async () => {
+    backend.space.set(USER, { used: SPACE_MAX, max: SPACE_MAX });
+    // Storage refuses, and the space read again shows room: not the space.
+    deps = {
+      ...deps,
+      authenticate: async () => ({ ...backend.context(USER), fileSpace: async () => ({ used: 0, max: SPACE_MAX }) }),
+    };
+    await expectRefused(await upload({ contentType: "image/png", size: 1, id: ID }), 500, "server_error");
+  });
+
+  it("still answers upload_exists for a file already uploaded, though it is counted in the space used", async () => {
+    // The file of an earlier try whose confirm was lost: its own bytes must not refuse it.
+    backend.files.set(path, { size: 10, contentType: "image/png" });
+    backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
+    await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+  });
+
+  it("signs the link when the space can't be read: storage's trigger decides", async () => {
+    backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
+    backend.spaceUnreadable();
+    expect((await upload({ contentType: "image/png", size: 10, id: ID })).status).toBe(200);
+  });
+
+  it("counts only the caller's own space: another account at its limit changes nothing", async () => {
+    backend.space.set(OTHER, { used: SPACE_MAX, max: SPACE_MAX });
+    expect((await upload({ contentType: "image/png", size: 10, id: ID })).status).toBe(200);
+  });
+
+  it("gives a token's request the same answer", async () => {
+    deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
+    backend.space.set(OTHER, { used: SPACE_MAX, max: SPACE_MAX });
+    const response = await upload({ contentType: "image/png", size: 5 }, { headers: { origin: null } });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: SPACE_MAX });
+  });
+
+  it("still saves links and notes for an account whose space is full", async () => {
+    backend.space.set(USER, { used: SPACE_MAX, max: SPACE_MAX });
+    expect((await capture({ kind: "note", note: "still fits", id: ID })).status).toBe(201);
   });
 });
 

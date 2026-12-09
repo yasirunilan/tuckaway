@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { saveImage, saveText, type Fetcher, type ImageSave, type SaveResult } from "./client";
+import { failureOf, saveImage, saveText, type Fetcher, type ImageSave, type SaveResult } from "./client";
 import { fitWithin } from "./shrink";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
@@ -193,17 +193,51 @@ describe("saveImage", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("does not confirm when the upload was refused", async () => {
-    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 413 })]);
+  it("does not confirm when the upload was refused, and only asks the app whether it was the space (USE-101)", async () => {
+    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 413 }), reserved()]);
     expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("rejected");
-    expect(calls).toHaveLength(2);
+    // The third call asks for a link again, with the same id and size; nothing is uploaded or confirmed.
+    expect(calls.map((call) => call.url)).toEqual(["/api/capture/upload", UPLOAD_URL, "/api/capture/upload"]);
+    expect(calls[2].body).toEqual(calls[0].body);
   });
 
   it("does not take storage's own 401 for the end of the app's session", async () => {
     const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 401 })]);
     expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("refused");
     expect(calls).toHaveLength(2);
-    expect(await outcome(saveImage(fakeFetch([reserved(), new Response(null, { status: 503 })]).fetcher, image, STORAGE))).toBe("server");
+    expect(await outcome(saveImage(fakeFetch([reserved(), new Response(null, { status: 503 }), reserved()]).fetcher, image, STORAGE))).toBe("server");
+  });
+
+  it("keeps the upload's own failure when the question about space gets no answer", async () => {
+    const { fetcher } = fakeFetch([reserved(), new Response(null, { status: 500 }), new Error("offline")]);
+    expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("server");
+  });
+
+  describe("the account's space for images (USE-101)", () => {
+    const full = () => json(429, { error: "storage_full", message: "m", limitBytes: 26214400 });
+
+    it("is told storage_full with the space when no link is given, and uploads nothing", async () => {
+      const { fetcher, calls } = fakeFetch([full()]);
+      expect(await saveImage(fetcher, image, STORAGE)).toEqual({ outcome: "storage_full", limitBytes: 26214400 });
+      expect(calls).toHaveLength(1);
+    });
+
+    it("names storage_full when storage refused the bytes because another upload took the room", async () => {
+      // Storage's 500 says nothing the app relies on; the app's answer to the same question does.
+      const { fetcher, calls } = fakeFetch([reserved(), json(500, { statusCode: "500", error: "DatabaseError" }), full()]);
+      expect(await saveImage(fetcher, image, STORAGE)).toEqual({ outcome: "storage_full", limitBytes: 26214400 });
+      expect(calls).toHaveLength(3);
+    });
+
+    it("never tries the upload again, even when the second answer is a new link", async () => {
+      const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 500 }), reserved()]);
+      expect(await outcome(saveImage(fetcher, image, STORAGE))).toBe("server");
+      expect(calls.filter((call) => call.url === UPLOAD_URL)).toHaveLength(1);
+    });
+
+    it("is a limit, not a failure to try again", () => {
+      expect(failureOf({ outcome: "storage_full", limitBytes: null })).toEqual({ outcome: "storage_full", limitBytes: null });
+    });
   });
 
   it("names the account to the app and never to storage", async () => {
