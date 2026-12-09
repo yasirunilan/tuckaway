@@ -21,9 +21,11 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, storageSteps, 
 // only: insert one item, sign one upload link, look one file up. It cannot
 // read, list, change or delete anything.
 
-// The same as the 50 new items a day every account will be allowed to save
-// (planned, USE-102), sized for many accounts: the owner's decision of
-// 9 December 2026 (USE-117). It was 500 for one owner.
+// The same as the 50 new items a day every account may add however it saves
+// (USE-102), sized for many accounts: the owner's decision of 9 December 2026
+// (USE-117). It was 500 for one owner. A setting lower than the daily item
+// limit stops token saves first; a higher one never binds, because the
+// database refuses the save at the daily item limit.
 export const DEFAULT_DAILY_CAP = 50;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -102,6 +104,22 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
   // path from `userId` already; a path that fails here is a fault in the caller.
   const ownFolder = (path: string) => isInOwnFolder(userId, path);
 
+  /**
+   * The number a limit refusal names (USE-102), asked only after a refusal.
+   * The owner comes from the token inside the database. Null when it cannot
+   * be read: the refusal stands without it.
+   */
+  async function tokenLimit(which: "daily_limit" | "item_limit"): Promise<number | null> {
+    try {
+      const { data, error } = await client.rpc("capture_token_limits", { p_token_hash: tokenHash }).abortSignal(AbortSignal.timeout(timeoutMs));
+      const row = (Array.isArray(data) ? data[0] : data) as { items_max?: unknown; items_per_day?: unknown } | null | undefined;
+      const value = which === "daily_limit" ? row?.items_per_day : row?.items_max;
+      return !error && typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     auth: "token",
     userId,
@@ -126,7 +144,10 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
         .abortSignal(AbortSignal.timeout(timeoutMs));
       if (error) throw new CaptureBackendError("insert");
       // Revoked since the request was let in, or over today's ceiling.
-      if (data === "unauthorized" || data === "over_limit") throw new CaptureRefused(data);
+      if (data === "unauthorized") throw new CaptureRefused(data);
+      // The token's own ceiling, lower than the account's daily limit: the reply names it.
+      if (data === "over_limit") throw new CaptureRefused(data, dailyCap);
+      if (data === "daily_limit" || data === "item_limit") return { outcome: data, limit: await tokenLimit(data) };
       const outcome = INSERT_RESULTS.find((known) => known === data);
       if (!outcome) throw new CaptureBackendError("insert");
       // A token's holder is never told what was stored: it would tell them the owner's setting.

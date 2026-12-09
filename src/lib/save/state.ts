@@ -2,7 +2,7 @@ import type { ListItem } from "@/lib/items/summary";
 
 import { rankOf } from "@/lib/settings/version";
 
-import type { SaveOutcome } from "./client";
+import type { SaveFailure } from "./client";
 import type { ShrunkImage } from "./shrink";
 
 // Everything the add sheet and the list share, as one value changed by one
@@ -26,7 +26,7 @@ export type Draft = {
 };
 
 /** Why a save did not happen. The sheet turns each into its own words. */
-export type SaveError = Exclude<SaveOutcome, "saved">;
+export type SaveError = SaveFailure;
 
 // The switch is untouched in every new draft: a choice is never carried from one save to the next.
 export const EMPTY_DRAFT: Draft = { id: null, text: "", image: null, skipAiChoice: null };

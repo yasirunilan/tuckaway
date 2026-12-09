@@ -371,7 +371,7 @@ The app's own repository holds none of these settings. Supabase holds the sign-i
 | Setting | Value | Before, for one owner |
 |---|---|---|
 | `AI_DAILY_CEILING_PER_USER_USD` | `0.10` (dollars a day) | `0.30` |
-| `CAPTURE_TOKEN_DAILY_CAP` | `50` captures a day, the same as the limit of 50 new items a day for every way of saving that USE-102 plans; once that is built, a larger value never binds | `500` |
+| `CAPTURE_TOKEN_DAILY_CAP` | `50` captures a day, the same as the limit of 50 new items a day for every way of saving (USE-102, see "Item limits for each account"), so a larger value never binds; a smaller one still stops token saves first | `500` |
 | `SEARCH_DAILY_EMBED_CAP` | `200` queries a day | `1000` |
 | `EXPORT_WEEKLY_IMAGE_CAP` | `100` images in 7 days | `4000` |
 | `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | Blank (4 and 2) | The same |
@@ -492,6 +492,29 @@ There are no backup codes. If you kept the setup key on a second device or in a 
 Supabase's own "delete factor" call with the secret key does not work here: removing an authenticator app through Supabase needs the account's only session to have given a code from it in the last 5 minutes, which is the point (threat 154). The SQL Editor runs as the database's owner and is not held back. Since the dashboard is now the way back into your account, turn on multi-factor authentication for your own Supabase account (your account's settings in the Supabase dashboard), decided by the owner on 7 December 2026 (decision 83).
 
 To move to a new phone while you still have the old one, you need none of this: turn the authenticator app off in Settings with a code from the old phone, then turn it on again with the new one.
+
+### Item limits for each account
+
+Every account, the owner's included, can hold **500 items** and add **50 new items a UTC day**, however it saves: the add button, the share sheet, a capture token, the screenshot import, or the database API with its own session (the owner's decisions of 9 December 2026, USE-98 question 20 and USE-100 question 1; USE-102, threat 205). A deleted item frees room in the 500 at once, but not in the day's 50: the day counts every item added, deleted ones included. Today's count starts again at midnight UTC, which each screen shows in the person's own time.
+
+The database enforces both in the items insert trigger, so a save over either is refused whatever sent it, and nothing of it is stored. A repeat of a save that already succeeded still answers as saved. The app answers 429 `daily_limit` (with `limit`, `resetsAt` and `Retry-After`) or 429 `item_limit` (with `limit`); the app's pages never retry either by themselves. Settings shows "Limits": the items held and today's new items against the two numbers. An import that won't all fit says so before it starts and imports only what fits; choosing the same images again carries on with the rest another day. The service key's own inserts and the SQL Editor's (the tests, a restore, your own repairs) are not held back, though they are counted in the day; a capture token's saves are held back.
+
+**The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500 and 50:
+
+```sql
+create or replace function private.account_limits(out items_max integer, out items_per_day integer)
+returns record
+language sql
+stable
+set search_path = ''
+as $$
+  select 500, 50
+$$;
+```
+
+It takes effect for the next save; nothing needs redeploying. The grants stay as they are. If you lower a limit below what an account already holds, nothing is deleted: that account's saves are refused until it has room. Check the result with `select * from private.account_limits();`.
+
+`CAPTURE_TOKEN_DAILY_CAP` stays as a separate, stricter limit for capture tokens only: a value below 50 stops token saves first, and a value at or above it never binds. A token is told the account's limits first, so at the default of 50 a token at the day's limit gets 429 `daily_limit` with `limit`, `resetsAt` and `Retry-After`, as the app does. When a lower token ceiling is what refuses, the token gets 429 `over_limit` with that ceiling as `limit`, `resetsAt` and `Retry-After`.
 
 ### Deleting an account
 
@@ -623,6 +646,10 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-102: each account has item limits
+
+**Only the owner applies `20261209040000_item_limits.sql` to the hosted project.** From then on every account can hold 500 items and add 50 new items a UTC day (see "Item limits for each account"). Before applying, check your own library: run `select count(*) from public.items;` in SQL Editor (today there is only your account). If it holds more than 500, nothing is deleted, but you can't save until you delete some or raise the limit for everyone (the owner's decision of 9 December 2026, USE-100 question 9). After applying and deploying, Settings shows both numbers under "Limits". The migration also makes the day's count, and the capture-token ceiling, use the UTC date whatever time zone a database API caller asks for; on Supabase, whose database runs in UTC, the stored counts mean the same as before.
 
 ### USE-119: codes last 10 minutes, and a new one can be sent after a minute
 

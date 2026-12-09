@@ -188,6 +188,7 @@ describe("the rest of the schema", () => {
     { name: "correct_item", arguments: "p_item_id uuid, p_title text, p_tags_added text[], p_tags_removed text[]", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
+    { name: "my_limits", arguments: "", definer: true },
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
@@ -255,6 +256,7 @@ describe("the rest of the schema", () => {
   const SERVICE_FUNCTIONS = [
     "ai_budget_for_job",
     "capture_id_deleted",
+    "capture_token_limits",
     "capture_with_token",
     "claim_embed_jobs",
     "claim_image_cleanups",

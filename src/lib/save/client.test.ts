@@ -34,6 +34,39 @@ const image: ImageSave = { id: ID, blob: new Blob(["pixels"], { type: "image/web
 const reserved = () => json(200, { id: ID, upload: { url: UPLOAD_URL, method: "PUT", contentType: "image/webp" } });
 const outcome = async (result: Promise<SaveResult>) => (await result).outcome;
 
+describe("a save refused by one of the account's limits (USE-102)", () => {
+  it("brings back today's limit with its number and time, never as 'refused'", async () => {
+    const { fetcher } = fakeFetch([json(429, { error: "daily_limit", message: "m", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" })]);
+    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n" })).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
+  });
+
+  it("brings back the item limit with its number", async () => {
+    const { fetcher } = fakeFetch([json(429, { error: "item_limit", message: "m", limit: 500 })]);
+    expect(await saveText(fetcher, { kind: "note", id: ID, note: "n" })).toEqual({ outcome: "item_limit", limit: 500 });
+  });
+
+  it("takes no number that is not one, and the next UTC midnight for a time that is missing", async () => {
+    const { fetcher } = fakeFetch([json(429, { error: "daily_limit", limit: "50", resetsAt: "<b>soon</b>" })]);
+    const result = await saveText(fetcher, { kind: "note", id: ID, note: "n" });
+    expect(result).toMatchObject({ outcome: "daily_limit", limit: null });
+    const at = Date.parse((result as { resetsAt: string }).resetsAt);
+    expect(new Date(at).getUTCHours()).toBe(0);
+    expect(at).toBeGreaterThan(Date.now());
+  });
+
+  it("keeps any other 429 as 'refused for now'", async () => {
+    const { fetcher } = fakeFetch([json(429, { error: "slow_down" }), new Response("too many", { status: 429 })]);
+    expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }))).toBe("refused");
+    expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }))).toBe("refused");
+  });
+
+  it("brings back a limit met at an image's confirm, after the upload", async () => {
+    const { fetcher, calls } = fakeFetch([reserved(), new Response(null, { status: 200 }), json(429, { error: "item_limit", limit: 500 })]);
+    expect(await saveImage(fetcher, image, STORAGE)).toEqual({ outcome: "item_limit", limit: 500 });
+    expect(calls).toHaveLength(3);
+  });
+});
+
 describe("saveText", () => {
   it("posts a link as JSON with the id chosen here", async () => {
     const { fetcher, calls } = fakeFetch([json(201, { id: ID, status: "saved" })]);

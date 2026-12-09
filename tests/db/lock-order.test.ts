@@ -497,7 +497,8 @@ describe("turning the setting on, against every other writer at once", () => {
     const outcomes: Outcomes = {};
     for (let round = 0; round < RACES; round++) {
       await sql`delete from public.user_settings where user_id = ${a.id}`;
-      await sql`update public.usage set retries = 0 where user_id = ${a.id}`;
+      // The day's new items too (USE-102): each round's set-up adds items with the service key, which counts them.
+      await sql`update public.usage set retries = 0, captures = 0, imported = 0 where user_id = ${a.id}`;
       const running = await expiredItem(op.maxAttempts, op.configAnswers);
       const toDelete = await expiredItem(5);
       const failed = await failedNote();
