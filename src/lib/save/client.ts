@@ -1,5 +1,6 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { safeStorageUrl } from "@/lib/items/url";
+import { parseLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
 
 // How the add box saves, from the browser. It goes through the same two
 // endpoints as every other way of saving, so the checks live in one place and
@@ -55,7 +56,8 @@ function post(fetcher: Fetcher, path: string, body: unknown, owner: string | nul
  * - `rejected`: the server or storage said no to this request, and the same
  *   request would get the same answer. A 409 `id_conflict` is one of these.
  * - `refused`: said no for now (a conflict, too many requests); trying again
- *   can work.
+ *   can work. A 429 that names one of the account's limits is not this: it
+ *   comes back as `daily_limit` or `item_limit` (USE-102).
  * - `server`: the server or storage failed.
  * - `failed`: no usable answer arrived, so the connection is the likely cause.
  */
@@ -66,7 +68,18 @@ export type SaveOutcome = "saved" | "signed_out" | "account_changed" | "rejected
  * item as "don't analyze", which may come from the owner's setting; null
  * when the reply did not say.
  */
-export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcome: Exclude<SaveOutcome, "saved"> };
+export type SaveResult = { outcome: "saved"; skipAi: boolean | null } | { outcome: Exclude<SaveOutcome, "saved"> } | LimitRefusal;
+
+/**
+ * Why a save did not happen, as a screen keeps it: the outcome's name, or the
+ * limit that was reached with its numbers (USE-102). A limit is never retried
+ * by itself, and never called "refused for now".
+ */
+export type SaveFailure = Exclude<SaveOutcome, "saved"> | LimitRefusal;
+
+export function failureOf(result: Exclude<SaveResult, { outcome: "saved" }>): SaveFailure {
+  return result.outcome === "daily_limit" || result.outcome === "item_limit" ? result : result.outcome;
+}
 
 function refusalOf(status: number, code: unknown): Exclude<SaveOutcome, "saved"> {
   if (status === 401) return "signed_out";
@@ -98,9 +111,19 @@ async function storedSkipAi(response: Response): Promise<boolean | null> {
   }
 }
 
+/** A 429 that is one of the account's limits (USE-102), or null for any other. */
+async function limitOf(response: Response): Promise<LimitRefusal | null> {
+  try {
+    return parseLimitRefusal(await response.json(), Date.now());
+  } catch {
+    return null;
+  }
+}
+
 /** What the app's reply means. 201 is a new item and 200 a repeat of one already saved. */
 async function resultOf(response: Response): Promise<SaveResult> {
   if (response.status === 201 || response.status === 200) return { outcome: "saved", skipAi: await storedSkipAi(response) };
+  if (response.status === 429) return (await limitOf(response)) ?? { outcome: "refused" };
   return { outcome: refusalOf(response.status, response.status === 409 ? await errorCode(response) : undefined) };
 }
 

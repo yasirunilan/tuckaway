@@ -1,3 +1,4 @@
+import type { LimitRefusal } from "@/lib/limits/limits";
 import { saveImage, saveText, type Fetcher, type SaveOutcome } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
@@ -14,6 +15,7 @@ export type Saveable = Extract<Interpretation, { kind: "link" | "note" | "image"
 export type ShareSaveResult =
   | { outcome: "saved"; skipAi: boolean | null }
   | { outcome: Exclude<SaveOutcome, "saved"> }
+  | LimitRefusal
   | { outcome: "unusable_image"; cause: "too_large" | "unsupported_type" };
 
 export type ShareSaveInput = {

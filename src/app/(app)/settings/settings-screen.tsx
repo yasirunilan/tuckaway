@@ -25,13 +25,14 @@ import {
   type TokenScreenState,
 } from "@/lib/tokens/screen";
 import type { BudgetStatus } from "@/lib/budget/status";
+import type { MyLimits } from "@/lib/limits/limits";
 import type { SkipAiSection } from "@/lib/settings/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { InstallSection } from "../install-guidance";
 import { ExportSection } from "./export-section";
 import { ImportSection, useUnfinishedImport } from "./import-section";
-import { SettingsReadingNotice } from "./reading-notice";
+import { LimitsLoading, LimitsSection } from "./limits-section";
 import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { useSave } from "../save-provider";
@@ -85,8 +86,8 @@ function Intro() {
         <p className="mt-4 text-body-sm text-muted">
           A capture token lets a device, such as an iPhone Shortcut, save to Tuckaway without signing in. A token can add items and nothing else. It cannot read anything.
         </p>
-        {/* The account's whole count for the day, from every device and the app itself: not "per token". */}
-        <p className="mt-2 text-meta text-muted">Tokens stop saving once 500 items have been saved in a day.</p>
+        {/* No number: the account's daily limit is shown under Limits, from the server (USE-102). */}
+        <p className="mt-2 text-meta text-muted">Items saved with a token count towards “New items today”, under Limits.</p>
       </div>
     </>
   );
@@ -151,6 +152,7 @@ export function SettingsLoading() {
       <InstallSection />
       <ImportSection unfinished={null} headingClassName={SECTION_LABEL} />
       <ExportSection headingClassName={SECTION_LABEL} />
+      <LimitsLoading headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading" aria-busy="true">
         <Intro />
         <p role="status" className="sr-only">
@@ -191,6 +193,8 @@ type SettingsScreenProps = {
   /** When this session's email sign-in happened, or null when not known: a setup asks for a recent one. */
   signedInAt: number | null;
   serverNow: number;
+  /** The account's item limits (USE-102), or null when they could not be read. */
+  limits?: MyLimits | null;
   /** The daily AI ceilings as the server saw them (USE-100). Null when they could not be read: no notice. */
   budget?: BudgetStatus | null;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
@@ -231,6 +235,7 @@ function Settings({
   secondStep,
   signedInAt,
   serverNow,
+  limits,
   budget = null,
   state,
   skipAiState,
@@ -366,7 +371,7 @@ function Settings({
       <InstallSection />
       <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
       <ExportSection headingClassName={SECTION_LABEL} />
-      <SettingsReadingNotice budget={budget} serverNow={serverNow} />
+      <LimitsSection owner={owner} initial={limits ?? null} budget={budget} serverNow={serverNow} headingClassName={SECTION_LABEL} />
       <section aria-labelledby="tokens-heading">
         <Intro />
         <div className="px-4 md:px-0">

@@ -5,11 +5,10 @@ import type { BudgetStatus } from "@/lib/budget/status";
 
 import { PausedNotice, usePauseClock } from "../budget-notice";
 
-// The reading notice in Settings (docs/DESIGN.md, "Limits", section 6). Its
-// place is the Limits section, 16px below the rows; until that section
-// exists (USE-102) it stands alone in the section's slot, after Export and
-// before Capture tokens. Home's words, for `off`, `credit`, `app` and `user`:
-// the pauses of imports are for the import row and page only.
+// The reading notice in Settings (docs/DESIGN.md, "Limits", section 6): the
+// last part of the Limits section, 16px below line 1, or below "Couldn't load
+// your limits" and its "Try again". Home's words, for `off`, `credit`, `app`
+// and `user`: the pauses of imports are for the import row and page only.
 
 const SHOWN: ReadonlySet<BudgetStatus["paused"]> = new Set(["off", "credit", "app", "user"]);
 
@@ -17,5 +16,5 @@ export function SettingsReadingNotice({ budget, serverNow }: { budget: BudgetSta
   const clock = usePauseClock(serverNow);
   const paused = pausedNow(budget, clock.now);
   if (!budget || !paused || !SHOWN.has(paused)) return null;
-  return <PausedNotice budget={budget} paused={paused} now={clock.now} inBrowser={clock.inBrowser} where={{ place: "home" }} className="mt-10 px-4 md:px-0" />;
+  return <PausedNotice budget={budget} paused={paused} now={clock.now} inBrowser={clock.inBrowser} where={{ place: "home" }} className="mt-4 px-4 md:px-0" />;
 }

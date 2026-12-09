@@ -103,13 +103,19 @@ async function newImport(user: TestUser): Promise<string> {
   return id;
 }
 
-/** `count` imported images, inserted with the owner's client, due a moment ago in the order given. */
+/**
+ * `count` imported images of `user`'s import, due a moment ago in the order
+ * given. Inserted with the service key: since USE-102 an account adds at most
+ * 50 new items a day itself, and these tests need imports of up to 1,000. The
+ * insert trigger treats them as any imported image: the import's choice, a
+ * background job, the import's 1,000 cap.
+ */
 async function addImported(user: TestUser, importId: string, count: number): Promise<string[]> {
   const rows = Array.from({ length: count }, () => {
     const id = randomUUID();
-    return { id, kind: "image", file_path: `${user.id}/${id}.png`, import_id: importId };
+    return { id, user_id: user.id, kind: "image", file_path: `${user.id}/${id}.png`, import_id: importId };
   });
-  const { error } = await user.client.from("items").insert(rows);
+  const { error } = await admin.from("items").insert(rows);
   if (error) throw new Error(`add imported: ${error.message}`);
   const ids = rows.map((row) => row.id);
   // Older than anything saved after them, in their own order.

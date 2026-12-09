@@ -108,6 +108,26 @@ async function addImported(user: TestUser, importId: string, count: number): Pro
   return rows.map((row) => row.id);
 }
 
+/**
+ * `count` imported images inserted with the service key. Since USE-102 an
+ * account holds at most 500 items and adds 50 a day, so only the service key,
+ * which those limits do not bind, can fill an import to its 1,000.
+ */
+async function seedImported(user: TestUser, importId: string, count: number) {
+  const rows = Array.from({ length: count }, () => {
+    const id = randomUUID();
+    return { id, user_id: user.id, kind: "image", file_path: `${user.id}/${id}.png`, import_id: importId };
+  });
+  const { error } = await admin.from("items").insert(rows);
+  if (error) throw new Error(`seed imported: ${error.message}`);
+}
+
+/** One imported image inserted with the service key: the import's cap binds it as it binds the owner. */
+async function serviceImported(user: TestUser, importId: string) {
+  const id = randomUUID();
+  return { id, result: await admin.from("items").insert({ id, user_id: user.id, kind: "image", file_path: `${user.id}/${id}.png`, import_id: importId }).select("id").maybeSingle() };
+}
+
 async function jobsOf(itemIds: string[]) {
   const { data, error } = await admin.from("jobs").select("id, item_id, priority, status").in("item_id", itemIds);
   if (error) throw new Error(`jobs: ${error.message}`);
@@ -438,11 +458,13 @@ describe("an import's own rules", () => {
 
   it("holds at most 1,000 images in an import, whoever saves them, and still answers a repeat as a repeat (threat 109)", async () => {
     const own = await newImport(a, true);
-    await addImported(a, own, 500);
-    await addImported(a, own, 499);
+    await seedImported(a, own, 500);
+    await seedImported(a, own, 499);
 
-    // Two saves at once for the last place: exactly one is kept.
-    const twice = await Promise.all([insertImported(a, own), insertImported(a, own)]);
+    // Two saves at once for the last place: exactly one is kept. With the
+    // service key, which the account's item limits do not bind (USE-102); the
+    // owner's own saves into a full import are below.
+    const twice = await Promise.all([serviceImported(a, own), serviceImported(a, own)]);
     expect(twice.filter(({ result }) => result.error === null)).toHaveLength(1);
     const refused = twice.find(({ result }) => result.error !== null)!;
     expect(refused.result.error?.code).toBe("TI001");
@@ -468,9 +490,11 @@ describe("an import's own rules", () => {
       await admin.storage.from("items").remove([path]);
     }
 
-    // Another import of the same account still takes images.
+    // Another import of the same account still takes images: the cap is the
+    // import's. With the service key, since the account itself is now past
+    // its own item limits (USE-102).
     const next = await newImport(a, true);
-    expect((await insertImported(a, next)).result.error).toBeNull();
+    expect((await serviceImported(a, next)).result.error).toBeNull();
   });
 
   it("allows only images in an import", async () => {

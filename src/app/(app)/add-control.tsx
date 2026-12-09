@@ -3,24 +3,26 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
-import { CloseIcon, ErrorIcon, PlusIcon } from "@/components/icons";
+import { CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { clearDeletedNotice } from "@/lib/items/opened";
 import { toListItem } from "@/lib/items/summary";
-import { saveImage, saveText } from "@/lib/save/client";
+import { sheetLimitText } from "@/lib/limits/words";
+import { failureOf, saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { shrinkImage } from "@/lib/save/shrink";
 import { EMPTY_DRAFT, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
 
+import { usePauseClock } from "./budget-notice";
 import { useSave } from "./save-provider";
 
 // Why a save did not happen, in words. Only "no usable answer" blames the
 // connection, and only a refusal that another try can get past says to try
 // again. The wording is in docs/DESIGN.md.
-const SAVE_ERRORS: Record<SaveError, string> = {
+const SAVE_ERRORS: Record<Extract<SaveError, string>, string> = {
   failed: "Couldn't save. Check your connection and try again.",
   server: "Couldn't save. Something went wrong on our side. Try again.",
   refused: "Couldn't save. Try again.",
@@ -131,7 +133,7 @@ export function AddControl() {
         dispatch({ type: "update", key, id, change: { status: done.status, notAnalyzed: done.skipAi }, announce: "Saved." });
       } else {
         dispatch({ type: "remove", id });
-        dispatch({ type: "fail", key, draft, error: result.outcome });
+        dispatch({ type: "fail", key, draft, error: failureOf(result) });
       }
       return;
     }
@@ -142,7 +144,7 @@ export function AddControl() {
     const result = await saveText((input, init) => fetch(input, init), text.kind === "link" ? { kind: "link", id, url: text.url, skipAi } : { kind: "note", id, note: text.note, skipAi }, sheet.owner);
     setBusy(false);
     if (result.outcome !== "saved") {
-      dispatch({ type: "fail", key, draft, error: result.outcome });
+      dispatch({ type: "fail", key, draft, error: failureOf(result) });
       return;
     }
     const item = toListItem({ ...row, kind: text.kind, ...settled(result.skipAi), sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
@@ -215,7 +217,10 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
   const { previews } = useSave();
 
   const typed = classifyText(text);
-  const shownError = imageError ?? (error ? SAVE_ERRORS[error] : null);
+  // A limit (USE-102) is not an error in `danger`: it has its own icon and the server's numbers.
+  const { now } = usePauseClock(0);
+  const limit = !imageError && error !== null && typeof error !== "string" ? sheetLimitText(error, now) : null;
+  const shownError = imageError ?? (typeof error === "string" ? SAVE_ERRORS[error] : null);
   // The way out that goes with the message, when there is one.
   const way = imageError ? null : error;
 
@@ -343,6 +348,12 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
           <p className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
             <span>{shownError}</span>
+          </p>
+        ) : null}
+        {limit ? (
+          <p className="flex items-start gap-2 text-label text-foreground">
+            {limit.icon === "pause" ? <PauseCircleIcon className="mt-0.5 text-pending" /> : <InfoIcon className="mt-0.5" />}
+            <span>{limit.text}</span>
           </p>
         ) : null}
         {way === "signed_out" ? (

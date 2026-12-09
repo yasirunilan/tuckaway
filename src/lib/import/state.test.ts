@@ -291,3 +291,55 @@ describe("analysis stopped by the setting", () => {
     expect(newBatch(IMPORT, false, 0, []).analysisStopped).toBe(false);
   });
 });
+
+describe("an import the account's limits cut short (USE-102)", () => {
+  const DAILY = { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" } as const;
+  const ITEMS = { outcome: "item_limit", limit: 500 } as const;
+  const planned = (count: number, room: number) => newBatch(IMPORT, false, 0, batchOf(count).entries, false, { room, stop: DAILY });
+
+  it("holds back what does not fit, in the import's order, and counts it as left", () => {
+    const batch = planned(5, 2);
+    expect(batch.entries.map((entry) => entry.state)).toEqual(["waiting", "waiting", "held", "held", "held"]);
+    expect(countsOf(batch.entries)).toMatchObject({ total: 5, left: 5 });
+    expect(nextWaiting(batch.entries)).toBe(0);
+  });
+
+  it("gives the room to files still to send, not to those already saved", () => {
+    const entries = batchOf(4).entries.map((entry, index) => (index === 0 ? { ...entry, state: "saved" as const } : entry));
+    expect(newBatch(IMPORT, false, 0, entries, false, { room: 1, stop: DAILY }).entries.map((entry) => entry.state)).toEqual(["saved", "waiting", "held", "held"]);
+  });
+
+  it("stops at the planned limit once the files that fit are done, not 'finished'", () => {
+    const batch = run(planned(3, 1), ...send(0), { type: "saved", index: 0 });
+    expect(batch.phase).toBe("limited");
+    expect(batch.limit).toEqual(DAILY);
+  });
+
+  it("finishes as usual when nothing is held", () => {
+    const batch = run(planned(1, 1), ...send(0), { type: "saved", index: 0 });
+    expect(batch.phase).toBe("finished");
+    expect(batch.limit).toBeNull();
+  });
+
+  it("stops part of the way at a refusal: the file waits again, nothing fails, and the first limit met is named", () => {
+    const batch = run(batchOf(4), ...send(0), ...send(1), { type: "limit", index: 0, stop: ITEMS }, { type: "limit", index: 1, stop: DAILY });
+    expect(batch.phase).toBe("limited");
+    expect(batch.limit).toEqual(ITEMS);
+    expect(batch.entries.slice(0, 2).map((entry) => entry.state)).toEqual(["waiting", "waiting"]);
+    expect(countsOf(batch.entries)).toMatchObject({ saved: 0, failed: 0, left: 4 });
+    // A save already on its way that is then confirmed still counts.
+    expect(countsOf(run(batch, { type: "saved", index: 1 }).entries).saved).toBe(1);
+  });
+
+  it("is not cancelled, signed out or retried once limited, and leaves a cancelled import as it was", () => {
+    const limited = run(batchOf(2), ...send(0), { type: "limit", index: 0, stop: DAILY });
+    for (const type of ["cancel", "signed_out", "retry", "pause", "resume"] as const) expect(run(limited, { type }).phase).toBe("limited");
+    const cancelled = run(batchOf(2), ...send(0), { type: "cancel" }, { type: "limit", index: 0, stop: DAILY });
+    expect(cancelled.phase).toBe("cancelled");
+  });
+
+  it("is still unfinished on the device, held files included, so it can be carried on", () => {
+    expect(isUnfinished(planned(3, 1).entries.map((entry, index) => (index === 0 ? { ...entry, state: "saved" as const } : entry)))).toBe(true);
+    expect(isUnfinished([{ state: "held", reason: null }])).toBe(true);
+  });
+});

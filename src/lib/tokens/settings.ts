@@ -9,6 +9,8 @@ import { signedInAt, type SecondStepStatus } from "@/lib/auth/second-step-state"
 import { requireUser } from "@/lib/auth/session";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { signInIfEnded } from "@/lib/auth/session-live";
+import type { MyLimits } from "@/lib/limits/limits";
+import { readMyLimits } from "@/lib/limits/read";
 import { searchSendsQueries } from "@/lib/search/meaning";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import { createClient } from "@/lib/supabase/server";
@@ -32,6 +34,8 @@ export type SettingsPage = {
   secondStep: SecondStepStatus | null;
   /** When this session's email sign-in happened (milliseconds), or null when the session does not say: setup asks for a recent one. */
   signedInAt: number | null;
+  /** The account's item limits and where it stands (USE-102), or null when they could not be read. */
+  limits: MyLimits | null;
   /** When the list was read: "Last used" is worded from this moment and does not tick. */
   loadedAt: number;
   /** The daily AI ceilings as the server saw them, for the reading notice (USE-100). Null when they could not be read. */
@@ -63,14 +67,15 @@ export async function loadSettings(): Promise<SettingsPage> {
     // The address is a courtesy; the page works without it. Without the
     // sign-in's time, a setup asks for a fresh sign-in first.
   }
-  const [tokens, skipAiByDefault, secondStep, budget] = await Promise.all([
+  const [tokens, skipAiByDefault, secondStep, limits, budget] = await Promise.all([
     readTokens(supabase, user.id),
     readSkipAiByDefault(supabase, user.id),
     readSecondStepStatus(supabase),
+    readMyLimits(supabase),
     readOwnBudgetStatus(supabase, Date.now()),
   ]);
   // A read that failed because the session ended goes to sign-in, not to the page's error states.
-  if (tokens === null || skipAiByDefault === null || secondStep === null) await signInIfEnded();
+  if (tokens === null || skipAiByDefault === null || secondStep === null || limits === null) await signInIfEnded();
   return {
     owner: user.id,
     email,
@@ -79,6 +84,7 @@ export async function loadSettings(): Promise<SettingsPage> {
     searchSendsQueries: searchSendsQueries(),
     secondStep,
     signedInAt: since,
+    limits,
     loadedAt: Date.now(),
     budget,
   };

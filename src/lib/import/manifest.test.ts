@@ -60,14 +60,48 @@ describe("the device's record of an import", () => {
     expect((await readUnfinished(store, ALICE, NOW)).record?.importId).toBe(alices.importId);
   });
 
-  it("forgets a record after 7 days", async () => {
+  it("forgets a record 7 days after this device last worked on it", async () => {
     const store = memoryStore();
-    const old = recordOf(ALICE, batch(NOW - RECORD_MAX_AGE_MS - 1), NOW);
-    const otherOld = recordOf(BOB, batch(NOW - 8 * DAY), NOW);
+    const old = recordOf(ALICE, batch(NOW - RECORD_MAX_AGE_MS - 1), NOW - RECORD_MAX_AGE_MS - 1);
+    const otherOld = recordOf(BOB, batch(NOW - 8 * DAY), NOW - 8 * DAY);
     await store.put(old);
     await store.put(otherOld);
     expect((await readUnfinished(store, ALICE, NOW)).record).toBeNull();
     expect(store.rows.size).toBe(0);
+  });
+
+  it("counts the 7 days from the last continuation, so a daily limit can carry an import on for longer (USE-102)", async () => {
+    const store = memoryStore();
+    // Started 8 days ago, carried on yesterday.
+    const continued = recordOf(ALICE, batch(NOW - 8 * DAY), NOW - DAY);
+    await store.put(continued);
+    expect((await readUnfinished(store, ALICE, NOW)).record?.importId).toBe(continued.importId);
+    // Not worked on for more than 7 days: gone, whenever it started.
+    expect((await readUnfinished(store, ALICE, NOW + 6 * DAY + 1)).record).toBeNull();
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("keeps an import a limit stopped, with what was held back as not imported (USE-102)", async () => {
+    const store = memoryStore();
+    const plan = { room: 1, stop: { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-07T00:00:00.000Z" } as const };
+    const b = newBatch(crypto.randomUUID(), false, NOW, batch().entries, false, plan);
+    const limited = SAVE_FIRST.reduce(batchReducer, b);
+    expect(limited.phase).toBe("limited");
+    const record = recordOf(ALICE, limited, NOW);
+    expect(record.entries.map((entry) => entry.state)).toEqual(["saved", "waiting", "waiting"]);
+    await store.put(record);
+    const found = (await readUnfinished(store, ALICE, NOW + DAY)).record;
+    expect(found?.importId).toBe(b.importId);
+    // Chosen again the next day: the same item ids, and the saved one skipped.
+    const match = matchChosen(entriesOf(found!), b.entries.map((entry) => ({ ...entry, type: "image/png" })));
+    expect(match).toMatchObject({ alreadySaved: 1 });
+    expect([...match.toImport.keys()]).toEqual([1, 2]);
+  });
+
+  it("forgets a record that says it was written far in the future", async () => {
+    const store = memoryStore();
+    await store.put(recordOf(ALICE, batch(NOW), NOW + RECORD_MAX_AGE_MS + DAY));
+    expect((await readUnfinished(store, ALICE, NOW)).record).toBeNull();
   });
 
   it("deletes a record with nothing left to do quietly, and one that cannot be read with a word to the screen", async () => {

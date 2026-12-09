@@ -46,6 +46,7 @@ async function Settings() {
         searchSendsQueries={page.searchSendsQueries}
         secondStep={page.secondStep}
         signedInAt={page.signedInAt}
+        limits={page.limits}
         serverNow={page.loadedAt}
         budget={page.budget}
       />

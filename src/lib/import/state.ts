@@ -3,6 +3,8 @@
 // again. Pure functions only; the driver (run.ts) does the work and the
 // screen draws what is here. Wording is in docs/DESIGN.md, "Screenshot import".
 
+import type { LimitRefusal } from "@/lib/limits/limits";
+
 /** Why a file could not be imported. `rejected` is a refusal that the same request would get again. */
 export type FailReason = "unsupported_type" | "too_large" | "failed" | "server" | "refused" | "rejected";
 
@@ -20,7 +22,12 @@ export function canRetry(reason: FailReason | null): boolean {
   return reason === "failed" || reason === "server" || reason === "refused";
 }
 
-export type EntryState = "waiting" | "preparing" | "uploading" | "saved" | "failed";
+/**
+ * `held`: not sent in this visit, because the account's limits leave room for
+ * fewer (USE-102). It is "not imported" in the device's record, like a file
+ * still waiting, so choosing the same images later carries it on.
+ */
+export type EntryState = "waiting" | "preparing" | "uploading" | "saved" | "failed" | "held";
 
 /**
  * One chosen file. The name, size and last-modified time are what the device
@@ -44,8 +51,11 @@ export type Entry = {
  *   connection. It carries on by itself when the browser is back online.
  * - `signed_out`: the session ended. Nothing more is sent.
  * - `account_changed`: the tab is now signed in to another account. Stopped.
+ * - `limited`: one of the account's limits stopped it (USE-102), as planned
+ *   before it started or part of the way. Nothing more is sent, and the rest
+ *   stays in the device's record to carry on later. `Batch.limit` says which.
  */
-export type Phase = "running" | "paused" | "offline" | "signed_out" | "account_changed" | "cancelled" | "finished";
+export type Phase = "running" | "paused" | "offline" | "signed_out" | "account_changed" | "cancelled" | "finished" | "limited";
 
 export type Batch = {
   importId: string;
@@ -63,18 +73,41 @@ export type Batch = {
   /** Files that ended `failed` one after another, most recent last. */
   streak: number[];
   nextFailedOrder: number;
+  /** The limit that stopped the import, once it is `limited`. */
+  limit: LimitRefusal | null;
+  /** The limit that holds the `held` files back, named when the files sent before them are done. */
+  plannedStop: LimitRefusal | null;
 };
+
+/**
+ * Room for fewer files than the import holds (USE-102): only the first
+ * `room` files still to send are sent in this visit, and `stop` is the limit
+ * the end state then names.
+ */
+export type Plan = { room: number; stop: LimitRefusal };
 
 export type BatchAction =
   | { type: "preparing" | "uploading" | "saved" | "requeue"; index: number }
   | { type: "failed"; index: number; reason: FailReason }
+  /** A save of this file was refused by one of the account's limits: it was not saved, and the import stops. */
+  | { type: "limit"; index: number; stop: LimitRefusal }
   | { type: "pause" | "resume" | "offline" | "online" | "signed_out" | "account_changed" | "cancel" | "retry" | "analysis_stopped" };
 
 /** After this many files in a row lose their connection, the import pauses instead of failing the rest. */
 export const CONNECTION_STREAK = 3;
 
-export function newBatch(importId: string, skipAi: boolean, createdAt: number, entries: Entry[], analysisStopped = false): Batch {
-  return { importId, skipAi, analysisStopped: analysisStopped && !skipAi, createdAt, entries, phase: "running", streak: [], nextFailedOrder: 0 };
+export function newBatch(importId: string, skipAi: boolean, createdAt: number, entries: Entry[], analysisStopped = false, plan: Plan | null = null): Batch {
+  let room = plan?.room ?? Infinity;
+  // The first files to send, in the import's order, take the room; the rest wait for another day.
+  const planned = entries.map((entry) => {
+    if (entry.state !== "waiting") return entry;
+    if (room > 0) {
+      room -= 1;
+      return entry;
+    }
+    return { ...entry, state: "held" as const };
+  });
+  return { importId, skipAi, analysisStopped: analysisStopped && !skipAi, createdAt, entries: planned, phase: "running", streak: [], nextFailedOrder: 0, limit: null, plannedStop: plan?.stop ?? null };
 }
 
 const inFlight = (entry: Entry) => entry.state === "preparing" || entry.state === "uploading";
@@ -86,10 +119,11 @@ function setEntry(batch: Batch, index: number, change: Partial<Entry>): Entry[] 
   return entries;
 }
 
-/** A running import with nothing left to send has finished. */
+/** A running import with nothing left to send has finished, or has stopped at the limit it was planned to. */
 function settle(batch: Batch): Batch {
-  if (batch.phase === "running" && !batch.entries.some(open)) return { ...batch, phase: "finished" };
-  return batch;
+  if (batch.phase !== "running" || batch.entries.some(open)) return batch;
+  if (batch.plannedStop && batch.entries.some((entry) => entry.state === "held")) return { ...batch, phase: "limited", limit: batch.plannedStop };
+  return { ...batch, phase: "finished" };
 }
 
 /** Files that were on their way go back to wait for the next start. */
@@ -98,6 +132,7 @@ function requeueInFlight(entries: Entry[]): Entry[] {
 }
 
 const STOPPED: readonly Phase[] = ["account_changed"];
+const IN_PROGRESS: readonly Phase[] = ["running", "paused", "offline"];
 
 export function batchReducer(batch: Batch, action: BatchAction): Batch {
   // Another account's tab: nothing more is recorded for this one.
@@ -146,6 +181,15 @@ export function batchReducer(batch: Batch, action: BatchAction): Batch {
         streak,
       });
     }
+    case "limit": {
+      const entry = batch.entries[action.index];
+      if (!entry || entry.state === "saved") return batch;
+      // Not saved: it waits with the rest, to be carried on later.
+      const entries = setEntry(batch, action.index, { state: "waiting", reason: null, failedOrder: null });
+      // The first limit met is the one named; a cancelled or finished import stays as it ended.
+      if (!IN_PROGRESS.includes(batch.phase)) return { ...batch, entries };
+      return { ...batch, entries, phase: "limited", limit: action.stop, streak: [] };
+    }
     case "pause":
       return batch.phase === "running" ? { ...batch, phase: "paused" } : batch;
     case "offline":
@@ -155,12 +199,12 @@ export function batchReducer(batch: Batch, action: BatchAction): Batch {
     case "online":
       return batch.phase === "offline" ? settle({ ...batch, phase: "running", streak: [] }) : batch;
     case "signed_out":
-      if (batch.phase === "cancelled" || batch.phase === "finished") return batch;
+      if (batch.phase === "cancelled" || batch.phase === "finished" || batch.phase === "limited") return batch;
       return { ...batch, phase: "signed_out", entries: requeueInFlight(batch.entries) };
     case "account_changed":
       return { ...batch, phase: "account_changed" };
     case "cancel":
-      return batch.phase === "finished" ? batch : { ...batch, phase: "cancelled" };
+      return batch.phase === "finished" || batch.phase === "limited" ? batch : { ...batch, phase: "cancelled" };
     case "retry": {
       if (batch.phase !== "finished") return batch;
       const entries = batch.entries.map((entry) => (entry.state === "failed" && canRetry(entry.reason) ? { ...entry, state: "waiting" as const, reason: null, failedOrder: null } : entry));
@@ -215,7 +259,9 @@ export function nextWaiting(entries: readonly Entry[]): number {
  * nor failed for good.
  */
 export function isUnfinished(entries: readonly Pick<Entry, "state" | "reason">[]): boolean {
-  return entries.some((entry) => entry.state === "waiting" || entry.state === "preparing" || entry.state === "uploading" || (entry.state === "failed" && canRetry(entry.reason)));
+  return entries.some(
+    (entry) => entry.state === "waiting" || entry.state === "held" || entry.state === "preparing" || entry.state === "uploading" || (entry.state === "failed" && canRetry(entry.reason)),
+  );
 }
 
 // ---------------------------------------------------------------------------

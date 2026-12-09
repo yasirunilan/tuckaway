@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { BUTTON_LINK, Button } from "@/components/button";
-import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
+import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pauseAnnouncement, pausedNow, readingEstimate, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -13,6 +13,7 @@ import { checkImport, type ReadCounts } from "@/lib/import/client";
 import { browserRecordStore } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
+import { limitEnd, type LimitEnd } from "@/lib/limits/words";
 import { countsOf, failureLists, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
 import { saveImage } from "@/lib/save/client";
 import { prepareImage } from "@/lib/save/prepare";
@@ -305,6 +306,14 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
         announce(failed > 0 ? `Import finished. ${n(saved)} of ${n(total)} imported, ${n(failed)} couldn't be.` : `Import finished. ${n(saved)} of ${n(total)} imported.`);
         focusHeading();
         break;
+      case "limited": {
+        // The daily limit is a wait, said politely; the item limit asks the person to act.
+        const end = limitEndOf(store.get(), Date.now());
+        if (end?.kind === "daily") announce(end.announcement);
+        else if (end) alarm(end.announcement);
+        focusHeading();
+        break;
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
@@ -347,7 +356,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
 
   // --- reading: counts from the server, which may start reading ------------
   const stopped = phase === "signed_out" || phase === "account_changed";
-  const done = phase === "finished" || phase === "cancelled";
+  const done = phase === "finished" || phase === "cancelled" || phase === "limited";
   const allRead = useRef(false);
   // Nothing more is read for a batch whose analysis the setting stopped (USE-54): no more checks.
   const analysisStopped = batch.analysisStopped;
@@ -440,6 +449,8 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
   }
 
   const lists = failureLists(batch.entries);
+  // The end state when one of the account's limits stopped the import (USE-102).
+  const end = limitEndOf(batch, clock.now);
   // The note before starting stays while uploading, and goes for the rest of
   // the visit once the Reading block takes over, "Try 9 again" included.
   const [noteDone, setNoteDone] = useState(false);
@@ -448,11 +459,11 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
 
   return (
     <Page>
-      <Status phase={phase} saved={counts.saved} />
+      <Status phase={phase} saved={counts.saved} end={end} />
       <Heading headingRef={heading} afterStatus>
-        {headingOf(phase, counts)}
+        {end?.heading ?? headingOf(phase, counts)}
       </Heading>
-      <Paragraph phase={phase} counts={counts} />
+      {end ? <p className="mt-3 text-body-sm text-muted">{end.paragraph}</p> : <Paragraph phase={phase} counts={counts} />}
 
       {phase === "account_changed" ? null : (
         <>
@@ -515,6 +526,12 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
           <Button variant="primary" onClick={() => window.location.reload()} className={BUTTON_WIDTH}>
             Reload
           </Button>
+        ) : null}
+        {phase === "limited" ? (
+          // The device's record stays: choosing the same images carries the import on another day.
+          <Link href="/" prefetch={false} className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}>
+            Go to your items
+          </Link>
         ) : null}
         {phase === "cancelled" || (phase === "finished" && counts.failed === 0) ? (
           <>
@@ -605,8 +622,22 @@ function Spinner() {
   );
 }
 
-function Status({ phase, saved }: { phase: Phase; saved: number }) {
+/** The end state of an import a limit stopped, or null for any other. Exported for tests. */
+export function limitEndOf(batch: Batch, now: number): LimitEnd | null {
+  if (batch.phase !== "limited" || !batch.limit) return null;
+  return limitEnd(batch.limit, countsOf(batch.entries), now);
+}
+
+function Status({ phase, saved, end }: { phase: Phase; saved: number; end: LimitEnd | null }) {
   switch (phase) {
+    case "limited":
+      return end?.kind === "items" ? (
+        <StatusLine icon={<StopIcon size={20} />}>{end.status}</StatusLine>
+      ) : (
+        <StatusLine icon={<PauseCircleIcon size={20} />} tone="pending">
+          {end?.status ?? "Done for today"}
+        </StatusLine>
+      );
     case "running":
       return (
         <StatusLine icon={<Spinner />} tone="pending">
@@ -652,6 +683,8 @@ export function headingOf(phase: Phase, counts: BatchCounts): string {
     case "account_changed":
       return "Import stopped";
     case "cancelled":
+    case "limited":
+      if (phase === "limited" && counts.saved === 0) return "Nothing was imported";
       return `${n(counts.saved)} of ${n(counts.total)} imported`;
     case "finished":
       if (counts.saved === 0) return "Nothing was imported";
