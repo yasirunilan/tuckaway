@@ -22,3 +22,18 @@ supabase/.temp/
 supabase/.branches/
 .DS_Store
 *.log
+
+# The Android app from Google Play (USE-74). Bubblewrap's project, the real
+# twa-manifest.json, the signing keys and every build output stay on the
+# owner's computer, outside the repository. Only the example manifest and its
+# test belong here.
+/android/*
+!/android/twa-manifest.example.json
+!/android/twa-manifest.test.ts
+twa-manifest.json
+*.keystore
+*.jks
+*.p12
+*.aab
+*.apk
+*.idsig

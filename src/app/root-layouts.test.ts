@@ -52,9 +52,12 @@ describe("the app's root layouts", () => {
   it("puts every page under one of the two", () => {
     // A page straight under src/app would belong to neither root layout.
     expect(readdirSync(APP).filter((name) => /^page\.[cm]?[jt]sx?$/.test(name))).toEqual([]);
+    // api/ and .well-known/ (USE-74) hold route handlers only.
     const elsewhere = readdirSync(APP, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && !["(app)", "sign-in", "api"].includes(entry.name))
+      .filter((entry) => entry.isDirectory() && !["(app)", "sign-in", "api", ".well-known"].includes(entry.name))
       .map((entry) => entry.name);
     expect(elsewhere).toEqual([]);
+    const pages = readdirSync(path.join(APP, ".well-known"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && /^(page|layout|template)\.[cm]?[jt]sx?$/.test(entry.name));
+    expect(pages).toEqual([]);
   });
 });

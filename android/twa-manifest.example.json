@@ -1,0 +1,62 @@
+{
+  "packageId": "com.example.tuckaway",
+  "host": "tuckaway.example.com",
+  "name": "Tuckaway",
+  "launcherName": "Tuckaway",
+  "display": "standalone",
+  "displayOverride": [],
+  "themeColor": "#FAF7F2",
+  "themeColorDark": "#000000",
+  "navigationColor": "#000000",
+  "navigationColorDark": "#000000",
+  "navigationDividerColor": "#00000000",
+  "navigationDividerColorDark": "#00000000",
+  "backgroundColor": "#FAF7F2",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://tuckaway.example.com/icons/icon-512.png",
+  "maskableIconUrl": "https://tuckaway.example.com/icons/icon-maskable-512.png",
+  "monochromeIconUrl": "https://tuckaway.example.com/icons/icon-monochrome-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "android"
+  },
+  "appVersionCode": 1,
+  "appVersion": "1",
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://tuckaway.example.com/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://tuckaway.example.com/",
+  "minSdkVersion": 24,
+  "shareTarget": {
+    "action": "https://tuckaway.example.com/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "file",
+          "accept": ["image/jpeg", "image/png", "image/webp"]
+        }
+      ]
+    }
+  },
+  "orientation": "default",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": []
+}

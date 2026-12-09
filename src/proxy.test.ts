@@ -63,6 +63,10 @@ describe("the proxy matcher", () => {
     expect(runsOn(url)).toBe(false);
   });
 
+  it.each(["/.well-known/assetlinks.json", "/.well-known/assetlinks.json?x=1"])("skips the Android app's Digital Asset Links file %s", (url) => {
+    expect(runsOn(url)).toBe(false);
+  });
+
   it.each([
     "/",
     "/sign-in",
@@ -145,13 +149,43 @@ describe("the proxy matcher", () => {
     "/share",
     "/share-target",
     "/share?id=x",
+    // The Digital Asset Links file is skipped by exact address only (USE-74).
+    "/.well-known/assetlinks.jsonX",
+    "/.well-known/assetlinks.jsonx",
+    "/.well-known/assetlinks.json/",
+    "/.well-known/assetlinks.json/x",
+    "/.well-known/assetlinks.json.bak",
+    "/.well-known/assetlinksXjson",
+    "/.well-known/Assetlinks.json",
+    "/.well-known/assetlinks.JSON",
+    "/.well-known/other.json",
+    "/.well-known/security.txt",
+    "/.well-known/apple-app-site-association",
+    "/.well-known",
+    "/.well-known/",
+    "/.well-known/x/assetlinks.json",
+    "/x/.well-known/assetlinks.json",
+    "/Xwell-known/assetlinks.json",
+    "/well-known/assetlinks.json",
+    "/assetlinks.json",
+    "/%2Ewell-known/assetlinks.json",
+    "/%2ewell-known/assetlinks.json",
+    "/.well-known/assetlinks%2Ejson",
+    "/.well-known/assetlinks%2ejson",
+    "/.well-known%2Fassetlinks.json",
+    "/.well-known/%61ssetlinks.json",
+    "/.well%2Dknown/assetlinks.json",
   ])("runs on %s", (url) => {
     expect(runsOn(url)).toBe(true);
   });
 });
 
+// Routes the matcher skips on purpose, by exact address. Each reads no
+// session and no data; the tests above pin the skip.
+const UNGATED_ROUTES = new Set(["/.well-known/assetlinks.json"]);
+
 describe("the proxy matcher on every route of the app", () => {
-  const patterns = routePatterns();
+  const patterns = routePatterns().filter((pattern) => !UNGATED_ROUTES.has(pattern));
   // A parameter filled with a plain value, with each escape that is skipped
   // under /_next/static/, and with one that is not.
   const values = ["0b0e7c0a-41c5-4f4e-8d57-0d9f6f0e7a11", "%5Bx%5D", "%40x", "x%5D", "%41"];
@@ -166,7 +200,8 @@ describe("the proxy matcher on every route of the app", () => {
     ),
   ];
 
-  it("reads the pages and endpoints of the app", () => {
+  it("reads the pages and endpoints of the app, and leaves out only the routes skipped on purpose", () => {
+    expect(routePatterns().filter((pattern) => UNGATED_ROUTES.has(pattern))).toEqual([...UNGATED_ROUTES]);
     expect(patterns).toEqual(
       expect.arrayContaining(["/", "/sign-in", "/sign-in/app-code", "/items/[id]", "/settings", "/export", "/import", "/share", "/share-target", "/api/[[...rest]]", "/api/items/[id]", "/api/capture"]),
     );

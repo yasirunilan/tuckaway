@@ -188,7 +188,12 @@ export const config = {
   // So is the Apple touch icon, src/app/apple-icon.png, like the favicon. They
   // get the fixed policy from next.config.ts. No route may ever live under
   // /icons/: a page there would bypass the gate.
+  //
+  // So is the Android app's Digital Asset Links file (USE-74), by its exact
+  // address: Android fetches it with no cookie and fails on any redirect, so
+  // through the proxy the app would never be verified. Its route reads no
+  // session and no data. Nothing else under /.well-known/ is skipped.
   matcher: [
-    "/((?!_next/static/(?:[^%]|%5B|%5D|%40)*$|_next/image$|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512|monochrome-512)\\.png$).*)",
+    "/((?!_next/static/(?:[^%]|%5B|%5D|%40)*$|_next/image$|favicon\\.ico$|apple-icon\\.png$|manifest\\.webmanifest$|sw\\.js$|icons/icon-(?:192|512|maskable-512|monochrome-512)\\.png$|\\.well-known/assetlinks\\.json$).*)",
   ],
 };

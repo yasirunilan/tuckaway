@@ -222,6 +222,25 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
 
 `node scripts/make-icons.mjs` redraws every app icon: those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`.
 
+## Android app (Play Store)
+
+Planned (USE-74). The app from Google Play is a Trusted Web Activity: a small Android app, made with [Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap), that opens this deployment's address in the phone's Chrome with no address bar. The web app stays the only code. Web changes reach the Play app as soon as they are deployed; the Android app is rebuilt only when the wrapper itself changes.
+
+The app is tied to one deployment's address and one package name. If you deploy your own copy, build your own app with your own package name and key, or leave `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` blank.
+
+**The signing key is the owner's alone.** You make it on your own computer, keep it there, outside this repository, and type its passwords only at Bubblewrap's prompt. Never pass them as `BUBBLEWRAP_KEYSTORE_PASSWORD`, and never put the key or its passwords in this repository, Linear, Vercel, GitHub or a CI job: no agent or service ever handles it (threat 192). `.gitignore` keeps `android/` (apart from the example), `twa-manifest.json`, keystores and build outputs out of the repository. Google Play keeps its own app-signing key; a lost or leaked upload key can be replaced through Play Console.
+
+Steps 1 to 4 need no Google Play account.
+
+1. **Make the Android project.** Install JDK 17 and Bubblewrap 1.28.1 (`npm install -g @bubblewrap/cli@1.28.1`; Bubblewrap downloads the Android command-line tools itself, several GB). In a new folder **outside this repository**, run `bubblewrap init --manifest=https://<app>/manifest.webmanifest`. Answer with the values in `android/twa-manifest.example.json`, with your package name in place of `com.example.tuckaway` (it can never change once uploaded to Google Play), and "No" to notifications and to every optional feature such as Play Billing or location. Let it create the upload key in that folder. Then check the folder's `twa-manifest.json`: `enableNotifications` false, `fallbackType` `customtabs`, `features` empty.
+2. **Keep the key.** Put the keystore file and both passwords in your password manager, and one copy offline. Read the key's SHA-256 fingerprint with `keytool -list -v -keystore android.keystore -alias android`. The fingerprint is public; the key and passwords are not.
+3. **Publish the fingerprint.** On Vercel, set `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` (the upload key's fingerprint) for Production, and redeploy. `https://<app>/.well-known/assetlinks.json` then shows them. Check Google's view of it: `https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<app>&relation=delegate_permission/common.handle_all_urls`.
+4. **Install it from your computer and check it.** Run `bubblewrap build` and type the passwords when asked. Install `app-release-signed.apk` with `bubblewrap install` or `adb install`. Run the phone checks in USE-74 and record them there. If the app shows Chrome's address bar, the fingerprint or package on Vercel does not match the app.
+5. **On Google Play** (needs the developer account): create the app ("Tuckaway", Free), open Internal testing, upload `app-release-bundle.aab`, and accept the Google-generated app-signing key.
+6. **Add Play's fingerprint.** Copy the app-signing key's SHA-256 from Play Console's app signing page, add it to `ANDROID_APP_SHA256` after the upload key's, separated by a comma, and redeploy. Do this before installing from Play, or the address bar shows.
+7. **Install from Play.** Add your Google account to the internal testers and open the opt-in link on the phone. Uninstall the build from step 4 first: it carries another signature, so Play cannot update it. Your session survives, because it lives in Chrome. Run the phone checks again. Once the Play app works, remove the app installed from Chrome, or the share sheet shows Tuckaway twice.
+8. **Later updates.** Web changes need nothing. Rebuild the Android app (`bubblewrap update`, which raises the version code, then `bubblewrap build`, then upload to the same track) only when the name, icons, colours or share target change, when Google Play's yearly target-API rule moves (each 31 August; upgrade Bubblewrap first), or for a security release of Bubblewrap's Android library.
+
 ## Importing screenshots
 
 Settings > Import, or "Import them" on an empty home, opens `/import`. Choose up to 1,000 JPEG, PNG or WebP images at once (Shift or Ctrl/Cmd click in the system picker). Each is made smaller (at most 2,000 pixels on its long side) and has its location removed on the device, then goes straight to storage. A "Don't analyze" switch applies to the whole import and is fixed when it starts; turning "Don't analyze new items" on in Settings while it runs stops the analysis of the rest. Keep the page open while it runs; if it is interrupted (a closed tab, a reload, a sign-out), open Import again and choose the same images: the ones already saved are skipped.
@@ -344,6 +363,7 @@ The app's own repository holds none of these settings. Supabase holds the sign-i
 | `AI_EMBED_API_KEY` | **Yes** | Production only | Only with a real provider |
 | `AI_GATEWAY_ONLY_PROVIDERS`, `AI_GATEWAY_ZERO_DATA_RETENTION` | No | Production | Only with `gateway`. See "Where saved content goes". Zero data retention needs a paid Vercel account: on free credits leave it blank, or every call is refused and items wait. For the project's own deployment, decided by the owner on 6 December 2026: `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and an `AI_GATEWAY_ONLY_PROVIDERS` list that includes a company offering zero data retention for each model (`azure` for the embedding model). Recommended by the USE-39 live check: `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure` |
 | `AI_DAILY_CEILING_PER_USER_USD`, `AI_DESCRIBE_INPUT_PRICE_PER_MTOK`, `AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK`, `AI_EMBED_PRICE_PER_MTOK` | No | Production | Blank for $0.30 a user a day and the default prices of the default models. The ceiling takes up to 4 decimal places. Another model needs its prices. See "The daily AI ceiling" |
+| `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
 | `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_STRONG_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. `SEARCH_STRONG_SIMILARITY` must be above `SEARCH_MIN_SIMILARITY`; both were measured for text-embedding-3-small and must be measured again when the embedding model changes. With one owner, `WORKER_PER_USER_CONCURRENCY` can equal the global limit. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
@@ -572,6 +592,7 @@ Do these after the first deployment and after any change to the settings. Use on
   6. Signed out, a share leads to sign-in and nothing is saved until then.
   7. Sharing two pictures at once is refused.
   8. What Back does after "Saved".
+- **The Android app from Google Play** (USE-74, planned): its phone checks are listed in USE-74; see "Android app (Play Store)".
 - **iPhone:** Phase 2 (USE-23).
 
 ## Upgrade notes
@@ -623,6 +644,7 @@ Rarely, a test's save, update or database function call gets a 502 from the loca
 | `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy, the icon drawing and the drawing of the settings probe's made-up picture; and `ci-plan.mjs`, which decides what each CI run checks |
 | `vercel.json` | The 15-minute worker schedule on Vercel |
 | `public` | The web app manifest, the share target's service worker and the app icons |
+| `android` | The example Bubblewrap manifest for the Android app from Google Play, and its test. The real Android project and its key are never in the repository |
 | `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |

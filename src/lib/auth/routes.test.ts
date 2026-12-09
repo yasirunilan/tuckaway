@@ -124,7 +124,22 @@ describe("decideRoute", () => {
   );
 
   // Look-alikes of the framework paths the proxy skips. If one reaches the gate it is just another page.
-  it.each(["/_next/staticfoo", "/_next/imagefoo", "/favicon.icoX", "/favicon.ico/extra", "/apple-icon.pngx", "/apple-icon.png/extra"])(
+  it.each([
+    "/_next/staticfoo",
+    "/_next/imagefoo",
+    "/favicon.icoX",
+    "/favicon.ico/extra",
+    "/apple-icon.pngx",
+    "/apple-icon.png/extra",
+    // The Android app's Digital Asset Links file (USE-74) and addresses like it.
+    "/.well-known/assetlinks.jsonX",
+    "/.well-known/assetlinks.json/extra",
+    "/.well-known/other.json",
+    "/.well-known",
+    "/x/.well-known/assetlinks.json",
+    "/%2Ewell-known/assetlinks.json",
+    "/.well-known/assetlinks%2Ejson",
+  ])(
     "sends a signed-out visitor on %s to sign-in",
     (path) => {
       expect(decideRoute(path, "none").action).toBe("redirect");
