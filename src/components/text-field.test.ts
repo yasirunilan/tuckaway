@@ -10,7 +10,7 @@ import { TextArea, TextField } from "./text-field";
 // the sign-in service being busy (USE-31), sits where an error goes but is no
 // verdict on what was typed: never red, never marked invalid.
 
-const draw = (props: { helper?: string; error?: string; notice?: string; inputClassName?: string }) =>
+const draw = (props: { helper?: string; error?: string; notice?: string; refusal?: string; inputClassName?: string }) =>
   renderToStaticMarkup(createElement(TextField, { id: "code", label: "10-digit code", value: "1234567890", onChange: () => {}, ...props }));
 
 const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
@@ -28,6 +28,15 @@ describe("TextField", () => {
     expect(html).toContain("border border-border-strong");
     // It takes the helper's place, as an error does.
     expect(html).not.toContain("A helper");
+  });
+
+  it("shows a refusal with the error's icon and colour, but leaves the field valid with its usual border (USE-116)", () => {
+    const html = draw({ refusal: "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." });
+    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain("This account can&#x27;t sign in.");
+    expect(html).not.toContain("aria-invalid");
+    expect(html).not.toContain("border-danger");
+    expect(html).toContain("border border-border-strong");
   });
 
   it("shows an error in red, marks the field invalid, and puts the error before any notice", () => {

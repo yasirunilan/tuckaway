@@ -80,7 +80,7 @@ export function SignInForm({ next, focusEmail = false, google = false }: { next:
   const fromShare = leadsToShare(next);
   const requestId = request.receivedAt;
   // An old code and its message never show beside a newly sent code.
-  const { code, error: codeError, notice: codeNotice } = codeStepView(requestId, typed, verify);
+  const { code, error: codeError, notice: codeNotice, refusal: codeRefusal } = codeStepView(requestId, typed, verify);
 
   useEffect(() => {
     if (!onCodeStep) return;
@@ -101,8 +101,9 @@ export function SignInForm({ next, focusEmail = false, google = false }: { next:
   useEffect(() => {
     if (verify.error) codeField.current?.focus();
     // Busy is not about what was typed: nothing in the field needs changing,
-    // and on a phone the keyboard would come back up over the notice.
-    else if (verify.notice) signInButton.current?.focus();
+    // and on a phone the keyboard would come back up over the notice. Nor is
+    // a stopped account (USE-116).
+    else if (verify.notice || verify.refusal) signInButton.current?.focus();
   }, [verify]);
 
   if (!onCodeStep) {
@@ -192,6 +193,7 @@ export function SignInForm({ next, focusEmail = false, google = false }: { next:
           label="10-digit code"
           error={codeError}
           notice={codeNotice}
+          refusal={codeRefusal}
           value={code}
           // Spaces and invisible characters, typed or pasted, are dropped as
           // they arrive. No maxLength: a paste with a space at either end must

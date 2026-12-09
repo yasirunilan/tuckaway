@@ -136,7 +136,7 @@ describe("verifyCode", () => {
   // USE-116: the owner stopped this account. The service answers so only for a right code.
   it("says the account can't sign in when the service answers that it is banned", async () => {
     mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status: 403, code: "user_banned", message: "User is banned" } });
-    expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: STOPPED_ACCOUNT_MESSAGE });
+    expect(await verify({ email: EMAIL, code: CODE })).toEqual({ refusal: STOPPED_ACCOUNT_MESSAGE });
     expect(STOPPED_ACCOUNT_MESSAGE).toBe("This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.");
     expect(mocks.redirect).not.toHaveBeenCalled();
   });

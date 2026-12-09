@@ -430,7 +430,7 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 | `SEARCH_DAILY_EMBED_CAP` | `200` queries a day | `1000` |
 | `EXPORT_WEEKLY_IMAGE_CAP` | `100` images in 7 days | `4000` |
 | `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | Blank (4 and 2) | The same |
-| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE` | Blank (`20/300`, `30/200`, `60/1000` and `60/300` a minute and a UTC day; USE-116) | None: there were no request limits |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE` | Blank (`30/300`, `30/200`, `60/1000` and `60/300` a minute and a UTC day; USE-116; search's 30 a minute awaits the owner, who decided 20) | None: there were no request limits |
 
 Leave these settings blank on Vercel, or set them to the values above. A value set on Vercel wins over the default, so after upgrading from a version before USE-117, delete any of the four that still holds the old number, then redeploy.
 
@@ -582,7 +582,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 
 | Kind | Requests | Setting | Default, a minute / a day |
 |---|---|---|---|
-| Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 20 / 300 |
+| Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 30 / 300 (the owner decided 20 a minute; 30 awaits the owner, because a slow typist's search runs after each key) |
 | Export | the plan, each page of item records and each batch of image links | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
 | The item page's data | "Show more" on home, an item, its whole text, a new link to its picture | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
 | Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |
@@ -801,7 +801,14 @@ Newest first.
 
 ### USE-116: request limits for each account
 
-**Only the owner applies `20261209080000_request_limits.sql` to the hosted project,** after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`. **Apply the migration and deploy the new app together:** the old app asks `verify_capture_token` with one argument, which the migration replaces, so between the two steps saving with a capture token fails with a server error; the app's own pages are unaffected until the new deployment, which needs the new functions. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
+**Only the owner applies `20261209080000_request_limits.sql` to the hosted project,** after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
+
+**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `supabase db push`:
+
+- **New app first, migration after** (merge, then push): until the migration is applied, `take_request` does not exist, so search, the item page's data ("Show more", an item's text and picture), the export and every save, from the app and from capture tokens, answer with a server error. Home and the item page still load, and nothing is lost or written.
+- **Migration first, new app after** (push, then merge): until the new app is live, the old app asks `verify_capture_token` with one argument, which the migration replaced, so saving with a capture token answers with a server error. The app's own pages keep working.
+
+**Recommended: merge, then run `supabase db push` straight away.** Expect a few minutes of the errors in the first case, between Vercel finishing the deployment and the push finishing; nothing needs repairing afterwards. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
 
 ### USE-101: each account has 25 MB for images
 

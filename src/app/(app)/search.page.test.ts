@@ -1,8 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ComponentProps } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_REQUEST_LIMITS } from "@/lib/limits/requests";
 import { runHomeAction } from "@/lib/search/home-action";
 import { startSearch, type SearchState } from "@/lib/search/state";
 
@@ -99,5 +100,92 @@ describe("too many searches (USE-116)", () => {
     expect(screen.getByText(/^Search works again from .+ tomorrow\.$/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.getByText("Clear search", { selector: "button" })).toBeTruthy();
+  });
+});
+
+describe("the pace of searches while typing (USE-116, fix round 1 of PR #120)", () => {
+  const PHRASE = "invoice from the plumber";
+  const KEY_MS = 600;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A fetch that answers every search with no rows, or with `refuse(n)` for the nth. */
+  function answering(refuse: (n: number) => Response | null = () => null) {
+    const asked: string[] = [];
+    const stub = vi.fn<typeof fetch>(async (_input, init) => {
+      asked.push(JSON.parse(String(init?.body)).q);
+      return refuse(asked.length) ?? Response.json({ items: [], more: false, owner: OWNER });
+    });
+    vi.stubGlobal("fetch", stub);
+    return asked;
+  }
+
+  /** Types `text` one key at a time, `KEY_MS` apart, as a slow typist does. */
+  async function typeSlowly(box: HTMLInputElement, text: string, from = 0) {
+    for (let at = from + 1; at <= text.length; at++) {
+      fireEvent.change(box, { target: { value: text.slice(0, at) } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(KEY_MS);
+      });
+    }
+  }
+
+  it("stays under the default limit a minute when every key sends a search", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-05T12:00:00Z") });
+    const asked = answering();
+    const box = draw();
+    await typeSlowly(box, PHRASE);
+    // A search for every key from the second, except a space, which leaves the
+    // query as it was: 20, the most a typist this slow sends for this phrase.
+    expect(asked.length).toBe(20);
+    expect(asked.length).toBeLessThan(DEFAULT_REQUEST_LIMITS.search.perMinute);
+  });
+
+  it("sends nothing while refused for a minute, then searches the box's text once", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-05T12:00:00Z") });
+    const refusal = () => Response.json({ error: "slow_down", message: "m", retryAfter: 20 }, { status: 429, headers: { "retry-after": "20" } });
+    const asked = answering((n) => (n === 3 ? refusal() : null));
+    const box = draw();
+    await typeSlowly(box, PHRASE);
+    // Three searches, the third refused; nothing after it while the minute lasts.
+    expect(asked).toEqual(["in", "inv", "invo"]);
+    expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+    // The rest of the phrase, typed during the 20 seconds, sent nothing.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(asked).toHaveLength(3);
+    // Once the 20 seconds are over, the text in the box is searched once, after the usual pause.
+    for (const ms of [5000, 1000, 60_000]) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+    expect(asked).toEqual(["in", "inv", "invo", PHRASE]);
+    expect(screen.getByRole("heading", { name: "No matches" })).toBeTruthy();
+  });
+
+  it("sends nothing at all after a refusal for the day", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-05T12:00:00Z") });
+    const refusal = () => Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } });
+    const asked = answering((n) => (n === 1 ? refusal() : null));
+    const box = draw();
+    await typeSlowly(box, PHRASE);
+    // In steps, so that anything set off by a step would have its turn.
+    for (const ms of [60_000, 1000, 60_000, 1000]) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+    expect(asked).toEqual(["in"]);
+    expect(screen.getByRole("heading", { name: "Too many searches today" })).toBeTruthy();
+    // Enter sends nothing either.
+    fireEvent.keyDown(box, { key: "Enter" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(asked).toEqual(["in"]);
   });
 });

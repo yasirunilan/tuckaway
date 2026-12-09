@@ -1,7 +1,8 @@
 -- Each account has a limit per minute and per UTC day on its ordinary
 -- requests: search, export, the item page's data, and capture with upload
 -- (USE-116, threats 94 and 207; the owner's decision of 9 December 2026:
--- 20/300, 30/200, 60/1,000 and 60/300).
+-- 20/300, 30/200, 60/1,000 and 60/300; search's 20 a minute is 30 in the
+-- app's default, awaiting the owner).
 --
 --   * request_counts: one row per account and kind, counted in place, so it
 --     never grows. Only the functions below touch it

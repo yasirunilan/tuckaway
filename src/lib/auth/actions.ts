@@ -57,7 +57,8 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
       // 146). The code may be right, so this is no verdict on it.
       if (error?.code === "over_request_rate_limit") return { notice: SIGN_IN_BUSY_MESSAGE };
       // The owner stopped this account (USE-116). The service says so only for a right code.
-      if (error?.code === BANNED_CODE) return { error: STOPPED_ACCOUNT_MESSAGE };
+      // Not an error on the code, which was right: the field is not marked wrong.
+      if (error?.code === BANNED_CODE) return { refusal: STOPPED_ACCOUNT_MESSAGE };
       return { error: WRONG_CODE_MESSAGE };
     }
     // Which level the account needs, asked with the new access token: the

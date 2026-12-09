@@ -174,6 +174,33 @@ describe('"Show all" on text with more to load', () => {
     expect(button.hasAttribute("aria-disabled")).toBe(false);
     expect(screen.getByText(/and the rest$/)).toBeTruthy();
   });
+
+  // USE-116: turned away for the day, the button goes, and focus goes to the line that says why.
+  it("moves focus to the day's line when too many requests take the button away", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ kind: "link", status: "ready", url: "https://example.com/", text: { start: START, more: true } }));
+    const button = screen.getByRole("button", { name: "Show all of the text from the page" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
+    expect(button.isConnected).toBe(false);
+    const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /);
+    expect(document.activeElement).toBe(line.closest("p"));
+    expect(line.closest("p")?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("keeps the button, and focus on it, for a minute's refusal", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ kind: "link", status: "ready", url: "https://example.com/", text: { start: START, more: true } }));
+    const button = screen.getByRole("button", { name: "Show all of the text from the page" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }));
+    expect(document.activeElement).toBe(button);
+    expect(screen.getByText("Too many requests at once. Wait a minute, then try again.")).toBeTruthy();
+  });
 });
 
 // USE-57: the saved address and the one the link led to, each with its own controls.

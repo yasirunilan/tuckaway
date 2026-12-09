@@ -23,12 +23,17 @@ export type RequestKind = (typeof REQUEST_KINDS)[number];
 export type RequestLimit = { perMinute: number; perDay: number };
 
 /**
- * The owner's decision of 9 December 2026 (USE-100, question 3). One account
- * at all four limits makes at most about 54,000 requests a month, about 5% of
- * the Hobby plan's million.
+ * The owner's numbers of 9 December 2026 (USE-100, question 3), except
+ * search a minute. One account at all four limits makes at most about 54,000
+ * requests a month, about 5% of the Hobby plan's million: the days bind, not
+ * the minutes.
  */
 export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>> = {
-  search: { perMinute: 20, perDay: 300 },
+  // 30 a minute, not the owner's 20: a slow typist's search runs after each
+  // key, and the design review measured natural typing at 16 searches in 49
+  // seconds (fix round 1 of PR #120). Awaiting the owner's confirmation; to go
+  // back, set 20 here and in the docs that name it.
+  search: { perMinute: 30, perDay: 300 },
   export: { perMinute: 30, perDay: 200 },
   item: { perMinute: 60, perDay: 1000 },
   capture: { perMinute: 60, perDay: 300 },

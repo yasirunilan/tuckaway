@@ -142,3 +142,12 @@ describe("the wait before another code", () => {
     expect(shown.at(-1)).toBe("Send a new code in 0:01");
   });
 });
+
+describe("codeStepView and a stopped account (USE-116)", () => {
+  it("carries the refusal for the current code only, apart from an error", () => {
+    const refusal = "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.";
+    const view = codeStepView(1, { requestId: 1, code: "1234567890" }, { requestId: 1, refusal });
+    expect(view).toEqual({ code: "1234567890", error: undefined, notice: undefined, refusal });
+    expect(codeStepView(2, { requestId: 1, code: "1234567890" }, { requestId: 1, refusal }).refusal).toBeUndefined();
+  });
+});

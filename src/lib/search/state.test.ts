@@ -34,7 +34,7 @@ function settle(query: string, outcome: Extract<SearchAction, { type: "settle" }
 
 describe("when a search starts", () => {
   it("starts with the home list and nothing to search", () => {
-    expect(start()).toEqual({ owner: ALICE, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "" });
+    expect(start()).toEqual({ owner: ALICE, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "", slowed: null });
     expect(queryToSearch(start())).toBeNull();
     expect(queryToSubmit(start())).toBeNull();
     expect(isSearching(start())).toBe(false);
@@ -350,11 +350,26 @@ describe("too many searches (USE-116)", () => {
     const minute = answered("pricing", slowDown(30));
     expect(minute.view).toEqual({ kind: "error", query: "pricing", ...slowDown(30) });
     expect(minute.announcement).toBe("Too many searches");
-    expect(queryToRetry(minute)).toBe("pricing");
+    // Nothing is sent while the minute lasts: not by typing, Enter or Try again.
+    expect(minute.slowed).toEqual(slowDown(30).slowDown);
+    expect([queryToSearch(minute), queryToSubmit(minute), queryToRetry(minute)]).toEqual([null, null, null]);
+    const typed = run(minute, { type: "type", text: "pricing plan" });
+    expect(typed.view).toEqual({ kind: "error", query: "pricing plan", ...slowDown(30) });
+    expect([queryToSearch(typed), queryToSubmit(typed)]).toEqual([null, null]);
+    expect(run(typed, { type: "start", query: "pricing plan" })).toBe(typed);
+    // Once it is over, the text in the box is searched once, and Try again works again.
+    const resumed = run(typed, { type: "resume" });
+    expect(resumed.slowed).toBeNull();
+    expect(queryToSearch(resumed)).toBe("pricing plan");
+    expect(queryToRetry(resumed)).toBe("pricing plan");
+
     const day = answered("pricing", slowDown(3000));
     expect(day.announcement).toBe("Too many searches today");
     expect(queryToRetry(day)).toBeNull();
-    // Nothing searches it again by itself.
+    // Nothing searches it again by itself, and the day does not end by itself.
     expect(queryToSearch(day)).toBeNull();
+    const stillDay = run(day, { type: "resume" }, { type: "clear" }, { type: "type", text: "other words" });
+    expect(stillDay.slowed).toEqual(slowDown(3000).slowDown);
+    expect([queryToSearch(stillDay), queryToSubmit(stillDay)]).toEqual([null, null]);
   });
 });

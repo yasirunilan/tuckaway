@@ -45,6 +45,13 @@ export type SearchState = {
   searching: boolean;
   /** Read out by screen readers when it changes. Never holds the query. */
   announcement: string;
+  /**
+   * Search was turned away for the account's request limits (USE-116), and
+   * nothing is sent until this ends: for a minute until `resume`, for the day
+   * until the page is loaded again. Each refused search would still count
+   * towards the day.
+   */
+  slowed: SlowDown | null;
 };
 
 /** What a finished request hands over: rows, or why there are none to show. */
@@ -55,10 +62,12 @@ export type SearchAction =
   | { type: "start"; query: string }
   | { type: "slow"; query: string }
   | { type: "settle"; query: string; outcome: SearchOutcome }
+  /** A minute's refusal is over: the text in the box is searched once more. */
+  | { type: "resume" }
   | { type: "clear" };
 
 export function startSearch(owner: string): SearchState {
-  return { owner, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "" };
+  return { owner, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: "", slowed: null };
 }
 
 /** The state to use for `owner`: what is held if it is theirs, otherwise an empty search. */
@@ -103,6 +112,9 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
         const cleared = now.view.kind !== "recent";
         return { ...now, text: action.text, view: { kind: "recent" }, pending: null, searching: false, announcement: cleared ? announce(now.announcement, CLEARED) : now.announcement };
       }
+      // While search is turned away, nothing is sent: what is typed shows the
+      // same refusal at once, for the text now in the box.
+      if (now.slowed) return { ...now, text: action.text, view: { kind: "error", query, slowDown: now.slowed }, pending: null, searching: false };
       // What is on screen stays until its replacement arrives, unless no
       // replacement is coming: one character is not searched until Enter.
       const keep = viewQuery(now.view) === query || length(query) >= MIN_TYPED_LENGTH;
@@ -119,7 +131,7 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
       return { ...next, searching: now.searching && (next.pending !== null || queryToSearch(next) !== null) };
     }
     case "start":
-      if (action.query === "" || action.query !== cleanQuery(now.text)) return now;
+      if (now.slowed || action.query === "" || action.query !== cleanQuery(now.text)) return now;
       // A search that follows one already said to be slow is slow from the start.
       return { ...now, pending: { query: action.query, slow: now.searching } };
     case "slow":
@@ -127,8 +139,12 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
     case "settle": {
       if (now.pending?.query !== action.query) return now;
       const { view, say } = settled(action.query, action.outcome);
-      return { ...now, view, pending: null, searching: false, announcement: announce(now.announcement, say) };
+      const slowed = action.outcome !== null && typeof action.outcome === "object" && "slowDown" in action.outcome ? action.outcome.slowDown : now.slowed;
+      return { ...now, view, pending: null, searching: false, announcement: announce(now.announcement, say), slowed };
     }
+    case "resume":
+      // Only a minute ends by itself; the day lasts until the page is loaded again.
+      return now.slowed && !now.slowed.forTheDay ? { ...now, slowed: null } : now;
     case "clear": {
       if (now.text === "" && now.view.kind === "recent" && now.pending === null) return now;
       return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED) };
@@ -143,9 +159,13 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
  * flight.
  */
 export function queryToSearch(state: SearchState): string | null {
+  if (state.slowed) return null;
   const query = cleanQuery(state.text);
   if (length(query) < MIN_TYPED_LENGTH) return null;
-  if (viewQuery(state.view) === query || state.pending?.query === query) return null;
+  if (state.pending?.query === query) return null;
+  // Once a minute's refusal is over, the text it was shown for is searched once more.
+  if (state.view.kind === "error" && state.view.slowDown && !state.view.slowDown.forTheDay && state.view.query === query) return query;
+  if (viewQuery(state.view) === query) return null;
   return query;
 }
 
@@ -155,6 +175,7 @@ export function queryToSearch(state: SearchState): string | null {
  * that failed is.
  */
 export function queryToSubmit(state: SearchState): string | null {
+  if (state.slowed) return null;
   const query = cleanQuery(state.text);
   if (query === "" || state.pending?.query === query) return null;
   const answered = state.view.kind === "results" || state.view.kind === "none";
@@ -167,7 +188,7 @@ export function queryToSubmit(state: SearchState): string | null {
  * the time on screen (USE-116).
  */
 export function queryToRetry(state: SearchState): string | null {
-  if (state.view.kind !== "error" || state.pending !== null || state.view.slowDown?.forTheDay) return null;
+  if (state.view.kind !== "error" || state.pending !== null || state.slowed || state.view.slowDown?.forTheDay) return null;
   return state.view.query;
 }
 

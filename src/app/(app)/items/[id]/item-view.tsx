@@ -509,11 +509,15 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
           {checking ? "Checking…" : "Check now"}
         </Button>
       )}
-      {/* Always present, so a screen reader announces a problem when it appears. */}
-      <div role="alert" className="empty:hidden">
+      {/* Always present, so a screen reader announces a problem when it appears. 8px under the paragraph when it takes the button's place. */}
+      <div role="alert" className={`empty:hidden ${typeof problem === "object" && problem?.forTheDay ? "mt-2" : ""}`}>
         {problem === "signed_out" ? <SignedOut /> : null}
         {problem === "failed" ? <ErrorLine>Couldn&apos;t check. Check your connection and try again.</ErrorLine> : null}
-        {typeof problem === "object" && problem !== null ? <SlowDownLine slowDown={problem}>{itemDataText(problem)}</SlowDownLine> : null}
+        {typeof problem === "object" && problem !== null ? (
+          <SlowDownLine slowDown={problem} takeFocus>
+            {itemDataText(problem)}
+          </SlowDownLine>
+        ) : null}
       </div>
     </section>
   );
@@ -869,7 +873,11 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
           {/* Always present, so a screen reader announces a problem when it appears. */}
           <div role="alert" className="mt-2 empty:hidden">
             {phase === "failed" ? <ErrorLine>Couldn&apos;t load the rest. Try again.</ErrorLine> : null}
-            {typeof phase === "object" ? <SlowDownLine slowDown={phase}>{itemDataText(phase)}</SlowDownLine> : null}
+            {typeof phase === "object" ? (
+              <SlowDownLine slowDown={phase} takeFocus>
+                {itemDataText(phase)}
+              </SlowDownLine>
+            ) : null}
             {phase === "signed_out" ? <SignedOut /> : null}
           </div>
         </>

@@ -7,8 +7,12 @@ export type RequestCodeState =
   | { step: "email"; error?: string }
   | { step: "code"; email: string; message: string };
 
-/** An error is a verdict on what was typed. A notice is not: the code was never checked. */
-export type VerifyCodeState = { error?: string; notice?: string };
+/**
+ * An error is a verdict on what was typed. A notice is not: the code was
+ * never checked. A refusal is not either: the code was right, and the
+ * account may not sign in (USE-116).
+ */
+export type VerifyCodeState = { error?: string; notice?: string; refusal?: string };
 
 export const INITIAL_REQUEST_STATE: RequestCodeState = { step: "email" };
 export const INITIAL_VERIFY_STATE: VerifyCodeState = {};
@@ -73,12 +77,13 @@ export function codeStepView(
   requestId: number,
   typed: { requestId: number; code: string },
   verified: VerifyCodeState & { requestId: number },
-): { code: string; error?: string; notice?: string } {
+): { code: string; error?: string; notice?: string; refusal?: string } {
   const current = verified.requestId === requestId;
   return {
     code: typed.requestId === requestId ? typed.code : "",
     error: current ? verified.error : undefined,
     notice: current ? verified.notice : undefined,
+    refusal: current ? verified.refusal : undefined,
   };
 }
 

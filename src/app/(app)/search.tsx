@@ -110,6 +110,16 @@ function useSearch(owner: string, initial?: SearchState): Search {
 
   useEffect(() => cancel, [cancel]);
 
+  // A minute's refusal (USE-116) ends by itself at its Retry-After: then the
+  // box's text is searched once more. Nothing is sent before it.
+  const slowed = state.slowed;
+  useEffect(() => {
+    if (!slowed || slowed.forTheDay) return;
+    const left = Math.max(0, slowed.at + slowed.retryAfter * 1000 - Date.now());
+    const timer = setTimeout(() => dispatch({ type: "resume" }), left);
+    return () => clearTimeout(timer);
+  }, [slowed, dispatch]);
+
   const type = useCallback((text: string) => dispatch({ type: "type", text }), [dispatch]);
   const clear = useCallback(() => dispatch({ type: "clear" }), [dispatch]);
   const submit = () => {
@@ -325,7 +335,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
                 <button
                   type="button"
                   onClick={onRetry}
-                  disabled={pending !== null}
+                  disabled={pending !== null || search.state.slowed !== null}
                   className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
                 >
                   Try again

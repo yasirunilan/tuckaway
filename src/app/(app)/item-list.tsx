@@ -285,7 +285,11 @@ function RecentList({ list, items, importBacklog, importPaused, importDays, now,
                 <span>{list.more === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
               </p>
             ) : null}
-            {typeof list.more === "object" ? <SlowDownLine slowDown={list.more}>{itemDataText(list.more)}</SlowDownLine> : null}
+            {typeof list.more === "object" ? (
+              <SlowDownLine slowDown={list.more} takeFocus>
+                {itemDataText(list.more)}
+              </SlowDownLine>
+            ) : null}
           </div>
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {slowedForTheDay ? null : list.more === "signed_out" ? (

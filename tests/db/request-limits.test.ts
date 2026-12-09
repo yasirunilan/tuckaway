@@ -141,18 +141,34 @@ describe("take_request: one signed-in account's count", () => {
     expect(await counts(a)).toEqual([{ kind: "search", minute_count: 1, day_count: 1 }]);
   });
 
-  it("is not moved to another day by the session's time zone", async () => {
+  // One zone far east of UTC and one far west: at every hour of the UTC day,
+  // at least one of them is on another date, so a count that followed the
+  // session's zone is caught whenever the test runs.
+  it.each(["Pacific/Kiritimati", "Pacific/Pago_Pago"])("is not moved to another day by the session's time zone (%s)", async (zone) => {
     // The count's day is the UTC date of the clock, whatever the caller sets.
-    const far = await sql.begin(async (tx) => {
-      await tx`set local time zone 'Pacific/Kiritimati'`;
+    const row = await sql.begin(async (tx) => {
+      await tx`select set_config('timezone', ${zone}, true)`;
       await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: a.id, role: "authenticated" })}, true)`;
       await tx`set local role authenticated`;
       await tx`select public.take_request('search', 5, 5)`;
       await tx`reset role`;
-      const [row] = await tx`select day::text as day from private.request_counts where user_id = ${a.id} and kind = 'search'`;
-      return row.day as string;
+      const [found] = await tx`select day::text as day, (now() at time zone 'utc')::date::text as utc from private.request_counts where user_id = ${a.id} and kind = 'search'`;
+      return found as { day: string; utc: string };
     });
-    expect(far).toBe(new Date().toISOString().slice(0, 10));
+    expect(row.day).toBe(row.utc);
+  });
+
+  it("has one of those zones on another date than UTC at any hour, so the test above can fail", async () => {
+    const dates = await sql.begin(async (tx) => {
+      const out: string[] = [];
+      for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+        await tx`select set_config('timezone', ${zone}, true)`;
+        const [found] = await tx`select current_date::text as local, (now() at time zone 'utc')::date::text as utc`;
+        out.push(found.local === found.utc ? "same" : "other");
+      }
+      return out;
+    });
+    expect(dates).toContain("other");
   });
 
   it("counts one account's requests against that account only, and another account at its limit changes nothing", async () => {
