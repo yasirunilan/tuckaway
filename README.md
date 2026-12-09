@@ -481,6 +481,10 @@ Supabase's own "delete factor" call with the secret key does not work here: remo
 
 To move to a new phone while you still have the old one, you need none of this: turn the authenticator app off in Settings with a code from the old phone, then turn it on again with the new one.
 
+### Deleting an account
+
+The app has no button for it: an account is deleted in the Supabase dashboard (Authentication > Users) or with the account-administration API. Its items, tokens and other rows go with it at once. Its stored images do not, since the database cannot reach storage: once the USE-89 migration is applied, the scheduled worker runs remove them, 200 per run, starting with the next run after the deletion; an image uploaded in the account's last 24 hours goes once it is 24 hours old. Do not delete an account while its items are being processed (threat 92). If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+
 ### Which AI setting to start with
 
 - **No AI settings at all.** Worker runs stop at once with the outcome `ai_config` and claim nothing, so every saved item **stays waiting**. Items do not fail, and no "Try again" button appears. Nothing is lost: they are described once a working setting is in place.
@@ -568,17 +572,26 @@ Do these after the first deployment and after any change to the settings. Use on
     3. In Settings, press "Turn off", give a current code, and check that signing in then needs only the email code. Turn it on again with the same app.
     4. If a correct app code is answered "Sign-in is busy right now" when nobody else is signing in, Vercel may have used two different outbound addresses for one check, which Supabase refuses (threat 157). Tell the team.
 16. **The session cookie (USE-70, threat 185).** Signed in, open the browser's developer tools > Application > Cookies for your address. There should be `__Host-tuckaway-auth-token` (or `.0`, `.1`…), with Secure and HttpOnly ticked, Path `/` and the exact address as its domain (no leading dot), and no `sb-…-auth-token`.
-17. **Uploads that never became items are removed** (USE-28, threats 46 and 191). In the Supabase dashboard's SQL editor run:
+17. **Uploads that never became items are removed** (USE-28, threats 46 and 191), and so are the files of deleted accounts (USE-89, threat 197). In the Supabase dashboard's SQL editor run:
     ```sql
     select count(*) as old_unconfirmed
       from storage.objects o
-      join auth.users u on u.id::text = split_part(o.name, '/', 1)
      where o.bucket_id = 'items'
        and o.created_at < now() - interval '25 hours'
-       and private.in_own_folder(u.id, o.name)
+       and private.in_own_folder(case when split_part(o.name, '/', 1) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                                      then split_part(o.name, '/', 1)::uuid end, o.name)
        and not exists (select 1 from public.items i where i.file_path = o.name);
     ```
-    It shows a count only, never a path. It should be `0`: the scheduled run removes such a file once it is more than 24 hours old, and the hour beyond that leaves room for the 15-minute schedule. A number that stays above 0 across a few hours is worth a look in the worker's logs (`"event":"orphan_sweep"`, counts and an outcome code only). The query also shows that the database's own user can read `storage.objects` on the hosted project, which the sweep and the confirm deadline both need: an error here means neither works. Files in the folder of a deleted account are not counted and are not removed: decision 113, taken on the owner's behalf under the 30-minute rule on 8 December 2026 (follow-up USE-89). Nor are files whose names the worker's path rule refuses, which only an upload from before USE-28 could have (USE-90).
+    It shows a count only, never a path. It should be `0`: the scheduled run removes such a file once it is more than 24 hours old, and the hour beyond that leaves room for the 15-minute schedule. A number that stays above 0 across a few hours is worth a look in the worker's logs (`"event":"orphan_sweep"`, counts and an outcome code only). The query also shows that the database's own user can read `storage.objects` on the hosted project, which the sweep and the confirm deadline both need: an error here means neither works. Files whose names the worker's path rule refuses, which only an upload from before USE-28 could have, are not counted and are not removed (USE-90). Until the USE-89 migration is applied, files in the folders of deleted accounts are counted here but not removed, so the number stays above 0 while such folders exist; see the upgrade note "USE-89". To watch those folders on their own, run this read-only count, which also shows names the sweep will never remove:
+    ```sql
+    select count(distinct split_part(o.name, '/', 1)) as folders,
+           count(*) as files,
+           count(*) filter (where o.created_at < now() - interval '24 hours') as older_than_a_day
+      from storage.objects o
+     where o.bucket_id = 'items'
+       and not exists (select 1 from auth.users u where u.id::text = split_part(o.name, '/', 1));
+    ```
+    After the USE-89 migration, `older_than_a_day` should fall by up to 200 files per account every 15 minutes and reach `0`, apart from names the path rule refuses and the test file the database tests keep at the top of the bucket (only on a local stack).
 18. **Clean up.** Delete the test items. If you made a capture token for testing, revoke it in Settings. Close the private windows.
 
 ### Phones
@@ -598,6 +611,10 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-89: the images of deleted accounts are removed
+
+Awaiting the owner's decision (it replaces decision 113): **do not apply `20261209010000_deleted_account_files.sql` to the hosted project until the owner confirms.** It is irreversible in effect: once it is applied and deployed, the scheduled runs remove every file more than 24 hours old in a folder whose account no longer exists, including folders left by accounts deleted before, 200 files per account per run, and nothing keeps a copy. Before applying, run the second count in health check 17 and note the numbers; afterwards, run it again over the next hours and see `older_than_a_day` fall. The migration changes one function, `orphan_file_owners`, and writes nothing itself.
 
 ### USE-70: every device signs in again once
 

@@ -228,7 +228,10 @@ export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
 
 /** Whose item, and which one: a job's or a clean-up's. */
 export type ItemOwner = { itemId: string; userId: string };
-/** Whose folder a storage call is confined to. */
+/**
+ * Whose folder a storage call is confined to. For the sweep (USE-89) the
+ * account may have been deleted; `userId` is then the id its folder names.
+ */
 export type FileOwner = { userId: string };
 
 /** One stored image to clean (USE-58), claimed with a lease of its own. */
@@ -363,13 +366,14 @@ export type EmbedQueue = {
 };
 
 /**
- * The sweep of uploaded files that never became items (USE-28). The database
- * decides what may go (`list_orphan_files`); the worker only removes. Every
- * listing and every removal names one user, and `removeFiles` drops any path
+ * The sweep of uploaded files that never became items (USE-28), and of the
+ * folders of deleted accounts (USE-89). The database decides what may go
+ * (`list_orphan_files`); the worker only removes. Every listing and every
+ * removal names one user, live or deleted, and `removeFiles` drops any path
  * outside that user's folder before storage is asked.
  */
 export type OrphanQueue = {
-  /** Up to `limit` accounts that have a file to sweep, oldest candidate first. Ids only. Throws `QueueError`. */
+  /** Up to `limit` accounts, live or deleted, that have a file to sweep, oldest candidate first. Ids only. Throws `QueueError`. */
   orphanOwners(limit: number): Promise<string[]>;
   /** Up to `limit` of the owner's files to sweep, by name, after `after` (null: from the start). Throws `QueueError`. */
   listOrphans(owner: FileOwner, after: string | null, limit: number): Promise<string[]>;
