@@ -514,7 +514,7 @@ $$;
 
 It takes effect for the next save; nothing needs redeploying. The grants stay as they are. If you lower a limit below what an account already holds, nothing is deleted: that account's saves are refused until it has room. Check the result with `select * from private.account_limits();`.
 
-`CAPTURE_TOKEN_DAILY_CAP` stays as a separate, stricter limit for capture tokens only: a value below 50 stops token saves first, and a value above it never binds.
+`CAPTURE_TOKEN_DAILY_CAP` stays as a separate, stricter limit for capture tokens only: a value below 50 stops token saves first, and a value at or above it never binds. A token is told the account's limits first, so at the default of 50 a token at the day's limit gets 429 `daily_limit` with `limit`, `resetsAt` and `Retry-After`, as the app does. When a lower token ceiling is what refuses, the token gets 429 `over_limit` with that ceiling as `limit`, `resetsAt` and `Retry-After`.
 
 ### Deleting an account
 

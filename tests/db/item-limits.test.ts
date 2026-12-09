@@ -23,6 +23,7 @@ delete process.env.CAPTURE_TOKEN_DAILY_CAP;
 
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { POST: createImportRoute } = await import("@/app/api/imports/route");
+const { createToken } = await import("@/lib/tokens/manage");
 
 const sql = postgres(local.dbUrl, { max: 4, onnotice: () => {} });
 
@@ -117,6 +118,22 @@ function pageRequest(path: string, body: unknown, user: TestUser): Request {
     headers: { ...PAGE_HEADERS, "content-type": "application/json", "x-tuckaway-account": user.id },
     body: JSON.stringify(body),
   });
+}
+
+/** A capture request carrying a capture token, as a Shortcut sends it: no cookie and no Origin. */
+function tokenRequest(token: string, body: unknown): Request {
+  return new Request("http://localhost:3000/api/capture", {
+    method: "POST",
+    headers: { host: "localhost:3000", "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  });
+}
+
+/** The next UTC midnight, as the endpoint writes it. */
+function nextMidnight(): string {
+  const at = new Date();
+  at.setUTCHours(24, 0, 0, 0);
+  return at.toISOString();
 }
 
 /** A new import of `user`'s, through the app. */
@@ -281,22 +298,25 @@ describe("today: new items a UTC day", () => {
     expect(refused.status).toBeGreaterThanOrEqual(400);
     expect(refused.body?.code).toBe("TI003");
     expect(await today(a)).toBe(limits.perDay);
-    // The token path reads its own ceiling on the UTC day too, whatever zone its connection is in.
-    const response = await fetch(`${local.url}/rest/v1/rpc/capture_with_token`, {
-      method: "POST",
-      headers: { apikey: local.serviceRoleKey, authorization: `Bearer ${local.serviceRoleKey}`, "content-type": "application/json", prefer: `timezone=${zone}` },
-      body: JSON.stringify({
-        p_token_hash: tokens.get(a.id)!.hash,
-        p_id: randomUUID(),
-        p_kind: "note",
-        p_source_url: null,
-        p_file_path: null,
-        p_user_note: "far away",
-        p_skip_ai: true,
-        p_daily_cap: limits.perDay,
-      }),
-    });
-    expect(await response.json()).toBe("over_limit");
+    // The token path reads the day's limit, and its own lower ceiling, on the UTC day too, whatever zone its connection is in.
+    const farToken = (cap: number) =>
+      fetch(`${local.url}/rest/v1/rpc/capture_with_token`, {
+        method: "POST",
+        headers: { apikey: local.serviceRoleKey, authorization: `Bearer ${local.serviceRoleKey}`, "content-type": "application/json", prefer: `timezone=${zone}` },
+        body: JSON.stringify({
+          p_token_hash: tokens.get(a.id)!.hash,
+          p_id: randomUUID(),
+          p_kind: "note",
+          p_source_url: null,
+          p_file_path: null,
+          p_user_note: "far away",
+          p_skip_ai: true,
+          p_daily_cap: cap,
+        }),
+      }).then((response) => response.json());
+    expect(await farToken(limits.perDay)).toBe("daily_limit");
+    await standAt(a, 0, 10);
+    expect(await farToken(10)).toBe("over_limit");
   });
 });
 
@@ -412,6 +432,51 @@ describe("the capture endpoint's answers", () => {
     expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
     const fine = await withJar(b.jar, () => captureRoute(pageRequest("/api/capture", { kind: "note", note: "b's", id: randomUUID() }, b)));
     expect(fine.status).toBe(201);
+  });
+
+  // A real token through the real route, at the default CAPTURE_TOKEN_DAILY_CAP of 50, which equals the daily limit:
+  // the account's limit is checked first, so the day's limit is named with its number and time.
+  it("answers a real token at today's limit, with the default token ceiling, as daily_limit with its number and time", async () => {
+    delete process.env.CAPTURE_TOKEN_DAILY_CAP;
+    const issued = await withJar(a.jar, () => createToken(a.id, "default cap"));
+    if (!issued.ok) throw new Error(`issue: ${issued.error}`);
+    await standAt(a, 0, limits.perDay);
+    const response = await captureRoute(tokenRequest(issued.token, { kind: "note", note: "from a shortcut" }));
+    expect(response.status).toBe(429);
+    const body = await response.json();
+    expect(body).toEqual({
+      error: "daily_limit",
+      message: "This account has reached its daily limit of new items. Try again after the time in resetsAt.",
+      limit: limits.perDay,
+      resetsAt: nextMidnight(),
+    });
+    expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
+    // All 50 of today's being token captures makes no difference: the same answer at 49 + 1.
+    await standAt(a, 0, limits.perDay - 1);
+    expect((await captureRoute(tokenRequest(issued.token, { kind: "note", note: "the last one" }))).status).toBe(201);
+    expect((await (await captureRoute(tokenRequest(issued.token, { kind: "note", note: "one more" }))).json()).error).toBe("daily_limit");
+  });
+
+  it("answers a real token at a lower token ceiling as over_limit, with that ceiling and the same time", async () => {
+    process.env.CAPTURE_TOKEN_DAILY_CAP = "3";
+    try {
+      const issued = await withJar(a.jar, () => createToken(a.id, "low cap"));
+      if (!issued.ok) throw new Error(`issue: ${issued.error}`);
+      await standAt(a, 0, 3);
+      const response = await captureRoute(tokenRequest(issued.token, { kind: "note", note: "from a shortcut" }));
+      expect(response.status).toBe(429);
+      expect(await response.json()).toEqual({
+        error: "over_limit",
+        message: "This account has reached today's limit for saving with a token. Try again after the time in resetsAt.",
+        limit: 3,
+        resetsAt: nextMidnight(),
+      });
+      expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
+      // The account's own saves are not held back by the token's ceiling.
+      expect((await sessionInsert(a)).error).toBeNull();
+    } finally {
+      delete process.env.CAPTURE_TOKEN_DAILY_CAP;
+    }
   });
 
   it("answers a session with a full library with 429 item_limit and its number", async () => {

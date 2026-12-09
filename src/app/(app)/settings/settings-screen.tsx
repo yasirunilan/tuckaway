@@ -85,8 +85,8 @@ function Intro() {
         <p className="mt-4 text-body-sm text-muted">
           A capture token lets a device, such as an iPhone Shortcut, save to Tuckaway without signing in. A token can add items and nothing else. It cannot read anything.
         </p>
-        {/* The account's whole count for the day, from every device and the app itself: not "per token". */}
-        <p className="mt-2 text-meta text-muted">Tokens stop saving once 500 items have been saved in a day.</p>
+        {/* No number: the account's daily limit is shown under Limits, from the server (USE-102). */}
+        <p className="mt-2 text-meta text-muted">Items saved with a token count towards “New items today”, under Limits.</p>
       </div>
     </>
   );

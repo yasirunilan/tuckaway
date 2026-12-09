@@ -727,7 +727,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Top bar action | Back |
 | Section label | Capture tokens |
 | What a token is | A capture token lets a device, such as an iPhone Shortcut, save to Tuckaway without signing in. A token can add items and nothing else. It cannot read anything. |
-| Daily limit line | Tokens stop saving once 500 items have been saved in a day. |
+| Daily limit line | Items saved with a token count towards “New items today”, under Limits. |
 | Create button | Create a token |
 | Empty paragraph | No tokens yet. Create one for each device, so you can revoke one without affecting the others. |
 | Ten active tokens | You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another. |
@@ -740,7 +740,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Account line | Signed in as, then the address |
 | Account button | Sign out |
 
-The 500 is the account's whole count of saves for the day, from any device and from the app itself. It is not a count per token, so the line does not say "per token".
+Token saves count towards the account's daily limit of new items, shown in [Limits](#limits-use-100-use-101-use-102-use-116). The line names no number, because numbers come from the server. A deployment can set `CAPTURE_TOKEN_DAILY_CAP` lower to stop token saves sooner; the line stays true.
 
 ### Create a token
 
@@ -2382,7 +2382,7 @@ Stitch: Import - Reading paused (Finished, all saved, analyzed batch, user case)
 - Search looks the same at the ceiling as off it.
 - No button, link, close control, fill colour, warning triangle or `danger` colour on the notice. Waiting is not an error.
 - The search box does not move.
-- Saving is never blocked or slowed and never warns about the ceiling. "Saved" means what it always meant.
+- The AI limits never block or slow saving, and saving never warns about them. The item, daily and space limits do refuse saves: see [Limits](#limits-use-100-use-101-use-102-use-116). "Saved" means what it always meant.
 - Spinners stop while paused; the still clock icon stands in.
 - The time is always followed by "at the latest". Never "not before", "from", "at", "by" or any other word that gives a time when reading starts again.
 - No button, link or hint that tells the person to raise the limit. Only whoever runs this Tuckaway can raise it, and no screen has a control for it.

@@ -729,7 +729,8 @@ export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withE
         Continue your last import
       </Heading>
       {/* Follows Already saved, not the record's Saved: "0 were saved … and are skipped" would skip nothing (USE-91). */}
-      <p className="mt-3 text-body-sm text-muted">
+      {/* With no Import button when nothing fits, the paragraph carries the fit note (USE-102), as Chosen's summary line does. */}
+      <p className="mt-3 text-body-sm text-muted" aria-describedby={fitNote?.blocking ? FIT_NOTE_ID : undefined}>
         {match.alreadySaved > 0 ? (
           <>
             You chose {images(files.length)}. {n(match.alreadySaved)} {match.alreadySaved === 1 ? "was" : "were"} saved last time and {match.alreadySaved === 1 ? "is" : "are"} skipped.

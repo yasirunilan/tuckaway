@@ -195,6 +195,8 @@ describe("saving with a token", () => {
     const failure = await (await open())!.insertItem(note).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(CaptureRefused);
     expect((failure as CaptureRefused).reason).toBe(reason);
+    // The token's own ceiling is named in the reply; a revoked token gets no number.
+    expect((failure as CaptureRefused).limit).toBe(reason === "over_limit" ? 500 : null);
   });
 
   it.each([

@@ -160,14 +160,53 @@ $$;
 revoke all on function private.items_after_insert() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------
+-- item_limit_reached: whether the account's next new item would pass a limit
+--
+-- `daily_limit`, `item_limit`, or null. It is the same reading as the
+-- trigger's, without the lock, so capture_with_token can name the account's
+-- own limit before its token-only ceiling: with both at 50, the day's limit
+-- would otherwise always be answered as the token's `over_limit`. The trigger
+-- stays the guard: a save that passes this look is still counted under the
+-- lock. Owner's rights, for the service role only, and for one account.
+-- ---------------------------------------------------------------------------
+create function private.item_limit_reached(p_user_id uuid)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_items_max integer;
+  v_per_day   integer;
+begin
+  select l.items_max, l.items_per_day into v_items_max, v_per_day from private.account_limits() l;
+  if coalesce((select u.captures + u.imported from public.usage u
+                where u.user_id = p_user_id and u.day = (pg_catalog.now() at time zone 'utc')::date), 0) >= v_per_day then
+    return 'daily_limit';
+  end if;
+  if (select count(*) from public.items i where i.user_id = p_user_id) >= v_items_max then
+    return 'item_limit';
+  end if;
+  return null;
+end;
+$$;
+revoke all on function private.item_limit_reached(uuid) from public, anon, authenticated;
+grant execute on function private.item_limit_reached(uuid) to service_role;
+
+-- ---------------------------------------------------------------------------
 -- capture_with_token: the item limits, and the UTC day
 --
--- The function as in 20261208080000_orphan_files.sql. Its own ceiling
--- (`p_daily_cap`, CAPTURE_TOKEN_DAILY_CAP) is still checked first, now on the
+-- The function as in 20261208080000_orphan_files.sql. After a repeat and a
+-- deleted id, the account's item limits are looked at first, so a token at
+-- the day's limit is told `daily_limit`, with its number and time, as every
+-- other way of saving is (the coordinator's decision of 9 December 2026).
+-- Then its own ceiling (`p_daily_cap`, CAPTURE_TOKEN_DAILY_CAP), now on the
 -- UTC day as the trigger counts it: a setting lower than the daily item limit
--- answers `over_limit`, and one above it never binds. The insert's block also
--- catches TI003 and TI004; its rollback takes everything the trigger wrote.
--- create or replace keeps the grants.
+-- answers `over_limit`, and one at or above it never binds. The insert's
+-- block also catches TI003 and TI004, for a save that passed the look but met
+-- another save under the trigger's lock; its rollback takes everything the
+-- trigger wrote. create or replace keeps the grants.
 -- ---------------------------------------------------------------------------
 create or replace function public.capture_with_token(
   p_token_hash text,
@@ -189,6 +228,7 @@ declare
   v_user_id  uuid;
   v_captures integer;
   v_inserted integer;
+  v_limit    text;
 begin
   if p_id is null or p_daily_cap is null or p_daily_cap < 0 then
     raise exception 'capture_with_token: invalid arguments' using errcode = '22023';
@@ -222,6 +262,12 @@ begin
   -- like any taken id.
   if private.item_id_deleted(v_user_id, p_id) then
     return 'conflict';
+  end if;
+
+  -- The account's own limits, before the token's: the answer names them.
+  v_limit := private.item_limit_reached(v_user_id);
+  if v_limit is not null then
+    return v_limit;
   end if;
 
   -- A hard ceiling on what a leaked token can cost. It counts every capture

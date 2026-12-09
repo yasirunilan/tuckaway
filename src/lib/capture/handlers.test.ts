@@ -542,7 +542,7 @@ describe("a request with a capture token", () => {
             ...ctx,
             auth: "token",
             async insertItem(row) {
-              if (refuseAtInsert) throw new CaptureRefused(refuseAtInsert);
+              if (refuseAtInsert) throw new CaptureRefused(refuseAtInsert, refuseAtInsert === "over_limit" ? 20 : null);
               return ctx.insertItem(row);
             },
           };
@@ -662,10 +662,18 @@ describe("a request with a capture token", () => {
     expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "unauthorized" });
   });
 
-  it("answers 429 when the account is over the day's ceiling", async () => {
+  it("answers 429 when the account is over the token's day's ceiling, with the ceiling and when it opens again", async () => {
     refuseAtInsert = "over_limit";
+    deps = { ...deps, now: () => Date.parse("2026-12-09T21:30:00.250Z") };
     const response = await capture({ kind: "note", note: "x" }, { headers: bearer(TOKEN) });
-    await expectRefused(response, 429, "over_limit");
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({
+      error: "over_limit",
+      message: "This account has reached today's limit for saving with a token. Try again after the time in resetsAt.",
+      limit: 20,
+      resetsAt: "2026-12-10T00:00:00.000Z",
+    });
+    expect(response.headers.get("retry-after")).toBe("9000");
     expect(backend.items.size).toBe(0);
     expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "over_limit" });
   });

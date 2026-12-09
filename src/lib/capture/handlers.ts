@@ -52,7 +52,8 @@ const HTTP_MESSAGES = {
   // The same id keeps its old file until the sweep removes it (USE-28), so a
   // new id is what works at once. The app's own pages show their own words.
   upload_expired: "This upload is too old to save. Start again with a new id.",
-  over_limit: "This account has reached today's limit for saving with a token. Try again tomorrow.",
+  // Not "tomorrow": east of UTC the day can start again later today.
+  over_limit: "This account has reached today's limit for saving with a token. Try again after the time in resetsAt.",
   import_full: "This import already holds 1,000 images. Start a new import for the rest.",
   // USE-102. The app's own pages show their own words, with the numbers from
   // the reply's `limit` and `resetsAt` (docs/DESIGN.md, "Limits").
@@ -81,9 +82,11 @@ function refuse(status: number, code: ErrorCode): Response {
  * number that was passed when it is known. Today's limit also says when
  * saving opens again, the next UTC midnight, as `resetsAt` and as
  * `Retry-After`. The item limit has no time: only deleting makes room. A
- * client never retries either by itself.
+ * client never retries either by itself. A token's own daily ceiling
+ * (`over_limit`, lower than the account's limit) is answered as today's limit
+ * is, with the ceiling as `limit`.
  */
-function limitReached(result: LimitReached, now: number): Response {
+function limitReached(result: LimitReached | { outcome: "over_limit"; limit: number | null }, now: number): Response {
   const body: Record<string, unknown> = { error: result.outcome, message: HTTP_MESSAGES[result.outcome] };
   if (result.limit !== null) body.limit = result.limit;
   if (result.outcome === "item_limit") return reply(429, body);
@@ -256,7 +259,8 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
       deps.log({ event: "capture", auth, outcome: error.reason, ms: ms() });
       // A token revoked while its request was on the way gets the reply every
       // other refused token gets.
-      return answer(error.reason === "over_limit" ? refuse(429, "over_limit") : refuse(401, "unauthorized"));
+      // The token's own daily ceiling says when it opens again, as the account's daily limit does.
+      return answer(error.reason === "over_limit" ? limitReached({ outcome: "over_limit", limit: error.limit }, deps.now()) : refuse(401, "unauthorized"));
     }
     // The error is not logged: a database error can quote the row it refused.
     deps.log({ event: "capture", outcome: "server_error", ms: ms() });

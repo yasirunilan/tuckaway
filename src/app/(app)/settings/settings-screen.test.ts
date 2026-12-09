@@ -128,7 +128,7 @@ describe("the token section", () => {
     expect(html).toContain('<h1 class="px-4 pt-6 font-serif text-heading font-medium md:px-0">Settings</h1>');
     expect(html).toContain(">Capture tokens</h2>");
     expect(html).toContain("A token can add items and nothing else. It cannot read anything.");
-    expect(html).toContain("Tokens stop saving once 500 items have been saved in a day.");
+    expect(html).toContain("Items saved with a token count towards “New items today”, under Limits.");
     expect(html).toContain("Create a token</button>");
     expect(html).toContain("No tokens yet. Create one for each device, so you can revoke one without affecting the others.");
     expect(html).not.toContain("<ul");

@@ -144,7 +144,9 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
         .abortSignal(AbortSignal.timeout(timeoutMs));
       if (error) throw new CaptureBackendError("insert");
       // Revoked since the request was let in, or over today's ceiling.
-      if (data === "unauthorized" || data === "over_limit") throw new CaptureRefused(data);
+      if (data === "unauthorized") throw new CaptureRefused(data);
+      // The token's own ceiling, lower than the account's daily limit: the reply names it.
+      if (data === "over_limit") throw new CaptureRefused(data, dailyCap);
       if (data === "daily_limit" || data === "item_limit") return { outcome: data, limit: await tokenLimit(data) };
       const outcome = INSERT_RESULTS.find((known) => known === data);
       if (!outcome) throw new CaptureBackendError("insert");

@@ -92,6 +92,30 @@ describe("'Continue your last import', when not every image fits", () => {
     expect(html).toContain("Only 38 of these fit today.");
     expect(html).toContain(">Import 38 images</button>");
   });
+
+  it("has no Import button when none fit, and the 'You chose…' paragraph carries the note", () => {
+    const list = files(3);
+    const entries = list.map((file, index) => ({ ...entryFor(file, `55555555-5555-4555-8555-${String(index).padStart(12, "0")}`), state: "waiting" as const }));
+    const record: ImportRecord = { version: 1, account: OWNER, importId: IMPORT, skipAi: false, createdAt: NOW, savedAt: NOW, entries };
+    const html = text(
+      createElement(Rechosen, {
+        view: { kind: "rechosen" as const, record, files: list, match: matchChosen(entries, list) },
+        headingRef: { current: null },
+        noteFor: () => null,
+        fitFor: (wanted: number) => fitNow({ ...LIMITS, itemsToday: 50 }, wanted, NOW),
+        withExtras: false,
+        onExtras() {},
+        onImport() {},
+        onChooseAgain() {},
+        onStartNew() {},
+        onDone() {},
+      }),
+    );
+    expect(html).toMatch(/<p class="mt-3 text-body-sm text-muted" aria-describedby="import-fit-note">You chose 3 images\./);
+    expect(html).toContain('id="import-fit-note"');
+    expect(html).toContain("None of these fit today.");
+    expect(html).not.toContain(">Import ");
+  });
 });
 
 describe("the end state when a limit stops the import", () => {

@@ -73,9 +73,14 @@ export class CaptureBackendError extends Error {
  * Thrown by `insertItem` when the caller is turned away at the moment of
  * saving: a token that was revoked after the request was let in, or an
  * account that has reached the token path's daily ceiling. Nothing was saved.
+ * `limit` is that ceiling, for `over_limit`, so the reply can name it; null
+ * when it is not known.
  */
 export class CaptureRefused extends Error {
-  constructor(readonly reason: "unauthorized" | "over_limit") {
+  constructor(
+    readonly reason: "unauthorized" | "over_limit",
+    readonly limit: number | null = null,
+  ) {
     super(`capture refused: ${reason}`);
     this.name = "CaptureRefused";
   }
