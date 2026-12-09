@@ -296,7 +296,7 @@ describe("the Android app's Digital Asset Links file (USE-74)", () => {
 });
 
 describe("the app's icons (USE-43)", () => {
-  // What scripts/make-icons.mjs draws, served as it is on disk to a browser with no cookie.
+  // The logo's exports (USE-73), served as they are on disk to a browser with no cookie.
   it.each([
     ["/favicon.ico", "src/app/favicon.ico", /^image\/x-icon$/],
     ["/apple-icon.png", "src/app/apple-icon.png", /^image\/png$/],

@@ -220,7 +220,7 @@ Installing needs a secure address: `https`, or `localhost` and any `*.localhost`
    For a picture, add an `<input type="file" name="file">` whose `files` are set from a `DataTransfer`.
 3. In a browser tab the page asks Save or Discard. In the installed app's window (install it from Chrome's address bar), it saves at once.
 
-`node scripts/make-icons.mjs` redraws every app icon: those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`.
+The app's icons, those in `public/icons/`, the favicon `src/app/favicon.ico` and the Apple touch icon `src/app/apple-icon.png`, are exports of the logo (USE-73). Their SVG sources are in `docs/design/logo/`; no script in this repository draws them. `src/app/icons.test.ts` checks each file's name, pixel size and opacity.
 
 ## Android app (Play Store)
 
