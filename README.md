@@ -540,7 +540,7 @@ The database enforces both in the items insert trigger, so a save over either is
 
 **Space for images.** Every account, the owner's included, can also keep **25 MB** of images, where 25 MB is 25 × 1024 × 1024 = 26,214,400 bytes (the owner's decisions of 9 December 2026, USE-98 question 20 and USE-100 question 7; USE-101, threat 206). Every image counts from the moment it is stored, however it came: the add button, the share sheet, a capture token's upload link, the screenshot import, or an upload straight to storage with the account's own session. An upload that never became an item counts too, until the sweep removes it about 24 hours later (USE-28). Deleting an image, or an item with its image, frees its space at once. Links and notes use none, so they still save when the space is full.
 
-The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. Before signing an upload link, the app checks the space used against the image's size and answers 429 `storage_full` (with `limitBytes`) instead of a link; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
+The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads in parts (storage's resumable uploads and the S3 protocol's multipart uploads) are refused for the `items` bucket altogether, because their unfinished parts are kept where no limit can count them; the app never uses them. Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. Before signing an upload link, the app checks the space used against the image's size and answers 429 `storage_full` (with `limitBytes`) instead of a link; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
 
 **The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API or uploads straight to storage. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500, 50 and 26214400 (the space in bytes):
 
@@ -699,7 +699,13 @@ Do these after the first deployment and after any change to the settings. Use on
     delete from storage.objects where bucket_id = 'items' and name like '%/00000000-0000-4000-8000-000000000101.png';
     commit;
     ```
-    Settings > Limits should show your space as it was before.
+    Settings > Limits should show your space as it was before. Then check that a resumable upload into the bucket is refused at its start, which rests on the hosted storage naming its operations as the local one does:
+    ```sh
+    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/upload/resumable" \
+      -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "tus-resumable: 1.0.0" -H "upload-length: 1024" \
+      -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '<your id>/00000000-0000-4000-8000-000000000102.png' | base64)"
+    ```
+    It should be refused, with `TS002` in the answer, and print no `location`. If it is accepted (an empty answer, and `-i` shows `201` with a `location`), tell the team: resumable uploads into the bucket are then possible and uncounted until they finish. Send nothing more to it.
 
 ### Phones
 

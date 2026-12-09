@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
@@ -183,13 +183,21 @@ describe("uploads at the limit", () => {
 });
 
 describe("uploads sent at the same moment", () => {
-  it("store no more than the limit through A's session: room for two, five sent, exactly two kept", async () => {
-    const size = 200 * 1024;
-    await standAt(a, max - 2 * size);
-    const results = await Promise.all(Array.from({ length: 5 }, () => directUpload(a, size)));
-    expect(results.filter((result) => result.error === null)).toHaveLength(2);
-    for (const result of results.filter((result) => result.error !== null)) expect(await rowExists(result.path)).toBe(false);
-    expect(await used(a)).toBe(max);
+  it("store no more than the limit through A's session: room for two, twelve sent, exactly two kept, three times over", async () => {
+    // Small files, many at once and several rounds: without the lock, at
+    // least one round keeps more than two (QA found five uploads in one round
+    // missed it one time in three).
+    const size = 20 * 1024;
+    for (let round = 0; round < 3; round++) {
+      await standAt(a, max - 2 * size);
+      const results = await Promise.all(Array.from({ length: 12 }, () => directUpload(a, size)));
+      const kept = results.filter((result) => result.error === null);
+      expect(kept, `round ${round + 1}`).toHaveLength(2);
+      for (const result of results.filter((result) => result.error !== null)) expect(await rowExists(result.path)).toBe(false);
+      expect(await used(a)).toBe(max);
+      // Room again for the next round.
+      expect((await admin.storage.from("items").remove(kept.map((result) => result.path))).error).toBeNull();
+    }
   });
 
   it("store no more than the limit through upload links signed beforehand", async () => {
@@ -260,6 +268,139 @@ describe("what counts", () => {
     }
     // And A's own folder does not see them.
     expect(await used(a)).toBeLessThan(max);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Uploads in parts (QA on PR #119). Resumable (TUS) and S3 multipart uploads
+// keep the bytes received so far outside storage.objects until they finish,
+// so no sum sees them; the items bucket refuses both. Each refusal has a
+// positive case beside it, so it cannot pass because the request was wrong.
+// ---------------------------------------------------------------------------
+
+const b64 = (text: string) => Buffer.from(text).toString("base64");
+const accessToken = async (user: TestUser) => (await user.client.auth.getSession()).data.session!.access_token;
+
+/** Start a resumable (TUS) upload, as a client of storage's /upload/resumable would. */
+async function tusCreate(bearer: string, bucket: string, path: string, length: number) {
+  const response = await fetch(`${local.url}/storage/v1/upload/resumable`, {
+    method: "POST",
+    headers: {
+      apikey: local.anonKey,
+      authorization: `Bearer ${bearer}`,
+      "tus-resumable": "1.0.0",
+      "upload-length": String(length),
+      "upload-metadata": `bucketName ${b64(bucket)},objectName ${b64(path)},contentType ${b64("image/png")}`,
+    },
+  });
+  return { status: response.status, location: response.headers.get("location"), body: await response.text() };
+}
+
+/** Send bytes to a resumable upload that was started. */
+async function tusPatch(bearer: string, location: string, offset: number, chunk: Buffer) {
+  const response = await fetch(location, {
+    method: "PATCH",
+    headers: { apikey: local.anonKey, authorization: `Bearer ${bearer}`, "tus-resumable": "1.0.0", "upload-offset": String(offset), "content-type": "application/offset+octet-stream" },
+    body: chunk,
+  });
+  return { status: response.status, body: await response.text() };
+}
+
+const sha256hex = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+const hmac = (key: string | Buffer, data: string) => createHmac("sha256", key).update(data).digest();
+const s3Encode = (text: string) => encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/**
+ * A request to storage's S3 protocol with the user's own session, signed
+ * with AWS Signature Version 4 the way an S3 client signs it: the access key
+ * `stub`, the publishable key as the secret and the session as the token.
+ */
+async function s3(user: TestUser, method: "POST" | "PUT", key: string, query: Record<string, string>, body: Buffer = Buffer.alloc(0)) {
+  const url = new URL(`${local.url}/storage/v1/s3/items/${key}`);
+  for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
+  const amzDate = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "");
+  const day = amzDate.slice(0, 8);
+  const headers: Record<string, string> = {
+    host: url.host,
+    "x-amz-content-sha256": sha256hex(body),
+    "x-amz-date": amzDate,
+    "x-amz-security-token": await accessToken(user),
+  };
+  const names = Object.keys(headers).sort();
+  const canonicalQuery = [...url.searchParams].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${s3Encode(k)}=${s3Encode(v)}`).join("&");
+  const canonical = [method, url.pathname, canonicalQuery, names.map((name) => `${name}:${headers[name]}\n`).join(""), names.join(";"), headers["x-amz-content-sha256"]].join("\n");
+  const scope = `${day}/local/s3/aws4_request`;
+  const toSign = ["AWS4-HMAC-SHA256", amzDate, scope, sha256hex(canonical)].join("\n");
+  const signingKey = hmac(hmac(hmac(hmac(`AWS4${local.anonKey}`, day), "local"), "s3"), "aws4_request");
+  const signature = createHmac("sha256", signingKey).update(toSign).digest("hex");
+  const response = await fetch(url, {
+    method,
+    headers: { ...headers, "content-type": "image/png", authorization: `AWS4-HMAC-SHA256 Credential=stub/${scope}, SignedHeaders=${names.join(";")}, Signature=${signature}` },
+    body: method === "PUT" ? body : undefined,
+  });
+  return { status: response.status, body: await response.text() };
+}
+
+const multipartRows = async (user: TestUser) => Number((await sql`select count(*) as n from storage.s3_multipart_uploads where bucket_id = 'items' and starts_with(key, ${`${user.id}/`})`)[0].n);
+
+describe("uploads in parts, which storage keeps outside storage.objects until they finish", () => {
+  it("refuses a resumable (TUS) upload into the items bucket at its start, with A's session and with the service key", async () => {
+    const userTry = await tusCreate(await accessToken(a), "items", newPath(a), 9 * 1024 * 1024);
+    expect(userTry.status).toBeGreaterThanOrEqual(400);
+    expect(userTry.location).toBeNull();
+    expect(userTry.body).toContain("TS002");
+    const serviceTry = await tusCreate(local.serviceRoleKey, "items", newPath(a), 1024);
+    expect(serviceTry.status).toBeGreaterThanOrEqual(400);
+    expect(serviceTry.body).toContain("TS002");
+  });
+
+  it("still lets the same resumable upload into another bucket, so the refusal above is the items bucket's own", async () => {
+    const bucket = `tus-probe-${randomUUID().slice(0, 8)}`;
+    expect((await admin.storage.createBucket(bucket, { public: false })).error).toBeNull();
+    try {
+      const path = `probe/${randomUUID()}.png`;
+      const started = await tusCreate(local.serviceRoleKey, bucket, path, 2048);
+      expect(started.status).toBe(201);
+      expect(started.location).not.toBeNull();
+      const sent = await tusPatch(local.serviceRoleKey, started.location!, 0, bytes(2048));
+      expect(sent.status).toBe(204);
+      expect(await rowExists(path)).toBe(false);
+      expect((await sql`select 1 from storage.objects where bucket_id = ${bucket} and name = ${path}`).length).toBe(1);
+    } finally {
+      await admin.storage.emptyBucket(bucket);
+      await admin.storage.deleteBucket(bucket);
+    }
+  });
+
+  it("refuses an S3 multipart upload into the items bucket with A's session before any part is stored", async () => {
+    const key = newPath(a);
+    const created = await s3(a, "POST", key, { uploads: "" });
+    expect(created.status).toBeGreaterThanOrEqual(400);
+    expect(created.body).toContain("TS002");
+    expect(await multipartRows(a)).toBe(0);
+  });
+
+  it("still takes a single S3 upload with the same signing, counted like any other", async () => {
+    const before = await used(a);
+    const key = newPath(a);
+    const put = await s3(a, "PUT", key, {}, bytes(3000));
+    expect(put.status).toBe(200);
+    expect(await rowExists(key)).toBe(true);
+    expect(await used(a)).toBe(before + 3000);
+    // And refused past the limit, as every single upload is.
+    await standAt(a, max);
+    const over = await s3(a, "PUT", newPath(a), {}, bytes(1));
+    expect(over.status).toBeGreaterThanOrEqual(400);
+    expect(over.body).toContain("TS001");
+  });
+
+  it("refuses the S3 protocol's record of a multipart upload into the items bucket, whatever the operation is named", async () => {
+    // As the database owner, with no storage operation set: the table's own trigger refuses it.
+    const insert = await sql`
+      insert into storage.s3_multipart_uploads (id, bucket_id, key, version, upload_signature, owner_id)
+      values (${randomUUID()}, 'items', ${newPath(a)}, '1', 'x', ${a.id})`.catch((error: unknown) => error);
+    expect((insert as { code?: string }).code).toBe("TS002");
+    expect(await multipartRows(a)).toBe(0);
   });
 });
 

@@ -695,8 +695,8 @@ describe("the limits section (USE-102)", () => {
     expect(at(">Export</h2>")).toBeLessThan(at(">Limits</h2>"));
     expect(at(">Limits</h2>")).toBeLessThan(at(">Capture tokens</h2>"));
     expect(html).toContain("Every account on this Tuckaway has the same limits.");
-    expect(html).toContain('<dt class="text-body-sm text-muted">Items</dt><dd class="text-right font-sans text-body font-medium text-foreground tabular-nums">312 of 500</dd>');
-    expect(html).toContain('<dt class="text-body-sm text-muted">New items today</dt><dd class="text-right font-sans text-body font-medium text-foreground tabular-nums">12 of 50</dd>');
+    expect(html).toContain('<dt class="text-body-sm text-muted">Items</dt><dd class="text-right font-sans text-body font-medium whitespace-nowrap text-foreground tabular-nums">312 of 500</dd>');
+    expect(html).toContain('<dt class="text-body-sm text-muted">New items today</dt><dd class="text-right font-sans text-body font-medium whitespace-nowrap text-foreground tabular-nums">12 of 50</dd>');
   });
 
   it("renders the count line up to 'since.' on the server, leaving the time to the browser", () => {
@@ -723,6 +723,8 @@ describe("the limits section (USE-102)", () => {
     expect(html).toContain(line);
     expect(html.indexOf("including items deleted since.")).toBeLessThan(html.indexOf(line));
     expect(render(initialTokenScreen([]), { limits: { ...LIMITS, filesBytes: max, filesBytesMax: max } })).toContain(">Full: 25.0 MB of 25 MB</dd>");
+    // The value never breaks across lines at 320px; the label wraps instead (design review of PR #119).
+    expect(html).toMatch(/<dd class="[^"]*\bwhitespace-nowrap\b[^"]*">3\.2 MB of 25 MB<\/dd>/);
   });
 
   it("couldn't load: the message and Try again, never made-up numbers", () => {

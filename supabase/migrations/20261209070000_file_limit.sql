@@ -119,6 +119,42 @@ $$;
 revoke all on function private.folder_bytes(uuid, text) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
+-- upload_in_parts: whether this transaction is storage serving an upload
+-- that arrives in parts
+--
+-- Storage has two ways to send a file in parts besides its single-request
+-- uploads: resumable (TUS) uploads and the S3 protocol's multipart uploads.
+-- Both keep the bytes received so far outside storage.objects until the
+-- upload finishes, so no sum over storage.objects sees them, and nothing
+-- limits how many an account opens (QA on PR #119: five unfinished 9 MB
+-- uploads stored about 41 MB for an account counted at 9 MB). The app uses
+-- neither: it uploads every image in one request through a signed link. So
+-- the items bucket refuses both rather than count them.
+--
+-- Storage names each request's operation in `storage.operation`, and its
+-- path in `request.path`, for every transaction it opens (storage-api
+-- v1.48.28, `setScope`), its policy test before the bytes included. A TUS
+-- request is any `storage.tus.*` operation (create and each chunk, signed or
+-- not) or a path under /upload/resumable; an S3 part is any
+-- `storage.s3.upload.*` operation (create, part, part copy, complete). A
+-- single S3 PutObject (`storage.s3.upload`, no dot after it) is one request
+-- with its size, counted like any upload. The S3 protocol's own record of a
+-- multipart upload is refused as well, below, whatever the operation is
+-- named.
+-- ---------------------------------------------------------------------------
+create function private.upload_in_parts()
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce(pg_catalog.current_setting('storage.operation', true), '') like 'storage.tus.%'
+      or coalesce(pg_catalog.current_setting('storage.operation', true), '') like 'storage.s3.upload.%'
+      or coalesce(pg_catalog.current_setting('request.path', true), '') like '%/upload/resumable%'
+$$;
+revoke all on function private.upload_in_parts() from public, anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
 -- file_limit_check: refuse a file that would take its account past the limit
 --
 -- Runs before a row of the items bucket is inserted, and before its
@@ -161,6 +197,12 @@ declare
   v_old   bigint;
   v_used  bigint;
 begin
+  -- Resumable and multipart uploads are not accepted into this bucket at
+  -- all (upload_in_parts): refused at their creation and at every chunk.
+  if private.upload_in_parts() then
+    raise exception 'uploads in parts are not accepted' using errcode = 'TS002';
+  end if;
+
   v_owner := case when new.name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
                   then pg_catalog.split_part(new.name, '/', 1)::uuid
              end;
@@ -210,6 +252,34 @@ create trigger items_file_limit
   for each row
   when (new.bucket_id = 'items')
   execute function private.file_limit_check();
+
+-- ---------------------------------------------------------------------------
+-- refuse_multipart: no S3 multipart upload into the items bucket
+--
+-- The S3 protocol records each multipart upload in
+-- storage.s3_multipart_uploads before any part is stored, and raises its
+-- in_progress_size there before it stores each part. Refusing the insert and
+-- every update for the items bucket stops a multipart upload before it holds
+-- a byte, and stops any part of one that already exists, whatever name the
+-- storage service gives the operation. Bytes in parts are refused, not
+-- counted (see upload_in_parts).
+-- ---------------------------------------------------------------------------
+create function private.refuse_multipart()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  raise exception 'multipart uploads are not accepted' using errcode = 'TS002';
+end;
+$$;
+revoke all on function private.refuse_multipart() from public, anon, authenticated, service_role;
+
+create trigger items_no_multipart
+  before insert or update on storage.s3_multipart_uploads
+  for each row
+  when (new.bucket_id = 'items')
+  execute function private.refuse_multipart();
 
 -- ---------------------------------------------------------------------------
 -- my_limits: fills the two file columns

@@ -98,7 +98,8 @@ export function LimitRows({ limits }: { limits: MyLimits }) {
       {limitRows(limits).map((row) => (
         <div key={row.label} className="flex items-baseline justify-between gap-3 px-4 py-3 md:px-0">
           <dt className="text-body-sm text-muted">{row.label}</dt>
-          <dd className="text-right font-sans text-body font-medium text-foreground tabular-nums">{row.value}</dd>
+          {/* The value stays on one line ("Full: 25.0 MB of 25 MB" at 320px); the label wraps instead. */}
+          <dd className="text-right font-sans text-body font-medium whitespace-nowrap text-foreground tabular-nums">{row.value}</dd>
         </div>
       ))}
     </dl>

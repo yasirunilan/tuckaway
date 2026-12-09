@@ -315,6 +315,17 @@ describe("the rest of the schema", () => {
     expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
   });
 
+  // USE-101: no S3 multipart upload into the items bucket, whose parts no limit could count.
+  it("has exactly the reviewed trigger of ours on storage's multipart uploads", async () => {
+    const triggers = await sql`
+      select t.tgname as name, p.oid::regprocedure::text as function, pg_get_triggerdef(t.oid) as definition
+      from pg_trigger t join pg_proc p on p.oid = t.tgfoid join pg_namespace n on n.oid = p.pronamespace
+      where t.tgrelid = 'storage.s3_multipart_uploads'::regclass and not t.tgisinternal and n.nspname not in ('storage')
+      order by 1`;
+    expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([{ name: "items_no_multipart", function: "private.refuse_multipart()" }]);
+    expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE ON storage.s3_multipart_uploads FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
+  });
+
   // USE-119: a Google identity only for an address Google is authoritative
   // for, and only on its own account (tests/db/google-identities.test.ts).
   it("has exactly the reviewed trigger on the sign-in service's identities", async () => {
