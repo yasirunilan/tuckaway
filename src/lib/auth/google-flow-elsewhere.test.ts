@@ -57,17 +57,17 @@ describe("the start step, when the library hands back something unexpected", () 
     fake.url = url;
     const response = await start();
     expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("https://app.example.com/sign-in?next=%2Fsettings&google=failed");
+    expect(response.headers.get("location")).toBe("/sign-in?next=%2Fsettings&google=failed");
     expect(response.headers.getSetCookie()).toEqual([]);
   });
 
   it("goes the same way when the library reports an error or throws", async () => {
     fake.error = { code: "provider_disabled" };
-    expect((await start()).headers.get("location")).toBe("https://app.example.com/sign-in?next=%2Fsettings&google=failed");
+    expect((await start()).headers.get("location")).toBe("/sign-in?next=%2Fsettings&google=failed");
     fake.error = null;
     fake.throws = true;
     const response = await start();
-    expect(response.headers.get("location")).toBe("https://app.example.com/sign-in?next=%2Fsettings&google=failed");
+    expect(response.headers.get("location")).toBe("/sign-in?next=%2Fsettings&google=failed");
     expect(response.headers.getSetCookie()).toEqual([]);
   });
 
@@ -90,7 +90,7 @@ describe("the return step's checks before Supabase is asked", () => {
 
   it("asks nothing without the verifier", async () => {
     const response = await back(`?code=${CODE}`, []);
-    expect(response.headers.get("location")).toBe("https://app.example.com/sign-in?google=failed");
+    expect(response.headers.get("location")).toBe("/sign-in?google=failed");
     expect(fake.exchanges).toEqual([]);
   });
 
@@ -102,6 +102,6 @@ describe("the return step's checks before Supabase is asked", () => {
   it("asks once, with the code, for a UUID from a browser that holds the verifier", async () => {
     const response = await back(`?code=${CODE}`, [verifier]);
     expect(fake.exchanges).toEqual([CODE]);
-    expect(response.headers.get("location")).toBe("https://app.example.com/sign-in?google=failed");
+    expect(response.headers.get("location")).toBe("/sign-in?google=failed");
   });
 });

@@ -71,9 +71,18 @@ function jarAfter(response: Response, before: Cookie[] = []): Cookie[] {
   return [...jar].map(([name, value]) => ({ name, value }));
 }
 
+/**
+ * Where the reply sends the browser. The app's own redirects are relative
+ * paths, so the browser stays on the host it used; the one to Supabase is
+ * absolute.
+ */
 function location(response: Response): string {
-  const to = new URL(response.headers.get("location") ?? "");
-  return to.origin === APP ? `${to.pathname}${to.search}${to.hash}` : to.href;
+  const raw = response.headers.get("location") ?? "";
+  if (raw.startsWith("/")) {
+    expect(raw.startsWith("//")).toBe(false);
+    return raw;
+  }
+  return new URL(raw).href;
 }
 
 let errors: string[] = [];

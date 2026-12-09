@@ -15,7 +15,8 @@
 --   * it ends in @gmail.com or @googlemail.com, or it carries `hd` and `hd` is
 --     the address's own domain;
 --   * it is the address of the account it is attached to, so a Google
---     identity carrying one account's address can never attach to another.
+--     identity carrying one account's address can never attach to another;
+--     both addresses are printable ASCII, compared in lower case.
 -- Every other provider, email included, is untouched. A refusal reaches the
 -- person as Supabase's generic failure on the callback; they keep signing in
 -- with email codes.
@@ -25,17 +26,22 @@
 create function private.google_identity_allowed() returns trigger
   language plpgsql set search_path = '' as $$
 declare
-  address text := lower(coalesce(new.identity_data ->> 'email', ''));
+  raw text := coalesce(new.identity_data ->> 'email', '');
+  address text := lower(raw);
   domain text := split_part(address, '@', 2);
   hosted text := lower(coalesce(new.identity_data -> 'custom_claims' ->> 'hd', ''));
-  account text;
+  account_raw text;
 begin
   if new.provider <> 'google' then
     return new;
   end if;
-  select lower(u.email) into account from auth.users u where u.id = new.user_id;
-  -- One "@", a domain after it, and the account's own address.
-  if address !~ '^[^@]+@[^@]+$' or account is distinct from address
+  select u.email into account_raw from auth.users u where u.id = new.user_id;
+  -- Printable ASCII only, one "@" with a domain after it, and the account's
+  -- own address. Both sides are ASCII before they are compared in lower
+  -- case, so lower() cannot fold a look-alike, such as the Kelvin sign for
+  -- "k", into a match.
+  if raw !~ '^[!-~]+$' or address !~ '^[^@]+@[^@]+$'
+     or coalesce(account_raw, '') !~ '^[!-~]+$' or lower(account_raw) <> address
      or coalesce(new.identity_data ->> 'email_verified', '') <> 'true'
      or not (domain in ('gmail.com', 'googlemail.com') or (hosted <> '' and hosted = domain)) then
     raise exception 'google_identity_refused' using errcode = 'check_violation';

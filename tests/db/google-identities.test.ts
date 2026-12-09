@@ -135,6 +135,12 @@ describe("a Google identity the trigger refuses", () => {
     ["an hd at the top level instead of in custom_claims", () => other, (email: string) => googleData(email, { hd: "example.org" })],
     ["no address", () => gmail, () => googleData("")],
     ["an address with two @", () => gmail, (email: string) => googleData(`x@${email}`)],
+    // lower() folds the Kelvin sign to "k": only ASCII is compared (QA on PR #117).
+    ["the account's address with the Kelvin sign for k", () => gmail, (email: string) => googleData(email.replace("k", "K"))],
+    ["the account's address with a Cyrillic a", () => gmail, (email: string) => googleData(email.replace("a", "а"))],
+    ["a full-width @", () => gmail, (email: string) => googleData(email.replace("@", "＠"))],
+    ["a trailing space", () => gmail, (email: string) => googleData(`${email} `)],
+    ["a trailing newline", () => gmail, (email: string) => googleData(`${email}\n`)],
   ])("%s", async (_what, who, data) => {
     const { id, email } = who();
     const { error, seen } = await asSignInService(insertIdentity(id, "google", data(email)), (tx) => identitiesOf(tx, id));

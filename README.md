@@ -138,7 +138,7 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Multi-factor authentication: recovery codes | Off, if the dashboard shows them. Tuckaway uses none; see "If you lose your authenticator app" |
 | "MFA method added" and "MFA method removed" notification emails | Script. On, with the subjects from `supabase/config.toml` and the bodies from `mfa_factor_enrolled.html` and `mfa_factor_unenrolled.html`, which carry no code and no link. Decided by the owner on 7 December 2026 (decision 79): off on Supabase's own mail service, where each would use one of the two emails an hour that sign-in codes need, and on with your own mail provider, which a hosted project now needs. The local stack keeps them off |
 | Site URL | The address of your deployed app |
-| Redirect URLs | Exactly `https://<app>/sign-in/google/callback`, "Continue with Google"'s return address on your app's address (USE-119), and nothing else. Never a wildcard (threat 38). The script marks any other value |
+| Redirect URLs | Exactly `https://<app>/sign-in/google/callback`, "Continue with Google"'s return address on your app's address (USE-119), and nothing else. Never a wildcard (threat 38). The script fails on any other value once the Site URL is your app's `https` address, and on a wildcard always |
 | Google provider (Providers > Google) | Off, unless you follow "Continue with Google (optional)". On, it holds the client ID and secret from your own Google Cloud project, and "Skip nonce check" stays off |
 | Manual linking, and Google's "Skip nonce check" | Both off. Script: it sends both as off on every project, Google or not. With manual linking on, a stolen session could link the thief's own Google account and keep a way in (threat 200) |
 | Rate limits | Leave the defaults, except two that the script sets: the limit on code checks (token verifications) per IP address in 5 minutes, 60, up from 30, because the app checks every visitor's code from its server's address (threat 146; the owner's decision of 9 December 2026, recorded on USE-100, which lowered USE-117's 150); and emails sent per hour, 20 for the whole app (decision 115). `supabase/config.toml` raises the code-check limit to 1,000 for the local database tests only (threat 35); that value is never sent |
@@ -157,7 +157,7 @@ The ref is in the project's address, `https://<project ref>.supabase.co`. The to
 
 - `PATCH status: 200`. On any other status it prints the error message from the reply and stops. The reply to a successful call is the whole sign-in configuration, the SMTP password included, so it is never printed.
 - Under "Read back", each value it sent: `smtp_max_frequency: 60`, `mailer_otp_exp: 600`, `mailer_otp_length: 10`, `rate_limit_email_sent: 20`, `rate_limit_verify: 60`, `external_google_skip_nonce_check: false`, `security_manual_linking_enabled: false`, every subject, every notification `true`, and for each template body "as in the repository".
-- The dashboard settings from the table, such as `disable_signup` and `password_min_length`, with "<- the README asks for …" next to any that differ and "unknown" for any the reply leaves out or holds as `null`, and the site URL and SMTP host, user and sender, which are not secret. For Google: `external_google_enabled`, `external_google_client_id` and `external_google_secret` as "set" or "not set" (never their values), and `uri_allow_list`, with "<- the README asks for …" when it is not exactly the callback on the Site URL's address, and "<- never a wildcard" for a `*`.
+- The dashboard settings from the table, such as `disable_signup` and `password_min_length`, with "<- the README asks for …" next to any that differ and "unknown" for any the reply leaves out or holds as `null`, and the site URL and SMTP host, user and sender, which are not secret. For Google: `external_google_enabled`, `external_google_client_id` and `external_google_secret` as "set" or "not set" (never their values), and `uri_allow_list`, with "<- the README asks for …" when it is not exactly the callback on the Site URL's address, and "<- never a wildcard" for a `*`. Either one fails the run like a value that did not read back, and the script says what Redirect URLs must be.
 
 It ends with "Every setting the script sent reads back as sent." If it says that something differs, or a dashboard value is marked, stop and tell the team: without these values a stranger can keep you from signing in (threats 36 and 148). Check any "unknown" setting against the table in the dashboard. Run it again after any change to the templates, to `supabase/config.toml` or to the script: since USE-117 it also raises the code-check limit, so a project set up before then needs one more run.
 
@@ -361,7 +361,7 @@ Do this after the deployment above works, in this order. The trigger must be in 
 
 1. **Deploy the version that has it.** Leave `GOOGLE_SIGN_IN` unset: the sign-in page shows no Google button, and `/sign-in/google` sends visitors back to the sign-in page.
 2. **Apply the migration.** `supabase db push`, then the SQL checks under "On a hosted Supabase project": the trigger query should list five rows, `google_identity_allowed` among them. If it is missing, stop here.
-3. **Run `pnpm hosted:auth <project ref>`.** It turns "Skip nonce check" and manual linking off and reads them back. It should end with "Every setting the script sent reads back as sent."
+3. **Set the redirect URL, then run `pnpm hosted:auth <project ref>`.** In Supabase, Authentication > URL Configuration > Redirect URLs: exactly `https://<app>/sign-in/google/callback`, and nothing else (step B5); it does nothing until Google is on. The script fails while it holds anything else. The script turns "Skip nonce check" and manual linking off and reads them back. It should end with "Every setting the script sent reads back as sent."
 4. **Create the Google Cloud project.** Sign in to [console.cloud.google.com](https://console.cloud.google.com) with your own Google account, with 2-Step Verification on. Create a project, for example "Tuckaway". No billing account is needed.
 5. **Set up the consent screen** (Google Auth Platform):
    - **Branding:** app name "Tuckaway"; a support email of yours; the app's home page, and the privacy policy and terms addresses once they are published (USE-99); as an authorized domain, your app's domain (for `<name>.vercel.app`, Google may ask for `vercel.app`). Leave the logo off: a logo needs Google's verification.
@@ -373,8 +373,8 @@ Do this after the deployment above works, in this order. The trigger must be in 
    - Copy the client ID and the client secret. Keep the secret on the clipboard only, and clear it afterwards.
 7. **Paste them into Supabase,** in the dashboard only:
    - Authentication > Sign In / Providers > Google: turn it on, paste the client ID and the client secret, and leave "Skip nonce check" **off**. Save.
-   - Authentication > URL Configuration > Redirect URLs: exactly `https://<app>/sign-in/google/callback` (step B5).
-   - Then run `pnpm hosted:auth <project ref>` again. Under the dashboard settings it should show `external_google_enabled: true`, `external_google_client_id: set`, `external_google_secret: set`, and `uri_allow_list` with no mark after it.
+   - Check that Authentication > URL Configuration > Redirect URLs is still exactly `https://<app>/sign-in/google/callback` (step 3).
+   - Then run `pnpm hosted:auth <project ref>` again. Under the dashboard settings it should show `external_google_enabled: true`, `external_google_client_id: set`, `external_google_secret: set`, and `uri_allow_list` with no mark after it, and end with "Every setting the script sent reads back as sent."
 8. **Extend the rate-limit rule** from step B8 to `/sign-in/google`, as that step says.
 9. **Turn the button on.** In Vercel, add `GOOGLE_SIGN_IN` with the value `on` for Production, and redeploy.
 10. **Check it,** as health check 19 below.
@@ -692,7 +692,7 @@ Newest first.
 
 ### USE-119: Continue with Google
 
-Nothing changes for anyone until you turn it on: `GOOGLE_SIGN_IN` is unset, so there is no button. `supabase db push` applies `20261209050000_google_identities.sql`, and `pnpm hosted:auth` now also turns "Skip nonce check" and manual linking off; run both after deploying, then check that the trigger query lists five triggers. The redirect URL changes from your app's address (or empty) to its Google callback; `pnpm hosted:auth` marks it until you change it. To turn Google on, follow "Continue with Google (optional)" from its step 4.
+Nothing changes for anyone until you turn it on: `GOOGLE_SIGN_IN` is unset, so there is no button. `supabase db push` applies `20261209050000_google_identities.sql`, and `pnpm hosted:auth` now also turns "Skip nonce check" and manual linking off; run both after deploying, then check that the trigger query lists five triggers. The redirect URL changes from your app's address (or empty) to its Google callback; `pnpm hosted:auth` fails until you change it, so set it in the dashboard first (step B5). To turn Google on, follow "Continue with Google (optional)" from its step 4.
 
 ### USE-102: each account has item limits
 

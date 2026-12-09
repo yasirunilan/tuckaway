@@ -125,9 +125,15 @@ export function appOrigin(request: NextRequest): string | null {
   return `${scheme}://${host}`;
 }
 
-function redirect(request: NextRequest, to: string): NextResponse {
-  // 303: the browser follows with a GET, whatever brought it here.
-  return NextResponse.redirect(new URL(to, request.url), 303);
+/**
+ * A 303 to a path of this app (`to` always starts with one "/"): the browser
+ * follows with a GET, whatever brought it here. The address is relative, so
+ * the browser stays on the host it used. An absolute one would be built from
+ * `request.url`, which `next start` and `next dev` give as localhost even for
+ * a visitor on 127.0.0.1, whose cookies would then be left behind.
+ */
+function redirect(to: string): NextResponse {
+  return new NextResponse(null, { status: 303, headers: { Location: to } });
 }
 
 /**
@@ -138,7 +144,7 @@ export async function startGoogleSignIn(request: NextRequest, cookies: Cookie[],
   const base = baseName(settings);
   // Checked when written, and again when read on the way back.
   const next = safeNextPath(request.nextUrl.searchParams.get("next"));
-  if (!settings.enabled) return redirect(request, signInPathFor(next));
+  if (!settings.enabled) return redirect(signInPathFor(next));
   const pending: CookieToSet[] = [];
   const supabase = client(settings, cookies, pending);
 
@@ -148,7 +154,7 @@ export async function startGoogleSignIn(request: NextRequest, cookies: Cookie[],
   if (cookies.some(({ name }) => isSessionCookie(name, settings.cookieOptions))) {
     try {
       const { data } = await supabase.auth.getClaims();
-      if (typeof data?.claims.sub === "string" && data.claims.sub !== "") response = redirect(request, "/");
+      if (typeof data?.claims.sub === "string" && data.claims.sub !== "") response = redirect("/");
     } catch (error) {
       logFailure("Google sign-in, session", error);
     }
@@ -180,13 +186,13 @@ export async function startGoogleSignIn(request: NextRequest, cookies: Cookie[],
     } else {
       if (authorizeUrl !== null) logFailure("Google sign-in, start", { code: "unexpected_authorize_address" });
       authorizeUrl = null;
-      response = redirect(request, googleNoticePath(next, "failed"));
+      response = redirect(googleNoticePath(next, "failed"));
     }
   }
   if (response === null) {
     // No usable address of the app's own to come back to.
     logFailure("Google sign-in, start", { code: "unusable_host" });
-    response = redirect(request, googleNoticePath(next, "failed"));
+    response = redirect(googleNoticePath(next, "failed"));
   }
 
   for (const { name, value, options } of pending) {
@@ -240,7 +246,7 @@ export async function finishGoogleSignIn(request: NextRequest, cookies: Cookie[]
     to = await exchange(client(settings, cookies, pending), code.data, next);
   }
 
-  const response = redirect(request, to);
+  const response = redirect(to);
   // The new session, and the library's own removal of the verifier it read.
   for (const { name, value, options } of pending) {
     if (!isVerifierCookie(name, base)) response.cookies.set(name, value, options);

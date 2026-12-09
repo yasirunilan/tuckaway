@@ -18,9 +18,11 @@ const googleSans = Google_Sans({
 });
 
 // Google's Light and Dark themes. The 8% overlay of the label's colour is
-// drawn over the whole button, the G included, on hover and press.
+// drawn over the whole button, the G included, on hover and press. Google's
+// 12px before the G and after the label count from the outer edge, and the
+// 1px border sits inside them, so the padding is 11px.
 const LOOK =
-  "relative inline-flex min-h-12 max-w-full items-center gap-2.5 rounded-[4px] border py-1 pr-3 pl-3 text-left " +
+  "relative inline-flex min-h-12 max-w-full items-center gap-2.5 rounded-[4px] border py-1 pr-[11px] pl-[11px] text-left " +
   "border-[#747775] bg-[#FFFFFF] text-[#1F1F1F] dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] " +
   "after:pointer-events-none after:absolute after:-inset-px after:rounded-[4px] " +
   "hover:after:bg-[#1F1F1F]/8 active:after:bg-[#1F1F1F]/8 dark:hover:after:bg-[#E3E3E3]/8 dark:active:after:bg-[#E3E3E3]/8";

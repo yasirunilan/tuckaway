@@ -24,7 +24,9 @@
 // dashboard only. Nor does it set the Google provider, its client ID or
 // secret, or the redirect URL: the secret goes into the dashboard only, the
 // provider is turned on there with it, and the redirect URL holds the app's
-// address. The read-back shows all four, the secret only as "set".
+// address. The read-back shows all four, the secret only as "set", and fails
+// on a redirect URL that is not exactly the Google callback on the Site URL's
+// https address, or that holds a wildcard.
 //
 // The personal access token is read from standard input. When standard input
 // is empty or a terminal, on macOS it is read from the clipboard, which is
@@ -255,10 +257,16 @@ export function readBack(config, payload) {
   }
   for (const key of SHOWN) lines.push(`  ${key}: ${show(config[key])}`);
   for (const key of PRESENCE) lines.push(`  ${key}: ${config[key] === undefined ? "not in the reply" : typeof config[key] === "string" && config[key] !== "" ? "set" : "not set"}`);
+  // The redirect URL is not sent, but a wrong one fails the run like a value
+  // that did not read back (QA on PR #117): a wildcard always, and anything
+  // but the callback once the Site URL is the app's https address.
   const redirect = expectedRedirect(config.site_url);
   const held = config.uri_allow_list;
-  const asked = redirect === null ? "" : `  <- the README asks for ${JSON.stringify(redirect)}`;
-  lines.push(`  uri_allow_list: ${show(held)}${redirect !== null && held !== redirect ? asked : ""}${typeof held === "string" && held.includes("*") ? "  <- never a wildcard (threat 38)" : ""}`);
+  const wrong = redirect !== null && held !== redirect;
+  const wildcard = typeof held === "string" && held.includes("*");
+  const asked = wrong ? `  <- the README asks for ${JSON.stringify(redirect)}` : "";
+  lines.push(`  uri_allow_list: ${show(held)}${asked}${wildcard ? "  <- never a wildcard (threat 38)" : ""}`);
+  if (wrong || wildcard) mismatches.push("uri_allow_list");
   return { lines, mismatches };
 }
 
@@ -399,6 +407,7 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
     for (const line of lines) console.log(line);
     if (mismatches.length > 0) {
       console.log(`${mismatches.length} setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).`);
+      if (mismatches.includes("uri_allow_list")) console.log("Redirect URLs must be exactly the Google callback on the Site URL's address, with no wildcard (README, step B5).");
       return 1;
     }
     console.log("Every setting the script sent reads back as sent.");

@@ -271,9 +271,9 @@ describe("the read-back", () => {
       "https://*.example.com/sign-in/google/callback",
       "https://app.example.com/sign-in/google/callback,https://evil.example/sign-in/google/callback",
       "http://app.example.com/sign-in/google/callback",
-    ])("marks the redirect URL %j, without failing", (list) => {
+    ])("marks the redirect URL %j and fails on it", (list) => {
       const { lines, mismatches } = readBack({ ...google, uri_allow_list: list }, payload);
-      expect(mismatches).toEqual([]);
+      expect(mismatches).toEqual(["uri_allow_list"]);
       const line = lines.find((each) => each.startsWith("  uri_allow_list:")) ?? "";
       expect(line).toContain('<- the README asks for "https://app.example.com/sign-in/google/callback"');
       if (list.includes("*")) expect(line).toContain("<- never a wildcard (threat 38)");
@@ -285,8 +285,15 @@ describe("the read-back", () => {
       expect(expectedRedirect(undefined)).toBeNull();
       expect(expectedRedirect("https://user:x@app.example.com")).toBeNull();
       expect(expectedRedirect("https://app.example.com/")).toBe("https://app.example.com/sign-in/google/callback");
-      const line = readBack({ ...held, site_url: "http://localhost:3000", uri_allow_list: "" }, payload).lines.find((each) => each.startsWith("  uri_allow_list:"));
-      expect(line).toBe('  uri_allow_list: ""');
+      const before = readBack({ ...held, site_url: "http://localhost:3000", uri_allow_list: "" }, payload);
+      expect(before.lines.find((each) => each.startsWith("  uri_allow_list:"))).toBe('  uri_allow_list: ""');
+      expect(before.mismatches).toEqual([]);
+    });
+
+    it("fails on a wildcard even before the Site URL is the app's address", () => {
+      const { lines, mismatches } = readBack({ ...held, site_url: "http://localhost:3000", uri_allow_list: "https://*.example.com/**" }, payload);
+      expect(mismatches).toEqual(["uri_allow_list"]);
+      expect(lines).toContain('  uri_allow_list: "https://*.example.com/**"  <- never a wildcard (threat 38)');
     });
   });
 });
@@ -516,6 +523,19 @@ describe("the script", () => {
     expect(printed).toContain("PATCH status: 401");
     expect(printed).toContain("Error: message: Unauthorized");
     expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  // QA on PR #117: a wildcard must not end in "Every setting … reads back as sent."
+  it("fails when the redirect URL holds a wildcard, and says what it must be", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Response.json(patchReply) : Response.json({ ...getReply, site_url: "https://app.example.com", uri_allow_list: "https://app.example.com/**" }),
+    );
+    writeFileSync(clipboard, sampleToken);
+    expect(await main([ref], fromClipboard)).toBe(1);
+    expect(printed).toContain("1 setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).");
+    expect(printed).toContain("Redirect URLs must be exactly the Google callback on the Site URL's address, with no wildcard (README, step B5).");
+    expect(printed).not.toContain("Every setting the script sent reads back as sent.");
     expectNothingSecretPrinted();
   });
 
