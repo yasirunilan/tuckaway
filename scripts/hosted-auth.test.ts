@@ -1,18 +1,23 @@
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { format } from "node:util";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiError, buildPayload, parseRef, parseToml, payloadProblems, readBack, readToken } from "./hosted-auth.mjs";
+import { apiError, buildPayload, main, parseRef, parseToml, payloadProblems, readBack, readToken } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
-// hosted project. Only its pure parts are tested; the two calls it makes need
-// a real project and a personal access token.
+// hosted project. USE-95: its main routine too, with fetch replaced and fake
+// pbpaste and pbcopy on PATH, so no test reaches api.supabase.com or the
+// real clipboard.
 
 const root = path.join(import.meta.dirname, "..");
 const config = parseToml(readFileSync(path.join(root, "supabase", "config.toml"), "utf8"));
 // Made up at run time, so nothing that looks like a token is in the repository.
-const sampleToken = ["sample", "x".repeat(30)].join("_");
+const sampleToken = ["sbp", "f00d".repeat(10)].join("_");
+// The kind of key that may still be on the clipboard from README step A4.
+const otherKey = ["re", "x".repeat(30)].join("_");
 
 describe("the payload", () => {
   const payload = buildPayload(root);
@@ -113,7 +118,13 @@ describe("the read-back", () => {
     const { lines, mismatches } = readBack({ ...held, disable_signup: false }, payload);
     expect(mismatches).toEqual([]);
     expect(lines).toContain("  disable_signup: false  <- the README asks for true");
-    expect(lines).toContain("  external_phone_enabled: not in the reply  <- the README asks for false");
+  });
+
+  it("reports a dashboard setting missing from the reply as unknown, not as one to change", () => {
+    const { lines, mismatches } = readBack(held, payload);
+    expect(mismatches).toEqual([]);
+    expect(lines).toContain("  external_phone_enabled: unknown");
+    expect(lines.filter((line) => line.startsWith("  external_phone_enabled"))).toHaveLength(1);
   });
 
   it("never prints the SMTP password or a template body", () => {
@@ -147,6 +158,18 @@ describe("the token", () => {
     expect(short.error).not.toContain("abc");
   });
 
+  it("is refused, unquoted, when it is not a personal access token, wherever it came from", () => {
+    const fromClipboard = readToken({ stdin: null, platform: "darwin", paste: () => otherKey });
+    expect(fromClipboard).toEqual({ error: expect.stringContaining("clipboard"), source: "clipboard" });
+    expect(fromClipboard.error).toContain("sbp_");
+    expect(fromClipboard.error).not.toContain(otherKey);
+    const fromStdin = readToken({ stdin: otherKey, platform: "linux", paste: noClipboard });
+    expect(fromStdin).toEqual({ error: expect.stringContaining("standard input"), source: "stdin" });
+    expect(fromStdin.error).not.toContain(otherKey);
+    // The prefix must start the token, not just appear in it.
+    expect(readToken({ stdin: `x${sampleToken}`, platform: "linux", paste: noClipboard }).error).toBeDefined();
+  });
+
   it("is refused when it holds a character that could break the header", () => {
     expect(readToken({ stdin: `${sampleToken}é`, platform: "linux", paste: noClipboard }).error).toBeDefined();
   });
@@ -169,5 +192,183 @@ describe("the project ref and error replies", () => {
   it("shows the start of any other reply", () => {
     expect(apiError("Bad gateway")).toBe("Bad gateway");
     expect(apiError("z".repeat(1000))).toHaveLength(300);
+  });
+});
+
+describe("the script", () => {
+  const ref = "abcdefghijklmnopqrst";
+  const url = `https://api.supabase.com/v1/projects/${ref}/config/auth`;
+  const payload = buildPayload(root);
+  // Each reply carries the SMTP password, as the real ones do, and a different
+  // one, so a test can tell which reply was printed.
+  const patchSecret = ["patch", "reply", "p".repeat(20)].join("-");
+  const getSecret = ["get", "reply", "g".repeat(20)].join("-");
+  const patchReply = { ...payload, smtp_pass: patchSecret };
+  const getReply = { ...payload, smtp_pass: getSecret, smtp_host: "smtp.example.com", disable_signup: true };
+
+  let bin: string;
+  let clipboard: string;
+  let printed: string[];
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeAll(() => {
+    bin = mkdtempSync(path.join(tmpdir(), "hosted-auth-"));
+    clipboard = path.join(bin, "clipboard");
+    // Stand-ins for macOS's clipboard commands, on any system, that keep the
+    // clipboard in a file.
+    writeFileSync(path.join(bin, "pbpaste"), '#!/bin/sh\ncat "$FAKE_CLIPBOARD"\n');
+    writeFileSync(path.join(bin, "pbcopy"), '#!/bin/sh\ncat > "$FAKE_CLIPBOARD"\n');
+    chmodSync(path.join(bin, "pbpaste"), 0o755);
+    chmodSync(path.join(bin, "pbcopy"), 0o755);
+  });
+
+  afterAll(() => {
+    rmSync(bin, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+    vi.stubEnv("FAKE_CLIPBOARD", clipboard);
+    writeFileSync(clipboard, "");
+    printed = [];
+    const capture = (...args: unknown[]) => {
+      printed.push(format(...args));
+    };
+    vi.spyOn(console, "log").mockImplementation(capture);
+    vi.spyOn(console, "error").mockImplementation(capture);
+    vi.spyOn(console, "info").mockImplementation(capture);
+    vi.spyOn(console, "warn").mockImplementation(capture);
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      printed.push(String(chunk));
+      return true;
+    });
+    vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+      printed.push(String(chunk));
+      return true;
+    });
+    fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Response.json(patchReply) : Response.json(getReply),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  const fromClipboard = { stdin: async () => null, platform: "darwin" as const };
+  const fromStdin = (text: string) => ({ stdin: async () => text, platform: "linux" as const });
+  const output = () => printed.join("\n");
+
+  function expectNothingSecretPrinted() {
+    const text = output();
+    expect(text).not.toContain(sampleToken);
+    expect(text).not.toContain(otherKey);
+    expect(text).not.toContain(patchSecret);
+    expect(text).not.toContain(getSecret);
+    expect(text).not.toContain("{{ .Token }}");
+  }
+
+  it("sends one PATCH and one GET with the token from the clipboard, then clears the clipboard", async () => {
+    writeFileSync(clipboard, `${sampleToken}\n`);
+    expect(await main([ref], fromClipboard)).toBe(0);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [[patchUrl, patchInit], [getUrl, getInit]] = fetchMock.mock.calls as [string, RequestInit][];
+    expect(patchUrl).toBe(url);
+    expect(patchInit.method).toBe("PATCH");
+    expect(patchInit.headers).toMatchObject({ authorization: `Bearer ${sampleToken}`, "content-type": "application/json" });
+    expect(JSON.parse(String(patchInit.body))).toEqual(payload);
+    expect(getUrl).toBe(url);
+    expect(getInit.method).toBeUndefined();
+    expect(getInit.headers).toMatchObject({ authorization: `Bearer ${sampleToken}` });
+
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expect(printed).toContain("PATCH status: 200");
+    expect(printed).toContain("Every setting the script sent reads back as sent.");
+    expect(printed).toContain("Clipboard cleared.");
+    expect(printed).toContain("  disable_signup: true");
+    expect(printed).toContain("  external_phone_enabled: unknown");
+    expectNothingSecretPrinted();
+  });
+
+  it("takes the token from standard input and leaves the clipboard alone", async () => {
+    writeFileSync(clipboard, "something the deployer copied");
+    expect(await main([ref], fromStdin(`${sampleToken}\n`))).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ authorization: `Bearer ${sampleToken}` });
+    expect(readFileSync(clipboard, "utf8")).toBe("something the deployer copied");
+    expect(printed).not.toContain("Clipboard cleared.");
+    expectNothingSecretPrinted();
+  });
+
+  it("sends nothing when the clipboard holds another key, and still clears it", async () => {
+    writeFileSync(clipboard, otherKey);
+    expect(await main([ref], fromClipboard)).toBe(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expect(output()).toContain("not a Supabase personal access token");
+    expect(printed).not.toContain("Delete the access token in the Supabase dashboard now.");
+    expectNothingSecretPrinted();
+  });
+
+  it("sends nothing when standard input holds another key", async () => {
+    expect(await main([ref], fromStdin(otherKey))).toBe(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNothingSecretPrinted();
+  });
+
+  it("sends nothing and leaves the clipboard alone when the ref is not one", async () => {
+    writeFileSync(clipboard, sampleToken);
+    for (const argv of [[], ["abc"], [ref, ref], [`https://${ref}.supabase.co`]]) {
+      expect(await main(argv, fromClipboard)).toBe(1);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(readFileSync(clipboard, "utf8")).toBe(sampleToken);
+    expectNothingSecretPrinted();
+  });
+
+  it("prints only the message of a refused PATCH, skips the read-back and clears the clipboard", async () => {
+    fetchMock.mockImplementation(async () =>
+      Response.json({ message: "Unauthorized", smtp_pass: patchSecret, token: sampleToken }, { status: 401 }),
+    );
+    writeFileSync(clipboard, sampleToken);
+    expect(await main([ref], fromClipboard)).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(printed).toContain("PATCH status: 401");
+    expect(printed).toContain("Error: message: Unauthorized");
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  it("fails, without printing either reply, when a setting does not read back as sent", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Response.json(patchReply) : Response.json({ ...getReply, mailer_otp_length: 6 }),
+    );
+    writeFileSync(clipboard, sampleToken);
+    expect(await main([ref], fromClipboard)).toBe(1);
+    expect(printed).toContain("  mailer_otp_length: 6  DIFFERS, sent 10");
+    expect(output()).toContain("1 setting(s) did not read back as sent.");
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
+  });
+
+  it("does not quote a read-back that is not JSON", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Response.json(patchReply) : new Response(`{"smtp_pass":"${getSecret}"`),
+    );
+    expect(await main([ref], fromStdin(sampleToken))).toBe(1);
+    expect(printed).toContain("The read-back is not JSON.");
+    expectNothingSecretPrinted();
+  });
+
+  it("clears the clipboard when the call fails on the network", async () => {
+    fetchMock.mockRejectedValue(new TypeError("fetch failed"));
+    writeFileSync(clipboard, sampleToken);
+    await expect(main([ref], fromClipboard)).rejects.toThrow("fetch failed");
+    expect(readFileSync(clipboard, "utf8")).toBe("");
+    expectNothingSecretPrinted();
   });
 });

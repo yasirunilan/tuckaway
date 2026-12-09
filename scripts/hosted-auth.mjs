@@ -23,6 +23,10 @@
 //   pnpm hosted:auth <project ref>                      # macOS, token copied first
 //   read -rs T; printf %s "$T" | pnpm hosted:auth <ref>; unset T
 //
+// Only a personal access token, which starts with "sbp_", is sent. Anything
+// else is refused unsent and unprinted: the clipboard may still hold another
+// key, such as the mail provider's from README step A4.
+//
 // The PATCH reply and the read-back are the whole sign-in configuration, the
 // SMTP password included, so neither is printed. The script prints the PATCH
 // status, the error message when a call fails, and a fixed list of
@@ -37,6 +41,7 @@ import { pathToFileURL } from "node:url";
 
 const API = "https://api.supabase.com/v1/projects";
 const TIMEOUT_MS = 20_000;
+const TOKEN_PREFIX = "sbp_";
 const USAGE = "Usage: pnpm hosted:auth <project ref>   (the token on standard input, or on the clipboard on macOS)";
 
 // The email templates, by their name in supabase/config.toml and in the API.
@@ -192,7 +197,10 @@ export function readBack(config, payload) {
   lines.push("Set in the dashboard (README table):");
   for (const [key, expected] of DASHBOARD) {
     const value = config[key];
-    lines.push(`  ${key}: ${show(value)}${value === expected ? "" : `  <- the README asks for ${JSON.stringify(expected)}`}`);
+    // A setting the reply leaves out may still be set as asked, so it is not
+    // marked: the deployer checks it in the dashboard instead.
+    if (value === undefined) lines.push(`  ${key}: unknown`);
+    else lines.push(`  ${key}: ${show(value)}${value === expected ? "" : `  <- the README asks for ${JSON.stringify(expected)}`}`);
   }
   for (const key of SHOWN) lines.push(`  ${key}: ${show(config[key])}`);
   return { lines, mismatches };
@@ -219,6 +227,10 @@ export function readToken({ stdin, platform, paste }) {
   if (token.length < 20 || !/^[\x21-\x7e]+$/.test(token)) {
     const where = source === "stdin" ? "No access token on the standard input. Pipe in the whole token." : "No access token on the clipboard. Copy the token first.";
     return { error: where, source };
+  }
+  if (!token.startsWith(TOKEN_PREFIX)) {
+    const where = source === "stdin" ? "standard input" : "clipboard";
+    return { error: `What is on the ${where} is not a Supabase personal access token, which starts with ${TOKEN_PREFIX}. Nothing was sent.`, source };
   }
   return { token, source };
 }
@@ -252,7 +264,12 @@ async function call(ref, token, init = {}) {
   });
 }
 
-export async function main(argv = process.argv.slice(2)) {
+/**
+ * The script. `stdin` and `platform` can be replaced so that tests reach the
+ * clipboard path on any system; the clipboard itself is always pbpaste and
+ * pbcopy, found on PATH.
+ */
+export async function main(argv = process.argv.slice(2), { stdin = readStdin, platform = process.platform } = {}) {
   const ref = parseRef(argv[0]);
   if (!ref || argv.length !== 1) {
     console.error(USAGE);
@@ -268,8 +285,8 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   const read = readToken({
-    stdin: await readStdin(),
-    platform: process.platform,
+    stdin: await stdin(),
+    platform,
     paste: () => execFileSync("pbpaste", { encoding: "utf8" }),
   });
   try {
