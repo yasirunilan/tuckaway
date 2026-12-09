@@ -218,17 +218,28 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(CODE_LENGTH).toBe(10);
   });
 
-  // USE-31, threat 36. While a code is live, the service refuses every code
-  // and reset request for that address before it makes or sends anything, so
-  // the live code is never replaced. Requests sent together can each send one,
-  // up to the project's hourly email allowance, and only one of those codes
-  // works (threat 149). A code that lives the allowance's whole hour leaves the
-  // owner a working one until more can be sent: 60 minutes, decided by the
-  // owner on 7 December 2026.
-  it("sends no new code to an address while its last one still works, and keeps a code for a whole hour", () => {
-    expect(Number(email.otp_expiry)).toBe(3600);
-    expect(seconds(email.max_frequency)).toBe(Number(email.otp_expiry));
-    expect(seconds(email.max_frequency)).toBeGreaterThanOrEqual(3600);
+  // USE-119, decided by the owner on 9 December 2026, replacing decision 74.
+  // A code lives 10 minutes, so one left unused in an inbox or a notification
+  // soon stops working (threat 35). Within a minute of the last code for an
+  // address, the service refuses every code and reset request for it before it
+  // makes or sends anything. After that a request makes a new code, which
+  // replaces the old one, and goes to the address's own inbox (threat 36).
+  it("keeps a code for 10 minutes, within the bounds the threat model allows", () => {
+    expect(Number(email.otp_expiry)).toBe(600);
+    expect(Number(email.otp_expiry)).toBeGreaterThanOrEqual(300);
+    expect(Number(email.otp_expiry)).toBeLessThanOrEqual(900);
+  });
+
+  it("sends no new code to an address within a minute of the last, and never waits longer than a code lives", () => {
+    expect(seconds(email.max_frequency)).toBe(60);
+    expect(seconds(email.max_frequency)).toBeGreaterThanOrEqual(60);
+    expect(seconds(email.max_frequency)).toBeLessThanOrEqual(Number(email.otp_expiry));
+  });
+
+  // What `pnpm hosted:auth` sends as the hosted project's email allowance.
+  // This stack has no mail provider of its own, so it has no effect here.
+  it("allows the whole app 20 emails an hour", () => {
+    expect(Number(section("auth.rate_limit").email_sent)).toBe(20);
   });
 
   it("waits on the sign-in screen as long as the service does before offering another code", () => {

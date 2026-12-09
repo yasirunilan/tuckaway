@@ -85,7 +85,7 @@ describe("the code field's rule", () => {
 describe("the code step's words", () => {
   it("says where the code is, and not that one was just sent", () => {
     expect(CODE_SENT_MESSAGE).toBe(
-      "If this address has an account, you'll find a code in your email. A code works for 60 minutes, and no new one is sent while an earlier one still works. Try the newest code you have first, then any that arrived at the same time.",
+      "If this address has an account, you'll find a code in your email. A code works for 10 minutes, and a new code replaces the one before it. Try the newest code you have first, then any that arrived at the same time.",
     );
   });
 
@@ -105,8 +105,8 @@ describe("the code step's words", () => {
 });
 
 describe("the wait before another code", () => {
-  it("is the service's whole interval, 60 minutes", () => {
-    expect(RESEND_WAIT_SECONDS).toBe(3600);
+  it("is the service's whole interval, 60 seconds", () => {
+    expect(RESEND_WAIT_SECONDS).toBe(60);
   });
 
   it("counts down in whole minutes, rounded up: 60 for the first minute and 1 for the last", () => {
@@ -126,10 +126,9 @@ describe("the wait before another code", () => {
     expect(resendLabel(-5)).toBe("Send a new code");
   });
 
-  it("shows each number for one minute, from 60 down to 1", () => {
+  it("shows one label for the whole one-minute wait", () => {
     const shown = new Map<string, number>();
     for (let left = RESEND_WAIT_SECONDS; left > 0; left -= 1) shown.set(resendLabel(left), (shown.get(resendLabel(left)) ?? 0) + 1);
-    expect(shown.size).toBe(60);
-    expect([...shown.values()].every((seconds) => seconds === 60)).toBe(true);
+    expect([...shown]).toEqual([["Send a new code in 1 minute", 60]]);
   });
 });

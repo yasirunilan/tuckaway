@@ -192,7 +192,11 @@ password_requirements = ""
 
 [auth.rate_limit]
 # Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-email_sent = 2
+# 20 for the whole app, decided by the owner on 9 December 2026 (USE-119, decision 115). No effect on
+# this stack, which has no mail provider of its own; `pnpm hosted:auth` sets it on the hosted
+# project, which sends through the deployer's own. 20 an hour cannot express the mail provider's
+# 100 a day, so the daily share is kept elsewhere (README, "Sign-in emails").
+email_sent = 20
 # Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
 sms_sent = 30
 # Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -231,21 +235,23 @@ enable_confirmations = true
 # no password meets minimum_password_length above (threat 12).
 secure_password_change = true
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
-# Equal to otp_expiry below, so an address has at most one live code (USE-31, threat 36). While a
-# code is live, every code or reset request for that address is refused before anything is made or
-# sent, so nobody can replace the code the owner is waiting for. Requests sent at the same moment
-# can each send one, up to the project's hourly email allowance, and only one of those codes works
-# (threat 149). A code lives as long as that hour, so even when such a burst uses the allowance up,
-# the owner still holds a working code until the next hour's emails can be sent. 60 minutes,
-# decided by the owner on 7 December 2026. Using a code reopens the interval at once (a trigger in
-# 20261207050000_reopen_code_window.sql). The hosted project must have the same values: README,
-# "On a hosted Supabase project".
-max_frequency = "3600s"
+# 60 seconds, decided by the owner on 9 December 2026 (USE-119, decision 115, replacing the 60 minutes of
+# decision 74). Within a minute of the last code for an address, every code or reset request for
+# it is refused before anything is made or sent. After that, a request makes a new code, which
+# replaces the one before it: the account keeps one code. Someone else who knows the address can
+# therefore replace the code a person is waiting for, at most once a minute, and each new code goes
+# to that person's own inbox (threat 36). Requests sent at the same moment can each send one, up to
+# the project's hourly email allowance, and only one of those codes works (threat 149). The hosted
+# project must have the same values: README, "On a hosted Supabase project".
+max_frequency = "60s"
 # Number of characters used in the email OTP.
-# 10, decided by the owner on 7 December 2026: a code can be kept live all the time (threat 147).
+# 10, decided by the owner on 7 December 2026 and kept on 9 December 2026: a code can be kept live
+# all the time by asking again every 10 minutes (threat 147).
 otp_length = 10
 # Number of seconds before the email OTP expires (defaults to 1 hour).
-otp_expiry = 3600
+# 10 minutes, decided by the owner on 9 December 2026 (USE-119, decision 115): a code left unused in an inbox, a
+# preview or a notification stops working soon (threat 35).
+otp_expiry = 600
 
 # The sign-in email carries a code and no link. A link would open outside the installed app and
 # can be used up by a mail scanner that opens links.

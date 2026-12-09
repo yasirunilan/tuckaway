@@ -5,8 +5,9 @@
 //   pnpm hosted:auth <project ref>
 //
 // It sets, in one PATCH of /v1/projects/<ref>/config/auth:
-//   - the code length, the code's lifetime and the interval between emails to
-//     one address, from supabase/config.toml (threat 36);
+//   - the code length, the code's lifetime, the interval between emails to
+//     one address and the whole app's emails an hour, from
+//     supabase/config.toml (threats 35, 36 and 149; USE-119);
 //   - the subject and body of every email template, from supabase/config.toml
 //     and supabase/templates/;
 //   - the four notification emails, all on, the authenticator-app ones
@@ -54,6 +55,16 @@ const CODE = "{{ .Token }}";
 // What would put a link, or something that becomes one, into an email.
 const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
 
+// The code settings the threat model allows (USE-119). A code lives 5 to 15
+// minutes: long enough for a slow email, short enough that one left unused
+// stops working soon (threat 35). The interval is at least a minute, so a
+// stranger replaces a code at most once a minute, and never longer than a
+// code lives, so nobody waits for a code that has already expired (threat
+// 36). The hourly allowance is at most the mail provider's 100 a day.
+const CODE_LIFETIME = { min: 300, max: 900 };
+const MIN_INTERVAL = 60;
+const MAX_EMAILS_AN_HOUR = 100;
+
 // Values the script does not set but the README's table asks for. Shown next
 // to what the project holds, so a dashboard setting that was missed stands out.
 const DASHBOARD = [
@@ -72,7 +83,7 @@ const DASHBOARD = [
   ["mfa_phone_verify_enabled", false],
 ];
 // Non-secret values shown as they are, with nothing to compare them with.
-const SHOWN = ["site_url", "uri_allow_list", "jwt_exp", "rate_limit_email_sent", "smtp_host", "smtp_port", "smtp_user", "smtp_admin_email", "smtp_sender_name"];
+const SHOWN = ["site_url", "uri_allow_list", "jwt_exp", "smtp_host", "smtp_port", "smtp_user", "smtp_admin_email", "smtp_sender_name"];
 
 /**
  * The sections of a TOML file, as plain objects of their string, number and
@@ -136,6 +147,8 @@ export function buildPayload(root) {
     smtp_max_frequency: seconds(email?.max_frequency, "max_frequency"),
     mailer_otp_exp: seconds(email?.otp_expiry, "otp_expiry"),
     mailer_otp_length: Number(email?.otp_length),
+    // Has no effect on the local stack, which has no mail provider of its own.
+    rate_limit_email_sent: Number(config["auth.rate_limit"]?.email_sent),
   };
   for (const name of TEMPLATES) {
     const where = `auth.email.template.${name}`;
@@ -159,8 +172,19 @@ export function buildPayload(root) {
 /** What is wrong with a payload, as messages that name a setting, never a body. */
 export function payloadProblems(payload) {
   const problems = [];
-  if (!Number.isInteger(payload.mailer_otp_length) || payload.mailer_otp_length < 6) problems.push("mailer_otp_length is not a code length.");
-  if (payload.smtp_max_frequency !== payload.mailer_otp_exp) problems.push("smtp_max_frequency must equal mailer_otp_exp (threat 36).");
+  if (payload.mailer_otp_length !== 10) problems.push("mailer_otp_length must be 10, the length the sign-in screen asks for (threat 147).");
+  const lifetime = payload.mailer_otp_exp;
+  if (!Number.isInteger(lifetime) || lifetime < CODE_LIFETIME.min || lifetime > CODE_LIFETIME.max) {
+    problems.push(`mailer_otp_exp must be ${CODE_LIFETIME.min} to ${CODE_LIFETIME.max} seconds (threat 35).`);
+  }
+  const interval = payload.smtp_max_frequency;
+  if (!Number.isInteger(interval) || interval < MIN_INTERVAL || !(interval <= lifetime)) {
+    problems.push(`smtp_max_frequency must be at least ${MIN_INTERVAL} seconds and no more than mailer_otp_exp (threat 36).`);
+  }
+  const hourly = payload.rate_limit_email_sent;
+  if (!Number.isInteger(hourly) || hourly < 1 || hourly > MAX_EMAILS_AN_HOUR) {
+    problems.push(`rate_limit_email_sent must be 1 to ${MAX_EMAILS_AN_HOUR} (threat 149).`);
+  }
   for (const [key, value] of Object.entries(payload)) {
     if (!key.endsWith("_content")) continue;
     if (typeof value !== "string" || value.trim() === "") {

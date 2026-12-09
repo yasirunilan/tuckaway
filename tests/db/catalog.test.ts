@@ -282,10 +282,10 @@ describe("the rest of the schema", () => {
   });
 
   // Our code inside every write the sign-in service makes to an account:
-  // refusing a password or a phone number (USE-29, threat 12) and reopening
-  // the interval between codes when one is used (USE-31, threat 148). Each
-  // runs as the sign-in service only (tests/db/no-password.test.ts,
-  // tests/db/sign-in-codes.test.ts).
+  // refusing a password or a phone number (USE-29, threat 12). It runs as the
+  // sign-in service only (tests/db/no-password.test.ts). The trigger that
+  // reopened the interval between codes (USE-31) was dropped in USE-119, when
+  // that interval became a minute (tests/db/sign-in-codes.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's accounts", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function
@@ -293,7 +293,6 @@ describe("the rest of the schema", () => {
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal order by 1`;
     expect(triggers.map((row) => ({ ...row }))).toEqual([
       { name: "refuse_account_password", function: "private.refuse_account_password()" },
-      { name: "reopen_code_window", function: "private.reopen_code_window()" },
     ]);
   });
 
