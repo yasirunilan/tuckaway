@@ -7,8 +7,8 @@
 // - `src/proxy.ts` sends the policy with a fresh nonce on every reply it
 //   handles, and puts the same value on the request so that Next.js stamps
 //   the nonce on every script it renders for that page.
-// - `next.config.ts` sends the fixed form (no nonce, so no script at all) and
-//   the companion headers on every reply, including the paths the proxy never
+// - `next.config.ts` sends the fixed form (no nonce, so no script at all), the
+//   companion headers and HSTS on every reply, including the paths the proxy never
 //   sees (`/_next/static/`, `/_next/image`, `/favicon.ico`). On a reply the
 //   proxy handled, the proxy's policy replaces the fixed one.
 
@@ -125,7 +125,25 @@ export const COMPANION_HEADERS: readonly { key: string; value: string }[] = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
 ];
 
-/** Every header `next.config.ts` sends on every path: the fixed policy and the companions. */
+/**
+ * HTTPS only, for two years, for the app's host and every name under it (the
+ * owner's decision of 9 December 2026, USE-94). The app sends it itself
+ * because Vercel's own header on a custom domain has no `includeSubDomains`.
+ * It covers names under the app's host, not its siblings or the parent
+ * domain. No `preload`: that would need its own decision from the owner, and
+ * it is hard to undo.
+ *
+ * Not under `next dev`: browsers ignore it over `http`, but a development
+ * server on `https://localhost` would pin `localhost` and every `*.localhost`
+ * name to HTTPS for two years.
+ */
+export const HSTS_HEADER: { key: string; value: string } = { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" };
+
+/** Every header `next.config.ts` sends on every path: the fixed policy, the companions and, outside development, HSTS. */
 export function fixedSecurityHeaders(options: Omit<PolicyOptions, "nonce">): { key: string; value: string }[] {
-  return [{ key: CSP_HEADER, value: contentSecurityPolicy({ ...options, nonce: null }) }, ...COMPANION_HEADERS];
+  return [
+    { key: CSP_HEADER, value: contentSecurityPolicy({ ...options, nonce: null }) },
+    ...COMPANION_HEADERS,
+    ...(options.development ? [] : [HSTS_HEADER]),
+  ];
 }
