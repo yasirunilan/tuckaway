@@ -725,18 +725,19 @@ Do these after the first deployment and after any change to the settings. Use on
     curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/upload/sign/items/<your id>/$(uuidgen | tr A-Z a-z).png" \
       -H "apikey: <publishable key>" -H "authorization: Bearer <access token>"
     ```
-    It should be refused, with `TS002` in the answer, and hold no `url` or `token`. If it answers with a `url`, the hosted storage names its operations differently and links can still be signed: tell the team, and do not use the link. Then record what the signed resumable route does with a **download** link's token, the gap that stays open until USE-130 (threat 206). Ask for a short download link to one of your own images with your session:
+    It should be refused, with `TS002` in the answer, and hold no `url` or `token`. If it answers with a `url`, the hosted storage names its operations differently and links can still be signed: tell the team, and do not use the link. Then record what the signed resumable route does with a **download** link's token, the gap that stays open until USE-130 (threat 206). A download token opens the route only for the path it was signed for, so both commands below must name the same file. Pick one of your own images, find its path (`select file_path from public.items where kind = 'image' limit 1;` in SQL Editor, for example `<your id>/<item id>.png`), and set it once:
     ```sh
-    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/<a path of yours>" \
+    IMAGE_PATH='<your id>/<item id>.png'
+    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH" \
       -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "content-type: application/json" -d '{"expiresIn": 60}'
     ```
-    Copy the `token=` value from the `signedURL` in the answer, and start a resumable upload of 1,024 bytes with it:
+    Copy the `token=` value from the `signedURL` in the answer, and start a resumable upload of 1,024 bytes at that same path with it (not 0 bytes: an empty upload can finish as soon as it is made):
     ```sh
     curl -si -X POST "https://<project ref>.supabase.co/storage/v1/upload/resumable/sign" \
       -H "apikey: <publishable key>" -H "x-signature: <token>" -H "tus-resumable: 1.0.0" -H "upload-length: 1024" \
-      -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '<your id>/00000000-0000-4000-8000-000000000103.png' | base64)" | head -5
+      -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '%s' "$IMAGE_PATH" | base64 | tr -d '\n')" | head -5
     ```
-    On the local stack this answers `201` with a `location`: the open gap. Write down the status the hosted storage gives, send nothing more to it, and tell the team; USE-130 closes this before sign-ups open. Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
+    Send nothing more to it: only this creation request. **`201` with a `location` means the gap is open**, as it is on the local stack. A `400` means it is closed only if both commands named the same path; with different paths storage answers `400` either way. Write down the status the hosted storage gives and tell the team; USE-130 closes this before sign-ups open. Your image is not touched: an upload that is never finished stores nothing at that name. Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
 
 ### Phones
 
