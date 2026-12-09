@@ -8,11 +8,13 @@ import { googleStartPath } from "@/lib/auth/google";
 // and G inside the button; the app's height, focus ring and spacing around it.
 
 // Downloaded at build time and served by the app, like the other fonts, and
-// loaded on this page only.
+// loaded on this page only. Next.js has no metrics to size a fallback for
+// Google Sans, so none is made; the label falls back to Geist (globals.css).
 const googleSans = Google_Sans({
   variable: "--font-google-sans",
   subsets: ["latin"],
   weight: "500",
+  adjustFontFallback: false,
 });
 
 // Google's Light and Dark themes. The 8% overlay of the label's colour is
