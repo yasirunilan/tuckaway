@@ -2,7 +2,6 @@ import { DEFAULT_WEEKLY_IMAGE_CAP } from "./limits";
 
 // EXPORT_WEEKLY_IMAGE_CAP: images one account may export in seven UTC days
 // (threat 120). Blank means the default; 0 means no images are exported here.
-// The number awaits the owner's decision.
 
 export const MAX_WEEKLY_IMAGE_CAP = 1_000_000;
 const WHOLE = /^\d{1,7}$/;

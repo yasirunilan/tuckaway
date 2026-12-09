@@ -11,7 +11,7 @@ describe("search settings", () => {
   it("uses the defaults when nothing is set or the values are blank", () => {
     expect(readSearchSettings({})).toEqual(DEFAULT_SEARCH_SETTINGS);
     expect(readSearchSettings({ SEARCH_MIN_SIMILARITY: " ", SEARCH_STRONG_SIMILARITY: "", SEARCH_DAILY_EMBED_CAP: "", SEARCH_EMBED_TIMEOUT_MS: "  " })).toEqual(DEFAULT_SEARCH_SETTINGS);
-    expect(DEFAULT_SEARCH_SETTINGS).toEqual({ minSimilarity: 0.3, strongSimilarity: 0.45, dailyEmbedCap: 1000, embedTimeoutMs: 2500 });
+    expect(DEFAULT_SEARCH_SETTINGS).toEqual({ minSimilarity: 0.3, strongSimilarity: 0.45, dailyEmbedCap: 200, embedTimeoutMs: 2500 });
   });
 
   it("reads values inside their ranges", () => {
@@ -76,7 +76,7 @@ describe("the meaning half, from settings", () => {
     expect(meaning.embedder.model).toBe("fake/embed-v2");
     expect(meaning.settings).toEqual({ ...DEFAULT_SEARCH_SETTINGS, minSimilarity: 0.4 });
     // The ceiling's settings come with it: the default ceilings, the default describe model's prices, the fake embed's 0.
-    expect(meaning.budget).toEqual({ userCeilingUsd: 0.3, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
+    expect(meaning.budget).toEqual({ userCeilingUsd: 0.1, prices: { describeInput: 0.1, describeOutput: 0.5, embed: 0 }, typicalImageTokens: { input: 6000, output: 2000, embed: 1000 } });
     expect((await meaning.embedder.embed("car", { maxRetries: 0 }))?.embedding).toHaveLength(64);
   });
 

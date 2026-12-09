@@ -2430,7 +2430,7 @@ Copy in the tables is exact. Its numbers are examples: 400 chosen, 292 waiting, 
 - **On home, the `"imports"` notice shows only while imported images wait.** With only other items waiting, nothing that waits is paused.
 - **The only clock time shown is when the pause ends**: the end of the limit's day, shown as USE-38 shows it. Nothing ever says when reading will end.
 - **Amounts only where the USE-38 notice already shows them**: in the notice, as "Today's AI use: $0.24 of your $0.30." Never in the note before starting, the estimate line or the import row.
-- **"Large" is 150 images** (designer's decision). It is used only when the page could not read the status, and so has no estimate. At the default daily limit ($0.30) and the default prices, a typical screenshot costs about $0.0016, so 80% of the limit reads about 150 a day.
+- **"Large" is 150 images** (designer's decision). It is used only when the page could not read the status, and so has no estimate. At the daily limit of $0.30 (the default until USE-117) and the default prices, a typical screenshot costs about $0.0016, so 80% of the limit reads about 150 a day; at the default of $0.10 since USE-117 it reads about 50.
 - **Reading turned off, or the AI credit run out, is said before starting** (designer's choice for the plan's state 3). Otherwise 400 images would be uploaded to be described, and nothing would say why none of them will be.
 - **The note stays while uploading** (designer's choice for state 5), word for word. "Keep this screen open" under Running is then never read as "for days".
 - **On home, the estimate is a line of its own** in the import row:
@@ -2977,7 +2977,7 @@ The plan's reply gains one field: `imageAllowance: { left, fullExportFrom }`: ho
 | The whole export fits (`left` ≥ images) | Plan ready as above. Nothing about the limit |
 | It does not fit, before starting | Plan ready's rows, then, in place of the parts line, paragraph, note and button: a notice with the layout of USE-38's notice (20px pause-circle icon in `pending`, line 1 in `label` `pending`, line 2 in `meta` `muted`, no box). Then, if the owner offers it, the export without images |
 | Notice line 1 | Images can be exported again from 13 Dec |
-| Notice line 2 | You can export up to 4,000 images in 7 days, so pictures keep loading in the app for the rest of the month. 1,020 are left this week, and your library has 2,980. |
+| Notice line 2 | You can export up to 100 images in 7 days, so pictures keep loading in the app for the rest of the month. 40 are left this week, and your library has 2,980. |
 | Primary button (decided by the owner on 6 December 2026) | Export without images |
 | Line under it, `meta` `muted` | Your items, notes and links, in one file. Images aren't included, and this doesn't count toward the limit. |
 | Refused part-way (429 `export_limit`, for example a second tab), status line | pause-circle, "Stopped", `pending` |
@@ -2986,7 +2986,7 @@ The plan's reply gains one field: `imageAllowance: { left, fullExportFrom }`: ho
 | Button | Primary "Done" |
 
 - "13 Dec" is `fullExportFrom`, written as on home (day and short month, the year only when it is not this year). It is a date, not a time, so the time-zone rule of USE-38 does not arise; the day is a UTC day and may be read a few hours early or late, which is acceptable for a weekly allowance.
-- "4,000" is `EXPORT_WEEKLY_IMAGE_CAP`, from the constant.
+- "100" is `EXPORT_WEEKLY_IMAGE_CAP`, from the constant (4,000 until USE-117).
 - With the cap set to 0 (no image export): line 1 "Images can't be exported here", line 2 "This Tuckaway is set not to export images.", and the without-images button if offered.
 - Without the owner's "yes" to an export without images there is no button, and line 2 is the only way forward: wait.
 - No `danger`, no warning triangle: waiting is not an error, as in USE-38.
@@ -3109,7 +3109,7 @@ Two places where this design asks for something the plan does not yet say:
 ### Decided by the owner (USE-46)
 
 - **Export without images** when the weekly limit is reached (the button and its line): offered, decided by the owner on 6 December 2026. The format of that file (each image item's `image` marking it left out) is the architect's.
-- **The weekly cap** (4,000 images in 7 days) and **the part size** (250 MB), decided by the owner on 6 December 2026. The copy follows the constants.
+- **The weekly cap** (4,000 images in 7 days) and **the part size** (250 MB), decided by the owner on 6 December 2026. The cap was lowered to 100 images by the owner on 9 December 2026, for many accounts (USE-117). The copy follows the constants.
 - **Encryption.** None, decided by the owner on 6 December 2026, and the design says so plainly, as the plan proposes.
 - **Starting again after a stop** begins from part 1, so images of parts already saved count again against the weekly limit. Kept as planned, decided by the owner on 6 December 2026.
 - **The token label per item** ("saved with") is not exported, as the plan proposes; decided by the owner on 6 December 2026. Nothing on the screen depends on it.

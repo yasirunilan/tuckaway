@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
-import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
+import { createAiAdapter, createAiAdapterFromConfig, type AiAdapter } from "@/lib/ai/adapter";
+import { readAiConfig } from "@/lib/ai/config";
 import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, fakeFingerprint, type FakeFailure, type FakeMeter, type FakeSeen } from "@/lib/ai/fake";
 import { PROBE_NOTE, probeInput } from "@/lib/ai/probe";
 
@@ -411,5 +412,46 @@ describe("a provider error that may pass", () => {
     const { ai } = fakeAi({ describe: [failure, null] });
     expect(await run(memory, ai).result).toMatchObject({ status: "ok", claimed: 2, retried: 1, done: 1 });
     expect(memory.jobs[0]).toMatchObject({ status: "queued", attempts: 1, lastError: "ai_error", dueAt: backoffMs(1) });
+  });
+});
+
+// USE-117: the AI Gateway's daily team budget ($1.50, the owner's decision of
+// 9 December 2026) sits behind the app's own ceilings. Past it the gateway
+// answers 402 `quota_for_entity_exceeded`. Here the real gateway package
+// builds that error from the reply; only `fetch` is replaced.
+describe("the AI Gateway's daily budget, once reached", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const key = ["not", "a", "real", "key"].join("-");
+  const gatewayJobs = {
+    AI_DESCRIBE_PROVIDER: "gateway",
+    AI_DESCRIBE_MODEL: "anthropic/claude-haiku-5.5",
+    AI_DESCRIBE_API_KEY: key,
+    AI_EMBED_PROVIDER: "gateway",
+    AI_EMBED_MODEL: "openai/text-embedding-3-small",
+    AI_EMBED_API_KEY: key,
+  };
+
+  it("leaves every item waiting with no attempt used, records the credit as out for the job's user, and stops the run", async () => {
+    const reply = { error: { message: "fake: budget reached", type: "quota_for_entity_exceeded" } };
+    const requests = vi.fn(async () => new Response(JSON.stringify(reply), { status: 402, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", requests);
+    const memory = memoryQueue(3);
+    const recorded: { out: boolean; userId: string }[] = [];
+    memory.queue.recordCredit = async (state) => {
+      recorded.push({ out: state.out, userId: state.job.userId });
+    };
+    const { result, lines } = run(memory, createAiAdapterFromConfig(readAiConfig(gatewayJobs)));
+
+    expect(await result).toMatchObject({ status: "ai_config", claimed: 1, released: 1, failed: 0, retried: 0, done: 0 });
+    // One request, not repeated by the SDK, and no settings probe: a budget that is reached is never the item's.
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(lines.filter((line) => line.event === "config_probe")).toEqual([]);
+    expect(memory.jobs.every((job) => job.status === "queued" && job.attempts === 0 && job.dueAt === 0 && job.configAnswers === 0)).toBe(true);
+    expect(memory.usage).toEqual({ input: 0, output: 0, embedding: 0 });
+    expect(settingLines(lines)).toEqual([{ event: "ai_settings_wrong", step: "describe", setting: "account" }]);
+    // The record behind every user's "AI credit has run out" notice.
+    expect(recorded).toEqual([{ out: true, userId: USER }]);
+    expect(lines).toContainEqual({ event: "ai_credit", outcome: "out" });
   });
 });

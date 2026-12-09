@@ -8,6 +8,9 @@
 //   - the code length, the code's lifetime, the interval between emails to
 //     one address and the whole app's emails an hour, from
 //     supabase/config.toml (threats 35, 36 and 149; USE-119);
+//   - the limit on email-code checks per network address,
+//     `VERIFY_PER_5_MINUTES` (threat 146). Not from supabase/config.toml,
+//     whose value is raised for the database tests only;
 //   - the subject and body of every email template, from supabase/config.toml
 //     and supabase/templates/;
 //   - the four notification emails, all on, the authenticator-app ones
@@ -44,6 +47,13 @@ const API = "https://api.supabase.com/v1/projects";
 const TIMEOUT_MS = 20_000;
 const TOKEN_PREFIX = "sbp_";
 const USAGE = "Usage: pnpm hosted:auth <project ref>   (the token on standard input, or on the clipboard on macOS)";
+
+// Email-code checks per network address in 5 minutes (`rate_limit_verify`;
+// the service's default is 30). The app checks every code from its server, so
+// every visitor's check counts against the host's few addresses: 150 lets
+// about 30 sign-ins a minute through, and 10-digit codes keep guessing
+// impractical (the owner's decision of 9 December 2026, USE-100 question 8).
+export const VERIFY_PER_5_MINUTES = 150;
 
 // The email templates, by their name in supabase/config.toml and in the API.
 const TEMPLATES = ["magic_link", "recovery", "confirmation", "invite", "email_change", "reauthentication"];
@@ -149,6 +159,7 @@ export function buildPayload(root) {
     mailer_otp_length: Number(email?.otp_length),
     // Has no effect on the local stack, which has no mail provider of its own.
     rate_limit_email_sent: Number(config["auth.rate_limit"]?.email_sent),
+    rate_limit_verify: VERIFY_PER_5_MINUTES,
   };
   for (const name of TEMPLATES) {
     const where = `auth.email.template.${name}`;

@@ -437,10 +437,10 @@ describe("the share", () => {
 
 describe("each account's screens", () => {
   // At the default prices a describe output token is $0.50 a million, so
-  // 480,000 of them are $0.24: exactly 80% of the default $0.30.
+  // 160,000 of them are $0.08: exactly 80% of the default $0.10 (USE-117).
   const atShare = async (user: TestUser) =>
-    sql`insert into public.usage (user_id, day, ai_output_tokens) values (${user.id}, (now() at time zone 'utc')::date, 480000)
-        on conflict (user_id, day) do update set ai_output_tokens = 480000`;
+    sql`insert into public.usage (user_id, day, ai_output_tokens) values (${user.id}, (now() at time zone 'utc')::date, 160000)
+        on conflict (user_id, day) do update set ai_output_tokens = 160000`;
 
   it("at the same moment, A's status says imports and B's nothing; A's check starts no run and B's does", async () => {
     await atShare(a);
@@ -450,23 +450,25 @@ describe("each account's screens", () => {
     await addImported(b, theirs, 3);
 
     const [statusA, statusB] = await Promise.all([readOwnBudgetStatus(a.client, Date.now(), { userId: a.id }), readOwnBudgetStatus(b.client, Date.now(), { userId: b.id })]);
-    expect(statusA).toMatchObject({ spentUsd: 0.24, paused: "imports" });
+    expect(statusA).toMatchObject({ spentUsd: 0.08, paused: "imports" });
     expect(statusB).toMatchObject({ spentUsd: 0, paused: null, resumesAt: null });
 
     const replyA = await (await checkImport(a, mine)).json();
-    expect(replyA.budget).toMatchObject({ spentUsd: 0.24, paused: "imports" });
+    expect(replyA.budget).toMatchObject({ spentUsd: 0.08, paused: "imports" });
     expect(runs.count).toBe(0);
     const replyB = await (await checkImport(b, theirs)).json();
     expect(replyB.budget).toMatchObject({ spentUsd: 0, paused: null });
     expect(runs.count).toBe(1);
     // Neither reply holds the other account's amounts.
-    expect(JSON.stringify(replyB)).not.toContain("0.24");
+    expect(JSON.stringify(replyB)).not.toContain("0.08");
   });
 
   // USE-76: at QA's prices this mix is exactly $0.24 of $0.30. Floating point
   // made it 0.23999999999999996: the screens showed no pause and the check
-  // started runs that only claimed A's images and gave them back.
+  // started runs that only claimed A's images and gave them back. QA's
+  // ceiling is stated, since the default became $0.10 (USE-117).
   it("at QA's exact 80%, A's status and check say imports and start no run, B's start one, and a run holds A's image only", async () => {
+    vi.stubEnv("AI_DAILY_CEILING_PER_USER_USD", "0.3");
     vi.stubEnv("AI_DESCRIBE_INPUT_PRICE_PER_MTOK", "0.15");
     vi.stubEnv("AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK", "0.6");
     vi.stubEnv("AI_EMBED_PROVIDER", "fake");
@@ -512,7 +514,7 @@ describe("each account's screens", () => {
 
     const first = await (await checkImport(b, theirs)).json();
     expect(first.importsWaiting).toBe(3);
-    expect(first.budget.importPace).toEqual({ today: 150, perDay: 150, basis: "typical" });
+    expect(first.budget.importPace).toEqual({ today: 50, perDay: 50, basis: "typical" });
     // A's own count is A's.
     expect((await (await checkImport(a, mine)).json()).importsWaiting).toBe(1000);
 

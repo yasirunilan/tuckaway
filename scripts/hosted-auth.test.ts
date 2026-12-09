@@ -5,7 +5,7 @@ import { inspect } from "node:util";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { apiError, buildPayload, main, parseRef, parseToml, payloadProblems, readBack, readToken } from "./hosted-auth.mjs";
+import { apiError, buildPayload, main, parseRef, parseToml, payloadProblems, readBack, readToken, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
 // hosted project. USE-95: its main routine too, with fetch replaced and fake
@@ -31,6 +31,13 @@ describe("the payload", () => {
     expect(payload.mailer_otp_length).toBe(config["auth.email"].otp_length);
     expect(`${payload.smtp_max_frequency}s`).toBe(config["auth.email"].max_frequency);
     expect(payload.rate_limit_email_sent).toBe(config["auth.rate_limit"].email_sent);
+  });
+
+  // USE-117, the owner's decision of 9 December 2026 (threat 146).
+  it("raises the code checks per network address to 150 in 5 minutes, not to the local stack's test value", () => {
+    expect(VERIFY_PER_5_MINUTES).toBe(150);
+    expect(payload.rate_limit_verify).toBe(150);
+    expect(config["auth.rate_limit"].token_verifications).toBe(1000);
   });
 
   it("takes every subject from supabase/config.toml and every body from supabase/templates/", () => {
@@ -166,6 +173,13 @@ describe("the read-back", () => {
     expect(lines).toContain("  rate_limit_email_sent: 30  DIFFERS, sent 20");
     // Compared with what was sent, so shown once, not again among the values shown as they are.
     expect(lines.filter((line) => line.startsWith("  rate_limit_email_sent"))).toHaveLength(1);
+  });
+
+  it("shows the code-check limit, and fails when the project still holds the service's default", () => {
+    expect(readBack(held, payload).lines).toContain("  rate_limit_verify: 150");
+    const { lines, mismatches } = readBack({ ...held, rate_limit_verify: 30 }, payload);
+    expect(mismatches).toEqual(["rate_limit_verify"]);
+    expect(lines).toContain("  rate_limit_verify: 30  DIFFERS, sent 150");
   });
 
   it("marks a dashboard setting the README asks for differently, without failing", () => {
@@ -359,6 +373,14 @@ describe("the script", () => {
     expect(patchInit.method).toBe("PATCH");
     expect(patchInit.headers).toMatchObject({ authorization: `Bearer ${sampleToken}`, "content-type": "application/json" });
     expect(JSON.parse(String(patchInit.body))).toEqual(payload);
+    // USE-117's code-check limit and USE-119's code settings, in the one PATCH.
+    expect(JSON.parse(String(patchInit.body))).toMatchObject({
+      rate_limit_verify: 150,
+      smtp_max_frequency: 60,
+      mailer_otp_exp: 600,
+      mailer_otp_length: 10,
+      rate_limit_email_sent: 20,
+    });
     expect(getUrl).toBe(url);
     expect(getInit.method).toBeUndefined();
     expect(getInit.headers).toMatchObject({ authorization: `Bearer ${sampleToken}` });

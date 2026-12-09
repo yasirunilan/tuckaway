@@ -4,6 +4,8 @@ import postgres from "postgres";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
+import { DEFAULT_WEEKLY_IMAGE_CAP } from "@/lib/export/limits";
+
 import { signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
 
@@ -203,8 +205,8 @@ describe("the plan", () => {
 
   it("tells the owner how many images the week still allows", async () => {
     const plan = await json(await ask("plan", a));
-    expect(plan.imageAllowance).toMatchObject({ cap: 4000, today: await utcToday() });
-    expect(plan.imageAllowance.left).toBe(4000 - (await exportCount(a)));
+    expect(plan.imageAllowance).toMatchObject({ cap: DEFAULT_WEEKLY_IMAGE_CAP, today: await utcToday() });
+    expect(plan.imageAllowance.left).toBe(DEFAULT_WEEKLY_IMAGE_CAP - (await exportCount(a)));
   });
 });
 
@@ -345,12 +347,12 @@ describe("the links", () => {
 
   it("refuse the batch that would pass the weekly cap, signing nothing, while items pages still work", async () => {
     const day = await utcToday();
-    await sql`insert into public.usage (user_id, day, export_images) values (${a.id}, ${day}::date, 3999) on conflict (user_id, day) do update set export_images = 3999`;
+    await sql`insert into public.usage (user_id, day, export_images) values (${a.id}, ${day}::date, ${DEFAULT_WEEKLY_IMAGE_CAP - 1}) on conflict (user_id, day) do update set export_images = ${DEFAULT_WEEKLY_IMAGE_CAP - 1}`;
     try {
       const refused = await links(a, [a.imageItemId, a.missingImageId]);
       expect(refused.status).toBe(429);
       const body = await json(refused);
-      expect(body).toMatchObject({ error: "export_limit", allowance: { cap: 4000, today: day } });
+      expect(body).toMatchObject({ error: "export_limit", allowance: { cap: DEFAULT_WEEKLY_IMAGE_CAP, today: day } });
       expect(JSON.stringify(body)).not.toContain("sign");
       expectNothingOf(b, JSON.stringify(body));
       const plan = await json(await ask("plan", a));
