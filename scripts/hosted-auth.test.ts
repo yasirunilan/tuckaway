@@ -1,7 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { format } from "node:util";
+import { inspect } from "node:util";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -127,6 +127,17 @@ describe("the read-back", () => {
     expect(lines.filter((line) => line.startsWith("  external_phone_enabled"))).toHaveLength(1);
   });
 
+  it("reports a dashboard setting the reply holds as null as unknown too", () => {
+    const { lines, mismatches } = readBack({ ...held, external_phone_enabled: null, mfa_phone_enroll_enabled: null }, payload);
+    expect(mismatches).toEqual([]);
+    expect(lines).toContain("  external_phone_enabled: unknown");
+    expect(lines).toContain("  mfa_phone_enroll_enabled: unknown");
+    expect(lines.filter((line) => line.includes("phone_enroll_enabled") || line.startsWith("  external_phone_enabled"))).toEqual([
+      "  external_phone_enabled: unknown",
+      "  mfa_phone_enroll_enabled: unknown",
+    ]);
+  });
+
   it("never prints the SMTP password or a template body", () => {
     const printed = readBack(held, payload).lines.join("\n");
     expect(printed).not.toContain(smtpPassword);
@@ -206,6 +217,10 @@ describe("the script", () => {
   const patchReply = { ...payload, smtp_pass: patchSecret };
   const getReply = { ...payload, smtp_pass: getSecret, smtp_host: "smtp.example.com", disable_signup: true };
 
+  // Every console method that prints what it is given. console.debug and
+  // console.dir are their own functions, not console.log, so each is spied.
+  const PRINTING = ["log", "error", "info", "warn", "debug", "trace", "dir", "dirxml", "table"] as const;
+
   let bin: string;
   let clipboard: string;
   let printed: string[];
@@ -231,13 +246,16 @@ describe("the script", () => {
     vi.stubEnv("FAKE_CLIPBOARD", clipboard);
     writeFileSync(clipboard, "");
     printed = [];
+    // Every argument in full, at any depth, so an object holding the SMTP
+    // password shows it however deep it sits or however it is printed.
     const capture = (...args: unknown[]) => {
-      printed.push(format(...args));
+      printed.push(
+        args
+          .map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: null, maxStringLength: null, maxArrayLength: null })))
+          .join(" "),
+      );
     };
-    vi.spyOn(console, "log").mockImplementation(capture);
-    vi.spyOn(console, "error").mockImplementation(capture);
-    vi.spyOn(console, "info").mockImplementation(capture);
-    vi.spyOn(console, "warn").mockImplementation(capture);
+    for (const method of PRINTING) vi.spyOn(console, method).mockImplementation(capture);
     vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
       printed.push(String(chunk));
       return true;
@@ -270,6 +288,12 @@ describe("the script", () => {
     expect(text).not.toContain(getSecret);
     expect(text).not.toContain("{{ .Token }}");
   }
+
+  it.each(PRINTING)("catches a reply printed with console.%s", (method) => {
+    // The capture itself, so a script that prints a reply this way fails the tests below.
+    (console[method] as (...args: unknown[]) => void)(patchReply);
+    expect(output()).toContain(patchSecret);
+  });
 
   it("sends one PATCH and one GET with the token from the clipboard, then clears the clipboard", async () => {
     writeFileSync(clipboard, `${sampleToken}\n`);

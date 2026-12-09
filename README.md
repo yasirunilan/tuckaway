@@ -153,7 +153,7 @@ The ref is in the project's address, `https://<project ref>.supabase.co`. The to
 
 - `PATCH status: 200`. On any other status it prints the error message from the reply and stops. The reply to a successful call is the whole sign-in configuration, the SMTP password included, so it is never printed.
 - Under "Read back", each value it sent: `smtp_max_frequency: 3600`, `mailer_otp_exp: 3600`, `mailer_otp_length: 10`, every subject, every notification `true`, and for each template body "as in the repository".
-- The dashboard settings from the table, such as `disable_signup` and `password_min_length`, with "<- the README asks for …" next to any that differ and "unknown" for any the reply leaves out, and the site URL and SMTP host, user and sender, which are not secret.
+- The dashboard settings from the table, such as `disable_signup` and `password_min_length`, with "<- the README asks for …" next to any that differ and "unknown" for any the reply leaves out or holds as `null`, and the site URL and SMTP host, user and sender, which are not secret.
 
 It ends with "Every setting the script sent reads back as sent." If it says that something differs, or a dashboard value is marked, stop and tell the team: without these values a stranger can keep you from signing in (threats 36 and 148). Check any "unknown" setting against the table in the dashboard. Run it again after any change to the templates or to `supabase/config.toml`.
 
