@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { COMPANION_HEADERS, contentSecurityPolicy, CSP_HEADER, fixedSecurityHeaders, StorageOriginError, storageOrigin } from "./headers";
+import { COMPANION_HEADERS, contentSecurityPolicy, CSP_HEADER, fixedSecurityHeaders, HSTS_HEADER, StorageOriginError, storageOrigin } from "./headers";
 
 // The policy is written out here in full, character for character. A source
 // added, removed or loosened in the module fails this file; change both on
@@ -127,7 +127,7 @@ describe("storageOrigin", () => {
 });
 
 describe("the headers sent on every path", () => {
-  it("are the fixed policy and the four companions, each once", () => {
+  it("are the fixed policy, the four companions and HSTS, each once", () => {
     const headers = fixedSecurityHeaders({ storageOrigin: STORAGE, development: false });
     expect(headers).toEqual([
       { key: CSP_HEADER, value: FIXED },
@@ -135,8 +135,27 @@ describe("the headers sent on every path", () => {
       { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "same-origin" },
       { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
+      { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
     ]);
     expect(new Set(headers.map(({ key }) => key.toLowerCase())).size).toBe(headers.length);
-    expect(COMPANION_HEADERS).toEqual(headers.slice(1));
+    expect(COMPANION_HEADERS).toEqual(headers.slice(1, -1));
+    expect(HSTS_HEADER).toEqual(headers.at(-1));
+  });
+
+  // The owner's decision of 9 December 2026 (USE-94): subdomains yes, preload
+  // no. Adding preload commits the domain for a long time and needs its own
+  // decision; a max-age under a year would undercut what Vercel sent before.
+  it("sends HSTS for two years with includeSubDomains and without preload", () => {
+    const directives = HSTS_HEADER.value.split(";").map((part) => part.trim().toLowerCase());
+    expect(directives).toContain("includesubdomains");
+    expect(directives).not.toContain("preload");
+    const maxAge = Number(directives.find((part) => part.startsWith("max-age="))?.slice("max-age=".length));
+    expect(maxAge).toBeGreaterThanOrEqual(31_536_000);
+  });
+
+  it("leaves HSTS out under next dev, and nothing else changes but the policy", () => {
+    const dev = fixedSecurityHeaders({ storageOrigin: STORAGE, development: true });
+    expect(dev.map(({ key }) => key)).not.toContain(HSTS_HEADER.key);
+    expect(dev.slice(1)).toEqual(COMPANION_HEADERS);
   });
 });
