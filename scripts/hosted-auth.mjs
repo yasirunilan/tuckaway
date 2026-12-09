@@ -197,9 +197,9 @@ export function readBack(config, payload) {
   lines.push("Set in the dashboard (README table):");
   for (const [key, expected] of DASHBOARD) {
     const value = config[key];
-    // A setting the reply leaves out may still be set as asked, so it is not
-    // marked: the deployer checks it in the dashboard instead.
-    if (value === undefined) lines.push(`  ${key}: unknown`);
+    // A setting the reply leaves out, or holds as null, may still be set as
+    // asked, so it is not marked: the deployer checks it in the dashboard instead.
+    if (value === undefined || value === null) lines.push(`  ${key}: unknown`);
     else lines.push(`  ${key}: ${show(value)}${value === expected ? "" : `  <- the README asks for ${JSON.stringify(expected)}`}`);
   }
   for (const key of SHOWN) lines.push(`  ${key}: ${show(config[key])}`);
