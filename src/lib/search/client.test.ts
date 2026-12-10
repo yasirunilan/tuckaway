@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { allowEveryRequest } from "@/lib/limits/requests-testing";
 
 import { fetchSearch, type Fetcher } from "./client";
 import { handleSearch, type SearchDeps } from "./handlers";
@@ -24,6 +25,7 @@ function browser(session: string | null, script: Script = { search: [{ data: [ro
   const { client } = stubClient(script);
   const deps: SearchDeps = {
     authenticate: async () => (session ? { userId: session, supabase: client } : null),
+    takeRequest: allowEveryRequest,
     meaning: () => ({ state: "off" }),
     storageBase: () => STORAGE,
     log: createSearchLogger(() => {}),
@@ -122,7 +124,7 @@ describe("fetchSearch", () => {
       items: [good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }), good({ kind: "image", thumbUrl: `${STORAGE}/sign/a.webp?token=t` })],
     };
     const result = await fetchSearch(replying(200, reply), QUERY, STORAGE, ALICE, never);
-    if (!result || typeof result === "string") throw new Error("expected rows");
+    if (!result || typeof result === "string" || "slowDown" in result) throw new Error("expected rows");
     expect(result.more).toBe(false);
     expect(result.items[0].thumbUrl).toBeNull();
     expect(result.items[0].match).toEqual({ in: ["note", "link"], meaning: false });
@@ -138,5 +140,18 @@ describe("fetchSearch", () => {
     const pending = fetchSearch(hanging, QUERY, STORAGE, ALICE, stop.signal);
     stop.abort();
     expect(await pending).toBe("aborted");
+  });
+});
+
+describe("a search turned away for the account's request limits (USE-116)", () => {
+  const slowReply = (wait: number) => async () => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
+
+  it("brings back the wait, for a minute and for the day", async () => {
+    expect(await fetchSearch(slowReply(20), QUERY, STORAGE, ALICE, never)).toMatchObject({ slowDown: { retryAfter: 20, forTheDay: false } });
+    expect(await fetchSearch(slowReply(5000), QUERY, STORAGE, ALICE, never)).toMatchObject({ slowDown: { retryAfter: 5000, forTheDay: true } });
+  });
+
+  it("keeps any other 429 as not having worked", async () => {
+    expect(await fetchSearch(replying(429, { error: "too_many" }), QUERY, STORAGE, ALICE, never)).toBeNull();
   });
 });

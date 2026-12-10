@@ -1,5 +1,6 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { toItem } from "@/lib/items/client";
+import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import { MATCH_FIELDS, RESULT_LIMIT, type MatchField, type SearchItem, type SearchPage } from "./types";
 
@@ -32,6 +33,8 @@ export type SearchResult =
   | "account_changed"
   /** The caller gave the search up. There is nothing to show for it. */
   | "aborted"
+  /** Too many searches for now, or for today (USE-116). */
+  | { slowDown: SlowDown }
   /** It did not work. */
   | null;
 
@@ -51,6 +54,8 @@ export async function fetchSearch(fetcher: Fetcher, query: string, storageBase: 
       signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
     });
     if (response.status === 401) return "signed_out";
+    const slowDown = await readSlowDown(response, Date.now());
+    if (slowDown) return { slowDown };
     if (response.status === 409) {
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       return refusal?.error === "account_changed" ? "account_changed" : null;

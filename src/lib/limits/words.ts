@@ -1,4 +1,4 @@
-import { localTime, spaceMayRunOut, type Binding, type Fit, type LimitRefusal, type MyLimits } from "./limits";
+import { localTime, spaceMayRunOut, type Binding, type Fit, type ImportStop, type LimitRefusal, type MyLimits } from "./limits";
 
 // The words for the account's limits, word for word from docs/DESIGN.md,
 // "Limits" (USE-102 for items, USE-101 for space). Every number comes from
@@ -160,7 +160,7 @@ export type LimitEnd = {
  * instead (USE-91), and never say that saved ones are skipped. "Choose the
  * same images" stays plural (USE-88).
  */
-export function limitEnd(stop: LimitRefusal, counts: StopCounts, now: number, options: TimeOptions = {}): LimitEnd {
+export function limitEnd(stop: ImportStop, counts: StopCounts, now: number, options: TimeOptions = {}): LimitEnd {
   const none = counts.saved === 0;
   const heading = none ? "Nothing was imported" : `${n(counts.saved)} of ${n(counts.total)} imported`;
   const progress = `${n(counts.saved)} of ${n(counts.total)} imported.`;
@@ -178,6 +178,16 @@ export function limitEnd(stop: LimitRefusal, counts: StopCounts, now: number, op
     };
   }
   const rest = none ? `the ${images(counts.left)}` : `the other ${n(counts.left)}`;
+  if (stop.outcome === "slow_down") {
+    // Too many requests for the day (USE-116): a wait with a known end, as the daily limit is.
+    return {
+      kind: "daily",
+      status: "Done for today",
+      heading,
+      paragraph: `Tuckaway has had too many requests from your account today, so ${rest} ${one ? "wasn't" : "weren't"} imported. ${one ? "It" : "They"} can be imported from ${localTime(stop.resetsAt, now, options)}: open Import and choose the same images.${skipped}`,
+      announcement: `Import done for today. ${progress}`,
+    };
+  }
   if (stop.outcome === "storage_full") {
     return {
       kind: "items",

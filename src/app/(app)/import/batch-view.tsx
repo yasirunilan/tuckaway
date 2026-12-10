@@ -13,6 +13,7 @@ import { checkImport, type ReadCounts } from "@/lib/import/client";
 import { browserRecordStore } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
+import { IMPORT_WAITING_STATUS, IMPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
 import { limitEnd, type LimitEnd } from "@/lib/limits/words";
 import { countsOf, failureLists, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
 import { saveImage } from "@/lib/save/client";
@@ -317,6 +318,13 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
+  // Waiting out a minute of too many requests (USE-116) is said once each time it starts.
+  const waiting = phase === "running" && batch.waiting > 0;
+  useEffect(() => {
+    if (waiting) announce(IMPORT_WAITING_STATUS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
+
   // 25, 50 and 75% saved, at most one every 30 seconds.
   const quarters = useRef<QuarterMemory>({ quarter: 0, at: null });
   useEffect(() => {
@@ -475,6 +483,8 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
             ]}
           />
           <div className="mt-4 flex flex-col gap-2">
+            {/* Under the counts while it waits a minute by itself (USE-116). */}
+            {waiting ? <Note icon={<ClockIcon />}>{IMPORT_WAITING_TEXT}</Note> : null}
             {phase === "running" ? (
               <>
                 <Note icon={<PhoneIcon />} className="md:hidden">

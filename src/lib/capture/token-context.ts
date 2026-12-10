@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { requestLimitOrReport, verdictOfWait, type RequestLimit } from "@/lib/limits/requests";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -16,6 +17,9 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, fileSpaceOf, s
 //     token that is unknown or revoked, in the same transaction as the insert;
 //   * storage calls are made only for a path inside the folder of the user
 //     that `verify_capture_token` returned for this hash.
+//
+// `verify_capture_token` also counts the request against its owner's capture
+// limits (USE-116), in the same call, for that one user.
 //
 // The client never leaves this module, and the context offers these things
 // only: insert one item, store one image, look one file up, ask whether
@@ -77,6 +81,8 @@ export type TokenContextOptions = {
   /** Tests pass their own. The app's is made here and goes nowhere else. */
   client?: SupabaseClient;
   dailyCap?: number;
+  /** The capture requests a minute and a day (USE-116). The app's comes from REQUEST_LIMIT_CAPTURE. */
+  requestLimit?: RequestLimit;
   timeoutMs?: number;
 };
 
@@ -92,12 +98,20 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
   if (!HASH.test(tokenHash)) return null;
   const timeoutMs = options.timeoutMs ?? BACKEND_TIMEOUT_MS;
   const dailyCap = options.dailyCap ?? dailyCapOrReport();
+  const requestLimit = options.requestLimit ?? requestLimitOrReport("capture");
   const client = options.client ?? createServiceClient();
 
-  const verified = await client.rpc("verify_capture_token", { p_token_hash: tokenHash }).abortSignal(AbortSignal.timeout(timeoutMs));
+  // Finds the owner and counts this request for them, in one call.
+  const verified = await client
+    .rpc("verify_capture_token", { p_token_hash: tokenHash, p_per_minute: requestLimit.perMinute, p_per_day: requestLimit.perDay })
+    .abortSignal(AbortSignal.timeout(timeoutMs));
   if (verified.error) throw new CaptureBackendError("lookup");
-  const userId: unknown = verified.data;
+  const found = (Array.isArray(verified.data) ? verified.data[0] : verified.data) as { user_id?: unknown; retry_after_seconds?: unknown } | null | undefined;
+  const userId = found?.user_id;
   if (typeof userId !== "string" || !UUID.test(userId)) return null;
+  const wait = found?.retry_after_seconds;
+  if (typeof wait !== "number" || !Number.isSafeInteger(wait) || wait < 0) throw new CaptureBackendError("lookup");
+  const verdict = verdictOfWait(wait);
 
   const storage = storageSteps(client, timeoutMs);
   // The service key is not held to the folder rules, so this check is what
@@ -125,6 +139,9 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
   return {
     auth: "token",
     userId,
+
+    // Counted already, when the token was looked up.
+    takeRequest: async () => verdict,
 
     async insertItem(row) {
       // The handler refuses a token request that names an import before this

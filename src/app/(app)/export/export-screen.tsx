@@ -23,6 +23,7 @@ import {
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
 import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
+import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT, exportCountingText, exportStoppedView } from "@/lib/limits/slow-down";
 import {
   aboutSize,
   cancelText,
@@ -45,6 +46,7 @@ import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/exp
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
 
 import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "../import/parts";
+import { SlowDownLine } from "../slow-down-line";
 import { useSave } from "../save-provider";
 
 // The export page below the top bar (USE-46). Wording, measurements and the
@@ -236,6 +238,12 @@ export function ExportScreen({ owner }: { owner: string }) {
   // --- what is said, and where focus goes, when the state changes ------------
   const phase = state.phase;
   const offline = state.phase === "building" && state.offline;
+  // Waiting out a minute of too many requests (USE-116) is said once each time it starts.
+  const waiting = state.phase === "building" && state.waiting === true;
+  useEffect(() => {
+    if (waiting) announce(EXPORT_WAITING_STATUS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
   const previous = useRef<{ phase: Phase; offline: boolean }>({ phase: "counting", offline: false });
   useEffect(() => {
     const before = previous.current;
@@ -284,6 +292,10 @@ export function ExportScreen({ owner }: { owner: string }) {
         alarm(`Weekly image limit reached. ${savedSentence(current.sent.parts)}`);
         focusHeading();
         break;
+      case "slowed":
+        alarm(exportStoppedView(current.sent.parts, current.slowDown).alert);
+        focusHeading();
+        break;
       case "stopped":
         alarm("Export stopped. Something went wrong on our side.");
         focusHeading();
@@ -299,7 +311,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         focusHeading();
         break;
       case "count_failed":
-        alarm(current.reason === "server" ? "Couldn't count what you've saved. Something went wrong on our side. Try again." : "Couldn't count what you've saved. Check your connection and try again.");
+        alarm(countFailedText(current));
         break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -465,10 +477,13 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
     case "count_failed":
       return (
         <ExportIntro headingRef={headingRef}>
-          <ErrorLine>{state.reason === "server" ? "Couldn't count what you've saved. Something went wrong on our side. Try again." : "Couldn't count what you've saved. Check your connection and try again."}</ErrorLine>
-          <Button variant="outlined" onClick={() => run.count()} className={`mt-3 ${BUTTON_WIDTH}`}>
-            Try again
-          </Button>
+          {state.reason === "slow_down" ? <SlowDownLine slowDown={state.slowDown}>{countFailedText(state)}</SlowDownLine> : <ErrorLine>{countFailedText(state)}</ErrorLine>}
+          {/* Turned away for the day (USE-116): no button until it works again. */}
+          {state.reason === "slow_down" && state.slowDown.forTheDay ? null : (
+            <Button variant="outlined" onClick={() => run.count()} className={`mt-3 ${BUTTON_WIDTH}`}>
+              Try again
+            </Button>
+          )}
         </ExportIntro>
       );
     case "too_large":
@@ -525,6 +540,8 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
           <PartColumns state={state} />
           {off ? null : (
             <div className="mt-4 flex flex-col gap-2">
+              {/* Under the counts while it waits a minute by itself (USE-116). */}
+              {state.waiting ? <Note icon={<ClockIcon />}>{EXPORT_WAITING_TEXT}</Note> : null}
               <Note icon={<PhoneIcon />} className="md:hidden">
                 Keep this screen open. If you switch apps or lock the phone, the export waits until you come back.
               </Note>
@@ -702,6 +719,26 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
           </div>
         </>
       );
+    case "slowed": {
+      // Too many requests today (USE-116): everything held is let go, as at the weekly limit.
+      const view = exportStoppedView(state.sent.parts, state.slowDown);
+      return (
+        <>
+          <StatusLine icon={<PauseCircleIcon size={20} />} tone="pending">
+            Stopped
+          </StatusLine>
+          <Heading headingRef={headingRef} afterStatus>
+            {view.heading}
+          </Heading>
+          <p className="mt-3 text-body-sm text-muted">{view.paragraph}</p>
+          <div className={BUTTONS}>
+            <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
+              Done
+            </Button>
+          </div>
+        </>
+      );
+    }
     case "limit":
       return (
         <>
@@ -950,4 +987,10 @@ function PlanReady({ plan, onStart }: { plan: ExportPlan; onStart(withImages: bo
       )}
     </>
   );
+}
+
+/** The counting step's refusal, as its error line and its alert say it. */
+function countFailedText(state: Extract<ExportState, { phase: "count_failed" }>): string {
+  if (state.reason === "slow_down") return exportCountingText(state.slowDown).text;
+  return state.reason === "server" ? "Couldn't count what you've saved. Something went wrong on our side. Try again." : "Couldn't count what you've saved. Check your connection and try again.";
 }

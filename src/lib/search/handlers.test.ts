@@ -4,6 +4,8 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { RequestCountError, type TakeRequest } from "@/lib/limits/requests";
+import { recordRequests } from "@/lib/limits/requests-testing";
 
 import { DEFAULT_SEARCH_SETTINGS, type SearchSettings } from "./config";
 import { handleSearch, MAX_BODY_BYTES, type SearchDeps } from "./handlers";
@@ -26,12 +28,15 @@ let meaning: () => Meaning;
 let deps: SearchDeps;
 // Work handed to `after` in the app: what runs once the reply is sent.
 let deferred: Promise<unknown>[];
+// The account's request count (USE-116): what it answers, and what it was asked.
+let requests: { take: TakeRequest; kinds: string[] };
 
 function use(script: Script) {
   const stub = stubClient(script);
   calls = stub.calls;
   deps = {
     authenticate: async () => (signedInAs ? { userId: signedInAs, supabase: stub.client } : null),
+    takeRequest: (supabase, kind) => requests.take(supabase, kind),
     meaning: () => meaning(),
     storageBase: () => "http://storage.test",
     log: createSearchLogger((line) => lines.push(line)),
@@ -72,6 +77,7 @@ beforeEach(() => {
   lines = [];
   deferred = [];
   signedInAs = USER;
+  requests = recordRequests();
   meaning = () => ({ state: "off" });
   use({ search: [{ data: [row()], error: null }] });
 });
@@ -138,6 +144,63 @@ describe("POST /api/search: who may ask", () => {
   it("serves a page drawn for this account, and a caller that names none", async () => {
     expect((await searchFor({ q: QUERY }, { headers: { [PAGE_ACCOUNT_HEADER]: USER } })).status).toBe(200);
     expect((await searchFor({ q: QUERY })).status).toBe(200);
+  });
+});
+
+describe("POST /api/search: the account's request limits (USE-116)", () => {
+  it("counts each search once, as a search, before reading the body", async () => {
+    expect((await searchFor({ q: QUERY })).status).toBe(200);
+    expect(requests.kinds).toEqual(["search"]);
+    // Counted even when the body is then refused: the count comes first.
+    await searchFor(null, { raw: "{" });
+    expect(requests.kinds).toEqual(["search", "search"]);
+  });
+
+  it("answers 429 slow_down with Retry-After over a limit, and reads, counts and asks nothing else", async () => {
+    requests = recordRequests({ outcome: "slow_down", retryAfter: 42 });
+    let asked = 0;
+    meaning = on(
+      embedder(async () => {
+        asked += 1;
+        return vector();
+      }).embedder,
+    );
+    const response = await searchFor({ q: QUERY });
+    expect(response.headers.get("retry-after")).toBe("42");
+    expect(await response.clone().json()).toEqual({ error: "slow_down", message: "Too many requests. Try again after the number of seconds in Retry-After.", retryAfter: 42 });
+    await expectRefused(response, 429, "slow_down");
+    expect(calls.signed).toEqual([]);
+    expect(asked).toBe(0);
+    expect(deferred).toEqual([]);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["slow_down"]);
+    expectNoLeak();
+  });
+
+  it("answers signed out, and does nothing else, when the database refused the session before counting", async () => {
+    requests = recordRequests({ outcome: "signed_out" });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual(UNAUTHORIZED_BODY);
+    expect(calls.search).toEqual([]);
+    expect(calls.usage).toEqual([]);
+  });
+
+  it("fails, and does nothing else, when the count cannot be taken", async () => {
+    requests = {
+      kinds: [],
+      take: async () => {
+        throw new RequestCountError();
+      },
+    };
+    await expectRefused(await searchFor({ q: QUERY }), 500, "server_error");
+  });
+
+  it("does not count a request turned away before it: signed out, from another site, or for another account", async () => {
+    await searchFor({ q: QUERY }, { headers: { origin: "https://evil.example" } });
+    await searchFor({ q: QUERY }, { headers: { [PAGE_ACCOUNT_HEADER]: OTHER } });
+    signedInAs = null;
+    await searchFor({ q: QUERY });
+    expect(requests.kinds).toEqual([]);
   });
 });
 

@@ -1,4 +1,5 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import { isCursorTime, isUuid } from "./cursor";
 import { showsCorrection, type Correction } from "./corrections";
@@ -26,6 +27,17 @@ const TIMEOUT_MS = 15_000;
 export type Refusal = "signed_out" | "account_changed" | "not_found" | "failed";
 
 const REFUSALS: readonly string[] = ["signed_out", "account_changed", "not_found", "failed"];
+
+/**
+ * The item page's data turned away for the account's request limits
+ * (USE-116): the item, its whole text, or its picture's link.
+ */
+export type Slowed = { slowDown: SlowDown };
+
+/** True when a result is a request turned away for the account's request limits. */
+export function isSlowed(result: unknown): result is Slowed {
+  return typeof result === "object" && result !== null && "slowDown" in result;
+}
 
 /** True when a result is one of the fixed refusals and not the thing asked for. */
 export function isRefusal(result: unknown): result is Refusal {
@@ -83,7 +95,7 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
  */
 export type RetryRefusal = "not_retryable" | "retry_limit" | "setting_on";
 
-type Reply<Own extends string> = { body: Record<string, unknown> } | Refusal | Own;
+type Reply<Own extends string> = { body: Record<string, unknown> } | Slowed | Refusal | Own;
 
 /**
  * One request to an item endpoint. Never throws. `id` goes into the address
@@ -112,6 +124,8 @@ async function ask<Own extends string = never>(
     });
     if (response.status === 401) return "signed_out";
     if (response.status === 404) return "not_found";
+    const slowDown = await readSlowDown(response, Date.now());
+    if (slowDown) return { slowDown };
     if (response.status === 409 || response.status === 429) {
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       if (response.status === 409 && refusal?.error === "account_changed") return "account_changed";
@@ -133,25 +147,25 @@ async function ask<Own extends string = never>(
 }
 
 /** The item again, for "Check now". */
-export async function fetchItem(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<ItemDetail | Refusal> {
+export async function fetchItem(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<ItemDetail | Refusal | Slowed> {
   const reply = await ask(fetcher, "GET", id, "", owner);
-  if (typeof reply === "string") return reply;
+  if (typeof reply === "string" || isSlowed(reply)) return reply;
   const item = toDetail(reply.body.item, storageBase);
   // An item other than the one asked for is not this page's to draw.
   return item && item.id === id ? item : "failed";
 }
 
 /** The whole read text, for "Show all". */
-export async function fetchText(fetcher: Fetcher, id: string, owner: string): Promise<{ text: string } | Refusal> {
+export async function fetchText(fetcher: Fetcher, id: string, owner: string): Promise<{ text: string } | Refusal | Slowed> {
   const reply = await ask(fetcher, "GET", id, "/text", owner);
-  if (typeof reply === "string") return reply;
+  if (typeof reply === "string" || isSlowed(reply)) return reply;
   return typeof reply.body.text === "string" ? { text: reply.body.text } : "failed";
 }
 
 /** A new signed link to the item's picture. Accepted only when it points at this app's own storage. */
-export async function fetchImageLink(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<{ url: string } | Refusal> {
+export async function fetchImageLink(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<{ url: string } | Refusal | Slowed> {
   const reply = await ask(fetcher, "POST", id, "/image-link", owner);
-  if (typeof reply === "string") return reply;
+  if (typeof reply === "string" || isSlowed(reply)) return reply;
   const url = safeStorageUrl(reply.body.url, storageBase);
   return url ? { url } : "failed";
 }
@@ -165,6 +179,8 @@ const RETRY_RESULTS = ["queued", "already_pending", "ready"] as const;
 export async function retryItem(fetcher: Fetcher, id: string, owner: string): Promise<"waiting" | "ready" | Refusal | RetryRefusal> {
   const reply = await ask<RetryRefusal>(fetcher, "POST", id, "/retry", owner, ["not_retryable", "retry_limit", "setting_on"]);
   if (typeof reply === "string") return reply;
+  // Retry has its own limits and is not counted with the item's data (USE-116).
+  if (isSlowed(reply)) return "failed";
   const result = RETRY_RESULTS.find((word) => word === reply.body.result);
   if (!result) return "failed";
   return result === "ready" ? "ready" : "waiting";
@@ -191,6 +207,7 @@ const ANALYZE_RESULTS = ["queued", "already_pending", "ready", "failed"] as cons
 export async function analyzeItem(fetcher: Fetcher, id: string, owner: string): Promise<"waiting" | "changed" | Refusal | AnalyzeRefusal> {
   const reply = await ask<AnalyzeRefusal>(fetcher, "POST", id, "/analyze", owner, ["setting_on", "busy", "analyze_limit"]);
   if (typeof reply === "string") return reply;
+  if (isSlowed(reply)) return "failed";
   const result = ANALYZE_RESULTS.find((word) => word === reply.body.result);
   if (!result) return "failed";
   return result === "queued" || result === "already_pending" ? "waiting" : "changed";
@@ -208,6 +225,7 @@ export async function deleteItem(fetcher: Fetcher, id: string, owner: string): P
   const reply = await ask<"server_error">(fetcher, "DELETE", id, "", owner, ["server_error"]);
   if (reply === "not_found") return "deleted";
   if (typeof reply === "string") return reply;
+  if (isSlowed(reply)) return "failed";
   return reply.body.result === "deleted" ? "deleted" : "failed";
 }
 
@@ -235,14 +253,14 @@ export type CorrectionResult =
 export async function correctItem(fetcher: Fetcher, id: string, storageBase: string, owner: string, change: Correction): Promise<CorrectionResult> {
   const reply = await ask<"refused" | "server_error">(fetcher, "PATCH", id, "", owner, ["refused", "server_error"], JSON.stringify(change));
   if (reply === "signed_out" || reply === "account_changed" || reply === "not_found") return { result: reply };
-  if (typeof reply !== "string") {
+  if (typeof reply !== "string" && !isSlowed(reply)) {
     const item = toDetail(reply.body.item, storageBase);
     if (reply.body.result === "saved" && item && item.id === id) return { result: "saved", item };
   }
   const outcome = typeof reply === "string" ? reply : "failed";
   const fresh = await fetchItem(fetcher, id, storageBase, owner);
   // The read's own refusal is never shown: the next save meets the same and shows it.
-  const item = isRefusal(fresh) ? null : fresh;
+  const item = isRefusal(fresh) || isSlowed(fresh) ? null : fresh;
   if (outcome !== "refused" && item && showsCorrection(item, change)) return { result: "saved", item };
   return { result: outcome, item };
 }

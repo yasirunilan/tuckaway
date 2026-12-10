@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeItem, correctItem, deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, retryItem, toDetail, type Fetcher } from "./detail-client";
+import { analyzeItem, correctItem, deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, isSlowed, retryItem, toDetail, type Fetcher } from "./detail-client";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -357,5 +357,27 @@ describe("correctItem (USE-50)", () => {
     const { fetcher, seen } = answers();
     expect(await correctItem(fetcher, `${ID}/../x`, STORAGE, USER, change)).toEqual({ result: "not_found" });
     expect(seen).toEqual([]);
+  });
+});
+
+describe("the item page's data turned away for the account's request limits (USE-116)", () => {
+  const slowReply = (wait: number) => async () => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
+
+  it.each([
+    ["fetchItem", (fetcher: Fetcher) => fetchItem(fetcher, ID, STORAGE, USER)],
+    ["fetchText", (fetcher: Fetcher) => fetchText(fetcher, ID, USER)],
+    ["fetchImageLink", (fetcher: Fetcher) => fetchImageLink(fetcher, ID, STORAGE, USER)],
+  ] as const)("%s brings back the wait", async (_name, call) => {
+    const minute = await call(slowReply(30));
+    expect(isSlowed(minute)).toBe(true);
+    expect(minute).toMatchObject({ slowDown: { retryAfter: 30, forTheDay: false } });
+    expect(await call(slowReply(4000))).toMatchObject({ slowDown: { forTheDay: true } });
+  });
+
+  it.each([
+    ["retryItem", (fetcher: Fetcher) => retryItem(fetcher, ID, USER)],
+    ["analyzeItem", (fetcher: Fetcher) => analyzeItem(fetcher, ID, USER)],
+  ] as const)("%s, which is not counted, reads one as no usable answer", async (_name, call) => {
+    expect(await call(slowReply(30))).toBe("failed");
   });
 });

@@ -1,0 +1,46 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+
+import { ErrorIcon, PauseCircleIcon } from "@/components/icons";
+import type { SlowDown } from "@/lib/limits/slow-down";
+
+type Props = {
+  slowDown: SlowDown;
+  children: string;
+  /**
+   * The line replaces the button that was just pressed, as it does for the
+   * day: focus moves to the line, so it is not lost with the button.
+   */
+  takeFocus?: boolean;
+};
+
+/**
+ * A request turned away for the account's request limits (USE-116), in a
+ * place that already shows refusals: for a minute, as that place's error
+ * line; for the day, a wait with a known end, so the pause circle in
+ * `pending` and the text in `foreground`, never the error colour
+ * (docs/DESIGN.md, "Limits", section 0).
+ */
+export function SlowDownLine({ slowDown, children, takeFocus = false }: Props) {
+  const line = useRef<HTMLParagraphElement>(null);
+  const focus = takeFocus && slowDown.forTheDay;
+  useEffect(() => {
+    if (focus) line.current?.focus();
+  }, [focus]);
+
+  if (!slowDown.forTheDay) {
+    return (
+      <p className="flex items-start gap-2 text-label text-danger">
+        <ErrorIcon className="mt-0.5" />
+        <span>{children}</span>
+      </p>
+    );
+  }
+  return (
+    <p ref={line} tabIndex={focus ? -1 : undefined} className="flex items-start gap-2 text-label text-foreground outline-none">
+      <PauseCircleIcon className="mt-0.5 text-pending" />
+      <span>{children}</span>
+    </p>
+  );
+}

@@ -276,7 +276,8 @@ async function exchange(supabase: ReturnType<typeof client>, code: string, next:
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (error || !data.session) {
       logFailure("Google sign-in", error ?? { code: "no_session" });
-      return googleNoticePath(next, "failed");
+      // The owner stopped this account (USE-116).
+      return googleNoticePath(next, error?.code === "user_banned" ? "stopped" : "failed");
     }
     // Which level the account needs, asked with the new access token, as
     // after an email code (verifyCode in actions.ts). If it cannot say, the

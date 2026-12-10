@@ -226,3 +226,52 @@ describe("the import driver at one of the account's limits (USE-102)", () => {
     expect(store.get().entries.map((entry) => entry.state)).toEqual(["saved", "saved", "held", "held", "held"]);
   });
 });
+
+describe("the import driver turned away for the account's request limits (USE-116)", () => {
+  const slowed = (retryAfter: number, forTheDay: boolean): SaveResult => ({
+    outcome: "slow_down",
+    slowDown: { retryAfter, forTheDay, resetsAt: "2026-12-10T00:00:00.000Z", at: Date.parse("2026-12-09T20:00:00.000Z") },
+  });
+
+  it("waits a minute's refusal out, says it is waiting meanwhile, and sends the same file again without spending a try", async () => {
+    const store = createImportStore(batchOf(3));
+    const waiting: number[] = [];
+    store.subscribe(() => waiting.push(store.get().waiting));
+    // The second file is turned away twice, then saved.
+    const h = harness((save, attempt) => (save.id === "item-1" && attempt < 2 ? slowed(45, false) : { outcome: "saved", skipAi: false }));
+    createDriver(store, chosen(3), h.deps).start();
+    await drain(h, store, 60);
+    expect(store.get().phase).toBe("finished");
+    expect(countsOf(store.get().entries)).toMatchObject({ saved: 3, failed: 0 });
+    expect(h.sleeps).toEqual([45_000, 45_000]);
+    expect(h.saves.filter((save) => save.id === "item-1")).toHaveLength(3);
+    // It said it was waiting, and stopped saying so.
+    expect(Math.max(...waiting)).toBe(1);
+    expect(store.get().waiting).toBe(0);
+  });
+
+  it("stops for the day as at the daily limit, keeping the file and the rest to carry on", async () => {
+    const store = createImportStore(batchOf(5));
+    const h = harness((save) => (save.id === "item-2" ? slowed(9000, true) : { outcome: "saved", skipAi: false }));
+    createDriver(store, chosen(5), h.deps).start();
+    await drain(h, store, 40);
+    const batch = store.get();
+    expect(batch.phase).toBe("limited");
+    expect(batch.limit).toEqual({ outcome: "slow_down", resetsAt: "2026-12-10T00:00:00.000Z" });
+    expect(h.sleeps).toEqual([]);
+    expect(h.saves.filter((save) => save.id === "item-2")).toHaveLength(1);
+    expect(batch.entries[2]).toMatchObject({ state: "waiting", reason: null });
+    expect(countsOf(batch.entries).failed).toBe(0);
+  });
+
+  it("puts the file back to wait when the import was paused during the minute", async () => {
+    const store = createImportStore(batchOf(1));
+    const h = harness(() => slowed(20, false));
+    h.deps.sleep = async () => void store.dispatch({ type: "pause" });
+    createDriver(store, chosen(1), h.deps).start();
+    await drain(h, store, 10);
+    expect(store.get().phase).toBe("paused");
+    expect(store.get().entries[0].state).toBe("waiting");
+    expect(store.get().waiting).toBe(0);
+  });
+});

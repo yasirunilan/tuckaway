@@ -6,6 +6,7 @@ import { ACCOUNT_CHANGED_BODY, PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-accou
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { decodeCursor, isCursorTime, isUuid, toCursorTime } from "@/lib/items/cursor";
+import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { allowanceFor, utcDay, type DayCount } from "./allowance";
@@ -23,11 +24,18 @@ import { ExportTooLargeError, readExportWeek, readItemsPage, readOwnImages, read
 // Every endpoint checks, in order: no capture token (401), a session (401),
 // that the request came from the app's own pages (403, on GET too: these
 // replies carry the whole archive), that it names the account the page was
-// drawn for (409, required here), then its query and body (400, 413, 415).
+// drawn for (409, required here), the account's request limits (429,
+// USE-116), then its query and body (400, 413, 415).
 
 export type ExportDeps = {
   /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
+  /**
+   * Count this request against the account's export limits (USE-116), with
+   * the caller's own client. Every export request counts: the plan, each
+   * page of records and each batch of links.
+   */
+  takeRequest: TakeRequest;
   storageBase(): string;
   /** EXPORT_WEEKLY_IMAGE_CAP, or null when the setting is wrong. */
   weeklyImageCap(): number | null;
@@ -94,6 +102,11 @@ async function check(request: Request, deps: ExportDeps): Promise<Checked> {
   if (request.headers.get(PAGE_ACCOUNT_HEADER) !== who.userId) {
     return { response: Response.json(ACCOUNT_CHANGED_BODY, { status: 409, headers: NO_STORE }), outcome: "account_changed" };
   }
+  // The first database call: over the account's limits, nothing is read,
+  // counted or signed (USE-116).
+  const verdict = await deps.takeRequest(who.supabase, "export");
+  const turnedAway = refusedRequest(verdict);
+  if (turnedAway) return { response: turnedAway, outcome: verdict.outcome };
   return { who };
 }
 

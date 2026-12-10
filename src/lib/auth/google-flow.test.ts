@@ -321,6 +321,15 @@ describe.each([
     expectFlowCleared(response, jar);
   });
 
+  it("after Supabase answers that the account is banned: says the account can't sign in (USE-116), and writes no session", async () => {
+    tokenReply = () => Response.json({ code: "user_banned", error_code: "user_banned", msg: "User is banned" }, { status: 403 });
+    const jar = await started(secure, "/settings");
+    const response = await finishGoogleSignIn(get(`/sign-in/google/callback?code=${CODE}`), jar, settings(secure));
+    expect(location(response)).toBe("/sign-in?next=%2Fsettings&google=stopped");
+    expect(jarAfter(response, jar).some((cookie) => cookie.name === base || cookie.name === `${base}.0`)).toBe(false);
+    expectFlowCleared(response, jar);
+  });
+
   it.each([
     ["error=access_denied&error_code=access_denied", "cancelled"],
     ["error=access_denied", "cancelled"],

@@ -2,6 +2,7 @@ import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { refusedRequest } from "@/lib/limits/requests";
 import { isInOwnFolder } from "@/lib/storage-path";
 
 import { IMAGE_LINK_SECONDS, loadItem, readTextOf, signImage, signImageLink, toItemDetail, type StoredItem } from "./detail";
@@ -13,6 +14,13 @@ import { itemLogLine, type ItemLogFields } from "./log";
 // None takes a parameter that names a user, a path or a size.
 
 export type ItemDetailDeps = Omit<ItemsDeps, "budget"> & { now(): number };
+
+/**
+ * What the item's edits and actions run with: retry, analyze, correct and
+ * delete. They are not counted as the item page's data (USE-116); each has
+ * its own limits, or is the person's own change.
+ */
+export type ItemEditDeps = Omit<ItemDetailDeps, "takeRequest">;
 
 /** `{}` is two bytes. Anything much longer is not the request this endpoint takes. */
 export const MAX_BODY_BYTES = 64;
@@ -96,7 +104,7 @@ async function checkEmptyBody(request: Request): Promise<Code | null> {
  */
 export async function check(
   request: Request,
-  deps: ItemDetailDeps,
+  deps: ItemEditDeps,
   method: "GET" | "POST" | "DELETE" | "PATCH",
 ): Promise<{ who: Who; body?: Record<string, unknown> } | Refused | { response: Response; outcome: string }> {
   const who = await deps.authenticate();
@@ -139,7 +147,7 @@ export async function check(
 type Found = { who: Who; item: StoredItem };
 type Answer = { body: Record<string, unknown> } | Refused;
 
-/** The shared shape of the three handlers: check, read the one item, answer, and write one log line. */
+/** The shared shape of the three handlers: check, count, read the one item, answer, and write one log line. */
 async function handle(
   request: Request,
   id: unknown,
@@ -170,6 +178,14 @@ async function handleOnce(
     if ("code" in checked) {
       log({ outcome: checked.code });
       return refuse(checked.status, checked.code);
+    }
+    // The first database call: over the account's limits, the item is not
+    // read and no link is signed (USE-116).
+    const verdict = await deps.takeRequest(checked.who.supabase, "item");
+    const turnedAway = refusedRequest(verdict);
+    if (turnedAway) {
+      log({ outcome: verdict.outcome });
+      return turnedAway;
     }
     const item = await loadItem(checked.who.supabase, checked.who.userId, id);
     if (!item) {

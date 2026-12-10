@@ -437,3 +437,46 @@ describe("an export, part by part", () => {
     }
   });
 });
+
+describe("the export turned away for the account's request limits (USE-116)", () => {
+  const slowDown = (retryAfter: number) => ({ retryAfter, forTheDay: retryAfter > 60, resetsAt: "2026-12-07T00:00:00.000Z", at: Date.parse("2026-12-06T12:00:00Z") });
+
+  it("says so when counting is turned away, for a minute or for the day", async () => {
+    for (const wait of [30, 9000]) {
+      const h = harness();
+      h.set.plan = () => ({ ok: false, error: "slow_down", slowDown: slowDown(wait) });
+      h.run.count();
+      expect(await until(h.run, "count_failed")).toEqual({ phase: "count_failed", reason: "slow_down", slowDown: slowDown(wait) });
+    }
+  });
+
+  it("waits a minute out while building, says it is waiting meanwhile, and carries on without spending a try", async () => {
+    const h = harness();
+    let refusals = 2;
+    const waiting: boolean[] = [];
+    h.set.links = (ids) => (refusals-- > 0 ? { ok: false, error: "slow_down", slowDown: slowDown(40) } : { ok: true, value: { links: ids.map((one) => ({ id: one, link: `https://storage.example/${one}` })) } });
+    h.run.subscribe(() => {
+      const now = h.run.get();
+      if (now.phase === "building") waiting.push(now.waiting === true);
+    });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    await until(h.run, "part_ready");
+    expect(h.sleeps).toEqual([40_000, 40_000]);
+    expect(waiting).toContain(true);
+    expect(waiting.at(-1)).toBe(false);
+  });
+
+  it("stops for the day, letting go of what it held, with the parts already saved", async () => {
+    const h = harness();
+    h.set.items = () => ({ ok: false, error: "slow_down", slowDown: slowDown(9000) });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const stopped = await until(h.run, "slowed");
+    expect(stopped.phase === "slowed" && stopped.slowDown).toEqual(slowDown(9000));
+    expect(stopped.phase === "slowed" && stopped.sent.parts).toBe(0);
+    expect(h.sleeps).toEqual([]);
+  });
+});

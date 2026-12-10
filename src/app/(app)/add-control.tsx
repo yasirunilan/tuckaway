@@ -9,6 +9,7 @@ import { TextArea } from "@/components/text-field";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { clearDeletedNotice } from "@/lib/items/opened";
 import { toListItem } from "@/lib/items/summary";
+import { sheetSlowDownText } from "@/lib/limits/slow-down";
 import { sheetLimitText } from "@/lib/limits/words";
 import { failureOf, saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
@@ -221,8 +222,15 @@ function AddForm({ initial, setting, error, busy, onSubmit, onDraft, onClose }: 
   const [noted, setNoted] = useState({ error, hasText: text.trim() !== "" });
   if (noted.error !== error) setNoted({ error, hasText: text.trim() !== "" });
   const { now } = usePauseClock(0);
-  const limit = !imageError && error !== null && typeof error !== "string" ? sheetLimitText(error, now, {}, noted.hasText) : null;
-  const shownError = imageError ?? (typeof error === "string" ? SAVE_ERRORS[error] : null);
+  // Too many requests (USE-116): for a minute it is this slot's error, as any refusal for now; for the day, a wait with its time.
+  const slowed = !imageError && error !== null && typeof error !== "string" && error.outcome === "slow_down" ? sheetSlowDownText(error.slowDown) : null;
+  const limit =
+    !imageError && error !== null && typeof error !== "string" && error.outcome !== "slow_down"
+      ? sheetLimitText(error, now, {}, noted.hasText)
+      : slowed?.icon === "pause"
+        ? { icon: "pause" as const, text: slowed.text }
+        : null;
+  const shownError = imageError ?? (typeof error === "string" ? SAVE_ERRORS[error] : slowed?.icon === "error" ? slowed.text : null);
   // The way out that goes with the message, when there is one.
   const way = imageError ? null : error;
 

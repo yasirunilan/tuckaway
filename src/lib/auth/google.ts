@@ -14,7 +14,7 @@ import { GOOGLE_CALLBACK_PATH, GOOGLE_START_PATH, signInPathFor } from "./routes
  * - `failed`: anything else, including an address that cannot use Google
  *   (the database refuses it, and Supabase reports only a generic failure).
  */
-export type GoogleNotice = "no_account" | "cancelled" | "failed";
+export type GoogleNotice = "no_account" | "cancelled" | "failed" | "stopped";
 
 /** The query parameter on the sign-in page that names the notice. */
 export const GOOGLE_NOTICE_PARAM = "google";
@@ -32,6 +32,11 @@ export const GOOGLE_NOTICES: Record<GoogleNotice, { first: string; second: strin
   failed: {
     first: "Google sign-in didn't work.",
     second: "It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code.",
+  },
+  // The owner stopped this account (USE-116, docs/DESIGN.md "Limits", section 8).
+  stopped: {
+    first: "This account can't sign in.",
+    second: "If you think this is a mistake, ask whoever runs this Tuckaway.",
   },
 };
 
@@ -52,6 +57,8 @@ export function googleNoticeOf(value: unknown): GoogleNotice | null {
  */
 export function noticeForCallbackError(error: string | null, errorCode: string | null): GoogleNotice {
   if (errorCode === "signup_disabled") return "no_account";
+  // Before "cancelled": the service may send a ban as `access_denied` too.
+  if (errorCode === "user_banned") return "stopped";
   if (error === "access_denied" || errorCode === "access_denied") return "cancelled";
   return "failed";
 }

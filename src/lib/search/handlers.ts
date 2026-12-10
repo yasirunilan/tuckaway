@@ -4,6 +4,7 @@ import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 
 import type { SearchLogger } from "./log";
 import { parseSearch, QUERY_MESSAGES, type QueryCode } from "./query";
@@ -19,6 +20,11 @@ export const MAX_BODY_BYTES = 4096;
 export type SearchDeps = {
   /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
+  /**
+   * Count this request against the account's search limits (USE-116), with
+   * the caller's own client. The first database call of every search.
+   */
+  takeRequest: TakeRequest;
   /** The meaning half: off, misconfigured, or a model and its settings. Read for each request. */
   meaning(): Meaning;
   storageBase(): string;
@@ -111,8 +117,8 @@ function utcDay(now: number): string {
  * and nothing else. No field names a user, an item, a limit or a model.
  *
  * The checks run in the capture endpoints' order: who (401), from where
- * (403), for which account (409), what format (415), what size (413), what
- * content (400). The reply never says whether the meaning half ran.
+ * (403), for which account (409), how many (429, USE-116), what format
+ * (415), what size (413), what content (400). The reply never says whether the meaning half ran.
  */
 export async function handleSearch(request: Request, deps: SearchDeps): Promise<Response> {
   return signedOutIfEnded(await search(request, deps), deps.sessionEnded);
@@ -142,6 +148,14 @@ async function search(request: Request, deps: SearchDeps): Promise<Response> {
     if (changed) {
       deps.log({ event: "search", outcome: "account_changed", ms: ms() });
       return changed;
+    }
+    // Before anything is read or asked: a search over the account's limits
+    // does no other database work and calls no model (USE-116).
+    const verdict = await deps.takeRequest(who.supabase, "search");
+    const turnedAway = refusedRequest(verdict);
+    if (turnedAway) {
+      deps.log({ event: "search", outcome: verdict.outcome, ms: ms() });
+      return turnedAway;
     }
     if (!isJson(request)) return refused(415, "unsupported_media_type");
 

@@ -53,7 +53,7 @@ describe("a save refused by one of the account's limits (USE-102)", () => {
   });
 
   it("keeps any other 429 as 'refused for now'", async () => {
-    const { fetcher } = fakeFetch([json(429, { error: "slow_down" }), new Response("too many", { status: 429 })]);
+    const { fetcher } = fakeFetch([json(429, { error: "too_many" }), new Response("too many", { status: 429 })]);
     expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }))).toBe("refused");
     expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n" }))).toBe("refused");
   });
@@ -224,7 +224,7 @@ describe("saveImage", () => {
       [json(415, { error: "unsupported_file_type" }), "rejected"],
       [json(409, { error: "id_conflict" }), "rejected"],
       [json(409, { error: "x" }), "refused"],
-      [json(429, { error: "slow_down" }), "refused"],
+      [json(429, { error: "too_many" }), "refused"],
       [json(401, { error: "unauthorized" }), "signed_out"],
       [json(500, { error: "server_error" }), "server"],
     ] as const) {
@@ -268,5 +268,35 @@ describe("fitWithin", () => {
     expect(fitWithin(0, 100)).toBeNull();
     expect(fitWithin(Number.NaN, 100)).toBeNull();
     expect(fitWithin(100, Number.POSITIVE_INFINITY)).toBeNull();
+  });
+});
+
+describe("a save turned away for the account's request limits (USE-116)", () => {
+  const slowDown = (wait: number) => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
+
+  it("brings back the wait from the capture, for a minute and for the day", async () => {
+    for (const [wait, forTheDay] of [
+      [42, false],
+      [60, false],
+      [61, true],
+      [3600, true],
+    ] as const) {
+      const result = await saveText(fakeFetch([slowDown(wait)]).fetcher, { kind: "note", id: ID, note: "n" });
+      expect(result).toMatchObject({ outcome: "slow_down", slowDown: { retryAfter: wait, forTheDay } });
+      // A failure the sheet keeps whole, with its wait.
+      if (result.outcome === "slow_down") expect(failureOf(result)).toBe(result);
+    }
+  });
+
+  it("brings back the wait from the upload, and does not confirm", async () => {
+    const { fetcher, calls } = fakeFetch([slowDown(30)]);
+    expect(await saveImage(fetcher, image)).toMatchObject({ outcome: "slow_down", slowDown: { retryAfter: 30, forTheDay: false } });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("brings back the wait from the confirm after the upload", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), slowDown(30)]);
+    expect(await outcome(saveImage(fetcher, image))).toBe("slow_down");
+    expect(calls).toHaveLength(2);
   });
 });

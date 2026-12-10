@@ -29,10 +29,12 @@ describe("the notices after Google", () => {
         first: "Google sign-in didn't work.",
         second: "It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code.",
       },
+      // docs/DESIGN.md, "Limits", section 8 (USE-116).
+      stopped: { first: "This account can't sign in.", second: "If you think this is a mistake, ask whoever runs this Tuckaway." },
     });
   });
 
-  it.each(["no_account", "cancelled", "failed"])("reads %s from the address", (value) => {
+  it.each(["no_account", "cancelled", "failed", "stopped"])("reads %s from the address", (value) => {
     expect(googleNoticeOf(value)).toBe(value);
   });
 
@@ -45,6 +47,9 @@ describe("the notices after Google", () => {
     expect(noticeForCallbackError(null, "signup_disabled")).toBe("no_account");
     expect(noticeForCallbackError("access_denied", null)).toBe("cancelled");
     expect(noticeForCallbackError(null, "access_denied")).toBe("cancelled");
+    // An account the owner stopped (USE-116), however the service words the error beside it.
+    expect(noticeForCallbackError("access_denied", "user_banned")).toBe("stopped");
+    expect(noticeForCallbackError("server_error", "user_banned")).toBe("stopped");
     for (const [error, code] of [
       ["server_error", "unexpected_failure"],
       ["invalid_request", "bad_oauth_callback"],

@@ -1,7 +1,7 @@
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 
 import { isUuid } from "./cursor";
-import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemDetailDeps, type Who } from "./detail-handlers";
+import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemEditDeps, type Who } from "./detail-handlers";
 import { BACKEND_TIMEOUT_MS } from "./list";
 import { itemLogLine } from "./log";
 
@@ -47,11 +47,11 @@ async function askDatabase(supabase: Who["supabase"], id: string): Promise<strin
   }
 }
 
-export async function handleAnalyze(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
+export async function handleAnalyze(request: Request, id: unknown, deps: ItemEditDeps): Promise<Response> {
   return signedOutIfEnded(await analyze(request, id, deps), deps.sessionEnded);
 }
 
-async function analyze(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
+async function analyze(request: Request, id: unknown, deps: ItemEditDeps): Promise<Response> {
   const started = deps.now();
   const log = (outcome: string, itemId?: string) => deps.log(itemLogLine({ event: "analyze", itemId, outcome, ms: Math.max(0, deps.now() - started) }));
   try {

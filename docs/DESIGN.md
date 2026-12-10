@@ -4917,9 +4917,9 @@ These settle what the spec above left open. The designer agreed with all three o
 
 Each account can hold 500 items, add 50 new items a day and use 25 MB for images. All accounts together share a daily AI limit, and each account has request limits. The numbers come from the server. Decided by the owner on 9 December 2026. No Stitch: every state reuses an existing layout.
 
-The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7 and 8.
+The designer's spec is the comment "Design: words for the cap states" on USE-100 (9 December 2026). Each pull request adds its own part here: B (USE-102) sections 1, 2, 4 and 6; C (USE-101) section 3 and the space row; D (USE-100) section 5; E (USE-116) sections 7, 8 and 9.
 
-**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below). Not built yet: sections 7 and 8 (USE-116). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
+**Built in USE-102:** sections 0, 1, 2 and 6 (the items and new-items-today rows and line 1), and section 4 for the item and daily limits: the fit notes, the planned cut, and the end states for `daily_limit` and `item_limit`. Section 3 and the space parts of sections 4 and 6 followed in USE-101 (below), and sections 7 and 8 in USE-116 (below). The add sheet, the share page and the import page read the numbers from the 429's `limit` and `resetsAt`, or from `my_limits()`; none is written in the code. The times use the browser's own clock style, as USE-38's do, so "01:00 tomorrow" below reads "1:00 AM tomorrow" in a 12-hour locale.
 
 **Built in USE-101:** section 3, and the space parts of sections 4 and 6: the "space for images is full" fit note, the space note before starting with `TYPICAL_IMPORT_BYTES` (150 KiB, measured on 9 December 2026, see `src/lib/limits/limits.ts`), the `storage_full` end state, the "Space for images" row and line 2 in Settings. The add sheet, the share page and the import read the space from the 429's `limitBytes`, or from `my_limits()`; a refusal without it leaves "(25 MB)" and "Images can use up to 25 MB" out rather than guess. The image's bytes go to the app, which stores them (decision 116: no upload links), so the app answers `storage_full` in the one reply, also when another upload took the room at the same moment; nothing is uploaded again.
 
@@ -5097,6 +5097,60 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 * **Settings.** The notice is in the Limits section, 16px below line 1 (or below "Couldn't load your limits" and its "Try again"), for `off`, `credit`, `app` and `user`. It is not shown while the section loads.
 * **The AI Gateway's own daily budget** (402 `quota_for_entity_exceeded`, at $1.50): the owner decided on 9 December 2026 ("sounds good for now") that it shows `app` with no time, not the credit words. Line 1: "Reading is paused for everyone". Line 2: "This Tuckaway's daily AI limit has been reached. What you save is kept and read once it resets, with nothing for you to do." On the item page the last sentence is "This item is read once it resets, with nothing for you to do."; in the import page's Reading block, "The 292 waiting are read by themselves once it resets. You can close this screen." and for one, "The 1 waiting is read by itself once it resets. You can close this screen." (confirmed by the designer, 9 December 2026). It lasts until a job goes through again or the UTC day ends, and the import Start note and announcement say "Reading is paused for everyone." and "Reading paused for everyone." with no time.
 * **A whole-app limit of $0** shows "Reading is turned off", as a per-account limit of $0 does.
+
+### 7. Too many requests (`slow_down`, 429)
+
+**The words for one minute and for the day.**
+
+* **Minute:** "Too many requests at once. Wait a minute, then try again."
+* **Day:** "You've reached today's limit for {searching | loading items | exporting}. It works again from 01:00 tomorrow."
+
+| Kind | Place | One minute | For the day |
+| -- | -- | -- | -- |
+| Search | The error block | Heading **Too many searches**. Paragraph "Wait a minute, then try again." "Try again" and "Clear search" as today. Announced: "Too many searches" | Heading **Too many searches today**. Paragraph "Search works again from 01:00 tomorrow." "Clear search" only. Announced: "Too many searches today" |
+| Item data | Home's "Show more", "Check now", "Show all", and the image's "Try again" | The minute sentence, in that place's existing slot and style, with its button. "Check now" gets the line under the button | The day sentence with "loading items". No button |
+| Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 01:00 tomorrow." No button |
+| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow; it begins from part 1." (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 01:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
+| Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 01:00 tomorrow." (pause-circle `pending`) |
+| Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 01:00 tomorrow." Outlined "Go to your items" only |
+| Capture | Import | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The import carries on by itself in a minute." Status, once: "Import waiting a minute." | Section 4, the end states |
+| All | Token reply | Too many requests. Try again after the number of seconds in Retry-After. | The same |
+
+The search and export kinds count every request, not only embeds. The search embed cap (200 a day) is separate and silent: past it, search answers by keyword with no sign, as today.
+
+**Waiting by itself.** A `slow_down` is waited out by itself only for a minute (`Retry-After` of 60 seconds or less), and only in the import, the share page and the export. Everywhere else the person is asked to try again, and for the day nothing waits.
+
+### 8. Stopped account (USE-116)
+
+**Where:** sign-in, at the point where the sign-in service gives its "banned" answer (after the code, or after Google). It goes in the step's error slot.
+
+**Words:** "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway."
+
+**The code request:** if the "banned" answer comes when the code is asked for, USE-31's rule of one reply for every outcome wins, and nothing new shows.
+
+**Assistive tech:** the step's alert, once.
+
+The stopped account is not a limit state: it uses the error icon in `danger`, as a refusal in the sign-in step does. The code field is not marked wrong (no red border, not invalid), because the code was right.
+
+### 9. What must not change
+
+* Numbers come from the server, never from constants in the copy. Times are local, with "from" for limits and "until … at the latest" for AI pauses. Never "midnight", never UTC.
+* `daily_limit`, `item_limit` and `storage_full` are never retried automatically. The add sheet keeps the draft.
+* "Saved" still means confirmed by the server. A refused save never shows or announces "Saved".
+* No limit state uses `danger` or the error icon, except the per-minute `slow_down` in an existing error slot.
+* The AI notices never show the app's total, its limit or a price. `app` and `app_imports` show no amount at all. Search looks the same at every AI pause.
+* The credit words are the owner's and are unchanged.
+* Nothing tells the person to raise a limit, and no screen has a control for one.
+* "Delete" is the only way to make room that the words offer. Waiting is offered only for the daily limits and the request limits.
+
+### Built in USE-116
+
+* **Built:** sections 7 and 8, everywhere the table names; and section 9, which no earlier pull request had added. `src/lib/limits/slow-down.ts` holds the words. "One minute" is a `Retry-After` of 60 seconds or less, and the time for the day is now plus `Retry-After`, in the browser's own time zone and clock style, as section 0 says.
+* **The minute in an existing error slot** keeps that slot's error icon and `danger`, as section 0 allows: search's error block, the add sheet, the item data's slots, and the export's counting line. The day's sentence in the same slots has the pause-circle in `pending` and `foreground` text, and where the table says "No button", the slot's button (Check now, Show all, Show more, the image's Try again, the export's Try again) is not drawn.
+* **Waiting by itself.** The import and the export wait out the `Retry-After` and send the same request again, spending none of their tries; while any lane waits, the note shows under the counts, and the status says it once each time a wait starts. The share page saves again after the wait, staying in "Saving".
+* **Search's pace** (fix round 1 of PR #120). A slow typist's search runs after each key, so while search is turned away for a minute the page sends nothing, not by typing, Enter or "Try again" (disabled until then); what is typed shows the same block at once. When `Retry-After` has passed, the text in the box is searched once, after the usual pause. After a refusal for the day nothing is sent until the page is loaded again. A refusal holds even when it answers a search typed over since, and leaving home and coming back while it holds sends nothing either. The default limit is 30 searches a minute, not the owner's 20, awaiting the owner: natural typing measured 16 searches in 49 seconds, and "invoice from the plumber" typed at 600 ms a key sends 20.
+* **Focus.** When a day's refusal takes away the button that was pressed ("Show more", "Check now", "Show all", and the picture's "Try again" or "View full size"), focus moves to the line that replaces it, which takes `tabindex="-1"`. "Check now"'s line then sits 8px under the paragraph.
+* **After Google**, the stopped account's words are the sign-in page's Google notice ("stopped"): first line "This account can't sign in.", second line "If you think this is a mistake, ask whoever runs this Tuckaway.", with the error icon, as "Google sign-in didn't work." has. The code step shows the one sentence in the code field's error slot, with the error icon, but the field keeps its usual border and is not marked invalid; focus goes to "Sign in", as for "Sign-in is busy".
 
 ## Accessibility checks
 

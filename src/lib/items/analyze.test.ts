@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
-import { MAX_BODY_BYTES, type ItemDetailDeps } from "./detail-handlers";
+import { MAX_BODY_BYTES, type ItemEditDeps } from "./detail-handlers";
 import { ID, OTHER, STORAGE, USER } from "./detail-testing";
 import { handleAnalyze } from "./analyze";
 
@@ -34,7 +34,7 @@ function fake(options: { answer?: Answer; signedIn?: boolean; user?: string } = 
     },
   } as unknown as SupabaseClient;
   let clock = 1000;
-  const deps: ItemDetailDeps = {
+  const deps: ItemEditDeps = {
     authenticate: async () => (options.signedIn === false ? null : { userId: options.user ?? USER, supabase }),
     storageBase: () => STORAGE,
     log: (line) => lines.push(line),
@@ -44,7 +44,7 @@ function fake(options: { answer?: Answer; signedIn?: boolean; user?: string } = 
 }
 
 /** A request as the item page sends it. A header set to null is removed. */
-function ask(deps: ItemDetailDeps, options: { id?: unknown; query?: string; headers?: Record<string, string | null>; body?: BodyInit | null } = {}): Promise<Response> {
+function ask(deps: ItemEditDeps, options: { id?: unknown; query?: string; headers?: Record<string, string | null>; body?: BodyInit | null } = {}): Promise<Response> {
   const id = "id" in options ? options.id : ID;
   const headers = new Headers({ origin: ORIGIN, host: "tuckaway.example", "content-type": "application/json", [ACCOUNT]: USER });
   for (const [name, value] of Object.entries(options.headers ?? {})) {

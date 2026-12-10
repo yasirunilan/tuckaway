@@ -14,13 +14,19 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
    * the field is not marked invalid.
    */
   notice?: string;
+  /**
+   * A refusal that is not about what was typed, such as an account the
+   * owner stopped (USE-116): the error's icon and colour, but the border stays
+   * and the field is not marked invalid, because the code was right.
+   */
+  refusal?: string;
   inputClassName?: string;
 };
 
 /** The text field of docs/DESIGN.md: label above, helper, error or notice below. */
-export function TextField({ id, label, helper, error, notice, inputClassName, ...props }: TextFieldProps) {
+export function TextField({ id, label, helper, error, notice, refusal, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
-  const message = error || notice;
+  const message = error || refusal || notice;
   // The side padding is in px, not rem, so it does not double with the text
   // size: at 200% text on a 320px screen a 6-digit code still fits (USE-75).
   // One pixel less padding with the 2px border, so the text does not move. A
@@ -45,10 +51,10 @@ export function TextField({ id, label, helper, error, notice, inputClassName, ..
       />
       {/* Always present, so a screen reader announces an error or a notice when it appears. */}
       <div id={noteId} role={message ? "alert" : undefined} className="mt-2 empty:hidden">
-        {error ? (
+        {error || refusal ? (
           <p className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
-            <span>{error}</span>
+            <span>{error || refusal}</span>
           </p>
         ) : notice ? (
           <p className="flex items-start gap-2 text-label text-pending">

@@ -5,8 +5,10 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { searchSlowDownView } from "@/lib/limits/slow-down";
 import { fetchSearch } from "@/lib/search/client";
 import { setHomeAction, takeListWanted } from "@/lib/search/home-action";
+import { heldRefusal, noteRefusal } from "@/lib/search/refusal";
 import { MAX_QUERY_LENGTH } from "@/lib/search/query";
 import { reasonLine } from "@/lib/search/reason";
 import {
@@ -56,31 +58,47 @@ type Search = {
  */
 function useSearch(owner: string, initial?: SearchState): Search {
   const { dispatch: tellPage } = useSave();
-  const [held, setHeld] = useState(() => initial ?? startSearch(owner));
+  // A refusal met before leaving home holds when it is drawn again (USE-116).
+  const [held, setHeld] = useState(() => initial ?? { ...startSearch(owner), slowed: heldRefusal(owner, Date.now()) });
   // Not `held` as it is: if it was filled for another account, it is not used.
   const state = searchFor(held, owner);
   const dispatch = useCallback((action: SearchAction) => setHeld((current) => searchReducer(searchFor(current, owner), action)), [owner]);
-  const flight = useRef<{ stop: AbortController; clock: ReturnType<typeof setTimeout> } | null>(null);
+  const flight = useRef<{ clock: ReturnType<typeof setTimeout> } | null>(null);
 
+  // A search given up is not cut off: its reply is still read, because a
+  // refusal for the account's request limits (USE-116) must hold even when it
+  // answers a query typed over since. Only its rows are dropped, by the rules.
   const cancel = useCallback(() => {
     if (!flight.current) return;
-    flight.current.stop.abort();
     clearTimeout(flight.current.clock);
     flight.current = null;
   }, []);
 
   const run = useCallback(
     (query: string) => {
-      // One request at a time: a newer search gives the earlier one up.
+      // A refusal that has arrived holds at once, before the screen has caught
+      // up with it: a search already due to go is not sent.
+      const refused = heldRefusal(owner, Date.now());
+      if (refused) {
+        dispatch({ type: "refused", slowDown: refused });
+        return;
+      }
+      // One search on screen at a time: a newer search gives the earlier one up.
       cancel();
-      const stop = new AbortController();
       const clock = setTimeout(() => dispatch({ type: "slow", query }), SEARCHING_LABEL_MS);
-      flight.current = { stop, clock };
+      const own = { clock };
+      flight.current = own;
       dispatch({ type: "start", query });
-      void fetchSearch((input, init) => fetch(input, init), query, STORAGE_BASE, owner, stop.signal).then((result) => {
+      void fetchSearch((input, init) => fetch(input, init), query, STORAGE_BASE, owner, new AbortController().signal).then((result) => {
         clearTimeout(clock);
+        if (flight.current === own) flight.current = null;
+        if (result !== null && typeof result === "object" && "slowDown" in result) {
+          // Kept beyond this page too, so coming back home sends nothing more while it holds.
+          noteRefusal(owner, result.slowDown);
+          dispatch({ type: "refused", slowDown: result.slowDown });
+          return;
+        }
         if (result === "aborted") return;
-        if (flight.current?.stop === stop) flight.current = null;
         if (result === "account_changed") {
           // Nothing from the reply is kept, and everything on screen goes.
           tellPage({ type: "account_changed" });
@@ -108,6 +126,16 @@ function useSearch(owner: string, initial?: SearchState): Search {
   }, [inFlight, cancel]);
 
   useEffect(() => cancel, [cancel]);
+
+  // A minute's refusal (USE-116) ends by itself at its Retry-After: then the
+  // box's text is searched once more. Nothing is sent before it.
+  const slowed = state.slowed;
+  useEffect(() => {
+    if (!slowed || slowed.forTheDay) return;
+    const left = Math.max(0, slowed.at + slowed.retryAfter * 1000 - Date.now());
+    const timer = setTimeout(() => dispatch({ type: "resume" }), left);
+    return () => clearTimeout(timer);
+  }, [slowed, dispatch]);
 
   const type = useCallback((text: string) => dispatch({ type: "type", text }), [dispatch]);
   const clear = useCallback(() => dispatch({ type: "clear" }), [dispatch]);
@@ -287,6 +315,13 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
     );
   }
 
+  // Too many searches (USE-116) is the error block with its own words, and
+  // for the day it has no "Try again".
+  const failed =
+    view.kind === "error" && view.slowDown
+      ? searchSlowDownView(view.slowDown, { timeZone })
+      : { heading: "Search didn't work", paragraph: "Check your connection and try again.", retry: true };
+
   return (
     <>
       {slow ? <SectionLabel>{SEARCHING_LABEL}</SectionLabel> : null}
@@ -309,18 +344,20 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
           </>
         ) : view.kind === "error" ? (
           <>
-            <h2 className="font-serif text-heading font-medium">Search didn&apos;t work</h2>
-            <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+            <h2 className="font-serif text-heading font-medium">{failed.heading}</h2>
+            <p className="mt-3 text-body-sm text-muted">{failed.paragraph}</p>
             <div className="mt-5 flex flex-col items-start gap-1">
               {/* The outlined button, but as wide as its label and 44px tall, as the design gives it here. */}
-              <button
-                type="button"
-                onClick={onRetry}
-                disabled={pending !== null}
-                className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
-              >
-                Try again
-              </button>
+              {!failed.retry ? null : (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  disabled={pending !== null || search.state.slowed !== null}
+                  className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${FOCUS}`}
+                >
+                  Try again
+                </button>
+              )}
               <Button variant="text" onClick={onClear}>
                 Clear search
               </Button>
