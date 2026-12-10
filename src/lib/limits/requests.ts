@@ -47,8 +47,9 @@ export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>>
   capture: { perMinute: 60, perDay: 300 },
   // In units of 256 KiB, not requests (USE-130): a cold home page of 30
   // screenshots is about 60 units, and the day's 400 are at most about 100 MB
-  // a day for one account. The architect's proposal, awaiting the owner's
-  // confirmation; to change it, set it here and in the docs that name it.
+  // a day for one account. The owner's decision of 10 December 2026 (USE-130),
+  // which also has the export's downloads share it; to change it, set it here
+  // and in the docs that name it.
   image: { perMinute: 200, perDay: 400 },
 };
 

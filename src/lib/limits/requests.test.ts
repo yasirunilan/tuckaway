@@ -37,7 +37,7 @@ describe("the deployment's request limits (USE-116)", () => {
       export: { perMinute: 30, perDay: 200 },
       item: { perMinute: 60, perDay: 1000 },
       capture: { perMinute: 60, perDay: 300 },
-      // USE-130: in 256 KiB units. The architect's proposal, awaiting the owner.
+      // USE-130: in 256 KiB units. The owner's decision of 10 December 2026.
       image: { perMinute: 200, perDay: 400 },
     });
     expect(REQUEST_LIMIT_SETTINGS).toEqual({
