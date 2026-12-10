@@ -1054,8 +1054,11 @@ describe("the listing's plan", () => {
     const plan = (outcome as RolledBack).plan;
 
     // The folder's bounds are the index's own condition, not a filter on a
-    // read of the whole bucket.
-    expect(plan).toMatch(/Index (Only )?Scan using (idx_objects_bucket_id_name|name_prefix_search) on objects/);
+    // read of the whole bucket. Storage-api v1.103.0 (Supabase CLI 3.5) adds
+    // a second full index led by (bucket_id, name) for object versions,
+    // objects_bucket_id_name_version_key, and the planner may take either:
+    // their costs are all but equal.
+    expect(plan).toMatch(/Index (Only )?Scan using (idx_objects_bucket_id_name|objects_bucket_id_name_version_key|name_prefix_search) on objects/);
     expect(plan).toMatch(/Index Cond: .*name\)::text >= .*name\)::text < /);
     expect(plan).not.toMatch(/Seq Scan on objects/);
   });
