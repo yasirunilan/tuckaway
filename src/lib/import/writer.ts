@@ -18,6 +18,9 @@ export const SIGNED_OUT_KEY = "tuckaway-signed-out-at";
 export type MarkerStore = Pick<Storage, "getItem" | "setItem">;
 
 function browserMarkers(): MarkerStore | null {
+  // Not on the server: there Node.js 26 answers `undefined` too, but only
+  // after printing an ExperimentalWarning about --localstorage-file.
+  if (typeof window === "undefined") return null;
   try {
     return typeof localStorage === "undefined" ? null : localStorage;
   } catch {
