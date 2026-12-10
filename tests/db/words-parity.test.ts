@@ -1,0 +1,295 @@
+// The app's word cutter against Postgres (USE-135). Today's search turns text
+// into lexemes with `to_tsvector('english', …)`; once content is encrypted the
+// app must do it itself (src/lib/search/words), and any difference would
+// change what search finds. Every text below is cut both ways and the two
+// tsvectors are compared as Postgres prints them: the same lexemes, each at
+// the same positions, or the test fails and prints the text.
+//
+// Nothing here is stored: the texts go to Postgres's functions and back.
+
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+
+import postgres from "postgres";
+import { afterAll, describe, expect, inject, it } from "vitest";
+
+import { CHAR_ROWS_SQL, CHAR_TABLE_CHECK_SQL } from "../../scripts/char-table-sql.mjs";
+import { aboutText, linkWords, queryTerms, toLexemes } from "../../src/lib/search/words";
+import { CHAR_TABLE_DIGEST } from "../../src/lib/search/words/char-table";
+import { charTableRows, lowerWord } from "../../src/lib/search/words/chars";
+import { parseTokens } from "../../src/lib/search/words/parser";
+import { STOP_WORDS } from "../../src/lib/search/words/stopwords";
+import { corpusItems, corpusQueries } from "../fixtures/search-corpus";
+import { EDGE_TEXTS, randomSnippets, seededRandom } from "../fixtures/word-cases";
+
+const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
+
+afterAll(() => sql.end());
+
+const ROOT = new URL("../../", import.meta.url);
+const read = (path: string): string => readFileSync(new URL(path, ROOT), "utf8");
+
+/** A map of lexemes printed as Postgres prints a tsvector: sorted by their bytes, quotes and backslashes doubled. */
+function tsvectorText(lexemes: Map<string, number[]>): string {
+  return [...lexemes]
+    .map(([lexeme, positions]) => ({ bytes: Buffer.from(lexeme), lexeme, positions }))
+    .sort((a, b) => Buffer.compare(a.bytes, b.bytes))
+    .map(({ lexeme, positions }) => `'${lexeme.replace(/'/g, "''").replace(/\\/g, "\\\\")}':${positions.join(",")}`)
+    .join(" ");
+}
+
+const shorten = (text: string, length = 160): string => (text.length > length ? `${text.slice(0, length)}… (${text.length} characters)` : text);
+
+/** What one side has that the other does not, entry by entry. */
+function difference(app: string, pg: string): string {
+  const entries = (s: string) => new Set(s === "" ? [] : s.split(/ (?=')/));
+  const a = entries(app);
+  const p = entries(pg);
+  const onlyApp = [...a].filter((e) => !p.has(e));
+  const onlyPg = [...p].filter((e) => !a.has(e));
+  return `app only: ${shorten(onlyApp.join(" "), 300)} | Postgres only: ${shorten(onlyPg.join(" "), 300)}`;
+}
+
+/**
+ * Cut each text in the app and in Postgres; the differences, one line per
+ * text. Postgres compares, so only the texts that differ come back.
+ */
+async function mismatches(texts: readonly string[], batch = 5000): Promise<string[]> {
+  const found: string[] = [];
+  for (let start = 0; start < texts.length; start += batch) {
+    const slice = texts.slice(start, start + batch);
+    const ours = slice.map((text) => tsvectorText(toLexemes(text)));
+    const rows = await sql`
+      select t.i::int as i, pg_catalog.to_tsvector('english', t.txt)::text as theirs
+        from unnest(${slice as string[]}::text[], ${ours}::text[]) with ordinality as t(txt, ours, i)
+       where pg_catalog.to_tsvector('english', t.txt)::text is distinct from t.ours`;
+    for (const row of rows) {
+      const i = row.i - 1;
+      found.push(`${JSON.stringify(shorten(slice[i]))}: ${difference(ours[i], row.theirs)}`);
+    }
+  }
+  return found;
+}
+
+const SUFFIXES = [
+  "s", "es", "ed", "ing", "ly", "ness", "ful", "ation", "ational", "izer", "ization", "ive", "iveness", "ible", "able",
+  "ment", "ent", "ism", "ist", "iti", "ous", "ousness", "al", "alism", "aliti", "biliti", "ance", "ence", "er", "ic",
+  "ize", "ate", "fulness", "logi", "li", "eed", "eedly", "ingly", "edly", "ied", "ies", "us", "ss",
+];
+
+const EXCEPTION_WORDS = [
+  "skis", "skies", "dying", "lying", "tying", "idly", "gently", "ugly", "early", "only", "singly", "sky", "news", "howe",
+  "atlas", "cosmos", "bias", "andes", "inning", "innings", "outing", "outings", "canning", "herring", "herrings", "earring",
+  "earrings", "proceed", "proceeds", "exceed", "exceeds", "succeed", "succeeds", "generate", "generation", "generous",
+  "generically", "communism", "community", "communication", "arsenal", "arsenic", "yes", "yellow", "youth", "ya", "y",
+  "'tis", "'twas", "'s", "o'clock",
+];
+
+/** Every distinct word of the repository's own documents, as written and in lower case. */
+function documentWords(): string[] {
+  const docs = readdirSync(new URL("docs/", ROOT)).filter((name) => name.endsWith(".md")).map((name) => read(`docs/${name}`));
+  const words = new Set<string>();
+  for (const text of [...docs, read("README.md")]) {
+    for (const chunk of text.split(/\s+/)) if (chunk) words.add(chunk);
+    for (const word of text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
+      words.add(word);
+      words.add(word.toLowerCase());
+    }
+  }
+  return [...words];
+}
+
+/** Over 150,000 words: the Snowball vocabulary, the documents' words, both with every suffix, the exceptions and the stop words. */
+function wordList(): string[] {
+  const vocabulary = read("tests/fixtures/snowball-voc-en.txt").split("\n").filter(Boolean);
+  const documents = documentWords();
+  const stems = new Set([...vocabulary, ...documents.map((w) => w.toLowerCase())].filter((w) => /^[a-z]+$/.test(w)));
+  const matrix = [...stems].flatMap((word) => SUFFIXES.map((suffix) => word + suffix));
+  return [...new Set([...vocabulary, ...documents, ...matrix, ...EXCEPTION_WORDS, ...STOP_WORDS])];
+}
+
+const SNIPPETS = randomSnippets(5000, 80, 135);
+
+/** Every field of the study's items, as today's search columns index them. */
+const CORPUS_FIELDS = corpusItems.flatMap((item) => [item.title, aboutText(item.summary, item.tags), item.text, item.note ?? ""]);
+
+const LINK_PAIRS: [string | null, string | null][] = [
+  ...corpusItems.map((item): [string | null, string | null] => [item.url ?? null, null]),
+  ["https://example.com/blog/pricing-guide", "https://www.example.com/blog/pricing-guide?ref=feed#top"],
+  ["HTTPS://WWW.Example.COM/A_B", "http://www.www.example.org/"],
+  ["httpſ://example.com/x", "Https://Www.example.com/ẞ/café"],
+  ["example.com/no-scheme", null],
+  [null, null],
+  ["https://example.com/%E2%9C%93/👍?q=a+b&c=d", "ftp://example.com/x"],
+];
+
+/** The study's 60 queries and 2,000 random ones. */
+function queryList(): string[] {
+  const random = seededRandom(138);
+  const words = ["hotel", "the", "price", "example.com/blog", "e-mail", "කිරිබත්", "v1.2", "a.b@c.d", "-7", "don't", "ΣΟΦΟΣ"];
+  return [
+    ...corpusQueries.map((q) => q.q),
+    ...randomSnippets(1000, 260, 136),
+    ...Array.from({ length: 1000 }, () => Array.from({ length: 1 + Math.floor(random() * 30) }, () => words[Math.floor(random() * words.length)]).join(" ")),
+  ];
+}
+
+describe("the app's word cutter against to_tsvector('english', …)", () => {
+  it("is compared against Postgres 17 with the English configuration the cutter copies", async () => {
+    const [row] = await sql`select pg_catalog.current_setting('server_version_num')::int as version`;
+    expect(Math.floor(row.version / 10000)).toBe(17);
+    // A known case first, so the comparisons below cannot pass on a stack
+    // that cuts nothing.
+    const [known] = await sql`select pg_catalog.to_tsvector('english', 'the hotels and the hotel')::text as v`;
+    expect(known.v).toBe("'hotel':2,5");
+    expect(tsvectorText(toLexemes("the hotels and the hotel"))).toBe(known.v);
+  });
+
+  it("has the database's character classes and lower-case map", async () => {
+    const [check] = await sql.unsafe(CHAR_TABLE_CHECK_SQL);
+    const ours = createHash("sha256").update(charTableRows().join(",")).digest("hex");
+    expect(ours, "char-table.ts does not match its own digest. Run node scripts/gen-char-table.mjs.").toBe(CHAR_TABLE_DIGEST);
+    if (check.char_table_digest !== CHAR_TABLE_DIGEST) {
+      // Name the characters, so the change can be judged before the table is rebuilt.
+      const theirs = (await sql.unsafe(CHAR_ROWS_SQL)).map((r) => `${r.c}:${r.flags}:${r.lower}`);
+      const app = new Set(charTableRows());
+      const pg = new Set(theirs);
+      const changed = [...theirs.filter((r) => !app.has(r)).map((r) => `Postgres ${r}`), ...[...app].filter((r) => !pg.has(r)).map((r) => `app ${r}`)];
+      expect.fail(
+        `The stack's character tables differ from char-table.ts (${changed.length} rows, first: ${changed.slice(0, 20).join(", ")}). ` +
+          "Run node scripts/gen-char-table.mjs and raise TOKENIZER_VERSION.",
+      );
+    }
+    expect(check.char_table_digest).toBe(CHAR_TABLE_DIGEST);
+  }, 120_000);
+
+  it("drops the same 127 stop words", async () => {
+    const words = [...STOP_WORDS];
+    expect(words).toHaveLength(127);
+    const rows = await sql`
+      select w from pg_catalog.unnest(${words}::text[]) as w
+       where pg_catalog.ts_lexize('english_stem', w) <> '{}'::text[]`;
+    expect(rows.map((r) => r.w)).toEqual([]);
+  });
+
+  it("cuts more than 150,000 words the same: the Snowball vocabulary, the documents' words, both with every suffix, and the exceptions", async () => {
+    const words = wordList();
+    expect(words.length).toBeGreaterThan(150_000);
+
+    expect(await mismatches(words, 20_000)).toEqual([]);
+
+    // A word Postgres takes for a stop word is one in stopwords.ts.
+    const lowered = [...new Set(words.map(lowerWord))];
+    const stopped = await sql`
+      select w from pg_catalog.unnest(${lowered}::text[]) as w
+       where pg_catalog.ts_lexize('english_stem', w) = '{}'::text[]`;
+    const found = stopped.map((r) => r.w as string);
+    expect(found.filter((w) => !STOP_WORDS.has(w))).toEqual([]);
+    expect(found.length).toBeGreaterThanOrEqual(127);
+  }, 300_000);
+
+  it("cuts the fixed texts the same: word forms, numbers, links, hyphens, tags, other scripts, long words and long texts", async () => {
+    expect(await mismatches(EDGE_TEXTS, 10)).toEqual([]);
+  }, 60_000);
+
+  it("cuts 5,000 random snippets of hostile text the same", async () => {
+    expect(await mismatches(SNIPPETS)).toEqual([]);
+  }, 60_000);
+
+  it("cuts every field of the study's 40 items as today's search columns do", async () => {
+    expect(await mismatches(CORPUS_FIELDS)).toEqual([]);
+  });
+
+  it("builds a link's words as items.search_text does", async () => {
+    const pairs = LINK_PAIRS;
+    const expected = await sql`
+      select pg_catalog.regexp_replace(pg_catalog.regexp_replace(coalesce(t.source_url, ''), '^https?://(www\\.)?', '', 'i'), '[^a-zA-Z0-9]+', ' ', 'g')
+             || ' ' ||
+             pg_catalog.regexp_replace(pg_catalog.regexp_replace(coalesce(t.final_url, ''), '^https?://(www\\.)?', '', 'i'), '[^a-zA-Z0-9]+', ' ', 'g') as words
+        from unnest(${pairs.map((p) => p[0]) as string[]}::text[], ${pairs.map((p) => p[1]) as string[]}::text[]) with ordinality as t(source_url, final_url, i)
+       order by t.i`;
+    const ours = pairs.map(([source, final]) => linkWords(source, final));
+    expect(ours).toEqual(expected.map((r) => r.words));
+    expect(await mismatches(ours)).toEqual([]);
+  });
+
+  it("copies the expressions of today's search columns, which have not changed", async () => {
+    // fields.ts and the corpus test above follow these. When a migration
+    // changes one, change fields.ts with it and raise TOKENIZER_VERSION.
+    const rows = await sql`
+      select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr
+        from pg_catalog.pg_attrdef d
+        join pg_catalog.pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+        join pg_catalog.pg_class c on c.oid = d.adrelid
+       where d.adrelid in ('public.items'::regclass, 'public.item_content'::regclass) and a.attname = 'search_text'
+       order by 1`;
+    expect(rows.map((r) => [r.tbl, r.expr])).toEqual([
+      [
+        "item_content",
+        "((setweight(to_tsvector('english'::regconfig, COALESCE(owner_title, title, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, ((COALESCE(summary, ''::text) || ' '::text) || private.tags_to_text(private.effective_tags(tags, owner_tags_added, owner_tags_removed)))), 'B'::\"char\")) || setweight(to_tsvector('english'::regconfig, COALESCE(extracted_text, ''::text)), 'C'::\"char\"))",
+      ],
+      [
+        "items",
+        "(setweight(to_tsvector('english'::regconfig, COALESCE(user_note, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, ((regexp_replace(regexp_replace(COALESCE(source_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text) || ' '::text) || regexp_replace(regexp_replace(COALESCE(final_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text))), 'D'::\"char\"))",
+      ],
+    ]);
+    const [fn] = await sql`
+      select pg_catalog.pg_get_functiondef('public.search_items(text, double precision[], text, double precision, integer, double precision)'::regprocedure) as def`;
+    for (const part of ["pg_catalog.left(coalesce(p_query, ''), 200)", "'[!-/:-@\\[-`{-~]+'", "order by first_at, u.lexeme", "limit 12"]) {
+      expect(fn.def).toContain(part);
+    }
+  });
+
+  it("makes the same query terms as search_items, for the study's 60 queries and 2,000 random ones", async () => {
+    const queries = queryList();
+    expect(queries).toHaveLength(2060);
+    // The term rule of search_items (20261208070000_search_ranking.sql), as
+    // the same SQL.
+    const rows = await sql`
+      select q.i::int as i,
+             array(
+               select t.lexeme from (
+                 select u.lexeme, pg_catalog.min(p.pos) as first_at
+                   from pg_catalog.unnest(
+                          pg_catalog.to_tsvector('pg_catalog.english'::regconfig, pg_catalog.left(coalesce(q.txt, ''), 200))
+                          || pg_catalog.to_tsvector(
+                               'pg_catalog.english'::regconfig,
+                               pg_catalog.regexp_replace(pg_catalog.left(coalesce(q.txt, ''), 200), '[!-/:-@\\[-\`{-~]+', ' ', 'g')
+                             )
+                        ) as u(lexeme, positions, weights),
+                        pg_catalog.unnest(u.positions) as p(pos)
+                  group by u.lexeme
+                  order by first_at, u.lexeme
+                  limit 12
+               ) t
+               order by t.first_at, t.lexeme
+             ) as terms
+        from pg_catalog.unnest(${queries}::text[]) with ordinality as q(txt, i)
+       order by q.i`;
+    const different = rows
+      .map((row) => ({ query: queries[row.i - 1], pg: row.terms as string[] }))
+      .filter(({ query, pg }) => JSON.stringify(queryTerms(query)) !== JSON.stringify(pg))
+      .map(({ query, pg }) => `${JSON.stringify(shorten(query))}: app ${JSON.stringify(queryTerms(query))} | Postgres ${JSON.stringify(pg)}`);
+    expect(different).toEqual([]);
+    // Most queries have terms, so the comparison above is not of empty lists.
+    expect(rows.filter((row) => row.terms.length > 0).length).toBeGreaterThan(1900);
+  }, 60_000);
+
+  it("finds the same tokens with the parser's memo off and on, over all the texts above", () => {
+    // The memo (parser.ts) only skips work whose end is already known. This
+    // shows it changes no token, on the same texts Postgres judged above.
+    const queries = queryList();
+    const texts = [
+      ...wordList(),
+      ...EDGE_TEXTS,
+      ...SNIPPETS,
+      ...CORPUS_FIELDS,
+      ...LINK_PAIRS.map(([source, final]) => linkWords(source, final)),
+      ...queries,
+      ...queries.map((q) => q.replace(/[!-/:-@[-`{-~]+/g, " ")),
+    ];
+    const different = texts.filter((text) => JSON.stringify(parseTokens(text, { memo: false })) !== JSON.stringify(parseTokens(text)));
+    expect(different.map((text) => shorten(text))).toEqual([]);
+    expect(texts.length).toBeGreaterThan(150_000);
+  }, 300_000);
+});

@@ -180,6 +180,8 @@ Text returned by the fetcher is plain text with no markup, control characters or
 
 Threat 19 cannot be fully prevented. A hostile item can still cause a wrong description of itself: a wrong title, summary, type (except a note's) or tags, which are stored as plain text. The design limits the damage to that one item. Since USE-40 the request's framing stops an item posing as the app's own words (threat 131); it does not stop the model being persuaded by what the item says.
 
+**Note (USE-135): some text makes Postgres's word cutting slow.** Postgres's text-search parser guesses: at a `/`, `-` or `.` it reads ahead for a path, a host or a hyphenated word, and goes back when none follows. On text built for it, such as `/./././…` or `a-1-a-1-…`, every guess reads to the end, so the time grows with the square of the length. Measured with Postgres 17.6 on the local stack, `to_tsvector('english', …)` takes about 1.1 s and 0.66 s for 20,000 characters of those two; at the 200,000 characters a page text may hold, it would take about 100 s. Today that work runs in the database, on insert and update, through the generated `search_text` columns, so a fetched page or an image's text shaped like this costs the database that time when its description is stored. Whether today's text caps and statement timeouts bound it is to be checked in a separate issue, and nothing changes in the database here. The app's own word cutter (`src/lib/search/words`, USE-135, used from USE-138) gives exactly the same words but remembers which guesses failed, so it cuts 200,000 characters of either text in under 300 ms (`speed.test.ts`).
+
 ### Operations
 
 | # | Threat | Measure | State |
