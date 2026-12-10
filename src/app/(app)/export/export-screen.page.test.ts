@@ -106,3 +106,70 @@ describe("the export page, left and shown again", () => {
     focused.mockRestore();
   });
 });
+
+// Review, fix round 3. The browser's own prompt shows while a part builds or
+// a built part has not been sent, and is skipped only after the app's own
+// "Leave", in case the router falls back to loading the next page. That
+// "Leave" was for the build it left: shown again, the page counts afresh and
+// asks again.
+describe("the export page, shown again after the app's own 'Leave'", () => {
+  // The app's own header, whose links ask before leaving an export.
+  const withHeader = (mode: "visible" | "hidden") =>
+    createElement(
+      SaveProvider,
+      null,
+      createElement("header", null, createElement("a", { href: "/settings" }, "Back")),
+      createElement(Activity, { mode } as ActivityProps, createElement(ExportScreen, { owner: OWNER })),
+    );
+
+  /** The tab is closed: true when the page asks first. */
+  function closeTab(): boolean {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  /** Starts a build, whose items never come: it goes on until the page lets it go. */
+  async function build() {
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/export") return Response.json(plan);
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+    });
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await settle(50);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Building your export");
+  }
+
+  async function leave() {
+    act(() => screen.getByRole("link", { name: "Back" }).click());
+    await settle();
+    act(() => screen.getByRole("button", { name: "Leave" }).click());
+    await settle();
+  }
+
+  it("asks again while a part builds, once the router shows the page again", async () => {
+    const view = render(withHeader("visible"));
+    await build();
+    expect(closeTab()).toBe(true);
+    await leave();
+
+    view.rerender(withHeader("hidden"));
+    await settle();
+    view.rerender(withHeader("visible"));
+    await build();
+    expect(closeTab()).toBe(true);
+  });
+
+  it("asks again while a part builds, once the browser shows the page again from its back-forward cache", async () => {
+    render(withHeader("visible"));
+    await build();
+    await leave();
+
+    // The router fell back to loading the next page, and Back brings this one out of the browser's cache.
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    act(() => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+    await build();
+    expect(closeTab()).toBe(true);
+  });
+});

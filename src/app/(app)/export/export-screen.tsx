@@ -143,7 +143,7 @@ export function ExportScreen({ owner }: { owner: string }) {
   const anchor = useRef<HTMLAnchorElement>(null);
   // A Save waiting for the session check: a second press does nothing meanwhile.
   const saving = useRef(false);
-  // Set when the owner chose the app's own "Leave".
+  // Set when the owner chose the app's own "Leave", until the page counts afresh.
   const leaving = useRef(false);
   // Set as the page counts on arrival or when shown again (USE-149): focus
   // goes to the heading once counting is drawn, since the heading of the
@@ -154,14 +154,20 @@ export function ExportScreen({ owner }: { owner: string }) {
 
   // --- counting starts when the page opens; everything held goes with it ----
   useEffect(() => {
-    run.count();
+    // Counting afresh, the page asks again before the tab closes: a "Leave"
+    // said before was for the build it left (USE-149).
+    const afresh = () => {
+      leaving.current = false;
+      run.count();
+    };
+    afresh();
     heading.current?.focus({ preventScroll: true });
     focusCounting.current = true;
     // The page going drops everything held. If the browser keeps it for a
     // return by Back, it counts afresh when shown again.
     const hidden = () => run.release();
     const shown = (event: PageTransitionEvent) => {
-      if (event.persisted) run.count();
+      if (event.persisted) afresh();
     };
     window.addEventListener("pagehide", hidden);
     window.addEventListener("pageshow", shown);
