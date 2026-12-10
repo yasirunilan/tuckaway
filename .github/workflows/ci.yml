@@ -125,10 +125,14 @@ jobs:
           # Nothing here fetches or pushes again, so the token is not kept
           # where the pull request's own code runs.
           persist-credentials: false
+      # The same version as the `supabase` devDependency in package.json, which
+      # local runs use through pnpm; tests/tool-versions.test.ts keeps the two
+      # equal. Installed here, before pnpm, so the stack starts while the
+      # dependencies install.
       - uses: supabase/setup-cli@v3
         if: needs.secrets.outputs.database != 'false'
         with:
-          version: 2.90.0
+          version: 3.5.0
       # Starts only what test:db and test:built use: the database, the API
       # gateway (kong), sign-in (gotrue), the REST API (postgrest), storage, and
       # the mail catcher (mailpit) that the tests read sign-in emails from.
