@@ -115,6 +115,16 @@ describe("the Supabase CLI", () => {
       expect(node[0]).toMatch(/^ {10}check-latest: true$/m);
     });
 
+    // setup-node's pnpm cache asks pnpm where its store is, and stops the job
+    // when pnpm is not set up yet.
+    it("sets up pnpm before Node.js", () => {
+      const pnpm = shared.filter((step) => /^ {6}- uses: pnpm\/action-setup@v\d+\n/.test(step));
+      const node = shared.filter((step) => /^ {6}- uses: actions\/setup-node@v\d+\n/.test(step));
+      expect(pnpm).toHaveLength(1);
+      expect(node[0]).toMatch(/^ {10}cache: pnpm$/m);
+      expect(shared.indexOf(pnpm[0])).toBeLessThan(shared.indexOf(node[0]));
+    });
+
     it("reads the devDependency's version", () => {
       const result = readVersion(pkg);
       expect(result, result.said).toEqual({ status: 0, passed: `version=${version}\n`, said: "" });
