@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 describe("the deployment's request limits (USE-116)", () => {
-  it("default to the owner's decision of 9 December 2026, with 30 searches a minute (fix round 1, awaiting the owner)", () => {
+  it("default to the owner's decision of 9 December 2026, with 30 searches a minute (fix round 1, standing since 10 December 2026) and the owner's image limit of 10 December 2026", () => {
     expect(DEFAULT_REQUEST_LIMITS).toEqual({
       search: { perMinute: 30, perDay: 300 },
       export: { perMinute: 30, perDay: 200 },

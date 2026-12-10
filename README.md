@@ -430,7 +430,7 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 | `SEARCH_DAILY_EMBED_CAP` | `200` queries a day | `1000` |
 | `EXPORT_WEEKLY_IMAGE_CAP` | `100` images in 7 days | `4000` |
 | `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | Blank (4 and 2) | The same |
-| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | Blank (`30/300`, `30/200`, `60/1000`, `60/300` and, for images, `200/400` units of 256 KiB, a minute and a UTC day; USE-116 and USE-130; search's 30 a minute awaits the owner; the image numbers are the owner's decision of 10 December 2026) | None: there were no request limits |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | Blank (`30/300`, `30/200`, `60/1000`, `60/300` and, for images, `200/400` units of 256 KiB, a minute and a UTC day; USE-116 and USE-130; search's 30 a minute was recommended on 10 December 2026 and standing, since the owner did not object (USE-116); the image numbers are the owner's decision of 10 December 2026) | None: there were no request limits |
 
 Leave these settings blank on Vercel, or set them to the values above. A value set on Vercel wins over the default, so after upgrading from a version before USE-117, delete any of the four that still holds the old number, then redeploy.
 
@@ -582,7 +582,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 
 | Kind | Requests | Setting | Default, a minute / a day |
 |---|---|---|---|
-| Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 30 / 300 (the owner decided 20 a minute; 30 awaits the owner, because a slow typist's search runs after each key) |
+| Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 30 / 300 (the owner decided 20 a minute; 30, because a slow typist's search runs after each key, was recommended on 10 December 2026 and standing, since the owner did not object (USE-116)) |
 | Export | the plan, each page of item records and each batch of image addresses | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
 | The item page's data | "Show more" on home, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
 | Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |

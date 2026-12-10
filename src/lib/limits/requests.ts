@@ -39,8 +39,9 @@ export type RequestLimit = { perMinute: number; perDay: number };
 export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>> = {
   // 30 a minute, not the owner's 20: a slow typist's search runs after each
   // key, and the design review measured natural typing at 16 searches in 49
-  // seconds (fix round 1 of PR #120). Awaiting the owner's confirmation; to go
-  // back, set 20 here and in the docs that name it.
+  // seconds (fix round 1 of PR #120). Recommended to the owner on 10 December
+  // 2026 and standing, since the owner did not object (USE-116); to go back,
+  // set 20 here and in the docs that name it.
   search: { perMinute: 30, perDay: 300 },
   export: { perMinute: 30, perDay: 200 },
   item: { perMinute: 60, perDay: 1000 },
