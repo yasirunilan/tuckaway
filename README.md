@@ -744,7 +744,7 @@ Do these after the first deployment and after any change to the settings. Use on
     3. Press it once more and cancel on Google's screen: "Google sign-in was cancelled."
     4. In the SQL editor, `select provider, count(*) from auth.identities group by 1;` should show `google` only for accounts you signed in with Google.
     5. On your phone, in the Play app, sign in with Google once. Google refuses sign-in inside a WebView; the Play app is Chrome, so it should work. If it does not, tell the team; email codes still work there.
-20. **The space for images holds at the hosted storage, and no download link opens an uncounted upload** (USE-101 and USE-130, threat 206). The limit rests on the storage service writing each file's row, with its size, in one transaction, which was checked on the local stack only (storage-api v1.48.28). This check uploads past the limit straight to storage, without the app, using your own account and a stand-in row that holds no bytes. In SQL Editor, put your account's space at the limit:
+20. **The space for images holds at the hosted storage, and no download link opens an uncounted upload** (USE-101 and USE-130, threat 206). The limit rests on the storage service writing each file's row, with its size, in one transaction, which was checked on the local stack only (storage-api v1.48.28, and v1.103.0 since USE-146). This check uploads past the limit straight to storage, without the app, using your own account and a stand-in row that holds no bytes. In SQL Editor, put your account's space at the limit:
     ```sql
     insert into storage.objects (bucket_id, name, metadata)
     select 'items', u.id || '/00000000-0000-4000-8000-000000000101.png',
