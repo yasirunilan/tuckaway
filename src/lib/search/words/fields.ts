@@ -1,8 +1,17 @@
 /*
  * The text of today's search columns, built in the app. Each function returns
- * the text that Postgres passes to `to_tsvector('english', …)` for one field;
- * toLexemes cuts it. tests/db/words-parity.test.ts compares them with the
- * expressions of the generated columns.
+ * the text of one field; toLexemes cuts it. tests/db/words-parity.test.ts
+ * compares them with the expressions of the generated columns.
+ *
+ * Since USE-145 the columns pass each field's text, the link words excepted,
+ * to private.search_words (20261210110000_bounded_search_words.sql), which
+ * puts a space after every 255th character of a stretch with no break
+ * character, parses it in pieces of at most 2,048 characters with
+ * `to_tsvector('english', …)`, and joins the pieces while they fit a budget
+ * of 1,000,000 bytes. Text with no longer stretch and no piece end gets the
+ * same words as `to_tsvector('english', …)` over the whole field, which is
+ * what toLexemes gives. USE-138 applies the same rule before toLexemes;
+ * tests/fixtures/index-cases.ts holds its numbers and characters.
  */
 
 const SCHEME = /^https?:\/\/(www\.)?/i;

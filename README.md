@@ -855,6 +855,15 @@ Do these after the first deployment and after any change to the settings. Use on
      where d.datname = pg_catalog.current_database()
     ```
     The local stack shows `17.12`, `en_US.UTF-8` for both collate and ctype, provider `i`, locale `en-US`, encoding `UTF8`, the fingerprint `a43be80685363e3274ecea289e3302efffa380e6df1b233ee2464a502d9ca8c8` (the same as `CHAR_TABLE_DIGEST` in `src/lib/search/words/char-table.ts`) and `true` for the last column. The hosted project runs Postgres 17.12 too, so expect the same version and `true` in the last column: 17.12 keeps a word of exactly 2,047 bytes (of UTF-8, counted as the word is written: the query's word is 2,047 `a`), and so does the app's cutter, while earlier releases, such as the 17.6 the local stack ran until USE-146, leave it out; the same goes for every other kind of token, such as a number, a link or an address, and both drop longer ones (see "Word cutter in the app" in `docs/ARCHITECTURE.md`). A search can tell the difference, because each query term also finds the words it begins, so if the hosted project shows `false`, the cutter and today's hosted search differ on such words: tell the team before USE-138. The locale settings, the encoding and the fingerprint should match. Write down all eight values and tell the team. If the fingerprint differs, today's hosted search already treats some letters outside ASCII differently from the local one, and the table must be built from the hosted database's answers before USE-138.
+23. **The hosted database makes search words in bounded time** (USE-145, threats 214 and 215). Run it once `20261210110000_bounded_search_words.sql` is applied (see "USE-145" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
+    ```sql
+    select rolname, rolconfig from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authenticator') order by 1;
+    ```
+    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,001 characters of `1e@1e@…`:
+    ```sql
+    select pg_catalog.length(private.search_words(array[pg_catalog.repeat('1e@', 66667)])) as lexemes;
+    ```
+    It should show `1`. Note the time SQL Editor shows: 0.9 s on a laptop's local stack, and anything under 4 seconds is fine. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which measured about half the time. Write down both results and tell the team.
 
 ### Phones
 
@@ -873,6 +882,23 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-145: hostile text can't make the database spend minutes on search words
+
+**Only the owner applies `20261210110000_bounded_search_words.sql` to the hosted project,** after `20261210090000_images_through_the_app.sql`. It adds one function, `private.search_words`, and gives both search columns new expressions that call it, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so the order with the merge does not matter: push it, then the team merges as usual. No Vercel setting is needed.
+
+1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, and saves and searches wait until it ends. In SQL Editor run:
+   ```sql
+   select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
+   ```
+   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.8 s; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
+2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer:
+   ```sh
+   git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210110000_bounded_search_words.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied.
+3. **Run health check 22** if you have not run it since USE-135: the break characters rest on the same character tables, so its fingerprint should equal the local one.
+4. **Run health check 23,** and write down both of its results.
 
 ### USE-146: Node.js 26 and Supabase CLI 3, brought by the repository
 
