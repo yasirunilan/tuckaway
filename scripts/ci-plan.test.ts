@@ -689,7 +689,7 @@ describe("the workflow", () => {
     expect(jobs.get("secrets")).toMatch(/\n {6}- name: Scan the full history with gitleaks\n {8}if: \$\{\{ !cancelled\(\) \}\}\n/);
     // Every step that depends on the database tests skips only on an exact 'false'.
     const conditions = [...(jobs.get("checks") ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
-    expect(conditions).toHaveLength(6);
+    expect(conditions).toHaveLength(7);
     for (const condition of conditions) expect(condition).toBe("needs.secrets.outputs.database != 'false'");
   });
 

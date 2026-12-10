@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -50,14 +52,75 @@ describe("the Supabase CLI", () => {
   const version = pkg.devDependencies.supabase;
 
   // Local runs use the devDependency through pnpm (`pnpm db:start`,
-  // `pnpm exec supabase ...`); CI installs the same version before pnpm.
+  // `pnpm exec supabase ...`), and CI installs the version it names.
   it("is one exact version, at least 3", () => {
     expect(version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(Number(version.split(".")[0])).toBeGreaterThanOrEqual(3);
   });
 
-  it("is the version CI starts the local stack with", () => {
-    const step = read(".github/workflows/ci.yml").match(/- uses: supabase\/setup-cli@v\d+\n(?: {8}.*\n)*? {10}version: (\S+)\n/);
-    expect(step?.[1]).toBe(version);
+  // CI installs the CLI with supabase/setup-cli, before pnpm, so that the stack
+  // starts while the dependencies install. The step before it reads the
+  // version from package.json. Dependabot's weekly grouped update changes
+  // package.json and the lockfile only, so a version written in the workflow
+  // would stay behind and fail that update every week.
+  describe("in CI", () => {
+    // The workflow's steps, each from its `- ` line to the next one. The two
+    // code jobs share one list of steps.
+    const steps = read(".github/workflows/ci.yml").split(/\n(?= {6}- )/);
+    const setup = steps.filter((step) => /^ {6}- uses: supabase\/setup-cli@v\d+\n/.test(step));
+    const id = setup[0]?.match(/^ {10}version: \$\{\{ steps\.([\w-]+)\.outputs\.version \}\}$/m)?.[1];
+    const reader = steps.find((step) => id !== undefined && step.includes(`\n        id: ${id}\n`));
+    // The reader's `run: |` script, as bash gets it.
+    const lines = reader?.split("\n") ?? [];
+    const start = lines.indexOf("        run: |");
+    const body = start === -1 ? [] : lines.slice(start + 1);
+    const end = body.findIndex((line) => !line.startsWith("          "));
+    const script = body.slice(0, end === -1 ? undefined : end).map((line) => line.slice(10)).join("\n");
+
+    // Runs the script as GitHub does (`bash -e`) in a folder that holds only
+    // the given package.json, and returns what it passed to later steps.
+    function readVersion(packageJson: object) {
+      const dir = mkdtempSync(path.join(tmpdir(), "tuckaway-cli-version-"));
+      try {
+        writeFileSync(path.join(dir, "package.json"), JSON.stringify(packageJson));
+        const output = path.join(dir, "github-output");
+        writeFileSync(output, "");
+        const run = spawnSync("bash", ["-e", "-c", script], { cwd: dir, env: { ...process.env, GITHUB_OUTPUT: output }, encoding: "utf8" });
+        return { status: run.status, passed: readFileSync(output, "utf8"), said: run.stdout + run.stderr };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it("installs the version that a step before it reads", () => {
+      expect(setup).toHaveLength(1);
+      expect(id).toBeDefined();
+      expect(reader).toBeDefined();
+      expect(steps.indexOf(reader ?? "")).toBeLessThan(steps.indexOf(setup[0]));
+      expect(script).toContain("package.json");
+    });
+
+    it("reads the devDependency's version", () => {
+      const result = readVersion(pkg);
+      expect(result, result.said).toEqual({ status: 0, passed: `version=${version}\n`, said: "" });
+    });
+
+    // Dependabot's update, with nothing else changed.
+    it("follows an update of the devDependency", () => {
+      const updated = { ...pkg, devDependencies: { ...pkg.devDependencies, supabase: "3.99.1" } };
+      const result = readVersion(updated);
+      expect(result, result.said).toEqual({ status: 0, passed: "version=3.99.1\n", said: "" });
+    });
+
+    // setup-cli would take a range or a tag too, and install a version other
+    // than the one pnpm runs locally. Without the devDependency it would take
+    // the latest.
+    it.each([["a range", "^3.5.0"], ["a tag", "latest"], ["a partial version", "3.5"], ["no devDependency", undefined]])("stops the job on %s", (_, wanted) => {
+      const others = Object.fromEntries(Object.entries(pkg.devDependencies).filter(([name]) => name !== "supabase"));
+      const result = readVersion({ ...pkg, devDependencies: wanted === undefined ? others : { ...others, supabase: wanted } });
+      expect(result.status).not.toBe(0);
+      expect(result.passed).toBe("");
+      expect(result.said).toContain("::error title=No exact Supabase CLI version::");
+    });
   });
 });
