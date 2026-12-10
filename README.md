@@ -70,6 +70,8 @@ You need pnpm and Docker. pnpm itself runs on the Node.js in your shell, which m
 - **Node.js 26.** `pnpm install` downloads the release that `pnpm-lock.yaml` pins (from `devEngines.runtime` in `package.json`) into `node_modules`, and every `pnpm` script and `pnpm exec` command runs with it, whatever `node -v` says in your shell. `.nvmrc` names the same major for nvm and CI.
 - **Supabase CLI 3.5,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version.
 
+In the checkout, run tools through pnpm, not `npm` or `npx`. npm reads the same `devEngines.runtime` but cannot download Node.js, so unless your shell's own Node.js is 26 it stops most commands run in the checkout with `EBADDEVENGINES`, `npx` included. Run the repository's tools with `pnpm exec …`, such as `pnpm exec tsc -v`, and other packages from outside the checkout. Global commands such as `npm install -g` are not affected.
+
 In a new checkout or worktree, from a new terminal:
 
 ```sh
@@ -833,7 +835,7 @@ Newest first.
 No migration, and nothing to apply to the hosted project.
 
 - **Vercel builds and runs the app on Node.js 26,** because `engines.node` in `package.json` says `26.x`; no setting is needed. Until the project's own setting says 26 too, each build log keeps one warning, that the Node.js Version in your Project Settings ("22.x") will not apply. To clear it, set Settings > Build and Deployment > Node.js Version to 26.x. Nothing else changes with it.
-- **After this merges, run `pnpm install` in your checkout.** It downloads Node.js 26 and Supabase CLI 3.5 into the checkout, as under "Running locally". Your shell's own Node.js and a Homebrew `supabase` stay as they are, and this repository no longer uses them.
+- **After this merges, run `pnpm install` in your checkout.** It downloads Node.js 26 and Supabase CLI 3.5 into the checkout, as under "Running locally". Your shell's own Node.js and a Homebrew `supabase` stay as they are, and this repository no longer uses them. On Node.js 22, `npm` and `npx` no longer run in the checkout: use `pnpm exec …` there (see "Running locally").
 - **Supabase commands for the hosted project run through pnpm and need `--remote`:** `pnpm exec supabase db push --remote`, `pnpm exec supabase migration list --remote`. Supabase CLI 3 sends a command without `--remote` to the local stack, so a plain `supabase db push` would leave the hosted database as it was. Before a change to the hosted project it asks whether to go ahead: answer yes. Check that your existing link still works with `pnpm exec supabase migration list --remote` before your next push. If it asks you to log in or link again, run the `login` and `link` lines of step A2.
 - **The local stack runs newer images:** Postgres 17.12, as on the hosted project (it was 17.6), storage 1.103.0, sign-in 2.199.0 and PostgREST 16.6. A checkout linked with `supabase link` uses the hosted project's versions of the services instead, as before. `supabase/config.toml` has the names Supabase CLI 3 asks for: `[local_smtp]` instead of `[inbucket]`, and `enabled` instead of `enable_signup` in `[auth.email]` and `[auth.sms]`. Restart a running local stack with `pnpm db:stop` and `pnpm db:start`.
 
