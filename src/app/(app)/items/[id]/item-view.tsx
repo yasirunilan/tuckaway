@@ -1044,6 +1044,29 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
 type PictureProps = { id: string; owner: string; initialUrl: string | null; settle: Settle };
 
 /**
+ * A `blob:` address for bytes the page holds, made only while the page is
+ * shown. The router keeps a page that is left, hidden, and React runs effect
+ * clean-ups when it hides it and the effects again when it shows it. So the
+ * address is let go on leaving, a new one is made from the same bytes on
+ * coming back, and none is made for a page that is hidden or gone. A layout
+ * effect, so the new address is drawn before the page is painted again and
+ * before any press can reach it. Null until the address for these bytes is
+ * made.
+ */
+function useBlobAddress(bytes: Blob | null): string | null {
+  const [made, setMade] = useState<{ bytes: Blob; address: string } | null>(null);
+  useLayoutEffect(() => {
+    if (!bytes) return;
+    const address = URL.createObjectURL(bytes);
+    // The address is the browser's, made here and let go below; the state only draws it.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMade({ bytes, address });
+    return () => URL.revokeObjectURL(address);
+  }, [bytes]);
+  return made !== null && made.bytes === bytes ? made.address : null;
+}
+
+/**
  * The stored picture, from the app's own image route (USE-130), which reads
  * it with the session and lets the browser keep it privately for a day. Not
  * next/image: that would pull a private picture through the app server's
@@ -1051,12 +1074,18 @@ type PictureProps = { id: string; owner: string; initialUrl: string | null; sett
  * shown as text, put in an address, opened in a tab or copied, and it is
  * useless without the owner's session. After a failed load the page asks the
  * route itself, and a picture it gets then is shown from a `blob:` address
- * made from those bytes, so it is not downloaded, or counted, twice.
+ * made from those bytes, so it is not downloaded, or counted, twice. The page
+ * keeps the bytes, not the address: an address kept in state was let go when
+ * the router hid the page, while the picture and "View full size" still used
+ * it (fix round 2).
  */
 function Picture({ id, owner, initialUrl, settle }: PictureProps) {
-  // The route's address, or a `blob:` address of the bytes a check brought.
-  const [link, setLink] = useState<string | null>(initialUrl);
-  const made = useRef<string | null>(null);
+  // The route's address, as the page arrived with it.
+  const [route] = useState(initialUrl);
+  // The bytes a check brought: only ever a JPEG, PNG or WebP (`checkImage`).
+  const [bytes, setBytes] = useState<Blob | null>(null);
+  const bytesAddress = useBlobAddress(bytes);
+  const link = bytes ? bytesAddress : route;
   const image = useRef<HTMLImageElement>(null);
   const viewButton = useRef<HTMLButtonElement>(null);
   // An item with no picture the route serves shows the failed state at once.
@@ -1104,10 +1133,8 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       if (settled) fail(settled);
       return;
     }
-    if (made.current) URL.revokeObjectURL(made.current);
-    made.current = URL.createObjectURL(result.picture);
     focusView.current = pressed;
-    setLink(made.current);
+    setBytes(result.picture);
     setPhase("loading");
   }
 
@@ -1137,14 +1164,6 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     focusView.current = false;
     viewButton.current?.focus();
   }, [phase]);
-
-  // The bytes a check brought are let go with the page.
-  useEffect(
-    () => () => {
-      if (made.current) URL.revokeObjectURL(made.current);
-    },
-    [],
-  );
 
   function viewFull() {
     // The same address as the picture on screen, so the browser has it already.
@@ -1187,9 +1206,11 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       <div className={`relative flex items-center justify-center overflow-hidden rounded-control bg-sunken text-muted ${shown ? "min-h-[120px]" : "aspect-4/3"}`}>
         {shown ? null : <ImageIcon size={20} className="scale-[1.2]" />}
         {link && (phase === "loading" || phase === "shown") ? (
+          // No key: when the page is shown again, the same element takes the
+          // new address and keeps the picture on screen while it does. A new
+          // picture always comes after "checking", when this element is gone.
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            key={link}
             ref={image}
             src={link}
             alt="Saved image"

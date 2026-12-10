@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Activity, createElement, StrictMode, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { ItemDetail } from "@/lib/items/detail";
 
@@ -297,6 +297,164 @@ describe('"Show all" on text with more to load', () => {
     await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }));
     expect(document.activeElement).toBe(button);
     expect(screen.getByText("Too many requests at once. Wait a minute, then try again.")).toBeTruthy();
+  });
+});
+
+// Fix round 2 of PR #121, from QA's test at 40c0e29: the router keeps a page
+// that is left hidden in <Activity>, and React runs effect clean-ups when it
+// hides it. The picture a check brought must survive leaving and coming back,
+// and every `blob:` address made for it must be let go, once, when nothing
+// can use it any more.
+describe("the picture's blob: address", () => {
+  const PNG = () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]), { status: 200, headers: { "content-type": "image/png" } });
+  const IMAGE = detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } });
+  const screenOf = () => createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: IMAGE }));
+  const page = (mode: "visible" | "hidden", strict = false) => {
+    // The children go in as an argument; the props type counts only those written in the props.
+    const kept = createElement(Activity, { mode } as ActivityProps, screenOf());
+    return strict ? createElement(StrictMode, null, kept) : kept;
+  };
+  const picture = () => document.querySelector<HTMLImageElement>('img[alt="Saved image"]');
+  const live = () => made.filter((address) => !revoked.includes(address));
+  // Lets the page take in a show or a hide.
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+
+  let made: string[];
+  let revoked: string[];
+  let createAddress: MockInstance<typeof URL.createObjectURL>;
+  beforeEach(() => {
+    made = [];
+    revoked = [];
+    const create = URL.createObjectURL.bind(URL);
+    createAddress = vi.spyOn(URL, "createObjectURL").mockImplementation((bytes) => {
+      const address = create(bytes);
+      made.push(address);
+      return address;
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((address) => void revoked.push(address));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The simulated page loads no picture, so the page checks once by itself, and the answer's bytes are drawn. */
+  async function drawnFromBytes(strict = false) {
+    const network = heldFetch();
+    const view = render(page("visible", strict));
+    await network.answer(PNG());
+    // From here the <img> has drawn its picture, as a browser's would.
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(160);
+    await act(async () => void picture()!.dispatchEvent(new Event("load")));
+    expect(made).toHaveLength(1);
+    expect(picture()?.getAttribute("src")).toBe(made[0]);
+    return { view, network };
+  }
+
+  it("is let go when the page goes away", async () => {
+    const { view } = await drawnFromBytes();
+    view.unmount();
+    expect(revoked).toEqual([made[0]]);
+  });
+
+  it("is let go while the page is hidden, and made again from the same bytes when Back shows it, with no new request", async () => {
+    const { view, network } = await drawnFromBytes();
+    const element = picture();
+    view.rerender(page("hidden"));
+    await settle();
+    expect(revoked).toEqual([made[0]]);
+    expect(live()).toEqual([]);
+
+    view.rerender(page("visible"));
+    await settle();
+    expect(made).toHaveLength(2);
+    expect(createAddress.mock.calls[1][0]).toBe(createAddress.mock.calls[0][0]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    // The same element takes the new address, so the picture on screen is not drawn from scratch.
+    expect(picture()).toBe(element);
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+    expect(live()).toEqual([made[1]]);
+
+    // "View full size" draws the live address in its own <img>.
+    await act(async () => void screen.getByRole("button", { name: "View full size" }).click());
+    expect(document.querySelector("dialog img")?.getAttribute("src")).toBe(made[1]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+  });
+
+  it("is made for no page that went away while the check was on its way", async () => {
+    const network = heldFetch();
+    const view = render(page("visible"));
+    view.unmount();
+    await network.answer(PNG());
+    expect(made).toEqual([]);
+  });
+
+  it("is not made while the page is hidden during the check, and is made once it is shown, from that one answer", async () => {
+    const network = heldFetch();
+    const view = render(page("visible"));
+    view.rerender(page("hidden"));
+    await settle();
+    await network.answer(PNG());
+    expect(made).toEqual([]);
+
+    view.rerender(page("visible"));
+    await settle();
+    expect(made).toHaveLength(1);
+    expect(picture()?.getAttribute("src")).toBe(made[0]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(revoked).toEqual(made);
+  });
+
+  it("is let go when Try again brings new bytes", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { network } = await drawnFromBytes();
+    // The picture fails after all: the failed state, and Try again.
+    await act(async () => void picture()!.dispatchEvent(new Event("error")));
+    await user.click(screen.getByRole("button", { name: "Try again to show the image" }));
+    await network.answer(PNG());
+    expect(made).toHaveLength(2);
+    expect(revoked).toEqual([made[0]]);
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+  });
+
+  it("is only ever one at a time, and each is let go once, over several visits", async () => {
+    const { view } = await drawnFromBytes();
+    for (let visit = 0; visit < 3; visit += 1) {
+      view.rerender(page("hidden"));
+      await settle();
+      expect(live()).toEqual([]);
+      view.rerender(page("visible"));
+      await settle();
+      expect(live()).toEqual([made.at(-1)]);
+      expect(picture()?.getAttribute("src")).toBe(made.at(-1));
+    }
+    view.unmount();
+    expect(made).toHaveLength(4);
+    expect(revoked).toEqual(made);
+  });
+
+  it("is let go in Strict Mode too, which runs effects twice when the page mounts and when it is shown", async () => {
+    const { view, network } = await drawnFromBytes(true);
+    view.rerender(page("hidden", true));
+    await settle();
+    expect(live()).toEqual([]);
+    view.rerender(page("visible", true));
+    await settle();
+    expect(live()).toHaveLength(1);
+    expect(picture()?.getAttribute("src")).toBe(live()[0]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(live()).toEqual([]);
+    expect(new Set(revoked).size).toBe(revoked.length);
+  });
+
+  it.each(["image/svg+xml", "text/html", "image/gif", "application/octet-stream", ""])("is never made from a reply typed %j: only JPEG, PNG and WebP are drawn from bytes", async (type) => {
+    const network = heldFetch();
+    render(page("visible"));
+    await network.answer(new Response(new Uint8Array([0x3c, 0x73, 0x76, 0x67]), { status: 200, headers: type ? { "content-type": type } : {} }));
+    expect(made).toEqual([]);
+    expect(picture()).toBeNull();
+    expect(screen.getByText("Couldn't show this image.")).toBeTruthy();
   });
 });
 
