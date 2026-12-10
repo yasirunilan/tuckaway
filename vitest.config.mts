@@ -27,7 +27,8 @@ export default defineConfig({
           include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "android/*.test.ts", "tests/*.test.ts"],
           exclude: [...configDefaults.exclude, "src/**/*.page.test.ts"],
           environment: "node",
-          setupFiles: ["tests/next-globals.ts"],
+          // A made-up content main key (USE-134) for every file.
+          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
         },
       },
       {
@@ -66,7 +67,7 @@ export default defineConfig({
           // Holds the lock on the stack for each file, shared or alone
           // (tests/db/stack-lock.ts), so test runs that share a stack keep
           // out of each other's queues.
-          setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
+          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts", "tests/stack-setup.ts"],
           // Vitest's own runner, which also skips the files that run alone
           // once one of them stopped for other accounts' work.
           runner: "tests/stack-runner.ts",
@@ -96,7 +97,7 @@ export default defineConfig({
           include: ["tests/built/**/*.test.ts"],
           environment: "node",
           globalSetup: ["tests/db/global-setup.ts", "tests/built/global-setup.ts"],
-          setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
+          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts", "tests/stack-setup.ts"],
           runner: "tests/stack-runner.ts",
           fileParallelism: false,
           testTimeout: 30_000,
@@ -115,7 +116,7 @@ export default defineConfig({
           include: ["tests/live/**/*.test.ts"],
           environment: "node",
           globalSetup: ["tests/db/global-setup.ts"],
-          setupFiles: ["tests/next-globals.ts", "tests/stack-setup.ts"],
+          setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts", "tests/stack-setup.ts"],
           runner: "tests/stack-runner.ts",
           fileParallelism: false,
           testTimeout: 30_000,

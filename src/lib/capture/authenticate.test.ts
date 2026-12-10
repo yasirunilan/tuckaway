@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { newWrappedCandidate, openAccountKey } from "@/lib/crypto";
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
 import { authenticate, type Authenticators } from "./authenticate";
@@ -9,6 +10,7 @@ const context = (auth: CaptureContext["auth"], userId: string): CaptureContext =
   auth,
   userId,
   takeRequest: async () => ({ outcome: "allowed" }),
+  accountKey: async () => openAccountKey(userId, newWrappedCandidate(userId)),
   insertItem: async () => ({ outcome: "created", skipAi: null }),
   storeFile: async () => "exists",
   idDeleted: async () => false,
