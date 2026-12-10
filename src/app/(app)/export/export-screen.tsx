@@ -145,6 +145,10 @@ export function ExportScreen({ owner }: { owner: string }) {
   const saving = useRef(false);
   // Set when the owner chose the app's own "Leave".
   const leaving = useRef(false);
+  // Set as the page counts on arrival or when shown again (USE-149): focus
+  // goes to the heading once counting is drawn, since the heading of the
+  // state it left, such as Done or a build, is another element.
+  const focusCounting = useRef(false);
   // Hydration-safe: the server never knows the width.
   const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
 
@@ -152,6 +156,7 @@ export function ExportScreen({ owner }: { owner: string }) {
   useEffect(() => {
     run.count();
     heading.current?.focus({ preventScroll: true });
+    focusCounting.current = true;
     // The page going drops everything held. If the browser keeps it for a
     // return by Back, it counts afresh when shown again.
     const hidden = () => run.release();
@@ -216,6 +221,10 @@ export function ExportScreen({ owner }: { owner: string }) {
     const before = previous.current;
     previous.current = { phase, offline };
     if (before.phase === phase && before.offline === offline) return;
+    if (focusCounting.current) {
+      focusCounting.current = false;
+      if (phase === "counting") heading.current?.focus({ preventScroll: true });
+    }
     const current = run.get();
     const parts = partsOf(current);
     const focusHeading = () => requestAnimationFrame(() => heading.current?.focus());

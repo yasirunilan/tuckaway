@@ -76,4 +76,33 @@ describe("the export page, left and shown again", () => {
     // Emptied first, so the same words are read out again.
     expect(texts.slice(-2)).toEqual(["", ready]);
   });
+
+  // Design review, fix round 2: a state with a heading of its own, such as a
+  // build or Done, is replaced by counting when the page is shown again, and
+  // focus went with the heading it left.
+  it("left while building, puts focus on the heading once it has counted again", async () => {
+    // The items never come: the build goes on until the page lets it go.
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/export") return Response.json(plan);
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+    });
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await settle(50);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Building your export");
+
+    view.rerender(page("hidden"));
+    await settle();
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
+    view.rerender(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1.textContent).toBe("Download everything");
+    expect(document.activeElement).toBe(h1);
+    // Without scrolling the page, as on arrival.
+    expect(focused.mock.contexts.at(-1)).toBe(h1);
+    expect(focused.mock.lastCall).toEqual([{ preventScroll: true }]);
+    focused.mockRestore();
+  });
 });

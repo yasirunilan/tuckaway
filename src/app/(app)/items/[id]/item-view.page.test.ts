@@ -629,6 +629,36 @@ describe("the full-size view, on a page left and shown again", () => {
     expect(full().contains(document.activeElement)).toBe(false);
   });
 
+  // QA, fix round 2. happy-dom's close() sends `close` at once, so the page's
+  // own listener closes the view as the page is hidden. Chrome sends `toggle`
+  // and `close` later, as tasks, by when React has taken the listeners down:
+  // then only the reset as the page is hidden keeps the view closed (seen in
+  // headless Chrome 159).
+  it("left while open, with the dialog's events coming later as in Chrome, stays closed when shown again", async () => {
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      if (!this.open) return;
+      this.removeAttribute("open");
+      setTimeout(() => {
+        this.dispatchEvent(Object.assign(new Event("toggle"), { oldState: "open", newState: "closed" }));
+        this.dispatchEvent(new Event("close"));
+      }, 0);
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    expect(full().open).toBe(true);
+
+    view.rerender(page("hidden"));
+    await settle();
+    expect(full().open).toBe(false);
+
+    view.rerender(page("visible"));
+    await settle();
+    expect(full().open).toBe(false);
+    expect(locked()).toBe(false);
+    expect(full().contains(document.activeElement)).toBe(false);
+  });
+
   it("left while open, does not move the page shown next to where this one was", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const view = await drawn();
