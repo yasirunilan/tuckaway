@@ -3,17 +3,27 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { EDGE_TEXTS, randomSnippets } from "../../../../tests/fixtures/word-cases";
-import { toLexemes } from "./english";
+import {
+  CHAIN_TEXTS,
+  DEEP_TEXT,
+  EDGE_TEXTS,
+  GUESS_TEXTS,
+  LIMIT_TEXTS,
+  randomSnippets,
+  tsvectorLimitTexts,
+  WORD_2047_TEXTS,
+} from "../../../../tests/fixtures/word-cases";
+import { toLexemes, TsvectorTooLong } from "./english";
 import { TOKENIZER_VERSION } from "./version";
 
 /**
  * Each version of the cutter and a SHA-256 of its output on the texts below.
  * Add a line, never change one: a stored row says which version cut it, and
- * USE-138 cuts again the rows of every older version.
+ * USE-138 cuts again the rows of every older version. versions.txt holds the
+ * same lines, so that changing one here alone fails.
  */
 const VERSIONS: readonly { version: number; digest: string }[] = [
-  { version: 1, digest: "a6edad0c929c2add641757746980e58850e90eda96e9cb8117255f6eb19fad83" },
+  { version: 1, digest: "b6bba5bc2bef4cfc4e0e298a0a106417eb019555d9b0d99a79743638bf79f102" },
 ];
 
 /** Snowball's test vocabulary, as it is and with common endings, as texts of 1,000 words. */
@@ -25,24 +35,65 @@ function vocabularyTexts(): string[] {
   return texts;
 }
 
-function outputDigest(): string {
-  const hash = createHash("sha256");
-  for (const text of [...EDGE_TEXTS, ...randomSnippets(2000, 80, 135), ...vocabularyTexts()]) {
-    const entries = [...toLexemes(text)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    hash.update(JSON.stringify(entries)).update("\n");
+/** The output on one text: its lexemes in order, or the size of a tsvector Postgres would refuse. */
+function output(text: string): string {
+  try {
+    return JSON.stringify([...toLexemes(text)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  } catch (error) {
+    if (error instanceof TsvectorTooLong) return `refused ${error.bytes}`;
+    throw error;
   }
+}
+
+function outputDigest(): string {
+  const texts = [
+    ...EDGE_TEXTS,
+    ...WORD_2047_TEXTS.map((t) => t.text),
+    ...GUESS_TEXTS,
+    ...CHAIN_TEXTS,
+    DEEP_TEXT,
+    ...LIMIT_TEXTS,
+    // Each refused, and one character shorter.
+    ...tsvectorLimitTexts().flatMap(({ text }) => [text.slice(0, -1), text]),
+    ...randomSnippets(2000, 80, 135),
+    ...vocabularyTexts(),
+  ];
+  const hash = createHash("sha256");
+  for (const text of texts) hash.update(output(text)).update("\n");
   return hash.digest("hex");
+}
+
+/** versions.txt: one `version digest` a line, after its comments. */
+function writtenVersions(): { version: number; digest: string }[] {
+  return readFileSync(new URL("./versions.txt", import.meta.url), "utf8")
+    .split("\n")
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => {
+      const [version, digest, ...rest] = line.split(" ");
+      expect(rest, `versions.txt: "${line}" is not "version digest"`).toEqual([]);
+      return { version: Number(version), digest };
+    });
 }
 
 describe("TOKENIZER_VERSION", () => {
   it("names the output the cutter gives now", () => {
     // When this fails, the cutter's output changed. If that was meant, raise
-    // TOKENIZER_VERSION and add a line to VERSIONS with the new digest.
+    // TOKENIZER_VERSION and add a line with the new digest to VERSIONS and
+    // to versions.txt.
     expect({ version: TOKENIZER_VERSION, digest: outputDigest() }).toEqual(VERSIONS[VERSIONS.length - 1]);
-  });
+  }, 30_000);
 
   it("is raised with each new output", () => {
     VERSIONS.forEach((entry, i) => expect(entry.version).toBe(i + 1));
     expect(new Set(VERSIONS.map((entry) => entry.digest)).size).toBe(VERSIONS.length);
+  });
+
+  it("never gives a version a new digest: VERSIONS and versions.txt hold the same lines", () => {
+    // A version's digest changed in VERSIONS alone. Rows cut by that version
+    // may be stored, and USE-138 cuts again only rows of an older version, so
+    // put the old line back and raise TOKENIZER_VERSION instead.
+    const written = writtenVersions();
+    expect(written.length).toBeGreaterThan(0);
+    expect(VERSIONS).toEqual(written);
   });
 });

@@ -34,6 +34,11 @@ describe("parseTokens", () => {
     expect(words("කිරිබත් හදන")).toEqual(["word:කිරිබත්", "word:හදන"]);
   });
 
+  it("reads a letter outside the BMP, two UTF-16 units, as one letter", () => {
+    expect(words("a𐐀b 𝐀𝐁 𠀀x")).toEqual(["word:a𐐀b", "word:𝐀𝐁", "word:𠀀x"]);
+    expect(words("re-𐐀ntry")).toEqual(["hword:re-𐐀ntry", "hword_asciipart:re", "hword_part:𐐀ntry"]);
+  });
+
   it("takes text that is not well formed, as U+FFFD, without throwing", () => {
     expect(words("a\ud800b \udc00")).toEqual(["asciiword:a", "asciiword:b"]);
   });

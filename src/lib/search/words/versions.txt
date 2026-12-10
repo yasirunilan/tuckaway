@@ -1,0 +1,12 @@
+# Each version of the app's word cutter and the SHA-256 of its output, as
+# src/lib/search/words/version.test.ts computes it, one "version digest" a line.
+#
+# Lines are only ever added. Search stores with each row the version that cut
+# it (USE-138) and cuts again only the rows of older versions, so a version
+# whose output changed in place would leave rows that no longer match their
+# version. A change to the output raises TOKENIZER_VERSION and adds a line
+# here and to VERSIONS in version.test.ts; the test fails when the two lists
+# differ, so a line changed in one file alone is caught.
+#
+# Version 1 (USE-135) was last changed before anything was stored.
+1 b6bba5bc2bef4cfc4e0e298a0a106417eb019555d9b0d99a79743638bf79f102

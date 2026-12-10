@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { lexemeSet, toLexemes } from "./english";
+import { tsvectorLimitTexts } from "../../../../tests/fixtures/word-cases";
+import { lexemeSet, toLexemes, tsvectorBytes, TsvectorTooLong } from "./english";
 
 // Each of these is what to_tsvector('english', …) gives in Postgres 17.
 describe("toLexemes", () => {
@@ -32,9 +33,35 @@ describe("toLexemes", () => {
     expect([...lexemeSet("x".repeat(994) + "ations")]).toEqual(["x".repeat(994) + "ation"]);
   });
 
-  it("drops a word of 2,047 bytes or more, with no position", () => {
+  it("counts those 1,000 bytes in UTF-8, not in UTF-16 units or characters", () => {
+    // dict_snowball.c: `if (len > 1000)`, where len is the word's bytes.
+    expect([...lexemeSet("é".repeat(497) + "ations")]).toEqual(["é".repeat(497) + "ation"]);
+    expect([...lexemeSet("é".repeat(498) + "ations")]).toEqual(["é".repeat(498) + "ations"]);
+    expect([...lexemeSet("É".repeat(498) + "ATIONS")]).toEqual(["é".repeat(498) + "ations"]);
+    expect([...lexemeSet("ක".repeat(331) + "running")]).toEqual(["ක".repeat(331) + "run"]);
+    expect([...lexemeSet("ක".repeat(332) + "running")]).toEqual(["ක".repeat(332) + "running"]);
+    expect([...lexemeSet("𐐀".repeat(249) + "ations")]).toEqual(["𐐨".repeat(249) + "ations"]);
+  });
+
+  it("keeps a word of exactly 2,047 bytes and drops a longer one with no position, as Postgres 17.12 does", () => {
+    // ts_parse.c at REL_17_12, parsetext(): `if (type > 0 && lenlemm >
+    // MAXSTRLEN)` skips the word before it takes a position, and MAXSTRLEN
+    // is (1 << 11) - 1 (ts_type.h). 17.6 to 17.11 test `>=`.
     expect([...toLexemes("a".repeat(2046))]).toEqual([["a".repeat(2046), [1]]]);
-    expect([...toLexemes("a".repeat(2047) + " later")]).toEqual([["later", [1]]]);
+    expect([...toLexemes("x".repeat(2047) + " later")]).toEqual([
+      ["x".repeat(2047), [1]],
+      ["later", [2]],
+    ]);
+    expect([...toLexemes("one " + "É".repeat(1023) + "A two")]).toEqual([
+      ["one", [1]],
+      ["é".repeat(1023) + "a", [2]],
+      ["two", [3]],
+    ]);
+    expect([...toLexemes("x".repeat(2048) + " later")]).toEqual([["later", [1]]]);
+    // A word of 2,047 bytes whose lexeme is longer: the lexeme is left out
+    // after the word took its position (`lexeme_len > MAXSTRLEN`, below the
+    // first test in the same function).
+    expect([...toLexemes("Ⱥ".repeat(1023) + "a later")]).toEqual([["later", [2]]]);
   });
 
   it("leaves out a lexeme that lower-casing made longer than 2,047 bytes, but keeps its position", () => {
@@ -56,5 +83,45 @@ describe("toLexemes", () => {
 
   it("gives nothing for empty text", () => {
     expect(toLexemes("").size).toBe(0);
+  });
+});
+
+describe("tsvectorBytes", () => {
+  it("counts a tsvector's lexemes and positions as make_tsvector does", () => {
+    // 'hotel':2,5: 5 bytes, 1 to make them even, 2 for the count, 2 a position.
+    expect(tsvectorBytes(toLexemes("the hotels and the hotel"))).toBe(12);
+    // 'ab':1,2 'cd':3
+    expect(tsvectorBytes(toLexemes("ab ab cd"))).toBe(14);
+    // 'café':1,2 'naïv':3: "café" is 5 bytes, "naïv" 5.
+    expect(tsvectorBytes(toLexemes("café CAFÉ naïve"))).toBe(22);
+    expect(tsvectorBytes(toLexemes(""))).toBe(0);
+  });
+});
+
+describe("a tsvector of more than 1,048,575 bytes", () => {
+  it("is refused, as to_tsvector refuses it, and one character less is cut", () => {
+    // to_tsany.c, make_tsvector(): "string is too long for tsvector" when
+    // the lexemes and positions take more than MAXSTRPOS, (1 << 20) - 1.
+    const limits = tsvectorLimitTexts();
+    expect(limits.map(({ text }) => text.length)).toEqual([177_178, 192_103]);
+    for (const { text, bytes } of limits) {
+      let refusal: unknown = null;
+      try {
+        toLexemes(text);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toBeInstanceOf(TsvectorTooLong);
+      expect((refusal as TsvectorTooLong).bytes).toBe(bytes);
+      expect(() => lexemeSet(text)).toThrow(TsvectorTooLong);
+      expect(tsvectorBytes(toLexemes(text.slice(0, -1)))).toBeLessThanOrEqual(1_048_575);
+    }
+    expect(tsvectorBytes(toLexemes(limits[0].text.slice(0, -1)))).toBe(1_048_566);
+    // The second text's first lexemes keep 255 positions each.
+    expect(toLexemes(limits[1].text.slice(0, -1)).get("qaa")).toHaveLength(255);
+  });
+
+  it("names only the size, not the text", () => {
+    expect(new TsvectorTooLong(1_048_578).message).toBe("string is too long for tsvector (1048578 bytes, max 1048575 bytes)");
   });
 });

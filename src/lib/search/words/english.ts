@@ -34,10 +34,12 @@ const STEMMED = new Set([ASCIIWORD, WORD_T, ASCIIHWORD, HWORD, ASCIIPARTHWORD, P
 const SIMPLE = new Set([NUMWORD, NUMHWORD, NUMPARTHWORD, EMAIL, URL_T, HOST, URLPATH, FILEPATH, VERSIONNUMBER, SIGNEDINT, UNSIGNEDINT, DECIMAL_T, SCIENTIFIC]);
 
 /**
- * A token of this many UTF-8 bytes or more is dropped, with no position
- * (MAXSTRLEN, as Postgres 17.6 to 17.11 compare it). Postgres 17.12 keeps a
- * token of exactly 2,047 bytes; see "Word cutter in the app" in
- * docs/ARCHITECTURE.md.
+ * A token of more than this many UTF-8 bytes is dropped, with no position
+ * (MAXSTRLEN). This is the rule of Postgres 17.12, which the hosted project
+ * runs: ts_parse.c tests `lenlemm > MAXSTRLEN`. 17.6 to 17.11, the local
+ * stack's release among them, test `>=` and so also drop a token of exactly
+ * 2,047 bytes, and a prefix search can tell the two apart; see "Word cutter
+ * in the app" in docs/ARCHITECTURE.md.
  */
 const MAX_WORD_BYTES = 2047;
 /**
@@ -53,6 +55,22 @@ const MAX_STEMMED_BYTES = 1000;
 export const MAX_POSITION = 16383;
 /** A lexeme keeps at most this many positions (MAXNUMPOS - 1). */
 const MAX_POSITIONS = 255;
+/** The most bytes a tsvector's lexemes and positions may take (MAXSTRPOS, to_tsany.c). */
+export const MAX_TSVECTOR_BYTES = 1_048_575;
+
+/**
+ * Postgres refuses a text whose lexemes and positions would take more than
+ * MAX_TSVECTOR_BYTES ("string is too long for tsvector"), so the cutter
+ * gives no lexemes for it either. About 177,000 characters of hyphenated
+ * Chinese reach it, within the 200,000 a page text may hold. The message
+ * carries only the size, never the text.
+ */
+export class TsvectorTooLong extends Error {
+  constructor(readonly bytes: number) {
+    super(`string is too long for tsvector (${bytes} bytes, max ${MAX_TSVECTOR_BYTES} bytes)`);
+    this.name = "TsvectorTooLong";
+  }
+}
 
 function utf8Length(text: string): number {
   let bytes = 0;
@@ -74,7 +92,7 @@ const DROPPED = false;
 /** What one token becomes: its lexeme, null for a stop word or a lexeme too long to keep (a position, no lexeme), or DROPPED. */
 function lexemeOf(stemmed: boolean, text: string): string | null | typeof DROPPED {
   const bytes = utf8Length(text);
-  if (bytes >= MAX_WORD_BYTES) return DROPPED;
+  if (bytes > MAX_WORD_BYTES) return DROPPED;
   const lower = lowerWord(text);
   let lexeme: string;
   if (!stemmed || bytes > MAX_STEMMED_BYTES) lexeme = lower;
@@ -86,12 +104,28 @@ function lexemeOf(stemmed: boolean, text: string): string | null | typeof DROPPE
 const isIndexed = (type: number): boolean => STEMMED.has(type) || SIMPLE.has(type);
 
 /**
+ * The bytes a tsvector of these lexemes takes for its lexemes and positions,
+ * as make_tsvector (to_tsany.c) counts them against MAX_TSVECTOR_BYTES: each
+ * lexeme's UTF-8 bytes, rounded up to an even number (SHORTALIGN), then two
+ * bytes for the count of its positions and two for each position.
+ */
+export function tsvectorBytes(lexemes: ReadonlyMap<string, readonly number[]>): number {
+  let bytes = 0;
+  for (const [lexeme, positions] of lexemes) {
+    const length = utf8Length(lexeme);
+    bytes += length + (length & 1) + 2 + 2 * positions.length;
+  }
+  return bytes;
+}
+
+/**
  * The lexemes of a text and the positions of each, the same as
  * `to_tsvector('english', text)`: positions from 1 in the order the words
  * come, a stop word taking a position of its own, each lexeme's positions in
  * order, at most 255 of them, and none above 16,383.
  *
  * Text that is not well formed has its lone surrogates replaced first.
+ * Throws TsvectorTooLong where Postgres refuses the text.
  */
 export function toLexemes(text: string): Map<string, number[]> {
   const lexemes = new Map<string, number[]>();
@@ -120,10 +154,12 @@ export function toLexemes(text: string): Map<string, number[]> {
       if (positions.length < MAX_POSITIONS && last !== MAX_POSITION && last !== at) positions.push(at);
     }
   });
+  const bytes = tsvectorBytes(lexemes);
+  if (bytes > MAX_TSVECTOR_BYTES) throw new TsvectorTooLong(bytes);
   return lexemes;
 }
 
-/** The lexemes of a text, without their positions. */
+/** The lexemes of a text, without their positions. Throws TsvectorTooLong as toLexemes does. */
 export function lexemeSet(text: string): Set<string> {
   return new Set(toLexemes(text).keys());
 }

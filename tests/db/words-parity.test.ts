@@ -3,7 +3,10 @@
 // app must do it itself (src/lib/search/words), and any difference would
 // change what search finds. Every text below is cut both ways and the two
 // tsvectors are compared as Postgres prints them: the same lexemes, each at
-// the same positions, or the test fails and prints the text.
+// the same positions, or the test fails and prints the text. Two cases are
+// compared as they must differ: a text whose tsvector Postgres refuses, which
+// the cutter must refuse too, and a word of exactly 2,047 bytes, which a
+// stack older than 17.12 leaves out and the cutter keeps.
 //
 // Nothing here is stored: the texts go to Postgres's functions and back.
 
@@ -14,18 +17,41 @@ import postgres from "postgres";
 import { afterAll, describe, expect, inject, it } from "vitest";
 
 import { CHAR_ROWS_SQL, CHAR_TABLE_CHECK_SQL } from "../../scripts/char-table-sql.mjs";
-import { aboutText, linkWords, queryTerms, toLexemes } from "../../src/lib/search/words";
+import { aboutText, linkWords, queryTerms, toLexemes, TsvectorTooLong } from "../../src/lib/search/words";
 import { CHAR_TABLE_DIGEST } from "../../src/lib/search/words/char-table";
 import { charTableRows, lowerWord } from "../../src/lib/search/words/chars";
+import { MAX_TSVECTOR_BYTES, tsvectorBytes } from "../../src/lib/search/words/english";
 import { parseTokens } from "../../src/lib/search/words/parser";
 import { stemEnglish } from "../../src/lib/search/words/porter2";
 import { STOP_WORDS } from "../../src/lib/search/words/stopwords";
 import { corpusItems, corpusQueries } from "../fixtures/search-corpus";
-import { CHAIN_TEXTS, DEEP_TEXT, EDGE_TEXTS, GUESS_TEXTS, LIMIT_TEXTS, randomSnippets, seededRandom } from "../fixtures/word-cases";
+import {
+  CHAIN_TEXTS,
+  DEEP_TEXT,
+  EDGE_TEXTS,
+  GUESS_TEXTS,
+  LIMIT_TEXTS,
+  randomSnippets,
+  seededRandom,
+  tsvectorLimitTexts,
+  WORD_2047_TEXTS,
+} from "../fixtures/word-cases";
 
 const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 
 afterAll(() => sql.end());
+
+/**
+ * The first Postgres 17 that keeps a word of exactly 2,047 bytes, as the
+ * cutter does: ts_parse.c tests `lenlemm > MAXSTRLEN` from REL_17_12, and
+ * `>=` from REL_17_6 to REL_17_11.
+ */
+const KEEPS_2047_BYTE_WORD_FROM = 171200;
+
+async function serverVersion(): Promise<number> {
+  const [row] = await sql`select pg_catalog.current_setting('server_version_num')::int as version`;
+  return row.version;
+}
 
 const ROOT = new URL("../../", import.meta.url);
 const read = (path: string): string => readFileSync(new URL(path, ROOT), "utf8");
@@ -162,11 +188,12 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       );
     }
     expect(check.char_table_digest).toBe(CHAR_TABLE_DIGEST);
+    // The rule the test of WORD_2047_TEXTS below expects from this stack's
+    // version, which health check 22 in the README also shows.
     expect(
       check.keeps_2047_byte_word,
-      "The stack keeps a word of exactly 2,047 bytes, as Postgres 17.12 does; english.ts leaves it out, as 17.6 does. " +
-        "Decide which to follow (docs/ARCHITECTURE.md, \"Word cutter in the app\"), change MAX_WORD_BYTES and raise TOKENIZER_VERSION.",
-    ).toBe(false);
+      `Postgres ${check.postgres} does not treat a word of exactly 2,047 bytes as its version says (from 17.12 it keeps it).`,
+    ).toBe((await serverVersion()) >= KEEPS_2047_BYTE_WORD_FROM);
   }, 120_000);
 
   it("drops the same 127 stop words", async () => {
@@ -218,6 +245,65 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
 
   it("cuts text that makes the parser guess far ahead the same, chains of addresses, and lexemes at the length limit", async () => {
     expect(await mismatches([...GUESS_TEXTS, ...CHAIN_TEXTS, ...LIMIT_TEXTS], 4)).toEqual([]);
+  }, 60_000);
+
+  it("keeps a word of exactly 2,047 bytes as Postgres 17.12 does, where an older stack differs in that alone", async () => {
+    const texts = WORD_2047_TEXTS.map((t) => t.text);
+    for (const { text, word } of WORD_2047_TEXTS) expect(toLexemes(text).has(lowerWord(word)), shorten(text)).toBe(true);
+    if ((await serverVersion()) >= KEEPS_2047_BYTE_WORD_FROM) {
+      expect(await mismatches(texts, 1)).toEqual([]);
+      return;
+    }
+    // Postgres 17.6 to 17.11 leave the word out, with no position, so this
+    // stack must cut each text exactly as the cutter cuts it without that
+    // word: any other difference fails. On a stack of 17.12 or later the
+    // branch above compares the texts themselves.
+    const rows = await sql`
+      select t.i::int as i, pg_catalog.to_tsvector('english', t.txt)::text as theirs
+        from unnest(${texts}::text[]) with ordinality as t(txt, i)
+       order by t.i`;
+    expect(rows).toHaveLength(WORD_2047_TEXTS.length);
+    const different = WORD_2047_TEXTS.map(({ text, without }, i) => ({ text, theirs: rows[i].theirs as string, ours: tsvectorText(toLexemes(without)) }))
+      .filter(({ theirs, ours }) => theirs !== ours)
+      .map(({ text, theirs, ours }) => `${JSON.stringify(shorten(text))}: ${difference(ours, theirs)}`);
+    expect(different).toEqual([]);
+  });
+
+  it("counts each tsvector's bytes as Postgres does, which is what its limit of 1,048,575 bytes counts", async () => {
+    // A tsvector made here is CALCDATASIZE (ts_type.h) bytes: an 8-byte
+    // header, 4 bytes for each lexeme, then the lexemes and positions that
+    // make_tsvector holds to MAXSTRPOS.
+    const texts = [...EDGE_TEXTS, ...GUESS_TEXTS, ...CHAIN_TEXTS, ...LIMIT_TEXTS, ...SNIPPETS, ...CORPUS_FIELDS];
+    const ours = texts.map((text) => tsvectorBytes(toLexemes(text)));
+    const rows = await sql`
+      select t.i::int as i, t.ours, pg_catalog.pg_column_size(v.v) - 8 - 4 * pg_catalog.length(v.v) as theirs
+        from unnest(${texts}::text[], ${ours}::int[]) with ordinality as t(txt, ours, i),
+             lateral (select pg_catalog.to_tsvector('english', t.txt) as v) as v
+       where pg_catalog.pg_column_size(v.v) - 8 - 4 * pg_catalog.length(v.v) <> t.ours`;
+    expect(rows.map((row) => `${JSON.stringify(shorten(texts[row.i - 1]))}: app ${row.ours} | Postgres ${row.theirs}`)).toEqual([]);
+    expect(ours.filter((bytes) => bytes > 0).length).toBeGreaterThan(texts.length / 2);
+  }, 60_000);
+
+  it("refuses the texts whose tsvectors pass 1,048,575 bytes where Postgres does, and cuts each one character shorter the same", async () => {
+    const limits = tsvectorLimitTexts();
+    expect(limits).toHaveLength(2);
+    for (const { text, bytes } of limits) {
+      let refusal: unknown = null;
+      try {
+        toLexemes(text);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toBeInstanceOf(TsvectorTooLong);
+      expect((refusal as TsvectorTooLong).bytes).toBe(bytes);
+      // to_tsany.c raises this, naming the same size.
+      await expect(sql`select pg_catalog.to_tsvector('english', ${text})::text as v`).rejects.toThrow(
+        `string is too long for tsvector (${bytes} bytes, max ${MAX_TSVECTOR_BYTES} bytes)`,
+      );
+      const below = text.slice(0, -1);
+      expect(tsvectorBytes(toLexemes(below))).toBeLessThanOrEqual(MAX_TSVECTOR_BYTES);
+      expect(await mismatches([below], 1)).toEqual([]);
+    }
   }, 60_000);
 
   it("cuts a chain of 3,500 addresses the same, deeper than the parser without its memo can go", async () => {
@@ -320,6 +406,8 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       ...GUESS_TEXTS,
       ...CHAIN_TEXTS,
       ...LIMIT_TEXTS,
+      ...WORD_2047_TEXTS.map((t) => t.text),
+      ...tsvectorLimitTexts().map(({ text }) => text),
       ...SNIPPETS,
       ...CORPUS_FIELDS,
       ...LINK_PAIRS.map(([source, final]) => linkWords(source, final)),

@@ -4,7 +4,7 @@
  * going to the database. Search still runs in Postgres; USE-138 switches it
  * to these.
  */
-export { lexemeSet, toLexemes } from "./english";
+export { lexemeSet, toLexemes, TsvectorTooLong } from "./english";
 export { aboutText, linkWords } from "./fields";
 export { queryTerms } from "./query";
 export { TOKENIZER_VERSION } from "./version";

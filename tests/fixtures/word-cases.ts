@@ -54,9 +54,19 @@ export const EDGE_TEXTS: readonly string[] = [
   "مرحبا بالعالم",
   "e\u0301te\u0301 cafe\u0301 a\u0308",
   "हिन्दी नमस्ते",
+  // Letters outside the BMP, two UTF-16 units each: Deseret, which has
+  // upper and lower case (𐐀 lower-cases to 𐐨), Mathematical letters (𝐀) and
+  // CJK Extension B (𠀀). Alone, inside words, with English endings, in
+  // addresses, links and paths, and in hyphenated words.
+  "𐐀𐐁𐐂 𐐨𐐩𐐪 𐐔𐐯𐑅𐐨𐑉𐐯𐐻 𝐀𝐁𝐂 𝐚𝐛𝐜 𝐇𝐨𝐭𝐞𝐥𝐬 𠀀𠀁𠀂",
+  "a𐐀b x𝐀y 𠀀x 東𠀀京 𐐀ations running𝐀s hotel𐐀s 𝐀nnouncements",
+  "a𐐀b@example.com 𐐀@𐐀.com user@ex𐐀mple.com x@b𝐀.co 𐐀𐐁.example.com www.𐐀𐐁.com",
+  "https://ex𝐀mple.com/𐐀/𠀀?q=𐐀#𝐀 example.com/𐐀𐐁 /𐐀/𝐀.txt v1.𐐀 1.𐐀2",
+  "𐐀-𝐀-𠀀 re-𐐀ntry self-𝐀ware 𐐀-1 1-𐐀 x-𠀀-y 𐐀-hotels-𝐀s",
   // Spaces
   "a\u00a0b a\u2003b a\u3000b a\u200bb a\u2028b tab\there line\nbreak cr\rlf",
-  // Long words, in UTF-8 bytes
+  // Long words, in UTF-8 bytes. A word of exactly 2,047 bytes is in
+  // WORD_2047_TEXTS below.
   "a".repeat(999),
   "a".repeat(1000),
   "a".repeat(1001),
@@ -66,9 +76,22 @@ export const EDGE_TEXTS: readonly string[] = [
   "é".repeat(500),
   "é".repeat(501),
   "a".repeat(2046),
-  "a".repeat(2047),
-  "a".repeat(2047) + " after",
   "b".repeat(2048) + " after",
+  // Words of 999 to 1,003 bytes made of letters of 2, 3 and 4 bytes, with
+  // English endings: stemmed up to 1,000 bytes and only lower-cased above,
+  // where a count of UTF-16 units or of characters would still stem them.
+  "é".repeat(497) + "ingly",
+  "é".repeat(497) + "ations",
+  "é".repeat(498) + "ingly",
+  "é".repeat(498) + "ations",
+  "É".repeat(498) + "ATIONS",
+  "ක".repeat(331) + "running",
+  "ක".repeat(331) + "runnings",
+  "ක".repeat(332) + "running",
+  "𐐀".repeat(248) + "running",
+  "𐐀".repeat(249) + "ings",
+  "𐐀".repeat(249) + "ations",
+  "hotels " + "é".repeat(498) + "ations hotel",
   // Lone surrogates
   "a\ud800b \udc00c",
   // Mixed
@@ -97,11 +120,7 @@ export function repeatTo(unit: string, length: number): string {
   return unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
 }
 
-/**
- * Each guess unit at 4,000 characters, which Postgres cuts in well under a
- * second. Not in the digest of version.test.ts, which was taken before these
- * were added; the parity test compares them with Postgres.
- */
+/** Each guess unit at 4,000 characters, which Postgres cuts in well under a second. */
 export const GUESS_TEXTS: readonly string[] = GUESS_UNITS.map((unit) => repeatTo(unit, 4000));
 
 /**
@@ -128,6 +147,54 @@ export const DEEP_TEXT = "a1@".repeat(3500);
  */
 export const LIMIT_TEXTS: readonly string[] = ["Ⱥ".repeat(682), "Ⱥ".repeat(682) + "a later"];
 
+/**
+ * Texts with a word of exactly 2,047 bytes, whose lower case is no longer.
+ * Postgres 17.12 keeps such a word, as the cutter does (ts_parse.c,
+ * `lenlemm > MAXSTRLEN`); 17.6 to 17.11 leave it out with no position
+ * (`>=`), so they cut `text` as the cutter cuts `without`.
+ */
+export const WORD_2047_TEXTS: readonly { text: string; word: string; without: string }[] = [
+  ["", "a".repeat(2047), ""],
+  ["", "a".repeat(2047), " after"],
+  ["", "x".repeat(2047), " later"],
+  ["before ", "Q".repeat(2047), " after"],
+  ["one ", "É".repeat(1023) + "A", " two"],
+  ["x ", "𐐀".repeat(511) + "abc", " y"],
+].map(([before, word, after]) => ({ text: before + word + after, word, without: before + after }));
+
+/** `start`, then hyphenated compounds of 40 parts of 10 random Chinese characters, cut to `length` characters. */
+function compounds(start: string, length: number): string {
+  const random = seededRandom(1234);
+  const letter = () => String.fromCodePoint(0x4e00 + Math.floor(random() * (0x9fff - 0x4e00)));
+  let text = start;
+  while (text.length < length) {
+    const parts = Array.from({ length: 40 }, () => Array.from({ length: 10 }, letter).join(""));
+    text += parts.join("-") + " ";
+  }
+  return text.slice(0, length);
+}
+
+/** 16 words, "qaa" to "qdd", each 255 times: as many positions as a lexeme keeps. */
+const POSITION_WORDS = Array.from({ length: 16 }, (_, i) => "q" + "abcd"[i >> 2] + "abcd"[i & 3]);
+const MANY_POSITIONS = Array.from({ length: 255 }, () => POSITION_WORDS.join(" ")).join(" ") + " ";
+
+/**
+ * The shortest texts of two kinds whose tsvectors Postgres refuses, and the
+ * bytes of lexemes and positions it names, past MAXSTRPOS (1,048,575). Both
+ * are hyphenated compounds of 40 parts of 10 random Chinese characters: a
+ * compound gives one lexeme of 1,239 bytes and 40 of 30, all different, so
+ * 177,178 characters are enough, fewer than the 200,000 a page text may
+ * hold. The second starts with 16 words that keep 255 positions each. One
+ * character fewer gives a tsvector both sides cut the same. No word passes
+ * 1,239 bytes, so the local stack is safe with them.
+ */
+export function tsvectorLimitTexts(): { text: string; bytes: number }[] {
+  return [
+    { text: compounds("", 177_178), bytes: 1_048_578 },
+    { text: compounds(MANY_POSITIONS, 192_103), bytes: 1_048_580 },
+  ];
+}
+
 /** Characters for the random snippets: ones that steer the parser, and letters from several scripts. */
 const SNIPPET_ALPHABET = [
   ..."abcxyzAEXeE",
@@ -142,6 +209,11 @@ const SNIPPET_ALPHABET = [
   "\u00a0",
   "😀",
   "東",
+  // Letters outside the BMP: Deseret upper and lower case, Mathematical, CJK Extension B.
+  "𐐀",
+  "𐐨",
+  "𝐀",
+  "𠀀",
   " ",
   " ",
   " ",
