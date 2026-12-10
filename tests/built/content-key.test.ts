@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
+import { parseEnv } from "node:util";
 
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -39,6 +40,30 @@ function post(base: string, pathname: string, body: Buffer | string, headers: Re
     req.on("error", reject);
     req.end(body);
   });
+}
+
+/** Every file under a folder whose name passes `keep`. */
+const filesUnder = (folder: string, keep: (name: string) => boolean = () => true): string[] =>
+  readdirSync(folder, { withFileTypes: true, recursive: true })
+    .filter((entry) => entry.isFile() && keep(entry.name))
+    .map((entry) => path.join(entry.parentPath, entry.name));
+
+const BUILD = path.join(process.cwd(), ".next");
+
+/**
+ * CONTENT_KEY as `next build` read it from the env files: the first of these
+ * that sets it, as Next.js looks them up for a production build
+ * (node_modules/next/dist/docs/app/guides/environment-variables.md). A key
+ * exported in the build's shell comes first and is not seen here; the search
+ * below still finds it by its shape.
+ */
+function keyTheBuildRead(): string | undefined {
+  for (const name of [".env.production.local", ".env.local", ".env.production", ".env"]) {
+    const file = path.join(process.cwd(), name);
+    const value = existsSync(file) ? parseEnv(readFileSync(file, "utf8")).CONTENT_KEY : undefined;
+    if (value !== undefined) return value.trim();
+  }
+  return undefined;
 }
 
 const asPage = (base: string, user: SessionUser) => ({ cookie: cookieHeader(user.jar), origin: base, "sec-fetch-site": "same-origin" });
@@ -111,16 +136,38 @@ describe("the content key on the built app", () => {
     // Strings only src/lib/crypto/ holds. The server's code has them, so
     // their absence from the browser's is not a matter of the build dropping them.
     const MARKERS = ["content-key-check", "tuckaway content key check 1", "content_key refused", "[account key]"];
-    const filesUnder = (folder: string, keep: (name: string) => boolean): string[] =>
-      readdirSync(folder, { withFileTypes: true, recursive: true })
-        .filter((entry) => entry.isFile() && keep(entry.name))
-        .map((entry) => path.join(entry.parentPath, entry.name));
-    const browser = filesUnder(path.join(process.cwd(), ".next", "static"), (name) => name.endsWith(".js"));
-    const server = filesUnder(path.join(process.cwd(), ".next", "server"), (name) => name.endsWith(".js"));
+    const browser = filesUnder(path.join(BUILD, "static"), (name) => name.endsWith(".js"));
+    const server = filesUnder(path.join(BUILD, "server"), (name) => name.endsWith(".js"));
     expect(browser.length).toBeGreaterThan(0);
     for (const marker of MARKERS) {
       expect(server.some((file) => readFileSync(file, "utf8").includes(marker)), `server has ${marker}`).toBe(true);
       expect(browser.filter((file) => readFileSync(file, "utf8").includes(marker)), `browser has ${marker}`).toEqual([]);
     }
+  });
+
+  // What `pnpm check:live --local` searches by hand, on every run: a value
+  // the build wrote into a script, such as one handed on by next.config.ts's
+  // env, would reach every visitor (threat 209).
+  it("writes no main key into the build: neither the made-up key it read nor anything shaped like a key", () => {
+    const key = keyTheBuildRead() ?? "";
+    // A build without a key would let this pass whatever the code does.
+    expect(key, "Build with a made-up content key: `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`").toMatch(/^k0\.[A-Za-z0-9_-]{43}$/);
+    const bytes = Buffer.from(key.slice(3), "base64url");
+    const forms = [key.slice(3), bytes.toString("hex"), bytes.toString("base64")];
+    // Any main key, whatever its id: k, one to three digits, a dot and 32
+    // bytes in base64url, 43 characters whose last holds the final four bits.
+    const shaped = /(?<![A-Za-z0-9_-])k[0-9]{1,3}\.[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048](?![A-Za-z0-9_-])/;
+    // What a browser can download: the scripts, and the pages prepared at build time.
+    const browser = [...filesUnder(path.join(BUILD, "static")), ...filesUnder(path.join(BUILD, "server", "app"), (name) => /\.(html|rsc|body)$/.test(name))];
+    // Everything the build wrote, but its cache and a dev server's files, which are never deployed.
+    const built = readdirSync(BUILD, { withFileTypes: true })
+      .filter((entry) => entry.name !== "cache" && entry.name !== "dev")
+      .flatMap((entry) => (entry.isDirectory() ? filesUnder(path.join(BUILD, entry.name)) : [path.join(BUILD, entry.name)]));
+    expect(browser.length).toBeGreaterThan(0);
+    const relative = (file: string) => path.relative(BUILD, file);
+    const holding = (files: string[], test: (text: string) => boolean) => files.filter((file) => test(readFileSync(file, "latin1"))).map(relative);
+    expect(holding(browser, (text) => forms.some((form) => text.includes(form)) || shaped.test(text))).toEqual([]);
+    // Nor does the server's code, or any other file: the key is read when a request needs it.
+    expect(holding(built, (text) => forms.some((form) => text.includes(form)))).toEqual([]);
   });
 });

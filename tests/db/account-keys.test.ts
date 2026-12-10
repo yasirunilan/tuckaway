@@ -380,6 +380,31 @@ describe("the worker's door, job_account_key", () => {
     expect(asApi(await keyRow(h.id))).toEqual({ kek_id: "k0", wrapped: first.p_wrapped });
     expect(await keyRow(i.id)).toBeNull();
   });
+
+  it("answers nothing for a job that has left running but still holds its lock, so the status alone refuses it", async () => {
+    const k = await account("job-left");
+    const job = await running(k);
+    // The table lets a job that is not running keep its lock token
+    // (jobs_running_is_locked binds running jobs only), so here the id, the
+    // user and the lock all match and only the status can refuse. Parked a
+    // year ahead, so no worker claims it while it is queued.
+    for (const status of ["queued", "done", "failed"]) {
+      await sql`update public.jobs set status = ${status}, run_after = now() + interval '1 year' where id = ${job.jobId}`;
+      const [held] = await sql<{ lock_token: string }[]>`select lock_token from public.jobs where id = ${job.jobId}`;
+      expect(held.lock_token, status).toBe(job.lockToken);
+      expect(await ask(job.jobId, k.id, job.lockToken, offer(k.id)), status).toMatchObject({ error: null, data: [] });
+      expect(await ask(job.jobId, k.id, job.lockToken, { p_kek_id: null, p_wrapped: null }), status).toMatchObject({ error: null, data: [] });
+    }
+    expect(await keyRow(k.id)).toBeNull();
+    // Running again under the same lock, the same three are answered.
+    await sql`update public.jobs set status = 'running' where id = ${job.jobId}`;
+    const first = offer(k.id);
+    expect(firstOf((await ask(job.jobId, k.id, job.lockToken, first)).data)).toEqual({ kek_id: "k0", wrapped: first.p_wrapped });
+    expect(asApi(await keyRow(k.id))).toEqual({ kek_id: "k0", wrapped: first.p_wrapped });
+    // Then it ends again: the key it made stays, and is no longer handed out.
+    await sql`update public.jobs set status = 'done' where id = ${job.jobId}`;
+    expect(await ask(job.jobId, k.id, job.lockToken, { p_kek_id: null, p_wrapped: null })).toMatchObject({ error: null, data: [] });
+  });
 });
 
 describe("the first save", () => {

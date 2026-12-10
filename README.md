@@ -424,7 +424,7 @@ Make the key on your own computer, never on a server, and set it before you depl
    ```sh
    pnpm content-key:new --out ~/tuckaway-content-key.txt
    ```
-   It writes a new file, readable by you only, outside the repository: it refuses a path inside it, and never writes over a file. The file holds `CONTENT_KEY=k1.…`, `CONTENT_KEY_CHECK=k1.…` and the key in blocks of four for paper. The command prints the file's path and the check value, never the key.
+   It writes a new file, readable by you only, outside the repository: it refuses a path inside it, however the path is written (other capitals, a link), and never writes over a file. The file holds `CONTENT_KEY=k1.…`, `CONTENT_KEY_CHECK=k1.…` and the key in blocks of four for paper. The command prints the file's path and the check value, never the key.
 2. **Keep two offline copies.** Copy both lines into your password manager, and onto paper or an offline drive, next to the backup key (USE-47). Check each copy against the file. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included. Nobody can recover it.**
 3. **Set it on Vercel,** for **Production only**, never Preview or Development:
    - `CONTENT_KEY`: type **Sensitive**, with no space or newline at the end. With the Vercel CLI it goes in without being shown:
@@ -927,7 +927,7 @@ Newest first.
    `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210100000_account_keys.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. The running app ignores the new table.
 3. **Tell the team both are done.** The team merges the pull request, and Vercel deploys it within a few minutes. Then save a note and run health check 23.
 
-If the new app goes live without the settings, or with a wrong key, every save, from the app and from capture tokens, answers with a server error and the log names the fault once (see "The content key"); nothing is written, and reading still works. Without the migration, every save answers with a server error until it is applied. From this version on, a preview deployment cannot save (see "Settings on Vercel").
+If the new app goes live without the settings, or with a wrong key, every save, from the app and from capture tokens, answers with a server error and the log names the fault once (see "The content key"); no item is added and no key is made, while reading and editing what is already saved still work. Without the migration, every save answers with a server error until it is applied. From this version on, a preview deployment cannot save (see "Settings on Vercel").
 
 ### USE-146: Node.js 26 and Supabase CLI 3, brought by the repository
 
@@ -1036,6 +1036,8 @@ pnpm test:db    # cross-account isolation tests against the local database
 pnpm build && pnpm test:built   # security headers on every reply of the built app; needs the local database
 pnpm db:reset   # rebuild the local database from the migrations
 ```
+
+`pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so.
 
 `pnpm test:live` runs the checks that call a real AI model (`tests/live/`), with the settings in `.env.local`. Nothing else runs them. Without `LIVE_SPEND_CAP_USD` it runs only the free dry run, which makes no AI call; with it, the paid part stops before its spend would pass that many US dollars (at most 0.05). The paid part runs only with `openai/text-embedding-3-small` through Vercel AI Gateway, the model its approval covers, with `AI_EMBED_PRICE_PER_MTOK` blank or at least 0.02, since the cap is worked out from that price; or with the built-in fake model, as a free rehearsal. Run it on a private local stack: it refuses the default port 54321, and it seeds 300 made-up items.
 

@@ -63,6 +63,18 @@ describe("the content main key's settings", () => {
   });
 
   it.each([
+    // What QA found: a value in next.config.ts's env goes into every browser script that reads it.
+    ["the Next.js settings, whose env reaches the browser", "next.config.ts", `const config = { env: { LEAK: process.env.${KEY} } };\nexport default config;`],
+    ["another settings file at the top", "vitest.config.mts", `export const key = process.env["${KEY}"];`],
+    ["a new file at the top", "instrumentation.ts", `export const { ${KEY} } = process.env;`],
+    ["a lint rule", "eslint-rules/some-rule.mjs", `export const key = process.env.${KEY};`],
+    ["a test outside tests/", "android/twa-manifest.test.ts", `export const key = process.env.${CHECK};`],
+    ["the share target's service worker, a browser script", "public/sw.js", `self.key = self["${KEY}"];`],
+  ])("cannot be named outside src/ and scripts/ either: %s", async (_name, file, source) => {
+    expect(await violations(file, source)).toEqual(["name"]);
+  });
+
+  it.each([
     ["the reader itself", "src/lib/crypto/main-key.ts"],
     ["the reader's own test", "src/lib/crypto/main-key.test.ts"],
     ["the owner's script that makes the key", "scripts/content-key.mjs"],
@@ -144,25 +156,31 @@ describe("the main key's reader, src/lib/crypto/main-key", () => {
 
 describe("the real source tree", () => {
   it("reads the main key in the allowed files only, and loads its reader only inside src/lib/crypto/", async () => {
-    const results = await eslint.lintFiles(["src", "tests", "scripts"]);
+    // Every folder that holds code, and the files at the top such as
+    // next.config.ts. Named one by one: in the main checkout, "." would also
+    // reach the agents' worktrees under .claude/.
+    const results = await eslint.lintFiles(["src", "tests", "scripts", "eslint-rules", "android", "public", "*.{ts,mts,cts,js,mjs,cjs}"]);
+    const relative = (file: string) => path.relative(root, file).split(path.sep).join("/");
+    expect(results.map((result) => relative(result.filePath))).toEqual(expect.arrayContaining(["next.config.ts", "eslint.config.mjs", "public/sw.js"]));
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
     expect(found).toEqual([]);
-    const relative = (file: string) => path.relative(root, file).split(path.sep).join("/");
     const sourceOf = (result: ESLint.LintResult) => result.source ?? readFileSync(result.filePath, "utf8");
-    // Outside tests, under src/ and scripts/, the setting's name is written in exactly these files.
+    // Outside tests, the setting's name is written in exactly these files. The
+    // rule itself names it in its notes and messages, which only mention it.
     const naming = results
-      .filter((result) => /^(src|scripts)\/.*(?<!\.test\.ts)$/.test(relative(result.filePath)) && new RegExp(`\\b${KEY}`).test(sourceOf(result)))
+      .filter((result) => /^(?!tests\/).*(?<!\.test\.ts)$/.test(relative(result.filePath)) && new RegExp(`\\b${KEY}`).test(sourceOf(result)))
       .map((result) => relative(result.filePath))
       .sort();
-    expect(naming).toEqual(["scripts/check-live.mjs", "scripts/content-key.mjs", "src/lib/crypto/errors.ts", "src/lib/crypto/main-key.ts"]);
+    expect(naming).toEqual(["eslint-rules/content-key-read.mjs", "scripts/check-live.mjs", "scripts/content-key.mjs", "src/lib/crypto/errors.ts", "src/lib/crypto/main-key.ts"]);
     // errors.ts names it only inside its fixed log line, which the rule allows.
     expect(sourceOf(results.find((result) => relative(result.filePath) === "src/lib/crypto/errors.ts")!).match(new RegExp(`${KEY}\\w*`, "g"))).toEqual([KEY, CHECK]);
     // Only src/lib/crypto/ loads the reader, and it does, so the check above
-    // looked at something. This file is left out: its samples name the module.
+    // looked at something. This file and the rule are left out: they name the
+    // module without loading it.
     const loaders = results
       .filter((result) => /crypto\/main-key["'`]|\.\/main-key["'`]/.test(sourceOf(result)))
       .map((result) => relative(result.filePath))
-      .filter((file) => file !== "src/lib/crypto/content-key-rule.test.ts")
+      .filter((file) => file !== "src/lib/crypto/content-key-rule.test.ts" && file !== "eslint-rules/content-key-read.mjs")
       .sort();
     expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/main-key.test.ts"]);
     // Lints the whole tree, which takes longer than the default 5 seconds on a slow machine.

@@ -3,14 +3,15 @@ import path from "node:path";
 import { resolveSpecifier, staticString, toPosix } from "./service-client-import.mjs";
 
 // The content main key is read in one place, src/lib/crypto/main-key.ts
-// (USE-134, threat 209). This rule refuses, under src/ and scripts/:
+// (USE-134, threat 209). This rule refuses, in every file outside tests/:
 //
 //   * the names of its settings, CONTENT_KEY and anything that starts with it
 //     such as CONTENT_KEY_CHECK, written as a name, a string or a template
 //     part: `process.env.CONTENT_KEY`, `process.env["CONTENT_KEY"]`,
 //     `env[`CONTENT_KEY`]`, `const { CONTENT_KEY } = process.env`. A string
 //     is refused only when it is the name and nothing else, so a message
-//     that mentions the setting is not;
+//     that mentions the setting is not. Files outside src/ count too:
+//     next.config.ts can hand a value to every browser script through `env`;
 //
 // and, everywhere in the repository:
 //
@@ -33,7 +34,7 @@ import { resolveSpecifier, staticString, toPosix } from "./service-client-import
 const NAME = /^CONTENT_KEY[A-Z0-9_]*$/;
 const MAIN_KEY = "src/lib/crypto/main-key";
 const CRYPTO_DIRECTORY = "src/lib/crypto/";
-const NAMED_UNDER = ["src/", "scripts/"];
+const TESTS_DIRECTORY = "tests/";
 // Adding a file here gives it the main key. It needs an architect's plan.
 const NAME_FILES = new Set([
   "src/lib/crypto/main-key.ts",
@@ -67,7 +68,7 @@ const rule = {
     const file = toPosix(path.relative(root, context.filename));
     const fileDirectory = path.dirname(context.filename);
     const insideCrypto = file.startsWith(CRYPTO_DIRECTORY);
-    const namesChecked = NAMED_UNDER.some((directory) => file.startsWith(directory)) && !NAME_FILES.has(file);
+    const namesChecked = !file.startsWith(TESTS_DIRECTORY) && !NAME_FILES.has(file);
     const computedChecked = file.startsWith("src/") && !insideCrypto;
     const reported = new Set();
 

@@ -22,7 +22,7 @@
 // makes with the app's code.
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fchmodSync, ftruncateSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, ftruncateSync, openSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -95,22 +95,49 @@ export function paperBlocks(keyText) {
 
 class Refused extends Error {}
 
+/**
+ * A folder's path as the system gives it: links followed and, on a disk that
+ * ignores case such as macOS's default, each name spelt as stored. The
+ * JavaScript realpathSync keeps the capitals as they were typed.
+ */
+const canonical = (folder) => realpathSync.native(folder);
+
 /** Where a path really is, its folder's links followed. The folder must exist. */
 function realTarget(target) {
   const absolute = path.resolve(target);
   let folder;
   try {
-    folder = realpathSync(path.dirname(absolute));
+    folder = canonical(path.dirname(absolute));
   } catch {
     throw new Refused(`The folder for ${absolute} does not exist.`);
   }
   return path.join(folder, path.basename(absolute));
 }
 
-/** Whether a resolved path is the repository's folder or inside it. */
+/** Whether `at` is the same folder on disk. A path that cannot be looked at is not. */
+function isFolder(at, folder) {
+  try {
+    const found = statSync(at, { bigint: true });
+    return found.dev === folder.dev && found.ino === folder.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a path is the repository's folder or inside it. Decided by what the
+ * disk holds, not by how the path is written: the path and each folder above
+ * it are compared with the repository's folder by device and inode, so other
+ * capitals, another Unicode form, a link or a second mount of the folder are
+ * all still inside. A folder that cannot be looked at cannot be written
+ * beneath either.
+ */
 export function insideRepository(resolved, root = ROOT) {
-  const relative = path.relative(realpathSync(root), resolved);
-  return relative === "" || !(relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative));
+  const repository = statSync(root, { bigint: true });
+  for (let at = path.resolve(resolved); ; at = path.dirname(at)) {
+    if (isFolder(at, repository)) return true;
+    if (path.dirname(at) === at) return false;
+  }
 }
 
 /** Write a new file that only its owner can read. Never over a file that is there. */
@@ -188,7 +215,7 @@ function makeNew(options, { log, root, now }) {
   if (options.madeUp) {
     if (options.id !== null) throw new Refused("A made-up key always has the id k0.");
     const made = madeUpContentKey();
-    const envLocal = path.join(realpathSync(root), ".env.local");
+    const envLocal = path.join(canonical(root), ".env.local");
     if (target === envLocal && existsSync(target)) {
       rewrite(target, fillIn(readFileSync(target, "utf8"), { [KEY_NAME]: made.key, [CHECK_NAME]: made.check }));
     } else {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -18,6 +18,16 @@ let errors: string[];
 
 const run = (argv: string[], options: { root?: string; env?: Record<string, string | undefined> } = {}) =>
   main(argv, { log: (line: string) => out.push(line), error: (line: string) => errors.push(line), now: () => new Date("2026-12-10T08:00:00Z"), ...options });
+
+/**
+ * The path with the capitals of its last name swapped: `repository` becomes
+ * `REPOSITORY`. A disk that ignores case, such as macOS's default, finds the
+ * same folder under it.
+ */
+const otherCase = (file: string) =>
+  path.join(path.dirname(file), [...path.basename(file)].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join(""));
+
+const TELLS_CAPITALS_APART = "this disk tells capitals apart, so no other spelling of the path reaches the folder";
 
 /** The settings a key file holds, as `{ CONTENT_KEY, CONTENT_KEY_CHECK }`. */
 function settingsIn(file: string): Record<string, string> {
@@ -102,6 +112,31 @@ describe("pnpm content-key:new", () => {
     expect(existsSync(file) ? readFileSync(file, "utf8") : null).toBe(before);
   });
 
+  // The repository here is a made-up one in the temporary folder, so a
+  // failure writes nothing into the real one.
+  it("refuses the repository spelt with other capitals, which the disk reads as the same folder", ({ skip }) => {
+    const spelt = otherCase(fakeRepository);
+    skip(!existsSync(spelt), TELLS_CAPITALS_APART);
+    expect(run(["new", "--out", path.join(spelt, "content-key.txt")], { root: fakeRepository })).toBe(1);
+    expect(errors.join("\n")).toContain("must not be written inside the repository");
+    // A folder inside it, and the name of the made-up key's one allowed file spelt otherwise too.
+    mkdirSync(path.join(fakeRepository, "scripts"));
+    expect(run(["new", "--out", path.join(spelt, "SCRIPTS", "content-key.txt")], { root: fakeRepository })).toBe(1);
+    expect(run(["new", "--made-up", "--out", path.join(spelt, "key.env")], { root: fakeRepository })).toBe(1);
+    expect(run(["new", "--made-up", "--out", path.join(spelt, ".ENV.LOCAL")], { root: fakeRepository })).toBe(1);
+    expect(readdirSync(fakeRepository, { recursive: true })).toEqual(["scripts"]);
+    expect(out).toEqual([]);
+  });
+
+  it("knows the real repository however its folder's name is spelt", ({ skip }) => {
+    const spelt = otherCase(repository);
+    skip(spelt === repository || !existsSync(spelt), TELLS_CAPITALS_APART);
+    expect(insideRepository(spelt)).toBe(true);
+    expect(insideRepository(path.join(spelt, "content-key.txt"))).toBe(true);
+    expect(insideRepository(path.join(spelt, "scripts", "content-key.txt"))).toBe(true);
+    expect(insideRepository(`${spelt}-copy/content-key.txt`)).toBe(false);
+  });
+
   it("refuses a folder that does not exist, and a command it does not know", () => {
     expect(run(["new", "--out", path.join(folder, "no-such-folder", "key.txt")])).toBe(1);
     expect(run(["new"])).toBe(1);
@@ -152,6 +187,16 @@ describe("pnpm content-key:new --made-up", () => {
     expect(run(["new", "--made-up", "--out", envLocal()], { root: fakeRepository })).toBe(1);
     expect(readFileSync(envLocal(), "utf8")).toBe(kept);
     expect(() => fillIn("CONTENT_KEY=\nCONTENT_KEY=\n", { CONTENT_KEY: "k0.x" })).toThrow("more than once");
+  });
+
+  it("fills in .env.local however the repository's folder is spelt", ({ skip }) => {
+    const spelt = otherCase(fakeRepository);
+    skip(!existsSync(spelt), TELLS_CAPITALS_APART);
+    writeFileSync(envLocal(), "CONTENT_KEY=\nCONTENT_KEY_CHECK=\n");
+    expect(run(["new", "--made-up", "--out", path.join(spelt, ".env.local")], { root: fakeRepository })).toBe(0);
+    const settings = settingsIn(envLocal());
+    expect(keyMatchesCheck(settings.CONTENT_KEY, settings.CONTENT_KEY_CHECK)).toBe(true);
+    expect(readdirSync(fakeRepository)).toEqual([".env.local"]);
   });
 
   it("writes nowhere else inside the repository, and refuses an id", () => {
