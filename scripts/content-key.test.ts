@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { fillIn, insideRepository, keyMatchesCheck, main, makeContentKey, paperBlocks } from "./content-key.mjs";
 
@@ -95,21 +95,38 @@ describe("pnpm content-key:new", () => {
     expect(errors.join("\n")).toContain("never writes over a file");
   });
 
+  // The repository in these is the made-up one in the temporary folder, so a
+  // check that fails writes its key there, never into the real checkout,
+  // where it would be one `git add -A` away from a commit.
   it.each([
-    ["the repository's own folder", () => path.join(repository, "content-key.txt")],
-    ["a folder inside it", () => path.join(repository, "scripts", "content-key.txt")],
-    ["its .env.local", () => path.join(repository, ".env.local")],
+    ["the repository's own folder", () => path.join(fakeRepository, "content-key.txt")],
+    ["a folder inside it", () => {
+      mkdirSync(path.join(fakeRepository, "scripts"));
+      return path.join(fakeRepository, "scripts", "content-key.txt");
+    }],
+    ["its .env.local", () => path.join(fakeRepository, ".env.local")],
     ["a link that leads into it", () => {
       const link = path.join(folder, "looks-outside");
-      symlinkSync(repository, link);
+      symlinkSync(fakeRepository, link);
       return path.join(link, "content-key.txt");
     }],
   ])("refuses a real key in %s, where it could be committed", (_name, target) => {
     const file = target();
-    const before = existsSync(file) ? readFileSync(file, "utf8") : null;
-    expect(run(["new", "--out", file])).toBe(1);
+    const before = readdirSync(fakeRepository, { recursive: true }).sort();
+    expect(run(["new", "--out", file], { root: fakeRepository })).toBe(1);
     expect(errors.join("\n")).toContain("must not be written inside the repository");
-    expect(existsSync(file) ? readFileSync(file, "utf8") : null).toBe(before);
+    expect(readdirSync(fakeRepository, { recursive: true }).sort()).toEqual(before);
+    expect(out).toEqual([]);
+  });
+
+  // The real repository, found as the owner's run finds it, from where the
+  // script is. Each path is a folder that is there, so nothing can be written
+  // even with the check gone: the test then fails on the message alone.
+  it("refuses the real repository, which it finds from where it is", () => {
+    for (const file of [repository, path.join(repository, "scripts")]) expect(run(["new", "--out", file])).toBe(1);
+    expect(errors).toHaveLength(2);
+    for (const line of errors) expect(line).toContain("must not be written inside the repository");
+    expect(out).toEqual([]);
   });
 
   // The repository here is a made-up one in the temporary folder, so a
@@ -227,5 +244,131 @@ describe("pnpm content-key:check", () => {
     expect(run(["check"], { env })).toBe(1);
     expect(out).toEqual(["no match"]);
     expect(errors).toEqual([]);
+  });
+});
+
+// The owner follows the README's upgrade note before the pull request merges,
+// from a checkout of main. Main has neither the scripts this version adds nor
+// its migration, so every step that needs one must run from the pull
+// request's branch. QA's round 2 found step 1 sending the owner to make the
+// key with a script that main does not have.
+describe("the README's upgrade note for USE-134, followed from main", () => {
+  type Checkout = "main" | "branch";
+  type Run = { step: string; command: string; script: string | null; on: Checkout };
+
+  const BRANCH = "origin/use-134-content-keys";
+  const ADDED = ["content-key:new", "content-key:check"];
+  // The sections the note sends the owner to, by the name it gives them.
+  const SECTIONS: Record<string, string> = { '"The content key"': "### The content key" };
+  const readme = readFileSync(path.join(repository, "README.md"), "utf8").split("\n");
+  const scripts = Object.keys(JSON.parse(readFileSync(path.join(repository, "package.json"), "utf8")).scripts);
+  const fence = (line: string) => /^\s*```(\S*)\s*$/.exec(line);
+
+  /** A section's lines, from its heading to the next heading of its level or above. */
+  function section(heading: string): string[] {
+    const start = readme.indexOf(heading);
+    if (start < 0) throw new Error(`The README has no heading ${heading}.`);
+    const level = heading.indexOf(" ");
+    const found: string[] = [];
+    let fenced = false;
+    for (const line of readme.slice(start + 1)) {
+      if (!fenced && /^#+ /.test(line) && line.indexOf(" ") <= level) break;
+      if (fence(line)) fenced = !fenced;
+      found.push(line);
+    }
+    return found;
+  }
+
+  /** A section's numbered steps, by number: each step's own line and the lines indented under it. */
+  function steps(lines: string[]): Map<string, string[]> {
+    const found = new Map<string, string[]>();
+    let current: string[] | null = null;
+    let fenced = false;
+    for (const line of lines) {
+      const numbered = fenced ? null : /^(\d+)\. /.exec(line);
+      if (numbered) found.set(numbered[1], (current = [line]));
+      else if (!fenced && /^\S/.test(line)) current = null;
+      else current?.push(line);
+      if (fence(line)) fenced = !fenced;
+    }
+    return found;
+  }
+
+  /**
+   * Follows a section's steps in order, from a checkout of main: each command
+   * of their shell blocks, and the steps of another section where a step sends
+   * the owner there, as in `steps 2 to 4 of "The content key"`.
+   */
+  function follow(heading: string) {
+    let on: Checkout = "main";
+    const runs: Run[] = [];
+    const leftOnBranch: string[] = [];
+
+    const command = (step: string, text: string) => {
+      // Settings given before a command, as in `NAME=value pnpm …`, are not part of it.
+      const words = text.replace(/^(?:[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*/, "").split(/\s+/);
+      if (words[0] === "git" && ["switch", "checkout"].includes(words[1])) {
+        const to = words.slice(2).join(" ");
+        if (to === `--detach ${BRANCH}`) on = "branch";
+        else if (to === "main") on = "main";
+        else throw new Error(`Step ${step} switches to ${to}, which this test does not know.`);
+      } else if (words[0] === "pnpm" && words[1] !== "install") {
+        runs.push({ step, command: words.join(" "), script: words[1] === "exec" ? null : words[1], on });
+      }
+    };
+
+    const walk = (step: string, lines: string[], depth: number) => {
+      if (depth > 2) throw new Error(`Step ${step} sends the owner round in a circle.`);
+      let shell: boolean | null = null;
+      for (const line of lines) {
+        const marker = fence(line);
+        if (marker && shell === null) shell = /^(sh|bash|shell|zsh)$/.test(marker[1]);
+        else if (marker) {
+          // Each block is run on its own, so it must leave the checkout on main.
+          if (on !== "main") leftOnBranch.push(step);
+          shell = null;
+        } else if (shell) {
+          for (const part of line.split(/&&|\|\||[;|]/)) if (part.trim()) command(step, part.trim());
+        } else if (shell === null) {
+          for (const [, first, last = first, name] of line.matchAll(/\bsteps? (\d+)(?: to (\d+))? of ("[^"]+")/g)) {
+            if (!SECTIONS[name]) throw new Error(`Step ${step} sends the owner to ${name}, which this test does not follow.`);
+            const theirs = steps(section(SECTIONS[name]));
+            for (let n = Number(first); n <= Number(last); n += 1) {
+              const sent = theirs.get(String(n));
+              if (!sent) throw new Error(`${name} has no step ${n}.`);
+              walk(`${step}, then ${name} ${n}`, sent, depth + 1);
+            }
+          }
+        }
+      }
+    };
+
+    for (const [n, lines] of steps(section(heading))) walk(n, lines, 0);
+    return { runs, leftOnBranch };
+  }
+
+  let followed: ReturnType<typeof follow>;
+  beforeAll(() => {
+    followed = follow("### USE-134: each account gets its own content key");
+  });
+
+  it("knows the scripts this version adds", () => {
+    for (const script of ADDED) expect(scripts).toContain(script);
+  });
+
+  it("runs each script on a checkout that has it", () => {
+    const has: Record<Checkout, string[]> = { main: scripts.filter((script) => !ADDED.includes(script)), branch: scripts };
+    expect(followed.runs.filter(({ script, on }) => script !== null && !has[on].includes(script))).toEqual([]);
+  });
+
+  it("makes the key and applies the migration from the pull request's branch, once each", () => {
+    expect(followed.runs.filter(({ script, command }) => script === "content-key:new" || command.startsWith("pnpm exec supabase db push"))).toEqual([
+      { step: "1", command: "pnpm content-key:new --out ~/tuckaway-content-key.txt", script: "content-key:new", on: "branch" },
+      { step: "2", command: "pnpm exec supabase db push --remote", script: null, on: "branch" },
+    ]);
+  });
+
+  it("puts the checkout back on main at the end of every command block", () => {
+    expect(followed.leftOnBranch).toEqual([]);
   });
 });

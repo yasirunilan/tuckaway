@@ -418,7 +418,7 @@ Each account has its own key for its saved content, made the first time it saves
 
 **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, from the day content is encrypted (USE-137). Nobody can recover it**: not you, not Supabase, not Vercel, not the code. A Sensitive setting on Vercel cannot be read back, so the setting is not a copy.
 
-Make the key on your own computer, never on a server, and set it before you deploy a version that has it:
+Make the key on your own computer, never on a server, and set it before you deploy a version that has it. While this version is still a pull request, `main` has no `pnpm content-key:new`: make the key from the pull request's branch, as the upgrade note "USE-134" says.
 
 1. **Make it.** In your checkout, run:
    ```sh
@@ -919,7 +919,11 @@ Newest first.
 
 **Only the owner makes the key and applies `20261210100000_account_keys.sql` to the hosted project,** after `20261210090000_images_through_the_app.sql`. The migration adds `account_keys`, one row per account holding its key wrapped, and the three functions that make a key once: for a session, for a capture token's owner and for a running job's user. Nothing is encrypted yet (USE-137). Do these in this order; until the last step, the running app is not affected:
 
-1. **Make the key, keep two offline copies, and set both settings on Vercel** for Production only: steps 1 to 4 of "The content key". The running app does not read them yet. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, once content is encrypted. Nobody can recover it.**
+1. **Make the key from the pull request's branch, keep two offline copies, and set both settings on Vercel** for Production only. `main` has no `pnpm content-key:new` until the pull request merges, so make the key from the branch, without changing your own checkout, from the repository's folder on your computer:
+   ```sh
+   git fetch origin && git switch --detach origin/use-134-content-keys && pnpm install && pnpm content-key:new --out ~/tuckaway-content-key.txt && git switch main && pnpm install
+   ```
+   The line writes the key file, prints its path and the check value (never the key), and puts your checkout back on `main`. If the line stops with an error, your checkout may still be on the branch: run `git switch main && pnpm install` before you go on. Then do steps 2 to 4 of "The content key": two offline copies, both settings on Vercel, and deleting the file. The running app does not read the settings yet. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, once content is encrypted. Nobody can recover it.**
 2. **Apply the migration from the pull request's branch before it merges,** without changing your own checkout, from the repository's folder on your computer:
    ```sh
    git fetch origin && git switch --detach origin/use-134-content-keys && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
