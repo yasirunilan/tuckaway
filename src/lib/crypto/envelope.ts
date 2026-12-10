@@ -9,8 +9,8 @@ import { createCipheriv, createDecipheriv, randomBytes, type KeyObject } from "n
 //
 // 29 bytes longer than what it holds. 0x01 names this cipher and layout; any
 // other first byte is reserved and never opens. Every value gets a fresh
-// random 12-byte IV (GCM's nonce). The associated data names what the value
-// is and whose, so a value moved anywhere else does not open (./fields.ts).
+// random 12-byte IV. The associated data names what the value is and whose,
+// so a value moved anywhere else does not open (./fields.ts).
 
 export const ENVELOPE_VERSION = 0x01;
 export const IV_BYTES = 12;
