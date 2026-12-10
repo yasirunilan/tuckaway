@@ -122,12 +122,18 @@ type Props = {
   owner: string;
   started: Started;
   onImportMore(): void;
+  /**
+   * The import is over for this page (USE-149): the person ended it with
+   * "Done" or "Go to your items", or a limit stopped it and the device's
+   * record carries it on. The page is not shown again as it is now.
+   */
+  onOver(): void;
   /** The daily AI ceiling as the page last heard it (USE-38); each check brings it again. */
   budget?: BudgetStatus | null;
   serverNow?: number;
 };
 
-export function BatchView({ owner, started, onImportMore, budget: firstBudget = null, serverNow = 0 }: Props) {
+export function BatchView({ owner, started, onImportMore, onOver, budget: firstBudget = null, serverNow = 0 }: Props) {
   const router = useRouter();
   const [store] = useState(() => createImportStore(started.batch));
   const [driver] = useState(() =>
@@ -208,9 +214,10 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
       store.dispatch({ type: "resume" });
     }
     driver.start();
+    // On arrival, and each time the router shows the page again (USE-149).
+    heading.current?.focus({ preventScroll: true });
     if (!announcedStart.current) {
       announcedStart.current = true;
-      heading.current?.focus({ preventScroll: true });
       announce(`Import started: ${images(store.get().entries.length)}.`);
     }
     const offline = () => store.dispatch({ type: "offline" });
@@ -277,6 +284,8 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
         focusHeading();
         break;
       case "limited": {
+        // Its end screen says to open Import and choose the same images: the page reads the record when shown again.
+        onOver();
         // The daily limit is a wait, said politely; the item limit asks the person to act.
         const end = limitEndOf(store.get(), Date.now());
         if (end?.kind === "daily") announce(end.announcement);
@@ -422,6 +431,7 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
   }
 
   function finish(to: "home" | "more") {
+    if (to === "home") onOver();
     void dropRecord().then(() => (to === "home" ? router.push("/") : onImportMore()));
   }
 
@@ -514,7 +524,15 @@ export function BatchView({ owner, started, onImportMore, budget: firstBudget = 
         ) : null}
         {phase === "cancelled" || (phase === "finished" && counts.failed === 0) ? (
           <>
-            <Link href="/" prefetch={false} onClick={() => void dropRecord()} className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}>
+            <Link
+              href="/"
+              prefetch={false}
+              onClick={() => {
+                onOver();
+                void dropRecord();
+              }}
+              className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}
+            >
               Go to your items
             </Link>
             <Button variant="outlined" onClick={() => finish("more")} className={BUTTON_WIDTH}>

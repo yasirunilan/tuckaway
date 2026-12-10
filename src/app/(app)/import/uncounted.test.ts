@@ -242,7 +242,7 @@ const recordOf = (total: number, saved = 0, over: Partial<ImportRecord> = {}): I
 describe("the analyze note while importing (USE-88, 1)", () => {
   const ANALYZED = { one: "This image will be sent to an AI provider to describe it for search.", many: "These images will be sent to an AI provider to describe them for search." };
   const NOT = { one: "Not analyzed. This image isn't sent to an AI provider, and search won't find it.", many: "Not analyzed. These images aren't sent to an AI provider, and search won't find them." };
-  const page = (batch: Batch) => text(createElement(BatchView, { owner: ALICE, started: { batch, files: batch.entries.map(() => null), note: null }, onImportMore() {} }));
+  const page = (batch: Batch) => text(createElement(BatchView, { owner: ALICE, started: { batch, files: batch.entries.map(() => null), note: null }, onImportMore() {}, onOver() {} }));
   const batchOf = (total: number, phase: Batch["phase"], skipAi = false, saved = 0): Batch => ({ ...newBatch(IMPORT, skipAi, DEC_6, entries(total, saved)), phase });
 
   for (const phase of ["running", "paused", "offline", "signed_out"] as const) {
@@ -416,7 +416,7 @@ describe("'Your last import didn't finish' (USE-88, 4)", () => {
 
 describe("other lines that send the owner to the same button (USE-88, 4)", () => {
   const signedOut = (total: number, saved = 0) =>
-    text(createElement(BatchView, { owner: ALICE, started: { batch: { ...newBatch(IMPORT, false, DEC_6, entries(total, saved)), phase: "signed_out" }, files: [], note: null }, onImportMore() {} }));
+    text(createElement(BatchView, { owner: ALICE, started: { batch: { ...newBatch(IMPORT, false, DEC_6, entries(total, saved)), phase: "signed_out" }, files: [], note: null }, onImportMore() {}, onOver() {} }));
 
   it("signed out: 'choose the same image' for 1, today's line for 2", () => {
     expect(signedOut(1)).toContain(">0 of 1 saved. Sign in again, then open Import and choose the same image to carry on.</p>");

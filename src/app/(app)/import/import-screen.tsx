@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
@@ -149,17 +149,31 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const summary = useRef<HTMLParagraphElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const focusNext = useRef<"heading" | "summary" | null>("heading");
-  // The owner whose record the page was drawn from.
+  // The owner whose record the page was drawn from, or null until it is read.
   const readFor = useRef<string | null>(null);
+  // The import on this page is over: the person ended it ("Done", "Go to
+  // your items"), or a limit stopped it and the device's record carries it
+  // on. The page starts again once it is hidden (below).
+  const over = useRef(false);
+
+  // The router keeps a page that is left, hidden, and shows the same one
+  // again on Back, Forward or a link (USE-149). It comes back as it was left
+  // only while it holds the person's place: images chosen, or an import that
+  // started, running, paused or showing its summary. Start and "Your last
+  // import didn't finish" show what the device's record says, which another
+  // tab, or a day passing, may have changed.
+  const keepsPlace = useEffectEvent(() => (view.kind === "start" && view.chosen !== null) || view.kind === "rechosen" || view.kind === "batch" || view.kind === "account_changed");
 
   // The device's record: another account's goes (threat 106), and this
-  // account's unfinished import, if any, is offered. Once for the page: the
-  // router keeps a page that is left, hidden, and runs this again when it
-  // shows it on Back, Forward or a link, and that page must still be the one
-  // that was left, with its chosen images or its running import (USE-149).
-  // A read that a hide cut short is made again.
+  // account's unfinished import, if any, is offered. On arrival, and each
+  // time the page is shown again unless it keeps the person's place. A read
+  // that a hide cut short is made again.
   useEffect(() => {
-    if (readFor.current === owner) return;
+    if (readFor.current === owner && keepsPlace()) {
+      // As on arrival. The batch's own heading takes focus in BatchView.
+      heading.current?.focus({ preventScroll: true });
+      return;
+    }
     let live = true;
     void (async () => {
       await clearOtherImportRecords(owner);
@@ -180,6 +194,20 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       live = false;
     };
   }, [owner]);
+
+  // An import that is over is not shown again: as the router hides the page,
+  // it goes back to loading, so it reads the device's record when shown, as on
+  // arrival (USE-149). After "Done" that is Start; after a limit, "Your last
+  // import didn't finish", whose "Choose the same images" carries it on. In a
+  // layout effect's clean-up, so the old end screen is never drawn again.
+  useLayoutEffect(
+    () => () => {
+      if (!over.current) return;
+      over.current = false;
+      setView({ kind: "loading" });
+    },
+    [],
+  );
 
   // Focus moves after the page it belongs to is drawn.
   useEffect(() => {
@@ -319,8 +347,13 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         budget={budget}
         serverNow={serverNow}
         onImportMore={() => {
+          // Ended here, not by leaving: the Start shown now is this visit's.
+          over.current = false;
           focusNext.current = "heading";
           setView({ kind: "start", chosen: null });
+        }}
+        onOver={() => {
+          over.current = true;
         }}
       />
     );
@@ -373,6 +406,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
               setView({ kind: "start", chosen: { files: view.files, choice: classifyChoice(view.files) } });
             }}
             onDone={() => {
+              over.current = true;
               void dropRecord(record.importId).then(() => router.push("/"));
             }}
           />

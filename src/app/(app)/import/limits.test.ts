@@ -145,7 +145,7 @@ describe("the end state when a limit stops the import", () => {
     const entries = files(4).map((file, index) => entryFor(file, `44444444-4444-4444-8444-${String(index).padStart(12, "0")}`));
     const batch = [...send(0)].reduce(batchReducer, newBatch(IMPORT, true, NOW, entries, false, stop));
     expect(batch.phase).toBe("limited");
-    return text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, onImportMore() {}, serverNow: NOW }));
+    return text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, onImportMore() {}, onOver() {}, serverNow: NOW }));
   };
 
   it("today's limit: Done for today, the counts, and only 'Go to your items', which keeps the device's record", () => {
@@ -171,7 +171,7 @@ describe("the end state when a limit stops the import", () => {
     const refused: BatchAction = { type: "limit", index: 1, stop: { outcome: "storage_full", limitBytes: 25 * 1024 * 1024 } };
     const batch = [...send(0), { type: "preparing", index: 1 } as const, { type: "uploading", index: 1 } as const, refused].reduce(batchReducer, newBatch(IMPORT, true, NOW, entries, false));
     expect(batch.phase).toBe("limited");
-    const html = text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, onImportMore() {}, serverNow: NOW }));
+    const html = text(createElement(BatchView, { owner: OWNER, started: { batch, files: files(4) }, onImportMore() {}, onOver() {}, serverNow: NOW }));
     expect(html).toContain(">Stopped</span>");
     expect(html).toContain(">1 of 4 imported</h1>");
     expect(html).toContain("There isn't enough space left for images, so the other 3 weren't imported.");

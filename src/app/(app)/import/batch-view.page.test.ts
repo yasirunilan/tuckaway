@@ -37,7 +37,7 @@ const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array
 const files = [1, 2].map((n) => new File([new Uint8Array([n])], `shot-${n}.png`, { type: "image/png", lastModified: n }));
 // A "don't analyze" batch: nothing asks the server how reading goes.
 const started = { batch: newBatch(IMPORT_ID, true, NOW, files.map((file, n) => entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`))), files, note: null };
-const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(BatchView, { owner: OWNER, started, onImportMore() {}, budget: null, serverNow: NOW }));
+const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, budget: null, serverNow: NOW }));
 
 const status = () => document.querySelector('p[role="status"]')!.textContent;
 const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
