@@ -20,6 +20,10 @@ next-env.d.ts
 .vercel/
 supabase/.temp/
 supabase/.branches/
+# Supabase CLI 3 keeps a project's state in .supabase/, its link among it.
+# Its experimental local stack, which CI's fixed ports rule out here, keeps its
+# stacks in ~/.supabase and adds its own files to supabase/.gitignore.
+.supabase/
 .DS_Store
 *.log
 
