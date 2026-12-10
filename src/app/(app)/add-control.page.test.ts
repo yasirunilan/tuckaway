@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
@@ -169,6 +169,9 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
   beforeEach(() => {
     closeRequests = 0;
   });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it("closes when the browser closes it for Escape, and opens again each time Save is pressed", async () => {
     const user = userEvent.setup();
@@ -244,7 +247,6 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     expect(sheet().open).toBe(true);
     expect(field().value).toBe("a made-up note that failed");
     expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
-    vi.restoreAllMocks();
   });
 
   it("closed by Escape on a newer draft, brings back a failed save waiting its turn in the same sheet", () => {
@@ -253,11 +255,11 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     expect(field().value).toBe("a newer made-up note");
     // The same sheet stays open: it is not closed and opened again.
     const dialog = sheet();
-    const changes: boolean[] = [];
-    const watch = new MutationObserver(() => changes.push(dialog.open));
+    const watch = new MutationObserver(() => {});
     watch.observe(dialog, { attributes: true, attributeFilter: ["open"] });
 
     closeRequest();
+    const changes = watch.takeRecords();
     watch.disconnect();
     expect(dialog.open).toBe(true);
     expect(changes).toEqual([]);
