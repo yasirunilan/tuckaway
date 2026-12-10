@@ -2,13 +2,14 @@ import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { GUESS_UNITS, repeatTo } from "../../../../tests/fixtures/word-cases";
 import { toLexemes } from "./english";
 
 // The largest page text a link may keep (item_content.extracted_text).
 const LONGEST_TEXT = 200_000;
 
 /** The text repeated and cut to exactly the longest allowed length. */
-const fill = (text: string): string => text.repeat(Math.ceil(LONGEST_TEXT / text.length)).slice(0, LONGEST_TEXT);
+const fill = (text: string): string => repeatTo(text, LONGEST_TEXT);
 
 /** The median time of five runs, after one to warm up. */
 function medianMs(text: string): number {
@@ -35,20 +36,11 @@ describe("cutting the longest page text", () => {
   });
 
   // Text that makes the parser look ahead and back: hosts, numbers,
-  // hyphens, tags and links that never finish. Anything slower than linear
-  // would show here.
-  it.each([
-    ["a.a.a.", "a."],
-    ["1-1-1-", "1-"],
-    ["-a-a-a", "-a"],
-    ["<a<a<a", "<a"],
-    ["http://http://", "http://"],
-    ["a@a@a@", "a@"],
-    ["&#x&#x", "&#x"],
-    ["/./././", "/."],
-    ["1.1.1.1", "1."],
-    ["a-1-a-1", "a-1-"],
-  ])("takes under 300 ms for %s…", (_name, unit) => {
+  // hyphens, tags, links and addresses that never finish. Postgres takes time
+  // in the square of the length on "/.", "a-1-" and "a1@"; anything slower
+  // than linear would show here, and a chain of guesses too deep for the
+  // stack would throw.
+  it.each(GUESS_UNITS)("takes under 300 ms for %s repeated", (unit) => {
     expect(medianMs(fill(unit))).toBeLessThan(300);
   });
 });

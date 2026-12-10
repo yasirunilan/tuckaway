@@ -64,10 +64,12 @@ select c, flags, lower
  * version, the database's locale, and a SHA-256 of the same rows as
  * CHAR_ROWS_SQL. When it differs from CHAR_TABLE_DIGEST in char-table.ts, the
  * hosted database cuts some words outside ASCII differently from the local
- * stack. It reads no saved content. About 10 seconds on the local stack.
- * The locale column is read by name, so the query also works where it is
- * called daticulocale (Postgres 15 and 16). The README gives the query for the
- * owner to paste; a unit test keeps the two the same.
+ * stack. The last column says whether the database keeps a word of exactly
+ * 2,047 bytes, which Postgres 17.12 does and the app's cutter, like the
+ * local stack's 17.6, does not. It reads no saved content. About 10 seconds
+ * on the local stack. The locale column is read by name, so the query also
+ * works where it is called daticulocale (Postgres 15 and 16). The README
+ * gives the query for the owner to paste; a unit test keeps the two the same.
  */
 export const CHAR_TABLE_CHECK_SQL = `${PROBE}
 select pg_catalog.current_setting('server_version') as postgres,
@@ -80,6 +82,8 @@ select pg_catalog.current_setting('server_version') as postgres,
        (select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
                  pg_catalog.string_agg(c || ':' || flags || ':' || lower, ',' order by c), 'UTF8')), 'hex')
           from classes
-         where flags <> 0 or lower <> c) as char_table_digest
+         where flags <> 0 or lower <> c) as char_table_digest,
+       -- Postgres 17.12 keeps a word of exactly 2,047 bytes; earlier releases leave it out.
+       pg_catalog.length(pg_catalog.to_tsvector('simple', pg_catalog.repeat('a', 2047))) = 1 as keeps_2047_byte_word
   from pg_catalog.pg_database as d
  where d.datname = pg_catalog.current_database()`;

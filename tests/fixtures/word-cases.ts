@@ -80,6 +80,54 @@ export const EDGE_TEXTS: readonly string[] = [
   Array.from({ length: 20000 }, (_, i) => ["alpha", "beta", "the", "gamma"][i % 4]).join(" "),
 ];
 
+/**
+ * Short units that, repeated, make the parser guess far ahead and go back:
+ * hosts, numbers, hyphens, tags, paths, links and addresses that never
+ * finish. Postgres takes time in the square of the length on "/.", "a-1-"
+ * and "a1@", and on "a1@", "x@1" and "@1a" it goes one level deeper for each
+ * "@" (docs/THREAT_MODEL.md). speed.test.ts times each at 200,000
+ * characters; GUESS_TEXTS holds them at a length Postgres cuts quickly.
+ */
+export const GUESS_UNITS: readonly string[] = [
+  "a.", "1-", "-a", "<a", "http://", "a@", "&#x", "/.", "1.", "a-1-", "~/", "a_1_", "x.y-z/", "a1@", "x@1", "@1a", "a.b@", "@@",
+];
+
+/** `unit` repeated, cut to `length` characters. */
+export function repeatTo(unit: string, length: number): string {
+  return unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+}
+
+/**
+ * Each guess unit at 4,000 characters, which Postgres cuts in well under a
+ * second. Not in the digest of version.test.ts, which was taken before these
+ * were added; the parity test compares them with Postgres.
+ */
+export const GUESS_TEXTS: readonly string[] = GUESS_UNITS.map((unit) => repeatTo(unit, 4000));
+
+/**
+ * Chains of addresses that end in a real one, "a1@a1@…a1@b.cd": only the
+ * last "@" starts a host, and the chain of second parsers that reaches it is
+ * as deep as the count. Counts around 64, where the memo stops a chain and
+ * starts it again (HOST_DEPTH in parser.ts), and past it.
+ */
+export const CHAIN_TEXTS: readonly string[] = [1, 63, 64, 65, 127, 128, 129, 1000].map((count) => "a1@".repeat(count) + "b.cd");
+
+/**
+ * 3,500 "a1@": a chain of second parsers deeper than the parser without its
+ * memo can follow in Node's default stack, which Postgres still cuts (in
+ * about 1.4 s).
+ */
+export const DEEP_TEXT = "a1@".repeat(3500);
+
+/**
+ * Words at the lexeme length limit: "Ⱥ" is 2 bytes and its lower case "ⱥ"
+ * 3, so these words of 1,364 and 1,365 bytes make lexemes of 2,046 and
+ * 2,047 bytes, the longest a tsvector holds. One more "Ⱥ" makes a lexeme
+ * Postgres 17.11 and later leave out, and on which 17.6 crashes, so that
+ * case is only in english.test.ts.
+ */
+export const LIMIT_TEXTS: readonly string[] = ["Ⱥ".repeat(682), "Ⱥ".repeat(682) + "a later"];
+
 /** Characters for the random snippets: ones that steer the parser, and letters from several scripts. */
 const SNIPPET_ALPHABET = [
   ..."abcxyzAEXeE",

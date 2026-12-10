@@ -33,8 +33,20 @@ import { STOP_WORDS } from "./stopwords";
 const STEMMED = new Set([ASCIIWORD, WORD_T, ASCIIHWORD, HWORD, ASCIIPARTHWORD, PARTHWORD]);
 const SIMPLE = new Set([NUMWORD, NUMHWORD, NUMPARTHWORD, EMAIL, URL_T, HOST, URLPATH, FILEPATH, VERSIONNUMBER, SIGNEDINT, UNSIGNEDINT, DECIMAL_T, SCIENTIFIC]);
 
-/** A token of this many UTF-8 bytes or more is dropped, with no position (MAXSTRLEN). */
+/**
+ * A token of this many UTF-8 bytes or more is dropped, with no position
+ * (MAXSTRLEN, as Postgres 17.6 to 17.11 compare it). Postgres 17.12 keeps a
+ * token of exactly 2,047 bytes; see "Word cutter in the app" in
+ * docs/ARCHITECTURE.md.
+ */
 const MAX_WORD_BYTES = 2047;
+/**
+ * A lexeme of more than this many bytes is left out, but its word keeps its
+ * position (ts_parse.c from Postgres 17.11). Lower-casing can make a word
+ * longer: "Ⱥ" (2 bytes) becomes "ⱥ" (3). Postgres 17.6, on the local stack,
+ * stops with a server crash on such a word instead.
+ */
+const MAX_LEXEME_BYTES = 2047;
 /** A word longer than this, in UTF-8 bytes, is lower-cased but not stemmed or checked against the stop words. */
 const MAX_STEMMED_BYTES = 1000;
 /** Positions above this are all stored as this (MAXENTRYPOS - 1). */
@@ -59,14 +71,16 @@ function utf8Length(text: string): number {
 /** A token that is dropped with no position. */
 const DROPPED = false;
 
-/** What one token becomes: its lexeme, null for a stop word (a position, no lexeme), or DROPPED. */
+/** What one token becomes: its lexeme, null for a stop word or a lexeme too long to keep (a position, no lexeme), or DROPPED. */
 function lexemeOf(stemmed: boolean, text: string): string | null | typeof DROPPED {
   const bytes = utf8Length(text);
   if (bytes >= MAX_WORD_BYTES) return DROPPED;
   const lower = lowerWord(text);
-  if (!stemmed || bytes > MAX_STEMMED_BYTES) return lower === "" ? null : lower;
-  if (lower === "" || STOP_WORDS.has(lower)) return null;
-  return stemEnglish(lower) || lower;
+  let lexeme: string;
+  if (!stemmed || bytes > MAX_STEMMED_BYTES) lexeme = lower;
+  else if (lower === "" || STOP_WORDS.has(lower)) return null;
+  else lexeme = stemEnglish(lower) || lower;
+  return lexeme === "" || utf8Length(lexeme) > MAX_LEXEME_BYTES ? null : lexeme;
 }
 
 const isIndexed = (type: number): boolean => STEMMED.has(type) || SIMPLE.has(type);

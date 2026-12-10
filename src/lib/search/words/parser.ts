@@ -5,11 +5,13 @@
  * the order of the tests in each are kept as they are there, under the same
  * names, so a later Postgres can be compared line by line.
  *
- * What differs is only how text is held: the C works on bytes and wide
+ * What differs is how text is held, and a memo. The C works on bytes and wide
  * characters side by side; this works on code points, so a position and a
  * length here count code points where the C keeps both counts. A character's
  * classes come from chars.ts, read from the database, as the C asks the C
- * library of the database's locale.
+ * library of the database's locale. The memo (see Memo below, and each part
+ * marked "Not in the C") keeps the parser linear where the C takes time in
+ * the square of the length, and gives the same tokens.
  *
  * Portions Copyright (c) 1996-2024, PostgreSQL Global Development Group
  * Portions Copyright (c) 1994, The Regents of the University of California
@@ -247,10 +249,39 @@ function newTParserPosition(prev: TParserPosition | null, events = 0): TParserPo
  * page text), and in practice a few bitmaps or none. A pushed position keeps
  * the points it passes until it pops: the first two in place, the rest in a
  * list, so a stack of guesses holds at most one number for each step taken.
+ *
+ * The memo also keeps p_ishost's answers (`hosts`). After an "@" in a word
+ * or a host, the parser asks a second parser whether a host follows; that
+ * parser, reading on, can reach the next "@" and ask a third, and so on. On
+ * text such as "a1@a1@a1@…" each "@" asks about every later one: Postgres
+ * takes time in the square of the length there, and goes one level deeper
+ * for each "@" until it stops with "stack depth limit exceeded" (between
+ * 48,000 and 60,000 characters in Postgres 17.6, with its default
+ * max_stack_depth of 2 MB). The answer depends only on where the second
+ * parser starts, so each is worked out once, when first asked, and kept: one
+ * number a character, made when the first is asked (800 KB for the longest
+ * page text). And no chain of second parsers goes deeper than HOST_DEPTH:
+ * the deepest one asked then is worked out first, from the top, and the
+ * chain is started again; it finds that answer known and goes on from it.
  */
 const FLAG_KEYS = 4;
 
-type Memo = { span: number; dead: (Uint8Array | undefined)[] } | null;
+type Memo = {
+  span: number;
+  dead: (Uint8Array | undefined)[];
+  /** p_ishost's answer at each position: 0 not yet known, -1 no host, else the host's length × 2 + its charlen. */
+  hosts: Int32Array | null;
+  /** How many second parsers of p_ishost are working, one inside another. */
+  depth: number;
+} | null;
+
+/** The most second parsers of p_ishost working one inside another (see Memo). */
+const HOST_DEPTH = 64;
+
+/* Thrown, and caught in hostAt, when a chain of second parsers is HOST_DEPTH deep. */
+class HostTooDeep {
+  constructor(readonly pos: number) {}
+}
 
 /* A point, as one number: which bitmap, and the position in it. */
 function memoKey(prs: TParser, memo: NonNullable<Memo>): number {
@@ -297,10 +328,10 @@ function TParserInit(chars: Int32Array, classes: Uint8Array, memo: Memo): TParse
   return { chars, classes, lenstr: chars.length, state: newTParserPosition(null), ignore: false, wanthost: false, c: 0, token: 0, lentoken: 0, type: 0, events: 0, memo };
 }
 
-/* A parser that starts at its original's current position, over the same text. */
-function TParserCopyInit(orig: TParser): TParser {
+/* A parser that starts at its original's current position, or at `pos`, over the same text. */
+function TParserCopyInit(orig: TParser, pos = orig.state.pos): TParser {
   const prs = TParserInit(orig.chars, orig.classes, orig.memo);
-  prs.state.pos = orig.state.pos;
+  prs.state.pos = pos;
   return prs;
 }
 
@@ -414,13 +445,62 @@ function p_isstophost(prs: TParser): boolean {
 
 const p_isignore: CharTest = (prs) => prs.ignore;
 
-function p_ishost(prs: TParser): boolean {
-  const tmpprs = TParserCopyInit(prs);
+/*
+ * Not in the C: the second parser of p_ishost, on its own, so that its answer
+ * can be kept (see Memo). -1 when no host starts at `pos`; else the host's
+ * length × 2 + the second parser's charlen.
+ */
+function secondParser(prs: TParser, pos: number): number {
+  const tmpprs = TParserCopyInit(prs, pos);
   tmpprs.wanthost = true;
-  if (TParserGet(tmpprs) && tmpprs.type === HOST) {
-    prs.state.pos += tmpprs.lentoken;
-    prs.state.lentoken += tmpprs.lentoken;
-    prs.state.charlen = tmpprs.state.charlen;
+  return TParserGet(tmpprs) && tmpprs.type === HOST ? tmpprs.lentoken * 2 + tmpprs.state.charlen : -1;
+}
+
+/* Not in the C: the second parser's answer, kept with the depth it may reach (see Memo). */
+function keepHost(prs: TParser, memo: NonNullable<Memo>, pos: number): void {
+  memo.depth++;
+  try {
+    memo.hosts![pos] = secondParser(prs, pos);
+  } finally {
+    memo.depth--;
+  }
+}
+
+/* Not in the C: p_ishost's answer at `pos`, worked out once (see Memo). */
+function hostAt(prs: TParser, pos: number): number {
+  const memo = prs.memo;
+  if (!memo) return secondParser(prs, pos);
+  const hosts = (memo.hosts ??= new Int32Array(memo.span));
+  if (hosts[pos] !== 0) return hosts[pos];
+  if (memo.depth > 0) {
+    // Asked inside a second parser: one level deeper, unless that is too deep.
+    if (memo.depth >= HOST_DEPTH) throw new HostTooDeep(pos);
+    keepHost(prs, memo, pos);
+    return hosts[pos];
+  }
+  // Asked by the parser itself. A chain too deep is left, its deepest answer
+  // worked out first, and the chain started again. Each position waits here
+  // at most once: a chain only asks about positions after its own start.
+  const waiting = [pos];
+  while (waiting.length > 0) {
+    const at = waiting[waiting.length - 1];
+    try {
+      if (hosts[at] === 0) keepHost(prs, memo, at);
+      waiting.pop();
+    } catch (error) {
+      if (!(error instanceof HostTooDeep)) throw error;
+      waiting.push(error.pos);
+    }
+  }
+  return hosts[pos];
+}
+
+function p_ishost(prs: TParser): boolean {
+  const found = hostAt(prs, prs.state.pos);
+  if (found >= 0) {
+    prs.state.pos += found >> 1;
+    prs.state.lentoken += found >> 1;
+    prs.state.charlen = found & 1;
     return true;
   }
   return false;
@@ -1375,7 +1455,7 @@ export function scanTokens(
   options: { memo?: boolean } = {},
 ): void {
   const { text, chars, classes, offsets } = codePoints(input);
-  const memo: Memo = options.memo === false ? null : { span: chars.length + 1, dead: [] };
+  const memo: Memo = options.memo === false ? null : { span: chars.length + 1, dead: [], hosts: null, depth: 0 };
   const prs = TParserInit(chars, classes, memo);
   while (TParserGet(prs)) {
     if (wanted(prs.type)) onToken(prs.type, text.slice(offsets[prs.token], offsets[prs.token + prs.lentoken]));

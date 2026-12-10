@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { EDGE_TEXTS, randomSnippets } from "../../../../tests/fixtures/word-cases";
-import { parseTokens, TOKEN_ALIAS } from "./parser";
+import { CHAIN_TEXTS, EDGE_TEXTS, GUESS_UNITS, randomSnippets, repeatTo } from "../../../../tests/fixtures/word-cases";
+import { NUMWORD, parseTokens, SPACE_T, TOKEN_ALIAS } from "./parser";
 
 /** Tokens as `alias:text`, the way ts_debug lists them. */
 const tokens = (text: string): string[] => parseTokens(text).map((t) => `${TOKEN_ALIAS[t.type]}:${t.text}`);
@@ -39,9 +39,20 @@ describe("parseTokens", () => {
   });
 
   it("finds the same tokens with its memo off, including on text that makes it guess", () => {
-    const hostile = ["/.", "a-1-", "a.", "1-", "-a", "<a", "a@", "&#x", "1.", "~/", "a_1_", "x.y-z/"].map((unit) => unit.repeat(1500));
-    for (const text of [...EDGE_TEXTS, ...hostile, ...randomSnippets(2000, 200, 7)]) {
+    const hostile = GUESS_UNITS.map((unit) => repeatTo(unit, 3000));
+    for (const text of [...EDGE_TEXTS, ...hostile, ...CHAIN_TEXTS, ...randomSnippets(2000, 200, 7)]) {
       expect(parseTokens(text)).toEqual(parseTokens(text, { memo: false }));
     }
+  });
+
+  it("asks about each address once, so a long run of them neither nests deeply nor slows", () => {
+    // Without the memo each "@" here asks about every later one, one level
+    // deeper each time; past a few thousand that runs out of stack. Postgres
+    // cuts each "a1@" into "a1" and a blank (words-parity.test.ts compares
+    // 3,500 of them with Postgres).
+    const count = 66_667;
+    const tokens = parseTokens("a1@".repeat(count));
+    expect(tokens).toHaveLength(2 * count);
+    expect(tokens.every((t, i) => (i % 2 === 0 ? t.type === NUMWORD && t.text === "a1" : t.type === SPACE_T && t.text === "@"))).toBe(true);
   });
 });

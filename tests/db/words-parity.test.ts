@@ -18,9 +18,10 @@ import { aboutText, linkWords, queryTerms, toLexemes } from "../../src/lib/searc
 import { CHAR_TABLE_DIGEST } from "../../src/lib/search/words/char-table";
 import { charTableRows, lowerWord } from "../../src/lib/search/words/chars";
 import { parseTokens } from "../../src/lib/search/words/parser";
+import { stemEnglish } from "../../src/lib/search/words/porter2";
 import { STOP_WORDS } from "../../src/lib/search/words/stopwords";
 import { corpusItems, corpusQueries } from "../fixtures/search-corpus";
-import { EDGE_TEXTS, randomSnippets, seededRandom } from "../fixtures/word-cases";
+import { CHAIN_TEXTS, DEEP_TEXT, EDGE_TEXTS, GUESS_TEXTS, LIMIT_TEXTS, randomSnippets, seededRandom } from "../fixtures/word-cases";
 
 const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 
@@ -161,6 +162,11 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       );
     }
     expect(check.char_table_digest).toBe(CHAR_TABLE_DIGEST);
+    expect(
+      check.keeps_2047_byte_word,
+      "The stack keeps a word of exactly 2,047 bytes, as Postgres 17.12 does; english.ts leaves it out, as 17.6 does. " +
+        "Decide which to follow (docs/ARCHITECTURE.md, \"Word cutter in the app\"), change MAX_WORD_BYTES and raise TOKENIZER_VERSION.",
+    ).toBe(false);
   }, 120_000);
 
   it("drops the same 127 stop words", async () => {
@@ -170,6 +176,24 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       select w from pg_catalog.unnest(${words}::text[]) as w
        where pg_catalog.ts_lexize('english_stem', w) <> '{}'::text[]`;
     expect(rows.map((r) => r.w)).toEqual([]);
+  });
+
+  it("stems all 29,417 words of Snowball's vocabulary as Postgres's own Snowball stemmer does, stop words included", async () => {
+    // to_tsvector drops a stop word before the stemmer sees it, so the tests
+    // below never stem those. A dictionary of this session alone, with no
+    // stop words, stems every word; it is dropped again at once.
+    const vocabulary = read("tests/fixtures/snowball-voc-en.txt").split("\n").filter(Boolean);
+    expect(vocabulary).toHaveLength(29_417);
+    const different = await sql.begin(async (tx) => {
+      await tx`create text search dictionary pg_temp.english_every_word (template = snowball, language = english)`;
+      const rows = await tx`
+        select w.word, w.ours, (pg_catalog.ts_lexize('pg_temp.english_every_word', w.word))[1] as theirs
+          from unnest(${vocabulary}::text[], ${vocabulary.map((word) => stemEnglish(word) || word)}::text[]) as w(word, ours)
+         where (pg_catalog.ts_lexize('pg_temp.english_every_word', w.word))[1] is distinct from w.ours`;
+      await tx`drop text search dictionary pg_temp.english_every_word`;
+      return rows.map((r) => `${r.word}: app ${r.ours} | Postgres ${r.theirs}`);
+    });
+    expect(different).toEqual([]);
   });
 
   it("cuts more than 150,000 words the same: the Snowball vocabulary, the documents' words, both with every suffix, and the exceptions", async () => {
@@ -190,6 +214,17 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
 
   it("cuts the fixed texts the same: word forms, numbers, links, hyphens, tags, other scripts, long words and long texts", async () => {
     expect(await mismatches(EDGE_TEXTS, 10)).toEqual([]);
+  }, 60_000);
+
+  it("cuts text that makes the parser guess far ahead the same, chains of addresses, and lexemes at the length limit", async () => {
+    expect(await mismatches([...GUESS_TEXTS, ...CHAIN_TEXTS, ...LIMIT_TEXTS], 4)).toEqual([]);
+  }, 60_000);
+
+  it("cuts a chain of 3,500 addresses the same, deeper than the parser without its memo can go", async () => {
+    // Postgres takes about 1.4 s here (its time grows with the square of
+    // the length), and stops with "stack depth limit exceeded" somewhere
+    // between 48,000 and 60,000 characters of it.
+    expect(await mismatches([DEEP_TEXT], 1)).toEqual([]);
   }, 60_000);
 
   it("cuts 5,000 random snippets of hostile text the same", async () => {
@@ -282,6 +317,9 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     const texts = [
       ...wordList(),
       ...EDGE_TEXTS,
+      ...GUESS_TEXTS,
+      ...CHAIN_TEXTS,
+      ...LIMIT_TEXTS,
       ...SNIPPETS,
       ...CORPUS_FIELDS,
       ...LINK_PAIRS.map(([source, final]) => linkWords(source, final)),

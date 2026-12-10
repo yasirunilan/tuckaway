@@ -6,7 +6,7 @@ Tuckaway is licensed under the AGPL-3.0 (see `LICENSE`). Parts of it come from, 
 
 - `src/lib/search/words/parser.ts` is a port of Postgres 17's default text-search parser, `src/backend/tsearch/wparser_def.c` at tag `REL_17_6`. The file keeps the copyright and permission notice.
 - `src/lib/search/words/stopwords.ts` is the list in `src/backend/snowball/stopwords/english.stop` of the same release, which Postgres took from the Snowball project (below).
-- The limits in `src/lib/search/words/english.ts` and `query.ts` follow `ts_parse.c`, `to_tsany.c`, `tsvector_op.c` and `dict_snowball.c` of the same release.
+- The limits in `src/lib/search/words/english.ts` and `query.ts` follow `ts_parse.c`, `to_tsany.c`, `tsvector_op.c` and `dict_snowball.c` of the same release, and the limit on a lexeme's length that `ts_parse.c` has from tag `REL_17_11`.
 
 ```
 PostgreSQL Database Management System
