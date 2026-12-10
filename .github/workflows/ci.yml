@@ -125,6 +125,18 @@ jobs:
           # Nothing here fetches or pushes again, so the token is not kept
           # where the pull request's own code runs.
           persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # Before setup-cli, which runs npm in the checkout: npm stops there unless
+      # its Node.js is one that devEngines.runtime in package.json allows, and
+      # setup-cli then installs the CLI from its GitHub release, with a
+      # warning. The runner's own Node.js is 22, and the 26 that its image
+      # caches can be older than devEngines allows (26.13.1 in image 20261129),
+      # so check-latest takes the newest release of the major in .nvmrc.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          check-latest: true
+          cache: pnpm
       # CI's Supabase CLI is the `supabase` devDependency's version, which local
       # runs use through pnpm. It is read from package.json, so an update of the
       # devDependency, Dependabot's weekly one included, moves CI with it and
@@ -139,7 +151,7 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      # Installed here, before pnpm, so the stack starts while the dependencies
+      # Installed here, before the dependencies, so the stack starts while they
       # install.
       - uses: supabase/setup-cli@v3
         if: needs.secrets.outputs.database != 'false'
@@ -156,11 +168,6 @@ jobs:
         background: true
         timeout-minutes: 10
         run: supabase start --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck

@@ -58,15 +58,16 @@ describe("the Supabase CLI", () => {
     expect(Number(version.split(".")[0])).toBeGreaterThanOrEqual(3);
   });
 
-  // CI installs the CLI with supabase/setup-cli, before pnpm, so that the stack
-  // starts while the dependencies install. The step before it reads the
+  // CI installs the CLI with supabase/setup-cli, before the dependencies, so
+  // that the stack starts while they install. The step before it reads the
   // version from package.json. Dependabot's weekly grouped update changes
   // package.json and the lockfile only, so a version written in the workflow
   // would stay behind and fail that update every week.
   describe("in CI", () => {
     // The workflow's steps, each from its `- ` line to the next one. The two
-    // code jobs share one list of steps.
+    // code jobs share one list of steps, which starts after its anchor.
     const steps = read(".github/workflows/ci.yml").split(/\n(?= {6}- )/);
+    const shared = steps.slice(steps.findIndex((step) => step.includes("\n    steps: &checks\n")) + 1);
     const setup = steps.filter((step) => /^ {6}- uses: supabase\/setup-cli@v\d+\n/.test(step));
     const id = setup[0]?.match(/^ {10}version: \$\{\{ steps\.([\w-]+)\.outputs\.version \}\}$/m)?.[1];
     const reader = steps.find((step) => id !== undefined && step.includes(`\n        id: ${id}\n`));
@@ -98,6 +99,20 @@ describe("the Supabase CLI", () => {
       expect(reader).toBeDefined();
       expect(steps.indexOf(reader ?? "")).toBeLessThan(steps.indexOf(setup[0]));
       expect(script).toContain("package.json");
+    });
+
+    // setup-cli runs npm in the checkout. npm stops there unless its Node.js
+    // is one that devEngines.runtime allows, and setup-cli then installs the
+    // CLI from its GitHub release, with a warning on every run (QA, USE-146).
+    // The runner's own Node.js is 22, and the 26 its image caches can be older
+    // than devEngines allows, so setup-node takes the newest release first.
+    it("installs it on a Node.js that package.json allows", () => {
+      const node = shared.filter((step) => /^ {6}- uses: actions\/setup-node@v\d+\n/.test(step));
+      expect(node).toHaveLength(1);
+      expect(shared).toContain(setup[0]);
+      expect(shared.indexOf(node[0])).toBeLessThan(shared.indexOf(setup[0]));
+      expect(node[0]).toMatch(/^ {10}node-version-file: \.nvmrc$/m);
+      expect(node[0]).toMatch(/^ {10}check-latest: true$/m);
     });
 
     it("reads the devDependency's version", () => {
