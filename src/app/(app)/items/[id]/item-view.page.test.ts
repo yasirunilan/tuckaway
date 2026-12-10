@@ -458,6 +458,150 @@ describe("the picture's blob: address", () => {
   });
 });
 
+// USE-149: the full-size view on a page that is left and shown again, as the
+// router does with <Activity>. Escape and Android's back gesture are a close
+// request: the browser sends `cancel`, then, unless that was prevented, closes
+// the dialog and sends `toggle`. Chrome 158 often sent `close` as well only for
+// the first such close in a page, which QA's steps met: Escape, leave, come
+// back, open, Escape. The view follows whichever of these arrives.
+describe("the full-size view, on a page left and shown again", () => {
+  const IMAGE = detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } });
+  const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: IMAGE })));
+  const full = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="Saved image, full size"]')!;
+  const locked = () => document.documentElement.classList.contains("overflow-hidden");
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+  let closeRequests = 0;
+
+  /** What a browser sends for a close request. Chrome 158: `cancel`, `toggle`, and `close` the first time only. */
+  type Sends = { cancel: boolean; toggle: boolean; close: "first" | "never" };
+  const CHROME: Sends = { cancel: true, toggle: true, close: "first" };
+
+  async function closeRequest(sends: Sends = CHROME) {
+    await act(async () => {
+      const dialog = full();
+      const cancel = new Event("cancel", { cancelable: true });
+      if (sends.cancel) dialog.dispatchEvent(cancel);
+      if (!cancel.defaultPrevented) {
+        closeRequests += 1;
+        dialog.removeAttribute("open");
+        if (sends.close === "first" && closeRequests === 1) dialog.dispatchEvent(new Event("close"));
+        if (sends.toggle) dialog.dispatchEvent(Object.assign(new Event("toggle"), { oldState: "open", newState: "closed" }));
+      }
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+
+  /** The page with its picture drawn from the route, as a browser's would be once it loaded: nothing else is asked. */
+  async function drawn() {
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(160);
+    const view = render(page("visible"));
+    await act(async () => void document.querySelector<HTMLImageElement>('img[alt="Saved image"]')!.dispatchEvent(new Event("load")));
+    expect(screen.getByRole("button", { name: "View full size" })).toBeTruthy();
+    return view;
+  }
+
+  async function leaveAndComeBack(view: ReturnType<typeof render>) {
+    view.rerender(page("hidden"));
+    await settle();
+    view.rerender(page("visible"));
+    await settle();
+  }
+
+  beforeEach(() => {
+    closeRequests = 0;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.documentElement.classList.remove("overflow-hidden");
+  });
+
+  it("closed by Escape, then left and shown again, opens and closes by Escape again, and stays closed on every later return", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    expect(full().open).toBe(true);
+    expect(locked()).toBe(true);
+    await closeRequest();
+    expect(full().open).toBe(false);
+    expect(locked()).toBe(false);
+
+    await leaveAndComeBack(view);
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    expect(full().open).toBe(true);
+    // No close event this time.
+    await closeRequest();
+    expect(full().open).toBe(false);
+    expect(locked()).toBe(false);
+    expect(full().querySelector("img")).toBeNull();
+
+    for (let trip = 0; trip < 2; trip += 1) {
+      await leaveAndComeBack(view);
+      expect(full().open).toBe(false);
+      expect(locked()).toBe(false);
+    }
+  });
+
+  it.each([
+    // No user activation since it opened: the browser skips `cancel`.
+    ["only toggle, as when the browser skips cancel", { cancel: false, toggle: true, close: "never" }],
+    // A browser that sends no `toggle` for a dialog.
+    ["only cancel, as a browser with no toggle for dialogs", { cancel: true, toggle: false, close: "never" }],
+    // And one that sends only `close`.
+    ["only close", { cancel: false, toggle: false, close: "first" }],
+  ] as const)("closed by the browser with %s, closes and lets the page scroll", async (_name, sends) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await leaveAndComeBack(view);
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    await closeRequest(sends);
+    expect(full().open).toBe(false);
+    expect(locked()).toBe(false);
+    expect(full().querySelector("img")).toBeNull();
+  });
+
+  it("left while open, is closed while the page is hidden and when it is shown again, with nothing locked and focus not taken", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    expect(full().open).toBe(true);
+
+    view.rerender(page("hidden"));
+    await settle();
+    // A modal dialog left open would keep the page shown next from being used.
+    expect(full().open).toBe(false);
+    expect(locked()).toBe(false);
+
+    view.rerender(page("visible"));
+    await settle();
+    expect(full().open).toBe(false);
+    expect(locked()).toBe(false);
+    expect(full().contains(document.activeElement)).toBe(false);
+  });
+
+  it("left while open, does not move the page shown next to where this one was", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    const scrolled = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    view.rerender(page("hidden"));
+    await settle();
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("closed by its button while shown, leaves the page where it was", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await leaveAndComeBack(view);
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    const scrolled = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(full().open).toBe(false);
+    expect(locked()).toBe(false);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled).toHaveBeenCalledWith(0, window.scrollY);
+  });
+});
+
 // USE-57: the saved address and the one the link led to, each with its own controls.
 describe("a link that led somewhere else", () => {
   const SAVED = "https://go.example.net/x7";

@@ -46,6 +46,7 @@ import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/exp
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
 
 import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "../import/parts";
+import { useRegion } from "../live-region";
 import { SlowDownLine } from "../slow-down-line";
 import { useSave } from "../save-provider";
 
@@ -117,39 +118,6 @@ function useRunState(run: ExportRun): ExportState {
     };
   }, [run]);
   return shown;
-}
-
-/** One live region, as on the import page: each text stays 1.5 s, and the same words twice are read twice. */
-function useRegion(): [string, (text: string) => void, () => void] {
-  const [text, setText] = useState("");
-  const queue = useRef<string[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const next = () => {
-    const head = queue.current.shift();
-    if (head === undefined) {
-      timer.current = null;
-      return;
-    }
-    setText("");
-    timer.current = setTimeout(() => {
-      setText(head);
-      timer.current = setTimeout(next, 1500);
-    }, 50);
-  };
-  return [
-    text,
-    (value) => {
-      queue.current.push(value);
-      if (!timer.current) next();
-    },
-    () => {
-      queue.current = [];
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
-      setText("");
-    },
-  ];
 }
 
 /** Below 768px, by the same breakpoint as the notes. Not used for the first render. */

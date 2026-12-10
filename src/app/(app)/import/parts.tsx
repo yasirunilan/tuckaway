@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PauseCircleIcon } from "@/components/icons";
@@ -273,6 +273,21 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
       element.close();
     }
   }, [open, safe]);
+
+  // Leaving the page (it is kept, hidden, by the router) closes the
+  // confirmation as its safe button does, without moving focus (USE-149).
+  // A native dialog keeps its own open state: left open, it would stay modal
+  // over the page shown next, and open again on coming back.
+  const dismissIfOpen = useEffectEvent(() => {
+    if (open) onDismiss();
+  });
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    return () => {
+      element?.close();
+      dismissIfOpen();
+    };
+  }, []);
 
   const dismiss = () => {
     onDismiss();

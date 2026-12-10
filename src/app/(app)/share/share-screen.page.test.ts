@@ -1,0 +1,139 @@
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Activity, createElement, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+
+import { FakeCacheStorage } from "@/lib/share/fake-caches";
+import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
+import type { ShareSaveResult } from "@/lib/share/save";
+
+import { ShareScreen } from "./share-screen";
+
+// The share page's preview on a page that is left and shown again (USE-149),
+// as USE-130 did for the item page's picture. The router keeps a page that is
+// left hidden in <Activity>; React runs the page's effect clean-ups when it
+// hides it and the effects again when it shows it. The preview's `blob:`
+// address is let go on leaving, so one is made again from the same bytes on
+// coming back, and that one is drawn: in the check, while saving and on the
+// saved row.
+
+const saving = vi.hoisted(() => ({ answers: [] as ((result: ShareSaveResult) => void)[] }));
+// What the page sends is tested in src/lib/share/save.test.ts; here each save waits for the test's answer.
+vi.mock("@/lib/share/save", () => ({ saveShare: () => new Promise<ShareSaveResult>((resolve) => saving.answers.push(resolve)) }));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const SHARE = "5b2c9d1e-3f4a-4b6c-8d7e-9f0a1b2c3d4e";
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+
+const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(ShareScreen, { owner: OWNER, shareId: SHARE, missed: false, skipAiByDefault: false }));
+const picture = () => document.querySelector<HTMLImageElement>("main img, section img, ul img");
+const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+async function until(check: () => boolean) {
+  for (let waited = 0; waited < 3000 && !check(); waited += 25) await settle(25);
+}
+
+/** A picture shared from another app a moment ago, as the service worker keeps it. */
+async function shared(): Promise<FakeCacheStorage> {
+  const storage = new FakeCacheStorage();
+  const cache = await storage.open(SHARE_CACHE);
+  const meta = { id: SHARE, receivedAt: NOW - 1000, title: "", text: "", url: "", problem: null, fileType: "image/png", fileSize: 4, fileCount: 1 };
+  await cache.put(metaKey(SHARE), Response.json(meta));
+  await cache.put(fileKey(SHARE), new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" })));
+  return storage;
+}
+
+let made: string[];
+let revoked: string[];
+let createAddress: MockInstance<typeof URL.createObjectURL>;
+const live = () => made.filter((address) => !revoked.includes(address));
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: NOW });
+  saving.answers = [];
+  made = [];
+  revoked = [];
+  const create = URL.createObjectURL.bind(URL);
+  createAddress = vi.spyOn(URL, "createObjectURL").mockImplementation((bytes) => {
+    const address = create(bytes);
+    made.push(address);
+    return address;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation((address) => void revoked.push(address));
+  // Pictures have drawn, as a browser's would: the saved row keeps a thumbnail that loaded.
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(160);
+  vi.stubGlobal("caches", (await shared()).asCacheStorage());
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+/** The page, asking first: not the installed app, so nothing is saved without a press. */
+async function drawn() {
+  const view = render(page("visible"));
+  await until(() => screen.queryByRole("heading", { level: 1, name: "Save this to Tuckaway?" }) !== null);
+  expect(made).toHaveLength(1);
+  expect(picture()?.getAttribute("src")).toBe(made[0]);
+  return view;
+}
+
+async function leaveAndComeBack(view: ReturnType<typeof render>) {
+  view.rerender(page("hidden"));
+  await settle();
+  expect(live()).toEqual([]);
+  view.rerender(page("visible"));
+  await settle();
+}
+
+describe("the share page's preview, left and shown again", () => {
+  it("is let go while the page is hidden, and made again from the same file when it is shown", async () => {
+    const view = await drawn();
+    const element = picture();
+    await leaveAndComeBack(view);
+    expect(made).toHaveLength(2);
+    expect(createAddress.mock.calls[1][0]).toBe(createAddress.mock.calls[0][0]);
+    expect(revoked).toEqual([made[0]]);
+    expect(picture()).toBe(element);
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+    expect(live()).toEqual([made[1]]);
+  });
+
+  it("is drawn from the live address while saving and on the saved row, after coming back", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await leaveAndComeBack(view);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    expect(screen.getByRole("heading", { level: 1, name: "Saving to Tuckaway" })).toBeTruthy();
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+
+    await act(async () => saving.answers[0]({ outcome: "saved", skipAi: false }));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Saved to Tuckaway" }) !== null);
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+    expect(live()).toEqual([made[1]]);
+  });
+
+  it("is made again for the saved row when the page is left and shown again after the save", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    await act(async () => saving.answers[0]({ outcome: "saved", skipAi: false }));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Saved to Tuckaway" }) !== null);
+    expect(picture()?.getAttribute("src")).toBe(made[0]);
+
+    await leaveAndComeBack(view);
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+    expect(live()).toEqual([made[1]]);
+  });
+
+  it("is let go, every address once, when the page goes away", async () => {
+    const view = await drawn();
+    await leaveAndComeBack(view);
+    view.unmount();
+    expect(revoked).toEqual(made);
+    expect(new Set(revoked).size).toBe(revoked.length);
+  });
+});

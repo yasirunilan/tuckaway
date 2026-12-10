@@ -1,0 +1,116 @@
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Activity, createElement, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { entryFor, newBatch } from "@/lib/import/state";
+import type { SaveResult } from "@/lib/save/client";
+import type { PreparedImage } from "@/lib/save/prepare";
+
+import { BatchView } from "./batch-view";
+
+// A running import on a page that is left and shown again (USE-149). The
+// router keeps a page that is left hidden in <Activity>; React runs the
+// page's effect clean-ups when it hides it and the effects again when it
+// shows it. What is said keeps being said, the counts are drawn as they are
+// when the page is shown, and a confirmation open as the page is left is
+// closed, so it is not modal over the page shown next.
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, back() {}, replace() {} }) }));
+
+const work = vi.hoisted(() => ({
+  prepare: null as (() => Promise<PreparedImage>) | null,
+  saves: [] as ((result: SaveResult) => void)[],
+}));
+// Decoding and uploading need a real browser and a server. Each test says what they give.
+vi.mock("@/lib/save/prepare", () => ({ prepareImage: () => work.prepare!() }));
+vi.mock("@/lib/save/client", async (original) => ({
+  ...(await original<typeof import("@/lib/save/client")>()),
+  saveImage: () => new Promise<SaveResult>((resolve) => work.saves.push(resolve)),
+}));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const IMPORT_ID = "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array([1])], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 } };
+
+const files = [1, 2].map((n) => new File([new Uint8Array([n])], `shot-${n}.png`, { type: "image/png", lastModified: n }));
+// A "don't analyze" batch: nothing asks the server how reading goes.
+const started = { batch: newBatch(IMPORT_ID, true, NOW, files.map((file, n) => entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`))), files, note: null };
+const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(BatchView, { owner: OWNER, started, onImportMore() {}, budget: null, serverNow: NOW }));
+
+const status = () => document.querySelector('p[role="status"]')!.textContent;
+const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW });
+  work.prepare = () => new Promise<PreparedImage>(() => {});
+  work.saves = [];
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("a running import, left and shown again", () => {
+  it("still says what happens after being hidden within 1.5 seconds of saying something", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle(100);
+    expect(status()).toBe("Import started: 2 images.");
+    // Left while those words still hold the region.
+    view.rerender(page("hidden"));
+    await settle();
+    view.rerender(page("visible"));
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    await settle(100);
+    expect(status()).toBe("Import paused.");
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    await settle(1600);
+    expect(status()).toBe("Import resumed.");
+  });
+
+  it("draws the counts as they are when shown again: an upload that finished while hidden is counted", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    work.prepare = async () => ready;
+    const view = render(page("visible"));
+    await settle();
+    // Both files are uploading.
+    expect(work.saves).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    await settle();
+    expect(screen.getByText("0 of 2 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
+
+    view.rerender(page("hidden"));
+    await settle();
+    // The upload under way as the import was paused finishes while the page is hidden.
+    await act(async () => work.saves[0]({ outcome: "saved", skipAi: true }));
+    view.rerender(page("visible"));
+    await settle();
+    expect(screen.getByText("1 of 2 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
+  });
+
+  it("closes a confirmation open as the page is left, and does not open it again when shown", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle();
+    await user.click(screen.getByRole("button", { name: "Cancel import" }));
+    const confirm = document.querySelector<HTMLDialogElement>('dialog[role="alertdialog"]')!;
+    expect(confirm.open).toBe(true);
+
+    view.rerender(page("hidden"));
+    await settle();
+    // Left open, the modal dialog would keep the page shown next from being used.
+    expect(confirm.open).toBe(false);
+
+    view.rerender(page("visible"));
+    await settle();
+    expect(confirm.open).toBe(false);
+    // The import was not stopped, and the confirmation opens again when asked.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Importing 2 screenshots");
+    await user.click(screen.getByRole("button", { name: "Cancel import" }));
+    expect(confirm.open).toBe(true);
+    expect(screen.getByRole("heading", { level: 2, name: "Stop this import?" })).toBeTruthy();
+  });
+});

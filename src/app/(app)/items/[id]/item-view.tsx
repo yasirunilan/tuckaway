@@ -28,6 +28,7 @@ import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { displayTitle, rowView, toListItem, type ItemSource } from "@/lib/items/summary";
 import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
 
+import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
@@ -1044,29 +1045,6 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
 type PictureProps = { id: string; owner: string; initialUrl: string | null; settle: Settle };
 
 /**
- * A `blob:` address for bytes the page holds, made only while the page is
- * shown. The router keeps a page that is left, hidden, and React runs effect
- * clean-ups when it hides it and the effects again when it shows it. So the
- * address is let go on leaving, a new one is made from the same bytes on
- * coming back, and none is made for a page that is hidden or gone. A layout
- * effect, so the new address is drawn before the page is painted again and
- * before any press can reach it. Null until the address for these bytes is
- * made.
- */
-function useBlobAddress(bytes: Blob | null): string | null {
-  const [made, setMade] = useState<{ bytes: Blob; address: string } | null>(null);
-  useLayoutEffect(() => {
-    if (!bytes) return;
-    const address = URL.createObjectURL(bytes);
-    // The address is the browser's, made here and let go below; the state only draws it.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMade({ bytes, address });
-    return () => URL.revokeObjectURL(address);
-  }, [bytes]);
-  return made !== null && made.bytes === bytes ? made.address : null;
-}
-
-/**
  * The stored picture, from the app's own image route (USE-130), which reads
  * it with the session and lets the browser keep it privately for a day. Not
  * next/image: that would pull a private picture through the app server's
@@ -1103,6 +1081,8 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
   // A press brought the picture: focus moves to "View full size" once it is drawn.
   const focusView = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  // Whether the page is shown: false while the router keeps it, hidden.
+  const pageShown = useRef(false);
 
   // A failure offers "Try again". Signed out does not, but a button already
   // offered stays, with focus on it, beside the signed-out line.
@@ -1185,15 +1165,24 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     page.classList.add(PAGE_LOCK);
     return () => {
       page.classList.remove(PAGE_LOCK);
-      window.scrollTo(0, at);
+      // Not as the page is hidden: the page shown next keeps its own place.
+      if (pageShown.current) window.scrollTo(0, at);
     };
   }, [full]);
 
-  // Leaving the page (it is kept, hidden, by the router) closes the full-size view.
+  // Leaving the page (it is kept, hidden, by the router) closes the full-size
+  // view, and it stays closed when the page is shown again (USE-149). The
+  // state goes back to closed here, before the page is hidden: a native
+  // dialog keeps its own open state, and the close event it sends would
+  // reach a page that is already hidden. The lock goes with the effect above,
+  // without moving the page shown next.
   useLayoutEffect(() => {
+    pageShown.current = true;
     const element = dialog.current;
     return () => {
-      if (element?.open) element.close();
+      pageShown.current = false;
+      setFull(false);
+      element?.close();
     };
   }, []);
 
@@ -1249,11 +1238,18 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
         </Button>
       ) : null}
 
-      {/* The picture at its own size, over the page. Escape and the button close it, and focus goes back to "View full size". */}
+      {/* The picture at its own size, over the page. Escape and the button close it, and focus goes back to "View full size".
+          Escape and Android's back gesture close it in the browser, which does not always send `close` then: Chrome 158
+          often sent it only for the first such close in a page (USE-149). `cancel` and `toggle` arrive each time, so
+          any of the three closes the view. */}
       <dialog
         ref={dialog}
         aria-label="Saved image, full size"
+        onCancel={() => setFull(false)}
         onClose={() => setFull(false)}
+        onToggle={(event) => {
+          if (event.newState === "closed") setFull(false);
+        }}
         className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-background text-foreground open:flex"
       >
         <div className="flex min-h-14 shrink-0 items-center justify-end px-4">

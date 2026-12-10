@@ -21,6 +21,7 @@ import { prepareImage } from "@/lib/save/prepare";
 import { shrinkImage } from "@/lib/save/shrink";
 
 import { PausedNotice, usePauseClock } from "../budget-notice";
+import { useRegion } from "../live-region";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StartNoteLine, StatusLine, StoppedNote } from "./parts";
 
 // A running import, and everything after it starts: paused, connection lost,
@@ -81,7 +82,12 @@ export const stopText = (counts: BatchCounts) =>
 /** `note`: the note before starting as it stood when Import was pressed (USE-56), shown word for word while uploading. */
 export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null };
 
-/** The batch, redrawn at most every 250ms except when its phase changes. */
+/**
+ * The batch, redrawn at most every 250ms except when its phase changes. The
+ * router keeps a page that is left, hidden, and the batch goes on changing
+ * while this listens to nothing: leaving pauses it, and uploads under way
+ * finish. So it is drawn as it is now each time the page is shown.
+ */
 function useBatch(store: ImportStore): Batch {
   const [batch, setBatch] = useState(store.get);
   useEffect(() => {
@@ -91,6 +97,7 @@ function useBatch(store: ImportStore): Batch {
       timer = null;
       setBatch(store.get());
     };
+    draw();
     const stop = store.subscribe(() => {
       const next = store.get().phase;
       if (next !== phase) {
@@ -107,43 +114,6 @@ function useBatch(store: ImportStore): Batch {
     };
   }, [store]);
   return batch;
-}
-
-/**
- * One region. Each text stays at least 1.5 s before the next replaces it, so
- * none is lost; the region is emptied first so the same words twice in a row
- * are read twice. `clear` empties the queue and the region.
- */
-function useRegion(): [string, (text: string) => void, () => void] {
-  const [text, setText] = useState("");
-  const queue = useRef<string[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const next = () => {
-    const head = queue.current.shift();
-    if (head === undefined) {
-      timer.current = null;
-      return;
-    }
-    setText("");
-    timer.current = setTimeout(() => {
-      setText(head);
-      timer.current = setTimeout(next, 1500);
-    }, 50);
-  };
-  return [
-    text,
-    (value) => {
-      queue.current.push(value);
-      if (!timer.current) next();
-    },
-    () => {
-      queue.current = [];
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
-      setText("");
-    },
-  ];
 }
 
 const IN_PROGRESS: readonly Phase[] = ["running", "paused", "offline"];

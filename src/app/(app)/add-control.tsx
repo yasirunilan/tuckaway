@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
@@ -83,9 +83,9 @@ export function AddControl() {
   const [busy, setBusy] = useState(false);
   const setting = skipAiSetting(sheet);
 
-  // The native dialog gives the focus trap and Escape. Focus going back to the
-  // button that opened it is done here too, by every route that closes the
-  // sheet, so it holds wherever the browser leaves focus on the page itself.
+  // The native dialog gives the focus trap. Focus going back to the button
+  // that opened it is done here too, by every route that closes the sheet, so
+  // it holds wherever the browser leaves focus on the page itself.
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -95,7 +95,7 @@ export function AddControl() {
       // The dialog would pick its first control, the close button.
       element.querySelector("textarea")?.focus();
     } else if (!sheet.open) {
-      // Escape has closed the dialog already by the time the state says so.
+      // Closed already when the browser closed it on its own.
       if (element.open) element.close();
       const back = opener.current;
       opener.current = null;
@@ -104,6 +104,34 @@ export function AddControl() {
       if (back?.isConnected && lost) back.focus();
     }
   }, [sheet.open, sheet.key]);
+
+  // Leaving home (the router keeps it, hidden) closes the sheet as Escape
+  // does, and the draft is kept for the next time it opens (USE-149). A
+  // native dialog keeps its own open state: left open, it would stay modal
+  // over the page shown next. The state is told here, once: a second close
+  // would close a failed save that the first brought back.
+  const homeShown = useRef(false);
+  useLayoutEffect(() => {
+    homeShown.current = true;
+    const element = dialog.current;
+    return () => {
+      homeShown.current = false;
+      if (!element?.open) return;
+      // Home is drawn again without the sheet: focus stays where it is then.
+      opener.current = null;
+      element.close();
+      dispatch({ type: "close", draft: current.current });
+    };
+  }, [dispatch]);
+
+  /**
+   * The browser closed the dialog on its own while the state has the sheet
+   * open: told once, whichever of its events comes first. Not while home is
+   * hidden, when the clean-up above has told it already.
+   */
+  function closedByBrowser(element: HTMLDialogElement) {
+    if (homeShown.current && sheet.open && !element.open) close();
+  }
 
   /** `key` names the draft as the sheet opened it, so a late result finds its way back to the right one. */
   async function submit(draft: SubmittedDraft, key: number) {
@@ -167,7 +195,20 @@ export function AddControl() {
       <dialog
         ref={dialog}
         aria-labelledby="save-heading"
-        onClose={close}
+        // Escape, or Android's back gesture: the state closes the sheet, as the
+        // close button does, and the effect above closes the dialog. The
+        // browser does not close it first, so a failed save waiting its turn
+        // opens in the same sheet.
+        onCancel={(event) => {
+          event.preventDefault();
+          if (homeShown.current) close();
+        }}
+        // Chrome does not always send `close` for a dialog closed by a close
+        // request (USE-149); `toggle` arrives each time.
+        onClose={(event) => closedByBrowser(event.currentTarget)}
+        onToggle={(event) => {
+          if (event.newState === "closed") closedByBrowser(event.currentTarget);
+        }}
         // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
         onClick={(event) => {
           if (event.target === event.currentTarget) close();

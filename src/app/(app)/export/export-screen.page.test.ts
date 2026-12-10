@@ -1,0 +1,79 @@
+import { act, render, screen } from "@testing-library/react";
+import { Activity, createElement, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { SaveProvider } from "../save-provider";
+import { ExportScreen } from "./export-screen";
+
+// The export page on a page that is left and shown again (USE-149). The
+// router keeps a page that is left hidden in <Activity>; React runs the
+// page's effect clean-ups when it hides it and the effects again when it
+// shows it. The export lets go of what it holds when hidden and counts again
+// when shown, and what it says about that must still be said.
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, back() {}, replace() {} }) }));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+
+const plan = {
+  asOf: "2026-12-10T12:00:00.000Z",
+  items: 3,
+  images: 0,
+  bytes: 0,
+  missingIds: [],
+  parts: [{ number: 1, bytes: 0, images: [] }],
+  imageAllowance: { left: 200, fullExportFrom: null, cap: 200, today: "2026-12-10", week: [] },
+  owner: OWNER,
+};
+
+const page = (mode: "visible" | "hidden") => createElement(SaveProvider, null, createElement(Activity, { mode } as ActivityProps, createElement(ExportScreen, { owner: OWNER })));
+const region = () => document.querySelector<HTMLElement>('p[role="status"]')!;
+const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+/** Lets time pass, a little at a time, until `check` holds or 3 seconds are up. */
+async function until(check: () => boolean) {
+  for (let waited = 0; waited < 3000 && !check(); waited += 25) await settle(25);
+}
+
+/** Every text the region holds from now on, in order, as a screen reader would meet them. */
+function heard(element: HTMLElement): string[] {
+  const texts: string[] = [];
+  new MutationObserver(() => texts.push(element.textContent ?? "")).observe(element, { childList: true, characterData: true, subtree: true });
+  return texts;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/export") return Response.json(plan);
+      throw new Error(`unexpected request ${String(input)}`);
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the export page, left and shown again", () => {
+  it("says the export is ready again after being hidden within 1.5 seconds of saying it", async () => {
+    const view = render(page("visible"));
+    await until(() => region().textContent !== "");
+    const ready = region().textContent;
+    expect(ready).toMatch(/^Ready to export: 3 items/);
+
+    // Left while those words still hold the region, and shown again: it counts afresh.
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1) === ready);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+    // Emptied first, so the same words are read out again.
+    expect(texts.slice(-2)).toEqual(["", ready]);
+  });
+});

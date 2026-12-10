@@ -149,10 +149,17 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const summary = useRef<HTMLParagraphElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const focusNext = useRef<"heading" | "summary" | null>("heading");
+  // The owner whose record the page was drawn from.
+  const readFor = useRef<string | null>(null);
 
   // The device's record: another account's goes (threat 106), and this
-  // account's unfinished import, if any, is offered.
+  // account's unfinished import, if any, is offered. Once for the page: the
+  // router keeps a page that is left, hidden, and runs this again when it
+  // shows it on Back, Forward or a link, and that page must still be the one
+  // that was left, with its chosen images or its running import (USE-149).
+  // A read that a hide cut short is made again.
   useEffect(() => {
+    if (readFor.current === owner) return;
     let live = true;
     void (async () => {
       await clearOtherImportRecords(owner);
@@ -164,6 +171,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         // No record can be read: the page starts fresh, as with none.
       }
       if (!live) return;
+      readFor.current = owner;
       focusNext.current = "heading";
       setUnreadable(found.unreadable);
       setView(found.record ? { kind: "interrupted", record: found.record } : { kind: "start", chosen: null });

@@ -1,7 +1,9 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { Activity, createElement, type ActivityProps } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
 import { AddControl, TopBarSave } from "./add-control";
 import { SaveProvider } from "./save-provider";
@@ -130,5 +132,136 @@ describe("the add sheet", () => {
     expect(page.dialog.open).toBe(false);
     expect(document.activeElement).toBe(page[which]);
     expect(screen.getByRole("status").textContent).toBe("Saved.");
+  });
+});
+
+// USE-149. Escape and Android's back gesture are a close request: the
+// browser sends `cancel`, then, unless that was prevented, closes the dialog
+// and sends `toggle`. Chrome 158 often sent `close` as well only for the
+// first such close in a page. And the router keeps home, hidden in
+// <Activity>, when it is left, with the sheet's state held above it.
+describe("the add sheet, closed by the browser and on a home left and shown again", () => {
+  const OWNER = "11111111-1111-4111-8111-111111111111";
+  const homePage = (mode: "visible" | "hidden", initial?: SaveState) =>
+    createElement(
+      SaveProvider,
+      { initial },
+      createElement(Activity, { mode } as ActivityProps, createElement("header", null, createElement(TopBarSave)), createElement("main", null, createElement(AddControl))),
+    );
+  const sheet = () => document.querySelector<HTMLDialogElement>('dialog[aria-labelledby="save-heading"]')!;
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" });
+  let closeRequests = 0;
+
+  /** As Chrome 158 answers Escape on a modal dialog: `cancel`, then the close and `toggle`, and `close` the first time only. `cancel` is skipped without user activation. */
+  function closeRequest({ cancel: sendCancel = true } = {}) {
+    act(() => {
+      const dialog = sheet();
+      const cancel = new Event("cancel", { cancelable: true });
+      if (sendCancel) dialog.dispatchEvent(cancel);
+      if (cancel.defaultPrevented) return;
+      closeRequests += 1;
+      dialog.removeAttribute("open");
+      if (closeRequests === 1) dialog.dispatchEvent(new Event("close"));
+      dialog.dispatchEvent(Object.assign(new Event("toggle"), { oldState: "open", newState: "closed" }));
+    });
+  }
+
+  beforeEach(() => {
+    closeRequests = 0;
+  });
+
+  it("closes when the browser closes it for Escape, and opens again each time Save is pressed", async () => {
+    const user = userEvent.setup();
+    render(homePage("visible"));
+    const save = document.querySelector<HTMLButtonElement>("main > button")!;
+    for (let round = 0; round < 3; round += 1) {
+      await user.click(save);
+      expect(sheet().open).toBe(true);
+      closeRequest();
+      expect(sheet().open).toBe(false);
+      expect(document.activeElement).toBe(save);
+    }
+  });
+
+  it("closed by the browser on its own, with no cancel and no close event, opens again when Save is pressed", async () => {
+    const user = userEvent.setup();
+    render(homePage("visible"));
+    const save = document.querySelector<HTMLButtonElement>("main > button")!;
+    for (let round = 0; round < 2; round += 1) {
+      await user.click(save);
+      expect(sheet().open).toBe(true);
+      // The second time, `toggle` is all that arrives.
+      closeRequest({ cancel: false });
+      expect(sheet().open).toBe(false);
+    }
+    await user.click(save);
+    expect(sheet().open).toBe(true);
+  });
+
+  it("left while open, closes, keeps what was typed, stays closed when home is shown again, and opens with it", async () => {
+    const user = userEvent.setup();
+    const view = render(homePage("visible"));
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    await user.keyboard("a made-up note");
+
+    view.rerender(homePage("hidden"));
+    // Left open, the modal dialog would keep the page shown next from being used.
+    expect(sheet().open).toBe(false);
+
+    view.rerender(homePage("visible"));
+    expect(sheet().open).toBe(false);
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    expect(sheet().open).toBe(true);
+    expect(field().value).toBe("a made-up note");
+  });
+
+  /** The sheet open on a newer draft, with a save that failed waiting its turn. */
+  const waiting: SaveState = {
+    ...INITIAL_SAVE_STATE,
+    owner: OWNER,
+    open: true,
+    key: 2,
+    draft: { ...EMPTY_DRAFT, text: "a newer made-up note" },
+    waiting: { draft: { ...EMPTY_DRAFT, text: "a made-up note that failed" }, error: "refused" },
+  };
+
+  it("left while a failed save waits its turn, brings it back in the sheet when home is shown again", async () => {
+    // As Chrome does for a script's close(): `close` and `toggle` come later, so they reach a home that is already hidden.
+    vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      if (!this.open) return;
+      this.removeAttribute("open");
+      setTimeout(() => {
+        this.dispatchEvent(new Event("close"));
+        this.dispatchEvent(Object.assign(new Event("toggle"), { oldState: "open", newState: "closed" }));
+      }, 0);
+    });
+    const view = render(homePage("visible", waiting));
+    view.rerender(homePage("hidden"));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+    expect(sheet().open).toBe(false);
+
+    view.rerender(homePage("visible"));
+    expect(sheet().open).toBe(true);
+    expect(field().value).toBe("a made-up note that failed");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
+    vi.restoreAllMocks();
+  });
+
+  it("closed by Escape on a newer draft, brings back a failed save waiting its turn in the same sheet", () => {
+    render(homePage("visible", waiting));
+    expect(sheet().open).toBe(true);
+    expect(field().value).toBe("a newer made-up note");
+    // The same sheet stays open: it is not closed and opened again.
+    const dialog = sheet();
+    const changes: boolean[] = [];
+    const watch = new MutationObserver(() => changes.push(dialog.open));
+    watch.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+
+    closeRequest();
+    watch.disconnect();
+    expect(dialog.open).toBe(true);
+    expect(changes).toEqual([]);
+    expect(field().value).toBe("a made-up note that failed");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
   });
 });
