@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, StrictMode, type ActivityProps } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { ItemDetail } from "@/lib/items/detail";
@@ -491,10 +492,26 @@ describe("the full-size view, on a page left and shown again", () => {
     });
   }
 
-  /** The page with its picture drawn from the route, as a browser's would be once it loaded: nothing else is asked. */
-  async function drawn() {
+  /**
+   * The page with its picture drawn from the route, as a browser's would be
+   * once it loaded: nothing else is asked. `loaded`: the page as a browser
+   * loads it by its address, the server's HTML, which React takes over
+   * (hydrates) rather than draws. React then listens on the dialog for
+   * `cancel` and `close`, but not `toggle`.
+   */
+  async function drawn({ loaded = false } = {}) {
     vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(160);
-    const view = render(page("visible"));
+    let view: ReturnType<typeof render>;
+    if (loaded) {
+      const container = document.body.appendChild(document.createElement("div"));
+      container.innerHTML = renderToString(page("visible"));
+      const served = full();
+      view = render(page("visible"), { container, hydrate: true });
+      // Taken over, not drawn again in the browser.
+      expect(full()).toBe(served);
+    } else {
+      view = render(page("visible"));
+    }
     await act(async () => void document.querySelector<HTMLImageElement>('img[alt="Saved image"]')!.dispatchEvent(new Event("load")));
     expect(screen.getByRole("button", { name: "View full size" })).toBeTruthy();
     return view;
@@ -557,6 +574,40 @@ describe("the full-size view, on a page left and shown again", () => {
     expect(full().open).toBe(false);
     expect(locked()).toBe(false);
     expect(full().querySelector("img")).toBeNull();
+  });
+
+  it.each([
+    ["Chrome's cancel, toggle and first close", CHROME],
+    ["only toggle, as when the browser skips cancel", { cancel: false, toggle: true, close: "never" }],
+    ["only cancel, as a browser with no toggle for dialogs", { cancel: true, toggle: false, close: "never" }],
+    ["only close", { cancel: false, toggle: false, close: "first" }],
+  ] as const)("on a page loaded from the server, closed by the browser with %s, closes and lets the page scroll, before and after leaving", async (_name, sends) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = await drawn({ loaded: true });
+    for (let trip = 0; trip < 2; trip += 1) {
+      await user.click(screen.getByRole("button", { name: "View full size" }));
+      expect(full().open).toBe(true);
+      closeRequests = 0;
+      await closeRequest(sends);
+      expect(full().open).toBe(false);
+      expect(locked()).toBe(false);
+      expect(full().querySelector("img")).toBeNull();
+      await leaveAndComeBack(view);
+      expect(full().open).toBe(false);
+    }
+  });
+
+  it("stays open when the browser says it opened", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn({ loaded: true });
+    await user.click(screen.getByRole("button", { name: "View full size" }));
+    // A browser sends `toggle` for the opening too, after showModal().
+    await act(async () => {
+      full().dispatchEvent(Object.assign(new Event("toggle"), { oldState: "closed", newState: "open" }));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(full().open).toBe(true);
+    expect(locked()).toBe(true);
   });
 
   it("left while open, is closed while the page is hidden and when it is shown again, with nothing locked and focus not taken", async () => {

@@ -30,6 +30,7 @@ import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down
 
 import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
+import { useDialogClosed } from "../../dialog-closed";
 import { StaleNotice } from "../../item-list";
 import { MetaPart, useDeleted } from "../../item-row";
 import { useSave } from "../../save-provider";
@@ -1186,6 +1187,11 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     };
   }, []);
 
+  // Escape and Android's back gesture close the view in the browser, which
+  // does not always send `close` then (USE-149): `cancel` below, `close` or
+  // `toggle`, whichever arrives, closes it.
+  useDialogClosed(dialog, () => setFull(false));
+
   const shown = phase === "shown";
   const busy = phase === "checking" || phase === "loading";
   return (
@@ -1239,17 +1245,11 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       ) : null}
 
       {/* The picture at its own size, over the page. Escape and the button close it, and focus goes back to "View full size".
-          Escape and Android's back gesture close it in the browser, which does not always send `close` then: Chrome 158
-          often sent it only for the first such close in a page (USE-149). `cancel` and `toggle` arrive each time, so
-          any of the three closes the view. */}
+          `close` and `toggle` are listened for by useDialogClosed above. */}
       <dialog
         ref={dialog}
         aria-label="Saved image, full size"
         onCancel={() => setFull(false)}
-        onClose={() => setFull(false)}
-        onToggle={(event) => {
-          if (event.newState === "closed") setFull(false);
-        }}
         className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-background text-foreground open:flex"
       >
         <div className="flex min-h-14 shrink-0 items-center justify-end px-4">

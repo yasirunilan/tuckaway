@@ -25,6 +25,7 @@ vi.mock("react", async (original) => ({
   useRef: (initial: unknown) => ({ current: initial }),
   useEffect: (effect: () => void) => void effect(),
   useLayoutEffect: (effect: () => void) => void effect(),
+  useEffectEvent: (event: unknown) => event,
   // The clock the limit messages read (USE-102): the browser's value.
   useSyncExternalStore: (_subscribe: unknown, browser: () => unknown) => browser(),
 }));
