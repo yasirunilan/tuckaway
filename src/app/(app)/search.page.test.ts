@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_REQUEST_LIMITS } from "@/lib/limits/requests";
 import { runHomeAction } from "@/lib/search/home-action";
+import { forgetRefusals } from "@/lib/search/refusal";
 import { startSearch, type SearchState } from "@/lib/search/state";
 
 import { SaveProvider } from "./save-provider";
@@ -109,6 +110,8 @@ describe("the pace of searches while typing (USE-116, fix round 1 of PR #120)", 
 
   afterEach(() => {
     vi.useRealTimers();
+    // A refusal is kept for the whole page; each test starts as a new page.
+    forgetRefusals();
   });
 
   /** A fetch that answers every search with no rows, or with `refuse(n)` for the nth. */
@@ -189,3 +192,78 @@ describe("the pace of searches while typing (USE-116, fix round 1 of PR #120)", 
     expect(asked).toEqual(["in"]);
   });
 });
+
+// QA's repro on PR #120 at 6c17e20: a 429 that arrived after the next key
+// press was never read, because the search it answered had been given up, so
+// every key went on sending a search that was refused and counted.
+describe("a refusal that arrives after the next key (USE-116, fix round 2 of PR #120)", () => {
+  const WORD = "supercalifragilisticexpialidocious";
+
+  afterEach(() => {
+    vi.useRealTimers();
+    forgetRefusals();
+  });
+
+  /** A server that lets 3 searches through, then refuses for 60 seconds, each reply `delay` ms late. Records when each search was sent and when the first refusal arrived. */
+  function slowServer(delay: number) {
+    const sent: number[] = [];
+    let refusedAt: number | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(async () => {
+        sent.push(Date.now());
+        const n = sent.length;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (n <= 3) return Response.json({ items: [], more: false, owner: OWNER });
+        refusedAt ??= Date.now();
+        return Response.json({ error: "slow_down", message: "m", retryAfter: 60 }, { status: 429, headers: { "retry-after": "60" } });
+      }),
+    );
+    return { sent, refusedAt: () => refusedAt };
+  }
+
+  async function typeSlowly(box: HTMLInputElement, text: string) {
+    for (let at = 1; at <= text.length; at++) {
+      fireEvent.change(box, { target: { value: text.slice(0, at) } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+    }
+  }
+
+  it.each([250, 1000])("sends nothing once a refusal answering an earlier key has arrived (replies %i ms late)", async (delay) => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-05T12:00:00Z") });
+    const server = slowServer(delay);
+    const box = draw();
+    await typeSlowly(box, WORD);
+    const refusedAt = server.refusedAt();
+    expect(refusedAt).not.toBeNull();
+    // Nothing went out after the refusal reached the page.
+    expect(server.sent.filter((at) => at > refusedAt!)).toEqual([]);
+    // Only the searches already on their way when it came were refused: one or two, not the rest of the word.
+    expect(server.sent.length - 3).toBeLessThanOrEqual(2);
+    expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+  });
+
+  it("still sends nothing when home is left and drawn again within the minute", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-05T12:00:00Z") });
+    const server = slowServer(250);
+    await typeSlowly(draw(), WORD.slice(0, 12));
+    const before = server.sent.length;
+    expect(before).toBeGreaterThan(3);
+    // Another page, then home again: the box is drawn afresh.
+    cleanup();
+    const box = draw();
+    await typeSlowly(box, "plumber");
+    expect(server.sent.length).toBe(before);
+    expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+    // Once the minute is over, it searches again.
+    for (const ms of [60_000, 1000, 1000]) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+    expect(server.sent.length).toBe(before + 1);
+  });
+});
+

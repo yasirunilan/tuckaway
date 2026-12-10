@@ -190,6 +190,21 @@ describe('"Show all" on text with more to load', () => {
     expect(line.closest("p")?.getAttribute("tabindex")).toBe("-1");
   });
 
+  it("moves focus to the day's line when the picture's Try again is taken away (fix round 2)", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    // No first link: the page asks for one by itself, which fails, and offers Try again.
+    draw(detail({ kind: "image", status: "ready", image: { url: null } }));
+    await network.answer(new Response("down", { status: 500 }));
+    const again = screen.getByRole("button", { name: "Try again to show the image" });
+    again.focus();
+    await user.keyboard("{Enter}");
+    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
+    expect(again.isConnected).toBe(false);
+    const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /).closest("p");
+    expect(document.activeElement).toBe(line);
+  });
+
   it("keeps the button, and focus on it, for a minute's refusal", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();

@@ -62,6 +62,11 @@ export type SearchAction =
   | { type: "start"; query: string }
   | { type: "slow"; query: string }
   | { type: "settle"; query: string; outcome: SearchOutcome }
+  /**
+   * A reply, to this query or to one given up since, turned search away for
+   * the account's request limits. It holds whatever was asked.
+   */
+  | { type: "refused"; slowDown: SlowDown }
   /** A minute's refusal is over: the text in the box is searched once more. */
   | { type: "resume" }
   | { type: "clear" };
@@ -142,6 +147,15 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
       const slowed = action.outcome !== null && typeof action.outcome === "object" && "slowDown" in action.outcome ? action.outcome.slowDown : now.slowed;
       return { ...now, view, pending: null, searching: false, announcement: announce(now.announcement, say), slowed };
     }
+    case "refused": {
+      // Held already: the refusal that ends later holds, and nothing more is said.
+      if (now.slowed) return { ...now, slowed: laterRefusal(now.slowed, action.slowDown) };
+      const query = cleanQuery(now.text);
+      const say = action.slowDown.forTheDay ? "Too many searches today" : "Too many searches";
+      // What is in the box gets the refusal, whichever search the reply was for.
+      const view: SearchView = query === "" ? now.view : { kind: "error", query, slowDown: action.slowDown };
+      return { ...now, view, pending: null, searching: false, slowed: action.slowDown, announcement: announce(now.announcement, say) };
+    }
     case "resume":
       // Only a minute ends by itself; the day lasts until the page is loaded again.
       return now.slowed && !now.slowed.forTheDay ? { ...now, slowed: null } : now;
@@ -150,6 +164,12 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
       return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED) };
     }
   }
+}
+
+/** Of two refusals, the one that holds longer: the day's, or else the minute that ends later. */
+function laterRefusal(a: SlowDown, b: SlowDown): SlowDown {
+  if (a.forTheDay !== b.forTheDay) return a.forTheDay ? a : b;
+  return Date.parse(b.resetsAt) > Date.parse(a.resetsAt) ? b : a;
 }
 
 /**

@@ -808,7 +808,13 @@ Newest first.
 - **New app first, migration after** (merge, then push): until the migration is applied, `take_request` does not exist, so search, the item page's data ("Show more", an item's text and picture), the export and every save, from the app and from capture tokens, answer with a server error. Home and the item page still load, and nothing is lost or written.
 - **Migration first, new app after** (push, then merge): until the new app is live, the old app asks `verify_capture_token` with one argument, which the migration replaced, so saving with a capture token answers with a server error. The app's own pages keep working.
 
-**Recommended: merge, then run `supabase db push` straight away.** Expect a few minutes of the errors in the first case, between Vercel finishing the deployment and the push finishing; nothing needs repairing afterwards. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
+**Recommended: push first, then merge.** That order breaks the least: only saving with a capture token, and only until the new deployment is live. Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
+
+```sh
+git fetch origin && git switch --detach origin/use-116-request-limits && supabase db push && git switch main
+```
+
+`git switch --detach` checks out the branch's files without making a branch of your own, and `git switch main` takes you back; git stops before switching if your uncommitted changes would be overwritten, so commit or put them aside first. `supabase db push` asks for the database password and should list one migration to apply, `20261209080000_request_limits.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
 
 ### USE-101: each account has 25 MB for images
 

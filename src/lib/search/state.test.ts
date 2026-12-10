@@ -373,3 +373,30 @@ describe("too many searches (USE-116)", () => {
     expect([queryToSearch(stillDay), queryToSubmit(stillDay)]).toEqual([null, null]);
   });
 });
+
+describe("a refusal that answers a search given up since (USE-116, fix round 2)", () => {
+  const slowDown = (retryAfter: number, resetsAt = "2026-12-10T00:00:00.000Z") => ({ retryAfter, forTheDay: retryAfter > 60, resetsAt, at: 0 });
+
+  it("holds whatever is in the box now, and stops the search in flight", () => {
+    const typing = run(start(), { type: "type", text: "pri" }, { type: "start", query: "pri" }, { type: "type", text: "pric" }, { type: "start", query: "pric" });
+    const refused = run(typing, { type: "refused", slowDown: slowDown(30) });
+    expect(refused.slowed).toEqual(slowDown(30));
+    expect(refused.view).toEqual({ kind: "error", query: "pric", slowDown: slowDown(30) });
+    expect(refused.pending).toBeNull();
+    expect(refused.announcement).toBe("Too many searches");
+    expect([queryToSearch(refused), queryToSubmit(refused), queryToRetry(refused)]).toEqual([null, null, null]);
+    // A search answered later is not drawn.
+    expect(run(refused, settle("pric", page(2)))).toBe(refused);
+  });
+
+  it("keeps the refusal that holds longer, and says nothing more", () => {
+    const first = run(start(), { type: "type", text: "pricing" }, { type: "refused", slowDown: slowDown(30, "2026-12-09T12:00:30.000Z") });
+    const later = run(first, { type: "refused", slowDown: slowDown(50, "2026-12-09T12:00:50.000Z") });
+    expect(later.slowed?.retryAfter).toBe(50);
+    expect(later.announcement).toBe(first.announcement);
+    const day = run(later, { type: "refused", slowDown: slowDown(9000) });
+    expect(day.slowed?.forTheDay).toBe(true);
+    expect(run(day, { type: "refused", slowDown: slowDown(59, "2026-12-11T00:00:00.000Z") }).slowed?.forTheDay).toBe(true);
+  });
+});
+

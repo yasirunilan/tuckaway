@@ -8,6 +8,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { searchSlowDownView } from "@/lib/limits/slow-down";
 import { fetchSearch } from "@/lib/search/client";
 import { setHomeAction, takeListWanted } from "@/lib/search/home-action";
+import { heldRefusal, noteRefusal } from "@/lib/search/refusal";
 import { MAX_QUERY_LENGTH } from "@/lib/search/query";
 import { reasonLine } from "@/lib/search/reason";
 import {
@@ -57,31 +58,47 @@ type Search = {
  */
 function useSearch(owner: string, initial?: SearchState): Search {
   const { dispatch: tellPage } = useSave();
-  const [held, setHeld] = useState(() => initial ?? startSearch(owner));
+  // A refusal met before leaving home holds when it is drawn again (USE-116).
+  const [held, setHeld] = useState(() => initial ?? { ...startSearch(owner), slowed: heldRefusal(owner, Date.now()) });
   // Not `held` as it is: if it was filled for another account, it is not used.
   const state = searchFor(held, owner);
   const dispatch = useCallback((action: SearchAction) => setHeld((current) => searchReducer(searchFor(current, owner), action)), [owner]);
-  const flight = useRef<{ stop: AbortController; clock: ReturnType<typeof setTimeout> } | null>(null);
+  const flight = useRef<{ clock: ReturnType<typeof setTimeout> } | null>(null);
 
+  // A search given up is not cut off: its reply is still read, because a
+  // refusal for the account's request limits (USE-116) must hold even when it
+  // answers a query typed over since. Only its rows are dropped, by the rules.
   const cancel = useCallback(() => {
     if (!flight.current) return;
-    flight.current.stop.abort();
     clearTimeout(flight.current.clock);
     flight.current = null;
   }, []);
 
   const run = useCallback(
     (query: string) => {
-      // One request at a time: a newer search gives the earlier one up.
+      // A refusal that has arrived holds at once, before the screen has caught
+      // up with it: a search already due to go is not sent.
+      const refused = heldRefusal(owner, Date.now());
+      if (refused) {
+        dispatch({ type: "refused", slowDown: refused });
+        return;
+      }
+      // One search on screen at a time: a newer search gives the earlier one up.
       cancel();
-      const stop = new AbortController();
       const clock = setTimeout(() => dispatch({ type: "slow", query }), SEARCHING_LABEL_MS);
-      flight.current = { stop, clock };
+      const own = { clock };
+      flight.current = own;
       dispatch({ type: "start", query });
-      void fetchSearch((input, init) => fetch(input, init), query, STORAGE_BASE, owner, stop.signal).then((result) => {
+      void fetchSearch((input, init) => fetch(input, init), query, STORAGE_BASE, owner, new AbortController().signal).then((result) => {
         clearTimeout(clock);
+        if (flight.current === own) flight.current = null;
+        if (result !== null && typeof result === "object" && "slowDown" in result) {
+          // Kept beyond this page too, so coming back home sends nothing more while it holds.
+          noteRefusal(owner, result.slowDown);
+          dispatch({ type: "refused", slowDown: result.slowDown });
+          return;
+        }
         if (result === "aborted") return;
-        if (flight.current?.stop === stop) flight.current = null;
         if (result === "account_changed") {
           // Nothing from the reply is kept, and everything on screen goes.
           tellPage({ type: "account_changed" });

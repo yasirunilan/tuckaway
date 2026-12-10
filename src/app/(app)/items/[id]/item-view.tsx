@@ -1060,21 +1060,22 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
   const linkAt = useRef(0);
   const image = useRef<HTMLImageElement>(null);
   const [phase, setPhase] = useState<"loading" | "shown" | "failed" | "signed_out">("loading");
-  // Why it failed, when it was the account's request limits (USE-116).
-  const [slowed, setSlowed] = useState<SlowDown | null>(null);
+  // Why it failed, when it was the account's request limits (USE-116), and
+  // whether a press asked: the day's line then takes the focus of the button it removes.
+  const [slowed, setSlowed] = useState<{ slowDown: SlowDown; pressed: boolean } | null>(null);
   const [full, setFull] = useState(false);
   // One new link is asked for without a press; after that, only "Try again" asks.
   const askedAlone = useRef(false);
   const asking = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
 
-  async function renew(): Promise<boolean> {
+  async function renew(pressed = false): Promise<boolean> {
     if (asking.current) return false;
     asking.current = true;
     setPhase("loading");
     const result = await fetchImageLink(browserFetch, id, STORAGE_BASE, owner);
     asking.current = false;
-    setSlowed(isSlowed(result) ? result.slowDown : null);
+    setSlowed(isSlowed(result) ? { slowDown: result.slowDown, pressed } : null);
     if (isSlowed(result)) {
       setPhase("failed");
       return false;
@@ -1120,7 +1121,7 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
 
   async function viewFull() {
     // A link that may have run out is replaced first, with the placeholder showing meanwhile.
-    if (Date.now() - linkAt.current > LINK_FRESH_MS && !(await renew())) return;
+    if (Date.now() - linkAt.current > LINK_FRESH_MS && !(await renew(true))) return;
     setFull(true);
   }
 
@@ -1185,13 +1186,17 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       ) : null}
       {/* Always present, so a screen reader announces a problem when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
-        {phase === "failed" && slowed ? <SlowDownLine slowDown={slowed}>{itemDataText(slowed)}</SlowDownLine> : null}
+        {phase === "failed" && slowed ? (
+          <SlowDownLine slowDown={slowed.slowDown} takeFocus={slowed.pressed}>
+            {itemDataText(slowed.slowDown)}
+          </SlowDownLine>
+        ) : null}
         {phase === "failed" && !slowed ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
         {phase === "signed_out" ? <SignedOut /> : null}
       </div>
       {/* Turned away for the day (USE-116): no button until it works again. */}
-      {phase === "failed" && !slowed?.forTheDay ? (
-        <Button variant="text" onClick={() => void renew()}>
+      {phase === "failed" && !slowed?.slowDown.forTheDay ? (
+        <Button variant="text" onClick={() => void renew(true)}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>
       ) : null}
