@@ -364,13 +364,15 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     // fields.ts and the corpus test above follow these. When a migration
     // changes one, change fields.ts with it and raise TOKENIZER_VERSION.
     // Since USE-145 each field's text is cut by private.search_words before
-    // Postgres parses it: a space after every 255th character of a stretch
-    // with no break character, pieces of at most 2,048 characters, and a
-    // budget of 1,000,000 bytes (20261210110000_bounded_search_words.sql).
-    // Text with no longer stretch and no piece end gets the same words as
-    // to_tsvector whole, which is what toLexemes is compared with above;
-    // tests/db/search-words.test.ts holds that. USE-138's twin of the rule is
-    // compared with the function there, on tests/fixtures/index-cases.ts.
+    // Postgres parses it: at most 200,000 characters, a space between an "@"
+    // and a "<", a space after every 255th character of a stretch with no
+    // break character, pieces of at most 2,048 characters, and a budget of
+    // 1,000,000 bytes (20261210110000_bounded_search_words.sql); the note is
+    // cut to its cap of 10,000 characters before that. Text with no longer
+    // stretch and no piece end gets the same words as to_tsvector whole,
+    // which is what toLexemes is compared with above;
+    // tests/db/search-words.test.ts holds that. USE-138's twin of the rules
+    // is compared with the function there, on tests/fixtures/index-cases.ts.
     const rows = await sql`
       select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr
         from pg_catalog.pg_attrdef d
@@ -385,7 +387,7 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       ],
       [
         "items",
-        "(private.search_words(ARRAY[COALESCE(user_note, ''::text)]) || setweight(to_tsvector('english'::regconfig, ((regexp_replace(regexp_replace(COALESCE(source_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text) || ' '::text) || regexp_replace(regexp_replace(COALESCE(final_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text))), 'D'::\"char\"))",
+        "(private.search_words(ARRAY[\"left\"(COALESCE(user_note, ''::text), 10000)]) || setweight(to_tsvector('english'::regconfig, ((regexp_replace(regexp_replace(COALESCE(source_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text) || ' '::text) || regexp_replace(regexp_replace(COALESCE(final_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text))), 'D'::\"char\"))",
       ],
     ]);
     const [fn] = await sql`

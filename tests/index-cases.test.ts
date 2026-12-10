@@ -10,7 +10,9 @@ import {
   isBreak,
   japaneseProse,
   longestStretch,
+  PROBE_TEXT,
   STRETCH_CHARS,
+  unitName,
 } from "./fixtures/index-cases";
 import { GUESS_UNITS, tsvectorLimitTexts } from "./fixtures/word-cases";
 
@@ -28,10 +30,30 @@ describe("the search words' fixture", () => {
     for (const point of [0x41, 0x31, 0x2d, 0x3005, 0x200c, 0x200d, 0x2060, 0x205f, 0xff10]) expect(isBreak(point)).toBe(false);
   });
 
-  it("holds every unit of the cutter's GUESS_UNITS and 13 more, once each", () => {
+  it("holds every unit of the cutter's GUESS_UNITS and 17 more, once each", () => {
     expect(INDEX_UNITS.slice(0, GUESS_UNITS.length)).toEqual(GUESS_UNITS);
-    expect(INDEX_UNITS).toHaveLength(GUESS_UNITS.length + 13);
+    expect(INDEX_UNITS).toHaveLength(GUESS_UNITS.length + 17);
     expect(new Set(INDEX_UNITS).size).toBe(INDEX_UNITS.length);
+  });
+
+  it("holds the review's mixes: each '@' chain ends at '<!--', and no stretch reaches 255", () => {
+    const mixes = INDEX_UNITS.filter((unit) => unit.length > 200);
+    expect(mixes.map(unitName)).toEqual(['"1e@"×83 + "<!-- "', '"a1@"×83 + "<!-- "', '"e1@"×83 + "<!-- "', '"1e@"×82 + "<!--<!-- "']);
+    for (const mix of mixes) {
+      expect(mix).toContain("@<!--");
+      expect(longestStretch(mix.repeat(4))).toBeLessThan(STRETCH_CHARS);
+    }
+  });
+
+  it("names short units as they are", () => {
+    expect(unitName("1e@")).toBe('"1e@"');
+    expect(unitName("<a '")).toBe(`"<a '"`);
+    expect(unitName("@@")).toBe('"@@"');
+  });
+
+  it("holds health check 23's text: 200,001 characters of '1e@'", () => {
+    expect(PROBE_TEXT).toHaveLength(200_001);
+    expect(PROBE_TEXT).toBe("1e@".repeat(66_667));
   });
 
   it("builds the hyphenated compounds as the parity test does", () => {

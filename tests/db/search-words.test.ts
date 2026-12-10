@@ -29,10 +29,13 @@ import {
   japaneseProse,
   longestStretch,
   PIECE_CHARS,
+  PROBE_TEXT,
   STRETCH_CHARS,
+  TEXT_CHARS,
+  unitName,
 } from "../fixtures/index-cases";
 import { corpusItems } from "../fixtures/search-corpus";
-import { repeatTo, tsvectorLimitTexts } from "../fixtures/word-cases";
+import { repeatTo, seededRandom, tsvectorLimitTexts } from "../fixtures/word-cases";
 import { admin } from "./helpers";
 import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser } from "./search-helpers";
 
@@ -43,7 +46,10 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // largest hostile texts through the app's own paths (the worker's store, the
 // two ways of saving a note, the owner's note and correction) and times each,
 // checks that ordinary text gets the same words as before, and that one
-// account's slow store neither slows nor shows another's.
+// account's slow store neither slows nor shows another's. It also holds what
+// USE-145's review found: a note past its cap is refused without its words
+// being made, a store onto an existing content row makes its words once, and
+// README health check 23's text is the slowest of all the units.
 //
 // Each time is one call through the Data API, as the app makes it. The bounds
 // are about four times the slowest store measured on a laptop (0.9 s) and
@@ -125,6 +131,11 @@ async function saveAndClaim(user: SearchUser, url?: string): Promise<ClaimedJob>
   const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "link", source_url: url ?? `https://pages.test/${itemId}`, skip_ai: true });
   if (item.error) throw new Error(`save item: ${item.error.message}`);
   addedItems.push(itemId);
+  return claimAgain(user, itemId);
+}
+
+/** A described item of `user`'s made pending again, with a new job that this file holds: a second store, as "Try again" leads to. */
+async function claimAgain(user: SearchUser, itemId: string): Promise<ClaimedJob> {
   const pending = await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", itemId);
   if (pending.error) throw new Error(`make pending: ${pending.error.message}`);
   const lockToken = randomUUID();
@@ -165,6 +176,39 @@ async function store(job: ClaimedJob, content: Content) {
   return timed(() => createQueue(admin).completeJob(job, described(content)));
 }
 
+/**
+ * How many times one store makes search words: the calls of
+ * private.search_words that Postgres counts while the store runs. The store
+ * is complete_enrich_job with the arguments the queue module gives it. The
+ * view holds counts not yet reported, which a session reports only when it
+ * is idle outside a transaction, so the difference within one transaction is
+ * this store's alone.
+ */
+async function wordsMadeByStore(job: ClaimedJob, content: Content): Promise<number> {
+  return sql.begin(async (tx) => {
+    await tx`set local track_functions = 'pl'`;
+    const calls = async () =>
+      (
+        await tx`
+          select coalesce((select f.calls from pg_catalog.pg_stat_xact_user_functions f
+                            where f.schemaname = 'private' and f.funcname = 'search_words'), 0)::int as calls`
+      )[0].calls as number;
+    const before = await calls();
+    const [done] = await tx`
+      select public.complete_enrich_job(${job.jobId}, ${job.userId}, ${job.lockToken}, true, ${content.title}, ${content.summary}, 'article',
+               ${content.tags}::text[], ${content.text}, 'fake/describe-v1', null, null, 0, 0, 0, null) as stored`;
+    expect(done.stored).toBe(true);
+    return (await calls()) - before;
+  });
+}
+
+/** Milliseconds one call of private.search_words over `text` takes, measured from here; one evaluation. */
+async function timeWords(text: string): Promise<number> {
+  const started = performance.now();
+  await sql`select pg_catalog.length(v) from (select private.search_words(array[${text}::text]) as v offset 0) s`;
+  return performance.now() - started;
+}
+
 const statusOf = async (itemId: string) => (await admin.from("items").select("status").eq("id", itemId).single()).data?.status;
 
 /** The stored words of an item's description: how many lexemes, and their size in bytes as Postgres counts it for its limit. */
@@ -196,7 +240,7 @@ describe("the break characters", () => {
     expect(rows.filter((row) => JSON.stringify(row.words) !== '["ab","cd"]').map((row) => row.c.toString(16))).toEqual([]);
   });
 
-  it("are exactly the function's, with its three numbers", async () => {
+  it("are exactly the function's, with its four numbers and its rule for '@<'", async () => {
     const [fn] = await sql`select pg_catalog.pg_get_functiondef('private.search_words(text[])'::regprocedure) as def`;
     const breaks = (fn.def as string).match(/c_breaks\s+constant text := '([^']*)';/)?.[1];
     expect(breaks).toBeDefined();
@@ -212,8 +256,12 @@ describe("the break characters", () => {
        group by island order by 1`;
     expect(ranges.map((row) => [row.low, row.high])).toEqual([...BREAK_RANGES].map(([low, high]) => [low, high]).sort((x, y) => x[0] - y[0]));
     expect(fn.def).toContain(`']{${STRETCH_CHARS}}'`);
+    expect(fn.def).toMatch(new RegExp(`c_text\\s+constant integer := ${TEXT_CHARS};`));
     expect(fn.def).toMatch(new RegExp(`c_piece\\s+constant integer := ${PIECE_CHARS};`));
     expect(fn.def).toMatch(new RegExp(`c_budget\\s+constant integer := ${BUDGET_BYTES};`));
+    // Each text is cut to its first 200,000 characters, and a space goes
+    // between an '@' and a '<', before the stretches are cut.
+    expect(fn.def).toContain("v_text := pg_catalog.replace(pg_catalog.left(coalesce(p_texts[v_i], ''), c_text), '@<', '@ <');");
   }, 60_000);
 
   it("make the prose of every fixture break within a stretch, so its words are the same as before", () => {
@@ -224,8 +272,11 @@ describe("the break characters", () => {
   });
 });
 
+/** Each unit with the name a test gives it. */
+const NAMED_UNITS = INDEX_UNITS.map((unit) => [unitName(unit), unit] as const);
+
 describe("the worker's store of the largest hostile description", () => {
-  it.each(INDEX_UNITS)("takes under 4 seconds for %j, and the item is ready", async (unit) => {
+  it.each(NAMED_UNITS)("takes under 4 seconds for %s, and the item is ready", async (_name, unit) => {
     const job = await saveAndClaim(a);
     const { ms, value: stored } = await store(job, hostileContent(unit));
     expect(stored).toBe(true);
@@ -262,7 +313,7 @@ describe("the worker's store of the largest hostile description", () => {
 });
 
 describe("a note of 10,000 characters", () => {
-  it.each(INDEX_UNITS)("of %j is saved by session and by capture token, and set again by its owner, each in under a second", async (unit) => {
+  it.each(NAMED_UNITS)("of %s is saved by session and by capture token, and set again by its owner, each in under a second", async (_name, unit) => {
     const note = repeatTo(unit, NOTE_CHARS);
 
     // Saved from the app: the user's own client inserts, as sessionContext does.
@@ -303,6 +354,116 @@ describe("the owner's correction", () => {
     expect(corrected.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
     expect((await found(a.client, "kestrel")).map((hit) => hit.id)).toEqual([job.itemId]);
   });
+});
+
+describe("text past its cap", () => {
+  // Postgres makes a stored generated column before it checks the row, so a
+  // text past its cap has its words made before the check refuses it. A
+  // signed-in user can send such a note with their own session straight to
+  // the Data API. Before USE-145's review the function parsed it whole, in
+  // time that grew with the square of its length: 3,000,000 characters of
+  // plain text took 6 to 7 s, and of "1e@" 5 s up to the 8-second statement
+  // timeout.
+  const OVER_CAP_CHARS = 3_000_000;
+
+  it.each([
+    ["1e@", "1e@"],
+    ["plain text", "kestrel "],
+  ])("a note of 3,000,000 characters of %s, sent by its owner straight to the Data API, is refused in under a second", async (_name, unit) => {
+    const note = repeatTo(unit, OVER_CAP_CHARS);
+    const id = randomUUID();
+    const inserted = await timed(async () => s.client.from("items").insert({ id, kind: "note", user_note: note, skip_ai: true }));
+    expect(inserted.value.error?.code).toBe("23514");
+    expect(inserted.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
+
+    const [kept] = await seedItems(s, [{ note: "A short note about kestrels" }]);
+    addedItems.push(kept);
+    const updated = await timed(async () => s.client.from("items").update({ user_note: note }).eq("id", kept));
+    expect(updated.value.error?.code).toBe("23514");
+    expect(updated.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
+    const held = await admin.from("items").select("id, user_note").eq("user_id", s.id).in("id", [id, kept]);
+    expect(held.data).toEqual([{ id: kept, user_note: "A short note about kestrels" }]);
+  });
+
+  it("is cut, for a note, to the cap items' check holds it to, before its words are made", async () => {
+    const [row] = await sql`
+      select pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr,
+             (select pg_catalog.array_agg(pg_catalog.pg_get_constraintdef(c.oid))
+                from pg_catalog.pg_constraint c
+               where c.conrelid = 'public.items'::regclass and c.contype = 'c'
+                 and pg_catalog.pg_get_constraintdef(c.oid) like '%char_length(user_note)%') as checks
+        from pg_catalog.pg_attrdef d
+        join pg_catalog.pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+       where d.adrelid = 'public.items'::regclass and a.attname = 'search_text'`;
+    expect(row.checks).toEqual([`CHECK ((char_length(user_note) <= ${NOTE_CHARS}))`]);
+    expect(row.expr).toContain(`private.search_words(ARRAY["left"(COALESCE(user_note, ''::text), ${NOTE_CHARS})])`);
+  });
+
+  it("is read by search_words only to its 200,000th character, whoever calls it", async () => {
+    const start = repeatTo("kestrel ", TEXT_CHARS);
+    const [row] = await sql`
+      select private.search_words(array[${start + "zebrafinch heron"}::text]) = private.search_words(array[${start}::text]) as same,
+             private.search_words(array[${start + "zebrafinch"}::text]) @@ pg_catalog.to_tsquery('english', 'zebrafinch') as past_the_cap`;
+    expect(row).toEqual({ same: true, past_the_cap: false });
+    // 3,000,000 characters of the slowest unit cost what 200,000 do.
+    const ms = await timeWords(repeatTo("1e@", OVER_CAP_CHARS));
+    expect(ms).toBeLessThanOrEqual(STORE_BOUND_MS);
+  });
+});
+
+describe("a store onto an item that has its content row already", () => {
+  // A content row is there before the store after the owner corrected the
+  // item's title or tags, and on a second store ("Try again", "Analyze
+  // this"). The store was an insert that met the row, which made the words
+  // of the row it proposed and then of the update: twice the time.
+  const small: Content = { title: "Kestrel notes", summary: "Notes on kestrels.", tags: ["birds"], text: "A kestrel hovered over the field." };
+
+  it("makes the words once, as a first store does: after the owner's correction, and on a second store", async () => {
+    const first = await saveAndClaim(a);
+    const fresh = await wordsMadeByStore(first, small);
+
+    const correctedJob = await saveAndClaim(a);
+    const corrected = await a.client.rpc("correct_item", { p_item_id: correctedJob.itemId, p_title: "My own title", p_tags_added: ["mine"], p_tags_removed: null });
+    expect(corrected.data).toBe("saved");
+    const afterCorrection = await wordsMadeByStore(correctedJob, small);
+
+    const second = await wordsMadeByStore(await claimAgain(a, first.itemId), small);
+    // One for the content row, and one for the item, whose status changes:
+    // its updated_at trigger makes Postgres remake its words on every update.
+    expect({ fresh, afterCorrection, second }).toEqual({ fresh: 2, afterCorrection: 2, second: 2 });
+  });
+
+  it("takes under 4 seconds for the slowest text, after a correction and on a second store, and keeps the correction", async () => {
+    const job = await saveAndClaim(a);
+    const corrected = await a.client.rpc("correct_item", { p_item_id: job.itemId, p_title: "Owl pellets", p_tags_added: ["owls"], p_tags_removed: null });
+    expect(corrected.data).toBe("saved");
+    const afterCorrection = await store(job, hostileContent("1e@", "barnowl "));
+    expect(afterCorrection.value).toBe(true);
+    expect(afterCorrection.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
+    const second = await store(await claimAgain(a, job.itemId), hostileContent("1e@", "barnowl "));
+    expect(second.value).toBe(true);
+    expect(second.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
+    expect(await statusOf(job.itemId)).toBe("ready");
+    expect((await found(a.client, "pellets")).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect((await found(a.client, "barnowl")).map((hit) => hit.id)).toEqual([job.itemId]);
+  });
+});
+
+describe("README health check 23's text", () => {
+  it("is the slowest of all the units, the review's mixes included: none takes more than a quarter longer", async () => {
+    // The health check times this text on the hosted database and sets its
+    // threshold from it, so no known text may be much slower. Each unit is
+    // timed once at 200,000 characters, and twice more when it comes close.
+    const probe = Math.min(await timeWords(PROBE_TEXT), await timeWords(PROBE_TEXT), await timeWords(PROBE_TEXT));
+    const slower: { unit: string; times: number }[] = [];
+    for (const [name, unit] of NAMED_UNITS) {
+      const text = repeatTo(unit, PAGE_CHARS);
+      let ms = await timeWords(text);
+      if (ms > probe * 1.1) ms = Math.min(ms, await timeWords(text), await timeWords(text));
+      if (ms > probe * 1.25) slower.push({ unit: name, times: Math.round((ms / probe) * 100) / 100 });
+    }
+    expect(slower).toEqual([]);
+  }, 120_000);
 });
 
 describe("a page text whose words pass Postgres's 1 MB limit", () => {
@@ -398,6 +559,30 @@ describe("ordinary text", () => {
     expect(rows.filter((row) => row.lexemes > 0)).toHaveLength(texts.length);
   });
 
+  it("with an '@' right before a '<' gets exactly the same words: the space the function puts between them changes none", async () => {
+    // Made-up texts of tags, quoted values, comments, addresses and paths
+    // around "@<". A second parser that starts at "<" never finds a host,
+    // and one that starts at a space finds none either; inside a tag "<" is
+    // refused, and inside quotes or a comment a space is taken like any
+    // other character.
+    const parts = ["<a ", "<b>", "</b>", "<a href=", ">", "<!--", "-->", "<!D ", '"', "'", "=", " ", "x@", "@", "@<", "me@", "user", "1e", "a1", ".com", ".", "-", "/", "http://", "example", "kestrel", "&amp;", ";", "<style>", "</style>", "é", "中文", "\n"];
+    const random = seededRandom(145);
+    const texts: string[] = [];
+    while (texts.length < 2_000) {
+      let text = "";
+      for (let n = 4 + Math.floor(random() * 40); n > 0; n--) text += parts[Math.floor(random() * parts.length)];
+      if (text.includes("@<") && longestStretch(text) < STRETCH_CHARS) texts.push(text);
+    }
+    const [row] = await sql`
+      select pg_catalog.count(*) filter (where private.search_words(array[t]) <> pg_catalog.setweight(pg_catalog.to_tsvector('english', t), 'A'))::int as differ,
+             pg_catalog.sum(pg_catalog.length(pg_catalog.to_tsvector('english', t)))::int as lexemes,
+             pg_catalog.count(*) filter (where exists (select 1 from pg_catalog.ts_parse('default', t) as p where p.tokid = 13))::int as with_tags
+        from pg_catalog.unnest(${texts}::text[]) as t`;
+    expect(row.differ).toBe(0);
+    expect(row.lexemes).toBeGreaterThan(5_000);
+    expect(row.with_tags).toBeGreaterThan(1_000);
+  });
+
   it("of 50,000 characters gets the same words, weights, number of positions and rank in four scripts", async () => {
     const texts = [englishProse(50_000), cyrillicProse(50_000), chineseProse(50_000), japaneseProse(50_000)];
     const rows = await compare(texts);
@@ -409,6 +594,25 @@ describe("ordinary text", () => {
       expect(row.lexemes, name).toBeGreaterThan(1_000);
       expect({ name, same_lexemes: row.same_lexemes, same_counts: row.same_counts, same_rank: row.same_rank }).toEqual({ name, same_lexemes: true, same_counts: true, same_rank: true });
     }
+  });
+
+  it("of 200,000 characters takes at most three times what to_tsvector takes over it whole: the text is read once", async () => {
+    // Every save pays this. Cutting each piece with substr from the text's
+    // start walked every character before it again: about four times the
+    // time to_tsvector takes, and growing with the square of the length.
+    const text = englishProse(PAGE_CHARS);
+    const fastest = async (query: () => Promise<unknown>) => {
+      let best = Infinity;
+      for (let n = 0; n < 5; n++) {
+        const started = performance.now();
+        await query();
+        best = Math.min(best, performance.now() - started);
+      }
+      return best;
+    };
+    const whole = await fastest(() => sql`select pg_catalog.length(v) from (select pg_catalog.to_tsvector('english', ${text}::text) as v offset 0) s`);
+    const mine = await fastest(() => sql`select pg_catalog.length(v) from (select private.search_words(array[${text}::text]) as v offset 0) s`);
+    expect(mine).toBeLessThanOrEqual(whole * 3);
   });
 
   it("of 200,000 characters gets the same words and weights", async () => {

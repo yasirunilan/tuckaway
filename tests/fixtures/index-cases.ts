@@ -1,8 +1,8 @@
 // Texts for the database's search words (USE-145): units that make Postgres's
-// parser slow, made-up prose in several scripts, and the rule's numbers.
+// parser slow, made-up prose in several scripts, and the rules' numbers.
 // tests/db/search-words.test.ts stores them through the app's own paths and
 // compares private.search_words with to_tsvector. USE-138 reuses them to
-// compare the app's twin of the rule with the function. Every text is made up.
+// compare the app's twin of the rules with the function. Every text is made up.
 
 import { readFileSync } from "node:fs";
 
@@ -14,6 +14,13 @@ import { GUESS_UNITS, seededRandom } from "./word-cases";
  * USE-145 plan (comments, attributes, underscores, versions, scientific
  * numbers before an "@", accents, CJK before an "@"). Kept apart from
  * GUESS_UNITS, which feeds the cutter's version digest.
+ *
+ * The last four are mixes found in USE-145's review: chains of "@" that each
+ * end at "<!--", one stretch of 253 or 254 characters at a time. After an
+ * "@" the parser starts a second parser where the next character is, and one
+ * that starts at "<" reads a comment to the end of its piece, so each "@"
+ * read up to 2,048 characters more until private.search_words put a space
+ * between an "@" and a "<".
  */
 export const INDEX_UNITS: readonly string[] = [
   ...GUESS_UNITS,
@@ -30,7 +37,22 @@ export const INDEX_UNITS: readonly string[] = [
   "<!D ",
   "é-1-",
   "中@1",
+  "1e@".repeat(83) + "<!-- ",
+  "a1@".repeat(83) + "<!-- ",
+  "e1@".repeat(83) + "<!-- ",
+  "1e@".repeat(82) + "<!--<!-- ",
 ];
+
+/** The text of README health check 23: 200,001 characters of the slowest unit known, "1e@". */
+export const PROBE_TEXT = "1e@".repeat(66_667);
+
+/** A unit as a test names it: a long one as its repeated start and the rest, `"1e@"×83 + "<!-- "`. */
+export function unitName(unit: string): string {
+  const start = unit.slice(0, 3);
+  let count = 0;
+  while (unit.startsWith(start, count * start.length)) count++;
+  return count < 4 ? JSON.stringify(unit) : `${JSON.stringify(start)}×${count} + ${JSON.stringify(unit.slice(count * start.length))}`;
+}
 
 /**
  * The break characters of private.search_words, as ranges of code points:
@@ -52,6 +74,9 @@ export const BREAK_RANGES: readonly (readonly [number, number])[] = [
   [0x2010, 0x2027],
   [0x2030, 0x205e],
 ];
+
+/** The most characters of each text the function reads: the most any field may hold. */
+export const TEXT_CHARS = 200_000;
 
 /** The longest stretch with no break character; a space goes after every such stretch. */
 export const STRETCH_CHARS = 255;

@@ -859,11 +859,11 @@ Do these after the first deployment and after any change to the settings. Use on
     ```sql
     select rolname, rolconfig from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authenticator') order by 1;
     ```
-    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,001 characters of `1e@1e@…`:
+    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,001 characters of `1e@1e@…` (`tests/db/search-words.test.ts` checks that no text it knows, mixes included, takes more than a quarter longer):
     ```sql
     select pg_catalog.length(private.search_words(array[pg_catalog.repeat('1e@', 66667)])) as lexemes;
     ```
-    It should show `1`. Note the time SQL Editor shows: 0.9 s on a laptop's local stack, and anything under 4 seconds is fine. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which measured about half the time. Write down both results and tell the team.
+    It should show `1`. Note the time SQL Editor shows: 0.9 s on a laptop's local stack, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which measured about half the time, and the pieces from 2,048 characters to 1,024 if that is not enough. Write down both results and tell the team.
 
 ### Phones
 
@@ -885,13 +885,13 @@ Newest first.
 
 ### USE-145: hostile text can't make the database spend minutes on search words
 
-**Only the owner applies `20261210110000_bounded_search_words.sql` to the hosted project,** after `20261210090000_images_through_the_app.sql`. It adds one function, `private.search_words`, and gives both search columns new expressions that call it, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so the order with the merge does not matter: push it, then the team merges as usual. No Vercel setting is needed.
+**Only the owner applies `20261210110000_bounded_search_words.sql` to the hosted project,** after `20261210090000_images_through_the_app.sql`. It adds one function, `private.search_words`, gives both search columns new expressions that call it, and replaces `complete_enrich_job` with the same signature so that a store makes the search words once, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so the order with the merge does not matter: push it, then the team merges as usual. No Vercel setting is needed.
 
 1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, and saves and searches wait until it ends. In SQL Editor run:
    ```sql
    select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
    ```
-   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.8 s; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
+   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
 2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer:
    ```sh
    git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
