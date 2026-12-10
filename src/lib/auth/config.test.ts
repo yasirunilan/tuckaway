@@ -82,8 +82,11 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(auth.enable_anonymous_sign_ins).toBe("false");
   });
 
+  // Supabase CLI 3 calls the provider switch `enabled`; it still reads the
+  // CLI 2 name, `enable_signup`, so the old name must not linger beside it.
   it("keeps the email provider on, or nobody could sign in", () => {
-    expect(email.enable_signup).toBe("true");
+    expect(email.enabled).toBe("true");
+    expect(email).not.toHaveProperty("enable_signup");
   });
 
   it("allows no wildcard redirect address", () => {
@@ -167,7 +170,8 @@ describe("sign-in settings in supabase/config.toml", () => {
 
   it("does not attach a phone number to an account without confirmation, and has no SMS provider to send one", () => {
     const sms = section("auth.sms");
-    expect(sms.enable_signup).toBe("false");
+    expect(sms.enabled).toBe("false");
+    expect(sms).not.toHaveProperty("enable_signup");
     expect(sms.enable_confirmations).toBe("true");
     const providers = [...config.matchAll(/^\[(auth\.sms\.[a-z_]+)\]$/gm)].map((match) => match[1]);
     expect(providers.length).toBeGreaterThan(0);
