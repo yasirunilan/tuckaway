@@ -38,7 +38,6 @@ function use(script: Script) {
     authenticate: async () => (signedInAs ? { userId: signedInAs, supabase: stub.client } : null),
     takeRequest: (supabase, kind) => requests.take(supabase, kind),
     meaning: () => meaning(),
-    storageBase: () => "http://storage.test",
     log: createSearchLogger((line) => lines.push(line)),
     now: (() => {
       let clock = Date.parse("2026-12-05T10:00:00Z");
@@ -169,7 +168,7 @@ describe("POST /api/search: the account's request limits (USE-116)", () => {
     expect(response.headers.get("retry-after")).toBe("42");
     expect(await response.clone().json()).toEqual({ error: "slow_down", message: "Too many requests. Try again after the number of seconds in Retry-After.", retryAfter: 42 });
     await expectRefused(response, 429, "slow_down");
-    expect(calls.signed).toEqual([]);
+    expect(calls.storage).toEqual([]);
     expect(asked).toBe(0);
     expect(deferred).toEqual([]);
     expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["slow_down"]);
@@ -291,7 +290,8 @@ describe("POST /api/search: what may be sent", () => {
 describe("POST /api/search: the reply", () => {
   it("is the rows in the home list's shape, why each matched, and whose they are", async () => {
     const link = row({ kind: "link", source_url: "https://www.example.com/blog/pricing-guide", user_note: null, title: null, matched: ["link"] });
-    const image = row({ kind: "image", file_path: `${USER}/abc.webp`, user_note: null, title: "Boarding pass", matched: ["text", "meaning"] });
+    const pictureId = crypto.randomUUID();
+    const image = row({ id: pictureId, kind: "image", file_path: `${USER}/${pictureId}.webp`, user_note: null, title: "Boarding pass", matched: ["text", "meaning"] });
     const note = row({ user_note: "sell the automobile", matched: ["meaning"], skip_ai: true });
     use({ search: [{ data: [link, image, note], error: null }] });
 
@@ -304,10 +304,12 @@ describe("POST /api/search: the reply", () => {
     expect(body.more).toBe(false);
     expect(body.items).toEqual([
       { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, titleFrom: "link", match: { in: ["link"], meaning: false } },
-      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `http://storage.test/sign/${USER}/abc.webp?token=t`, titleFrom: "title", match: { in: ["text"], meaning: true } },
+      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `/api/items/${image.id}/image`, titleFrom: "title", match: { in: ["text"], meaning: true } },
       { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, titleFrom: "note", match: { in: [], meaning: true } },
     ]);
-    // Not the note beyond the title, not the path of the file, not a score.
+    // Not the note beyond the title, not the path of the file, not a score,
+    // and storage was not asked: a picture is shown through its image route (USE-130).
+    expect(calls.storage).toEqual([]);
     expect(JSON.stringify(body)).not.toContain("file_path");
     expect(JSON.stringify(body)).not.toContain("user_note");
   });

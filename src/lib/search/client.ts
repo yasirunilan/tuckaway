@@ -14,8 +14,8 @@ export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 const TIMEOUT_MS = 15_000;
 const TITLE_SOURCES = ["title", "link", "note", "kind"] as const;
 
-function toSearchItem(value: unknown, storageBase: string): SearchItem | null {
-  const item = toItem(value, storageBase);
+function toSearchItem(value: unknown): SearchItem | null {
+  const item = toItem(value);
   if (!item) return null;
   const { titleFrom, match } = value as { titleFrom?: unknown; match?: { in?: unknown; meaning?: unknown } | null };
   const from = TITLE_SOURCES.find((source) => source === titleFrom);
@@ -45,7 +45,7 @@ export type SearchResult =
  * before a single row is handed on. `signal` gives the search up, as when a
  * newer one replaces it. Never throws.
  */
-export async function fetchSearch(fetcher: Fetcher, query: string, storageBase: string, owner: string, signal: AbortSignal): Promise<SearchResult> {
+export async function fetchSearch(fetcher: Fetcher, query: string, owner: string, signal: AbortSignal): Promise<SearchResult> {
   try {
     const response = await fetcher("/api/search", {
       method: "POST",
@@ -68,7 +68,7 @@ export async function fetchSearch(fetcher: Fetcher, query: string, storageBase: 
     if (!Array.isArray(body.items) || body.items.length > RESULT_LIMIT) return null;
     const items: SearchItem[] = [];
     for (const value of body.items) {
-      const item = toSearchItem(value, storageBase);
+      const item = toSearchItem(value);
       if (!item) return null;
       items.push(item);
     }

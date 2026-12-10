@@ -12,11 +12,12 @@ const MAX_PATH_CHARS = 512;
  *
  *   - the worker asks it twice before every read: the image step with the
  *     item's owner, and the queue module with the job's owner;
- *   - the capture-token context asks it before it signs an upload link or
- *     looks a file up, with the user the database returned for the token;
- *   - the item page asks it before it signs a link to an item's picture,
- *     with the signed-in user. That call is made with the user's own rights,
- *     so storage's rule applies as well.
+ *   - the capture-token context asks it before it stores or looks a file
+ *     up, with the user the database returned for the token;
+ *   - the image route asks it (through `isOwnImagePath`) before it reads an
+ *     item's picture for the browser, with the signed-in user (USE-130).
+ *     That read is made with the user's own session, so storage's rule
+ *     applies as well.
  *
  * The database check on `items.file_path` refuses the same paths since
  * USE-30 (`tests/db/file-path.test.ts`). It guards what is stored; this
@@ -35,4 +36,19 @@ export function isInOwnFolder(userId: string, path: string): boolean {
   const parts = path.split("/");
   if (parts.length < 2 || parts[0] !== userId) return false;
   return parts.every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+// The name the app gives a stored picture: the item's id and the extension
+// of an accepted type (`imagePath` in src/lib/capture/capture.ts).
+const APP_IMAGE_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|png|webp)$/;
+
+/**
+ * Whether a path is an app-made picture directly in this user's own folder.
+ * The image route reads no other path (USE-130), and the list, search and
+ * item page give a picture's address only for such a path.
+ */
+export function isOwnImagePath(userId: string, path: string): boolean {
+  if (!isInOwnFolder(userId, path)) return false;
+  const parts = path.split("/");
+  return parts.length === 2 && APP_IMAGE_NAME.test(parts[1]);
 }

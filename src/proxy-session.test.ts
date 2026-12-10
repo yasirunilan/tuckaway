@@ -211,6 +211,72 @@ describe.each(MODES)("the proxy and a session that has given only the email code
   });
 });
 
+// USE-130, threat 208: a header the proxy sets replaces the route handler's
+// own, so a picture passed on to the image route gets the picture's policy and
+// no Cache-Control from the proxy; the route sets its own.
+describe("a picture passed on to the image route", () => {
+  const picture = (path: string, method = "GET") => new NextRequest(`https://tuckaway.example${path}`, { method, headers: { cookie: "tuckaway-auth-token=base64-x" } });
+
+  it("carries the picture's sandboxing policy, not the page's, and no Cache-Control of the proxy's", async () => {
+    fake.probe = () => Promise.resolve({ data: "live", error: null });
+    const response = await proxy(picture("/api/items/3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b/image"));
+    expect(passed(response)).toBe(true);
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; img-src 'self'; sandbox");
+    expect(response.headers.get("cache-control")).toBeNull();
+  });
+
+  it("keeps the page policy and no-store on every other address and method, and on the proxy's own refusal of the same address", async () => {
+    fake.probe = () => Promise.resolve({ data: "live", error: null });
+    for (const request of [picture("/api/items/3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b/text"), picture("/api/items/x/image/y"), picture("/api/items/x/image", "POST"), picture("/api/items/x/image", "HEAD"), page()]) {
+      const response = await proxy(request);
+      expect(response.headers.get("content-security-policy"), request.url).toMatch(/'nonce-/);
+      expect(response.headers.get("cache-control"), request.url).toBe("private, no-store");
+    }
+    fake.signedIn = false;
+    const refused = await proxy(picture("/api/items/x/image"));
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("content-security-policy")).toMatch(/'nonce-/);
+    expect(refused.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
+
+// USE-130, threat 208: pictures are cached privately by the browser for a
+// day, so the sign-in page empties this site's cache whenever it is reached
+// without a complete session: after signing out, after a session ended
+// elsewhere, and on a shared browser before the next person signs in.
+describe("the sign-in page clears the browser's cache of this site", () => {
+  const signIn = (path = "/sign-in") => new NextRequest(`https://tuckaway.example${path}`, { headers: { cookie: "tuckaway-auth-token=base64-x" } });
+  const cleared = (response: Response) => response.headers.get("clear-site-data");
+
+  it("for a visitor with no session", async () => {
+    fake.signedIn = false;
+    const response = await proxy(new NextRequest("https://tuckaway.example/sign-in"));
+    expect(passed(response)).toBe(true);
+    expect(cleared(response)).toBe('"cache"');
+  });
+
+  it("for a session that has just been found ended", async () => {
+    fake.probe = () => Promise.resolve({ data: "ended", error: null });
+    const response = await proxy(signIn());
+    expect(cleared(response)).toBe('"cache"');
+    expect(marker(response)).toBe(true);
+  });
+
+  it("with a query, as after signing out", async () => {
+    fake.signedIn = false;
+    expect(cleared(await proxy(new NextRequest("https://tuckaway.example/sign-in?signed-out=1")))).toBe('"cache"');
+  });
+
+  it("never for a complete session, and never on another page", async () => {
+    fake.probe = () => Promise.resolve({ data: "live", error: null });
+    // A complete session is sent on from the sign-in page, its pictures kept.
+    expect(cleared(await proxy(signIn()))).toBeNull();
+    expect(cleared(await proxy(page()))).toBeNull();
+    fake.signedIn = false;
+    for (const path of ["/", "/settings", "/api/items", "/sign-in/app-code", "/sign-in/google"]) expect(cleared(await proxy(new NextRequest(`https://tuckaway.example${path}`))), path).toBeNull();
+  });
+});
+
 describe("in production, cookies of other names are not the session (USE-70, threat 185)", () => {
   let proxy: Awaited<ReturnType<typeof proxyIn>>;
   beforeAll(async () => {

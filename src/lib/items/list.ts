@@ -2,18 +2,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
+import { imageUrlOf } from "./image-url";
 import { toListItem, type ItemsPage } from "./summary";
-import { safeStorageUrl } from "./url";
 
 export const PAGE_SIZE = 30;
 // The home list is one indexed read. A database that has not answered by now
 // gets the "could not load" screen instead of a page that never arrives.
 export const BACKEND_TIMEOUT_MS = 5000;
-// Long enough to scroll one page of rows, short enough that a copied link is
-// soon useless (threat 50).
-export const THUMBNAIL_LINK_SECONDS = 600;
-
-const BUCKET = "items";
 
 /** Thrown when the database answers in a way the list cannot use. Carries nothing from the answer. */
 export class ItemsBackendError extends Error {
@@ -65,39 +60,6 @@ function titleOf(row: Row): string | null {
 }
 
 /**
- * Short-lived links for the images on one page, made with the user's own
- * rights. A page without thumbnails is still a page, so any failure here
- * means placeholders, not an error.
- */
-export async function signThumbnails(
-  supabase: SupabaseClient,
-  userId: string,
-  rows: Pick<Row, "kind" | "file_path">[],
-  storageBase: string,
-): Promise<Map<string, string>> {
-  const links = new Map<string, string>();
-  // Storage applies the folder rule when it signs. This filter only keeps a
-  // row that could never be signed from spoiling the request for the others.
-  const paths = rows.flatMap((row) => (row.kind === "image" && row.file_path?.startsWith(`${userId}/`) ? [row.file_path] : []));
-  if (paths.length === 0) return links;
-  try {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), BACKEND_TIMEOUT_MS);
-    });
-    const signed = await Promise.race([supabase.storage.from(BUCKET).createSignedUrls(paths, THUMBNAIL_LINK_SECONDS), timeout]);
-    clearTimeout(timer);
-    for (const entry of signed?.data ?? []) {
-      const link = entry.error ? null : safeStorageUrl(entry.signedUrl, storageBase);
-      if (link && entry.path) links.set(entry.path, link);
-    }
-  } catch {
-    // Not logged: a storage error can name a file path.
-  }
-  return links;
-}
-
-/**
  * One page of the user's items, newest first. `supabase` must be the caller's
  * own client, so row-level security decides which rows exist for this read;
  * the `user_id` filter repeats that rule and lets the index be used. Nothing
@@ -107,7 +69,6 @@ export async function listItems(
   supabase: SupabaseClient,
   userId: string,
   cursor: Cursor | null,
-  storageBase: string,
   pageSize: number = PAGE_SIZE,
 ): Promise<ItemsPage> {
   let query = supabase
@@ -139,7 +100,8 @@ export async function listItems(
   const lastTime = last ? toCursorTime(last.created_at) : null;
   const nextCursor = parsed.data.length > pageSize && last && lastTime ? encodeCursor({ createdAt: lastTime, id: last.id }) : null;
 
-  const thumbnails = await signThumbnails(supabase, userId, rows, storageBase);
+  // A picture's address is the app's own image route; storage is not asked
+  // here. The file path itself never leaves the server.
   const items = rows.map((row) =>
     toListItem(
       {
@@ -152,7 +114,7 @@ export async function listItems(
         createdAt: row.created_at,
         title: titleOf(row),
       },
-      row.file_path ? (thumbnails.get(row.file_path) ?? null) : null,
+      imageUrlOf(userId, row),
     ),
   );
   return { items, nextCursor };

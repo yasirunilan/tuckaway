@@ -779,24 +779,23 @@ describe("a stored photo, after one worker run", () => {
     expect((await storedAt(image.path))!.equals(cleanCopy(replacement))).toBe(true);
   });
 
-  it("can still be listed, linked and deleted by its owner, and still not by another account", async () => {
+  it("can still be listed, read and deleted by its owner, and still not by another account", async () => {
     // Saved with the owner's own session. The folder rules decide who reaches
     // the file by its path, never by storage's owner column, so a write with
     // the service key cannot change who may.
     const image = await storeImage(a, cameraPng({ marker: MARKER }), { by: "owner" });
     const name = image.path.split("/")[1];
-    const early = await a.client.storage.from("items").createSignedUrl(image.path, 600);
-    expect(early.error).toBeNull();
+    // No download link is signed since USE-130: the owner reads with the session.
+    const before = await a.client.storage.from("items").download(image.path);
+    expect(before.error).toBeNull();
 
     expect(await cleanOne(await lease(image.itemId), cleanupDeps().deps, 60_000)).toBe("cleaned");
     const clean = cleanCopy(cameraPng({ marker: MARKER }));
-    // A link signed before the clean-up serves the clean copy.
-    const fetched = Buffer.from(await (await realFetch(early.data!.signedUrl)).arrayBuffer());
-    expect(fetched.equals(clean)).toBe(true);
 
     expect(((await a.client.storage.from("items").list(a.id)).data ?? []).map((file) => file.name)).toContain(name);
-    const link = await a.client.storage.from("items").createSignedUrl(image.path, 60);
-    expect(Buffer.from(await (await realFetch(link.data!.signedUrl)).arrayBuffer()).equals(clean)).toBe(true);
+    // The owner's own read after the clean-up gives the clean copy.
+    const read = await a.client.storage.from("items").download(image.path);
+    expect(Buffer.from(await read.data!.arrayBuffer()).equals(clean)).toBe(true);
     expect(((await b.client.storage.from("items").list(a.id)).data ?? []).map((file) => file.name)).not.toContain(name);
     expect((await b.client.storage.from("items").createSignedUrl(image.path, 60)).error).not.toBeNull();
     expect((await b.client.storage.from("items").download(image.path)).data).toBeNull();

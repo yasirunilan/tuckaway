@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAiAdapter, type AiAdapter } from "@/lib/ai/adapter";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
@@ -41,7 +41,6 @@ let addedItems: string[] = [];
 let addedFiles: string[] = [];
 
 const realFetch = globalThis.fetch;
-const local = inject("supabase");
 
 beforeAll(async () => {
   [a, b] = await Promise.all([createSearchUser("request-alice"), createSearchUser("request-bob")]);
@@ -171,7 +170,7 @@ describe("text read out of a screenshot", () => {
     expect(toItemDetail(row!).text).toEqual({ start: terminal, more: false });
 
     // "Show all" fetches the whole text from this route.
-    const deps: ItemDetailDeps = { authenticate: async () => ({ userId: a.id, supabase: a.client }), takeRequest: takeSessionRequest, storageBase: () => local.url, log: () => {}, now: Date.now };
+    const deps: ItemDetailDeps = { authenticate: async () => ({ userId: a.id, supabase: a.client }), takeRequest: takeSessionRequest, log: () => {}, now: Date.now };
     const reply = await handleItemText(new Request(`https://tuckaway.example/api/items/${job.itemId}/text`), job.itemId, deps);
     expect(reply.status).toBe(200);
     expect(await reply.json()).toEqual({ text: terminal, owner: a.id });

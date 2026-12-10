@@ -5,7 +5,7 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
 import { handleDelete } from "./delete";
 import { MAX_BODY_BYTES, type ItemEditDeps } from "./detail-handlers";
-import { ID, OTHER, STORAGE, storedRow, USER } from "./detail-testing";
+import { ID, OTHER, storedRow, USER } from "./detail-testing";
 
 const ORIGIN = "https://tuckaway.example";
 const ACCOUNT = "x-tuckaway-account";
@@ -67,7 +67,6 @@ function fake(options: Options = {}) {
   let clock = 1000;
   const deps: ItemEditDeps = {
     authenticate: async () => (options.signedIn === false ? null : { userId: options.user ?? USER, supabase }),
-    storageBase: () => STORAGE,
     log: (line) => lines.push(line),
     now: () => (clock += 5),
   };

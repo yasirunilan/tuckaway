@@ -9,7 +9,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
-import { analyzeItem, fetchImageLink, fetchItem, fetchText, isRefusal, isSlowed, retryItem, type Fetcher, type Refusal, type Slowed } from "@/lib/items/detail-client";
+import { analyzeItem, checkImage, fetchItem, fetchText, isRefusal, isSlowed, retryItem, type Fetcher, type Refusal, type Slowed } from "@/lib/items/detail-client";
 import {
   collapsed,
   detailTitle,
@@ -46,8 +46,9 @@ import { EditTitleAndTags } from "./edit-sheet";
 // - Saved data reaches exactly three attributes, each through one function:
 //   the href of the saved address's "Open" and of the "Open" for the address
 //   it led to (`linkTarget`, which is `safeHttpUrl`, applied to each address
-//   on its own), and the picture's src (`safeStorageUrl`, applied by the
-//   server and again by the browser).
+//   on its own), and the picture's src, which is only ever the item's own
+//   image route (`imageUrlOf` on the server, `safeImageRoute` again in the
+//   browser).
 // - A name for screen readers that includes saved data, such as the host in
 //   "Open link to example.com in a new tab", is made of text nodes: the
 //   visible words plus visually hidden ones inside the control. The two
@@ -55,12 +56,6 @@ import { EditTitleAndTags } from "./edit-sheet";
 //   from one visually hidden span, with the visible words hidden from screen
 //   readers, so Chrome adds no space before the comma (USE-84).
 
-// Public by design: the address of this deployment's storage. A picture is
-// loaded only from there.
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-// Kept under the link's lifetime on the server (5 minutes), so a link that is
-// about to stop working is replaced before it is used again.
-const LINK_FRESH_MS = 4 * 60_000;
 // "Checking…" stays at least this long, so a press is always seen to do something.
 const CHECKING_MIN_MS = 600;
 // A button that is busy keeps keyboard focus: it is marked, not disabled,
@@ -194,8 +189,8 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom: displayTitle(source).from, site: row.site, notAnalyzed: row.notAnalyzed });
   }, [owner, item]);
 
-  // An item from a reply after a correction. That reply makes no new link to
-  // the picture, so the one on screen stays.
+  // An item from a reply after a correction. A reply that carries no address
+  // for the picture leaves the one on screen.
   const takeItem = (next: ItemDetail) => setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
 
   const settle: Settle = (refusal) => {
@@ -459,7 +454,7 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
       setProblem(null);
     }
     const shown = pressed ? new Promise((resolve) => setTimeout(resolve, CHECKING_MIN_MS)) : null;
-    const result = await fetchItem(browserFetch, item.id, STORAGE_BASE, owner);
+    const result = await fetchItem(browserFetch, item.id, owner);
     await shown;
     busy.current = false;
     if (pressed) setChecking(false);
@@ -595,7 +590,7 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
     if (result === "ready") {
       // Ready already: the page shows what was read. A read turned away for
       // the request limits is no usable answer here.
-      const fresh = orFailed(await fetchItem(browserFetch, item.id, STORAGE_BASE, owner));
+      const fresh = orFailed(await fetchItem(browserFetch, item.id, owner));
       busy.current = false;
       if (isRefusal(fresh)) {
         setPhase(settle(fresh) ?? "idle");
@@ -694,7 +689,7 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus }: An
     }
     if (result === "changed" || result === "failed") {
       // Read once before saying anything: a lost answer can hide a press that did queue the item.
-      const fresh = orFailed(await fetchItem(browserFetch, item.id, STORAGE_BASE, owner));
+      const fresh = orFailed(await fetchItem(browserFetch, item.id, owner));
       busy.current = false;
       if (isRefusal(fresh)) {
         // After no usable answer the read's own refusal is not shown: the next press meets it and shows it.
@@ -1049,45 +1044,56 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
 type PictureProps = { id: string; owner: string; initialUrl: string | null; settle: Settle };
 
 /**
- * The stored picture, through a signed link that works for a few minutes. Not
+ * The stored picture, from the app's own image route (USE-130), which reads
+ * it with the session and lets the browser keep it privately for a day. Not
  * next/image: that would pull a private picture through the app server's
- * image cache. The link is only ever the `src` of an `img`: it is never shown
- * as text, put in an address, opened in a tab or copied.
+ * image cache. The address is only ever the `src` of an `img`: it is never
+ * shown as text, put in an address, opened in a tab or copied, and it is
+ * useless without the owner's session.
  */
 function Picture({ id, owner, initialUrl, settle }: PictureProps) {
-  const [link, setLink] = useState<string | null>(initialUrl);
-  // When the link on screen was made, as near as the browser knows.
-  const linkAt = useRef(0);
+  const link = initialUrl;
+  // Bumped to draw the picture again after "Try again": a new <img> asks the route again.
+  const [attempt, setAttempt] = useState(0);
   const image = useRef<HTMLImageElement>(null);
-  const [phase, setPhase] = useState<"loading" | "shown" | "failed" | "signed_out">("loading");
+  // An item with no picture the route serves shows the failed state at once.
+  const [phase, setPhase] = useState<"loading" | "checking" | "shown" | "failed" | "signed_out">(link ? "loading" : "failed");
   // Why it failed, when it was the account's request limits (USE-116), and
   // whether a press asked: the day's line then takes the focus of the button it removes.
   const [slowed, setSlowed] = useState<{ slowDown: SlowDown; pressed: boolean } | null>(null);
   const [full, setFull] = useState(false);
-  // One new link is asked for without a press; after that, only "Try again" asks.
+  // One check is made without a press; after that, only "Try again" asks.
   const askedAlone = useRef(false);
   const asking = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
 
-  async function renew(pressed = false): Promise<boolean> {
-    if (asking.current) return false;
+  // An <img> that fails says nothing about why, so the route is asked once:
+  // the account's limits, a session that ended or changed, and a picture that
+  // is not there are each shown as designed. When the route would serve it
+  // now, the picture is drawn again.
+  async function retry(pressed = false): Promise<void> {
+    if (asking.current) return;
     asking.current = true;
-    setPhase("loading");
-    const result = await fetchImageLink(browserFetch, id, STORAGE_BASE, owner);
+    // No <img> while the route is asked, so the picture is not requested twice.
+    setPhase("checking");
+    const result = await checkImage(browserFetch, id, owner);
     asking.current = false;
     setSlowed(isSlowed(result) ? { slowDown: result.slowDown, pressed } : null);
     if (isSlowed(result)) {
       setPhase("failed");
-      return false;
+      return;
     }
     if (isRefusal(result)) {
       // A picture that is not there is this block's failure, not a missing page.
       setPhase(result === "not_found" ? "failed" : (settle(result) ?? "failed"));
-      return false;
+      return;
     }
-    linkAt.current = Date.now();
-    setLink(result.url);
-    return true;
+    if (!link) {
+      setPhase("failed");
+      return;
+    }
+    setAttempt((count) => count + 1);
+    setPhase("loading");
   }
 
   function failedToLoad() {
@@ -1096,19 +1102,11 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       return;
     }
     askedAlone.current = true;
-    void renew();
+    void retry();
   }
 
   useEffect(() => {
-    linkAt.current = Date.now();
-    if (link === null) {
-      // The server could not make the first link: ask once.
-      if (!askedAlone.current) {
-        askedAlone.current = true;
-        void renew();
-      }
-      return;
-    }
+    if (link === null) return;
     // The picture can finish, or fail, before the page's script is running,
     // and then no event arrives here.
     const element = image.current;
@@ -1119,11 +1117,11 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function viewFull() {
-    // A link that may have run out is replaced first, with the placeholder showing meanwhile.
-    if (Date.now() - linkAt.current > LINK_FRESH_MS && !(await renew(true))) return;
+  function viewFull() {
+    // The same address as the picture on screen, so the browser has it already.
     setFull(true);
   }
+
 
   useEffect(() => {
     const element = dialog.current;
@@ -1159,15 +1157,15 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       {/* Sized in px and viewport units: the picture box does not grow with the text size. */}
       <div className={`relative flex items-center justify-center overflow-hidden rounded-control bg-sunken text-muted ${shown ? "min-h-[120px]" : "aspect-4/3"}`}>
         {shown ? null : <ImageIcon size={20} className="scale-[1.2]" />}
-        {link && phase !== "failed" && phase !== "signed_out" ? (
+        {link && (phase === "loading" || phase === "shown") ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            key={link}
+            key={attempt}
             ref={image}
             src={link}
             alt="Saved image"
             // Lazy, so that React writes no preload for it: a preload would
-            // put the signed link in a second element, and could put it in a
+            // put the address in a second element, and could put it in a
             // response header. The picture is on screen, so it loads at once.
             loading="lazy"
             decoding="async"
@@ -1180,7 +1178,7 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
         ) : null}
       </div>
       {shown ? (
-        <Button variant="text" onClick={() => void viewFull()} className="mt-1">
+        <Button variant="text" onClick={viewFull} className="mt-1">
           View full size
         </Button>
       ) : null}
@@ -1196,7 +1194,7 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       </div>
       {/* Turned away for the day (USE-116): no button until it works again. */}
       {phase === "failed" && !slowed?.slowDown.forTheDay ? (
-        <Button variant="text" onClick={() => void renew(true)}>
+        <Button variant="text" onClick={() => void retry(true)}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>
       ) : null}

@@ -14,14 +14,14 @@ const OTHER = "22222222-2222-4222-8222-222222222222";
 const ITEM = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
-const STORAGE = "https://storage.example";
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 
 type Tables = { items?: unknown[]; usage?: unknown[] };
-type Calls = { tables: string[]; rpc: { name: string; args: unknown }[]; signed: string[][] };
+/** `storage`: every storage method called but `list`. The links endpoint calls none since USE-130. */
+type Calls = { tables: string[]; rpc: { name: string; args: unknown }[]; storage: string[] };
 
 /** Any chain of query methods, answered by table when awaited. */
-function fakeClient(tables: Tables, calls: Calls, sign: (paths: string[]) => unknown[] = (paths) => paths.map((path) => ({ path, signedUrl: `${STORAGE}/storage/v1/object/sign/items/${path}?token=t`, error: null }))): SupabaseClient {
+function fakeClient(tables: Tables, calls: Calls): SupabaseClient {
   const chain = (answer: () => unknown): unknown =>
     new Proxy(() => {}, {
       get(_target, name) {
@@ -41,24 +41,26 @@ function fakeClient(tables: Tables, calls: Calls, sign: (paths: string[]) => unk
       return chain(() => ({ data: used + args.p_count <= args.p_cap, error: null }));
     },
     storage: {
-      from: () => ({
-        list: async () => ({ data: [], error: null }),
-        createSignedUrls: async (paths: string[]) => {
-          calls.signed.push(paths);
-          return { data: sign(paths), error: null };
-        },
-      }),
+      from: () =>
+        new Proxy({ list: async () => ({ data: [], error: null }) } as Record<string, unknown>, {
+          get(target, name) {
+            if (typeof name === "string" && name in target) return target[name];
+            return async () => {
+              calls.storage.push(String(name));
+              throw new Error("storage was asked");
+            };
+          },
+        }),
     },
   } as unknown as SupabaseClient;
 }
 
 function setup(options: { signedIn?: boolean; tables?: Tables; cap?: number | null } = {}) {
-  const calls: Calls = { tables: [], rpc: [], signed: [] };
+  const calls: Calls = { tables: [], rpc: [], storage: [] };
   const lines: string[] = [];
   const deps: ExportDeps = {
     authenticate: async () => (options.signedIn === false ? null : { userId: USER, supabase: fakeClient(options.tables ?? {}, calls) }),
     takeRequest: allowEveryRequest,
-    storageBase: () => STORAGE,
     weeklyImageCap: () => (options.cap === undefined ? 4000 : options.cap),
     log: (line) => lines.push(line),
     now: () => NOW,
@@ -195,17 +197,17 @@ describe("the links endpoint", () => {
     const response = await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps);
     expect(await response.json()).toEqual({ links: [], owner: USER });
     expect(calls.rpc).toEqual([]);
-    expect(calls.signed).toEqual([]);
+    expect(calls.storage).toEqual([]);
   });
 
-  it("counts the images found, then signs them", async () => {
+  it("counts the images found, then gives each its image route, asking storage for nothing (USE-130)", async () => {
     const path = `${USER}/${ITEM}.png`;
     const { deps, calls, lines } = setup({ tables: { items: [{ id: ITEM, file_path: path }], usage: [] } });
     const response = await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps);
     const body = await response.json();
-    expect(body).toEqual({ links: [{ id: ITEM, link: `${STORAGE}/storage/v1/object/sign/items/${path}?token=t` }], owner: USER });
+    expect(body).toEqual({ links: [{ id: ITEM, link: `/api/items/${ITEM}/image` }], owner: USER });
     expect(calls.rpc).toEqual([{ name: "record_export_images", args: { p_count: 1, p_cap: 4000 } }]);
-    expect(calls.signed).toEqual([[path]]);
+    expect(calls.storage).toEqual([]);
     // The log holds no id, no path and no link.
     expect(lines.join("\n")).not.toMatch(new RegExp(`${ITEM}|${USER}|token=`));
   });
@@ -218,7 +220,7 @@ describe("the links endpoint", () => {
     expect(await response.json()).toMatchObject({ error: "export_limit", allowance: { cap: 4000, today: "2026-12-06", week: [{ day: "2026-12-06", images: 4000 }] } });
     // The one call that checks and counts in a single step; it counted nothing.
     expect(calls.rpc).toEqual([{ name: "record_export_images", args: { p_count: 1, p_cap: 4000 } }]);
-    expect(calls.signed).toEqual([]);
+    expect(calls.storage).toEqual([]);
   });
 
   it("refuses a POST that carries no Origin, even with Sec-Fetch-Site: same-origin", async () => {
@@ -240,21 +242,15 @@ describe("the links endpoint", () => {
     for (const cap of [0, null]) {
       const { deps, calls } = setup({ cap, tables: { items: [{ id: ITEM, file_path: `${USER}/${ITEM}.png` }], usage: [] } });
       expect((await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps)).status).toBe(429);
-      expect(calls.signed).toEqual([]);
+      expect(calls.storage).toEqual([]);
     }
   });
 
-  it("never signs a recorded path outside the caller's folder, or hands on a link to another host", async () => {
+  it("gives no address for a recorded path outside the caller's folder, and counts nothing for it", async () => {
     const { deps, calls } = setup({ tables: { items: [{ id: ITEM, file_path: `${OTHER}/${ITEM}.png` }], usage: [] } });
     expect(await (await handleLinks(post(JSON.stringify({ ids: [ITEM] })), deps)).json()).toEqual({ links: [], owner: USER });
-    expect(calls.signed).toEqual([]);
-
-    const elsewhere = setup({ tables: { items: [{ id: ITEM, file_path: `${USER}/${ITEM}.png` }], usage: [] } });
-    elsewhere.deps.authenticate = async () => ({
-      userId: USER,
-      supabase: fakeClient({ items: [{ id: ITEM, file_path: `${USER}/${ITEM}.png` }], usage: [] }, elsewhere.calls, (paths) => paths.map((path) => ({ path, signedUrl: "https://evil.example/x", error: null }))),
-    });
-    expect(await (await handleLinks(post(JSON.stringify({ ids: [ITEM] })), elsewhere.deps)).json()).toEqual({ links: [], owner: USER });
+    expect(calls.rpc).toEqual([]);
+    expect(calls.storage).toEqual([]);
   });
 });
 
@@ -296,7 +292,7 @@ describe.each(ROUTES)("the %s endpoint and the account's request limits (USE-116
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("51");
     expect((await response.json()).error).toBe("slow_down");
-    expect(calls).toEqual({ tables: [], rpc: [], signed: [] });
+    expect(calls).toEqual({ tables: [], rpc: [], storage: [] });
     expect(JSON.parse(lines.at(-1)!).outcome).toBe("slow_down");
   });
 });

@@ -363,7 +363,7 @@ Titles, notes and links are plain text. Nothing saved is rendered as markup.
 
 A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`.
 
-**Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image link is loading, when it fails to load, and when the item has no image.
+**Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
 
 **Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration.
 
@@ -1065,7 +1065,7 @@ Contents, top to bottom:
 | Heading | Sign out everywhere? |
 | Paragraph | Every browser and the installed app, this one included, will need a new code from your email to get back in. |
 | Paragraph, with the authenticator app on or its state not known | Added in USE-49: see [6. Sign out everywhere and the ended line](#6-sign-out-everywhere-and-the-ended-line) |
-| Line, clock icon: when (with the check) | Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes. |
+| Line, clock icon: when (with the check) | Other devices are signed out the next time they load anything. What is already on their screen stays until then. |
 | Line, clock icon: when (**without the check**) | Other devices may stay signed in for up to an hour. |
 | Line, key icon: 1 or more active tokens | Your 3 active capture tokens keep working. Revoke any you don't recognize. (1: "Your 1 active capture token keeps working. Revoke it if you don't recognize it.") |
 | Line, key icon: no active tokens | You have no active capture tokens. (no link) |
@@ -1080,7 +1080,7 @@ Contents, top to bottom:
 
 - **The count** is the number of active (not revoked) tokens in the list the page already holds; no extra request. It is a numeral.
 - **"See your capture tokens"** closes the sheet without doing anything, scrolls the "Capture tokens" heading to the top and moves focus to it (tabindex -1, no visible outline). It is a button, not an anchor link, because the page behind a modal cannot be reached.
-- **The pictures sentence** comes from the residuals in threat 121: signed image links already issued stay valid, up to 10 minutes from home. It is said because "private by default, and visibly so" means not overstating what the button does.
+- **The pictures sentence** ("…and its pictures can load for up to 10 minutes") came from the residuals in threat 121: signed image links already issued stayed valid. Since USE-130 no image link exists: pictures come through the app with the session, so another device's new picture requests are refused like any other request, and its cached pictures are cleared when it reaches the sign-in page. The clause was dropped (copy change for the design review, USE-130); what the device already shows is covered by "What is already on their screen stays until then."
 - "Cancel", the close button, Escape and a tap on the scrim close the sheet and change nothing. Focus returns to "Sign out everywhere".
 
 ### Working
@@ -1188,7 +1188,7 @@ Everything that came from a page, a picture or a model is shown as plain text. T
 - **Back returns to where the person was.** When they came from home in this visit, "Back" goes one step back in history, exactly like the browser's back button, and home shows what it showed before: the same rows, with every page loaded by "Show more"; or the same search query and results; at the same scroll position; with keyboard focus on the row that was opened. When the page was opened directly (a new tab, a reload, a bookmark), "Back" is a plain link to `/`.
 - Home's list, the search query and its results are kept in memory for this step only. Never in the address, never in storage. A reload of home starts fresh, as before.
 - If the item's status changed while it was open, its row shows the new status on return.
-- A thumbnail whose short-lived link ran out while the person was away falls back to its placeholder or is fetched again. It never shows a broken image.
+- A thumbnail that cannot be loaded (the session ended, the account's image limit, a missing file) falls back to its placeholder. It never shows a broken image. Since USE-130 a thumbnail's address does not run out: the browser keeps the picture for a day and asks again after that.
 - The browser tab title is the fixed text "Saved item", in the app's usual title pattern. It never contains the item's title, so saved content does not go into browser history.
 
 ### Layout
@@ -1299,9 +1299,9 @@ For image items, in every status.
 - **The picture.** Full column width, 6px radius, the whole picture uncropped (`contain`) on a `sunken` box. The box takes the picture's own shape, at most 70% of the screen height and at least 120px tall. Alt text: "Saved image".
 - **While it loads.** The `sunken` box at 4:3 with a 24px image icon in `muted`, centred. No spinner. The box takes the picture's shape when it arrives.
 - **If it does not load.** The page asks once, by itself, for a new link and tries again. If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks for a new link.
-- **When the link runs out while the page is open.** Nothing is seen: a picture already on screen stays. A new link is asked for only when one is needed again.
+- **While the page is open.** A picture already on screen stays. Since USE-130 its address does not run out, so nothing is asked again.
 - **"View full size."** A text button in `accent`, 4px below the picture, shown once the picture has loaded. It opens the picture over the whole screen in a dialog; it never opens a new tab and the picture's link is never shown as text. Not rendered.
-- **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. If a new link is needed it is asked for first, with the placeholder showing meanwhile.
+- **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. It uses the picture already loaded.
 
 ### Text sections
 
@@ -1451,7 +1451,7 @@ All six were accepted by the owner on 6 December 2026 as built.
 - The fixed tab title keeps saved titles out of browser history, at the cost of every item tab reading "Saved item".
 - A host outside ASCII is shown as `xn--…`. That is safe against look-alikes and unfriendly to real names in other scripts.
 - "Written automatically. It may be wrong." under every summary.
-- The picture is enlarged inside the app. Opening it in a new tab would be simpler and would put the signed link in the address bar.
+- The picture is enlarged inside the app. Opening it in a new tab would be simpler and would put the picture's address in the address bar, where it could be opened as a page.
 - A pending item is refreshed by "Check now" or by coming back to the tab, not by itself.
 - The token line shows for revoked tokens too.
 
@@ -1464,10 +1464,10 @@ The item page is built to this section. These are the places where the build dif
 - **No "Try again" on a failed item.** [Trying again](#trying-again-separate-issue) was not built in USE-21. It is built since USE-33; see "Built in USE-33" there.
 - **"Check now" that gets no answer** shows, under the button, the error icon and "Couldn't check. Check your connection and try again." in `danger`. This line was written by the team. "Still reading" and "Ready" are announced to screen readers and not shown.
 - **The picture box is 4:3 until the picture arrives**, then takes the picture's shape, because the picture's size is not stored. A picture that cannot be shown keeps the 4:3 box with the placeholder icon, "Couldn't show this image." and a text button "Try again".
-- **One new picture link is asked for without a press** when the first does not load. After that only "Try again" asks.
+- **The page asks once without a press why a picture did not load** (USE-130: a picture's failure carries no reason), so the account's limits, a session that ended and a missing picture each show their designed state; a picture that would load now is drawn again. After that only "Try again" asks.
 - **Returning to a search.** Results are home rows and open their item. Going back shows the same query in the box, the same results, the scroll position and focus on the row that was opened, and a result whose item became ready while it was open shows that. Nothing new holds the query: home is the page Next.js keeps while an item is open, and the search is state inside it. It is never in the address or in storage, and nothing is sent on return. A search still in flight when a row is pressed is given up; on return the box holds the text and the rows that were on screen, and Enter searches again.
 - **Wordmark on an item page.** It opens home as a new history step, with the search cleared and at the top of the list, as the wordmark on home does. "Back" and the browser's back button keep the search. Home is the page Next.js keeps while an item is open, so the press is noted in memory and home clears its search when it shows. Going back past the item afterwards shows "Recent", not the old search, because the search was cleared. The search box is not on the item page and "/" does nothing there.
-- **Home on return.** The rows, the loaded pages, the scroll position and focus come back as designed, and a row whose item became ready while it was open shows that. Thumbnails on home are not asked for again on return, so one whose link has run out shows the placeholder until home is loaded again.
+- **Home on return.** The rows, the loaded pages, the scroll position and focus come back as designed, and a row whose item became ready while it was open shows that. Thumbnails on home are not asked for again on return; since USE-130 they come from the browser's cache.
 - **Not found.** The screen is the one in [Built in USE-18](#built-in-use-18), with the wordmark alone in the top bar. The tab title stays "Saved item · Tuckaway".
 - "Checking…" shows for at least 600ms, so a press is always seen to do something.
 - Out of date: the notice replaces the page. The top bar shows the wordmark alone, and the floating Save button is not shown.
@@ -2900,7 +2900,7 @@ Built as specified above, with these notes for review:
 - **Components.** "Delete item" is the Button component's new `outlined-danger` variant, and the confirming button its new `danger` variant (`src/components/button.tsx`); the revoke sheet keeps its own copy of the danger style for now. The trash icon is new in `src/components/icons.tsx`. The sheet is in `src/app/(app)/items/[id]/delete-item.tsx`, a native `<dialog>` with `role="alertdialog"`, like the revoke sheet, with ids from `useId` because the router keeps left pages in the document.
 - **What is described.** The dialog is described by the paragraph, then the pending line and the provider line when they show. The title is a `<bdi>` in a paragraph with no id.
 - **Bottom space.** The item page's column keeps its existing 64px bottom padding below "Delete item" instead of 40px plus the safe area.
-- **Deleted rows** are left out when home and search draw their rows; the rows held in memory keep the deleted one, with its expired picture link, until home reloads, because its place is what focus goes back to. The count line counts what is drawn; results whose only match was deleted show "No matches", whose heading takes the focus.
+- **Deleted rows** are left out when home and search draw their rows; the rows held in memory keep the deleted one, with its picture's address, until home reloads, because its place is what focus goes back to. The count line counts what is drawn; results whose only match was deleted show "No matches", whose heading takes the focus.
 - **"Item deleted."** is one component for home's list, search results and the empty state. On the empty state it sits above the empty state's own 120px top space, not in place of it. It is cleared when home is left, by the list component that stays mounted, not when the line itself unmounts: QA found that deleting the last item swapped the list for the empty state as home was shown again and the line was lost (fixed in round 1).
 - **A delete that half finished.** If storage removes an image's file after the route has stopped waiting, the page has already said "Couldn't delete this item. It is still saved. Something went wrong on our side. Try again." The item is still there, without its picture: its page shows the existing "Couldn't show this image." state, and "Delete item" finishes the delete. "It is still saved." stays true of the item; it is not true of the picture. No new state was designed for this.
 - **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.

@@ -605,7 +605,7 @@ describe("sign out everywhere", () => {
     // Indented with the token line's text when it wraps, not centred.
     expect(html).toMatch(/<button type="button" class="[^"]* text-left underline underline-offset-2">See your capture tokens<\/button>/);
     expect(html).toContain("Every browser and the installed app, this one included, will need a new code from your email to get back in.");
-    expect(html).toContain("Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes.");
+    expect(html).toContain("Other devices are signed out the next time they load anything. What is already on their screen stays until then.");
     // Two live tokens; the revoked one is not counted.
     expect(html).toContain("Your 2 active capture tokens keep working. Revoke any you don&#x27;t recognize.");
     expect(html).toContain("See your capture tokens</button>");

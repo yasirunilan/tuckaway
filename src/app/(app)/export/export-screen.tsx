@@ -57,7 +57,6 @@ import { useSave } from "../save-provider";
 // address or file name of saved content is drawn, announced or put in an
 // attribute. The only file names shown are the export's own.
 
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 /** Counts are redrawn at most this often while a part builds; a change of phase is drawn at once. */
@@ -71,7 +70,7 @@ function newRun(owner: string): ExportRun {
     plan: (signal) => fetchPlan(fetcher, owner, signal),
     items: (asOf, cursor, signal) => fetchItems(fetcher, owner, asOf, cursor, signal),
     links: (ids, signal) => fetchLinks(fetcher, owner, ids, signal),
-    download: (link, bytes, signal) => downloadImage(fetcher, link, bytes, STORAGE_BASE, signal),
+    download: (link, bytes, signal) => downloadImage(fetcher, link, bytes, signal),
     session: () => checkExportSession(fetcher, owner),
     sleep: (ms, signal) =>
       new Promise((resolve) => {

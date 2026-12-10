@@ -17,9 +17,9 @@ import { createZipWriter } from "./zip";
 // the plan.
 //
 // Part 1 holds README.txt, items.json and bookmarks.html, built from every
-// item page, and the first images. Each image is downloaded straight from
-// storage with a link that works for a minute; one that fails is tried twice
-// more, after 2 and 10 seconds, with a new link, and is then left out and
+// item page, and the first images. Each image is downloaded through the
+// app's image route with the session (USE-130); one that fails is tried twice
+// more, after 2 and 10 seconds, and is then left out and
 // named in the part's missing.json. Every image is cleaned as it arrives
 // (USE-58); one whose whole file cannot be cleaned is left out at once, never
 // tried again, and named in missing.json too.
@@ -256,20 +256,34 @@ export function createExportRun(deps: RunDeps): ExportRun {
       const failed: { id: string; bytes: number }[] = [];
       // Cut off by a lost connection: tried again once it is back, without spending a try.
       const deferred: { id: string; bytes: number }[] = [];
-      // Links are asked for one batch at a time, just before their downloads, since each works for a minute.
+      // Links are asked for one batch at a time, just before their downloads: each batch counts toward the weekly cap.
       for (let start = 0; start < pending.length; start += LINK_BATCH) {
         const batch = pending.slice(start, start + LINK_BATCH);
         const links = await linksFor(run, batch.map((image) => image.id), signal);
         let index = 0;
+        // Turned away for the day's image limit (USE-130): no lane takes another image.
+        let forTheDay: SlowDown | null = null;
         const lane = async () => {
           for (;;) {
-            const image = batch[index++];
+            const image = forTheDay ? undefined : batch[index++];
             if (!image) return;
             const link = links.get(image.id);
             // An id with no link is no longer one of the owner's images, or its file is gone.
             const got: Downloaded | DownloadFailure = link ? await deps.download(link, image.bytes, signal) : "failed";
             if (signal.aborted) throw new Stop("aborted");
-            if (got === "network" && !online) deferred.push(image);
+            if (typeof got === "object" && "slowDown" in got) {
+              // Too many image requests. For a minute the build waits it out
+              // and spends no try; for the day it stops, as for every other call.
+              deferred.push(image);
+              if (got.slowDown.forTheDay) {
+                forTheDay = got.slowDown;
+                return;
+              }
+              if (state.phase === "building") set({ ...state, waiting: true });
+              await deps.sleep(got.slowDown.retryAfter * 1000, signal);
+              if (state.phase === "building") set({ ...state, waiting: false });
+              if (signal.aborted) throw new Stop("aborted");
+            } else if (got === "network" && !online) deferred.push(image);
             // The whole file arrived and cannot be cleaned: another try would fetch the same bytes.
             else if (got === "not_clean") partNotClean.add(image.id);
             else if (typeof got === "string") failed.push(image);
@@ -282,6 +296,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
           }
         };
         await Promise.all(Array.from({ length: LANES }, lane));
+        if (forTheDay) throw new Stop("slowed", null, forTheDay);
       }
       if (deferred.length > 0) await untilOnline(signal);
       if (failed.length > 0) {

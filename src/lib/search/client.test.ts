@@ -14,8 +14,8 @@ import { row, stubClient, type Script } from "./testing";
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
 const HOST = "tuckaway.example";
-const STORAGE = "http://storage.test";
 const QUERY = "SENTINEL pricing";
+const PICTURE = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
 
 type Seen = { url: string; init: RequestInit };
 
@@ -27,7 +27,6 @@ function browser(session: string | null, script: Script = { search: [{ data: [ro
     authenticate: async () => (session ? { userId: session, supabase: client } : null),
     takeRequest: allowEveryRequest,
     meaning: () => ({ state: "off" }),
-    storageBase: () => STORAGE,
     log: createSearchLogger(() => {}),
     now: Date.now,
     defer: () => {},
@@ -62,7 +61,7 @@ const good = (change: Record<string, unknown> = {}) => ({
 describe("fetchSearch", () => {
   it("posts the query in the body, never in the address, and names the page's account", async () => {
     const { fetcher, seen } = browser(ALICE);
-    const result = await fetchSearch(fetcher, QUERY, STORAGE, ALICE, never);
+    const result = await fetchSearch(fetcher, QUERY, ALICE, never);
     expect(result).toMatchObject({ more: false });
     expect(seen).toHaveLength(1);
     expect(seen[0].url).toBe("/api/search");
@@ -77,7 +76,7 @@ describe("fetchSearch", () => {
   it("hands on the rows with why they matched", async () => {
     const link = row({ kind: "link", source_url: "https://example.com/pricing", user_note: null, matched: ["link", "meaning"] });
     const { fetcher } = browser(ALICE, { search: [{ data: [link], error: null }] });
-    const result = await fetchSearch(fetcher, QUERY, STORAGE, ALICE, never);
+    const result = await fetchSearch(fetcher, QUERY, ALICE, never);
     expect(result).toEqual({
       more: false,
       items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, titleFrom: "link", match: { in: ["link"], meaning: true } }],
@@ -85,15 +84,15 @@ describe("fetchSearch", () => {
   });
 
   it("reports the end of the session, and the session having become another account's", async () => {
-    expect(await fetchSearch(browser(null).fetcher, QUERY, STORAGE, ALICE, never)).toBe("signed_out");
+    expect(await fetchSearch(browser(null).fetcher, QUERY, ALICE, never)).toBe("signed_out");
     // The page was drawn for Alice; the cookie is now Bob's.
-    expect(await fetchSearch(browser(BOB).fetcher, QUERY, STORAGE, ALICE, never)).toBe("account_changed");
+    expect(await fetchSearch(browser(BOB).fetcher, QUERY, ALICE, never)).toBe("account_changed");
   });
 
   it("uses no row from a reply that is for another account, even one that looks complete", async () => {
     const reply = { items: [good()], more: false, owner: BOB };
-    expect(await fetchSearch(replying(200, reply), QUERY, STORAGE, ALICE, never)).toBe("account_changed");
-    expect(await fetchSearch(replying(200, { items: [good()], more: false }), QUERY, STORAGE, ALICE, never)).toBe("account_changed");
+    expect(await fetchSearch(replying(200, reply), QUERY, ALICE, never)).toBe("account_changed");
+    expect(await fetchSearch(replying(200, { items: [good()], more: false }), QUERY, ALICE, never)).toBe("account_changed");
   });
 
   it.each([
@@ -114,21 +113,22 @@ describe("fetchSearch", () => {
       },
     ],
   ])("reports %s as not having worked", async (_name, fetcher) => {
-    expect(await fetchSearch(fetcher as Fetcher, QUERY, STORAGE, ALICE, never)).toBeNull();
+    expect(await fetchSearch(fetcher as Fetcher, QUERY, ALICE, never)).toBeNull();
   });
 
-  it("keeps only reasons it knows, an image link only from this app's storage, and no markup anywhere", async () => {
+  it("keeps only reasons it knows, a picture address only when it is the row's own image route, and no markup anywhere", async () => {
     const reply = {
       owner: ALICE,
       more: "yes",
-      items: [good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }), good({ kind: "image", thumbUrl: `${STORAGE}/sign/a.webp?token=t` })],
+      items: [good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }), good({ id: PICTURE, kind: "image", thumbUrl: `/api/items/${PICTURE}/image` }), good({ kind: "image", thumbUrl: "http://storage.test/sign/a.webp?token=t" })],
     };
-    const result = await fetchSearch(replying(200, reply), QUERY, STORAGE, ALICE, never);
+    const result = await fetchSearch(replying(200, reply), QUERY, ALICE, never);
     if (!result || typeof result === "string" || "slowDown" in result) throw new Error("expected rows");
     expect(result.more).toBe(false);
     expect(result.items[0].thumbUrl).toBeNull();
     expect(result.items[0].match).toEqual({ in: ["note", "link"], meaning: false });
-    expect(result.items[1].thumbUrl).toBe(`${STORAGE}/sign/a.webp?token=t`);
+    expect(result.items[1].thumbUrl).toBe(`/api/items/${PICTURE}/image`);
+    expect(result.items[2].thumbUrl).toBeNull();
   });
 
   it("reports a search that was given up as such, not as a failure", async () => {
@@ -137,7 +137,7 @@ describe("fetchSearch", () => {
       new Promise((_resolve, reject) => {
         init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
       });
-    const pending = fetchSearch(hanging, QUERY, STORAGE, ALICE, stop.signal);
+    const pending = fetchSearch(hanging, QUERY, ALICE, stop.signal);
     stop.abort();
     expect(await pending).toBe("aborted");
   });
@@ -147,11 +147,11 @@ describe("a search turned away for the account's request limits (USE-116)", () =
   const slowReply = (wait: number) => async () => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
 
   it("brings back the wait, for a minute and for the day", async () => {
-    expect(await fetchSearch(slowReply(20), QUERY, STORAGE, ALICE, never)).toMatchObject({ slowDown: { retryAfter: 20, forTheDay: false } });
-    expect(await fetchSearch(slowReply(5000), QUERY, STORAGE, ALICE, never)).toMatchObject({ slowDown: { retryAfter: 5000, forTheDay: true } });
+    expect(await fetchSearch(slowReply(20), QUERY, ALICE, never)).toMatchObject({ slowDown: { retryAfter: 20, forTheDay: false } });
+    expect(await fetchSearch(slowReply(5000), QUERY, ALICE, never)).toMatchObject({ slowDown: { retryAfter: 5000, forTheDay: true } });
   });
 
   it("keeps any other 429 as not having worked", async () => {
-    expect(await fetchSearch(replying(429, { error: "too_many" }), QUERY, STORAGE, ALICE, never)).toBeNull();
+    expect(await fetchSearch(replying(429, { error: "too_many" }), QUERY, ALICE, never)).toBeNull();
   });
 });

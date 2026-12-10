@@ -6,9 +6,9 @@ const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 
 describe("item endpoint logs", () => {
   it("write the event, the item, its kind, the outcome and the time taken", () => {
-    expect(JSON.parse(itemLogLine({ event: "image_link", itemId: ID, kind: "image", outcome: "ok", ms: 12 }))).toEqual({
+    expect(JSON.parse(itemLogLine({ event: "image", itemId: ID, kind: "image", outcome: "ok", ms: 12 }))).toEqual({
       source: "items",
-      event: "image_link",
+      event: "image",
       itemId: ID,
       kind: "image",
       outcome: "ok",

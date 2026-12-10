@@ -1,25 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import { isInOwnFolder } from "@/lib/storage-path";
-
 import { effectiveTags } from "./corrections";
 import { isUuid, toCursorTime } from "./cursor";
+import { imageUrlOf } from "./image-url";
 import { BACKEND_TIMEOUT_MS, ItemsBackendError } from "./list";
 import type { ItemKind } from "./summary";
-import { finalAddress, safeStorageUrl } from "./url";
+import { finalAddress } from "./url";
 
 // One saved item, read for its owner. `loadItem` decides whether the item
 // exists for the caller, and `toItemDetail` decides what leaves the server;
-// the page and the three item endpoints all go through the two, so there is
-// one answer to "not found" and one list of fields that are sent.
+// the page and the item endpoints all go through the two, so there is one
+// answer to "not found" and one list of fields that are sent.
 
-/** How long a signed link to a stored picture works. Used for the page's first link and for every later one. */
-export const IMAGE_LINK_SECONDS = 300;
 /** The page arrives with this much of the read text; the rest is fetched when "Show all" is pressed. */
 export const TEXT_START_CODE_POINTS = 1200;
-
-const BUCKET = "items";
 
 const contentSchema = z.object({
   title: z.string().nullable(),
@@ -91,7 +86,10 @@ export type ItemDetail = {
   text: { start: string; more: boolean } | null;
   /** The label of the capture token that added the item, revoked or not. Null when a session added it or the token is deleted. Untrusted text. */
   tokenLabel: string | null;
-  /** Image items only. `url` is a signed link, or null when one could not be made. */
+  /**
+   * Image items only. `url` is the item's own image route (USE-130), or null
+   * when the item has no file in the owner's folder. Never a storage link.
+   */
   image: { url: string | null } | null;
 };
 
@@ -152,10 +150,11 @@ export function readTextOf(row: StoredItem): string | null {
 
 /**
  * What the browser is sent for one item. Never the file path, the owner's
- * id, the model, or more of the read text than its start. `imageUrl` is the
- * signed link for an image item, already checked by `signImageLink`.
+ * id, the model, or more of the read text than its start. `userId` is the
+ * signed-in caller's, which decides whether the item's file is one the image
+ * route serves; without it an image item's `url` is null.
  */
-export function toItemDetail(row: StoredItem, imageUrl: string | null = null): ItemDetail {
+export function toItemDetail(row: StoredItem, userId: string | null = null): ItemDetail {
   const content = contentOf(row);
   const owner = rowContent(row);
   const text = readTextOf(row);
@@ -180,67 +179,6 @@ export function toItemDetail(row: StoredItem, imageUrl: string | null = null): I
     tags: tags.filter((tag) => tag !== ""),
     text: text === null ? null : takeCodePoints(text, TEXT_START_CODE_POINTS),
     tokenLabel: filled((Array.isArray(row.capture_tokens) ? row.capture_tokens[0] : row.capture_tokens)?.label?.trim()),
-    image: row.kind === "image" ? { url: imageUrl } : null,
+    image: row.kind === "image" ? { url: userId === null ? null : imageUrlOf(userId, row) } : null,
   };
-}
-
-/**
- * A short-lived link to the item's own stored picture, or null. It signs the
- * path recorded on the item and nothing else: there is no parameter for a
- * path, a size or a download name. The path must lie in the caller's own
- * folder (`isInOwnFolder`), storage applies its folder rule again because the
- * call is made with the caller's rights, and the link is handed on only if it
- * points at the configured storage service. Never throws, and logs nothing: a
- * storage error can name a path.
- */
-export async function signImageLink(
-  supabase: SupabaseClient,
-  userId: string,
-  row: Pick<StoredItem, "kind" | "file_path">,
-  storageBase: string,
-  seconds: number = IMAGE_LINK_SECONDS,
-): Promise<string | null> {
-  const signed = await signImage(supabase, userId, row, storageBase, seconds);
-  return typeof signed === "string" ? null : signed.url;
-}
-
-/**
- * Why no link was made.
- * - `refused`: the item is not an image, or its path is not in the caller's folder. Storage was not asked.
- * - `missing`: storage has no such file for this caller. That lasts: asking again gives the same.
- * - `failed`: storage did not answer, or answered with something unusable. Another try can work.
- */
-export type NoImageLink = "refused" | "missing" | "failed";
-
-/** Storage's own way of saying there is no such object: read from its status, never from its message. */
-function isMissingObject(error: unknown): boolean {
-  if (error === null || typeof error !== "object") return false;
-  const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
-  return status === 404 || statusCode === 404 || statusCode === "404";
-}
-
-/** `signImageLink`, saying why when there is no link. Never throws and logs nothing. */
-export async function signImage(
-  supabase: SupabaseClient,
-  userId: string,
-  row: Pick<StoredItem, "kind" | "file_path">,
-  storageBase: string,
-  seconds: number = IMAGE_LINK_SECONDS,
-): Promise<{ url: string } | NoImageLink> {
-  if (row.kind !== "image" || !row.file_path || !isInOwnFolder(userId, row.file_path)) return "refused";
-  try {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // The storage client takes no cancel signal, so the wait is bounded here.
-    const timeout = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), BACKEND_TIMEOUT_MS);
-    });
-    const signed = await Promise.race([supabase.storage.from(BUCKET).createSignedUrl(row.file_path, seconds), timeout]);
-    clearTimeout(timer);
-    if (!signed) return "failed";
-    if (signed.error) return isMissingObject(signed.error) ? "missing" : "failed";
-    const url = safeStorageUrl(signed.data?.signedUrl, storageBase);
-    return url ? { url } : "failed";
-  } catch {
-    return "failed";
-  }
 }

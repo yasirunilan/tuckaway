@@ -193,8 +193,9 @@ describe('"Show all" on text with more to load', () => {
   it("moves focus to the day's line when the picture's Try again is taken away (fix round 2)", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
-    // No first link: the page asks for one by itself, which fails, and offers Try again.
-    draw(detail({ kind: "image", status: "ready", image: { url: null } }));
+    // The simulated page loads no picture, so it has failed before the page's
+    // script runs; the page checks once by itself, which fails, and offers Try again.
+    draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
     await network.answer(new Response("down", { status: 500 }));
     const again = screen.getByRole("button", { name: "Try again to show the image" });
     again.focus();
@@ -203,6 +204,34 @@ describe('"Show all" on text with more to load', () => {
     expect(again.isConnected).toBe(false);
     const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /).closest("p");
     expect(document.activeElement).toBe(line);
+  });
+
+  it("asks the image route why a picture failed, once, and draws the picture again when it would be served (USE-130)", async () => {
+    const network = heldFetch();
+    // The simulated page loads no picture, so it has failed before the page's script runs.
+    draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+    // No <img> while the route is asked, so the picture is not requested twice.
+    expect(document.querySelector("img")).toBeNull();
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    const [address, init] = network.stub.mock.calls[0];
+    expect(address).toBe(`/api/items/${ID}/image`);
+    expect(new Headers(init?.headers).get("x-tuckaway-account")).toBe(OWNER);
+    expect(init?.cache).toBe("no-store");
+    await network.answer(new Response(new Uint8Array([0x89, 0x50]), { status: 200, headers: { "content-type": "image/png" } }));
+    const again = document.querySelector("img");
+    expect(again?.getAttribute("src")).toBe(`/api/items/${ID}/image`);
+    // A second failure is the failed state, with no further request by itself.
+    await act(async () => void again!.dispatchEvent(new Event("error")));
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Couldn't show this image.")).toBeTruthy();
+  });
+
+  it("shows the picture's block as signed out when the route says the session has ended", async () => {
+    const network = heldFetch();
+    draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+    await network.answer(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }));
+    expect(screen.queryByText("Couldn't show this image.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
   });
 
   it("keeps the button, and focus on it, for a minute's refusal", async () => {

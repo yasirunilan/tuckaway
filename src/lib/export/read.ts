@@ -3,11 +3,10 @@ import { z } from "zod";
 
 import { encodeCursor, isUuid, toCursorTime, type Cursor } from "@/lib/items/cursor";
 import { BACKEND_TIMEOUT_MS } from "@/lib/items/list";
-import { safeStorageUrl } from "@/lib/items/url";
 import { isInOwnFolder } from "@/lib/storage-path";
 
 import { windowStart, type DayCount } from "./allowance";
-import { ITEMS_PAGE_BYTES, ITEMS_PAGE_ROWS, LINK_SECONDS, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "./limits";
+import { ITEMS_PAGE_BYTES, ITEMS_PAGE_ROWS, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "./limits";
 import type { PlanItem, StoredFile } from "./plan";
 import { EXPORT_COLUMNS, exportRowSchema, toExportRow, type ExportRow } from "./record";
 
@@ -202,25 +201,4 @@ export async function recordExportImages(supabase: SupabaseClient, count: number
   const { data, error } = await supabase.rpc("record_export_images", { p_count: count, p_cap: cap }).abortSignal(AbortSignal.timeout(BACKEND_TIMEOUT_MS));
   if (error || typeof data !== "boolean") throw new ExportBackendError();
   return data;
-}
-
-/**
- * Signed links to the given files, made with the caller's own rights, so
- * storage applies its folder rule as well. A file storage cannot sign (one
- * that is not there) is left out. A link is handed on only when it points at
- * the configured storage service.
- */
-export async function signExportLinks(supabase: SupabaseClient, files: readonly { id: string; path: string }[], storageBase: string): Promise<{ id: string; link: string }[]> {
-  if (files.length === 0) return [];
-  const { data, error } = await bounded(supabase.storage.from(BUCKET).createSignedUrls(files.map((file) => file.path), LINK_SECONDS));
-  if (error || !Array.isArray(data)) throw new ExportBackendError();
-  const byPath = new Map(files.map((file) => [file.path, file.id]));
-  const links: { id: string; link: string }[] = [];
-  for (const entry of data as { path?: unknown; signedUrl?: unknown; error?: unknown }[]) {
-    if (entry.error || typeof entry.path !== "string") continue;
-    const id = byPath.get(entry.path);
-    const link = safeStorageUrl(entry.signedUrl, storageBase);
-    if (id && link) links.push({ id, link });
-  }
-  return links;
 }

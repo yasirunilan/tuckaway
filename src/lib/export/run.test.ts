@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { Downloaded, DownloadFailure, ExportPlan, LinksResult, Result, SessionVerdict } from "./client";
 import type { ExportRow } from "./record";
 import { createExportRun, RETRY_WAITS_MS, shareDone, type ExportRun, type ExportState, type RunDeps } from "./run";
-import { sniffImage } from "./sniff";
+import { sniffImage } from "@/lib/images/sniff";
 import { crc32 } from "./zip";
 
 const folder = mkdtempSync(path.join(tmpdir(), "export-run-"));

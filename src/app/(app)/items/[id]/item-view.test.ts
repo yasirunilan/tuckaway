@@ -27,7 +27,8 @@ vi.mock("next/navigation", () => ({
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
-const STORAGE_LINK = "http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.png?token=signed-token-value";
+// The address the server gives a picture: its own image route (USE-130).
+const STORAGE_LINK = `/api/items/${ID}/image`;
 
 function detail(change: Partial<ItemDetail> = {}): ItemDetail {
   return {
@@ -409,18 +410,18 @@ describe("the item page, rendered", () => {
     expectOnlyOwnMarkup(html);
   });
 
-  it("loads the picture only from the signed address, with fixed alternative text and no referrer", () => {
+  it("loads the picture only from its image route, with fixed alternative text and no referrer", () => {
     const html = render(detail({ kind: "image", url: null, title: "TITLE-MARK", summary: "SUMMARY-MARK", image: { url: STORAGE_LINK } }));
     const images = tagsOf(html).filter((tag) => tag.name === "img");
     expect(images).toHaveLength(1);
     expect(Object.fromEntries(images[0].attributes)).toMatchObject({ src: escaped(STORAGE_LINK), alt: "Saved image", referrerPolicy: "no-referrer" });
-    // The signed link is the src and appears nowhere else: not as text, not as a link.
-    expect(html.split("signed-token-value").length - 1).toBe(1);
+    // The address is the src and appears nowhere else: not as text, not as a link.
+    expect(html.split(STORAGE_LINK).length - 1).toBe(1);
     expect(anchors(html)).toHaveLength(0);
     expectOnlyOwnMarkup(html);
   });
 
-  it("draws an image item with no link yet as a placeholder, with no img at all", () => {
+  it("draws an image item with no address as a placeholder, with no img at all", () => {
     const html = render(detail({ kind: "image", url: null, image: { url: null } }));
     expect(html).not.toContain("<img");
     expectOnlyOwnMarkup(html);

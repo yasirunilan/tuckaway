@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeItem, correctItem, deleteItem, fetchImageLink, fetchItem, fetchText, isRefusal, isSlowed, retryItem, toDetail, type Fetcher } from "./detail-client";
+import { analyzeItem, checkImage, correctItem, deleteItem, fetchItem, fetchText, isRefusal, isSlowed, retryItem, toDetail, type Fetcher } from "./detail-client";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
-const STORAGE = "http://127.0.0.1:54321";
-const SIGNED = `${STORAGE}/storage/v1/object/sign/items/u/i.png?token=t`;
+const ROUTE = `/api/items/${ID}/image`;
+const SIGNED = "http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.png?token=t";
 
 const sent = (change: Record<string, unknown> = {}) => ({
   id: ID,
@@ -37,9 +37,8 @@ function reply(body: unknown, status = 200, seen: Seen = []): Fetcher {
 }
 
 const CALLS = [
-  ["fetchItem", "GET", `/api/items/${ID}`, (fetcher: Fetcher, id = ID) => fetchItem(fetcher, id, STORAGE, USER), { item: sent(), owner: USER }],
+  ["fetchItem", "GET", `/api/items/${ID}`, (fetcher: Fetcher, id = ID) => fetchItem(fetcher, id, USER), { item: sent(), owner: USER }],
   ["fetchText", "GET", `/api/items/${ID}/text`, (fetcher: Fetcher, id = ID) => fetchText(fetcher, id, USER), { text: "whole", owner: USER }],
-  ["fetchImageLink", "POST", `/api/items/${ID}/image-link`, (fetcher: Fetcher, id = ID) => fetchImageLink(fetcher, id, STORAGE, USER), { url: SIGNED, owner: USER }],
   ["retryItem", "POST", `/api/items/${ID}/retry`, (fetcher: Fetcher, id = ID) => retryItem(fetcher, id, USER), { result: "queued", owner: USER }],
   ["analyzeItem", "POST", `/api/items/${ID}/analyze`, (fetcher: Fetcher, id = ID) => analyzeItem(fetcher, id, USER), { result: "queued", owner: USER }],
 ] as const;
@@ -88,12 +87,12 @@ describe.each(CALLS)("%s", (_name, method, path, call, good) => {
 
 describe("fetchItem", () => {
   it("refuses an item other than the one asked for", async () => {
-    expect(await fetchItem(reply({ item: sent({ id: OTHER }), owner: USER }), ID, STORAGE, USER)).toBe("failed");
+    expect(await fetchItem(reply({ item: sent({ id: OTHER }), owner: USER }), ID, USER)).toBe("failed");
   });
 
   it("returns the item field by field, dropping anything else in the reply", async () => {
-    const item = await fetchItem(reply({ item: sent({ extra: "x", file_path: "p", image: { url: SIGNED, path: "p" } }), owner: USER }), ID, STORAGE, USER);
-    expect(item).toEqual(sent({ image: { url: SIGNED } }));
+    const item = await fetchItem(reply({ item: sent({ extra: "x", file_path: "p", image: { url: ROUTE, path: "p" } }), owner: USER }), ID, USER);
+    expect(item).toEqual(sent({ image: { url: ROUTE } }));
   });
 });
 
@@ -117,21 +116,71 @@ describe("toDetail", () => {
     ["a token label that is not text", { tokenLabel: 1 }],
     ["a picture that is not an object", { image: SIGNED }],
   ])("refuses a reply with %s", (_what, change) => {
-    expect(toDetail(sent(change), STORAGE)).toBeNull();
+    expect(toDetail(sent(change))).toBeNull();
   });
 
   it("refuses what is not an object", () => {
-    for (const value of [null, undefined, "x", 7, []]) expect(toDetail(value, STORAGE)).toBeNull();
+    for (const value of [null, undefined, "x", 7, []]) expect(toDetail(value)).toBeNull();
   });
 
-  it.each(["https://evil.example/x.png", "javascript:alert(1)", "data:image/png;base64,AAAA", "/relative", 7, null])("keeps no picture link that is not this app's storage: %s", (url) => {
-    expect(toDetail(sent({ kind: "image", image: { url } }), STORAGE)?.image).toEqual({ url: null });
+  it.each([
+    "https://evil.example/x.png",
+    "javascript:alert(1)",
+    "data:image/png;base64,AAAA",
+    "/relative",
+    SIGNED,
+    `/api/items/${OTHER}/image`,
+    `${ROUTE}?size=big`,
+    `https://tuckaway.example${ROUTE}`,
+    7,
+    null,
+  ])("keeps no picture address but the item's own image route (USE-130): %s", (url) => {
+    expect(toDetail(sent({ kind: "image", image: { url } }))?.image).toEqual({ url: null });
+  });
+
+  it("keeps the item's own image route", () => {
+    expect(toDetail(sent({ kind: "image", image: { url: ROUTE } }))?.image).toEqual({ url: ROUTE });
   });
 });
 
-describe("fetchImageLink", () => {
-  it.each(["https://evil.example/x.png?token=t", "javascript:alert(1)", "data:image/png;base64,AAAA", "", 7])("accepts only a link to this app's storage: %s", async (url) => {
-    expect(await fetchImageLink(reply({ url, owner: USER }), ID, STORAGE, USER)).toBe("failed");
+describe("checkImage (USE-130)", () => {
+  it("asks the item's image route once, naming the page's account, for a fresh answer, and lets the bytes go", async () => {
+    const seen: Seen = [];
+    let cancelled = false;
+    const body = new ReadableStream({ cancel: () => void (cancelled = true) });
+    const fetcher: Fetcher = async (input, init) => {
+      seen.push({ input, init });
+      return new Response(body, { status: 200, headers: { "content-type": "image/png" } });
+    };
+    expect(await checkImage(fetcher, ID, USER)).toBe("ok");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].input).toBe(ROUTE);
+    expect(seen[0].init.method).toBe("GET");
+    expect(seen[0].init.cache).toBe("no-store");
+    expect(new Headers(seen[0].init.headers).get("x-tuckaway-account")).toBe(USER);
+    expect(cancelled).toBe(true);
+  });
+
+  it("tells signed out, not found, another account, the limits and failure apart", async () => {
+    expect(await checkImage(reply({ error: "unauthorized" }, 401), ID, USER)).toBe("signed_out");
+    expect(await checkImage(reply({ error: "not_found" }, 404), ID, USER)).toBe("not_found");
+    expect(await checkImage(reply({ error: "account_changed" }, 409), ID, USER)).toBe("account_changed");
+    expect(await checkImage(reply({ error: "something_else" }, 409), ID, USER)).toBe("failed");
+    expect(await checkImage(reply({ error: "server_error" }, 500), ID, USER)).toBe("failed");
+    expect(await checkImage(reply({ error: "forbidden_origin" }, 403), ID, USER)).toBe("failed");
+    const slowed = async () => Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } });
+    expect(await checkImage(slowed, ID, USER)).toMatchObject({ slowDown: { retryAfter: 30, forTheDay: false } });
+    expect(
+      await checkImage(async () => {
+        throw new TypeError("offline");
+      }, ID, USER),
+    ).toBe("failed");
+  });
+
+  it.each(["", "NOT-AN-ID", ID.toUpperCase(), `${ID}/../x`, "../session"])("never builds an address from an id that is not a UUID: %s", async (id) => {
+    const seen: Seen = [];
+    expect(await checkImage(reply({}, 200, seen), id, USER)).toBe("not_found");
+    expect(seen).toHaveLength(0);
   });
 });
 
@@ -224,7 +273,7 @@ describe("analyzeItem", () => {
     expect(await retryItem(reply({ error: "setting_on" }, 409), ID, USER)).toBe("setting_on");
     expect(await retryItem(reply({ error: "busy" }, 409), ID, USER)).toBe("failed");
     expect(await retryItem(reply({ error: "analyze_limit" }, 429), ID, USER)).toBe("failed");
-    expect(await fetchItem(reply({ error: "busy" }, 409), ID, STORAGE, USER)).toBe("failed");
+    expect(await fetchItem(reply({ error: "busy" }, 409), ID, USER)).toBe("failed");
   });
 });
 
@@ -273,8 +322,7 @@ describe("retryItem", () => {
   });
 
   it("leaves the other item requests as they were: a retry code is only a failure there", async () => {
-    expect(await fetchImageLink(reply({ error: "not_retryable" }, 409), ID, STORAGE, USER)).toBe("failed");
-    expect(await fetchItem(reply({ error: "retry_limit" }, 429), ID, STORAGE, USER)).toBe("failed");
+    expect(await fetchItem(reply({ error: "retry_limit" }, 429), ID, USER)).toBe("failed");
   });
 });
 
@@ -303,7 +351,7 @@ describe("correctItem (USE-50)", () => {
 
   it("is one PATCH of the change to the item's own address, naming the page's account", async () => {
     const { fetcher, seen } = answers(Response.json({ result: "saved", item: stored, owner: USER }));
-    expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "saved", item: { title: "New", tags: ["b"] } });
+    expect(await correctItem(fetcher, ID, USER, change)).toMatchObject({ result: "saved", item: { title: "New", tags: ["b"] } });
     expect(seen).toHaveLength(1);
     expect(seen[0].input).toBe(`/api/items/${ID}`);
     expect(seen[0].init.method).toBe("PATCH");
@@ -315,7 +363,7 @@ describe("correctItem (USE-50)", () => {
   it("after no usable answer or a server error, reads the item once and reports a change already stored as saved", async () => {
     for (const first of ["throws" as const, new Response("", { status: 502 }), Response.json({ error: "server_error" }, { status: 500 })]) {
       const { fetcher, seen } = answers(first, Response.json({ item: stored, owner: USER }));
-      expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "saved", item: { title: "New" } });
+      expect(await correctItem(fetcher, ID, USER, change)).toMatchObject({ result: "saved", item: { title: "New" } });
       expect(seen.map((request) => request.init.method)).toEqual(["PATCH", "GET"]);
     }
   });
@@ -323,18 +371,18 @@ describe("correctItem (USE-50)", () => {
   it("keeps the save's own words when the read does not find the change, or fails", async () => {
     const old = sent({ title: "Old", tags: ["a"] });
     const lost = answers("throws", Response.json({ item: old, owner: USER }));
-    expect(await correctItem(lost.fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "failed", item: { title: "Old" } });
+    expect(await correctItem(lost.fetcher, ID, USER, change)).toMatchObject({ result: "failed", item: { title: "Old" } });
     const broken = answers(Response.json({}, { status: 500 }), "throws");
-    expect(await correctItem(broken.fetcher, ID, STORAGE, USER, change)).toEqual({ result: "server_error", item: null });
+    expect(await correctItem(broken.fetcher, ID, USER, change)).toEqual({ result: "server_error", item: null });
     // The read's own refusal is never shown.
     const ended = answers(Response.json({}, { status: 500 }), new Response("", { status: 401 }));
-    expect(await correctItem(ended.fetcher, ID, STORAGE, USER, change)).toEqual({ result: "server_error", item: null });
+    expect(await correctItem(ended.fetcher, ID, USER, change)).toEqual({ result: "server_error", item: null });
   });
 
   it("reads the item again after a refusal, and never calls a refusal saved", async () => {
     for (const status of [400, 403, 413, 415]) {
       const { fetcher, seen } = answers(Response.json({ error: "invalid_correction" }, { status }), Response.json({ item: stored, owner: USER }));
-      expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toMatchObject({ result: "refused", item: { title: "New" } });
+      expect(await correctItem(fetcher, ID, USER, change)).toMatchObject({ result: "refused", item: { title: "New" } });
       expect(seen).toHaveLength(2);
     }
   });
@@ -348,14 +396,14 @@ describe("correctItem (USE-50)", () => {
     ];
     for (const [response, result] of cases) {
       const { fetcher, seen } = answers(response);
-      expect(await correctItem(fetcher, ID, STORAGE, USER, change)).toEqual({ result });
+      expect(await correctItem(fetcher, ID, USER, change)).toEqual({ result });
       expect(seen).toHaveLength(1);
     }
   });
 
   it("never builds an address from an id that is not a UUID", async () => {
     const { fetcher, seen } = answers();
-    expect(await correctItem(fetcher, `${ID}/../x`, STORAGE, USER, change)).toEqual({ result: "not_found" });
+    expect(await correctItem(fetcher, `${ID}/../x`, USER, change)).toEqual({ result: "not_found" });
     expect(seen).toEqual([]);
   });
 });
@@ -364,9 +412,9 @@ describe("the item page's data turned away for the account's request limits (USE
   const slowReply = (wait: number) => async () => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
 
   it.each([
-    ["fetchItem", (fetcher: Fetcher) => fetchItem(fetcher, ID, STORAGE, USER)],
+    ["fetchItem", (fetcher: Fetcher) => fetchItem(fetcher, ID, USER)],
     ["fetchText", (fetcher: Fetcher) => fetchText(fetcher, ID, USER)],
-    ["fetchImageLink", (fetcher: Fetcher) => fetchImageLink(fetcher, ID, STORAGE, USER)],
+    ["checkImage", (fetcher: Fetcher) => checkImage(fetcher, ID, USER)],
   ] as const)("%s brings back the wait", async (_name, call) => {
     const minute = await call(slowReply(30));
     expect(isSlowed(minute)).toBe(true);

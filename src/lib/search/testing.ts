@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 // A stand-in for the user's database client in the search unit tests. It
 // answers the three calls search makes (the usage counter, the two database
-// functions, signed links) from a script, and records what it was asked.
+// functions) from a script, and records what it was asked. Search asks
+// storage for nothing since USE-130: any storage call is recorded and fails.
 
 type Answer = { data: unknown; error: { code: string; message: string } | null };
 
@@ -24,7 +25,8 @@ export type Calls = {
   search: { args: Record<string, unknown>; options: unknown }[];
   record: { args: Record<string, unknown> }[];
   budget: { args: unknown }[];
-  signed: string[][];
+  /** Every storage method called. */
+  storage: string[];
 };
 
 const OK: Answer = { data: [], error: null };
@@ -38,7 +40,7 @@ function settle(answer: Answer | (() => Answer) | undefined): Promise<Answer> {
 }
 
 export function stubClient(script: Script = {}): { client: SupabaseClient; calls: Calls } {
-  const calls: Calls = { usage: [], search: [], record: [], budget: [], signed: [] };
+  const calls: Calls = { usage: [], search: [], record: [], budget: [], storage: [] };
   const client = {
     from(table: string) {
       if (table !== "usage") throw new Error(`search read the table ${table}`);
@@ -72,12 +74,16 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
       throw new Error(`search called the function ${name}`);
     },
     storage: {
-      from: () => ({
-        async createSignedUrls(paths: string[]) {
-          calls.signed.push(paths);
-          return { data: paths.map((path) => ({ path, signedUrl: `http://storage.test/sign/${path}?token=t`, error: null })), error: null };
-        },
-      }),
+      from: () =>
+        new Proxy(
+          {},
+          {
+            get: (_target, method) => async () => {
+              calls.storage.push(String(method));
+              throw new Error("storage was asked");
+            },
+          },
+        ),
     },
   };
   return { client: client as unknown as SupabaseClient, calls };

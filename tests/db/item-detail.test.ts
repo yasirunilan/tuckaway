@@ -8,7 +8,7 @@ import { cookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
 
-// The item page's three endpoints and its loader, read the way the app reads
+// The item page's three data endpoints and its loader, read the way the app reads
 // them: the real route handlers behind the real proxy, with real session
 // cookies against the local database and storage. The stand-ins are the two
 // things Next.js provides only inside a running server: the cookie store, and
@@ -39,9 +39,9 @@ delete process.env.SUPABASE_SECRET_KEY;
 const { proxy } = await import("@/proxy");
 const { GET: detailRoute } = await import("@/app/api/items/[id]/route");
 const { GET: textRoute } = await import("@/app/api/items/[id]/text/route");
-const { POST: imageLinkRoute } = await import("@/app/api/items/[id]/image-link/route");
+const { GET: imageRoute } = await import("@/app/api/items/[id]/image/route");
 const { loadItemPage } = await import("@/lib/items/deps");
-const { IMAGE_LINK_SECONDS, loadItem, signImageLink } = await import("@/lib/items/detail");
+const { loadItem } = await import("@/lib/items/detail");
 
 const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
@@ -51,8 +51,8 @@ const NOT_FOUND = { error: "not_found", message: "There is nothing at this addre
 const LONG = 5000;
 
 type User = TestUser & { jar: Jar; name: string };
-type RouteName = "detail" | "text" | "image-link";
-const ROUTES: RouteName[] = ["detail", "text", "image-link"];
+type RouteName = "detail" | "text" | "image";
+const ROUTES: RouteName[] = ["detail", "text", "image"];
 
 // User A is the attacker in the cross-account tests. User B is the victim.
 let a: User;
@@ -109,22 +109,21 @@ async function seed(name: string): Promise<User> {
   return { ...user, jar: await signIn(user), name };
 }
 
-type AskOptions = { skipProxy?: boolean; headers?: Record<string, string>; query?: string; body?: string };
+type AskOptions = { skipProxy?: boolean; headers?: Record<string, string>; query?: string };
 
 /** One request the way the app receives it: through the proxy, then the route handler. */
 async function ask(route: RouteName, user: User | null, id: string, options: AskOptions = {}): Promise<Response> {
   const jar = user?.jar ?? new Map<string, string>();
-  const post = route === "image-link";
-  const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin", ...(post ? { origin: SITE, "content-type": "application/json" } : {}), ...options.headers });
+  const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin", ...options.headers });
   if (jar.size > 0) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
   const suffix = route === "detail" ? "" : `/${route}`;
-  const request = new NextRequest(`${SITE}/api/items/${encodeURIComponent(id)}${suffix}${options.query ?? ""}`, { method: post ? "POST" : "GET", headers, body: post ? (options.body ?? "{}") : undefined });
+  const request = new NextRequest(`${SITE}/api/items/${encodeURIComponent(id)}${suffix}${options.query ?? ""}`, { method: "GET", headers });
   if (!options.skipProxy) {
     const gate = await proxy(request);
     if (gate.headers.get("x-middleware-next") !== "1") return gate;
   }
   const context = { params: Promise.resolve({ id }) };
-  const handler = route === "detail" ? detailRoute : route === "text" ? textRoute : imageLinkRoute;
+  const handler = route === "detail" ? detailRoute : route === "text" ? textRoute : imageRoute;
   return jars.current.run(jar, () => handler(request, context));
 }
 
@@ -146,8 +145,8 @@ function expectNothingOf(victim: User, text: string) {
   expect(text).not.toContain("token=");
 }
 
-/** The id each route can answer for: the image link needs an image. */
-const itemFor = (route: RouteName, user: User) => (route === "image-link" ? user.imageItemId : user.itemId);
+/** The id each route can answer for: the image route needs an image. */
+const itemFor = (route: RouteName, user: User) => (route === "image" ? user.imageItemId : user.itemId);
 
 beforeAll(async () => {
   a = await seed("alice");
@@ -199,16 +198,19 @@ describe("GET /api/items/[id]", () => {
     expect(JSON.stringify(body)).not.toContain("alice");
   });
 
-  it("gives an image item a link to its own picture that works without the session", async () => {
+  it("gives an image item its own image route, which is useless without the session (USE-130)", async () => {
     const text = await (await ask("detail", a, a.imageItemId)).text();
     const body = JSON.parse(text);
-    expect(body.item).toMatchObject({ id: a.imageItemId, kind: "image", title: "alice picture", url: null });
+    expect(body.item).toMatchObject({ id: a.imageItemId, kind: "image", title: "alice picture", url: null, image: { url: `/api/items/${a.imageItemId}/image` } });
     expect(text).not.toContain("file_path");
-    const picture = await fetch(body.item.image.url);
+    expect(text).not.toContain(a.filePath);
+    expect(text).not.toContain("token=");
+    expect(text).not.toContain("/storage/");
+    // Signed out, the address gives nothing; with the session, the picture.
+    expect((await ask("image", null, a.imageItemId)).status).toBe(401);
+    const picture = await ask("image", a, a.imageItemId);
     expect(picture.status).toBe(200);
     expect(Buffer.from(await picture.arrayBuffer()).equals(PNG)).toBe(true);
-    expect(new URL(body.item.image.url).origin).toBe(new URL(local.url).origin);
-    expect(new URL(body.item.image.url).pathname).toContain(`/${a.id}/`);
   });
 });
 
@@ -234,56 +236,64 @@ describe("GET /api/items/[id]/text", () => {
   });
 });
 
-describe("POST /api/items/[id]/image-link", () => {
-  it("gives a link to the item's own picture, and to nothing else", async () => {
-    const response = await ask("image-link", a, a.imageItemId, { headers: { [ACCOUNT]: a.id } });
+describe("GET /api/items/[id]/image (USE-130)", () => {
+  it("gives the item's own picture with the session, typed by its bytes and cached privately", async () => {
+    const response = await ask("image", a, a.imageItemId, { headers: { "sec-fetch-dest": "image" } });
     expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
-    const body = await response.json();
-    expect(Object.keys(body).sort()).toEqual(["owner", "url"]);
-    expect(new URL(body.url).pathname).toBe(`/storage/v1/object/sign/items/${a.filePath}`);
-    const picture = await fetch(body.url);
-    expect(picture.status).toBe(200);
-    expect(Buffer.from(await picture.arrayBuffer()).equals(PNG)).toBe(true);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("content-length")).toBe(String(PNG.byteLength));
+    expect(response.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; img-src 'self'; sandbox");
+    expect(response.headers.get("etag")).toMatch(/^"[^"]+"$/);
+    expect(Buffer.from(await response.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it("answers the browser's copy with 304 and no bytes while the file is unchanged", async () => {
+    const first = await ask("image", a, a.imageItemId);
+    const etag = first.headers.get("etag")!;
+    await first.arrayBuffer();
+    const again = await ask("image", a, a.imageItemId, { headers: { "if-none-match": etag } });
+    expect(again.status).toBe(304);
+    expect(again.headers.get("etag")).toBe(etag);
+    expect(again.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect((await again.arrayBuffer()).byteLength).toBe(0);
+    // Another tag is not the file: the picture comes whole.
+    const other = await ask("image", a, a.imageItemId, { headers: { "if-none-match": '"not-this-one"' } });
+    expect(other.status).toBe(200);
+    expect(Buffer.from(await other.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
   it("answers an item that is not an image exactly as one that does not exist", async () => {
-    const reference = await whole(await ask("image-link", a, UNKNOWN));
-    expect(await whole(await ask("image-link", a, a.itemId))).toEqual(reference);
+    const reference = await whole(await ask("image", a, UNKNOWN));
+    expect(reference.status).toBe(404);
+    expect(await whole(await ask("image", a, a.itemId))).toEqual(reference);
   });
 
-  it.each([
-    ["a path", () => JSON.stringify({ path: "../x.png" })],
-    ["another user", () => JSON.stringify({ u: b.id })],
-    ["a lifetime", () => JSON.stringify({ expiresIn: 31536000 })],
-  ])("refuses a body that names %s", async (_what, body) => {
-    const response = await ask("image-link", a, a.imageItemId, { body: body() });
-    expect(response.status).toBe(400);
-    const text = await response.text();
-    expect(text).not.toContain("token=");
-    expectNothingOf(b, text);
+  it("refuses another site, and anything but an image or the page's own fetch", async () => {
+    expect((await ask("image", a, a.imageItemId, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await ask("image", a, a.imageItemId, { headers: { "sec-fetch-site": "same-site" } })).status).toBe(403);
+    for (const destination of ["document", "iframe", "script", "style", "object", "embed", "worker"]) {
+      const response = await ask("image", a, a.imageItemId, { headers: { "sec-fetch-dest": destination } });
+      expect(response.status, destination).toBe(403);
+      expect(response.headers.get("content-type"), destination).toContain("application/json");
+    }
+    for (const destination of ["image", "empty"]) expect((await ask("image", a, a.imageItemId, { headers: { "sec-fetch-dest": destination } })).status, destination).toBe(200);
   });
 
-  it("refuses a request from another site, and one with no Origin", async () => {
-    expect((await ask("image-link", a, a.imageItemId, { headers: { origin: "https://evil.example" } })).status).toBe(403);
-    expect((await ask("image-link", a, a.imageItemId, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
-    const headers = new Headers({ host: HOST, "content-type": "application/json", cookie: [...a.jar].map(([name, value]) => `${name}=${value}`).join("; ") });
-    const request = new NextRequest(`${SITE}/api/items/${a.imageItemId}/image-link`, { method: "POST", headers, body: "{}" });
-    const response = await jars.current.run(a.jar, () => imageLinkRoute(request, { params: Promise.resolve({ id: a.imageItemId }) }));
-    expect(response.status).toBe(403);
+  it("refuses a capture token's Bearer header, even beside the owner's session", async () => {
+    const response = await ask("image", a, a.imageItemId, { skipProxy: true, headers: { authorization: "Bearer tka_0000000000000000000000000000000000000000000" } });
+    expect(response.status).toBe(401);
+    expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
   });
 
-  it("makes links that stop working: one signed for two seconds is refused after three", async () => {
-    expect(IMAGE_LINK_SECONDS).toBeGreaterThan(0);
-    expect(IMAGE_LINK_SECONDS).toBeLessThanOrEqual(300);
-    const link = await signImageLink(a.client, a.id, { kind: "image", file_path: a.filePath }, local.url, 2);
-    if (!link) throw new Error("no link was signed");
-    expect((await fetch(link)).status).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 3200));
-    const late = await fetch(link);
-    expect(late.status).toBeGreaterThanOrEqual(400);
-    expect(Buffer.from(await late.arrayBuffer()).equals(PNG)).toBe(false);
-  }, 15_000);
+  it("answers HEAD 405, so no file is read to send nothing", async () => {
+    const { HEAD } = await import("@/app/api/items/[id]/image/route");
+    const response = HEAD();
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("GET");
+  });
 });
 
 describe.each(ROUTES)("another account's item, at the %s endpoint", (route) => {
@@ -440,7 +450,7 @@ describe("the item page's loader", () => {
     expect(page.owner).toBe(a.id);
     expect(page.result).toMatchObject({ id: a.itemId, title: "alice title" });
     const image = await jars.current.run(a.jar, () => loadItemPage(a.imageItemId));
-    expect(image.result).toMatchObject({ kind: "image", image: { url: expect.stringContaining(`/${a.id}/`) } });
+    expect(image.result).toMatchObject({ kind: "image", image: { url: `/api/items/${a.imageItemId}/image` } });
   });
 
   it("finds nothing for another account's item, an unknown id, a deleted one or a malformed one: one answer", async () => {
@@ -471,15 +481,21 @@ describe("the item read itself", () => {
     await expect(loadItem(anon, a.id, a.itemId)).rejects.toThrow();
   });
 
-  it("cannot sign another user's file: the code refuses the path, and storage refuses it too", async () => {
-    // Asked as A for B's path: refused before storage is asked.
-    expect(await signImageLink(a.client, a.id, { kind: "image", file_path: b.filePath }, local.url)).toBeNull();
-    // And if the code's own rule were gone, storage's rule would still refuse A's session.
-    const direct = await a.client.storage.from("items").createSignedUrl(b.filePath, 60);
-    expect(direct.data?.signedUrl ?? null).toBeNull();
-    expect(direct.error).not.toBeNull();
-    // B can, so the path is a real one.
-    expect(await signImageLink(b.client, b.id, { kind: "image", file_path: b.filePath }, local.url)).not.toBeNull();
+  it("cannot sign a download link for any file, its own or another user's: the storage policy refuses every session (USE-130)", async () => {
+    for (const [client, path] of [
+      [a.client, b.filePath],
+      [a.client, a.filePath],
+      [b.client, b.filePath],
+    ] as const) {
+      const one = await client.storage.from("items").createSignedUrl(path, 60);
+      expect(one.data?.signedUrl ?? null).toBeNull();
+      expect(one.error).not.toBeNull();
+      const many = await client.storage.from("items").createSignedUrls([path], 60);
+      expect((many.data ?? []).some((entry) => entry.signedUrl)).toBe(false);
+    }
+    // The file is a real one: its owner's session still reads it.
+    const own = await b.client.storage.from("items").download(b.filePath);
+    expect(Buffer.from(await own.data!.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
   it("cannot be pointed at another user's file through the item: the database refuses the path", async () => {
@@ -503,18 +519,18 @@ describe("an image whose file is not in storage", () => {
     await deleteUser(c);
   });
 
-  it("is answered as an item that is not there, on every ask, while a picture that exists still gets its link", async () => {
-    const reference = await whole(await ask("image-link", c, UNKNOWN));
+  it("is answered as an item that is not there, on every ask, while a picture that exists is still served", async () => {
+    const reference = await whole(await ask("image", c, UNKNOWN));
     expect(reference.status).toBe(404);
-    for (let asked = 0; asked < 2; asked += 1) expect(await whole(await ask("image-link", c, c.imageItemId))).toEqual(reference);
+    for (let asked = 0; asked < 2; asked += 1) expect(await whole(await ask("image", c, c.imageItemId))).toEqual(reference);
     // The positive case: the same endpoint, the same moment, a file that is there.
-    expect((await ask("image-link", a, a.imageItemId)).status).toBe(200);
+    expect((await ask("image", a, a.imageItemId)).status).toBe(200);
   });
 
-  it("still has its page, with no link", async () => {
+  it("still has its page; its picture's address answers 404, which the page shows as \"Couldn't show this image.\"", async () => {
     const response = await ask("detail", c, c.imageItemId);
     expect(response.status).toBe(200);
-    expect((await response.json()).item.image).toEqual({ url: null });
+    expect((await response.json()).item.image).toEqual({ url: `/api/items/${c.imageItemId}/image` });
   });
 });
 
@@ -525,10 +541,9 @@ describe("an id with a percent escape that cannot be decoded", () => {
   /** As `ask`, with the id written into the address as it is: the proxy's reply, or null if it passed the request on. */
   async function gate(route: RouteName, user: User | null, id: string): Promise<Response | null> {
     const jar = user?.jar ?? new Map<string, string>();
-    const post = route === "image-link";
-    const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin", ...(post ? { origin: SITE, "content-type": "application/json" } : {}) });
+    const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin" });
     if (jar.size > 0) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
-    const request = new NextRequest(`${SITE}/api/items/${id}${route === "detail" ? "" : `/${route}`}`, { method: post ? "POST" : "GET", headers, body: post ? "{}" : undefined });
+    const request = new NextRequest(`${SITE}/api/items/${id}${route === "detail" ? "" : `/${route}`}`, { method: "GET", headers });
     const reply = await proxy(request);
     return reply.headers.get("x-middleware-next") === "1" ? null : reply;
   }

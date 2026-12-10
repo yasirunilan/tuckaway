@@ -144,10 +144,10 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       return refuse(500, "server_error");
     }
     log("saved", item.id, item.kind);
-    // The picture's link is not made again here: the page keeps the one it has.
+    // The picture's address is its image route, the same as before the change.
     // `owner` lets the page check, once more, that the reply is for the
     // account it is showing. It is the caller's own id and nothing else.
-    return Response.json({ result: "saved", item: toItemDetail(stored, null), owner: who.userId }, { status: 200, headers: NO_STORE });
+    return Response.json({ result: "saved", item: toItemDetail(stored, who.userId), owner: who.userId }, { status: 200, headers: NO_STORE });
   } catch {
     // The error is not logged: a database error can quote a row.
     log("server_error");

@@ -30,7 +30,7 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ORIGIN_SHAPE = /^https?:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[::1\])(?::\d{1,5})?$/;
 
 /**
- * The storage service's origin, for `img-src` and `connect-src`, from the
+ * The Supabase origin, for `connect-src`, from the
  * deployment's setting. Only the origin is used, so a path or query in the
  * setting cannot reach the policy. Unset or blank gives null: the policy is
  * then built without it (a build with no settings, as in CI). Anything set
@@ -89,10 +89,11 @@ export function contentSecurityPolicy({ nonce, storageOrigin: storage, developme
     ["style-src", style],
     // blob: is the add sheet's preview and the row shown while a picture
     // uploads. Development's badge draws a data: image; production has none.
-    ["img-src", ["'self'", "blob:", ...(development ? ["data:"] : []), ...extra]],
-    // The picture upload goes straight to storage, and the sign-in page's
-    // request for a code straight to the sign-in service on the same origin
-    // (USE-31); everything else to the app.
+    // A saved picture comes from the app's own image route (USE-130), so
+    // storage's origin is not here: nothing on a page loads from storage.
+    ["img-src", ["'self'", "blob:", ...(development ? ["data:"] : [])]],
+    // The sign-in page's request for a code goes straight to the sign-in
+    // service, on the Supabase origin (USE-31); everything else to the app.
     ["connect-src", ["'self'", ...extra]],
     ["font-src", ["'self'"]],
     ["object-src", ["'none'"]],
@@ -124,6 +125,26 @@ export const COMPANION_HEADERS: readonly { key: string; value: string }[] = [
   { key: "Referrer-Policy", value: "same-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()" },
 ];
+
+/**
+ * Sent with a stored picture by the image route, GET /api/items/[id]/image
+ * (USE-130, threat 208). The bytes are the owner's upload, served from the
+ * app's own origin, so they must never be taken for a page or a script here:
+ *
+ * - nosniff: the browser keeps to the type the route read from the bytes.
+ * - A policy that, should the file ever be opened as a document, lets it run,
+ *   load and frame nothing, in a sandbox with no origin of its own.
+ * - CORP same-origin: no other site may embed it.
+ *
+ * A header the proxy sets replaces a route handler's own, so the proxy sets
+ * this policy itself on a GET it passes on to the image route, and leaves
+ * Cache-Control to the route; tests/built/image-route.test.ts checks the reply.
+ */
+export const IMAGE_REPLY_HEADERS: Readonly<Record<string, string>> = {
+  "X-Content-Type-Options": "nosniff",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  [CSP_HEADER]: "default-src 'none'; img-src 'self'; sandbox",
+};
 
 /**
  * HTTPS only, for two years, for the app's host and every name under it (the

@@ -27,7 +27,6 @@ export type SearchDeps = {
   takeRequest: TakeRequest;
   /** The meaning half: off, misconfigured, or a model and its settings. Read for each request. */
   meaning(): Meaning;
-  storageBase(): string;
   log: SearchLogger;
   now(): number;
   /** Keeps `task` running after the reply is sent. In the app this is Next.js `after`. */
@@ -184,7 +183,7 @@ async function search(request: Request, deps: SearchDeps): Promise<Response> {
         deps.log({ event: "search", outcome: "defer_failed" });
       }
     };
-    const run = await searchItems(who.supabase, who.userId, parsed.query, { meaning, storageBase: deps.storageBase(), today: utcDay(deps.now()), defer });
+    const run = await searchItems(who.supabase, who.userId, parsed.query, { meaning, today: utcDay(deps.now()), defer });
     deps.log({ event: "search", outcome: "ok", embed: run.embed, counted: run.counted ?? undefined, results: run.page.items.length, ms: ms() });
     // `owner` lets the page check, once more, that these rows are for the
     // account it is showing. It is the caller's own id and nothing else.
