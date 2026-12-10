@@ -21,7 +21,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }));
 // searched for anything that is markup or a link instead of text.
 
 const NOW = Date.parse("2026-12-05T12:00:00Z");
-const STORAGE_LINK = "http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.webp?token=t";
+// The address the server gives a picture: its own image route (USE-130).
+const STORAGE_LINK = "/api/items/3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b/image";
 
 function source(change: Partial<ItemSource>): ItemSource {
   return {
@@ -180,7 +181,7 @@ describe("the home list, rendered", () => {
     expect(html).not.toContain("style=");
   });
 
-  it("loads an image only from the address the server signed, with no referrer", () => {
+  it("loads an image only from the address the server gave, with no referrer", () => {
     const html = render([toListItem(source({ kind: "image", sourceUrl: null }), STORAGE_LINK)]);
     expect(html).toContain(`src="${escaped(STORAGE_LINK)}"`);
     expect(html).toContain('referrerPolicy="no-referrer"');

@@ -7,6 +7,7 @@ import {
   itemDataText,
   MINUTE_TEXT,
   parseSlowDown,
+  pictureText,
   readSlowDown,
   searchSlowDownView,
   sheetSlowDownText,
@@ -88,6 +89,18 @@ describe("the words", () => {
       paragraph: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 1:00 AM tomorrow.",
       alert: "Export stopped. Nothing was saved.",
     });
+  });
+
+  // USE-130 fix round 1: the image limit names images, not items or exporting.
+  it("for the image limit", () => {
+    expect(pictureText(minute, UTC)).toBe(MINUTE_TEXT);
+    expect(pictureText(day, UTC)).toBe("You've reached today's limit for loading images. It works again from 1:00 AM tomorrow.");
+    expect(exportStoppedView(2, day, UTC, "images")).toEqual({
+      heading: "Export stopped for today",
+      paragraph: "Parts 1 and 2 are saved. You've reached today's limit for images. Start the export again from 1:00 AM tomorrow; it begins from part 1.",
+      alert: "Export stopped. Parts 1 and 2 are saved.",
+    });
+    expect(exportStoppedView(0, day, UTC, "images").paragraph).toBe("Nothing was saved. You've reached today's limit for images. Start the export again from 1:00 AM tomorrow.");
   });
 
   it("for the import's end state", () => {

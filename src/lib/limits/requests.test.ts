@@ -6,6 +6,9 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import {
   badSettingMessage,
   DEFAULT_REQUEST_LIMITS,
+  IMAGE_UNIT_BYTES,
+  imageUnits,
+  MAX_IMAGE_UNITS,
   readRequestLimit,
   refusedRequest,
   REQUEST_KINDS,
@@ -13,7 +16,9 @@ import {
   RequestCountError,
   requestLimitOrReport,
   slowDownResponse,
+  takeImageRequest,
   takeRequest,
+  takeSessionImageRequest,
   takeSessionRequest,
   verdictOfWait,
 } from "./requests";
@@ -26,14 +31,22 @@ afterEach(() => {
 });
 
 describe("the deployment's request limits (USE-116)", () => {
-  it("default to the owner's decision of 9 December 2026, with 30 searches a minute (fix round 1, awaiting the owner)", () => {
+  it("default to the owner's decision of 9 December 2026, with 30 searches a minute (fix round 1, standing since 10 December 2026) and the owner's image limit of 10 December 2026", () => {
     expect(DEFAULT_REQUEST_LIMITS).toEqual({
       search: { perMinute: 30, perDay: 300 },
       export: { perMinute: 30, perDay: 200 },
       item: { perMinute: 60, perDay: 1000 },
       capture: { perMinute: 60, perDay: 300 },
+      // USE-130: in 256 KiB units. The owner's decision of 10 December 2026.
+      image: { perMinute: 200, perDay: 400 },
     });
-    expect(REQUEST_LIMIT_SETTINGS).toEqual({ search: "REQUEST_LIMIT_SEARCH", export: "REQUEST_LIMIT_EXPORT", item: "REQUEST_LIMIT_ITEM", capture: "REQUEST_LIMIT_CAPTURE" });
+    expect(REQUEST_LIMIT_SETTINGS).toEqual({
+      search: "REQUEST_LIMIT_SEARCH",
+      export: "REQUEST_LIMIT_EXPORT",
+      item: "REQUEST_LIMIT_ITEM",
+      capture: "REQUEST_LIMIT_CAPTURE",
+      image: "REQUEST_LIMIT_IMAGE",
+    });
   });
 
   it.each(REQUEST_KINDS)("uses the default for %s when the setting is missing or blank", (kind) => {
@@ -130,6 +143,43 @@ describe("takeRequest", () => {
     const asked: unknown[] = [];
     await expect(takeSessionRequest(client({ data: null, error: null }, asked), "capture")).rejects.toThrow("REQUEST_LIMIT_CAPTURE");
     expect(asked).toEqual([]);
+  });
+});
+
+describe("image units (USE-130)", () => {
+  it("counts one unit for each 256 KiB a file has started, and at least one", () => {
+    expect(IMAGE_UNIT_BYTES).toBe(262_144);
+    expect(imageUnits(0)).toBe(1);
+    expect(imageUnits(1)).toBe(1);
+    expect(imageUnits(262_144)).toBe(1);
+    expect(imageUnits(262_145)).toBe(2);
+    // A 0.3 MB screenshot.
+    expect(imageUnits(300_000)).toBe(2);
+    expect(imageUnits(1_048_576)).toBe(4);
+    // The bucket's largest file is the most one count takes.
+    expect(imageUnits(10 * 1024 * 1024)).toBe(MAX_IMAGE_UNITS);
+    expect(MAX_IMAGE_UNITS).toBe(40);
+  });
+
+  it("asks take_image_request for the units with the limits, and names no user and no kind", async () => {
+    const asked: unknown[] = [];
+    expect(await takeImageRequest(client({ data: { allowed: true, retry_after_seconds: 0 }, error: null }, asked), 3, { perMinute: 200, perDay: 400 })).toEqual({ outcome: "allowed" });
+    expect(asked).toEqual([{ name: "take_image_request", args: { p_units: 3, p_per_minute: 200, p_per_day: 400 } }]);
+    expect(await takeImageRequest(client({ data: { allowed: false, retry_after_seconds: 30 }, error: null }), 1, { perMinute: 1, perDay: 1 })).toEqual({ outcome: "slow_down", retryAfter: 30 });
+    expect(await takeImageRequest(client({ data: null, error: { code: "session_ended", message: SENTINEL } }), 1, { perMinute: 1, perDay: 1 })).toEqual({ outcome: "signed_out" });
+  });
+
+  it.each([0, -1, 41, 1.5, Number.NaN])("asks nothing, and fails, for %s units", async (units) => {
+    const asked: unknown[] = [];
+    await expect(takeImageRequest(client({ data: { allowed: true, retry_after_seconds: 0 }, error: null }, asked), units, { perMinute: 1, perDay: 1 })).rejects.toBeInstanceOf(RequestCountError);
+    expect(asked).toEqual([]);
+  });
+
+  it("reads the deployment's image limit for each request in the app's own count", async () => {
+    vi.stubEnv("REQUEST_LIMIT_IMAGE", "50/100");
+    const asked: unknown[] = [];
+    await takeSessionImageRequest(client({ data: { allowed: true, retry_after_seconds: 0 }, error: null }, asked), 2);
+    expect(asked).toEqual([{ name: "take_image_request", args: { p_units: 2, p_per_minute: 50, p_per_day: 100 } }]);
   });
 });
 

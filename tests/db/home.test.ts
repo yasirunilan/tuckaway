@@ -41,6 +41,7 @@ delete process.env.SUPABASE_SECRET_KEY;
 const { proxy } = await import("@/proxy");
 const { GET: itemsRoute } = await import("@/app/api/items/route");
 const { GET: sessionRoute } = await import("@/app/api/session/route");
+const { GET: imageRoute } = await import("@/app/api/items/[id]/image/route");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
 const { loadFirstPage } = await import("@/lib/items/deps");
@@ -310,9 +311,9 @@ describe("the list query itself", () => {
   it("returns nothing when asked for another user's id with the caller's own session", async () => {
     // The user id is never taken from a request. If it ever were, the
     // database's own rule would still answer with no rows.
-    const result = await listItems(a.client, b.id, null, local.url);
+    const result = await listItems(a.client, b.id, null);
     expect(result).toEqual({ items: [], nextCursor: null });
-    const own = await listItems(a.client, a.id, null, local.url);
+    const own = await listItems(a.client, a.id, null);
     expect(own.items).toHaveLength(PAGE_SIZE);
   });
 
@@ -321,38 +322,42 @@ describe("the list query itself", () => {
   it.each(["2026-02-30T00:00:00.000000Z", "0000-01-01T00:00:00.000000Z", "2026-12-05T13:00:00+23:59"])(
     "reports a cursor time the database refuses as the cursor's fault: %s",
     async (createdAt) => {
-      await expect(listItems(a.client, a.id, { createdAt, id: a.itemId }, local.url)).rejects.toThrow("items cursor refused");
+      await expect(listItems(a.client, a.id, { createdAt, id: a.itemId })).rejects.toThrow("items cursor refused");
     },
   );
 
   it("returns nothing to a client with no session", async () => {
-    await expect(listItems(anon, a.id, null, local.url)).rejects.toThrow("items backend failed");
+    await expect(listItems(anon, a.id, null)).rejects.toThrow("items backend failed");
   });
 });
 
 describe("thumbnails", () => {
-  it("come as short-lived signed links to the user's own image, and load", async () => {
+  it("come as the image's own route in the app, which loads with the owner's session only (USE-130)", async () => {
     const pages = await everyPage(a);
     const image = pages.flat().find((item) => item.id === a.imageItemId);
     expect(image?.kind).toBe("image");
-    const link = new URL(image!.thumbUrl!);
-    expect(link.origin).toBe(new URL(local.url).origin);
-    expect(link.pathname).toContain(`/object/sign/items/${a.id}/`);
-    expect(link.searchParams.get("token")).toEqual(expect.any(String));
-    const loaded = await fetch(link);
+    expect(image!.thumbUrl).toBe(`/api/items/${a.imageItemId}/image`);
+    expect(JSON.stringify(pages)).not.toMatch(/storage\/v1|token=/);
+
+    const ask = (user: User | null) =>
+      jars.current.run(user?.jar ?? new Map(), () =>
+        imageRoute(new NextRequest(`${SITE}${image!.thumbUrl}`, { headers: { host: HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" } }), {
+          params: Promise.resolve({ id: a.imageItemId }),
+        }),
+      );
+    const loaded = await ask(a);
     expect(loaded.status).toBe(200);
     expect(loaded.headers.get("content-type")).toBe("image/png");
-
-    // The token is what opens the file: without it the address gives nothing.
-    link.search = "";
-    expect((await fetch(link)).ok).toBe(false);
+    // The session is what opens the file: without it, or with another's, the address gives nothing.
+    expect((await ask(null)).status).toBe(401);
+    expect((await ask(b)).status).toBe(404);
   });
 
   it("are given only for images, and never point into another user's folder", async () => {
     const items = (await everyPage(a)).flat();
     for (const item of items) {
       if (item.kind !== "image") expect(item.thumbUrl).toBeNull();
-      else expect(item.thumbUrl).not.toContain(b.id);
+      else expect(item.thumbUrl).toBe(`/api/items/${item.id}/image`);
     }
   });
 });

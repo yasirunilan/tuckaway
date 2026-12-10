@@ -9,7 +9,7 @@ import { crc32 } from "./zip";
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 const ITEM = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
-const STORAGE = "https://storage.example";
+const ROUTE = `/api/items/${ITEM}/image`;
 // A whole PNG with nothing to remove: the export carries whole images only (USE-58).
 const PNG = PNG_SAMPLE;
 
@@ -48,6 +48,14 @@ describe("the export page's calls to the app", () => {
     expect(await fetchLinks(links.fetcher, OWNER, [ITEM])).toEqual({ ok: false, error: "account_changed" });
   });
 
+  it("take a link only when it is its own item's image route (USE-130)", async () => {
+    const linked = (link: string) => answering(() => Response.json({ links: [{ id: ITEM, link }], owner: OWNER })).fetcher;
+    expect(await fetchLinks(linked(ROUTE), OWNER, [ITEM])).toEqual({ ok: true, value: { links: [{ id: ITEM, link: ROUTE }] } });
+    for (const other of [`/api/items/${OTHER}/image`, "https://storage.example/storage/v1/object/sign/items/x.png?token=t", `${ROUTE}?x=1`]) {
+      expect(await fetchLinks(linked(other), OWNER, [ITEM]), other).toEqual({ ok: false, error: "server" });
+    }
+  });
+
   it("tell a signed-out session, another account, too large and the weekly limit apart", async () => {
     const reply = (status: number, body: unknown) => answering(() => Response.json(body, { status })).fetcher;
     expect(await fetchPlan(reply(401, {}), OWNER)).toEqual({ ok: false, error: "signed_out" });
@@ -84,35 +92,51 @@ describe("asking the session before a Save", () => {
   });
 });
 
-describe("downloading one image from storage", () => {
-  const link = `${STORAGE}/storage/v1/object/sign/items/x.png?token=t`;
+describe("downloading one image through the image route (USE-130)", () => {
+  const link = ROUTE;
 
-  it("is fetched with no cookies, no referrer and no cache, and keeps the bytes, their CRC and their type", async () => {
+  it("is fetched same-origin with the session, no referrer beyond the app and no cache, and keeps the bytes, their CRC and their type", async () => {
     const { fetcher, seen } = answering(() => file(PNG));
-    const got = await downloadImage(fetcher, link, PNG.length, STORAGE);
-    if (typeof got === "string") throw new Error(got);
-    expect(seen[0].init).toMatchObject({ credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+    const got = await downloadImage(fetcher, link, PNG.length);
+    if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
+    expect(seen[0].input).toBe(ROUTE);
+    expect(seen[0].init).toMatchObject({ method: "GET", credentials: "same-origin", referrerPolicy: "same-origin", cache: "no-store" });
     expect(got.crc).toBe(crc32(PNG));
     expect(got.sniffed.extension).toBe("png");
     expect(new Uint8Array(await got.blob.arrayBuffer())).toEqual(PNG);
   });
 
-  it("refuses a link that is not on the storage service, and asks nothing", async () => {
-    for (const other of ["https://evil.example/x.png", "javascript:alert(1)", `${STORAGE.replace("https", "http")}/x`]) {
+  it("refuses a link that is not an item's image route, and asks nothing", async () => {
+    for (const other of [
+      "https://evil.example/x.png",
+      "javascript:alert(1)",
+      "https://storage.example/storage/v1/object/sign/items/x.png?token=t",
+      `https://tuckaway.example${ROUTE}`,
+      `${ROUTE}?size=big`,
+      `/api/items/${ITEM.toUpperCase()}/image`,
+      `/api/items/${ITEM}/text`,
+    ]) {
       const { fetcher, seen } = answering(() => file(PNG));
-      expect(await downloadImage(fetcher, other, PNG.length, STORAGE)).toBe("refused");
+      expect(await downloadImage(fetcher, other, PNG.length)).toBe("refused");
       expect(seen).toEqual([]);
     }
   });
 
   it("leaves out a file longer than the plan says, rather than trusting it, and an answer that is not the file", async () => {
-    expect(await downloadImage(answering(() => file(PNG)).fetcher, link, PNG.length - 1, STORAGE)).toBe("failed");
-    expect(await downloadImage(answering(() => new Response("gone", { status: 400 })).fetcher, link, 4, STORAGE)).toBe("failed");
+    expect(await downloadImage(answering(() => file(PNG)).fetcher, link, PNG.length - 1)).toBe("failed");
+    expect(await downloadImage(answering(() => new Response("gone", { status: 400 })).fetcher, link, 4)).toBe("failed");
+    expect(await downloadImage(answering(() => Response.json({ error: "not_found" }, { status: 404 })).fetcher, link, 4)).toBe("failed");
+  });
+
+  it("brings back the image limit's wait, so the run can honour Retry-After", async () => {
+    const slowed = (wait: number) => answering(() => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } }));
+    expect(await downloadImage(slowed(20).fetcher, link, PNG.length)).toMatchObject({ slowDown: { retryAfter: 20, forTheDay: false } });
+    expect(await downloadImage(slowed(5000).fetcher, link, PNG.length)).toMatchObject({ slowDown: { retryAfter: 5000, forTheDay: true } });
   });
 });
 
 describe("an exported image is its clean copy (USE-58)", () => {
-  const link = `${STORAGE}/storage/v1/object/sign/items/x.jpg?token=t`;
+  const link = ROUTE;
   const MARKER = "PRIVATE-51.5072N-0.1276W";
   const cleanOf = (bytes: Uint8Array) => {
     const result = cleanStoredImage(bytes);
@@ -125,8 +149,8 @@ describe("an exported image is its clean copy (USE-58)", () => {
     ["a WebP", () => cameraWebp({ marker: MARKER }), "webp"],
   ])("%s still in storage with its details leaves without them, with the CRC, size and extension of the clean bytes", async (_name, make, extension) => {
     const original = make();
-    const got = await downloadImage(answering(() => file(original)).fetcher, link, original.length, STORAGE);
-    if (typeof got === "string") throw new Error(got);
+    const got = await downloadImage(answering(() => file(original)).fetcher, link, original.length);
+    if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
     const kept = new Uint8Array(await got.blob.arrayBuffer());
     expect(Buffer.from(kept).toString("latin1")).not.toContain(MARKER);
     expect(Buffer.from(kept).equals(Buffer.from(cleanOf(original)))).toBe(true);
@@ -137,8 +161,8 @@ describe("an exported image is its clean copy (USE-58)", () => {
   it("takes a body shorter than planned when it is a whole image: the worker cleaned the file since the plan was made", async () => {
     const original = cameraJpeg({ marker: MARKER });
     const cleaned = cleanOf(original);
-    const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, original.length, STORAGE);
-    if (typeof got === "string") throw new Error(got);
+    const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, original.length);
+    if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
     expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
   });
 
@@ -156,8 +180,8 @@ describe("an exported image is its clean copy (USE-58)", () => {
       const original = planned();
       const cleaned = cleanOf(original);
       expect(cleaned.length).toBe(original.length + 1);
-      const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, original.length, STORAGE);
-      if (typeof got === "string") throw new Error(got);
+      const got = await downloadImage(answering(() => file(cleaned)).fetcher, link, original.length);
+      if (typeof got === "string" || "slowDown" in got) throw new Error(JSON.stringify(got));
       expect(Buffer.from(await got.blob.arrayBuffer()).equals(Buffer.from(cleaned))).toBe(true);
       expect(got).toMatchObject({ crc: crc32(cleaned), bytes: original.length + 1, sniffed: { extension: "webp" } });
     });
@@ -165,14 +189,14 @@ describe("an exported image is its clean copy (USE-58)", () => {
     it("is the only body longer than planned that is taken", async () => {
       const cleaned = cleanOf(planned());
       // Two bytes longer than planned, even for a WebP.
-      expect(await downloadImage(answering(() => file(cleaned)).fetcher, link, cleaned.length - 2, STORAGE)).toBe("failed");
+      expect(await downloadImage(answering(() => file(cleaned)).fetcher, link, cleaned.length - 2)).toBe("failed");
       // One byte longer, but a JPEG or a PNG: their clean copies never grow.
       for (const other of [cleanOf(cameraJpeg({ marker: MARKER })), PNG_SAMPLE]) {
-        expect(await downloadImage(answering(() => file(other)).fetcher, link, other.length - 1, STORAGE)).toBe("failed");
+        expect(await downloadImage(answering(() => file(other)).fetcher, link, other.length - 1)).toBe("failed");
       }
       // One byte longer and not a whole image: tried again, not left out.
       const cut = cleaned.subarray(0, cleaned.length - 2);
-      expect(await downloadImage(answering(() => file(cut)).fetcher, link, cut.length - 1, STORAGE)).toBe("failed");
+      expect(await downloadImage(answering(() => file(cut)).fetcher, link, cut.length - 1)).toBe("failed");
     });
   });
 
@@ -180,10 +204,10 @@ describe("an exported image is its clean copy (USE-58)", () => {
     // Without the second picture and bytes a camera file carries after its own end.
     const original = cameraJpeg({ marker: MARKER, trailing: false });
     const cut = original.subarray(0, original.length - 100);
-    expect(await downloadImage(answering(() => file(cut)).fetcher, link, original.length, STORAGE)).toBe("failed");
+    expect(await downloadImage(answering(() => file(cut)).fetcher, link, original.length)).toBe("failed");
   });
 
   it.each(Object.entries(NOT_IMAGES))("never exports a whole file that can't be cleaned (%s): it is not_clean, and not tried again", async (_name, bytes) => {
-    expect(await downloadImage(answering(() => file(bytes)).fetcher, link, bytes.length, STORAGE)).toBe("not_clean");
+    expect(await downloadImage(answering(() => file(bytes)).fetcher, link, bytes.length)).toBe("not_clean");
   });
 });

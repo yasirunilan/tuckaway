@@ -1,0 +1,427 @@
+import { randomUUID } from "node:crypto";
+
+import { NextRequest } from "next/server";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
+
+import { cameraJpeg } from "@/lib/worker/enrichers/image-samples";
+
+import { clientWithJar, cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { totp } from "./totp";
+
+// Pictures through the app (USE-130, decision 118, threats 206 and 208). A
+// signed download link for the items bucket opened storage's signed
+// resumable upload route on storage-api v1.48, so one token could keep tens
+// of MB that no limit counted (QA's probe10 on PR #119, round 3). Now:
+//
+//   * no session can sign a download link for the items bucket: the storage
+//     policy items_files_no_download_links refuses the read storage makes
+//     before it signs;
+//   * the app shows pictures through GET /api/items/[id]/image, which reads
+//     with the session, types by the bytes, and counts image units.
+//
+// Every test runs as two accounts: A is the owner, B the other account, and
+// every refusal has a positive case beside it.
+
+vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
+vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
+
+const local = inject("supabase");
+process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
+// For the capture token made in one test, the only use of the key here.
+process.env.SUPABASE_SECRET_KEY = local.serviceRoleKey;
+
+const sql = postgres(local.dbUrl, { max: 4, onnotice: () => {} });
+
+const { proxy } = await import("@/proxy");
+const { GET: imageRoute } = await import("@/app/api/items/[id]/image/route");
+const { createToken } = await import("@/lib/tokens/manage");
+
+const HOST = "tuckaway.example";
+const SITE = `https://${HOST}`;
+const UNKNOWN = "00000000-0000-4000-8000-00000000dead";
+const NOT_FOUND = { error: "not_found", message: "There is nothing at this address." };
+const b64 = (text: string) => Buffer.from(text).toString("base64");
+
+let a: SessionUser;
+let b: SessionUser;
+let max: number;
+/** Ballast rows planted by the test that is running, removed after it. */
+const ballast: string[] = [];
+/** Items and files a test added, removed after it. */
+const added: { user: TestUser; itemId: string; path: string }[] = [];
+
+beforeAll(async () => {
+  const [userA, userB] = await Promise.all([createUserWithData("picture-a"), createUserWithData("picture-b")]);
+  [a, b] = await Promise.all([signIn(userA), signIn(userB)]);
+  await parkQueuedJobs(a, b);
+  const [row] = await sql`select files_bytes_max from private.account_limits()`;
+  max = Number(row.files_bytes_max);
+}, 60_000);
+
+beforeEach(async () => {
+  await sql`delete from private.request_counts where user_id in (${a.id}, ${b.id})`;
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await sql.begin(async (tx) => {
+    await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+    await tx`delete from storage.objects where bucket_id = 'items' and name = any(${ballast})`;
+  });
+  ballast.length = 0;
+  for (const { user, itemId, path } of added.splice(0)) {
+    await admin.from("items").delete().eq("id", itemId).eq("user_id", user.id);
+    await admin.storage.from("items").remove([path]);
+  }
+});
+
+afterAll(async () => {
+  await Promise.all([deleteUser(a), deleteUser(b)]);
+  await sql.end();
+});
+
+/** The space `user`'s files use, as the database sums it. */
+const used = async (user: TestUser) => Number((await sql`select private.folder_bytes(${user.id}::uuid, null) as n`)[0].n);
+
+/** Make `user`'s space used exactly `total` bytes, with one ballast row that has no bytes behind it. */
+async function standAt(user: TestUser, total: number) {
+  const now = await used(user);
+  if (total > now) {
+    const name = `${user.id}/${randomUUID()}.png`;
+    await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size: total - now, mimetype: "image/png" })})`;
+    ballast.push(name);
+  }
+  expect(await used(user)).toBe(total);
+}
+
+/** An image item of `user`'s whose file holds `bytes`, written with the service key under the type `label`. */
+async function storedImage(user: TestUser, bytes: Uint8Array, label = "image/png", extension = "png") {
+  const itemId = randomUUID();
+  const path = `${user.id}/${itemId}.${extension}`;
+  const upload = await admin.storage.from("items").upload(path, bytes, { contentType: label });
+  if (upload.error) throw new Error(`store: ${upload.error.message}`);
+  const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "image", status: "ready", file_path: path, skip_ai: true });
+  if (item.error) throw new Error(`store: ${item.error.message}`);
+  added.push({ user, itemId, path });
+  return { itemId, path };
+}
+
+type AskOptions = { headers?: Record<string, string>; skipProxy?: boolean };
+
+/** One picture request as the browser's <img> sends it: through the proxy, then the route. */
+async function picture(user: SessionUser | null, id: string, options: AskOptions = {}): Promise<Response> {
+  const headers: Record<string, string> = { host: HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "image", ...options.headers };
+  if (user) headers.cookie = cookieHeader(user.jar);
+  const request = new NextRequest(`${SITE}/api/items/${id}/image`, { headers });
+  if (!options.skipProxy) {
+    const gate = await proxy(request);
+    if (gate.headers.get("x-middleware-next") !== "1") return gate;
+  }
+  return withJar(user?.jar, () => imageRoute(request, { params: Promise.resolve({ id }) }), headers);
+}
+
+async function whole(response: Response) {
+  return { status: response.status, body: Buffer.from(await response.arrayBuffer()), headers: [...response.headers].sort() };
+}
+
+/** Start a resumable upload through storage's signed route with `token` as the signature, as QA's probe10 did. */
+async function openResumable(token: string, path: string, length: number) {
+  const response = await fetch(`${local.url}/storage/v1/upload/resumable/sign`, {
+    method: "POST",
+    headers: {
+      apikey: local.anonKey,
+      "x-signature": token,
+      "tus-resumable": "1.0.0",
+      "upload-length": String(length),
+      "upload-metadata": `bucketName ${b64("items")},objectName ${b64(path)},contentType ${b64("image/png")}`,
+    },
+  });
+  await response.arrayBuffer();
+  return { status: response.status, location: response.headers.get("location") };
+}
+
+const counted = async (user: TestUser) =>
+  (await sql<{ minute_count: number; day_count: number }[]>`select minute_count, day_count from private.request_counts where user_id = ${user.id} and kind = 'image'`)[0] ?? null;
+
+describe("QA's probe10: no session can sign a download link for the items bucket (threat 206)", () => {
+  it("refuses A's own session a link to A's own file, one or many, so the signed resumable route never opens", async () => {
+    const own = `${a.id}/${randomUUID()}.png`;
+    expect((await a.client.storage.from("items").upload(own, PNG, { contentType: "image/png" })).error).toBeNull();
+    added.push({ user: a, itemId: randomUUID(), path: own });
+
+    const one = await a.client.storage.from("items").createSignedUrl(own, 600);
+    expect(one.data?.signedUrl ?? null).toBeNull();
+    expect(one.error).not.toBeNull();
+    const many = await a.client.storage.from("items").createSignedUrls([own], 600);
+    expect((many.data ?? []).some((entry) => entry.signedUrl)).toBe(false);
+
+    // What probe10 did with the link's token. No link, no upload.
+    const token = one.data?.signedUrl ? new URL(one.data.signedUrl).searchParams.get("token") : null;
+    const opened = await openResumable(token ?? "no-link-was-signed", own, 9 * 1024 * 1024);
+    expect(opened.status).not.toBe(201);
+    expect(opened.location).toBeNull();
+
+    // The file is there and is A's: its owner still reads it with the session.
+    const read = await a.client.storage.from("items").download(own);
+    expect(Buffer.from(await read.data!.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it("refuses it with A at the limit too, and refuses B a link to A's file", async () => {
+    await standAt(a, max);
+    for (const [client, path] of [
+      [a.client, a.filePath],
+      [b.client, a.filePath],
+      [b.client, b.filePath],
+    ] as const) {
+      const one = await client.storage.from("items").createSignedUrl(path, 600);
+      expect(one.data?.signedUrl ?? null).toBeNull();
+      const opened = await openResumable(one.data?.signedUrl ? new URL(one.data.signedUrl).searchParams.get("token")! : "no-link-was-signed", path, 9 * 1024 * 1024);
+      expect(opened.status).not.toBe(201);
+      expect(opened.location).toBeNull();
+    }
+  });
+
+  it("leaves every other read and write of a session's own files as it was", async () => {
+    const bucket = a.client.storage.from("items");
+    expect((await bucket.download(a.filePath)).error).toBeNull();
+    expect((await bucket.info(a.filePath)).error).toBeNull();
+    expect(((await bucket.list(a.id)).data ?? []).map((file) => file.name)).toContain(a.filePath.split("/")[1]);
+    const extra = `${a.id}/${randomUUID()}.png`;
+    expect((await bucket.upload(extra, PNG, { contentType: "image/png" })).error).toBeNull();
+    expect((await bucket.remove([extra])).data).toHaveLength(1);
+    // The raw read the image route makes, with a conditional request.
+    const raw = await fetch(`${local.url}/storage/v1/object/authenticated/items/${a.filePath}`, { headers: { apikey: local.anonKey, authorization: `Bearer ${(await a.client.auth.getSession()).data.session!.access_token}` } });
+    expect(raw.status).toBe(200);
+    await raw.arrayBuffer();
+    // And B still reads none of A's.
+    expect((await b.client.storage.from("items").download(a.filePath)).data).toBeNull();
+  });
+
+  it("does not hold back the service key, which the worker reads with", async () => {
+    const read = await admin.storage.from("items").download(a.filePath);
+    expect(Buffer.from(await read.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await admin.storage.from("items").info(a.filePath)).error).toBeNull();
+  });
+
+  it("is the policy named in the migration, restrictive, for select by signed-in sessions", async () => {
+    const [policy] = await sql`select permissive, roles::text[] as roles, cmd from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname = 'items_files_no_download_links'`;
+    expect(policy).toMatchObject({ permissive: "RESTRICTIVE", roles: ["authenticated"], cmd: "SELECT" });
+  });
+});
+
+describe("GET /api/items/[id]/image across accounts", () => {
+  it("serves A's picture to A, with the headers that keep it a private picture", async () => {
+    const response = await picture(a, a.imageItemId);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; img-src 'self'; sandbox");
+    expect(Buffer.from(await response.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it("answers B's session for A's item exactly as an id that never existed, with no bytes, ETag or not", async () => {
+    const reference = await whole(await picture(b, UNKNOWN));
+    expect(reference.status).toBe(404);
+    expect(JSON.parse(reference.body.toString())).toEqual(NOT_FOUND);
+    const etag = (await picture(a, a.imageItemId)).headers.get("etag")!;
+    expect(etag).toMatch(/^"/);
+    for (const headers of [{}, { "if-none-match": etag }] as Record<string, string>[]) {
+      const reply = await whole(await picture(b, a.imageItemId, { headers }));
+      expect(reply).toEqual(reference);
+      expect(reply.body.includes(PNG)).toBe(false);
+    }
+    // And B's own is served, so the refusal is about whose it is.
+    expect((await picture(b, b.imageItemId)).status).toBe(200);
+  });
+
+  it("answers the browser's copy 304 with no bytes while the file is unchanged", async () => {
+    const first = await picture(a, a.imageItemId);
+    const etag = first.headers.get("etag")!;
+    await first.arrayBuffer();
+    const again = await picture(a, a.imageItemId, { headers: { "if-none-match": etag } });
+    expect(again.status).toBe(304);
+    expect(again.headers.get("etag")).toBe(etag);
+    expect((await again.arrayBuffer()).byteLength).toBe(0);
+  });
+
+  it("refuses a signed-out request at the proxy and at the route", async () => {
+    for (const skipProxy of [false, true]) {
+      const response = await picture(null, a.imageItemId, { skipProxy });
+      expect(response.status).toBe(401);
+      expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
+    }
+  });
+
+  it("refuses a capture token, even beside the owner's own session cookie", async () => {
+    const issued = await withJar(a.jar, () => createToken(a.id, "picture probe"));
+    if (!issued.ok) throw new Error(`token: ${issued.error}`);
+    // Through the proxy, a token alone is a signed-out caller; past it, the route refuses the scheme.
+    const alone = await picture(null, a.imageItemId, { headers: { authorization: `Bearer ${issued.token}` } });
+    expect(alone.status).toBe(401);
+    const beside = await picture(a, a.imageItemId, { skipProxy: true, headers: { authorization: `Bearer ${issued.token}` } });
+    expect(beside.status).toBe(401);
+    expect(Buffer.from(await beside.arrayBuffer()).includes(PNG)).toBe(false);
+    await admin.from("capture_tokens").delete().eq("user_id", a.id).eq("label", "picture probe");
+  });
+});
+
+describe("sessions that may not read", () => {
+  it("refuses a session that has been ended, with no bytes", async () => {
+    const ended = await signIn(a);
+    expect((await picture(ended, a.imageItemId)).status).toBe(200);
+    // That one session ends, as "Sign out everywhere" ends each of them.
+    const sessionId = (await clientWithJar(ended.jar).auth.getClaims()).data?.claims.session_id;
+    expect(sessionId).toEqual(expect.any(String));
+    await sql`delete from auth.sessions where id = ${String(sessionId)}::uuid`;
+    for (const skipProxy of [false, true]) {
+      const response = await picture(ended, a.imageItemId, { skipProxy });
+      expect(response.status).toBe(401);
+      expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
+    }
+    // A's other session still reads, so the refusal is about the ended one.
+    expect((await picture(a, a.imageItemId)).status).toBe(200);
+  });
+
+  it("refuses a session that has given only the email code on an account with an authenticator app", async () => {
+    const user = await signIn(await createUserWithData("picture-app"));
+    try {
+      await parkQueuedJobs(user);
+      const client = clientWithJar(user.jar);
+      const enrolled = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
+      if (enrolled.error) throw enrolled.error;
+      const verified = await client.auth.mfa.challengeAndVerify({ factorId: enrolled.data.id, code: totp(enrolled.data.totp.secret) });
+      if (verified.error) throw verified.error;
+      // The session that passed the app's code reads its picture.
+      expect((await picture(user, user.imageItemId)).status).toBe(200);
+      // A new sign-in with the email code alone does not.
+      const halfway = await signIn(user);
+      for (const skipProxy of [false, true]) {
+        const response = await picture(halfway, user.imageItemId, { skipProxy });
+        expect(response.status).toBe(401);
+        expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
+      }
+    } finally {
+      await deleteUser(user);
+    }
+  });
+});
+
+describe("what the route sends: the bytes decide, never storage's label (threat 208)", () => {
+  it("never sends a page stored as a picture: the not-found reply, as JSON, with none of its bytes", async () => {
+    const page = Buffer.from("<!doctype html><html><body><script>document.title='SENTINEL-208'</script></body></html>");
+    const { itemId } = await storedImage(a, page, "image/png");
+    const reference = await whole(await picture(a, UNKNOWN));
+    const response = await picture(a, itemId);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    const reply = await whole(response);
+    expect(reply).toEqual(reference);
+    expect(reply.body.toString()).not.toContain("SENTINEL-208");
+  });
+
+  it("sends a JPEG labelled as a PNG as a JPEG, and a PNG labelled as a JPEG as a PNG", async () => {
+    const jpeg = cameraJpeg({ marker: "image-route" });
+    const asPng = await storedImage(a, jpeg, "image/png", "png");
+    const response = await picture(a, asPng.itemId);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    expect(Buffer.from(await response.arrayBuffer()).equals(Buffer.from(jpeg))).toBe(true);
+
+    const asJpeg = await storedImage(a, PNG, "image/jpeg", "jpg");
+    const other = await picture(a, asJpeg.itemId);
+    expect(other.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await other.arrayBuffer()).equals(PNG)).toBe(true);
+  });
+
+  it("refuses a page, a frame or a script asking for the picture, and another site", async () => {
+    for (const destination of ["document", "iframe", "script", "style"]) expect((await picture(a, a.imageItemId, { headers: { "sec-fetch-dest": destination } })).status, destination).toBe(403);
+    expect((await picture(a, a.imageItemId, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await picture(a, a.imageItemId, { headers: { "sec-fetch-dest": "empty" } })).status).toBe(200);
+  });
+});
+
+describe("image units (USE-130, threat 207)", () => {
+  it("counts a picture of about 1 MB as 4 units, a small one as 1, and a 304 as 1", async () => {
+    const bytes = Buffer.alloc(1_000_000);
+    PNG.copy(bytes);
+    const { itemId } = await storedImage(a, bytes);
+    const big = await picture(a, itemId);
+    expect(big.status).toBe(200);
+    await big.arrayBuffer();
+    expect(await counted(a)).toMatchObject({ day_count: 4 });
+    const small = await picture(a, a.imageItemId);
+    const etag = small.headers.get("etag")!;
+    await small.arrayBuffer();
+    expect(await counted(a)).toMatchObject({ day_count: 5 });
+    expect((await picture(a, a.imageItemId, { headers: { "if-none-match": etag } })).status).toBe(304);
+    expect(await counted(a)).toMatchObject({ day_count: 6 });
+    // B's count is its own.
+    expect(await counted(b)).toBeNull();
+  });
+
+  it("answers 429 with Retry-After and no picture once A's units pass the limit, while B is served", async () => {
+    vi.stubEnv("REQUEST_LIMIT_IMAGE", "5/100");
+    const bytes = Buffer.alloc(1_000_000);
+    PNG.copy(bytes);
+    const { itemId } = await storedImage(a, bytes);
+    // 4 units: within 5.
+    const first = await picture(a, itemId);
+    expect(first.status).toBe(200);
+    await first.arrayBuffer();
+    // 1 more unit is let in, then its 3 extra pass the limit.
+    const second = await picture(a, itemId);
+    expect(second.status).toBe(429);
+    expect(Number(second.headers.get("retry-after"))).toBeGreaterThan(0);
+    const body = Buffer.from(await second.arrayBuffer());
+    expect(body.includes(PNG)).toBe(false);
+    expect(JSON.parse(body.toString())).toMatchObject({ error: "slow_down" });
+    const refused = await picture(a, a.imageItemId);
+    expect(refused.status).toBe(429);
+    // B is not held back by A's count.
+    expect((await picture(b, b.imageItemId)).status).toBe(200);
+  });
+
+  it("counts ten requests sent at once one after the other", async () => {
+    const replies = await Promise.all(Array.from({ length: 10 }, () => picture(a, a.imageItemId)));
+    for (const reply of replies) {
+      expect(reply.status).toBe(200);
+      await reply.arrayBuffer();
+    }
+    expect(await counted(a)).toMatchObject({ minute_count: 10, day_count: 10 });
+  });
+});
+
+describe("take_image_request", () => {
+  it("counts only the signed-in account's own image units, from 1 to 40", async () => {
+    const asked = await a.client.rpc("take_image_request", { p_units: 3, p_per_minute: 100, p_per_day: 100 });
+    expect(asked.error).toBeNull();
+    expect(asked.data).toMatchObject({ allowed: true, retry_after_seconds: 0 });
+    expect(await counted(a)).toMatchObject({ day_count: 3 });
+    expect(await counted(b)).toBeNull();
+    for (const units of [0, 41, -1]) {
+      const wrong = await a.client.rpc("take_image_request", { p_units: units, p_per_minute: 100, p_per_day: 100 });
+      expect(wrong.error?.code, String(units)).toBe("22023");
+    }
+    expect(await counted(a)).toMatchObject({ day_count: 3 });
+  });
+
+  it("is not for a signed-out caller, and the count's own function is for no API role", async () => {
+    expect((await anon.rpc("take_image_request", { p_units: 1, p_per_minute: 100, p_per_day: 100 })).error).not.toBeNull();
+    const [grants] = await sql`select
+      has_function_privilege('authenticated', 'private.count_request_units(uuid, text, integer, integer, integer)', 'execute') as authenticated,
+      has_function_privilege('anon', 'private.count_request_units(uuid, text, integer, integer, integer)', 'execute') as anon,
+      has_function_privilege('anon', 'public.take_image_request(integer, integer, integer)', 'execute') as anon_take,
+      has_function_privilege('authenticated', 'public.take_image_request(integer, integer, integer)', 'execute') as authenticated_take`;
+    expect(grants).toEqual({ authenticated: false, anon: false, anon_take: false, authenticated_take: true });
+  });
+
+  it("leaves the other kinds counting one at a time, as before", async () => {
+    expect((await a.client.rpc("take_request", { p_kind: "search", p_per_minute: 100, p_per_day: 100 })).error).toBeNull();
+    const [row] = await sql`select day_count from private.request_counts where user_id = ${a.id} and kind = 'search'`;
+    expect(row.day_count).toBe(1);
+  });
+});

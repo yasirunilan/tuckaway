@@ -9,7 +9,6 @@ import { handleList, type ItemsDeps } from "./handlers";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
-const STORAGE = "http://127.0.0.1:54321";
 // Imported images still waiting to be read are folded into home's import row (USE-24).
 const FOLDED = "import_id.is.null,status.neq.pending";
 
@@ -34,7 +33,6 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string):
   const deps: ItemsDeps = {
     authenticate: async () => (signedIn ? { userId: USER, supabase } : null),
     takeRequest: allowEveryRequest,
-    storageBase: () => STORAGE,
     log: (line) => lines.push(line),
     budget: async () => null,
   };
@@ -238,7 +236,7 @@ describe("fetchMore", () => {
 
   it("brings back the wait when \"Show more\" is turned away for the account's request limits (USE-116)", async () => {
     const slowed = async () => Response.json({ error: "slow_down", message: "m", retryAfter: 25 }, { status: 429, headers: { "retry-after": "25" } });
-    expect(await fetchMore(slowed, "c", STORAGE, USER)).toMatchObject({ slowDown: { retryAfter: 25, forTheDay: false } });
+    expect(await fetchMore(slowed, "c", USER)).toMatchObject({ slowDown: { retryAfter: 25, forTheDay: false } });
   });
 
   it("asks for the page after the cursor, naming the account the page was drawn for", async () => {
@@ -251,7 +249,6 @@ describe("fetchMore", () => {
         return Response.json({ items: [item], nextCursor: "c2", owner: USER });
       },
       "2026-12-05T09:00:00+00:00~x",
-      STORAGE,
       USER,
     );
     expect(asked).toBe("/api/items?cursor=2026-12-05T09%3A00%3A00%2B00%3A00~x");
@@ -259,23 +256,30 @@ describe("fetchMore", () => {
     expect(page).toEqual({ items: [item], nextCursor: "c2" });
   });
 
-  it("keeps an image link only when it points at the app's own storage", async () => {
-    const own = `${STORAGE}/storage/v1/object/sign/items/u/i.webp?token=t`;
-    for (const [thumbUrl, kept] of [[own, own], ["https://evil.example/pixel.gif", null], ["javascript:alert(1)", null]] as const) {
-      const page = await fetchMore(reply({ items: [{ ...item, thumbUrl }], nextCursor: null, owner: USER }), "c", STORAGE, USER);
+  it("keeps a picture's address only when it is the row's own image route (USE-130)", async () => {
+    const own = `/api/items/${ID}/image`;
+    for (const [thumbUrl, kept] of [
+      [own, own],
+      [`/api/items/${USER}/image`, null],
+      [`${own}?size=big`, null],
+      ["http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.webp?token=t", null],
+      ["https://evil.example/pixel.gif", null],
+      ["javascript:alert(1)", null],
+    ] as const) {
+      const page = await fetchMore(reply({ items: [{ ...item, thumbUrl }], nextCursor: null, owner: USER }), "c", USER);
       expect(page && typeof page === "object" && "items" in page ? page.items[0].thumbUrl : "no page").toBe(kept);
     }
   });
 
   it("says so when the session has ended, apart from every other failure", async () => {
-    expect(await fetchMore(reply({ error: "unauthorized", message: "Sign in first." }, 401), "c", STORAGE, USER)).toBe("signed_out");
+    expect(await fetchMore(reply({ error: "unauthorized", message: "Sign in first." }, 401), "c", USER)).toBe("signed_out");
   });
 
   it("says so when the server refuses the page for another account", async () => {
-    expect(await fetchMore(reply({ error: "account_changed" }, 409), "c", STORAGE, USER)).toBe("account_changed");
+    expect(await fetchMore(reply({ error: "account_changed" }, 409), "c", USER)).toBe("account_changed");
     // Another 409 is only a failure.
-    expect(await fetchMore(reply({ error: "something_else" }, 409), "c", STORAGE, USER)).toBeNull();
-    expect(await fetchMore(async () => new Response("<html>", { status: 409 }), "c", STORAGE, USER)).toBeNull();
+    expect(await fetchMore(reply({ error: "something_else" }, 409), "c", USER)).toBeNull();
+    expect(await fetchMore(async () => new Response("<html>", { status: 409 }), "c", USER)).toBeNull();
   });
 
   // The second check, should a reply for another account ever arrive as a 200.
@@ -284,23 +288,22 @@ describe("fetchMore", () => {
     ["no one's", undefined],
     ["a list of accounts", [USER]],
   ])("hands on no rows from a reply that is %s", async (_what, owner) => {
-    const result = await fetchMore(reply({ items: [{ ...item, title: "someone else's item" }], nextCursor: "c2", owner }), "c", STORAGE, USER);
+    const result = await fetchMore(reply({ items: [{ ...item, title: "someone else's item" }], nextCursor: "c2", owner }), "c", USER);
     expect(result).toBe("account_changed");
   });
 
   it("is null for a refusal, a broken reply, an unknown kind or a dropped connection", async () => {
-    expect(await fetchMore(reply({ error: "invalid_cursor" }, 400), "c", STORAGE, USER)).toBeNull();
-    expect(await fetchMore(reply({ error: "server_error" }, 500), "c", STORAGE, USER)).toBeNull();
-    expect(await fetchMore(reply({ items: "none", owner: USER }), "c", STORAGE, USER)).toBeNull();
-    expect(await fetchMore(reply({ items: [{ ...item, kind: "script" }], owner: USER }), "c", STORAGE, USER)).toBeNull();
-    expect(await fetchMore(reply({ items: [{ ...item, status: "uploading" }], owner: USER }), "c", STORAGE, USER)).toBeNull();
+    expect(await fetchMore(reply({ error: "invalid_cursor" }, 400), "c", USER)).toBeNull();
+    expect(await fetchMore(reply({ error: "server_error" }, 500), "c", USER)).toBeNull();
+    expect(await fetchMore(reply({ items: "none", owner: USER }), "c", USER)).toBeNull();
+    expect(await fetchMore(reply({ items: [{ ...item, kind: "script" }], owner: USER }), "c", USER)).toBeNull();
+    expect(await fetchMore(reply({ items: [{ ...item, status: "uploading" }], owner: USER }), "c", USER)).toBeNull();
     expect(
       await fetchMore(
         async () => {
           throw new TypeError("Failed to fetch");
         },
         "c",
-        STORAGE,
         USER,
       ),
     ).toBeNull();

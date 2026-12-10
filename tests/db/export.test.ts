@@ -31,6 +31,7 @@ const { proxy } = await import("@/proxy");
 const { GET: planRoute } = await import("@/app/api/export/route");
 const { GET: itemsRoute } = await import("@/app/api/export/items/route");
 const { POST: linksRoute } = await import("@/app/api/export/links/route");
+const { GET: imageRoute } = await import("@/app/api/items/[id]/image/route");
 const { createToken } = await import("@/lib/tokens/manage");
 
 const HOST = "tuckaway.example";
@@ -289,9 +290,18 @@ describe("the links", () => {
     expect(body.owner).toBe(a.id);
     expect(body.links).toHaveLength(1);
     expect(body.links[0].id).toBe(a.imageItemId);
-    expect(body.links[0].link.startsWith(`${local.url}/storage/v1/object/sign/`)).toBe(true);
-    const file = await fetch(body.links[0].link);
+    // The item's image route (USE-130), which the page fetches with its session; no storage link.
+    expect(body.links[0].link).toBe(`/api/items/${a.imageItemId}/image`);
+    const fetchAs = (user: SessionUser | null) => {
+      const headers = { host: HOST, "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" };
+      return withJar(user?.jar, () => imageRoute(new NextRequest(`${SITE}${body.links[0].link}`, { headers }), { params: Promise.resolve({ id: a.imageItemId }) }), headers);
+    };
+    const file = await fetchAs(a);
+    expect(file.status).toBe(200);
     expect(Buffer.from(await file.arrayBuffer())).toEqual(PNG);
+    // The address is nothing without the owner's session.
+    expect((await fetchAs(null)).status).toBe(401);
+    expect((await fetchAs(b)).status).toBe(404);
     expect(await exportCount(a)).toBe(before + 1);
   });
 

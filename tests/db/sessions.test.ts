@@ -75,7 +75,9 @@ async function reach(client: SupabaseClient, user: TestUser) {
   const bucket = client.storage.from("items");
   const list = await bucket.list(user.id);
   const download = await bucket.download(user.filePath);
-  const signed = await bucket.createSignedUrl(user.filePath, 60);
+  // A read of the file's details. Signing a download link is refused for
+  // every session since USE-130, so it says nothing about the session.
+  const info = await bucket.info(user.filePath);
   // An upload straight to storage with the session. Upload links are refused
   // for every caller since USE-101, so signing one says nothing about the session.
   const upload = await bucket.upload(`${user.id}/${fresh}.png`, PNG, { contentType: "image/png" });
@@ -90,13 +92,13 @@ async function reach(client: SupabaseClient, user: TestUser) {
     check: check.error?.code ?? "ok",
     list: list.error ? "error" : `files ${list.data?.length}`,
     download: download.error ? "error" : "ok",
-    signed: signed.error ? "error" : "ok",
+    info: info.error ? "error" : "ok",
     upload: upload.error ? "error" : "ok",
   };
 }
 
-const REFUSED = { items: "session_ended", search: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", signed: "error", upload: "error" };
-const SERVED = { items: "rows 2", search: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", signed: "ok", upload: "ok" };
+const REFUSED = { items: "session_ended", search: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", info: "error", upload: "error" };
+const SERVED = { items: "rows 2", search: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", info: "ok", upload: "ok" };
 
 function pageRequest(path: string, jar: Jar): NextRequest {
   return new NextRequest(`${SITE}${path}`, { headers: { cookie: cookieHeader(jar) } });

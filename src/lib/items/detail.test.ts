@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { A as FOLDER_OWNER, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
-import { IMAGE_LINK_SECONDS, loadItem, readTextOf, signImageLink, takeCodePoints, TEXT_START_CODE_POINTS, toItemDetail, type StoredItem } from "./detail";
-import { fakeSupabase, ID, STORAGE, storedRow, USER } from "./detail-testing";
+import { loadItem, readTextOf, takeCodePoints, TEXT_START_CODE_POINTS, toItemDetail, type StoredItem } from "./detail";
+import { fakeSupabase, ID, storedRow, USER } from "./detail-testing";
 import { ItemsBackendError } from "./list";
 
 const stored = (change: Record<string, unknown> = {}) => storedRow(change) as unknown as StoredItem;
@@ -125,19 +125,19 @@ describe("toItemDetail", () => {
     const row = stored({
       kind: "image",
       source_url: null,
-      file_path: `${USER}/private-file-name.png`,
+      file_path: `${USER}/${FILE}`,
       user_id: USER,
       item_content: { title: "t", summary: "s", tags: [], extracted_text: "x".repeat(5000), model: "secret-model", item_type: "receipt", search_text: "'x':1" },
     });
-    const detail = toItemDetail(row, `${STORAGE}/signed`);
+    const detail = toItemDetail(row, USER);
     const sent = JSON.stringify(detail);
-    expect(sent).not.toContain("private-file-name");
+    expect(sent).not.toContain(FILE);
     expect(sent).not.toContain(USER);
     expect(sent).not.toContain("secret-model");
     expect(sent).not.toContain("receipt");
     expect(sent).not.toContain("file_path");
     expect(detail.text).toEqual({ start: "x".repeat(1200), more: true });
-    expect(detail.image).toEqual({ url: `${STORAGE}/signed` });
+    expect(detail.image).toEqual({ url: `/api/items/${ID}/image` });
     expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "url"]);
   });
 
@@ -161,10 +161,10 @@ describe("toItemDetail", () => {
     expect(row && toItemDetail(row).finalUrl).toBe("https://www.example.com/landing");
   });
 
-  it("gives an image item its picture entry even when no link could be made, and no other kind one", () => {
+  it("gives an image item its picture entry even when it has no address, and no other kind one", () => {
     expect(toItemDetail(stored({ kind: "image", file_path: `${USER}/x.png` })).image).toEqual({ url: null });
-    expect(toItemDetail(stored({ kind: "note" }), `${STORAGE}/signed`).image).toBeNull();
-    expect(toItemDetail(stored({ kind: "link" }), `${STORAGE}/signed`).image).toBeNull();
+    expect(toItemDetail(stored({ kind: "note" }), USER).image).toBeNull();
+    expect(toItemDetail(stored({ kind: "link" }), USER).image).toBeNull();
   });
 
   it("sends the label of the token that added the item, revoked or not, and none when there is no token", () => {
@@ -196,67 +196,33 @@ describe("toItemDetail", () => {
   });
 });
 
-describe("signImageLink", () => {
-  const image = (path: string | null = `${USER}/${FILE}`) => ({ kind: "image" as const, file_path: path });
+describe("the picture's address (USE-130)", () => {
+  const image = (path: string | null = `${USER}/${FILE}`) => stored({ kind: "image", source_url: null, file_path: path });
 
-  it("signs the item's recorded path, for the standard lifetime, and nothing else", async () => {
-    const { supabase, calls } = fakeSupabase();
-    const link = await signImageLink(supabase, USER, image(), STORAGE);
-    expect(link).toBe(`${STORAGE}/storage/v1/object/sign/items/${USER}/${FILE}?token=signed-token-value`);
-    expect(calls.signed).toEqual([{ path: `${USER}/${FILE}`, seconds: IMAGE_LINK_SECONDS }]);
+  it("is the item's own image route, for its owner, and storage is never asked", () => {
+    expect(toItemDetail(image(), USER).image).toEqual({ url: `/api/items/${ID}/image` });
   });
 
-  it("makes links that stop working within five minutes", () => {
-    expect(IMAGE_LINK_SECONDS).toBeGreaterThan(0);
-    expect(IMAGE_LINK_SECONDS).toBeLessThanOrEqual(300);
-  });
-
-  it("takes the lifetime as an argument, so a test can sign for seconds", async () => {
-    const { supabase, calls } = fakeSupabase();
-    await signImageLink(supabase, USER, image(), STORAGE, 2);
-    expect(calls.signed[0].seconds).toBe(2);
-  });
-
-  it.each(["link", "note"] as const)("signs nothing for a %s, even one with a path", async (kind) => {
-    const { supabase, calls } = fakeSupabase();
-    expect(await signImageLink(supabase, USER, { kind, file_path: `${USER}/${FILE}` }, STORAGE)).toBeNull();
-    expect(calls.signed).toEqual([]);
-  });
-
-  it("signs nothing for an image with no path", async () => {
-    const { supabase, calls } = fakeSupabase();
-    expect(await signImageLink(supabase, USER, image(null), STORAGE)).toBeNull();
-    expect(calls.signed).toEqual([]);
+  it("is none without the caller, for an image with no path, and for a path in another folder", () => {
+    expect(toItemDetail(image()).image).toEqual({ url: null });
+    expect(toItemDetail(image(null), USER).image).toEqual({ url: null });
+    expect(toItemDetail(image(`${FOLDER_OWNER}/${FILE}`), "22222222-2222-4222-8222-222222222222").image).toEqual({ url: null });
   });
 
   // The folder rule shared with the worker: the same spellings its own test refuses.
-  it.each(REFUSED_PATHS)("asks storage for nothing when the recorded path is %s", async (_name, path) => {
-    const { supabase, calls } = fakeSupabase();
-    expect(await signImageLink(supabase, FOLDER_OWNER, image(path), STORAGE)).toBeNull();
-    expect(calls.signed).toEqual([]);
+  it.each(REFUSED_PATHS)("is none when the recorded path is %s", (_name, path) => {
+    expect(toItemDetail(image(path), FOLDER_OWNER).image).toEqual({ url: null });
   });
 
-  it("signs a path in the user's own folder, so the cases above are not refused for some other reason", async () => {
-    const { supabase, calls } = fakeSupabase();
-    expect(await signImageLink(supabase, FOLDER_OWNER, image(`${FOLDER_OWNER}/${FILE}`), STORAGE)).not.toBeNull();
-    expect(calls.signed).toHaveLength(1);
-  });
+  it.each(["x.png", "33333333-3333-4333-8333-333333333333.gif", "33333333-3333-4333-8333-333333333333.png.html", "sub/33333333-3333-4333-8333-333333333333.png"])(
+    "is none for a name the app does not give a picture: %s",
+    (name) => {
+      expect(toItemDetail(image(`${FOLDER_OWNER}/${name}`), FOLDER_OWNER).image).toEqual({ url: null });
+    },
+  );
 
-  it.each([
-    ["another site", "https://evil.example/storage/v1/object/sign/items/x?token=t"],
-    ["a script address", "javascript:alert(1)"],
-    ["a data address", "data:image/png;base64,AAAA"],
-    ["a relative address", "/storage/v1/object/sign/items/x?token=t"],
-    ["an address with credentials", "http://user:pw@127.0.0.1:54321/x"],
-    ["nothing", ""],
-  ])("hands on no link that points at %s", async (_what, signedUrl) => {
-    const { supabase } = fakeSupabase({ storage: { signedUrl } });
-    expect(await signImageLink(supabase, USER, image(), STORAGE)).toBeNull();
-  });
-
-  it.each(["error", "throws"] as const)("answers null, and does not throw, when storage %s", async (storage) => {
-    const { supabase } = fakeSupabase({ storage });
-    expect(await signImageLink(supabase, USER, image(), STORAGE)).toBeNull();
+  it("is the route for a path in the user's own folder, so the cases above are not refused for some other reason", () => {
+    expect(toItemDetail(image(`${FOLDER_OWNER}/${FILE}`), FOLDER_OWNER).image).toEqual({ url: `/api/items/${ID}/image` });
   });
 });
 
@@ -294,7 +260,7 @@ describe("the item code", () => {
         "src/lib/items/deps.ts",
         "src/app/api/items/[id]/route.ts",
         "src/app/api/items/[id]/text/route.ts",
-        "src/app/api/items/[id]/image-link/route.ts",
+        "src/app/api/items/[id]/image/route.ts",
         "src/app/(app)/items/[id]/page.tsx",
         "src/app/(app)/items/[id]/item-view.tsx",
       ]),

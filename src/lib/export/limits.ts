@@ -10,10 +10,8 @@ export const MAX_EXPORT_ITEMS = 20_000;
 /** Above this many files in the owner's storage folder the plan answers 413. */
 export const MAX_EXPORT_FILES = 10_000;
 
-/** Images linked in one request to the links endpoint. */
+/** Images named in one request to the links endpoint. */
 export const LINK_BATCH = 20;
-/** How long a signed image link for the export works. Made per batch, used at once. */
-export const LINK_SECONDS = 60;
 
 /** Rows one items page reads at most. */
 export const ITEMS_PAGE_ROWS = 50;

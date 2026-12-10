@@ -4,15 +4,17 @@ import { getUser, requireUser } from "@/lib/auth/session";
 import { cookieSessionEnded, signInIfEnded } from "@/lib/auth/session-live";
 import { readOwnBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import { readImportBacklog, type ImportBacklog } from "@/lib/import/backlog";
-import { takeSessionRequest } from "@/lib/limits/requests";
+import { takeSessionImageRequest, takeSessionRequest } from "@/lib/limits/requests";
 import { readSkipAiByDefault } from "@/lib/settings/read";
 import type { SkipAiValue } from "@/lib/settings/version";
+import { readOwnImage } from "@/lib/storage/read-own-image";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
-import { loadItem, signImageLink, toItemDetail, type ItemDetail } from "./detail";
+import { loadItem, toItemDetail, type ItemDetail } from "./detail";
 import type { ItemDetailDeps } from "./detail-handlers";
 import type { ItemsDeps } from "./handlers";
+import type { ImageDeps } from "./image-handler";
 import { ItemsBackendError, listItems } from "./list";
 import type { ItemsPage } from "./summary";
 
@@ -24,7 +26,6 @@ export const itemsDeps: ItemsDeps = {
     return { userId: user.id, supabase: await createClient() };
   },
   takeRequest: takeSessionRequest,
-  storageBase: () => supabaseEnv().url,
   log: (line) => console.log(line),
   budget: (supabase) => readOwnBudgetStatus(supabase, Date.now()),
   // A read that failed because the session ended answers "signed out", not 500.
@@ -59,7 +60,7 @@ export async function loadFirstPage(): Promise<FirstPage> {
   const supabase = await createClient();
   const list = async (): Promise<ItemsPage | null> => {
     try {
-      return await listItems(supabase, user.id, null, supabaseEnv().url);
+      return await listItems(supabase, user.id, null);
     } catch (error) {
       // Only a failed read becomes the error screen. The framework's own
       // signals must pass through.
@@ -80,8 +81,29 @@ export async function loadFirstPage(): Promise<FirstPage> {
   return { owner: user.id, page, skipAi, importBacklog, budget, loadedAt: Date.now() };
 }
 
-/** What the three item endpoints run with in the app: the same wiring as the list, and a clock. */
+/** What the item endpoints run with in the app: the same wiring as the list, and a clock. */
 export const itemDetailDeps: ItemDetailDeps = { ...itemsDeps, now: Date.now };
+
+/**
+ * What the image route runs with in the app (USE-130). The file is read with
+ * the session's own access token, never the service key. The token is the
+ * one `authenticate` has just checked with getClaims() on the same cookies,
+ * and is never logged.
+ */
+export const imageDeps: ImageDeps = {
+  authenticate: itemsDeps.authenticate,
+  takeImage: takeSessionImageRequest,
+  async readImage(who, path, ifNoneMatch) {
+    const { data } = await who.supabase.auth.getSession();
+    const accessToken = data.session?.access_token;
+    if (!accessToken) return "failed";
+    const { url, publishableKey } = supabaseEnv();
+    return readOwnImage({ storageUrl: url, publishableKey, accessToken, userId: who.userId, path, ifNoneMatch });
+  },
+  log: itemsDeps.log,
+  now: Date.now,
+  sessionEnded: cookieSessionEnded,
+};
 
 export type ItemPage = {
   /** Whose item this is. The browser keys what it holds to it and names it in every request. */
@@ -121,8 +143,7 @@ export async function loadItemPage(id: unknown): Promise<ItemPage> {
     const retryPaused = setting === null ? null : setting.skipAiByDefault;
     const loadedAt = Date.now();
     if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, loadedAt };
-    const base = supabaseEnv().url;
-    return { owner: user.id, result: toItemDetail(row, await signImageLink(supabase, user.id, row, base)), retryPaused, budget, loadedAt };
+    return { owner: user.id, result: toItemDetail(row, user.id), retryPaused, budget, loadedAt };
   } catch (error) {
     // Only a failed read becomes the error screen. The framework's own
     // signals must pass through.

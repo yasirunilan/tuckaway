@@ -114,7 +114,7 @@ export const SHEET_PARAGRAPH = SHEET_PARAGRAPHS.off;
 export const AUTHENTICATOR_LINE = "Without your authenticator app, or a backup of it, you can't sign back in until whoever runs this Tuckaway removes it from your account.";
 // With the per-request session check, awaiting the owner's decision (USE-48,
 // question 1). Without it the line is "Other devices may stay signed in for up to an hour."
-export const WHEN_LINE = "Other devices are signed out the next time they load anything. What is already on their screen stays until then, and its pictures can load for up to 10 minutes.";
+export const WHEN_LINE = "Other devices are signed out the next time they load anything. What is already on their screen stays until then.";
 export const IMPORT_LINE = "The import running on this device stops. Items it already saved stay.";
 
 const NOTHING_CHANGED = "Couldn't sign out everywhere. Nothing changed: you're still signed in on every device.";

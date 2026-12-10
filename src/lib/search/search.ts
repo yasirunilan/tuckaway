@@ -5,7 +5,7 @@ import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
 import { readOwnBudget } from "@/lib/budget/status";
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
-import { signThumbnails } from "@/lib/items/list";
+import { imageUrlOf } from "@/lib/items/image-url";
 import { displayTitle, toListItem, type ItemSource } from "@/lib/items/summary";
 
 import type { SearchSettings } from "./config";
@@ -247,7 +247,6 @@ function toSearchItem(row: Row, thumbUrl: string | null): SearchItem {
 
 export type SearchOptions = {
   meaning: Meaning;
-  storageBase: string;
   /** The database's current day, as `YYYY-MM-DD`. The usage counter is kept per day. */
   today: string;
   /**
@@ -344,7 +343,7 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
   if (!rows) throw new SearchBackendError();
 
   const shown = rows.slice(0, RESULT_LIMIT);
-  const thumbnails = await signThumbnails(supabase, userId, shown, options.storageBase);
-  const items = shown.map((row) => toSearchItem(row, row.file_path ? (thumbnails.get(row.file_path) ?? null) : null));
+  // A picture is shown through the app's own image route; storage is not asked.
+  const items = shown.map((row) => toSearchItem(row, imageUrlOf(userId, row)));
   return { page: { items, more: rows.length > RESULT_LIMIT }, embed, counted };
 }

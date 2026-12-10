@@ -2,12 +2,17 @@ import { createServerClient, isChunkLike } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS } from "@/lib/auth/ended-marker";
-import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
+import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, SIGN_IN_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
 import { sessionState } from "@/lib/auth/session-ended";
 import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
-import { contentSecurityPolicy, CSP_HEADER, storageOrigin } from "@/lib/security/headers";
+import { contentSecurityPolicy, CSP_HEADER, IMAGE_REPLY_HEADERS, storageOrigin } from "@/lib/security/headers";
 import { cookieOptions, isSessionCookie, legacySessionCookieName } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
+
+const CLEAR_SITE_DATA_HEADER = "Clear-Site-Data";
+const CLEAR_CACHE = '"cache"';
+// The image route, GET /api/items/[id]/image, whatever the id (the route itself refuses one that is not an item).
+const IMAGE_ROUTE_PATH = /^\/api\/items\/[^/]+\/image$/;
 
 type CookieToSet = { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] };
 
@@ -100,6 +105,8 @@ export async function proxy(request: NextRequest) {
   const decision = decideRoute(request.nextUrl.pathname, session, request.nextUrl.search);
   const slashless = trailingSlashTarget(request.nextUrl.pathname);
   let response: NextResponse;
+  // Whether the request is passed on to a page or handler, not answered here.
+  let passed = false;
   if (slashless !== null) {
     // The redirect Next.js would send itself (skipTrailingSlashRedirect is on
     // in next.config.ts), sent from here so that it carries the policy. Only
@@ -128,6 +135,7 @@ export async function proxy(request: NextRequest) {
       for (const { name } of request.cookies.getAll()) if (isSessionCookie(name)) request.cookies.delete(name);
     }
     response = NextResponse.next({ request });
+    passed = true;
   }
 
   // Every response carries the refreshed cookies, redirects included. A
@@ -150,6 +158,21 @@ export async function proxy(request: NextRequest) {
   // Tells the sign-in page that this device's session was ended, so it can
   // say so and clear this device's import records (see session-signal.tsx).
   if (ended) response.cookies.set(SESSION_ENDED_COOKIE, "1", SESSION_ENDED_COOKIE_OPTIONS);
+  // Pictures are kept in the browser's private cache for a day (USE-130).
+  // Signing out, and landing signed out after a session ended, both end on
+  // the sign-in page, which empties this site's cache, so the next person on
+  // a shared browser cannot be shown them (threat 208).
+  if (session !== "complete" && request.nextUrl.pathname === SIGN_IN_PATH) response.headers.set(CLEAR_SITE_DATA_HEADER, CLEAR_CACHE);
+  // A picture passed on to the image route (USE-130, threat 208). A header
+  // set here replaces the route handler's own of the same name (seen on the
+  // built app), so this one reply gets the picture's policy instead of the
+  // page's, and no Cache-Control from here: the route sets its own on every
+  // reply it writes, a day of private caching for a picture and `no-store`
+  // for an error. The route reads no nonce, so nothing on it needs one.
+  if (passed && request.method === "GET" && IMAGE_ROUTE_PATH.test(request.nextUrl.pathname)) {
+    response.headers.set(CSP_HEADER, IMAGE_REPLY_HEADERS[CSP_HEADER]);
+    return response;
+  }
   // Replaces the fixed policy from next.config.ts on every reply that passes
   // through here, the proxy's own redirects and refusals included. The other
   // security headers come from next.config.ts alone.
@@ -157,9 +180,10 @@ export async function proxy(request: NextRequest) {
   // Every reply that passes through here carries this request's nonce, so
   // none of them is for a cache: not a reply made here (a redirect, a 401, a
   // 404), and not one Next.js writes without a header of its own, such as a
-  // 405. A page or handler that sets its own header keeps it; each of those
-  // is `no-store` too. On the reply to a server action Next.js's header, from
-  // the page the action lands on, wins; see src/app/sign-in/page.tsx.
+  // 405. On a route handler's reply this header replaces the handler's own
+  // (the image route above is the one exception), and every page and other
+  // handler is `no-store` anyway. On the reply to a server action Next.js's
+  // header, from the page the action lands on, wins; see src/app/sign-in/page.tsx.
   response.headers.set("Cache-Control", "private, no-store");
   return response;
 }

@@ -599,7 +599,7 @@ describe("home's list", () => {
     const all: string[] = [];
     let cursor: string | null = null;
     for (let pages = 0; pages < 10; pages++) {
-      const page = await listItems(a.client, a.id, cursor ? decodeCursor(cursor) : null, local.url, 1);
+      const page = await listItems(a.client, a.id, cursor ? decodeCursor(cursor) : null, 1);
       all.push(...page.items.map((item) => item.id));
       cursor = page.nextCursor;
       if (!cursor) break;
@@ -614,7 +614,7 @@ describe("home's list", () => {
 
   it("never folds anything that is not imported", async () => {
     const note = await addNote(a);
-    const page = await listItems(a.client, a.id, null, local.url);
+    const page = await listItems(a.client, a.id, null);
     expect(page.items.map((item) => item.id)).toContain(note);
     expect(await readImportBacklog(a.client)).toBeNull();
   });

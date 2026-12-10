@@ -49,8 +49,12 @@ export async function readSlowDown(response: Response, now: number): Promise<Slo
   }
 }
 
-/** What the request was for, as the day's words name it. */
-export type RequestUse = "searching" | "loading items" | "exporting";
+/**
+ * What the request was for, as the day's words name it. "loading images" and
+ * "images" are the image limit's (USE-130): a picture on the item page, and
+ * an export stopped while it downloads images.
+ */
+export type RequestUse = "searching" | "loading items" | "loading images" | "exporting" | "images";
 
 export const MINUTE_TEXT = "Too many requests at once. Wait a minute, then try again.";
 
@@ -59,9 +63,14 @@ export function dayText(use: RequestUse, slowDown: SlowDown, options: TimeOption
   return `You've reached today's limit for ${use}. It works again from ${localTime(slowDown.resetsAt, slowDown.at, options)}.`;
 }
 
-/** The words where the item page's data is loaded: home's "Show more", "Check now", "Show all", and a picture's "Try again". */
+/** The words where the item page's data is loaded: home's "Show more", "Check now" and "Show all". */
 export function itemDataText(slowDown: SlowDown, options: TimeOptions = {}): string {
   return slowDown.forTheDay ? dayText("loading items", slowDown, options) : MINUTE_TEXT;
+}
+
+/** The words under the item page's picture, turned away by the image limit (USE-130). */
+export function pictureText(slowDown: SlowDown, options: TimeOptions = {}): string {
+  return slowDown.forTheDay ? dayText("loading images", slowDown, options) : MINUTE_TEXT;
 }
 
 /** Search's block in place of the results: heading, paragraph, and whether "Try again" is offered. */
@@ -105,21 +114,28 @@ export function exportCountingText(slowDown: SlowDown, options: TimeOptions = {}
 
 /**
  * The export's stopped state for the day's limit. `saved` is the parts
- * already saved, in order; none is "Nothing was saved".
+ * already saved, in order; none is "Nothing was saved". `limit` is which
+ * limit stopped it: the export's own requests, or the image limit while it
+ * downloaded images (USE-130).
  */
-export function exportStoppedView(saved: number, slowDown: SlowDown, options: TimeOptions = {}): { heading: string; paragraph: string; alert: string } {
+export function exportStoppedView(
+  saved: number,
+  slowDown: SlowDown,
+  options: TimeOptions = {},
+  limit: "exporting" | "images" = "exporting",
+): { heading: string; paragraph: string; alert: string } {
   const time = localTime(slowDown.resetsAt, slowDown.at, options);
   const heading = "Export stopped for today";
   if (saved <= 0) {
     return {
       heading,
-      paragraph: `Nothing was saved. You've reached today's limit for exporting. Start the export again from ${time}.`,
+      paragraph: `Nothing was saved. You've reached today's limit for ${limit}. Start the export again from ${time}.`,
       alert: "Export stopped. Nothing was saved.",
     };
   }
   return {
     heading,
-    paragraph: `${savedSentence(saved)} You've reached today's limit for exporting. Start the export again from ${time}; it begins from part 1.`,
+    paragraph: `${savedSentence(saved)} You've reached today's limit for ${limit}. Start the export again from ${time}; it begins from part 1.`,
     alert: `Export stopped. ${savedSentence(saved)}`,
   };
 }

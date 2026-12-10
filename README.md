@@ -79,7 +79,7 @@ Fill in `.env.local` using the values that `pnpm db:start` prints: the project U
 
 Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
 
-The project URL is also written into the app's content security policy, as the one other origin pages may load images from and send requests to. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another shows no images and cannot upload. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
+The project URL is also written into the app's content security policy, as the one other origin pages may send requests to (the sign-in page's request for a code). Pages load no images from it: since USE-130 every saved picture comes through the app's own address. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another cannot sign in or show its pictures. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
 
 ## Sign-in setup
 
@@ -367,7 +367,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    **The rule counts your own requests too.** Everything from one network shares one IP address, so checks or scripts that `POST` to `/sign-in` from the network you sign in from use up the same 5 a minute, and your own sign-in is answered `429` until the minute is over. At the first deployment this blocked the owner's sign-in while checks ran. Do not run such checks while you sign in from the same network, or wait a minute after them.
 9. **Run the health checks** under "After deploying" below.
 
-The app's own repository holds none of these settings. Supabase holds the sign-in settings and any SMTP password. Vercel holds the settings below. Your shell holds the secret key only while `pnpm owner:create` runs.
+The app's own repository holds none of these settings. Supabase holds the sign-in settings and any SMTP password. Vercel holds the settings below. Your shell holds the secret key only for the commands that ask for it, on your own computer: `pnpm owner:create`, `pnpm check:live`, and the optional health check 20 (b), each for that one command.
 
 ### Continue with Google (optional)
 
@@ -417,7 +417,7 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 | `AI_DAILY_CEILING_PER_USER_USD`, `AI_DAILY_CEILING_APP_USD`, `AI_DESCRIBE_INPUT_PRICE_PER_MTOK`, `AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK`, `AI_EMBED_PRICE_PER_MTOK` | No | Production | Blank for $0.10 a user a day, $1.00 a day for the whole app, and the default prices of the default models. The ceilings take up to 4 decimal places. Another model needs its prices. See "The daily AI ceiling" |
 | `GOOGLE_SIGN_IN` | No | Production, optional | `on` shows "Continue with Google" and opens its two steps; anything else, or blank, leaves them off. Set it only after "Continue with Google (optional)" steps 1 to 7, then redeploy |
 | `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
-| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`; for images, units of 256 KiB. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
 | `CAPTURE_TOKEN_DAILY_CAP`, `EXPORT_WEEKLY_IMAGE_CAP`, `SEARCH_MIN_SIMILARITY`, `SEARCH_STRONG_SIMILARITY`, `SEARCH_DAILY_EMBED_CAP`, `SEARCH_EMBED_TIMEOUT_MS`, `WORKER_RUN_CONCURRENCY`, `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | No | Production, optional | Blank uses the defaults in `.env.example`. `SEARCH_DAILY_EMBED_CAP` is at most 1000, the most the database counts (USE-100). `SEARCH_STRONG_SIMILARITY` must be above `SEARCH_MIN_SIMILARITY`; both were measured for text-embedding-3-small and must be measured again when the embedding model changes. Keep `WORKER_PER_USER_CONCURRENCY` below `WORKER_GLOBAL_CONCURRENCY` once more than one account saves, so that one account cannot hold every slot. Do not raise `WORKER_GLOBAL_CONCURRENCY` on Hobby without measuring memory |
 
 **Per-account limits, sized for many accounts.** The defaults were sized for one owner until the owner decided, on 9 December 2026, to open Tuckaway to other people (USE-98, USE-100, USE-117). The project's own deployment uses these values, which are now the defaults:
@@ -430,7 +430,7 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 | `SEARCH_DAILY_EMBED_CAP` | `200` queries a day | `1000` |
 | `EXPORT_WEEKLY_IMAGE_CAP` | `100` images in 7 days | `4000` |
 | `WORKER_GLOBAL_CONCURRENCY`, `WORKER_PER_USER_CONCURRENCY` | Blank (4 and 2) | The same |
-| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE` | Blank (`30/300`, `30/200`, `60/1000` and `60/300` a minute and a UTC day; USE-116; search's 30 a minute awaits the owner, who decided 20) | None: there were no request limits |
+| `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | Blank (`30/300`, `30/200`, `60/1000`, `60/300` and, for images, `200/400` units of 256 KiB, a minute and a UTC day; USE-116 and USE-130; search's 30 a minute was recommended on 10 December 2026 and standing, since the owner did not object (USE-116); the image numbers are the owner's decision of 10 December 2026) | None: there were no request limits |
 
 Leave these settings blank on Vercel, or set them to the values above. A value set on Vercel wins over the default, so after upgrading from a version before USE-117, delete any of the four that still holds the old number, then redeploy.
 
@@ -557,7 +557,7 @@ The database enforces both in the items insert trigger, so a save over either is
 
 **Space for images.** Every account, the owner's included, can also keep **25 MB** of images, where 25 MB is 25 × 1024 × 1024 = 26,214,400 bytes (the owner's decisions of 9 December 2026, USE-98 question 20 and USE-100 question 7; USE-101, threat 206). Every image counts from the moment it is stored, however it came: the add button, the share sheet, a capture token, the screenshot import, or an upload straight to storage with the account's own session. An upload that never became an item counts too, until the sweep removes it about 24 hours later (USE-28). Deleting an image, or an item with its image, frees its space at once. Links and notes use none, so they still save when the space is full.
 
-The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads in parts (storage's resumable uploads and the S3 protocol's multipart uploads) are refused for the `items` bucket, because their unfinished parts are kept where no limit can count them; the app never uses them. So is signing an upload link, for anyone, because any link also opens storage's resumable route (threat 206; decision 116, the owner's of 9 December 2026): every image's bytes go through the app, at most 4 MB each, and the app stores them in one request. **One gap stays open until USE-130** (threat 206): storage also opens that resumable route with the token of a signed download link, which the app makes for every image it shows. Such an upload's unfinished bytes are not counted (QA stored about 41 MB with 2,000 bytes counted). USE-130 serves images through the app so that no download link is signed, and it must land before sign-ups open (USE-113); until then only your account exists. Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. An image's bytes come to the app, which checks the space used against the image's real size before it stores anything, and answers 429 `storage_full` (with `limitBytes`) instead; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
+The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads in parts (storage's resumable uploads and the S3 protocol's multipart uploads) are refused for the `items` bucket, because their unfinished parts are kept where no limit can count them; the app never uses them. So is signing an upload link, for anyone, because any link also opens storage's resumable route (threat 206; decision 116, the owner's of 9 December 2026): every image's bytes go through the app, at most 4 MB each, and the app stores them in one request. Storage also opened that resumable route with the token of a signed **download** link (QA stored about 41 MB with 2,000 bytes counted). Since USE-130 no download link for the bucket is signed: the app shows and exports every picture through its own route, and the database refuses to sign one for any signed-in session (threat 206). Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. An image's bytes come to the app, which checks the space used against the image's real size before it stores anything, and answers 429 `storage_full` (with `limitBytes`) instead; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
 
 **The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API or uploads straight to storage. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500, 50 and 26214400 (the space in bytes):
 
@@ -578,22 +578,25 @@ It takes effect for the next save or upload; nothing needs redeploying. The gran
 
 ### Request limits for each account
 
-Every account, the owner's included, has a limit a minute and a limit a UTC day on four kinds of request (USE-116, threats 94 and 207; the owner's decision of 9 December 2026, USE-100 question 3):
+Every account, the owner's included, has a limit a minute and a limit a UTC day on five kinds of request (USE-116 and USE-130, threats 94 and 207; the owner's decision of 9 December 2026, USE-100 question 3, for the first four):
 
 | Kind | Requests | Setting | Default, a minute / a day |
 |---|---|---|---|
-| Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 30 / 300 (the owner decided 20 a minute; 30 awaits the owner, because a slow typist's search runs after each key) |
-| Export | the plan, each page of item records and each batch of image links | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
-| The item page's data | "Show more" on home, an item, its whole text, a new link to its picture | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
+| Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 30 / 300 (the owner decided 20 a minute; 30, because a slow typist's search runs after each key, was recommended on 10 December 2026 and standing, since the owner did not object (USE-116)) |
+| Export | the plan, each page of item records and each batch of image addresses | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
+| The item page's data | "Show more" on home, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
 | Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |
+| Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130) |
 
-They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at all four limits makes at most about 54,000 requests a month, about 5% of the million. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
+They guard the Vercel Hobby plan's monthly allowance, which every account shares, and the database behind it: one account at the first four limits makes at most about 54,000 requests a month, about 5% of the million, and the image limit adds at most 12,000. A first look at a home page of 30 screenshots is about 60 image units, and a whole 25 MB library on a new device about 100 to 200; the browser then keeps each picture for a day, so a typical day is 10 to 60. At the day's 400 units one account takes at most about 100 MB a day, about 3 GB a month of Vercel's 10 GB of Fast Origin Transfer. "Try again", "Analyze this", correcting and deleting an item, imports' checks and sign-in keep their own limits and are not counted here.
+
+**Which image requests count.** An image request is counted once it has passed the checks that need no database: a session (not a capture token), a request from the app's own pages for an image or the page's own fetch (not a page, frame or script), the page's account when it names one, and no parameter. So a picture sent, a "not changed" answer (`304`), "not found" (`404`, also for a missing file or one that is not a picture), a server error after the count, and a refusal over the limit (`429`) each count. A request turned away before the count is not counted: no session or a capture token (`401`, from the proxy or the route), another site or the wrong kind of request (`403`), another account's page (`409`), a parameter (`400`), and `HEAD` (`405`). **Exports draw on the same daily image allowance:** each image an export downloads is a request to the same address, counted like a picture shown, on top of the export's own weekly cap of 100 images. A large export and a day of looking at pictures can together reach the day's 400 units; the export then stops for the day and says so. Exports sharing the daily image allowance, rather than having one of their own, is the owner's decision of 10 December 2026 (USE-130), as is keeping the weekly cap at 100.
 
 The count is kept in the database, one row for each account and kind (`private.request_counts`), so it holds across function instances and regions. Requests sent at the same moment are counted one after the other, so none gets past a limit. A minute starts at its first request; the day is the UTC day. A request over either limit is counted too, so a script that keeps sending stays refused. It gets `429 slow_down` with `Retry-After` in seconds and nothing else is done for it: no other database, storage or AI work. The app's pages say "Too many requests at once. Wait a minute, then try again." for a minute, or that it works again from a time in the person's own time zone for the day. The import, the share page and the export wait a minute out by themselves and carry on.
 
 The numbers are Vercel settings, not database numbers, because only the app's own server spends the allowance: a person who calls the database's counting function with larger numbers changes only that answer, to themselves. Change one by setting it on Vercel, as `<per minute>/<per day>`, and redeploying.
 
-**What they do not cover.** A refused request still counts as an invocation. Page loads and the proxy are not counted. Requests straight to the database API with an account's own session load Supabase, not Vercel. 30 accounts working together at their limits could still use up the month's allowance. For any of these, stop the account.
+**What they do not cover.** A refused request still counts as an invocation. Page loads and the proxy are not counted. Requests straight to the database API, or reads of its own files straight from storage, with an account's own session load Supabase, not Vercel. 30 accounts working together at their limits could still use up the month's allowance. For any of these, stop the account.
 
 ### Stopping an account
 
@@ -648,7 +651,7 @@ Do these after the first deployment and after any change to the settings. Use on
 - The sign-in rate-limit rule from step B8 allows 5 `POST`s to `/sign-in` a minute from one IP address, yours included. Checks that post to the sign-in pages while you sign in from the same network get your own sign-in answered `429`.
 - Vercel's own Security Checkpoint challenges an IP address that sends many requests quickly, even with Attack Mode and the managed rules off. At the first deployment about 80 quick requests from one address were enough: for about 20 minutes every request from it got `403` with the header `x-vercel-mitigated: challenge`. A browser passes the challenge by itself; `curl`, the checks below and a capture-token client (a phone's shortcut on the same Wi-Fi) do not. Leave a few seconds between commands. If you see that `403`, stop and wait about 20 minutes, or carry on from another network.
 
-1. **Security headers.** Run `curl -sI https://<app>/sign-in`. You should see `content-security-policy` with a `nonce-` in `script-src` and no `unsafe-inline` there, `x-content-type-options: nosniff`, `x-frame-options: DENY`, `referrer-policy: same-origin`, `permissions-policy`, and exactly one `strict-transport-security: max-age=63072000; includeSubDomains`, with no `preload`. The app sends that header itself; if you see a different value, or two of these lines, the host has changed or added its own, so tell the team. The policy should name your Supabase address exactly, `https://<project ref>.supabase.co`.
+1. **Security headers.** Run `curl -sI https://<app>/sign-in`. You should see `content-security-policy` with a `nonce-` in `script-src` and no `unsafe-inline` there, `x-content-type-options: nosniff`, `x-frame-options: DENY`, `referrer-policy: same-origin`, `permissions-policy`, and exactly one `strict-transport-security: max-age=63072000; includeSubDomains`, with no `preload`. The app sends that header itself; if you see a different value, or two of these lines, the host has changed or added its own, so tell the team. The policy should name your Supabase address exactly, `https://<project ref>.supabase.co`, in `connect-src` only: since USE-130 `img-src` is `'self' blob:`, because pictures come from the app itself.
 2. **Replies the app does not make itself (threats 77, 78 and 180).** Run each of these and note the status line, whether the answer comes from Vercel (a `server: Vercel` header with no `content-security-policy`) or from the app (it carries `content-security-policy`), and which of the headers from step 1 come back:
    ```sh
    curl -si 'https://<app>//sign-in' | head -20
@@ -733,7 +736,7 @@ Do these after the first deployment and after any change to the settings. Use on
     3. Press it once more and cancel on Google's screen: "Google sign-in was cancelled."
     4. In the SQL editor, `select provider, count(*) from auth.identities group by 1;` should show `google` only for accounts you signed in with Google.
     5. On your phone, in the Play app, sign in with Google once. Google refuses sign-in inside a WebView; the Play app is Chrome, so it should work. If it does not, tell the team; email codes still work there.
-20. **The space for images holds at the hosted storage** (USE-101, threat 206). The limit rests on the storage service writing each file's row, with its size, in one transaction, which was checked on the local stack only (storage-api v1.48.28). This check uploads past the limit straight to storage, without the app, using your own account and a stand-in row that holds no bytes. In SQL Editor, put your account's space at the limit:
+20. **The space for images holds at the hosted storage, and no download link opens an uncounted upload** (USE-101 and USE-130, threat 206). The limit rests on the storage service writing each file's row, with its size, in one transaction, which was checked on the local stack only (storage-api v1.48.28). This check uploads past the limit straight to storage, without the app, using your own account and a stand-in row that holds no bytes. In SQL Editor, put your account's space at the limit:
     ```sql
     insert into storage.objects (bucket_id, name, metadata)
     select 'items', u.id || '/00000000-0000-4000-8000-000000000101.png',
@@ -766,19 +769,37 @@ Do these after the first deployment and after any change to the settings. Use on
     curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/upload/sign/items/<your id>/$(uuidgen | tr A-Z a-z).png" \
       -H "apikey: <publishable key>" -H "authorization: Bearer <access token>"
     ```
-    It should be refused, with `TS002` in the answer, and hold no `url` or `token`. If it answers with a `url`, the hosted storage names its operations differently and links can still be signed: tell the team, and do not use the link. Then record what the signed resumable route does with a **download** link's token, the gap that stays open until USE-130 (threat 206). A download token opens the route only for the path it was signed for, so both commands below must name the same file. Pick one of your own images, find its path (`select file_path from public.items where kind = 'image' limit 1;` in SQL Editor, for example `<your id>/<item id>.png`), and set it once:
+    It should be refused, with `TS002` in the answer, and hold no `url` or `token`. If it answers with a `url`, the hosted storage names its operations differently and links can still be signed: tell the team, and do not use the link. Then check the download-link part (USE-130, threat 206). A signed download link's token used to open storage's signed resumable route too, so the database now refuses to sign one for any signed-in session, and the app signs none. Pick one of your own images, find its path (`select file_path from public.items where kind = 'image' limit 1;` in SQL Editor, for example `<your id>/<item id>.png`), and set it once:
     ```sh
     IMAGE_PATH='<your id>/<item id>.png'
+    ```
+    **(a) Your own session cannot sign a download link.** Ask storage for one:
+    ```sh
     curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH" \
       -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" -H "content-type: application/json" -d '{"expiresIn": 60}'
     ```
-    Copy the `token=` value from the `signedURL` in the answer, and start a resumable upload of 1,024 bytes at that same path with it (not 0 bytes: an empty upload can finish as soon as it is made):
+    It should be refused (an error such as "Object not found") and hold no `signedURL`. If you get a `signedURL`, the guard does not hold on the hosted storage: do not use it, and tell the team.
+
+    **(b) Optional: does the hosted storage still accept a download token on the signed resumable route?** This only records the residual of threat 206; the app is safe either way, because nothing in it signs a download link and no session can. It needs a download link signed with the secret key, which the app never does, so it uses the secret key on your own computer for one signing command, and nowhere else. Put the key in the shell for that command only, from Project Settings > API Keys, without saving it in a file or your shell's history (`read -rs SECRET_KEY`, paste it, then press Enter); the last line below removes it again:
+    ```sh
+    read -rs SECRET_KEY
+    curl -s -X POST "https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH" \
+      -H "apikey: $SECRET_KEY" -H "content-type: application/json" -d '{"expiresIn": 60}'
+    ```
+    Copy the `token=` value from the `signedURL` in the answer, and within the minute send only the creation request of a resumable upload of 1,024 bytes at that same path (not 0 bytes: an empty upload can finish as soon as it is made):
     ```sh
     curl -si -X POST "https://<project ref>.supabase.co/storage/v1/upload/resumable/sign" \
       -H "apikey: <publishable key>" -H "x-signature: <token>" -H "tus-resumable: 1.0.0" -H "upload-length: 1024" \
       -H "upload-metadata: bucketName $(printf items | base64),objectName $(printf '%s' "$IMAGE_PATH" | base64 | tr -d '\n')" | head -5
+    unset SECRET_KEY
     ```
-    Send nothing more to it: only this creation request. **`201` with a `location` means the gap is open**, as it is on the local stack. A `400` means it is closed only if both commands named the same path; with different paths storage answers `400` either way. Write down the status the hosted storage gives and tell the team; USE-130 closes this before sign-ups open. Your image is not touched: an upload that is never finished stores nothing at that name. Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
+    Send nothing more to it. **A `4xx`, such as "Token is not scoped for upload", means the hosted storage refuses download tokens there**: the gap is closed at storage too. **A `201` with a `location` means it still accepts them**: the app is still safe, because nothing in it signs a download link and no session can, but write it down and tell the team. Your image is not touched: an upload that is never finished stores nothing at that name.
+
+    **(c) Pictures come from the app.** Open the app's home page with the browser's network panel open (filter by "image"). Every picture should load from `/api/items/<id>/image` on the app's own address, and nothing from `*.supabase.co/storage`. Reload: they should now come from the disk cache (or answer `304`), with no new download.
+
+    **(d) The image route wants a session.** Run `curl -sI https://<app>/api/items/<item id>/image` with no cookie, using the item id from `IMAGE_PATH`: it should answer `401`.
+
+    Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
 21. **Stopping an account works at the hosted sign-in service** (USE-116, threats 94 and 207). It rests on the sign-in service refusing a banned account, which was checked on the local stack only. Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8, sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended. At its next click the private window should go to the sign-in page, and a new code for the test address should get "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.". Then run `select private.restart_account('<the test address>');` and sign in again with a new code: it should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account"). If the stopped account can still sign in, tell the team: the hosted sign-in service then does not read the ban the way the local one does.
 22. **The hosted database cuts words as the local stack does** (USE-135; run it before USE-138 switches search to the app's word cutter). The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing; it takes about 10 seconds. Paste it into SQL Editor and run it:
     ```sql
@@ -842,6 +863,23 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-130: images are shown through the app
+
+**Only the owner applies `20261210090000_images_through_the_app.sql` to the hosted project,** after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
+
+**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `supabase db push`:
+
+- **Migration first, new app after** (push, then merge): until the new app is live, the old app's thumbnails and item pictures show their placeholders, and its export fails for images, because the old app signs a link for each and the database now refuses. Nothing is lost, and this lasts the few minutes until the new deployment is live.
+- **New app first, migration after** (merge, then push): until the migration is applied, `take_image_request` does not exist, so every picture answers with a server error, and the old gap stays open meanwhile.
+
+**Recommended: push first, then merge.** Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
+
+```sh
+git fetch origin && git switch --detach origin/use-130-images-through-the-app && supabase db push && git switch main
+```
+
+`supabase db push` asks for the database password and should list one migration to apply, `20261210090000_images_through_the_app.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. No Vercel setting is needed: leave `REQUEST_LIMIT_IMAGE` blank for the default of 200 units a minute and 400 a day (see "Request limits for each account"). Then run health checks 1 and 20. A week later, look at Vercel's usage page for Fast Origin Transfer and function invocations, against the estimate in docs/ARCHITECTURE.md, "Images through the app".
 
 ### USE-116: request limits for each account
 

@@ -3,13 +3,12 @@ import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { refusedRequest } from "@/lib/limits/requests";
-import { isInOwnFolder } from "@/lib/storage-path";
 
-import { IMAGE_LINK_SECONDS, loadItem, readTextOf, signImage, signImageLink, toItemDetail, type StoredItem } from "./detail";
+import { loadItem, readTextOf, toItemDetail, type StoredItem } from "./detail";
 import type { ItemsDeps } from "./handlers";
 import { itemLogLine, type ItemLogFields } from "./log";
 
-// The three endpoints behind the item page. Each reads with the caller's own
+// The two data endpoints behind the item page. Each reads with the caller's own
 // session, so row-level security decides whether the item exists for them.
 // None takes a parameter that names a user, a path or a size.
 
@@ -147,7 +146,7 @@ export async function check(
 type Found = { who: Who; item: StoredItem };
 type Answer = { body: Record<string, unknown> } | Refused;
 
-/** The shared shape of the three handlers: check, count, read the one item, answer, and write one log line. */
+/** The shared shape of the two handlers: check, count, read the one item, answer, and write one log line. */
 async function handle(
   request: Request,
   id: unknown,
@@ -179,8 +178,7 @@ async function handleOnce(
       log({ outcome: checked.code });
       return refuse(checked.status, checked.code);
     }
-    // The first database call: over the account's limits, the item is not
-    // read and no link is signed (USE-116).
+    // The first database call: over the account's limits, the item is not read (USE-116).
     const verdict = await deps.takeRequest(checked.who.supabase, "item");
     const turnedAway = refusedRequest(verdict);
     if (turnedAway) {
@@ -211,37 +209,10 @@ async function handleOnce(
 
 /** `GET /api/items/[id]`: one item of the signed-in user's, as the item page shows it. */
 export function handleItemDetail(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
-  return handle(request, id, deps, "GET", "detail", async ({ who, item }) => {
-    // A page without its picture is still a page: a link that could not be
-    // made is sent as null, and the page asks again.
-    const imageUrl = await signImageLink(who.supabase, who.userId, item, deps.storageBase());
-    return { body: { item: toItemDetail(item, imageUrl) } };
-  });
+  return handle(request, id, deps, "GET", "detail", ({ who, item }) => ({ body: { item: toItemDetail(item, who.userId) } }));
 }
 
 /** `GET /api/items/[id]/text`: the whole read text of one item, for "Show all". Null when it has none. */
 export function handleItemText(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
   return handle(request, id, deps, "GET", "text", ({ item }) => ({ body: { text: readTextOf(item) } }));
-}
-
-/**
- * `POST /api/items/[id]/image-link`, body `{}`: a new short-lived link to the
- * item's own picture. A POST with the origin check, not a GET: it hands out a
- * credential, so only the app's own script may ask and nothing can prefetch
- * it. An item with no picture this route may sign (not an image, or a
- * recorded path outside the caller's folder) is not found here, like any
- * other id with no picture behind it, and storage is not asked. So is an
- * item whose file storage does not have.
- */
-export function handleImageLink(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
-  return handle(request, id, deps, "POST", "image_link", async ({ who, item }) => {
-    if (item.kind !== "image") return { status: 404, code: "not_found", outcome: "not_an_image" };
-    if (!item.file_path || !isInOwnFolder(who.userId, item.file_path)) return { status: 404, code: "not_found", outcome: "path_refused" };
-    const signed = await signImage(who.supabase, who.userId, item, deps.storageBase(), IMAGE_LINK_SECONDS);
-    if (typeof signed !== "string") return { body: { url: signed.url } };
-    // A file that is not in storage stays that way: there is no picture
-    // behind this id, which is what 404 says. Only a failure to ask is a 500.
-    if (signed === "missing") return { status: 404, code: "not_found", outcome: "file_missing" };
-    return { status: 500, code: "server_error", outcome: "sign_failed" };
-  });
 }

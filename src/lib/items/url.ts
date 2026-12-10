@@ -30,18 +30,6 @@ export function siteName(value: unknown): string | null {
   return url.hostname.replace(/^www\./, "") || null;
 }
 
-/**
- * A signed image link, accepted only when it points at the storage service
- * this deployment is configured with. The link is made by the server, so this
- * is a second check, not the first.
- */
-export function safeStorageUrl(value: unknown, storageBase: string): string | null {
-  const url = safeHttpUrl(value);
-  const base = safeHttpUrl(storageBase);
-  if (!url || !base || url.origin !== base.origin) return null;
-  return url.href;
-}
-
 /** The longest final address an item keeps. The database's check `items_final_url_shape` has the same limit. */
 export const FINAL_URL_MAX_LENGTH = 2048;
 // The database's check `items_final_url_shape` uses this same pattern. The

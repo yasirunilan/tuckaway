@@ -190,7 +190,9 @@ async function reach(client: SupabaseClient, token: string, own: TestUser, other
   const list = await bucket.list(own.id);
   met["storage list"] = list.error ? "error" : `files ${list.data?.length}`;
   met["storage download"] = (await bucket.download(own.filePath)).error ? "error" : "ok";
-  met["storage signed link"] = (await bucket.createSignedUrl(own.filePath, 60)).error ? "error" : "ok";
+  // Signing a download link is refused for every session since USE-130, so a
+  // read of the file's details stands in for it.
+  met["storage info"] = (await bucket.info(own.filePath)).error ? "error" : "ok";
   const uploaded = await bucket.upload(`${own.id}/${fresh}.png`, PNG, { contentType: "image/png" });
   met["storage upload"] = uploaded.error ? "error" : "ok";
   if (!uploaded.error) await admin.storage.from("items").remove([`${own.id}/${fresh}.png`]);

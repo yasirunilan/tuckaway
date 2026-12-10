@@ -4,7 +4,7 @@ import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 import { isCursorTime, isUuid } from "./cursor";
 import { showsCorrection, type Correction } from "./corrections";
 import type { ItemDetail } from "./detail";
-import { safeStorageUrl } from "./url";
+import { imageRoute, safeImageRoute } from "./image-url";
 
 // What the item page asks for after it has loaded, from the browser. Every
 // request names the account the page was drawn for, and every reply is checked
@@ -30,7 +30,7 @@ const REFUSALS: readonly string[] = ["signed_out", "account_changed", "not_found
 
 /**
  * The item page's data turned away for the account's request limits
- * (USE-116): the item, its whole text, or its picture's link.
+ * (USE-116): the item, its whole text, or its picture.
  */
 export type Slowed = { slowDown: SlowDown };
 
@@ -47,7 +47,7 @@ export function isRefusal(result: unknown): result is Refusal {
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
 
 /** The item in a reply, or null if any field is not what the page draws. */
-export function toDetail(value: unknown, storageBase: string): ItemDetail | null {
+export function toDetail(value: unknown): ItemDetail | null {
   if (value === null || typeof value !== "object") return null;
   const item = value as Record<string, unknown>;
   if (!isUuid(item.id) || !isCursorTime(item.createdAt) || typeof item.skipAi !== "boolean") return null;
@@ -66,8 +66,8 @@ export function toDetail(value: unknown, storageBase: string): ItemDetail | null
   let image: ItemDetail["image"] = null;
   if (item.image !== null) {
     if (typeof item.image !== "object") return null;
-    // A picture is loaded only from this app's own storage.
-    image = { url: safeStorageUrl((item.image as { url?: unknown }).url, storageBase) };
+    // A picture is loaded only from its own item's image route.
+    image = { url: safeImageRoute((item.image as { url?: unknown }).url, item.id) };
   }
   return {
     id: item.id,
@@ -106,7 +106,7 @@ async function ask<Own extends string = never>(
   fetcher: Fetcher,
   method: "GET" | "POST" | "DELETE" | "PATCH",
   id: string,
-  suffix: "" | "/text" | "/image-link" | "/retry" | "/analyze",
+  suffix: "" | "/text" | "/retry" | "/analyze",
   owner: string,
   own: readonly Own[] = [],
   payload = "{}",
@@ -147,10 +147,10 @@ async function ask<Own extends string = never>(
 }
 
 /** The item again, for "Check now". */
-export async function fetchItem(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<ItemDetail | Refusal | Slowed> {
+export async function fetchItem(fetcher: Fetcher, id: string, owner: string): Promise<ItemDetail | Refusal | Slowed> {
   const reply = await ask(fetcher, "GET", id, "", owner);
   if (typeof reply === "string" || isSlowed(reply)) return reply;
-  const item = toDetail(reply.body.item, storageBase);
+  const item = toDetail(reply.body.item);
   // An item other than the one asked for is not this page's to draw.
   return item && item.id === id ? item : "failed";
 }
@@ -162,12 +162,48 @@ export async function fetchText(fetcher: Fetcher, id: string, owner: string): Pr
   return typeof reply.body.text === "string" ? { text: reply.body.text } : "failed";
 }
 
-/** A new signed link to the item's picture. Accepted only when it points at this app's own storage. */
-export async function fetchImageLink(fetcher: Fetcher, id: string, storageBase: string, owner: string): Promise<{ url: string } | Refusal | Slowed> {
-  const reply = await ask(fetcher, "POST", id, "/image-link", owner);
-  if (typeof reply === "string" || isSlowed(reply)) return reply;
-  const url = safeStorageUrl(reply.body.url, storageBase);
-  return url ? { url } : "failed";
+/** The types the image route sends, read from its reply: it types a picture by its bytes. */
+const PICTURE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+/**
+ * The item's picture, asked for once after an `<img>` failed (its error
+ * event carries no reason). One request to the image route that names the
+ * page's account. `{ picture }`: the route served it now, and its bytes are
+ * kept, so the page shows them from a `blob:` address instead of asking the
+ * route a second time (USE-130: each request is counted in image units).
+ * Anything else says why it is not shown.
+ */
+export async function checkImage(fetcher: Fetcher, id: string, owner: string): Promise<{ picture: Blob } | Refusal | Slowed> {
+  if (!isUuid(id)) return "not_found";
+  try {
+    const response = await fetcher(imageRoute(id), {
+      method: "GET",
+      headers: { [PAGE_ACCOUNT_HEADER]: owner },
+      // A copy from the browser's cache would say nothing about now.
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 200) {
+      const type = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      if (!PICTURE_TYPES.includes(type)) {
+        await response.body?.cancel().catch(() => {});
+        return "failed";
+      }
+      const picture = await response.blob();
+      return picture.size > 0 ? { picture: new Blob([picture], { type }) } : "failed";
+    }
+    if (response.status === 401) return "signed_out";
+    if (response.status === 404) return "not_found";
+    const slowDown = await readSlowDown(response, Date.now());
+    if (slowDown) return { slowDown };
+    if (response.status === 409) {
+      const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      return refusal?.error === "account_changed" ? "account_changed" : "failed";
+    }
+    return "failed";
+  } catch {
+    return "failed";
+  }
 }
 
 const RETRY_RESULTS = ["queued", "already_pending", "ready"] as const;
@@ -250,15 +286,15 @@ export type CorrectionResult =
  * saved, and once after a refusal, so the next opening starts from what is
  * stored. Never throws.
  */
-export async function correctItem(fetcher: Fetcher, id: string, storageBase: string, owner: string, change: Correction): Promise<CorrectionResult> {
+export async function correctItem(fetcher: Fetcher, id: string, owner: string, change: Correction): Promise<CorrectionResult> {
   const reply = await ask<"refused" | "server_error">(fetcher, "PATCH", id, "", owner, ["refused", "server_error"], JSON.stringify(change));
   if (reply === "signed_out" || reply === "account_changed" || reply === "not_found") return { result: reply };
   if (typeof reply !== "string" && !isSlowed(reply)) {
-    const item = toDetail(reply.body.item, storageBase);
+    const item = toDetail(reply.body.item);
     if (reply.body.result === "saved" && item && item.id === id) return { result: "saved", item };
   }
   const outcome = typeof reply === "string" ? reply : "failed";
-  const fresh = await fetchItem(fetcher, id, storageBase, owner);
+  const fresh = await fetchItem(fetcher, id, owner);
   // The read's own refusal is never shown: the next save meets the same and shows it.
   const item = isRefusal(fresh) || isSlowed(fresh) ? null : fresh;
   if (outcome !== "refused" && item && showsCorrection(item, change)) return { result: "saved", item };

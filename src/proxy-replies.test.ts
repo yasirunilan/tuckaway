@@ -78,8 +78,8 @@ beforeEach(() => {
 
 describe("the route list this file reads", () => {
   it("holds the pages and endpoints of the app", () => {
-    expect(PATTERNS).toEqual(expect.arrayContaining(["/", "/sign-in", "/items/[id]", "/api/items", "/api/items/[id]", "/api/items/[id]/text", "/api/items/[id]/image-link", "/api/capture"]));
-    expect(BROKEN_PATHS).toEqual(expect.arrayContaining(["/api/items/%zz", "/api/items/%zz/text", "/api/items/%zz/image-link", "/items/%zz", "/api/capture/%zz", "/sign-in/%", "/%c0%ae%c0%ae"]));
+    expect(PATTERNS).toEqual(expect.arrayContaining(["/", "/sign-in", "/items/[id]", "/api/items", "/api/items/[id]", "/api/items/[id]/text", "/api/items/[id]/image", "/api/capture"]));
+    expect(BROKEN_PATHS).toEqual(expect.arrayContaining(["/api/items/%zz", "/api/items/%zz/text", "/api/items/%zz/image", "/items/%zz", "/api/capture/%zz", "/sign-in/%", "/%c0%ae%c0%ae"]));
   });
 
   it.each(BROKEN_PATHS)("the proxy runs on %s", (path) => {

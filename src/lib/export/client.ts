@@ -1,21 +1,22 @@
 import { z } from "zod";
 
 import { PAGE_ACCOUNT_HEADER, SESSION_CHECK_PATH } from "@/lib/auth/page-account";
+import { sniffImage, type Sniffed } from "@/lib/images/sniff";
 import { isUuid } from "@/lib/items/cursor";
-import { safeStorageUrl } from "@/lib/items/url";
+import { imageRoute } from "@/lib/items/image-url";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 import { cleanStoredImage, WEBP_PADDING } from "@/lib/worker/enrichers/image-bytes";
 
 import type { DayCount } from "./allowance";
 import { exportRowReply, type ExportRow } from "./record";
-import { sniffImage, type Sniffed } from "./sniff";
 import { crc32 } from "./zip";
 
-// The export page's calls (USE-46): three to the app, and one per image
-// straight to storage. Each call to the app names the account the page was
-// drawn for, and every reply must name it back as `owner`: a reply for
-// another account stops the whole export (threat 119). Nothing is kept in
-// any browser store.
+// The export page's calls (USE-46), all to the app: three for the export,
+// and one per image through the image route (USE-130). Each call that is
+// not an image names the account the page was drawn for, and every such reply
+// must name it back as `owner`: a reply for another account stops the whole
+// export (threat 119). An image is read with the session itself, so it is
+// always the session's own. Nothing is kept in any browser store.
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -52,7 +53,8 @@ const planReply = z.object({
 export type ExportPlan = Omit<z.infer<typeof planReply>, "owner">;
 
 const itemsReply = z.object({ items: z.array(exportRowReply), nextCursor: z.string().nullable(), owner: z.string() });
-const linksReply = z.object({ links: z.array(z.object({ id: uuid, link: z.string() })), owner: z.string() });
+// Each link must be its own item's image route: a reply naming anything else is not used.
+const linksReply = z.object({ links: z.array(z.object({ id: uuid, link: z.string() }).refine((entry) => entry.link === imageRoute(entry.id))), owner: z.string() });
 const limitReply = z.object({ error: z.literal("export_limit"), allowance: z.object({ cap: z.number().int().nonnegative(), today: z.string(), week: z.array(dayCount) }) });
 
 export type LimitAllowance = { cap: number; today: string; week: DayCount[] };
@@ -107,7 +109,7 @@ export async function fetchItems(fetcher: Fetcher, owner: string, asOf: string, 
 
 export type LinksResult = Result<{ links: { id: string; link: string }[] }> | { ok: false; error: "export_limit"; allowance: LimitAllowance };
 
-/** Signed links for up to 20 of the owner's images. Ids that are not the owner's images are absent. */
+/** The image route of up to 20 of the owner's images, counted for the weekly cap. Ids that are not the owner's images are absent. */
 export async function fetchLinks(fetcher: Fetcher, owner: string, ids: readonly string[], signal?: AbortSignal): Promise<LinksResult> {
   const init: RequestInit = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids }) };
   let response: Response;
@@ -169,18 +171,23 @@ export type Downloaded = { blob: Blob; crc: number; bytes: number; sniffed: Snif
  * `failed`: the download did not arrive whole, or was refused; another try
  * may help. `not_clean`: the whole file arrived and is not a whole JPEG, PNG
  * or WebP, so its details cannot be removed; another try would fetch the
- * same bytes (USE-58).
+ * same bytes (USE-58). `{ slowDown }`: turned away for the account's image
+ * limit (USE-130), with how long to wait.
  */
-export type DownloadFailure = "refused" | "failed" | "network" | "not_clean";
+export type DownloadFailure = "refused" | "failed" | "network" | "not_clean" | { slowDown: SlowDown };
+
+// The image route's address, as `imageRoute` writes it. Nothing else is fetched.
+const IMAGE_ROUTE = /^\/api\/items\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/image$/;
 
 /**
- * One image, straight from storage, as its clean copy (USE-58). The link must
- * point at the configured storage service; it is fetched with no cookies, no
- * referrer and no cache. The body is read with the size the plan recorded as
- * its limit, so a longer body is cut off and left out rather than trusted.
- * The worker may have cleaned the file since the plan was made, so a body of
- * another size is taken when it is a whole image: shorter, or a WebP whose
- * clean copy gained its padding byte (`WEBP_PADDING`).
+ * One image, through the app's own image route with the page's session
+ * (USE-130), as its clean copy (USE-58). The link must be that route; it is
+ * fetched same-origin, with no referrer beyond the app and no cache. The body
+ * is read with the size the plan recorded as its limit, so a longer body is
+ * cut off and left out rather than trusted. The worker may have cleaned the
+ * file since the plan was made, so a body of another size is taken when it
+ * is a whole image: shorter, or a WebP whose clean copy gained its padding
+ * byte (`WEBP_PADDING`).
  *
  * Every body goes through the worker's own cleaner before it is kept, so an
  * image the worker has not reached yet still leaves without its location,
@@ -188,15 +195,16 @@ export type DownloadFailure = "refused" | "failed" | "network" | "not_clean";
  * the clean bytes, which are kept as a Blob. A file that cannot be cleaned is
  * never exported as it is (the owner's decision of 7 December 2026).
  */
-export async function downloadImage(fetcher: Fetcher, link: string, expected: number, storageBase: string, signal?: AbortSignal): Promise<Downloaded | DownloadFailure> {
-  const url = safeStorageUrl(link, storageBase);
-  if (!url) return "refused";
+export async function downloadImage(fetcher: Fetcher, link: string, expected: number, signal?: AbortSignal): Promise<Downloaded | DownloadFailure> {
+  if (!IMAGE_ROUTE.test(link)) return "refused";
   let response: Response;
   try {
-    response = await fetcher(url, { method: "GET", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal });
+    response = await fetcher(link, { method: "GET", credentials: "same-origin", referrerPolicy: "same-origin", cache: "no-store", signal });
   } catch {
     return "network";
   }
+  const slowDown = await readSlowDown(response, Date.now());
+  if (slowDown) return { slowDown };
   if (!response.ok || !response.body) return "failed";
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];

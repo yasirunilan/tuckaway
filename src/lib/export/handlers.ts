@@ -6,6 +6,7 @@ import { ACCOUNT_CHANGED_BODY, PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-accou
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { decodeCursor, isCursorTime, isUuid, toCursorTime } from "@/lib/items/cursor";
+import { imageRoute } from "@/lib/items/image-url";
 import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
@@ -13,10 +14,10 @@ import { allowanceFor, utcDay, type DayCount } from "./allowance";
 import { LINK_BATCH } from "./limits";
 import { exportLogLine, type ExportLogFields } from "./log";
 import { buildPlan } from "./plan";
-import { ExportTooLargeError, readExportWeek, readItemsPage, readOwnImages, readPlanItems, readStoredFiles, recordExportImages, signExportLinks } from "./read";
+import { ExportTooLargeError, readExportWeek, readItemsPage, readOwnImages, readPlanItems, readStoredFiles, recordExportImages } from "./read";
 
 // The three export endpoints (USE-46). The browser builds the export; these
-// only hand it a plan, the item records in pages, and short-lived links to
+// only hand it a plan, the item records in pages, and the addresses of
 // the owner's own images in small batches. Each belongs to a signed-in
 // session and nothing else, reads with the caller's own client, and holds
 // nothing after it answers. No service key is involved.
@@ -36,7 +37,6 @@ export type ExportDeps = {
    * page of records and each batch of links.
    */
   takeRequest: TakeRequest;
-  storageBase(): string;
   /** EXPORT_WEEKLY_IMAGE_CAP, or null when the setting is wrong. */
   weeklyImageCap(): number | null;
   log(line: string): void;
@@ -250,12 +250,13 @@ async function readJson(request: Request): Promise<{ ok: true; value: unknown } 
 /**
  * `POST /api/export/links`, body `{ ids }`: 1 to 20 item ids, lower-case,
  * no repeats. Answers `{ links: [{ id, link }] }` for those that are the
- * caller's own image items with a file storage could sign, each link good for
- * 60 seconds. Another account's id, an unknown or deleted one and a note's
- * are simply absent, the same for every reason. A POST, because it counts:
- * the images found are added to the caller's weekly export count before any
- * link is made, in the same locked step that checks the cap, and a batch
- * that would pass the cap gets 429 and no links.
+ * caller's own image items, each `link` the item's image route (USE-130),
+ * which the page fetches with its session. Another account's id, an unknown
+ * or deleted one and a note's are simply absent, the same for every reason.
+ * A POST, because it counts: the images found are added to the caller's
+ * weekly export count before any address is given, in the same locked step
+ * that checks the cap, and a batch that would pass the cap gets 429 and no
+ * addresses.
  */
 export function handleLinks(request: Request, deps: ExportDeps): Promise<Response> {
   return handle(request, deps, "export_links", async (who) => {
@@ -279,8 +280,9 @@ export function handleLinks(request: Request, deps: ExportDeps): Promise<Respons
       // The owner's own counts, so the screen can say from which day the rest fits.
       return { response: refuse(429, "export_limit", { allowance: { cap, today, week }, owner: who.userId }), fields: { outcome: "export_limit" } };
     }
-    const links = await signExportLinks(who.supabase, own, deps.storageBase());
-    // The links are never logged: each is a credential for a minute.
+    // Each image is then fetched through the app's own image route with the
+    // session (USE-130): no link to storage is made.
+    const links = own.map((file) => ({ id: file.id, link: imageRoute(file.id) }));
     return { response: ok({ links }, who.userId), fields: { outcome: "ok", linked: links.length } };
   });
 }

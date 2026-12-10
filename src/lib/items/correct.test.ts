@@ -5,7 +5,7 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
 import { CORRECT_BUDGET_MS, handleCorrect } from "./correct";
 import { MAX_CORRECTION_BYTES, type ItemEditDeps } from "./detail-handlers";
-import { ID, OTHER, STORAGE, storedRow, USER } from "./detail-testing";
+import { ID, OTHER, storedRow, USER } from "./detail-testing";
 
 const ORIGIN = "https://tuckaway.example";
 const ACCOUNT = "x-tuckaway-account";
@@ -62,7 +62,6 @@ function fake(options: FakeOptions = {}) {
   } as unknown as SupabaseClient;
   const deps: ItemEditDeps = {
     authenticate: async () => (options.signedIn === false ? null : { userId: USER, supabase }),
-    storageBase: () => STORAGE,
     log: (line) => lines.push(line),
     now: () => (clock += tick),
   };

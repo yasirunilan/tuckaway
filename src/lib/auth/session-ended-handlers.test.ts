@@ -10,11 +10,12 @@ import { handleCheckImport, handleCreateImport, type ImportDeps } from "@/lib/im
 import { handleAnalyze } from "@/lib/items/analyze";
 import { handleCorrect } from "@/lib/items/correct";
 import { handleDelete } from "@/lib/items/delete";
-import { handleImageLink, handleItemDetail, handleItemText, type ItemDetailDeps } from "@/lib/items/detail-handlers";
+import { handleItemDetail, handleItemText, type ItemDetailDeps } from "@/lib/items/detail-handlers";
+import { handleItemImage } from "@/lib/items/image-handler";
 import { handleList, type ItemsDeps } from "@/lib/items/handlers";
 import { handleRetry } from "@/lib/items/retry";
 import { handleSearch, type SearchDeps } from "@/lib/search/handlers";
-import { allowEveryRequest } from "@/lib/limits/requests-testing";
+import { allowEveryImageRequest, allowEveryRequest } from "@/lib/limits/requests-testing";
 
 import { UNAUTHORIZED_BODY } from "./routes";
 
@@ -65,7 +66,6 @@ function itemDeps(ended: boolean) {
   const deps: ItemDetailDeps & ItemsDeps = {
     authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
     takeRequest: allowEveryRequest,
-    storageBase: () => "http://127.0.0.1:54321",
     log: () => {},
     now: () => 0,
     sessionEnded: asked,
@@ -78,7 +78,6 @@ const ITEM_CALLS: [string, (deps: ItemDetailDeps & ItemsDeps) => Promise<Respons
   ["GET /api/items", (deps) => handleList(get("/api/items"), deps)],
   ["GET /api/items/[id]", (deps) => handleItemDetail(get(`/api/items/${ITEM}`), ITEM, deps)],
   ["GET /api/items/[id]/text", (deps) => handleItemText(get(`/api/items/${ITEM}/text`), ITEM, deps)],
-  ["POST /api/items/[id]/image-link", (deps) => handleImageLink(post(`/api/items/${ITEM}/image-link`, {}), ITEM, deps)],
   ["POST /api/items/[id]/retry", (deps) => handleRetry(post(`/api/items/${ITEM}/retry`, {}), ITEM, deps)],
   ["POST /api/items/[id]/analyze", (deps) => handleAnalyze(post(`/api/items/${ITEM}/analyze`, {}), ITEM, deps)],
   ["DELETE /api/items/[id]", (deps) => handleDelete(post(`/api/items/${ITEM}`, {}, "DELETE"), ITEM, deps)],
@@ -96,6 +95,24 @@ describe("the item endpoints", () => {
     const { deps } = itemDeps(false);
     expect((await call(deps)).status).toBe(500);
   });
+
+  it.each([true, false])("GET /api/items/[id]/image answers signed out only for an ended session (ended: %s)", async (ended) => {
+    const asked = vi.fn(async () => ended);
+    const readImage = vi.fn(async () => "failed" as const);
+    const response = await handleItemImage(get(`/api/items/${ITEM}/image`), ITEM, {
+      authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
+      takeImage: allowEveryImageRequest,
+      readImage,
+      log: () => {},
+      now: () => 0,
+      sessionEnded: asked,
+    });
+    if (ended) await expectSignedOut(response);
+    else expect(response.status).toBe(500);
+    expect(asked).toHaveBeenCalledOnce();
+    // The item read failed first: storage was never asked.
+    expect(readImage).not.toHaveBeenCalled();
+  });
 });
 
 describe("search", () => {
@@ -104,7 +121,6 @@ describe("search", () => {
       authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
       takeRequest: allowEveryRequest,
       meaning: () => ({ state: "off" }),
-      storageBase: () => "http://127.0.0.1:54321",
       log: () => {},
       now: () => 0,
       defer: () => {},
@@ -144,7 +160,6 @@ describe("the export endpoints", () => {
   const exportDeps = (ended: boolean, refusal: typeof ENDED | typeof SECOND_STEP): ExportDeps => ({
     authenticate: async () => ({ userId: USER, supabase: refusedClient(refusal) }),
     takeRequest: allowEveryRequest,
-    storageBase: () => "http://127.0.0.1:54321",
     weeklyImageCap: () => 100,
     log: () => {},
     now: () => Date.parse("2026-12-07T12:00:00Z"),

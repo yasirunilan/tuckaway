@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { finalAddress, fitsFinalUrlColumn, FINAL_URL_MAX_LENGTH, safeHttpUrl, safeStorageUrl, siteName } from "./url";
+import { finalAddress, fitsFinalUrlColumn, FINAL_URL_MAX_LENGTH, safeHttpUrl, siteName } from "./url";
 
 describe("safeHttpUrl", () => {
   it.each(["https://example.com/a?b=c#d", "http://example.com", "HTTPS://EXAMPLE.COM/x", "https://xn--bcher-kva.example/"])("accepts %s", (value) => {
@@ -47,31 +47,6 @@ describe("siteName", () => {
     expect(siteName("javascript:alert(1)")).toBeNull();
     expect(siteName("<script>alert(1)</script>")).toBeNull();
     expect(siteName(null)).toBeNull();
-  });
-});
-
-describe("safeStorageUrl", () => {
-  const base = "http://127.0.0.1:54321";
-
-  it("accepts a link to the configured storage service", () => {
-    const link = "http://127.0.0.1:54321/storage/v1/object/sign/items/u/i.png?token=t";
-    expect(safeStorageUrl(link, base)).toBe(link);
-  });
-
-  it.each([
-    ["another host", "http://evil.example/storage/v1/object/sign/items/u/i.png"],
-    ["another port", "http://127.0.0.1:9999/x.png"],
-    ["another scheme", "https://127.0.0.1:54321/x.png"],
-    ["a host that only starts the same", "http://127.0.0.1:54321.evil.example/x.png"],
-    ["a script address", "javascript:alert(1)"],
-    ["a data address", "data:image/svg+xml,<svg onload=alert(1)>"],
-    ["nothing", null],
-  ])("refuses %s", (_what, value) => {
-    expect(safeStorageUrl(value, base)).toBeNull();
-  });
-
-  it("refuses everything when no storage service is configured", () => {
-    expect(safeStorageUrl("http://127.0.0.1:54321/x.png", "")).toBeNull();
   });
 });
 

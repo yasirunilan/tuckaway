@@ -1,4 +1,4 @@
-import type { RequestKind, RequestVerdict, TakeRequest } from "./requests";
+import type { CountedKind, RequestVerdict, TakeImageRequest, TakeRequest } from "./requests";
 
 // Stand-ins for the request count (USE-116) in the endpoints' unit tests.
 
@@ -10,14 +10,34 @@ export const allowEveryRequest: TakeRequest = async () => ({ outcome: "allowed" 
  * for, in order. `events`, when given, gets "take_request" pushed, so a test
  * can see what the endpoint did before and after it.
  */
-export function recordRequests(verdict: RequestVerdict = { outcome: "allowed" }, events?: string[]): { take: TakeRequest; kinds: RequestKind[] } {
-  const kinds: RequestKind[] = [];
+export function recordRequests(verdict: RequestVerdict = { outcome: "allowed" }, events?: string[]): { take: TakeRequest; kinds: CountedKind[] } {
+  const kinds: CountedKind[] = [];
   return {
     kinds,
     take: async (_supabase, kind) => {
       kinds.push(kind);
       events?.push("take_request");
       return verdict;
+    },
+  };
+}
+
+/** Lets every image request in, as an account far from its image limit (USE-130). */
+export const allowEveryImageRequest: TakeImageRequest = async () => ({ outcome: "allowed" });
+
+/**
+ * An image count that answers each call with the next of `verdicts` (the
+ * last again once they run out) and records the units it was asked for.
+ * `events`, when given, gets "take_image_request" pushed.
+ */
+export function recordImageRequests(verdicts: RequestVerdict[] = [{ outcome: "allowed" }], events?: string[]): { take: TakeImageRequest; units: number[] } {
+  const units: number[] = [];
+  return {
+    units,
+    take: async (_supabase, count) => {
+      units.push(count);
+      events?.push("take_image_request");
+      return verdicts[Math.min(units.length, verdicts.length) - 1] ?? { outcome: "allowed" };
     },
   };
 }
