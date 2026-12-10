@@ -65,10 +65,10 @@ select c, flags, lower
  * CHAR_ROWS_SQL. When it differs from CHAR_TABLE_DIGEST in char-table.ts, the
  * hosted database cuts some words outside ASCII differently from the local
  * stack. The last column says whether the database keeps a word of exactly
- * 2,047 bytes, which Postgres 17.12 and the app's cutter do and the local
- * stack's 17.6 does not. It reads no saved content. About 10 seconds on the
- * local stack. The locale column is read by name, so the query also
- * works where it is called daticulocale (Postgres 15 and 16). The README
+ * 2,047 bytes, which Postgres 17.12, the local stack's release, and the app's
+ * cutter do and 17.6 to 17.11 do not. It reads no saved content. About 10
+ * seconds on the local stack. The locale column is read by name, so the query
+ * also works where it is called daticulocale (Postgres 15 and 16). The README
  * gives the query for the owner to paste; a unit test keeps the two the same.
  */
 export const CHAR_TABLE_CHECK_SQL = `${PROBE}

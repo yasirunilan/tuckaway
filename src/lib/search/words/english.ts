@@ -36,17 +36,17 @@ const SIMPLE = new Set([NUMWORD, NUMHWORD, NUMPARTHWORD, EMAIL, URL_T, HOST, URL
 /**
  * A token of more than this many UTF-8 bytes is dropped, with no position
  * (MAXSTRLEN). This is the rule of Postgres 17.12, which the hosted project
- * runs: ts_parse.c tests `lenlemm > MAXSTRLEN`. 17.6 to 17.11, the local
- * stack's release among them, test `>=` and so also drop a token of exactly
- * 2,047 bytes, and a prefix search can tell the two apart; see "Word cutter
- * in the app" in docs/ARCHITECTURE.md.
+ * and the local stack run: ts_parse.c tests `lenlemm > MAXSTRLEN`. 17.6 to
+ * 17.11 test `>=` and so also drop a token of exactly 2,047 bytes, and a
+ * prefix search can tell the two apart; see "Word cutter in the app" in
+ * docs/ARCHITECTURE.md.
  */
 const MAX_WORD_BYTES = 2047;
 /**
  * A lexeme of more than this many bytes is left out, but its word keeps its
  * position (ts_parse.c from Postgres 17.11). Lower-casing can make a word
- * longer: "Ⱥ" (2 bytes) becomes "ⱥ" (3). Postgres 17.6, on the local stack,
- * stops with a server crash on such a word instead.
+ * longer: "Ⱥ" (2 bytes) becomes "ⱥ" (3). Postgres before 17.11 (seen on
+ * 17.6) stops with a server crash on such a word instead.
  */
 const MAX_LEXEME_BYTES = 2047;
 /** A word longer than this, in UTF-8 bytes, is lower-cased but not stemmed or checked against the stop words. */

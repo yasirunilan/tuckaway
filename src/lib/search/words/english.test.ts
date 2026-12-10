@@ -144,8 +144,8 @@ describe("toLexemes", () => {
 
   it("leaves out a lexeme that lower-casing made longer than 2,047 bytes, but keeps its position", () => {
     // "Ⱥ" is 2 bytes and "ⱥ" 3. Postgres 17.11 and later do this
-    // (ts_parse.c); 17.6, on the local stack, crashes on such a word, so the
-    // parity test can only check the lexemes of 2,046 and 2,047 bytes.
+    // (ts_parse.c); earlier releases, such as 17.6, crash on such a word, so
+    // the parity test checks only the lexemes of 2,046 and 2,047 bytes.
     expect([...toLexemes("Ⱥ".repeat(683) + " later")]).toEqual([["later", [2]]]);
     expect([...toLexemes("Ⱥ".repeat(682) + "a later")]).toEqual([
       ["ⱥ".repeat(682) + "a", [1]],
