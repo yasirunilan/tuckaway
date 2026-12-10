@@ -9,7 +9,7 @@ import { Switch } from "@/components/switch";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { createImport, type CallError } from "@/lib/import/client";
-import { browserRecordStore, clearOtherImportRecords, entriesOf, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
+import { browserRecordStore, clearOtherImportRecords, entriesOf, holdsImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
 import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
 import { getMyLimits } from "@/lib/limits/actions";
 import { importFit, planStop, type Fit, type MyLimits } from "@/lib/limits/limits";
@@ -124,8 +124,8 @@ type Chosen = { files: File[]; choice: Choice };
 /**
  * This account's unfinished import on this device, if any. A record that
  * cannot be read finds none: the page starts fresh, as with none.
- * `declined`: imports the person chose not to carry on in this page, whose
- * record may not be gone yet; they are not offered again.
+ * `declined`: imports the person chose not to carry on in this visit, whose
+ * record another tab may have written back; they are not offered again.
  */
 async function unfinishedOn(owner: string, declined: ReadonlySet<string>): Promise<Unfinished> {
   try {
@@ -178,25 +178,34 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const over = useRef(false);
   // The batch's phase as last drawn, for when the page is shown again.
   const batchPhase = useRef<Phase | null>(null);
-  // Imports the person chose not to carry on in this page ("Start a new
-  // import", "Discard", Done). Their record goes, but a read may still find
-  // it meanwhile: they are not offered again here.
+  // Imports the person chose not to carry on in this visit ("Start a new
+  // import", "Discard"). Their record goes, but another tab still running
+  // one writes it back: it is not offered again until the page is left
+  // (below). Shown again, the page offers what the record holds, as Settings
+  // does (QA, fix round 3).
   const declined = useRef(new Set<string>());
 
   // The router keeps a page that is left, hidden, and shows the same one
   // again on Back, Forward or a link (USE-149). It comes back as it was left
-  // while it holds the person's place: "keep" for images chosen again to
-  // carry on, and for an import running, paused or stopped by the session;
-  // "check" for images chosen and for an import's summary, which another
-  // import left unfinished on this device meanwhile takes over. Otherwise,
-  // null: Start and "Your last import didn't finish" show what the device's
-  // record says, which another tab, or a day passing, may have changed.
+  // while it holds the person's place: "keep" for an import running, paused
+  // or stopped by the session, which BatchView carries on only while the
+  // device still holds its record; "check" for images chosen, which another
+  // import left unfinished on this device meanwhile takes over, for images
+  // chosen again to carry an import on, which give way if another tab
+  // discarded it, and for an import's summary, which another unfinished
+  // import takes over. Otherwise, null: Start and "Your last import didn't
+  // finish" show what the device's record says, which another tab, or a day
+  // passing, may have changed.
   const shownAgain = useEffectEvent((): "keep" | "check" | null => {
-    if (view.kind === "rechosen" || view.kind === "account_changed") return "keep";
+    if (view.kind === "account_changed") return "keep";
+    if (view.kind === "rechosen") return "check";
     if (view.kind === "start") return view.chosen ? "check" : null;
     if (view.kind === "batch") return ended(batchPhase.current) ? "check" : "keep";
     return null;
   });
+
+  // The import that images chosen again would carry on, if any.
+  const carrying = useEffectEvent(() => (view.kind === "rechosen" ? view.record.importId : null));
 
   // Another import of this account, left unfinished on this device while the
   // page was hidden, takes over the kept page: its images are carried on,
@@ -220,18 +229,22 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // The device's record: another account's goes (threat 106), and this
   // account's unfinished import, if any, is offered. On arrival, after
   // "Import more", and each time the page is shown again unless it keeps
-  // the person's place. A read that a hide cut short is made again.
+  // the person's place. A read that a hide cut short is made again. Images
+  // chosen again for an import that another tab discarded meanwhile do not
+  // carry it on: the page shows what the record holds, as on arrival.
   useEffect(() => {
     const kept = readFor.current === owner ? shownAgain() : null;
     // As on arrival. The batch's own heading takes focus in BatchView.
     if (kept) heading.current?.focus({ preventScroll: true });
     if (kept === "keep") return;
+    const own = kept === "check" ? carrying() : null;
     let live = true;
     void (async () => {
       await clearOtherImportRecords(owner);
       const found = await unfinishedOn(owner, declined.current);
+      const gone = own !== null && !(await holdsImport(browserRecordStore(), owner, own));
       if (!live) return;
-      if (kept === "check") return takeOver(found);
+      if (kept === "check" && !gone) return takeOver(found);
       readFor.current = owner;
       focusNext.current = "heading";
       setUnreadable(found.unreadable);
@@ -247,14 +260,23 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // arrival (USE-149). After "Done" that is Start; after a limit, "Your last
   // import didn't finish", whose "Choose the same images" carries it on. In a
   // layout effect's clean-up, so the old end screen is never drawn again.
+  // An import declined in this visit may be offered again in the next.
   useLayoutEffect(
     () => () => {
+      declined.current.clear();
       if (!over.current) return;
       over.current = false;
       setView({ kind: "loading" });
     },
     [],
   );
+
+  /** The page reads the device's record again, as on arrival. */
+  function arriveAgain() {
+    over.current = false;
+    setView({ kind: "loading" });
+    setArrivals((count) => count + 1);
+  }
 
   // Focus moves after the page it belongs to is drawn.
   useEffect(() => {
@@ -348,7 +370,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     setView({ kind: "batch", started: { batch: newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null), files: usable, note: created.skipAi ? null : note } });
   }
 
-  function continueOld(record: ImportRecord, files: File[], match: Match) {
+  async function continueOld(record: ImportRecord, files: File[], match: Match) {
+    // Another tab may have discarded this import since the page read the
+    // device's record, and imported the same images again. Carried on here,
+    // they would be stored twice: the page shows what the record holds now,
+    // as on arrival (USE-149, QA fix round 3).
+    if (!(await holdsImport(browserRecordStore(), owner, record.importId))) return arriveAgain();
     const entries: Entry[] = [];
     const aligned: (File | null)[] = [];
     entriesOf(record).forEach((entry, index) => {
@@ -409,13 +436,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
           // Ended here, not by leaving: what shows next is this visit's. The
           // device's record is read first, as on arrival: another tab may
           // have left an import unfinished meanwhile (USE-149).
-          over.current = false;
-          setView({ kind: "loading" });
-          setArrivals((count) => count + 1);
+          arriveAgain();
         }}
         onOver={() => {
           over.current = true;
         }}
+        onGone={arriveAgain}
         onPhase={(phase) => {
           batchPhase.current = phase;
         }}
@@ -462,7 +488,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
             fitFor={(wanted) => fitNow(limits, wanted, clock.now)}
             withExtras={withExtras}
             onExtras={setWithExtras}
-            onImport={() => continueOld(view.record, view.files, view.match)}
+            onImport={() => void continueOld(view.record, view.files, view.match)}
             onChooseAgain={choose}
             onStartNew={() => {
               declined.current.add(record.importId);
@@ -472,7 +498,6 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
             }}
             onDone={() => {
               over.current = true;
-              declined.current.add(record.importId);
               void dropRecord(record.importId).then(() => router.push("/"));
             }}
           />

@@ -65,7 +65,7 @@ describe("while uploading (state 5)", () => {
   });
 
   it("shows the note word for word as it stood when Import was pressed, after the analyze note", () => {
-    const page = html(createElement(BatchView, { owner: ALICE, started: started(), onImportMore() {}, onOver() {}, budget: imports, serverNow: NOW }));
+    const page = html(createElement(BatchView, { owner: ALICE, started: started(), onImportMore() {}, onOver() {}, onGone() {}, budget: imports, serverNow: NOW }));
     expect(page).toContain(note!.text.replace("'", "&#x27;"));
     // The batch holds one image, so the analyze note speaks of one (USE-88).
     expect(page).toContain("This image will be sent to an AI provider");
@@ -75,7 +75,7 @@ describe("while uploading (state 5)", () => {
   });
 
   it("shows no note for a batch started without one", () => {
-    const page = html(createElement(BatchView, { owner: ALICE, started: { ...started(), note: null }, onImportMore() {}, onOver() {}, budget: open, serverNow: NOW }));
+    const page = html(createElement(BatchView, { owner: ALICE, started: { ...started(), note: null }, onImportMore() {}, onOver() {}, onGone() {}, budget: open, serverNow: NOW }));
     expect(page).not.toContain("may take");
   });
 });

@@ -10,12 +10,12 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pauseAnnouncement, pausedNow, readingEstimate, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { checkImport, type ReadCounts } from "@/lib/import/client";
-import { browserRecordStore } from "@/lib/import/manifest";
+import { browserRecordStore, holdsImport } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
 import { IMPORT_WAITING_STATUS, IMPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
 import { limitEnd, type LimitEnd } from "@/lib/limits/words";
-import { countsOf, failureLists, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
+import { countsOf, failureLists, isUnfinished, quarterAnnouncement, type Batch, type Counts as BatchCounts, type Phase, type QuarterMemory } from "@/lib/import/state";
 import { saveImage } from "@/lib/save/client";
 import { prepareImage } from "@/lib/save/prepare";
 import { shrinkImage } from "@/lib/save/shrink";
@@ -83,37 +83,31 @@ export const stopText = (counts: BatchCounts) =>
 export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null };
 
 /**
- * The batch, redrawn at most every 250ms except when its phase changes. The
- * router keeps a page that is left, hidden, and the batch goes on changing
- * while this listens to nothing: leaving pauses it, and uploads under way
- * finish. So it is drawn as it is now each time the page is shown.
+ * Calls `act` at once, then after each change of the batch: at once when its
+ * phase changes, otherwise at most every `ms`. Returns what stops it.
  */
-function useBatch(store: ImportStore): Batch {
-  const [batch, setBatch] = useState(store.get);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let phase = store.get().phase;
-    const draw = () => {
-      timer = null;
-      setBatch(store.get());
-    };
-    draw();
-    const stop = store.subscribe(() => {
-      const next = store.get().phase;
-      if (next !== phase) {
-        phase = next;
-        if (timer) clearTimeout(timer);
-        draw();
-      } else if (!timer) {
-        timer = setTimeout(draw, REDRAW_MS);
-      }
-    });
-    return () => {
-      stop();
+function follow(store: ImportStore, ms: number, act: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let phase = store.get().phase;
+  const now = () => {
+    timer = null;
+    act();
+  };
+  now();
+  const stop = store.subscribe(() => {
+    const next = store.get().phase;
+    if (next !== phase) {
+      phase = next;
       if (timer) clearTimeout(timer);
-    };
-  }, [store]);
-  return batch;
+      now();
+    } else if (!timer) {
+      timer = setTimeout(now, ms);
+    }
+  });
+  return () => {
+    stop();
+    if (timer) clearTimeout(timer);
+  };
 }
 
 const IN_PROGRESS: readonly Phase[] = ["running", "paused", "offline"];
@@ -128,6 +122,12 @@ type Props = {
    * record carries it on. The page is not shown again as it is now.
    */
   onOver(): void;
+  /**
+   * Shown again, the import is not carried on: this device no longer holds
+   * its record, so another tab discarded it meanwhile (USE-149). The page
+   * reads the device's record, as on arrival.
+   */
+  onGone(): void;
   /** The phase as drawn, each time it changes and each time the page is shown (USE-149). */
   onPhase?(phase: Phase): void;
   /** The daily AI ceiling as the page last heard it (USE-38); each check brings it again. */
@@ -135,7 +135,7 @@ type Props = {
   serverNow?: number;
 };
 
-export function BatchView({ owner, started, onImportMore, onOver, onPhase, budget: firstBudget = null, serverNow = 0 }: Props) {
+export function BatchView({ owner, started, onImportMore, onOver, onGone, onPhase, budget: firstBudget = null, serverNow = 0 }: Props) {
   const router = useRouter();
   const [store] = useState(() => createImportStore(started.batch));
   const [driver] = useState(() =>
@@ -145,7 +145,8 @@ export function BatchView({ owner, started, onImportMore, onOver, onPhase, budge
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     }),
   );
-  const batch = useBatch(store);
+  // The batch as drawn: from the store, while the page is shown (below).
+  const [batch, setBatch] = useState(store.get);
   const counts = countsOf(batch.entries);
   const phase = batch.phase;
   const [status, announce] = useRegion();
@@ -175,53 +176,31 @@ export function BatchView({ owner, started, onImportMore, onOver, onPhase, budge
     return writer.drop(store.get().importId);
   }
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let phase = store.get().phase;
-    writeRecord();
-    const stop = store.subscribe(() => {
-      const next = store.get().phase;
-      if (next !== phase) {
-        phase = next;
-        if (timer) clearTimeout(timer);
-        timer = null;
-        writeRecord();
-      } else if (!timer) {
-        timer = setTimeout(() => {
-          timer = null;
-          writeRecord();
-        }, RECORD_MS);
-      }
-    });
-    return () => {
-      stop();
-      if (timer) clearTimeout(timer);
-      // Leaving the page stops the import; the record lets it carry on later.
-      // If the page is shown again (React may take effects down and up again
-      // without leaving), the import that was running carries on.
-      if (store.get().phase === "running") {
-        pausedByLeaving.current = true;
-        store.dispatch({ type: "pause" });
-      }
-      writeRecord();
-    };
-    // Once for this import: the store and the owner do not change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store]);
+  /** This device should hold the import's record: this page writes it, and something in it is left to do. */
+  function keepsRecord(): boolean {
+    const current = store.get();
+    return !writer.ended() && current.phase !== "account_changed" && isUnfinished(current.entries);
+  }
 
-  // --- starting, and the connection ----------------------------------------
-  useEffect(() => {
+  /** Whether this device still holds the import's record. This page's own writes land first. */
+  async function stillHeld(): Promise<boolean> {
+    await writer.settled();
+    return holdsImport(browserRecordStore(), owner, store.get().importId);
+  }
+
+  /**
+   * The import while the page is shown: the batch is drawn (at most every
+   * 250ms, except when its phase changes), its record written (at most every
+   * second, likewise) and its files sent. Returns what leaving does.
+   */
+  function carryOn(): () => void {
     if (pausedByLeaving.current) {
       pausedByLeaving.current = false;
       store.dispatch({ type: "resume" });
     }
+    const stopDrawing = follow(store, REDRAW_MS, () => setBatch(store.get()));
+    const stopWriting = follow(store, RECORD_MS, writeRecord);
     driver.start();
-    // On arrival, and each time the router shows the page again (USE-149).
-    heading.current?.focus({ preventScroll: true });
-    if (!announcedStart.current) {
-      announcedStart.current = true;
-      announce(`Import started: ${images(store.get().entries.length)}.`);
-    }
     const offline = () => store.dispatch({ type: "offline" });
     const online = () => {
       store.dispatch({ type: "online" });
@@ -236,7 +215,54 @@ export function BatchView({ owner, started, onImportMore, onOver, onPhase, budge
     return () => {
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
+      stopDrawing();
+      stopWriting();
+      // Leaving the page stops the import; the record lets it carry on later.
+      // If the page is shown again, the import that was running carries on.
+      if (store.get().phase === "running") {
+        pausedByLeaving.current = true;
+        store.dispatch({ type: "pause" });
+      }
+      writeRecord();
     };
+  }
+
+  // --- the import while the page is shown ------------------------------------
+  // The router keeps a page that is left, hidden, and shows the same one
+  // again (USE-149). Meanwhile nothing here listens: the import is paused and
+  // uploads under way finish, so it is drawn as it is then. It carries on
+  // only while this device still holds its record. Another tab may have
+  // discarded the import ("Discard this import", "Start a new import") and
+  // imported the same images again, which carried on here would be stored
+  // twice. Until the record is read, nothing is drawn, written or sent; if it
+  // is gone, the page reads the device's record, as on arrival. Strict Mode
+  // runs this twice on arrival in development, so it reads the record then.
+  const shownBefore = useRef(false);
+  useEffect(() => {
+    // On arrival, and each time the router shows the page again.
+    heading.current?.focus({ preventScroll: true });
+    if (!announcedStart.current) {
+      announcedStart.current = true;
+      announce(`Import started: ${images(store.get().entries.length)}.`);
+    }
+    let live = true;
+    let leave: (() => void) | null = null;
+    const again = shownBefore.current;
+    shownBefore.current = true;
+    if (again && keepsRecord()) {
+      void stillHeld().then((held) => {
+        if (!live) return;
+        if (held) leave = carryOn();
+        else onGone();
+      });
+    } else {
+      leave = carryOn();
+    }
+    return () => {
+      live = false;
+      leave?.();
+    };
+    // Once for this import: the store, the driver and the owner do not change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driver, store]);
 

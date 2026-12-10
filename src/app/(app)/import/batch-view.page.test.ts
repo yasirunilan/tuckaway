@@ -1,9 +1,9 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, createElement, type ActivityProps } from "react";
+import { Activity, createElement, StrictMode, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { entryFor, newBatch } from "@/lib/import/state";
+import { entryFor, newBatch, type Batch } from "@/lib/import/state";
 import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
@@ -28,6 +28,18 @@ vi.mock("@/lib/save/client", async (original) => ({
   ...(await original<typeof import("@/lib/save/client")>()),
   saveImage: () => new Promise<SaveResult>((resolve) => work.saves.push(resolve)),
 }));
+// The device's record, kept in memory as IndexedDB keeps it in a browser.
+const records = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/import/manifest", async (original) => {
+  const real = await original<typeof import("@/lib/import/manifest")>();
+  const store = {
+    all: async () => [...records.values()],
+    put: async (record: { importId: string }) => void records.set(record.importId, record),
+    delete: async (importId: string) => void records.delete(importId),
+    clear: async () => records.clear(),
+  };
+  return { ...real, browserRecordStore: () => store };
+});
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IMPORT_ID = "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
@@ -37,7 +49,7 @@ const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array
 const files = [1, 2].map((n) => new File([new Uint8Array([n])], `shot-${n}.png`, { type: "image/png", lastModified: n }));
 // A "don't analyze" batch: nothing asks the server how reading goes.
 const started = { batch: newBatch(IMPORT_ID, true, NOW, files.map((file, n) => entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`))), files, note: null };
-const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, budget: null, serverNow: NOW }));
+const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, onGone() {}, budget: null, serverNow: NOW }));
 
 const status = () => document.querySelector('p[role="status"]')!.textContent;
 const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -46,6 +58,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   work.prepare = () => new Promise<PreparedImage>(() => {});
   work.saves = [];
+  records.clear();
 });
 
 afterEach(() => {
@@ -125,7 +138,7 @@ describe("an import whose connection was lost, left and shown again", () => {
       Activity,
       { mode } as ActivityProps,
       createElement("header", null, createElement("a", { href: "/" }, "Tuckaway")),
-      createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, budget: null, serverNow: NOW }),
+      createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, onGone() {}, budget: null, serverNow: NOW }),
     );
   const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
 
@@ -195,5 +208,78 @@ describe("an import whose connection was lost, left and shown again", () => {
     await settle();
     expect(heading()).toBe("Import paused");
     expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+});
+
+// Review, fix round 3. Shown again, an import carries on only while this
+// device still holds its record: another tab may have discarded it meanwhile
+// ("Discard this import" deletes the record) and imported the same images
+// again, which carried on here would be stored twice.
+describe("an import shown again, and the device's record of it", () => {
+  const three = [1, 2, 3].map((n) => new File([new Uint8Array([n])], `shot-${n}.png`, { type: "image/png", lastModified: n }));
+  const begun = { batch: newBatch(IMPORT_ID, true, NOW, three.map((file, n) => entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`))), files: three, note: null };
+  const view = (onGone: () => void) => createElement(BatchView, { owner: OWNER, started: begun, onImportMore() {}, onOver() {}, onGone, budget: null, serverNow: NOW });
+  const kept = (mode: "visible" | "hidden", onGone: () => void) => createElement(Activity, { mode } as ActivityProps, view(onGone));
+  const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
+  const saved = (record: unknown) => (record as Pick<Batch, "entries">).entries.filter((entry) => entry.state === "saved").length;
+
+  /** Answers every upload waiting, as saved, until none is left. */
+  async function saveAll() {
+    while (work.saves.length > 0) {
+      for (const save of work.saves.splice(0)) await act(async () => save({ outcome: "saved", skipAi: true }));
+      await settle();
+    }
+  }
+
+  /** Shots 1 and 2 upload while shown; the page is hidden; both finish meanwhile. */
+  async function leftWithTwoSaved(onGone: () => void) {
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", onGone));
+    await settle();
+    expect(work.saves).toHaveLength(2);
+    expect(records.has(IMPORT_ID)).toBe(true);
+    shown.rerender(kept("hidden", onGone));
+    await settle();
+    for (const save of work.saves.splice(0)) await act(async () => save({ outcome: "saved", skipAi: true }));
+    await settle();
+    return shown;
+  }
+
+  it("carries on while the device still holds its record", async () => {
+    const gone = vi.fn();
+    const shown = await leftWithTwoSaved(gone);
+    shown.rerender(kept("visible", gone));
+    await settle();
+    expect(gone).not.toHaveBeenCalled();
+    // Shot 3 is sent, and the record is written as it is now.
+    expect(work.saves).toHaveLength(1);
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(saved(records.get(IMPORT_ID))).toBe(2);
+    await saveAll();
+    expect(heading()).toBe("3 screenshots imported");
+  });
+
+  it("after another tab discarded it while hidden, is not carried on: nothing is sent, written or drawn, and the page is told", async () => {
+    const gone = vi.fn();
+    const shown = await leftWithTwoSaved(gone);
+    records.delete(IMPORT_ID);
+    shown.rerender(kept("visible", gone));
+    await settle(100);
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(work.saves).toHaveLength(0);
+    expect(records.size).toBe(0);
+    // Left as it was, for the moment before the page moves on: never "Import paused", drawn or said.
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(status()).not.toBe("Import paused.");
+  });
+
+  it("in development's Strict Mode, which runs its effects twice on arrival, starts and carries on", async () => {
+    work.prepare = async () => ready;
+    const gone = vi.fn();
+    render(createElement(StrictMode, null, view(gone)));
+    await settle();
+    expect(gone).not.toHaveBeenCalled();
+    await saveAll();
+    expect(heading()).toBe("3 screenshots imported");
   });
 });

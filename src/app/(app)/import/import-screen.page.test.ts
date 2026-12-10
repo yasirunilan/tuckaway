@@ -108,9 +108,9 @@ async function answer(result: SaveResult) {
  * another tab's, or one left earlier. Started now, so it is newer than any
  * import this page started before it.
  */
-function recordOfShots(from = 1) {
+function recordOfShots(from = 1, importId = IMPORT_ID) {
   const entries: Entry[] = shots(from).map((file, n) => ({ ...entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`), state: n === 0 ? "saved" : "waiting" }));
-  const record = recordOf(OWNER, newBatch(IMPORT_ID, true, Date.now(), entries), Date.now());
+  const record = recordOf(OWNER, newBatch(importId, true, Date.now(), entries), Date.now());
   records.set(record.importId, record);
 }
 
@@ -546,7 +546,10 @@ describe("the import page, after another tab left an import unfinished", () => {
     expect(created(network)).toBe(1);
   });
 
-  it("after Done on 'This image is imported already', opens on Start even when that import's record comes back meanwhile", async () => {
+  // QA, fix round 3: a decline holds for the visit. Shown again, the page
+  // offers what the record holds, as Settings does, so the images carry that
+  // import on instead of starting a second one.
+  it("after Done on 'This image is imported already', offers that import again once shown, when another tab wrote its record back", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     recordOfShots();
     const view = render(page("visible"));
@@ -559,8 +562,238 @@ describe("the import page, after another tab left an import unfinished", () => {
     recordOfShots();
 
     await leaveAndComeBack(view);
+    expect(heading()).toBe("Your last import didn't finish");
+  });
+});
+
+// QA, fix round 3. Another tab of the same account is importing shots; this
+// page declines that import ("Discard this import", or "Start a new import"
+// for other images). The other tab writes its record back and is closed part
+// of the way, so Settings says "Your last import didn't finish" and links
+// here. The decline held only for that visit: shown again, the page offers
+// the import, and its images carry it on rather than start a second one.
+describe("the import page, after an import declined here comes back from another tab", () => {
+  const created = (network: ReturnType<typeof serverStarts>) => network.mock.calls.filter(([input]) => String(input) === "/api/imports").length;
+
+  it("after 'Discard', shown again, offers it, and its images carry it on", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = serverStarts();
+    recordOfShots();
+    const view = render(page("visible"));
+    await settle();
+    expect(heading()).toBe("Your last import didn't finish");
+    await user.click(button("Discard this import"));
+    await user.click(button("Discard"));
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+    // The other tab writes its record again, and is closed part of the way.
+    recordOfShots();
+
+    await leaveAndComeBack(view);
+    expect(heading()).toBe("Your last import didn't finish");
+    await user.upload(picker(), shots());
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+    expect(button("Import 2 images")).toBeTruthy();
+    expect(created(network)).toBe(0);
+  });
+
+  it("after 'Start a new import' of other images, their summary shown again gives way to it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    recordOfShots(4);
+    const view = render(page("visible"));
+    await settle();
+    serverStarts();
+    prepare.answer = async () => ready;
+    await user.upload(picker(), shots());
+    await settle();
+    expect(heading()).toBe("None of these were in your last import");
+    await user.click(button("Start a new import"));
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    for (let n = 0; n < 3; n += 1) await answer(SAVED);
+    expect(heading()).toBe("3 screenshots imported");
+    const network = vi.mocked(fetch);
+    expect(created(network)).toBe(1);
+    recordOfShots(4);
+
+    await leaveAndComeBack(view);
+    expect(heading()).toBe("Your last import didn't finish");
+    await user.upload(picker(), shots(4));
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+    expect(created(network)).toBe(1);
+  });
+});
+
+// Review, fix round 3: the summary of an import stopped with "Stop import"
+// gives way as a finished import's summary does.
+describe("the import page, showing the summary of an import stopped with 'Stop import'", () => {
+  it("gives way to 'Your last import didn't finish' when another tab left an import unfinished meanwhile", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle();
+    prepare.answer = () => new Promise<PreparedImage>(() => {});
+    await importShots(user);
+    await user.click(button("Cancel import"));
+    await user.click(button("Stop import"));
+    await settle();
+    expect(heading()).toBe("0 of 3 imported");
+    expect(records.size).toBe(0);
+
+    view.rerender(page("hidden"));
+    await settle();
+    recordOfShots(4);
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Your last import didn't finish");
+  });
+});
+
+// Review, fix round 3. This page holds an import: running, paused, its
+// summary, or images chosen again to carry it on. Meanwhile another tab of
+// the same account discards that import ("Discard this import" deletes its
+// record) and imports the same shots again as a new import. Carried on here,
+// the same pictures would be stored twice: it is not, and the page shows
+// what the record holds, as on arrival.
+describe("the import page, after another tab discarded the import it holds", () => {
+  /** The id of the one import this page started, from the device's record. */
+  const startedHere = () => {
+    expect(records.size).toBe(1);
+    return [...records.keys()][0];
+  };
+  const EARLIER_ID = "5e0c1b2a-3948-4d5e-9f6a-7b8c9d0e1f2a";
+
+  it("does not carry on a running import left by Back, nor write its record back, and offers the other tab's import", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle();
+    await importShots(user);
+    expect(heading()).toBe("Importing 3 screenshots");
+    const mine = startedHere();
+    // Two lanes: shots 1 and 2 are uploading, shot 3 waits.
+    expect(saves).toHaveLength(2);
+
+    view.rerender(page("hidden"));
+    await settle();
+    // The two uploads finish while the page is hidden.
+    for (const save of saves.splice(0)) await act(async () => save(SAVED));
+    await settle();
+    // Another tab discards it and imports the same shots again; one is saved there so far.
+    records.delete(mine);
+    recordOfShots();
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Your last import didn't finish");
+    expect(screen.getByText(/^1 of 3 images was saved on/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    // Shot 3 was not sent, and the discarded import's record did not come back.
+    expect(saves).toHaveLength(0);
+    expect([...records.keys()]).toEqual([IMPORT_ID]);
+  });
+
+  it("does not carry on a paused import, nor write its record back, and shows Start when nothing else is left", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle();
+    prepare.answer = () => new Promise<PreparedImage>(() => {});
+    await importShots(user);
+    await user.click(button("Pause"));
+    await settle();
+    const mine = startedHere();
+
+    view.rerender(page("hidden"));
+    await settle();
+    records.delete(mine);
+    view.rerender(page("visible"));
+    await settle();
     expect(heading()).toBe("Import screenshots");
     expect(button("Choose images")).toBeTruthy();
+    expect(records.size).toBe(0);
+  });
+
+  it("does not offer 'Try again' for it: the summary gives way, as on arrival", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle();
+    await importShots(user);
+    // The first and third are saved. The second fails on our side three times, so it can be tried again.
+    await answer(SAVED);
+    await answer({ outcome: "server" });
+    await answer(SAVED);
+    for (const wait of [2000, 10_000]) {
+      await act(async () => void (await vi.advanceTimersByTimeAsync(wait)));
+      await answer({ outcome: "server" });
+    }
+    expect(button("Try 1 again")).toBeTruthy();
+    const mine = startedHere();
+
+    view.rerender(page("hidden"));
+    await settle();
+    records.delete(mine);
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+    expect(screen.queryByRole("button", { name: "Try 1 again" })).toBeNull();
+    expect(records.size).toBe(0);
+  });
+
+  it("kept on 'Continue your last import', does not carry it on once shown, and offers the other tab's import", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    // An import of the three shots, left unfinished earlier.
+    recordOfShots(1, EARLIER_ID);
+    const view = render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+
+    view.rerender(page("hidden"));
+    await settle();
+    records.delete(EARLIER_ID);
+    recordOfShots();
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Your last import didn't finish");
+    expect(screen.queryByRole("button", { name: /^Import \d/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("kept on 'Continue your last import', stays while its import is on the device, even with a newer one", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    recordOfShots(1, EARLIER_ID);
+    const view = render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+
+    view.rerender(page("hidden"));
+    await settle();
+    recordOfShots(4);
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+    expect(button("Import 2 images")).toBeTruthy();
+  });
+
+  it("Import on 'Continue your last import' reads the record first, and does not carry on an import discarded meanwhile", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    prepare.answer = async () => ready;
+    recordOfShots(1, EARLIER_ID);
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+    // Another tab, open beside this one, discards it.
+    records.delete(EARLIER_ID);
+
+    await user.click(button("Import 2 images"));
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+    expect(saves).toHaveLength(0);
+    expect(records.size).toBe(0);
   });
 });
 

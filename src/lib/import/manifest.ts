@@ -130,6 +130,27 @@ export async function readUnfinished(store: RecordStore, account: string, now: n
   return { record: found, unreadable };
 }
 
+/**
+ * Whether `store` still holds `account`'s record of the import `importId`,
+ * with something in it left to do. A page the router kept carries an import
+ * on only while it does (USE-149): another tab may have discarded the import
+ * meanwhile and imported the same images again. True when that can't be
+ * told, with no store or one that fails: the page then carries on, as it did
+ * before. Records are only read here.
+ */
+export async function holdsImport(store: RecordStore | null, account: string, importId: string): Promise<boolean> {
+  if (!store) return true;
+  try {
+    for (const raw of await store.all()) {
+      const parsed = recordSchema.safeParse(raw);
+      if (parsed.success && parsed.data.account === account && parsed.data.importId === importId) return isUnfinished(parsed.data.entries);
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /** Called when a page is drawn for `account`: every other account's record goes (threat 106). */
 export async function clearOtherAccounts(store: RecordStore, account: string): Promise<void> {
   for (const raw of await store.all()) {

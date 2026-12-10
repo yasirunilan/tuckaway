@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clearOtherAccounts, entriesOf, readUnfinished, recordOf, RECORD_MAX_AGE_MS, type ImportRecord, type RecordStore } from "./manifest";
+import { clearOtherAccounts, entriesOf, holdsImport, readUnfinished, recordOf, RECORD_MAX_AGE_MS, type ImportRecord, type RecordStore } from "./manifest";
 import { batchReducer, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type BatchAction } from "./state";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
@@ -158,6 +158,39 @@ describe("the device's record of an import", () => {
     // The saved file is skipped: it is not among the files to send.
     expect(match.alreadySaved).toBe(1);
     expect([...match.toImport.keys()]).toEqual([1, 2]);
+  });
+});
+
+// A page the router kept carries an import on only while the device still
+// holds its record: another tab may have discarded it meanwhile (USE-149).
+describe("whether the device still holds an import's record", () => {
+  it("holds the account's unfinished import, and not once it is gone", async () => {
+    const store = memoryStore();
+    const record = recordOf(ALICE, SAVE_FIRST.reduce(batchReducer, batch()), NOW);
+    await store.put(record);
+    expect(await holdsImport(store, ALICE, record.importId)).toBe(true);
+    await store.delete(record.importId);
+    expect(await holdsImport(store, ALICE, record.importId)).toBe(false);
+  });
+
+  it("does not hold an import with nothing left to do, another account's record, or one that cannot be read", async () => {
+    const store = memoryStore();
+    const done = recordOf(ALICE, saveAll.reduce(batchReducer, batch()), NOW);
+    const bobs = recordOf(BOB, batch(), NOW);
+    await store.put(done);
+    await store.put(bobs);
+    store.rows.set("6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b", { importId: "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b", account: ALICE, entries: "nope" });
+    expect(await holdsImport(store, ALICE, done.importId)).toBe(false);
+    expect(await holdsImport(store, ALICE, bobs.importId)).toBe(false);
+    expect(await holdsImport(store, ALICE, "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b")).toBe(false);
+    // Only read: nothing was deleted on the way.
+    expect(store.rows.size).toBe(3);
+  });
+
+  it("says it holds it when that can't be told: no store, or one that fails", async () => {
+    const failing: RecordStore = { ...memoryStore(), all: async () => Promise.reject(new Error("blocked")) };
+    expect(await holdsImport(null, ALICE, "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b")).toBe(true);
+    expect(await holdsImport(failing, ALICE, "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b")).toBe(true);
   });
 });
 
