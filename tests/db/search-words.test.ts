@@ -47,9 +47,11 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // two ways of saving a note, the owner's note and correction) and times each,
 // checks that ordinary text gets the same words as before, and that one
 // account's slow store neither slows nor shows another's. It also holds what
-// USE-145's review found: a note past its cap is refused without its words
-// being made, a store onto an existing content row makes its words once, and
-// README health check 23's text is the slowest of all the units.
+// USE-145's review found: a note or an address past its cap is refused
+// without the words of more than its cap being made, a store onto an
+// existing content row makes its words once, README health check 23's text
+// is the slowest of all the units, and a path that starts a piece gets the
+// words Postgres gives it in the whole text.
 //
 // Each time is one call through the Data API, as the app makes it. The bounds
 // are about four times the slowest store measured on a laptop (0.9 s) and
@@ -66,6 +68,8 @@ const sql = postgres(inject("supabase").dbUrl, { max: 2, onnotice: () => {} });
 const PAGE_CHARS = 200_000;
 /** The longest note (items.user_note). */
 const NOTE_CHARS = 10_000;
+/** The longest saved address, and the longest address after redirects (items.source_url, items.final_url). */
+const ADDRESS_CHARS = 2_048;
 const STORE_BOUND_MS = 4_000;
 const NOTE_BOUND_MS = 1_000;
 
@@ -359,12 +363,16 @@ describe("the owner's correction", () => {
 describe("text past its cap", () => {
   // Postgres makes a stored generated column before it checks the row, so a
   // text past its cap has its words made before the check refuses it. A
-  // signed-in user can send such a note with their own session straight to
-  // the Data API. Before USE-145's review the function parsed it whole, in
-  // time that grew with the square of its length: 3,000,000 characters of
-  // plain text took 6 to 7 s, and of "1e@" 5 s up to the 8-second statement
-  // timeout.
+  // signed-in user can send such a note, or such a saved address, with their
+  // own session straight to the Data API. Before USE-145's review the
+  // function parsed a note whole, in time that grew with the square of its
+  // length: 3,000,000 characters of plain text took 6 to 7 s, and of "1e@" 5 s
+  // up to the 8-second statement timeout. Before its second review an
+  // address was cut into words whole, in time in proportion to its length:
+  // about 0.5 s for 3,000,000 characters of "9.9." and 5.3 s for 30,000,000,
+  // which the local Data API takes.
   const OVER_CAP_CHARS = 3_000_000;
+  const OVER_CAP_ADDRESS_CHARS = 12_000_000;
 
   it.each([
     ["1e@", "1e@"],
@@ -385,18 +393,61 @@ describe("text past its cap", () => {
     expect(held.data).toEqual([{ id: kept, user_note: "A short note about kestrels" }]);
   });
 
-  it("is cut, for a note, to the cap items' check holds it to, before its words are made", async () => {
+  it.each([
+    ["9.9.", "9.9."],
+    ["k-", "k-"],
+  ])("a saved address of 12,000,000 characters of %s, sent by its owner straight to the Data API, is refused in under a second", async (_name, unit) => {
+    const id = randomUUID();
+    const inserted = await timed(async () =>
+      s.client.from("items").insert({ id, kind: "link", source_url: `https://${repeatTo(unit, OVER_CAP_ADDRESS_CHARS - 8)}`, skip_ai: true }),
+    );
+    expect(inserted.value.error?.code).toBe("23514");
+    expect(inserted.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
+    const held = await admin.from("items").select("id").eq("id", id);
+    expect(held.data).toEqual([]);
+  });
+
+  it("is cut, for a note and each address, to the cap items' checks hold it to, before its words are made", async () => {
     const [row] = await sql`
       select pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr,
              (select pg_catalog.array_agg(pg_catalog.pg_get_constraintdef(c.oid))
                 from pg_catalog.pg_constraint c
-               where c.conrelid = 'public.items'::regclass and c.contype = 'c'
-                 and pg_catalog.pg_get_constraintdef(c.oid) like '%char_length(user_note)%') as checks
+               where c.conrelid = 'public.items'::regclass and c.contype = 'c') as checks
         from pg_catalog.pg_attrdef d
         join pg_catalog.pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
        where d.adrelid = 'public.items'::regclass and a.attname = 'search_text'`;
-    expect(row.checks).toEqual([`CHECK ((char_length(user_note) <= ${NOTE_CHARS}))`]);
+    for (const [column, cap] of [
+      ["user_note", NOTE_CHARS],
+      ["source_url", ADDRESS_CHARS],
+      ["final_url", ADDRESS_CHARS],
+    ] as const) {
+      expect((row.checks as string[]).filter((check) => check.includes(`char_length(${column}) <= `)).map((check) => check.includes(`char_length(${column}) <= ${cap})`)), column).toEqual([true]);
+      expect(row.expr, column).toContain(`"left"(COALESCE(${column}, ''::text), ${cap})`);
+    }
     expect(row.expr).toContain(`private.search_words(ARRAY["left"(COALESCE(user_note, ''::text), ${NOTE_CHARS})])`);
+  });
+
+  it("is left out of the words of a note and of each address, even in a row the checks would refuse", async () => {
+    // A copy of items with its search column and no checks, so the words of
+    // a row past the caps can be read: what the column makes before items'
+    // checks refuse such a row. Each text's start is found, and the word
+    // just past its cap is not.
+    const note = `${repeatTo("kestrel ", NOTE_CHARS)} quillwort`;
+    const source = `https://pages.test/${repeatTo("heron/", ADDRESS_CHARS - "https://pages.test/".length)}/zebrafinch`;
+    const final = `https://example.com/${repeatTo("egret/", ADDRESS_CHARS - "https://example.com/".length)}/marshwren`;
+    expect([note, source, final].map((text) => text.length)).toEqual([NOTE_CHARS + 10, ADDRESS_CHARS + 11, ADDRESS_CHARS + 10]);
+    const [row] = await sql.begin(async (tx) => {
+      await tx`create temporary table capped (like public.items including defaults including generated) on commit drop`;
+      return tx`
+        insert into capped (user_id, kind, user_note, source_url, final_url, skip_ai)
+        values (${randomUUID()}, 'link', ${note}, ${source}, ${final}, true)
+        returning search_text @@ pg_catalog.to_tsquery('english', 'kestrel') as note_start,
+                  search_text @@ pg_catalog.to_tsquery('english', 'quillwort') as past_the_note,
+                  search_text @@ pg_catalog.to_tsquery('english', 'heron & egret') as addresses_start,
+                  search_text @@ pg_catalog.to_tsquery('english', 'zebrafinch') as past_the_address,
+                  search_text @@ pg_catalog.to_tsquery('english', 'marshwren') as past_the_final_address`;
+    });
+    expect(row).toEqual({ note_start: true, past_the_note: false, addresses_start: true, past_the_address: false, past_the_final_address: false });
   });
 
   it("is read by search_words only to its 200,000th character, whoever calls it", async () => {
@@ -582,6 +633,51 @@ describe("ordinary text", () => {
     expect(row.lexemes).toBeGreaterThan(5_000);
     expect(row.with_tags).toBeGreaterThan(1_000);
   });
+
+  it("whose later piece starts with a path gets the words it got whole: a piece after the first is read after a space", async () => {
+    // USE-145's second review found "./configure" at the start of a piece
+    // indexed as written. Reading the whole text, Postgres reaches it just
+    // after a break character, in its blank state, which takes "." and "~"
+    // as blank too, and gives "/configure"; a parser started on the piece
+    // reads a path from its first character. Each text here ends its first
+    // piece with the break right before the start, so the next begins with
+    // it. No word comes 255 times, so to_tsvector keeps every position.
+    const starts = ["./configure", "~/bin/tool", "../lib/main.c", "~kestrel", "..", "~1"];
+    const breaks = [" ", "\n", "、", "—"];
+    // The precondition: each start is read differently at a text's start and after a space.
+    const [read] = await sql`
+      select pg_catalog.bool_and(
+               array(select d.token from pg_catalog.ts_debug('english', s) as d where d.alias <> 'blank')
+               is distinct from
+               array(select d.token from pg_catalog.ts_debug('english', ' ' || s) as d where d.alias <> 'blank')) as all_differ
+        from pg_catalog.unnest(${starts}::text[]) as s`;
+    expect(read.all_differ).toBe(true);
+    const texts = starts.flatMap((start) => breaks.map((brk) => `${repeatTo("plover egret ", PIECE_CHARS - 2)}${brk}${start} ${repeatTo("heron ", 600)}`));
+    const rows = await compare(texts);
+    expect(rows.filter((row) => !row.identical).map((row) => JSON.stringify(texts[row.i - 1].slice(PIECE_CHARS - 2, PIECE_CHARS + 14)))).toEqual([]);
+  });
+
+  it("of more than one piece, made of paths, addresses, numbers and punctuation, gets the same words, weights and number of positions", async () => {
+    // Made-up texts of 2,200 to 4,600 characters with no "<" and no stretch
+    // of more than 255 characters, so none of the differences on purpose
+    // applies; each piece starts with whatever follows the last break of
+    // the piece before. Stop words move positions after a piece end, which
+    // is allowed.
+    const parts = ["kestrel", " ", " ", " ", "\n", "、", "—", "…", "./", "../", "~/", "~", ".", "..", "...", "bin", "/", "tool", ".c", "main", "-", "+", "&", "&amp;", ",", "!", "1", "2.5", "e", "@", "x@y.com", "http://example.com/a", "a1", "_", ":", ";", '"', "'", "(", ")", "#", "é", "中文", "ab-cd", "1e5", "v1.2.3", "-3", "+4", "~user", ".hidden", "configure", "lib", "a.b", "/usr/", "x-1", "é-1-", "the", "of"];
+    const random = seededRandom(1452);
+    const texts: string[] = [];
+    while (texts.length < 1_000) {
+      let text = "";
+      const size = 2_200 + Math.floor(random() * 2_400);
+      while (text.length < size) text += parts[Math.floor(random() * parts.length)];
+      if (longestStretch(text) < STRETCH_CHARS) texts.push(text);
+    }
+    const rows = await compare(texts);
+    // Where these hold, to_tsvector kept every position, and so does the join.
+    expect(rows.filter((row) => row.last_position >= 16_383 || row.most_positions >= 255)).toEqual([]);
+    expect(rows.filter((row) => !row.same_lexemes || !row.same_counts).map((row) => texts[row.i - 1].slice(0, 60))).toEqual([]);
+    expect(rows.filter((row) => row.lexemes > 100)).toHaveLength(texts.length);
+  }, 60_000);
 
   it("of 50,000 characters gets the same words, weights, number of positions and rank in four scripts", async () => {
     const texts = [englishProse(50_000), cyrillicProse(50_000), chineseProse(50_000), japaneseProse(50_000)];

@@ -81,7 +81,11 @@ export const TEXT_CHARS = 200_000;
 /** The longest stretch with no break character; a space goes after every such stretch. */
 export const STRETCH_CHARS = 255;
 
-/** The most characters parsed at once. A piece ends right after its last break character. */
+/**
+ * The most characters parsed at once. A piece ends right after its last break
+ * character, and each piece after a text's first is parsed after a space, as
+ * the parser reaches it in the whole text: just after a break, in its blank state.
+ */
 export const PIECE_CHARS = 2048;
 
 /** The pieces' tsvectors are joined while their sizes, summed, stay within this many bytes. */

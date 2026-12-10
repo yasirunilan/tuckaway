@@ -891,7 +891,7 @@ Newest first.
    ```sql
    select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
    ```
-   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
+   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s to 3.4 s in different runs; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
 2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer:
    ```sh
    git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install

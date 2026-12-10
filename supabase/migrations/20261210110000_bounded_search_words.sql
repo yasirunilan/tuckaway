@@ -4,7 +4,8 @@
 --   * private.search_words: cuts each field's text into bounded pieces before
 --     Postgres parses it, and joins the pieces' words within a size budget
 --   * item_content.search_text and items.search_text call it, in place of
---     to_tsvector over each whole field; the note is cut to its cap first
+--     to_tsvector over each whole field; the note and each address are cut
+--     to their caps first
 --   * complete_enrich_job: a store onto an existing content row makes its
 --     words once, not twice
 --
@@ -33,8 +34,9 @@
 -- starts a second parser, where the next character is, to look for a host;
 -- that one can reach the next '@' and start a third, and so on. A second
 -- parser that starts at '<' reads a comment or a tag to the end of the
--- piece, and no second parser starts anywhere else in the parser's tables.
--- So:
+-- piece. The only other second parser, for the path after a host, starts in
+-- a state that takes only printable ASCII and no '<', so it stops at the
+-- first break character and never begins a guess at '<'. So:
 --
 --   1. Text. At most the first 200,000 characters of each text are read,
 --      the most any field may hold, and a space goes between an '@' and a
@@ -50,6 +52,11 @@
 --      That bounds the '<' guesses: none reads past its piece, and only the
 --      parser itself makes one, once for each '<'. The text is read once, in
 --      blocks, so cutting the pieces takes time in proportion to its length.
+--      Each piece after the first is parsed after a space, which puts the
+--      parser in the state it reaches that piece in when it reads the whole
+--      text: just after a break, blank, where '.' and '~' are blank too. A
+--      parser started on the piece itself would read './configure' as a
+--      path where the whole text gives '/configure'.
 --   4. Budget. The pieces' tsvectors are joined in order (title, summary and
 --      tags, text) while their sizes, summed, stay within 1,000,000 bytes.
 --      The first piece that would pass it, and every piece after it, is left
@@ -58,13 +65,13 @@
 --      fail for size.
 --
 -- Postgres makes a stored generated column before it checks the row, so the
--- caps of the table's checks do not limit what the parser reads. A note
--- past its cap, which only a signed-in user's own request straight to the
--- Data API can send, is cut to 10,000 characters before its words are made,
--- and every other text to 200,000 by rule 1. An insert that meets an
--- existing row makes the generated column twice, for the row it proposes and
--- for the update, so the worker's store updates an existing content row and
--- inserts only when there is none.
+-- caps of the table's checks do not limit what the parser reads. A note or
+-- a saved address past its cap, which only a signed-in user's own request
+-- straight to the Data API can send, is cut to its cap (10,000 and 2,048
+-- characters) before its words are made, and every other text to 200,000 by
+-- rule 1. An insert that meets an existing row makes the generated column
+-- twice, for the row it proposes and for the update, so the worker's store
+-- updates an existing content row and inserts only when there is none.
 --
 -- Measured with this function on the same stack: 200,000 characters of each
 -- of 35 hostile units take at most 0.89 s ('1e@'; README health check 23
@@ -74,25 +81,29 @@
 -- 4,000-character summary, 20 tags of 40 and 200,000 characters of page
 -- text) takes about 0.9 s, onto an existing content row too (1.9 s to 2.0 s
 -- before). A hostile note of 10,000 characters takes about 50 ms to save
--- (1.5 s before), and a note of 3,000,000 characters is refused in at most
--- 80 ms (up to 8 s before). 200,000 characters of made-up English take about
--- 33 ms (16 ms whole). tests/db/search-words.test.ts holds the bounds.
+-- (1.5 s before); a note of 3,000,000 characters is refused in about 0.1 s,
+-- what the longest note kept costs (up to 8 s before), and a saved address
+-- of 3,000,000 characters in about 10 ms (0.5 s before), of 30,000,000 in
+-- about 0.1 s (5.3 s before). 200,000 characters of made-up English take
+-- about 33 ms (16 ms whole). tests/db/search-words.test.ts holds the bounds.
 --
 -- Text with no stretch longer than 255 characters and no piece end gets the
 -- same tsvector as before, so ordinary notes and short pages index exactly as
--- they did. Longer texts keep the same lexemes and weights; positions after a
--- piece end differ slightly, so ts_rank, which orders items that tie in
--- search, can move for long pages. The deliberate differences, and how far
--- the rank moved in QA's before-and-after measurement, are in
--- docs/ARCHITECTURE.md, section 4, "How saved text becomes search words".
+-- they did. Longer texts keep the same lexemes and weights, apart from the
+-- differences on purpose; positions after a piece end differ slightly, so
+-- ts_rank, which orders items that tie in search, can move for long pages.
+-- The deliberate differences, and how far the rank moved in QA's
+-- before-and-after measurement, are in docs/ARCHITECTURE.md, section 4, "How
+-- saved text becomes search words".
 --
 -- Changing this function's output changes what stored rows should hold. Do
 -- it in a migration that also sets both expressions again, which rewrites
 -- both tables, so no row keeps the old words.
 --
--- This rewrites items and item_content under an exclusive lock: about 2.1 s
--- per 1,000 items of 20,000 characters on a laptop (1.3 s with the old
--- expressions). Saves and searches wait for it.
+-- This rewrites items and item_content under an exclusive lock: 2.1 s to
+-- 3.4 s per 1,000 items of 20,000 characters on a laptop, in different runs,
+-- about 1.6 times what the old expressions take. Saves and searches wait
+-- for it.
 --
 -- Rollback: set item_content.search_text back to the expression in
 -- 20261207070000_owner_corrections.sql and items.search_text back to the one
@@ -143,6 +154,7 @@ declare
   v_block text;
   v_held  text;
   v_piece text;
+  v_lead  text;
   v_end   integer;
   v_part  tsvector;
   v_size  integer;
@@ -169,6 +181,7 @@ begin
     v_len := pg_catalog.char_length(v_text);
     v_read := 0;
     v_held := '';
+    v_lead := '';
     for v_block in select b[1] from pg_catalog.regexp_matches(v_text, '.{1,255}', 'g') as b loop
       v_held := v_held || v_block;
       v_read := v_read + pg_catalog.char_length(v_block);
@@ -182,8 +195,15 @@ begin
         end if;
         v_held := pg_catalog.substr(v_held, pg_catalog.char_length(v_piece) + 1);
         -- 4. Each piece parsed on its own, and joined while the pieces fit
-        -- the budget.
-        v_part := pg_catalog.setweight(pg_catalog.to_tsvector('pg_catalog.english'::regconfig, v_piece), c_weights[v_i]);
+        -- the budget. A piece after the text's first is parsed after a
+        -- space. Reading the whole text, the parser reaches that piece's
+        -- first character just after a break character, in its blank
+        -- state, which takes a '.' or a '~' as blank too; a parser started
+        -- on the piece itself would read './configure' or '~/bin/tool' as a
+        -- path where the whole text gives '/configure' and '/bin/tool'. The
+        -- space puts it in that same state, and makes no word.
+        v_part := pg_catalog.setweight(pg_catalog.to_tsvector('pg_catalog.english'::regconfig, v_lead || v_piece), c_weights[v_i]);
+        v_lead := ' ';
         v_size := pg_catalog.pg_column_size(v_part);
         if v_used + v_size > c_budget then
           return v_out;
@@ -211,15 +231,20 @@ grant execute on function private.search_words(text[]) to authenticated, service
 -- item_content: the title as shown (A), the summary and tags as shown (B) and
 -- the page or image text (C), as in 20261207070000_owner_corrections.sql.
 -- items: the note (A) through the function, and the words of both addresses
--- (D) exactly as in 20261208030000_final_address.sql. The addresses stay out
--- of the function: they are cut into runs of ASCII letters and digits first,
--- at most 2,048 characters each, so every guess ends with its run.
+-- (D) as in 20261208030000_final_address.sql. The addresses stay out of the
+-- function: they are cut into runs of ASCII letters and digits first, so
+-- every guess ends with its run.
 --
--- The note is cut to its cap of 10,000 characters first. Postgres makes a
--- stored generated column before it checks the row, so a longer note, which
--- only a signed-in user's own request straight to the Data API can send,
--- would otherwise have its words made before items' check refuses it. Every
--- note the table keeps is within the cap, so the cut changes no stored row.
+-- The note is cut to its cap of 10,000 characters first, and each address to
+-- its cap of 2,048. Postgres makes a stored generated column before it checks
+-- the row, so a longer note or saved address, which only a signed-in user's
+-- own request straight to the Data API can send, would otherwise have its
+-- words made before items' checks refuse it: an address in time in proportion
+-- to its length, about 0.5 s for 3,000,000 characters and 5.3 s for
+-- 30,000,000, which the local Data API takes. The address after redirects
+-- is cut the same way, though only the worker writes it, after the same
+-- check. Every note and address the table keeps is within its cap, so the
+-- cuts change no stored row.
 -- ---------------------------------------------------------------------------
 alter table public.item_content alter column search_text set expression as (
   private.search_words(array[
@@ -235,12 +260,12 @@ alter table public.items alter column search_text set expression as (
        to_tsvector(
          'english',
          regexp_replace(
-           regexp_replace(coalesce(source_url, ''), '^https?://(www\.)?', '', 'i'),
+           regexp_replace(left(coalesce(source_url, ''), 2048), '^https?://(www\.)?', '', 'i'),
            '[^a-zA-Z0-9]+', ' ', 'g'
          )
          || ' ' ||
          regexp_replace(
-           regexp_replace(coalesce(final_url, ''), '^https?://(www\.)?', '', 'i'),
+           regexp_replace(left(coalesce(final_url, ''), 2048), '^https?://(www\.)?', '', 'i'),
            '[^a-zA-Z0-9]+', ' ', 'g'
          )
        ),
