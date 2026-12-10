@@ -128,12 +128,14 @@ type Props = {
    * record carries it on. The page is not shown again as it is now.
    */
   onOver(): void;
+  /** The phase as drawn, each time it changes and each time the page is shown (USE-149). */
+  onPhase?(phase: Phase): void;
   /** The daily AI ceiling as the page last heard it (USE-38); each check brings it again. */
   budget?: BudgetStatus | null;
   serverNow?: number;
 };
 
-export function BatchView({ owner, started, onImportMore, onOver, budget: firstBudget = null, serverNow = 0 }: Props) {
+export function BatchView({ owner, started, onImportMore, onOver, onPhase, budget: firstBudget = null, serverNow = 0 }: Props) {
   const router = useRouter();
   const [store] = useState(() => createImportStore(started.batch));
   const [driver] = useState(() =>
@@ -226,6 +228,9 @@ export function BatchView({ owner, started, onImportMore, onOver, budget: firstB
       driver.start();
     };
     if (typeof navigator !== "undefined" && navigator.onLine === false) offline();
+    // Back online while the page was hidden, when nothing here listened: it
+    // carries on now, as "Connection lost" says it does (USE-149).
+    else if (store.get().phase === "offline") online();
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
     return () => {
@@ -238,6 +243,7 @@ export function BatchView({ owner, started, onImportMore, onOver, budget: firstB
   // --- what is said, and where focus goes, when the phase changes ----------
   const previous = useRef<Phase>(started.batch.phase);
   useEffect(() => {
+    onPhase?.(phase);
     const before = previous.current;
     previous.current = phase;
     if (before === phase) return;

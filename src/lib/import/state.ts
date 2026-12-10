@@ -202,7 +202,8 @@ export function batchReducer(batch: Batch, action: BatchAction): Batch {
     case "waited":
       return batch.waiting > 0 ? { ...batch, waiting: batch.waiting - 1 } : batch;
     case "pause":
-      return batch.phase === "running" ? { ...batch, phase: "paused" } : batch;
+      // From "connection lost" too, as "Leave" does: an import the owner left waits for "Resume", not for the connection (USE-149).
+      return batch.phase === "running" || batch.phase === "offline" ? { ...batch, phase: "paused" } : batch;
     case "offline":
       return batch.phase === "running" ? { ...batch, phase: "offline", streak: [] } : batch;
     case "resume":

@@ -114,3 +114,86 @@ describe("a running import, left and shown again", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Stop this import?" })).toBeTruthy();
   });
 });
+
+// QA, fix round 2. On a phone the connection drops during an import, and the
+// page says it carries on by itself when back online. The person leaves; the
+// connection comes back while the page is hidden, and no one hears `online`.
+describe("an import whose connection was lost, left and shown again", () => {
+  // The app's own header, whose links ask before leaving an import.
+  const withHeader = (mode: "visible" | "hidden") =>
+    createElement(
+      Activity,
+      { mode } as ActivityProps,
+      createElement("header", null, createElement("a", { href: "/" }, "Tuckaway")),
+      createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, budget: null, serverNow: NOW }),
+    );
+  const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
+
+  /** The browser's connection goes or comes back, and it says so. */
+  function connection(online: boolean) {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+    act(() => void window.dispatchEvent(new Event(online ? "online" : "offline")));
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("carries on by itself when shown again, after the connection came back while it was hidden", async () => {
+    work.prepare = async () => ready;
+    const view = render(withHeader("visible"));
+    await settle();
+    expect(work.saves).toHaveLength(2);
+    connection(false);
+    await settle();
+    expect(heading()).toBe("Connection lost");
+    expect(screen.getByText("0 of 2 saved. The import carries on by itself when you're back online.")).toBeTruthy();
+    // Both uploads lose their connection: they wait for it, and nothing is sent.
+    for (const upload of work.saves.splice(0)) await act(async () => upload({ outcome: "failed" }));
+    await settle();
+
+    view.rerender(withHeader("hidden"));
+    await settle();
+    connection(true);
+    view.rerender(withHeader("visible"));
+    await settle();
+    expect(heading()).toBe("Importing 2 screenshots");
+    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+    // Sent again.
+    expect(work.saves).toHaveLength(2);
+  });
+
+  it("shown again while still offline, waits for the connection, and carries on once it is back", async () => {
+    const view = render(withHeader("visible"));
+    await settle();
+    connection(false);
+    view.rerender(withHeader("hidden"));
+    await settle();
+    view.rerender(withHeader("visible"));
+    await settle();
+    expect(heading()).toBe("Connection lost");
+
+    connection(true);
+    await settle();
+    expect(heading()).toBe("Importing 2 screenshots");
+  });
+
+  it("left with 'Leave', is paused when shown again, with 'Resume', though the connection came back", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(withHeader("visible"));
+    await settle();
+    connection(false);
+    await settle();
+    await user.click(screen.getByRole("link", { name: "Tuckaway" }));
+    await user.click(screen.getByRole("button", { name: "Leave" }));
+    await settle();
+
+    view.rerender(withHeader("hidden"));
+    await settle();
+    connection(true);
+    view.rerender(withHeader("visible"));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+  });
+});
