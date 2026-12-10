@@ -65,10 +65,19 @@ Both gateway settings are blank in `.env.example`, so a new deployment asks for 
 
 ## Running locally
 
-You need Node 22 or later, pnpm, Docker, and the [Supabase CLI](https://supabase.com/docs/guides/local-development).
+You need pnpm, Docker and jq (`pnpm check` runs CI's Supabase CLI check, which uses jq). pnpm itself runs on the Node.js in your shell, which must be 22.13 or later. With Corepack, which comes with Node.js 22 and 24 (`corepack enable` once), `pnpm` is always the version that `package.json` names in `packageManager`. Node.js 25 and later come without Corepack, so keep your shell on 22 or 24, and don't run `nvm use` in the checkout: `.nvmrc` says 26, for CI, and a shell switched to 26 has no `pnpm`. If your shell's Node.js is 25 or later, add Corepack to it once with `npm install -g corepack`, then run `corepack enable`. The repository brings everything else, and nothing is installed for the whole computer:
+
+- **Node.js 26.** `pnpm install` downloads the release that `pnpm-lock.yaml` pins (from `engines.runtime` in `package.json`) from nodejs.org into `node_modules`, and stops unless it matches the lockfile's sha256. Every `pnpm` script and `pnpm exec` command runs with it, whatever `node -v` says in your shell. Vercel's builds get it the same way, from nodejs.org and checked against the same sha256, unless the build cache of an earlier build already holds it.
+- **Supabase CLI 3.5,** the `supabase` devDependency. `pnpm db:start`, `pnpm db:reset`, `pnpm test:db` and the other scripts use it. Run it yourself as `pnpm exec supabase …`. A `supabase` installed some other way, such as with Homebrew, is not used and can stay at any version. A command with `--remote` goes to the linked hosted project. In a checkout with no link, it lists every project in your Supabase account and asks you to pick one instead, so run `pnpm exec supabase link` first (step A2 under "Deploying on free plans"), and check the project it names before you answer yes.
+
+`npm` and `npx` work in the checkout too, on any Node.js. Once `pnpm install` has run, a package started with `npx` in the checkout runs on its Node.js 26, because npx puts `node_modules/.bin`, where pnpm links that Node.js, first on `PATH`. Run the repository's own tools with `pnpm exec …`, such as `pnpm exec tsc -v`.
+
+In a new checkout or worktree, from a new terminal:
 
 ```sh
-pnpm install
+pnpm install                        # also downloads Node.js 26 and Supabase CLI 3.5 into node_modules
+pnpm exec node -v                   # v26.x: the Node.js every pnpm script runs with
+pnpm exec supabase --version        # 3.5.0
 pnpm db:start                       # starts a local database and applies the migrations
 cp .env.example .env.local          # then fill it in, see below
 pnpm owner:create you@example.com   # makes your account; see "Sign-in setup"
@@ -162,7 +171,7 @@ The ref is in the project's address, `https://<project ref>.supabase.co`. The to
 
 It ends with "Every setting the script sent reads back as sent." If it says that something differs, or a dashboard value is marked, stop and tell the team: without these values a stranger can keep you from signing in (threats 36 and 148). Check any "unknown" setting against the table in the dashboard. Run it again after any change to the templates, to `supabase/config.toml` or to the script: since USE-117 it also raises the code-check limit, so a project set up before then needs one more run.
 
-Apply the migrations to the hosted database too (`supabase db push`). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). Afterwards, check in the SQL editor:
+Apply the migrations to the hosted database too (`pnpm exec supabase db push --remote`, as in step A2 under "Deploying on free plans"). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). Afterwards, check in the SQL editor:
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
@@ -172,13 +181,13 @@ select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' o
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
-If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). A fifth row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `supabase db push` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200).
+If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). A fifth row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200).
 
 The third check is the session check from `20261206230000_session_liveness.sql` (USE-48), which USE-49 extends: the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later, and once you have an authenticator app it refuses a session that has given only the email code. If the setting is missing, the app still sends such a session to sign-in or to the app-code step, and the guard policies of the fourth check still refuse it on every table and in storage, but the database's functions answer it; tell the team (threats 124 and 158).
 
 The last check matters because the authenticator app is on by default on hosted projects: anyone with a session could have added one through Supabase directly before the app had this screen. A row that is not yours, or one you did not add, is worth telling the team about.
 
-Set the hosted values in the dashboard and with the Management API, as above. Do not use `supabase config push`: it would copy `supabase/config.toml` to the hosted project, including the local-only code-verification limit of 1,000 and the localhost addresses. If you ever do, check and change those values first.
+Set the hosted values in the dashboard and with the Management API, as above. Do not use `supabase config push`, through pnpm or otherwise: it would copy `supabase/config.toml` to the hosted project, including the local-only code-verification limit of 1,000 and the localhost addresses. If you ever do, check and change those values first.
 
 Then create your account once. Give the script the hosted project's values in the shell, not in a file, so the secret key is not left on disk:
 
@@ -320,7 +329,7 @@ You need:
 - a Vercel account on the Hobby plan. Hobby is for personal, non-commercial use only;
 - a Supabase account with one project on the Free plan;
 - a domain of your own, where you can add DNS records, and an account with a mail provider, such as Resend's free plan (see "Sign-in emails");
-- on your computer: Node 22 or later, pnpm, and the [Supabase CLI](https://supabase.com/docs/guides/local-development), with this repository checked out.
+- on your computer: pnpm, on Node.js 22.13 or later, with this repository checked out and `pnpm install` run in it. That brings Node.js 26 and Supabase CLI 3.5 into the checkout (see "Running locally"); Docker is not needed for these steps.
 
 Do the steps in this order. Each one says what you should see. If you see something else, stop there.
 
@@ -329,13 +338,14 @@ Do the steps in this order. Each one says what you should see. If you see someth
 1. **Find the project's region.** In the Supabase dashboard, open the project, then Project Settings > General. Note the region, for example "Southeast Asia (Singapore)", `ap-southeast-1`. You need it in step B3.
 2. **Apply the database migrations.** In a terminal, in your checkout of the repository, on the `main` branch:
    ```sh
-   supabase login
-   supabase link --project-ref <project ref>   # the ref is in the project's address: https://<project ref>.supabase.co
-   supabase migration list                     # what the hosted database has, next to what the repository has
-   supabase db push                            # asks for the database password
-   supabase migration list                     # every migration should now be listed on both sides
+   pnpm install
+   pnpm exec supabase login
+   pnpm exec supabase link --project-ref <project ref>   # the ref is in the project's address: https://<project ref>.supabase.co
+   pnpm exec supabase migration list --remote             # what the hosted database has, next to what the repository has
+   pnpm exec supabase db push --remote                    # asks for the database password, then whether to go ahead: answer yes
+   pnpm exec supabase migration list --remote             # every migration should now be listed on both sides
    ```
-   Never run `supabase config push`. It would copy the local test settings to the hosted project (threat 90).
+   Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
 3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second five rows, `refuse_account_password`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth ten rows, the eight `*_guard` policies, `items_files_guard` and `items_files_app_names`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
@@ -376,7 +386,7 @@ Decided by the owner on 9 December 2026 (USE-119, answers 2, 3, 5, 6, 9 and 10).
 Do this after the deployment above works, in this order. The trigger must be in place before the provider is on.
 
 1. **Deploy the version that has it.** Leave `GOOGLE_SIGN_IN` unset: the sign-in page shows no Google button, and `/sign-in/google` sends visitors back to the sign-in page.
-2. **Apply the migration.** `supabase db push`, then the SQL checks under "On a hosted Supabase project": the trigger query should list five rows, `google_identity_allowed` among them. If it is missing, stop here.
+2. **Apply the migration.** `pnpm exec supabase db push --remote`, then the SQL checks under "On a hosted Supabase project": the trigger query should list five rows, `google_identity_allowed` among them. If it is missing, stop here.
 3. **Set the redirect URL, then run `pnpm hosted:auth <project ref>`.** In Supabase, Authentication > URL Configuration > Redirect URLs: exactly `https://<app>/sign-in/google/callback`, and nothing else (step B5); it does nothing until Google is on. The script fails while it holds anything else. The script turns "Skip nonce check" and manual linking off and reads them back. It should end with "Every setting the script sent reads back as sent."
 4. **Create the Google Cloud project.** Sign in to [console.cloud.google.com](https://console.cloud.google.com) with your own Google account, with 2-Step Verification on. Create a project, for example "Tuckaway". No billing account is needed.
 5. **Set up the consent screen** (Google Auth Platform):
@@ -736,7 +746,7 @@ Do these after the first deployment and after any change to the settings. Use on
     3. Press it once more and cancel on Google's screen: "Google sign-in was cancelled."
     4. In the SQL editor, `select provider, count(*) from auth.identities group by 1;` should show `google` only for accounts you signed in with Google.
     5. On your phone, in the Play app, sign in with Google once. Google refuses sign-in inside a WebView; the Play app is Chrome, so it should work. If it does not, tell the team; email codes still work there.
-20. **The space for images holds at the hosted storage, and no download link opens an uncounted upload** (USE-101 and USE-130, threat 206). The limit rests on the storage service writing each file's row, with its size, in one transaction, which was checked on the local stack only (storage-api v1.48.28). This check uploads past the limit straight to storage, without the app, using your own account and a stand-in row that holds no bytes. In SQL Editor, put your account's space at the limit:
+20. **The space for images holds at the hosted storage, and no download link opens an uncounted upload** (USE-101 and USE-130, threat 206). The limit rests on the storage service writing each file's row, with its size, in one transaction, which was checked on the local stack only (storage-api v1.48.28, and v1.103.0 since USE-146). This check uploads past the limit straight to storage, without the app, using your own account and a stand-in row that holds no bytes. In SQL Editor, put your account's space at the limit:
     ```sql
     insert into storage.objects (bucket_id, name, metadata)
     select 'items', u.id || '/00000000-0000-4000-8000-000000000101.png',
@@ -844,7 +854,7 @@ Do these after the first deployment and after any change to the settings. Use on
       from pg_catalog.pg_database as d
      where d.datname = pg_catalog.current_database()
     ```
-    The local stack shows `17.6`, `en_US.UTF-8` for both collate and ctype, provider `i`, locale `en-US`, encoding `UTF8`, the fingerprint `a43be80685363e3274ecea289e3302efffa380e6df1b233ee2464a502d9ca8c8` (the same as `CHAR_TABLE_DIGEST` in `src/lib/search/words/char-table.ts`) and `false` for the last column. The hosted project runs Postgres 17.12, so expect a different version and `true` in the last column: 17.12 keeps a word of exactly 2,047 bytes (of UTF-8, counted as the word is written: the query's word is 2,047 `a`), and so does the app's cutter, while the local stack's 17.6 leaves it out; the same goes for every other kind of token, such as a number, a link or an address, and both drop longer ones (see "Word cutter in the app" in `docs/ARCHITECTURE.md`). A search can tell the difference, because each query term also finds the words it begins, so if the hosted project shows `false`, the cutter and today's hosted search differ on such words: tell the team before USE-138. The locale settings, the encoding and the fingerprint should match. Write down all eight values and tell the team. If the fingerprint differs, today's hosted search already treats some letters outside ASCII differently from the local one, and the table must be built from the hosted database's answers before USE-138.
+    The local stack shows `17.12`, `en_US.UTF-8` for both collate and ctype, provider `i`, locale `en-US`, encoding `UTF8`, the fingerprint `a43be80685363e3274ecea289e3302efffa380e6df1b233ee2464a502d9ca8c8` (the same as `CHAR_TABLE_DIGEST` in `src/lib/search/words/char-table.ts`) and `true` for the last column. The hosted project runs Postgres 17.12 too, so expect the same version and `true` in the last column: 17.12 keeps a word of exactly 2,047 bytes (of UTF-8, counted as the word is written: the query's word is 2,047 `a`), and so does the app's cutter, while earlier releases, such as the 17.6 the local stack ran until USE-146, leave it out; the same goes for every other kind of token, such as a number, a link or an address, and both drop longer ones (see "Word cutter in the app" in `docs/ARCHITECTURE.md`). A search can tell the difference, because each query term also finds the words it begins, so if the hosted project shows `false`, the cutter and today's hosted search differ on such words: tell the team before USE-138. The locale settings, the encoding and the fingerprint should match. Write down all eight values and tell the team. If the fingerprint differs, today's hosted search already treats some letters outside ASCII differently from the local one, and the table must be built from the hosted database's answers before USE-138.
 
 ### Phones
 
@@ -864,11 +874,20 @@ Do these after the first deployment and after any change to the settings. Use on
 
 Newest first.
 
+### USE-146: Node.js 26 and Supabase CLI 3, brought by the repository
+
+No migration, and nothing to apply to the hosted project.
+
+- **Vercel builds and runs the app on Node.js 26,** because `engines.node` in `package.json` says `26.x`; no setting is needed. Until the project's own setting says 26 too, each build log keeps one warning, that the Node.js Version in your Project Settings ("22.x") will not apply. To clear it, set Settings > Build and Deployment > Node.js Version to 26.x. Nothing else changes with it.
+- **After this merges, run `pnpm install` in your checkout.** It downloads Node.js 26 and Supabase CLI 3.5 into the checkout, as under "Running locally". Your shell's own Node.js and a Homebrew `supabase` stay as they are, and this repository no longer uses them. Keep your shell on Node.js 22 (see "Running locally"). `npm` and `npx` still work in the checkout; from then on, a package started there with `npx` runs on the checkout's Node.js 26.
+- **Supabase commands for the hosted project run through pnpm and need `--remote`:** `pnpm exec supabase db push --remote`, `pnpm exec supabase migration list --remote`. Supabase CLI 3 sends a command without `--remote` to the local stack, so a plain `supabase db push` would leave the hosted database as it was. Before a change to the hosted project it asks whether to go ahead: answer yes once you have checked that the project it names is yours. Check that your existing link still works with `pnpm exec supabase migration list --remote` before your next push: it should name your project. If it asks you to log in, or lists your projects for you to pick one, the link did not carry over: stop it with Ctrl-C and run the `login` and `link` lines of step A2.
+- **The local stack runs newer images:** Postgres 17.12, as on the hosted project (it was 17.6), storage 1.103.0, sign-in 2.199.0 and PostgREST 16.6. A checkout linked with `supabase link` uses the hosted project's versions of the services instead, as before. `supabase/config.toml` has the names Supabase CLI 3 asks for: `[local_smtp]` instead of `[inbucket]`, and `enabled` instead of `enable_signup` in `[auth.email]` and `[auth.sms]`. Restart a running local stack with `pnpm db:stop` and `pnpm db:start`.
+
 ### USE-130: images are shown through the app
 
 **Only the owner applies `20261210090000_images_through_the_app.sql` to the hosted project,** after `20261209080000_request_limits.sql`. It adds a storage policy, `items_files_no_download_links`, that stops every signed-in session from signing a download link for the `items` bucket, the image kind of request count (`take_image_request`, counted in units of 256 KiB), and `private.count_request_units`, of which `count_request` is now the one-unit form.
 
-**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `supabase db push`:
+**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `pnpm exec supabase db push --remote`:
 
 - **Migration first, new app after** (push, then merge): until the new app is live, the old app's thumbnails and item pictures show their placeholders, and its export fails for images, because the old app signs a link for each and the database now refuses. Nothing is lost, and this lasts the few minutes until the new deployment is live.
 - **New app first, migration after** (merge, then push): until the migration is applied, `take_image_request` does not exist, so every picture answers with a server error, and the old gap stays open meanwhile.
@@ -876,16 +895,16 @@ Newest first.
 **Recommended: push first, then merge.** Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
 
 ```sh
-git fetch origin && git switch --detach origin/use-130-images-through-the-app && supabase db push && git switch main
+git fetch origin && git switch --detach origin/use-130-images-through-the-app && pnpm exec supabase db push --remote && git switch main
 ```
 
-`supabase db push` asks for the database password and should list one migration to apply, `20261210090000_images_through_the_app.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. No Vercel setting is needed: leave `REQUEST_LIMIT_IMAGE` blank for the default of 200 units a minute and 400 a day (see "Request limits for each account"). Then run health checks 1 and 20. A week later, look at Vercel's usage page for Fast Origin Transfer and function invocations, against the estimate in docs/ARCHITECTURE.md, "Images through the app".
+`pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210090000_images_through_the_app.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. No Vercel setting is needed: leave `REQUEST_LIMIT_IMAGE` blank for the default of 200 units a minute and 400 a day (see "Request limits for each account"). Then run health checks 1 and 20. A week later, look at Vercel's usage page for Fast Origin Transfer and function invocations, against the estimate in docs/ARCHITECTURE.md, "Images through the app".
 
 ### USE-116: request limits for each account
 
 **Only the owner applies `20261209080000_request_limits.sql` to the hosted project,** after `20261209070000_file_limit.sql`. It adds the request count (`private.request_counts`, `take_request`), changes `verify_capture_token` to count a token's request in the same call, and adds `private.stop_account` and `private.restart_account`.
 
-**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `supabase db push`:
+**Whichever goes first, something fails until the other follows.** Vercel deploys `main` as soon as the pull request merges, so the order is really about when you run `pnpm exec supabase db push --remote`:
 
 - **New app first, migration after** (merge, then push): until the migration is applied, `take_request` does not exist, so search, the item page's data ("Show more", an item's text and picture), the export and every save, from the app and from capture tokens, answer with a server error. Home and the item page still load, and nothing is lost or written.
 - **Migration first, new app after** (push, then merge): until the new app is live, the old app asks `verify_capture_token` with one argument, which the migration replaced, so saving with a capture token answers with a server error. The app's own pages keep working.
@@ -893,10 +912,10 @@ git fetch origin && git switch --detach origin/use-130-images-through-the-app &&
 **Recommended: push first, then merge.** That order breaks the least: only saving with a capture token, and only until the new deployment is live. Apply the migration from the pull request's branch before it merges, without changing your own checkout, from the repository's folder on your computer:
 
 ```sh
-git fetch origin && git switch --detach origin/use-116-request-limits && supabase db push && git switch main
+git fetch origin && git switch --detach origin/use-116-request-limits && pnpm exec supabase db push --remote && git switch main
 ```
 
-`git switch --detach` checks out the branch's files without making a branch of your own, and `git switch main` takes you back; git stops before switching if your uncommitted changes would be overwritten, so commit or put them aside first. `supabase db push` asks for the database password and should list one migration to apply, `20261209080000_request_limits.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
+`git switch --detach` checks out the branch's files without making a branch of your own, and `git switch main` takes you back; git stops before switching if your uncommitted changes would be overwritten, so commit or put them aside first. `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261209080000_request_limits.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied: the team merges the pull request straight after, and Vercel deploys it within a few minutes. The defaults need no Vercel setting: leave the four `REQUEST_LIMIT_*` settings blank, or set them (see "Request limits for each account"). Then run health check 21 with a test account.
 
 ### USE-101: each account has 25 MB for images
 
@@ -907,7 +926,7 @@ select round(coalesce(sum((metadata->>'size')::bigint), 0) / 1048576.0, 1) as mb
 ```
 If it shows more than 25, nothing is deleted, but you can't save images until you delete some or raise the limit for everyone; links and notes still save. After applying and deploying, Settings > Limits shows "Space for images" with the same number. The migration also changes the shape of `private.account_limits()` (it gains `files_bytes_max`), so the README's SQL Editor step to change a limit now has three numbers; the two-number version would fail. If the migration fails with a permission error on `storage.objects` or `storage.s3_multipart_uploads`, the hosted project does not let its database owner add the triggers: nothing is applied, and the team needs another plan.
 
-**Apply the migration and deploy the new app together.** The migration makes storage refuse to sign upload links for the bucket, and the app before this change saved every image with one; the new app sends the bytes itself (decision 116). Between the two steps, image saves from the old app fail with a server error and nothing is stored; links and notes are unaffected. So deploy straight after `supabase db push`, or at a quiet moment. **Capture-token clients that upload images** must change to the new upload (see "Saving with a capture token"); old ones get 415 at the upload step. Images are now capped at 4 MB after the device makes them smaller (it was 10 MB). Then run the new health check 20.
+**Apply the migration and deploy the new app together.** The migration makes storage refuse to sign upload links for the bucket, and the app before this change saved every image with one; the new app sends the bytes itself (decision 116). Between the two steps, image saves from the old app fail with a server error and nothing is stored; links and notes are unaffected. So deploy straight after `pnpm exec supabase db push --remote`, or at a quiet moment. **Capture-token clients that upload images** must change to the new upload (see "Saving with a capture token"); old ones get 415 at the upload step. Images are now capped at 4 MB after the device makes them smaller (it was 10 MB). Then run the new health check 20.
 
 ### USE-100: a daily AI ceiling for the whole app
 
@@ -915,7 +934,7 @@ If it shows more than 25, nothing is deleted, but you can't save images until yo
 
 ### USE-119: Continue with Google
 
-Nothing changes for anyone until you turn it on: `GOOGLE_SIGN_IN` is unset, so there is no button. `supabase db push` applies `20261209050000_google_identities.sql`, and `pnpm hosted:auth` now also turns "Skip nonce check" and manual linking off; run both after deploying, then check that the trigger query lists five triggers. The redirect URL changes from your app's address (or empty) to its Google callback; `pnpm hosted:auth` fails until you change it, so set it in the dashboard first (step B5). To turn Google on, follow "Continue with Google (optional)" from its step 4.
+Nothing changes for anyone until you turn it on: `GOOGLE_SIGN_IN` is unset, so there is no button. `pnpm exec supabase db push --remote` applies `20261209050000_google_identities.sql`, and `pnpm hosted:auth` now also turns "Skip nonce check" and manual linking off; run both after deploying, then check that the trigger query lists five triggers. The redirect URL changes from your app's address (or empty) to its Google callback; `pnpm hosted:auth` fails until you change it, so set it in the dashboard first (step B5). To turn Google on, follow "Continue with Google (optional)" from its step 4.
 
 ### USE-102: each account has item limits
 
@@ -926,7 +945,7 @@ Nothing changes for anyone until you turn it on: `GOOGLE_SIGN_IN` is unset, so t
 Decided by the owner on 9 December 2026 (decision 115, which replaces decision 74). A project set up before this still holds a code expiry and an interval of 3600 seconds. Apply the change in this order:
 
 1. Run `pnpm hosted:auth <project ref>`, as under "On a hosted Supabase project". It should end with "Every setting the script sent reads back as sent.", with `smtp_max_frequency: 60`, `mailer_otp_exp: 600`, `mailer_otp_length: 10`, `rate_limit_email_sent: 20` and `rate_limit_verify: 60`.
-2. Only then run `supabase db push`, which applies `20261209020000_drop_reopen_code_window.sql`, and check that the trigger query under step A3 lists four triggers (five once `20261209050000_google_identities.sql` is applied too).
+2. Only then run `pnpm exec supabase db push --remote`, which applies `20261209020000_drop_reopen_code_window.sql`, and check that the trigger query under step A3 lists four triggers (five once `20261209050000_google_identities.sql` is applied too).
 
 If the script stops instead, for example because Supabase refuses one of the values (`rate_limit_email_sent` is the one not yet tried on a hosted project, threat 148), nothing it sent is applied: leave the migration unpushed and tell the team. The old settings then keep working as before, because the trigger that lets a second device get a code at once is still there; with the new settings that trigger does no harm either. Pushing the migration first, and then having the script refused, would leave the hour-long wait without that trigger, so a second device, and every device after "Sign out everywhere", could wait up to an hour for a code.
 

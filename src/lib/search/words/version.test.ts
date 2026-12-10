@@ -32,9 +32,9 @@ const VERSIONS: readonly { version: number; digest: string }[] = [
 /**
  * Words whose lexemes pass 2,047 bytes, because "Ⱥ" (2 bytes) lower-cases to
  * "ⱥ" (3): the cutter leaves the lexeme out and keeps its position, as
- * Postgres 17.11 and later do. Postgres 17.6, the local stack's, crashes on
- * them, so the parity test cannot judge them and they are never sent to a
- * stack; english.test.ts checks them against the source, and the digest
+ * Postgres 17.11 and later do. Earlier releases crash on them (seen on
+ * 17.6), so the parity test, which runs on any Postgres 17, never sends them
+ * to a stack; english.test.ts checks them against the source, and the digest
  * holds them so that a change to this rule is seen too.
  */
 const OVER_LIMIT_LEXEME_TEXTS = ["Ⱥ".repeat(683) + " later", "Ⱥ".repeat(1023) + "a later", "x " + "Ⱥ".repeat(700) + " hotels"];

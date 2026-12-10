@@ -98,9 +98,9 @@ export const EDGE_TEXTS: readonly string[] = [
   // "hotel" is at 1; counted in UTF-16 units or in characters it would be
   // under the limit and push "hotel" to 2. The Kelvin sign and the dotted
   // capital I lower-case to one byte, so a count after lower-casing would
-  // also add a lexeme. Postgres 17.6 drops such a word before it lower-cases
-  // it, so these are safe on the local stack; letters whose lower case is
-  // longer, such as "Ⱥ", are not.
+  // also add a lexeme. Postgres drops such a word before it lower-cases it,
+  // so these are safe on releases before 17.11 too, such as 17.6; letters
+  // whose lower case is longer, such as "Ⱥ", are not.
   "é".repeat(1023) + " hotels",
   "é".repeat(1024) + " hotels",
   "東".repeat(682) + " hotels",

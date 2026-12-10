@@ -3,8 +3,8 @@
 // letters, digits, spaces and characters of no width, and how its
 // dictionaries lower-case each one. A developer tool, run by hand:
 //
-//   supabase start
-//   node scripts/gen-char-table.mjs
+//   pnpm db:start
+//   pnpm exec node scripts/gen-char-table.mjs
 //
 // It reads no table, only the parser and the `simple` dictionary, with one
 // query over every character (about 10 seconds). tests/db/words-parity.test.ts
@@ -13,6 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import postgres from "postgres";
 
@@ -27,9 +28,16 @@ function fail(message) {
 
 let status;
 try {
-  status = execFileSync("supabase", ["status", "-o", "env"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  // The repository's Supabase CLI, through pnpm and from the repository's
+  // folder (USE-146). A `supabase` found on PATH, such as Homebrew's, can be
+  // an older CLI that cannot read supabase/config.toml.
+  status = execFileSync("pnpm", ["exec", "supabase", "status", "-o", "env"], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 } catch {
-  fail("The local Supabase stack is not running. Run `supabase start` first.");
+  fail("The local Supabase stack is not running. Run `pnpm db:start` first.");
 }
 const dbUrl = status.match(/^DB_URL="?(.*?)"?$/m)?.[1];
 if (!dbUrl || !/^postgresql:\/\/[^@]+@(127\.0\.0\.1|localhost)[:/]/.test(dbUrl)) fail("supabase status did not report a local DB_URL.");

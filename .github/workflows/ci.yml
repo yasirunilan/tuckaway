@@ -151,10 +151,41 @@ jobs:
           # Nothing here fetches or pushes again, so the token is not kept
           # where the pull request's own code runs.
           persist-credentials: false
-      - uses: supabase/setup-cli@v3
-        if: needs.secrets.outputs.database != 'false'
+      - uses: pnpm/action-setup@v6
+      # pnpm runs on this Node.js. The scripts run on the release that
+      # pnpm-lock.yaml pins (engines.runtime in package.json), which
+      # `pnpm install` downloads into node_modules.
+      - uses: actions/setup-node@v7
         with:
-          version: 2.90.0
+          node-version-file: .nvmrc
+          cache: pnpm
+      # CI's Supabase CLI is the `supabase` devDependency, which local runs use
+      # through pnpm. Given no version, setup-cli installs the one pnpm-lock.yaml
+      # pins, and stops if the npm registry's integrity for it is not the
+      # lockfile's. So an update of the devDependency, Dependabot's weekly one
+      # included, moves CI with it and needs no change here. Installed before
+      # the dependencies, so the stack starts while they install.
+      - uses: supabase/setup-cli@v3
+        id: supabase-cli
+        if: needs.secrets.outputs.database != 'false'
+      # setup-cli installs the latest CLI, with no warning, when it finds no
+      # version in the lockfile. Stop the job instead. `pnpm install
+      # --frozen-lockfile` fails unless package.json's exact version is the
+      # locked one (tests/tool-versions.test.ts runs this script).
+      - name: Check that the Supabase CLI is the locked one
+        if: needs.secrets.outputs.database != 'false'
+        env:
+          INSTALLED: ${{ steps.supabase-cli.outputs.version }}
+        run: |
+          locked=$(jq -r '.devDependencies.supabase' package.json)
+          if ! [[ $locked =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error title=No exact Supabase CLI version::The supabase devDependency in package.json must be one exact version, such as 3.5.0, not $locked."
+            exit 1
+          fi
+          if [ "$INSTALLED" != "$locked" ]; then
+            echo "::error title=Not the locked Supabase CLI::setup-cli installed version '$INSTALLED', not $locked from pnpm-lock.yaml."
+            exit 1
+          fi
       # Starts only what test:db and test:built use: the database, the API
       # gateway (kong), sign-in (gotrue), the REST API (postgrest), storage, and
       # the mail catcher (mailpit) that the tests read sign-in emails from.
@@ -166,11 +197,6 @@ jobs:
         background: true
         timeout-minutes: 10
         run: supabase start --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck

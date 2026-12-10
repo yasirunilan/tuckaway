@@ -176,7 +176,7 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
   it("has the database's character classes and lower-case map", async () => {
     const [check] = await sql.unsafe(CHAR_TABLE_CHECK_SQL);
     const ours = createHash("sha256").update(charTableRows().join(",")).digest("hex");
-    expect(ours, "char-table.ts does not match its own digest. Run node scripts/gen-char-table.mjs.").toBe(CHAR_TABLE_DIGEST);
+    expect(ours, "char-table.ts does not match its own digest. Run pnpm exec node scripts/gen-char-table.mjs.").toBe(CHAR_TABLE_DIGEST);
     if (check.char_table_digest !== CHAR_TABLE_DIGEST) {
       // Name the characters, so the change can be judged before the table is rebuilt.
       const theirs = (await sql.unsafe(CHAR_ROWS_SQL)).map((r) => `${r.c}:${r.flags}:${r.lower}`);
@@ -185,7 +185,7 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       const changed = [...theirs.filter((r) => !app.has(r)).map((r) => `Postgres ${r}`), ...[...app].filter((r) => !pg.has(r)).map((r) => `app ${r}`)];
       expect.fail(
         `The stack's character tables differ from char-table.ts (${changed.length} rows, first: ${changed.slice(0, 20).join(", ")}). ` +
-          "Run node scripts/gen-char-table.mjs and raise TOKENIZER_VERSION.",
+          "Run pnpm exec node scripts/gen-char-table.mjs and raise TOKENIZER_VERSION.",
       );
     }
     expect(check.char_table_digest).toBe(CHAR_TABLE_DIGEST);
