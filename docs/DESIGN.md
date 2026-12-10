@@ -2128,7 +2128,7 @@ Stitch: Import - Finished with failures.
 | Batch not analyzed, instead of the block (crossed-eye note) | Not analyzed. They're in your list now; search won't find them. |
 
 - "Try 9 again" uploads only the failed files that can succeed (connection, server, refused), with their own item ids. Wrong type and too large are not retried. The page returns to Running.
-- "Done" and "Go to your items" go home and drop the device's record of this import, as the architect's plan asks. "Import more" drops it and shows Start.
+- "Done" and "Go to your items" go home and drop the device's record of this import, as the architect's plan asks. "Import more" drops it and shows Start. After "Done" or "Go to your items", Import opens on Start next time, even while the app still keeps the page (USE-149). A summary left any other way (the wordmark, Back, a link) shows again as it was while the app keeps the page.
 - The Reading counts come from the server's check every 30 seconds while the page is open (the architect's plan). Read failures show as "Couldn't read"; those items are ordinary failed items on home, with "Try again" on their item page.
 - When any wrong-type failure is in the list, one note under "Can't be imported" (info icon): "Photos saved as HEIC, as iPhones do by default, can't be imported. Screenshots can."
 - **A count of 1 (USE-82).** Every counted string on the import page takes the singular for 1: "Importing 1 screenshot", "1 screenshot imported", "The other 1 wasn't imported.", "1 couldn't be imported. It is listed below." (and the same after "can't"), "1 of 2 is saved and stays in Tuckaway." when leaving, and "1 of 3 images was saved on 6 Dec." for an interrupted import. "None of the 1 images…" becomes "The 1 image couldn't be saved. It is listed below.", and "All 1 are read." becomes "The 1 image is read." (on screen and when announced). On "Continue your last import", with one image that wasn't in it, the switch's helper is "It joins this import and follows its choice: analyzed." and the note when it can't join ends "Import it on its own afterwards."
@@ -2188,7 +2188,7 @@ Stitch: Import - Finished with failures.
 
 Stitch: Import - Interrupted import found, and Import - Continue last import.
 
-Opening `/import` when this device holds an unfinished import of the signed-in account (any file not saved, not failed for good), unless the app still keeps the page that ran it, which then shows as it was left (USE-149):
+Opening `/import` when this device holds an unfinished import of the signed-in account (any file not saved, not failed for good). The app keeps the last few pages, hidden, and shows the same page again on Back, Forward or a link (USE-149). Such a page shows as it was left while it holds the person's place: images chosen, or an import running, paused or showing its summary. Otherwise it reads the device's record again, as on arrival, and shows this screen: on Start, on this screen, after an import a limit stopped, and after "Done" or "Go to your items":
 
 | Element | Text |
 |---|---|
@@ -2304,6 +2304,7 @@ Screen readers must hear progress without being flooded. One polite status regio
 ### Focus
 
 - On arrival, focus goes to the `h1` (tabindex -1, no visible outline), as on the share page.
+- Shown again by Back, Forward or a link: focus goes to the `h1`, as on arrival (USE-149).
 - After the picker returns files, focus goes to the summary line ("400 images chosen") so it is read. Cancelled picker: focus returns to the button that opened it.
 - Start, Retry and "Import 257 images": focus goes to the `h1` "Importing 400 screenshots".
 - Pause, Resume, Try now and a connection change: focus stays on the first button, whose label changes.
