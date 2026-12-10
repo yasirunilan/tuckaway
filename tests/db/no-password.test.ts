@@ -79,6 +79,7 @@ function refusal(result: { error: { status?: number; code?: string; message: str
 // Each refusal as the sign-in service gives it with these settings. A 500
 // from the trigger carries no code.
 const TOO_SHORT = { status: 422, code: "weak_password", message: "Password should be at least 73 characters." };
+const TOO_LONG = { status: 400, code: "validation_failed", message: "Password cannot be longer than 72 characters" };
 const NO_SMS = { status: 422, code: "unknown", message: "Tuckaway accounts do not use phone numbers." };
 const CREATE_REFUSED = { status: 500, code: undefined, message: "Database error creating new user" };
 const UPDATE_REFUSED = { status: 500, code: undefined, message: "Error updating user" };
@@ -163,13 +164,20 @@ describe("the service key", () => {
     expect(allowed.error).toBeNull();
   });
 
-  it("cannot make an account with a password", async () => {
+  // Since sign-in service v2.199.0 (Supabase CLI 3.5's, and the hosted
+  // project's) this call checks the length as the others do, so no password
+  // of any length gets as far as the trigger; v2.188 did not check it here and
+  // the trigger answered with a 500. The trigger itself is tested below, with
+  // writes straight to the table.
+  it.each([
+    ["too short", 36, TOO_SHORT],
+    ["too long", 73, TOO_LONG],
+  ])("cannot make an account with a password %s", async (_what, length, expected) => {
     const email = `withpassword-${randomUUID()}@example.test`;
-    const refused = await admin.auth.admin.createUser({ email, password: randomUUID(), email_confirm: true });
+    const refused = await admin.auth.admin.createUser({ email, password: randomBytes(length).toString("base64").slice(0, length), email_confirm: true });
     // Cleaned up before any check, so that a regression cannot leave the account on a shared stack.
     if (refused.data.user) created.push(refused.data.user.id);
-    // The length is not checked on this call. The trigger refuses it, so the service answers 500.
-    expect(refusal(refused)).toEqual(CREATE_REFUSED);
+    expect(refusal(refused)).toEqual(expected);
     const rows = await sql`select count(*)::int as n from auth.users where email = ${email}`;
     expect(rows[0].n).toBe(0);
   });
