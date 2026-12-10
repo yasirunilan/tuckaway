@@ -57,7 +57,6 @@ import { useSave } from "../save-provider";
 // address or file name of saved content is drawn, announced or put in an
 // attribute. The only file names shown are the export's own.
 
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 /** Counts are redrawn at most this often while a part builds; a change of phase is drawn at once. */
@@ -71,7 +70,7 @@ function newRun(owner: string): ExportRun {
     plan: (signal) => fetchPlan(fetcher, owner, signal),
     items: (asOf, cursor, signal) => fetchItems(fetcher, owner, asOf, cursor, signal),
     links: (ids, signal) => fetchLinks(fetcher, owner, ids, signal),
-    download: (link, bytes, signal) => downloadImage(fetcher, link, bytes, STORAGE_BASE, signal),
+    download: (link, bytes, signal) => downloadImage(fetcher, link, bytes, signal),
     session: () => checkExportSession(fetcher, owner),
     sleep: (ms, signal) =>
       new Promise((resolve) => {
@@ -293,7 +292,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         focusHeading();
         break;
       case "slowed":
-        alarm(exportStoppedView(current.sent.parts, current.slowDown).alert);
+        alarm(exportStoppedView(current.sent.parts, current.slowDown, {}, current.limit).alert);
         focusHeading();
         break;
       case "stopped":
@@ -721,7 +720,7 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
       );
     case "slowed": {
       // Too many requests today (USE-116): everything held is let go, as at the weekly limit.
-      const view = exportStoppedView(state.sent.parts, state.slowDown);
+      const view = exportStoppedView(state.sent.parts, state.slowDown, {}, state.limit);
       return (
         <>
           <StatusLine icon={<PauseCircleIcon size={20} />} tone="pending">

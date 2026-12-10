@@ -3,8 +3,8 @@ import { parseBudgetStatus } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
+import { safeImageRoute } from "./image-url";
 import type { ItemsPage, ListItem } from "./summary";
-import { safeStorageUrl } from "./url";
 
 // "Show more", from the browser. The reply is checked field by field before
 // it reaches the list, so the list only ever holds the shapes it draws.
@@ -16,7 +16,7 @@ const STATUSES = ["pending", "ready", "failed"];
 const TIMEOUT_MS = 15_000;
 
 /** One row of a reply, checked field by field, or null when it is not a row. Search results are read with it too. */
-export function toItem(value: unknown, storageBase: string): ListItem | null {
+export function toItem(value: unknown): ListItem | null {
   if (value === null || typeof value !== "object") return null;
   const item = value as Record<string, unknown>;
   if (typeof item.id !== "string" || typeof item.title !== "string" || typeof item.createdAt !== "string") return null;
@@ -30,8 +30,8 @@ export function toItem(value: unknown, storageBase: string): ListItem | null {
     site: typeof item.site === "string" ? item.site : null,
     notAnalyzed: item.notAnalyzed === true,
     createdAt: item.createdAt,
-    // An image is loaded only from this app's own storage.
-    thumbUrl: safeStorageUrl(item.thumbUrl, storageBase),
+    // A picture is loaded only from its own item's image route.
+    thumbUrl: safeImageRoute(item.thumbUrl, item.id),
   };
 }
 
@@ -53,7 +53,7 @@ export type MoreResult =
  * has become someone else's, and the reply is checked for the same account
  * before a single row is handed on. Never throws.
  */
-export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: string, owner: string): Promise<MoreResult> {
+export async function fetchMore(fetcher: Fetcher, cursor: string, owner: string): Promise<MoreResult> {
   try {
     const response = await fetcher(`/api/items?cursor=${encodeURIComponent(cursor)}`, {
       headers: { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner },
@@ -74,7 +74,7 @@ export async function fetchMore(fetcher: Fetcher, cursor: string, storageBase: s
     if (!Array.isArray(body.items)) return null;
     const items: ListItem[] = [];
     for (const value of body.items) {
-      const item = toItem(value, storageBase);
+      const item = toItem(value);
       if (!item) return null;
       items.push(item);
     }

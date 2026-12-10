@@ -35,7 +35,6 @@ import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useReturnFoc
 
 import { useSave } from "./save-provider";
 
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const BOX_ID = "search-box";
 const LABEL = "Search everything you've saved";
 const NO_ITEMS: SearchItem[] = [];
@@ -89,7 +88,7 @@ function useSearch(owner: string, initial?: SearchState): Search {
       const own = { clock };
       flight.current = own;
       dispatch({ type: "start", query });
-      void fetchSearch((input, init) => fetch(input, init), query, STORAGE_BASE, owner, new AbortController().signal).then((result) => {
+      void fetchSearch((input, init) => fetch(input, init), query, owner, new AbortController().signal).then((result) => {
         clearTimeout(clock);
         if (flight.current === own) flight.current = null;
         if (result !== null && typeof result === "object" && "slowDown" in result) {

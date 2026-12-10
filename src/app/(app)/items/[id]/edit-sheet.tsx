@@ -32,7 +32,6 @@ import { correctItem, type Fetcher } from "@/lib/items/detail-client";
 // hidden "Remove " and the tag as text inside the button.
 
 const browserFetch: Fetcher = (input, init) => fetch(input, init);
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
@@ -163,7 +162,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
     }
     working.current = true;
     setSheet(step.sheet);
-    const answer = await correctItem(browserFetch, item.id, STORAGE_BASE, owner, step.change);
+    const answer = await correctItem(browserFetch, item.id, owner, step.change);
     working.current = false;
     switch (answer.result) {
       case "saved":

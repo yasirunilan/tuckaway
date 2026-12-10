@@ -76,12 +76,14 @@ export default defineConfig({
           // The endpoints' tests send far more requests in a minute than a
           // person does, so each account's request limits (USE-116) are set
           // out of their way here. tests/db/request-limits.test.ts sets its
-          // own, low, limits and tests them.
+          // own, low, limits and tests them, and tests/db/image-route.test.ts
+          // its own image limit.
           env: {
             REQUEST_LIMIT_SEARCH: "9999999/9999999",
             REQUEST_LIMIT_EXPORT: "9999999/9999999",
             REQUEST_LIMIT_ITEM: "9999999/9999999",
             REQUEST_LIMIT_CAPTURE: "9999999/9999999",
+            REQUEST_LIMIT_IMAGE: "9999999/9999999",
           },
         },
       },

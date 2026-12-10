@@ -8,7 +8,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { Downloaded, DownloadFailure, ExportPlan, LinksResult, Result, SessionVerdict } from "./client";
 import type { ExportRow } from "./record";
 import { createExportRun, RETRY_WAITS_MS, shareDone, type ExportRun, type ExportState, type RunDeps } from "./run";
-import { sniffImage } from "./sniff";
+import { sniffImage } from "@/lib/images/sniff";
 import { crc32 } from "./zip";
 
 const folder = mkdtempSync(path.join(tmpdir(), "export-run-"));
@@ -477,6 +477,35 @@ describe("the export turned away for the account's request limits (USE-116)", ()
     const stopped = await until(h.run, "slowed");
     expect(stopped.phase === "slowed" && stopped.slowDown).toEqual(slowDown(9000));
     expect(stopped.phase === "slowed" && stopped.sent.parts).toBe(0);
+    expect(stopped.phase === "slowed" && stopped.limit).toBe("exporting");
+    expect(h.sleeps).toEqual([]);
+  });
+
+  // USE-130: each image is a request to the image route, counted against the image limit.
+  it("waits a minute's image refusal out without spending a try, and fetches that image again", async () => {
+    const h = harness();
+    let refusals = 1;
+    const image: Downloaded = { blob: new Blob([PNG]), crc: crc32(PNG), bytes: PNG.length, sniffed: sniffImage(PNG) };
+    h.set.download = () => (refusals-- > 0 ? { slowDown: slowDown(20) } : image);
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    expect(h.sleeps).toEqual([20_000]);
+    expect(ready.phase === "part_ready" && ready.failedIds).toEqual([]);
+    // The refused image was fetched again: three downloads for two images.
+    expect(h.downloads).toHaveLength(3);
+  });
+
+  it("stops for the day on an image refusal, naming the image limit", async () => {
+    const h = harness();
+    h.set.download = () => ({ slowDown: slowDown(9000) });
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const stopped = await until(h.run, "slowed");
+    expect(stopped.phase === "slowed" && stopped.limit).toBe("images");
+    expect(stopped.phase === "slowed" && stopped.slowDown).toEqual(slowDown(9000));
     expect(h.sleeps).toEqual([]);
   });
 });

@@ -5,7 +5,6 @@ import { after } from "next/server";
 import { getUser } from "@/lib/auth/session";
 import { takeSessionRequest } from "@/lib/limits/requests";
 import { cookieSessionEnded } from "@/lib/auth/session-live";
-import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
 import type { SearchDeps } from "./handlers";
@@ -21,7 +20,6 @@ export const searchDeps: SearchDeps = {
   },
   takeRequest: takeSessionRequest,
   meaning: () => meaningFromEnv(),
-  storageBase: () => supabaseEnv().url,
   log: createSearchLogger(),
   now: Date.now,
   // A request that failed because the session ended answers "signed out", not 500.

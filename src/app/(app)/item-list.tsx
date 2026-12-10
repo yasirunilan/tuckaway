@@ -26,8 +26,6 @@ import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
 
-const STORAGE_BASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-
 // The times on screen are refreshed twice a minute. The first render in the
 // browser repeats the server's clock and time zone, so the two agree, and the
 // device's own take over straight after.
@@ -201,7 +199,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
     if (!list.nextCursor || list.more === "loading") return;
     clearDeletedNotice();
     setHeld((current) => setMore(listFor(current, owner, initial), owner, "loading"));
-    const page = await fetchMore((input, init) => fetch(input, init), list.nextCursor, STORAGE_BASE, owner);
+    const page = await fetchMore((input, init) => fetch(input, init), list.nextCursor, owner);
     if (page === "account_changed") {
       // Nothing from the reply is kept, and everything on screen goes.
       dispatch({ type: "account_changed" });

@@ -13,7 +13,7 @@ const PRODUCTION =
   "default-src 'self'; " +
   `script-src 'self' 'nonce-${NONCE}' 'strict-dynamic'; ` +
   "style-src 'self'; " +
-  `img-src 'self' blob: ${STORAGE}; ` +
+  "img-src 'self' blob:; " +
   `connect-src 'self' ${STORAGE}; ` +
   "font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'self'; " +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -64,10 +64,10 @@ describe("the production policy", () => {
     expect(without).toBe(PRODUCTION.replaceAll(` ${STORAGE}`, ""));
   });
 
-  it("puts the storage origin in img-src and connect-src only", () => {
+  it("puts the Supabase origin in connect-src only: no picture loads from storage (USE-130)", () => {
     const parsed = directives(PRODUCTION);
     const holding = [...parsed].filter(([, sources]) => sources.includes(STORAGE)).map(([name]) => name);
-    expect(holding).toEqual(["img-src", "connect-src"]);
+    expect(holding).toEqual(["connect-src"]);
   });
 
   it("refuses a nonce that is not base64 of at least 16 bytes, so a nonce cannot add a source", () => {
@@ -85,7 +85,7 @@ describe("the development policy", () => {
     expect(Object.fromEntries(changed)).toEqual({
       "script-src": ["'self'", `'nonce-${NONCE}'`, "'strict-dynamic'", "'unsafe-eval'"],
       "style-src": ["'self'", "'unsafe-inline'"],
-      "img-src": ["'self'", "blob:", "data:", STORAGE],
+      "img-src": ["'self'", "blob:", "data:"],
     });
     expect([...dev.keys()]).toEqual([...prod.keys()]);
   });

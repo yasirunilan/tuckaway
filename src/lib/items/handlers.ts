@@ -15,10 +15,10 @@ export type ItemsDeps = {
   /**
    * Count this request against the account's limits for the item page's
    * data (USE-116), with the caller's own client: "Show more", the item, its
-   * whole text and its picture's link. Edits and deletes are not counted.
+   * whole text. Pictures are counted on their own, in units (USE-130).
+   * Edits and deletes are not counted.
    */
   takeRequest: TakeRequest;
-  storageBase(): string;
   log(line: string): void;
   /** The caller's daily AI ceiling, read with their own client (USE-38). Null when it could not be read. Never throws. */
   budget(supabase: SupabaseClient): Promise<BudgetStatus | null>;
@@ -84,7 +84,7 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
     const cursor = given.length === 1 ? decodeCursor(given[0]) : null;
     if (given.length === 1 && !cursor) return refuse(400, "invalid_cursor");
 
-    const page = await listItems(who.supabase, who.userId, cursor, deps.storageBase());
+    const page = await listItems(who.supabase, who.userId, cursor);
     // Whether reading is paused matters only while something waits, so the
     // ceiling is read only then. The caller's own figure and nothing else.
     const budget = page.items.some((item) => item.status === "pending") ? await deps.budget(who.supabase) : null;

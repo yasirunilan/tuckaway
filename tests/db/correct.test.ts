@@ -296,7 +296,7 @@ describe("another account's items", () => {
     expect((await found(b.client, secretTag)).map((hit) => hit.id)).toEqual([bItem]);
     expect(await found(a.client, secretTitle)).toEqual([]);
     expect(await found(a.client, secretTag)).toEqual([]);
-    const home = await listItems(a.client, a.id, null, local.url, 200);
+    const home = await listItems(a.client, a.id, null, 200);
     expect(JSON.stringify(home)).not.toMatch(new RegExp(`${secretTitle}|${secretTag}`));
     expect((await ask("GET", a, bItem)).status).toBe(404);
     const exported = await readItemsPage(a.client, a.id, new Date().toISOString(), null);
@@ -518,7 +518,7 @@ describe("search after a correction", () => {
     const id = await note(a, { content: { title: `AI ${marker}` } });
     expect(await correct(a.client, id, { title: `Owner ${marker}` })).toBe("saved");
     expect((await found(a.client, marker)).find((hit) => hit.id === id)?.title).toBe(`Owner ${marker}`);
-    const home = await listItems(a.client, a.id, null, local.url, 200);
+    const home = await listItems(a.client, a.id, null, 200);
     expect(home.items.find((row) => row.id === id)?.title).toBe(`Owner ${marker}`);
   });
 });

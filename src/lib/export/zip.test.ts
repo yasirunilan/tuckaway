@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { sniffImage } from "./sniff";
+import { sniffImage } from "@/lib/images/sniff";
 import { crc32, createZipWriter, isEntryName, ZipNameError, ZipTooLargeError } from "./zip";
 
 // The zip is read back by an independent reader, Info-ZIP's `unzip`, which

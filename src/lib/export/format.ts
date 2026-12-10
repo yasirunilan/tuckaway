@@ -1,5 +1,5 @@
 import type { ExportRecord } from "./record";
-import type { Sniffed } from "./sniff";
+import type { Sniffed } from "@/lib/images/sniff";
 
 // The fixed files of an export and their names (USE-46). The format is also
 // described in README.md, "Exporting everything"; README_TEXT below is the

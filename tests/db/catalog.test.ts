@@ -194,6 +194,8 @@ describe("the rest of the schema", () => {
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer, p_strong_similarity double precision", definer: false },
     { name: "session_state", arguments: "", definer: false },
+    // USE-130: the image route's count, in units, for auth.uid() only (tests/db/image-route.test.ts).
+    { name: "take_image_request", arguments: "p_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
     { name: "take_request", arguments: "p_kind text, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
@@ -461,7 +463,7 @@ describe("the rest of the schema", () => {
   // every command. Written with `(select ...)` so it runs once per statement,
   // not per row. USE-28 adds the one other restrictive policy: a signed-in
   // user's insert must use a name the app makes (tests/db/orphan-files.test.ts).
-  it("refuses an ended or email-code session's token in storage, for every command, with exactly one restrictive session policy beside the app-names rule", async () => {
+  it("refuses an ended or email-code session's token in storage, for every command, with exactly one restrictive session policy beside the app-names rule and the no-download-links rule", async () => {
     const policies = await sql`
       select policyname, cmd, roles::text[] as roles, qual, with_check
       from pg_policies where schemaname = 'storage' and tablename = 'objects' and permissive = 'RESTRICTIVE' order by policyname`;
@@ -475,6 +477,14 @@ describe("the rest of the schema", () => {
           "((bucket_id <> 'items'::text) OR (name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(jpg|png|webp)$'::text))",
       },
       { policyname: "items_files_guard", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
+      // USE-130: no session signs a download link for the items bucket (tests/db/image-route.test.ts).
+      {
+        policyname: "items_files_no_download_links",
+        cmd: "SELECT",
+        roles: ["authenticated"],
+        qual: "((bucket_id <> 'items'::text) OR ((COALESCE(current_setting('storage.operation'::text, true), ''::text) <> ALL (ARRAY['storage.object.sign'::text, 'storage.object.sign_many'::text])) AND (NOT ((COALESCE(current_setting('request.method'::text, true), ''::text) = 'POST'::text) AND (COALESCE(current_setting('request.path'::text, true), ''::text) ~~ '%/object/sign/%'::text)))))",
+        with_check: null,
+      },
     ]);
   });
 });

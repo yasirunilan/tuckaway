@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Activity, createElement, StrictMode, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { ItemDetail } from "@/lib/items/detail";
 
@@ -193,16 +193,98 @@ describe('"Show all" on text with more to load', () => {
   it("moves focus to the day's line when the picture's Try again is taken away (fix round 2)", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
-    // No first link: the page asks for one by itself, which fails, and offers Try again.
-    draw(detail({ kind: "image", status: "ready", image: { url: null } }));
+    // The simulated page loads no picture, so it has failed before the page's
+    // script runs; the page checks once by itself, which fails, and offers Try again.
+    draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
     await network.answer(new Response("down", { status: 500 }));
     const again = screen.getByRole("button", { name: "Try again to show the image" });
     again.focus();
     await user.keyboard("{Enter}");
     await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
     expect(again.isConnected).toBe(false);
-    const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /).closest("p");
+    const line = screen.getByText(/^You've reached today's limit for loading images\. It works again from /).closest("p");
     expect(document.activeElement).toBe(line);
+  });
+
+  it("asks the image route why a picture failed, once, and draws the picture again when it would be served (USE-130)", async () => {
+    const network = heldFetch();
+    // The simulated page loads no picture, so it has failed before the page's script runs.
+    draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+    // No <img> while the route is asked, so the picture is not requested twice.
+    expect(document.querySelector("img")).toBeNull();
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    const [address, init] = network.stub.mock.calls[0];
+    expect(address).toBe(`/api/items/${ID}/image`);
+    expect(new Headers(init?.headers).get("x-tuckaway-account")).toBe(OWNER);
+    expect(init?.cache).toBe("no-store");
+    await network.answer(new Response(new Uint8Array([0x89, 0x50]), { status: 200, headers: { "content-type": "image/png" } }));
+    // Drawn from the bytes that answer brought, so it is not downloaded, or counted, twice (fix round 1).
+    const again = document.querySelector("img");
+    expect(again?.getAttribute("src")).toMatch(/^blob:/);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    // A second failure is the failed state, with no further request by itself.
+    await act(async () => void again!.dispatchEvent(new Event("error")));
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Couldn't show this image.")).toBeTruthy();
+  });
+
+  it("shows the picture's block as signed out when the route says the session has ended", async () => {
+    const network = heldFetch();
+    draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+    await network.answer(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }));
+    expect(screen.queryByText("Couldn't show this image.")).toBeNull();
+    expect(screen.getByText("You've been signed out. Sign in again to continue.")).toBeTruthy();
+    // Nothing was offered before, so nothing is offered now.
+    expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
+  });
+
+  // Fix round 1: the button stays in place while the page asks, marked busy,
+  // so focus never drops to the page, whatever the answer.
+  describe("focus after the picture's Try again", () => {
+    async function pressTryAgain() {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+      // The check made by itself fails, and offers Try again.
+      await network.answer(new Response("down", { status: 500 }));
+      const button = screen.getByRole("button", { name: "Try again to show the image" });
+      button.focus();
+      await user.keyboard("{Enter}");
+      // Asking: the same button, marked busy, still focused, and no second request on another press.
+      expectBusy(button, "Try again");
+      await user.keyboard("{Enter}");
+      expect(network.stub).toHaveBeenCalledTimes(2);
+      return { button, network };
+    }
+
+    it.each([
+      ["a minute's refusal", () => Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }), "Too many requests at once. Wait a minute, then try again."],
+      ["not found", () => Response.json({ error: "not_found", message: "There is nothing at this address." }, { status: 404 }), "Couldn't show this image."],
+      ["a server error", () => new Response("down", { status: 500 }), "Couldn't show this image."],
+      ["signed out", () => Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }), "You've been signed out. Sign in again to continue."],
+    ])("keeps it on the button after %s", async (_what, answer, words) => {
+      const { button, network } = await pressTryAgain();
+      await network.answer(answer());
+      expect(button.isConnected).toBe(true);
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-disabled")).toBeNull();
+      expect(screen.getByText(words)).toBeTruthy();
+    });
+
+    it("moves it to View full size when the picture now loads, which the press's own answer brought", async () => {
+      const { button, network } = await pressTryAgain();
+      await network.answer(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { "content-type": "image/png" } }));
+      const picture = document.querySelector("img");
+      expect(picture?.getAttribute("src")).toMatch(/^blob:/);
+      // Until the picture is drawn the button stays, busy, with focus.
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => void picture!.dispatchEvent(new Event("load")));
+      expect(button.isConnected).toBe(false);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "View full size" }));
+      // Two requests in all: the check by itself and the press. The picture was not fetched a third time.
+      expect(network.stub).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("keeps the button, and focus on it, for a minute's refusal", async () => {
@@ -215,6 +297,164 @@ describe('"Show all" on text with more to load', () => {
     await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }));
     expect(document.activeElement).toBe(button);
     expect(screen.getByText("Too many requests at once. Wait a minute, then try again.")).toBeTruthy();
+  });
+});
+
+// Fix round 2 of PR #121, from QA's test at 40c0e29: the router keeps a page
+// that is left hidden in <Activity>, and React runs effect clean-ups when it
+// hides it. The picture a check brought must survive leaving and coming back,
+// and every `blob:` address made for it must be let go, once, when nothing
+// can use it any more.
+describe("the picture's blob: address", () => {
+  const PNG = () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]), { status: 200, headers: { "content-type": "image/png" } });
+  const IMAGE = detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } });
+  const screenOf = () => createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: IMAGE }));
+  const page = (mode: "visible" | "hidden", strict = false) => {
+    // The children go in as an argument; the props type counts only those written in the props.
+    const kept = createElement(Activity, { mode } as ActivityProps, screenOf());
+    return strict ? createElement(StrictMode, null, kept) : kept;
+  };
+  const picture = () => document.querySelector<HTMLImageElement>('img[alt="Saved image"]');
+  const live = () => made.filter((address) => !revoked.includes(address));
+  // Lets the page take in a show or a hide.
+  const settle = () => act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+
+  let made: string[];
+  let revoked: string[];
+  let createAddress: MockInstance<typeof URL.createObjectURL>;
+  beforeEach(() => {
+    made = [];
+    revoked = [];
+    const create = URL.createObjectURL.bind(URL);
+    createAddress = vi.spyOn(URL, "createObjectURL").mockImplementation((bytes) => {
+      const address = create(bytes);
+      made.push(address);
+      return address;
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation((address) => void revoked.push(address));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The simulated page loads no picture, so the page checks once by itself, and the answer's bytes are drawn. */
+  async function drawnFromBytes(strict = false) {
+    const network = heldFetch();
+    const view = render(page("visible", strict));
+    await network.answer(PNG());
+    // From here the <img> has drawn its picture, as a browser's would.
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(160);
+    await act(async () => void picture()!.dispatchEvent(new Event("load")));
+    expect(made).toHaveLength(1);
+    expect(picture()?.getAttribute("src")).toBe(made[0]);
+    return { view, network };
+  }
+
+  it("is let go when the page goes away", async () => {
+    const { view } = await drawnFromBytes();
+    view.unmount();
+    expect(revoked).toEqual([made[0]]);
+  });
+
+  it("is let go while the page is hidden, and made again from the same bytes when Back shows it, with no new request", async () => {
+    const { view, network } = await drawnFromBytes();
+    const element = picture();
+    view.rerender(page("hidden"));
+    await settle();
+    expect(revoked).toEqual([made[0]]);
+    expect(live()).toEqual([]);
+
+    view.rerender(page("visible"));
+    await settle();
+    expect(made).toHaveLength(2);
+    expect(createAddress.mock.calls[1][0]).toBe(createAddress.mock.calls[0][0]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    // The same element takes the new address, so the picture on screen is not drawn from scratch.
+    expect(picture()).toBe(element);
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+    expect(live()).toEqual([made[1]]);
+
+    // "View full size" draws the live address in its own <img>.
+    await act(async () => void screen.getByRole("button", { name: "View full size" }).click());
+    expect(document.querySelector("dialog img")?.getAttribute("src")).toBe(made[1]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+  });
+
+  it("is made for no page that went away while the check was on its way", async () => {
+    const network = heldFetch();
+    const view = render(page("visible"));
+    view.unmount();
+    await network.answer(PNG());
+    expect(made).toEqual([]);
+  });
+
+  it("is not made while the page is hidden during the check, and is made once it is shown, from that one answer", async () => {
+    const network = heldFetch();
+    const view = render(page("visible"));
+    view.rerender(page("hidden"));
+    await settle();
+    await network.answer(PNG());
+    expect(made).toEqual([]);
+
+    view.rerender(page("visible"));
+    await settle();
+    expect(made).toHaveLength(1);
+    expect(picture()?.getAttribute("src")).toBe(made[0]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(revoked).toEqual(made);
+  });
+
+  it("is let go when Try again brings new bytes", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { network } = await drawnFromBytes();
+    // The picture fails after all: the failed state, and Try again.
+    await act(async () => void picture()!.dispatchEvent(new Event("error")));
+    await user.click(screen.getByRole("button", { name: "Try again to show the image" }));
+    await network.answer(PNG());
+    expect(made).toHaveLength(2);
+    expect(revoked).toEqual([made[0]]);
+    expect(picture()?.getAttribute("src")).toBe(made[1]);
+  });
+
+  it("is only ever one at a time, and each is let go once, over several visits", async () => {
+    const { view } = await drawnFromBytes();
+    for (let visit = 0; visit < 3; visit += 1) {
+      view.rerender(page("hidden"));
+      await settle();
+      expect(live()).toEqual([]);
+      view.rerender(page("visible"));
+      await settle();
+      expect(live()).toEqual([made.at(-1)]);
+      expect(picture()?.getAttribute("src")).toBe(made.at(-1));
+    }
+    view.unmount();
+    expect(made).toHaveLength(4);
+    expect(revoked).toEqual(made);
+  });
+
+  it("is let go in Strict Mode too, which runs effects twice when the page mounts and when it is shown", async () => {
+    const { view, network } = await drawnFromBytes(true);
+    view.rerender(page("hidden", true));
+    await settle();
+    expect(live()).toEqual([]);
+    view.rerender(page("visible", true));
+    await settle();
+    expect(live()).toHaveLength(1);
+    expect(picture()?.getAttribute("src")).toBe(live()[0]);
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(live()).toEqual([]);
+    expect(new Set(revoked).size).toBe(revoked.length);
+  });
+
+  it.each(["image/svg+xml", "text/html", "image/gif", "application/octet-stream", ""])("is never made from a reply typed %j: only JPEG, PNG and WebP are drawn from bytes", async (type) => {
+    const network = heldFetch();
+    render(page("visible"));
+    await network.answer(new Response(new Uint8Array([0x3c, 0x73, 0x76, 0x67]), { status: 200, headers: type ? { "content-type": type } : {} }));
+    expect(made).toEqual([]);
+    expect(picture()).toBeNull();
+    expect(screen.getByText("Couldn't show this image.")).toBeTruthy();
   });
 });
 

@@ -156,17 +156,30 @@ const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
 
 function Thumbnail({ item }: { item: ListItem }) {
   const [broken, setBroken] = useState(false);
+  const image = useRef<HTMLImageElement>(null);
   const Icon = KIND_ICON[item.kind];
+
+  useEffect(() => {
+    // The server-drawn picture can fail before the page's script is running,
+    // for example on a quick 429 from the image route (USE-130), and then no
+    // error event arrives here: without this the browser's broken-image icon
+    // would show instead of the placeholder. A lazy picture not yet asked for
+    // is not `complete`, and is left to its own events.
+    const element = image.current;
+    if (element?.complete && element.naturalWidth === 0) setBroken(true);
+  }, []);
+
   return (
     // Sized in px: a thumbnail does not grow with the text size.
     <span className="relative flex size-[56px] shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">
       <Icon size={20} />
       {item.thumbUrl && !broken ? (
-        // Not next/image: that would pull a private, signed image through the
-        // app server's image cache. The address is a signed link to this
-        // app's own storage, or a preview made on this device.
+        // Not next/image: that would pull a private picture through the app
+        // server's image cache. The address is the item's own image route in
+        // this app (USE-130), or a preview made on this device.
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={image}
           src={item.thumbUrl}
           alt=""
           loading="lazy"

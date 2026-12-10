@@ -29,7 +29,7 @@ delete process.env.SUPABASE_SECRET_KEY;
 
 const { DELETE: deleteRoute } = await import("@/app/api/items/[id]/route");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
-const { POST: imageLinkRoute } = await import("@/app/api/items/[id]/image-link/route");
+const { GET: imageRoute } = await import("@/app/api/items/[id]/image/route");
 const { loadItemPage } = await import("@/lib/items/deps");
 
 // The database's owner, for what neither signed-in users nor the service role may read.
@@ -236,17 +236,15 @@ describe("the owner deletes an item through the app", () => {
     const { id, path } = await image(a);
     // The half-finished state: storage removed the file late, the row stayed.
     expect((await admin.storage.from("items").remove([path])).error).toBeNull();
-    // The item page loads it with no picture link, the existing "Couldn't show this image." state.
+    // The item page loads it with its picture's address; the picture itself is
+    // "not found", which the page shows as the existing "Couldn't show this
+    // image." state, not a missing page.
     const loaded = await withJar(a.jar, () => loadItemPage(id));
-    expect(loaded.result).toMatchObject({ id, kind: "image", image: { url: null } });
-    // Asking for a new link is "not found", which the page shows as that same state, not a missing page.
-    const link = await withJar(a.jar, () =>
-      imageLinkRoute(
-        new Request(`http://localhost:3000/api/items/${id}/image-link`, { method: "POST", headers: { ...PAGE_HEADERS, "content-type": "application/json", "x-tuckaway-account": a.id }, body: "{}" }),
-        { params: Promise.resolve({ id }) },
-      ),
+    expect(loaded.result).toMatchObject({ id, kind: "image", image: { url: `/api/items/${id}/image` } });
+    const picture = await withJar(a.jar, () =>
+      imageRoute(new Request(`http://localhost:3000/api/items/${id}/image`, { headers: { ...PAGE_HEADERS, "sec-fetch-dest": "image" } }), { params: Promise.resolve({ id }) }),
     );
-    expect(link.status).toBe(404);
+    expect(picture.status).toBe(404);
     expect((await ask(a, id)).status).toBe(200);
     expect(await traces(id, path)).toEqual(GONE);
   });

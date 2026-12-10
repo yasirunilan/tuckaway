@@ -27,7 +27,7 @@ const ROOT = process.cwd();
 const STORAGE = new URL(inject("supabase").url).origin;
 const NONCE = /'nonce-([A-Za-z0-9+/]{24})'/;
 const policyWith = (script: string) =>
-  `default-src 'self'; script-src ${script}; style-src 'self'; img-src 'self' blob: ${STORAGE}; connect-src 'self' ${STORAGE}; ` +
+  `default-src 'self'; script-src ${script}; style-src 'self'; img-src 'self' blob:; connect-src 'self' ${STORAGE}; ` +
   "font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const FIXED = policyWith("'none'");
 const SIGN_IN = "/sign-in";
@@ -353,6 +353,15 @@ describe("every route, signed out and as two accounts", () => {
     async (route, who, method) => {
       // The owner's own item, so the other account asks for an item that is not theirs.
       const reply = await send(concrete(route, owner.itemId), { method, cookie: cookieOf(who), headers: { "content-type": "application/json" }, body: method === "POST" ? "{" : undefined });
+      // USE-130: a GET passed on to the image route carries the picture's
+      // policy in place of the page's, and the route's own Cache-Control
+      // (tests/built/image-route.test.ts). Signed out, the proxy answers it.
+      if (route === "/api/items/[id]/image" && method === "GET" && who !== "signed out") {
+        expect(reply.headers.get("content-security-policy")).toEqual(["default-src 'none'; img-src 'self'; sandbox"]);
+        expect(reply.headers.get("cache-control")).toEqual(["private, no-store"]);
+        for (const { key, value } of COMPANION_HEADERS) expect(reply.headers.get(key.toLowerCase())).toEqual([value]);
+        return;
+      }
       const nonce = expectSecurityHeaders(reply, !STATIC_ROUTES.has(route));
       if (nonce && reply.status === 200 && (reply.headers.get("content-type")?.[0] ?? "").startsWith("text/html")) expectNoncedPage(reply, nonce);
     },

@@ -4,39 +4,54 @@ import { z } from "zod";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { isSecondFactorRequired, isSessionEnded } from "@/lib/auth/session-ended";
 
-// Each account's requests per minute and per UTC day, of four kinds (USE-116,
-// threats 94 and 207): search, export, the item page's data, and capture with
-// upload. They guard the hosting plan's monthly function allowance, which
-// every account shares, and the database behind it. The count is kept in the
-// database (`take_request`, `verify_capture_token`), so it holds across
-// function instances and regions, and requests sent at the same moment are
-// counted one after the other.
+// Each account's requests per minute and per UTC day, of five kinds (USE-116
+// and USE-130, threats 94 and 207): search, export, the item page's data,
+// capture with upload, and images. They guard the hosting plan's monthly
+// function allowance and transfer, which every account shares, and the
+// database behind it. The count is kept in the database (`take_request`,
+// `take_image_request`, `verify_capture_token`), so it holds across function
+// instances and regions, and requests sent at the same moment are counted one
+// after the other.
+//
+// Images are counted in units of 256 KiB (`IMAGE_UNIT_BYTES`), not in
+// requests, so their limit also caps the bytes the app sends: each image
+// request is one unit, and a file larger than a unit one more for each unit
+// it has started.
 //
 // The numbers are deployment settings, because only the app's own server
 // spends the allowance: a person who calls `take_request` with larger numbers
 // changes only that answer to themselves. The clients' side, and the words,
 // are in ./slow-down.ts.
 
-export const REQUEST_KINDS = ["search", "export", "item", "capture"] as const;
+export const REQUEST_KINDS = ["search", "export", "item", "capture", "image"] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
+/** The kinds counted one request at a time, through `take_request`. Images are counted in units, through `take_image_request`. */
+export type CountedKind = Exclude<RequestKind, "image">;
 
 export type RequestLimit = { perMinute: number; perDay: number };
 
 /**
  * The owner's numbers of 9 December 2026 (USE-100, question 3), except
- * search a minute. One account at all four limits makes at most about 54,000
- * requests a month, about 5% of the Hobby plan's million: the days bind, not
- * the minutes.
+ * search a minute, and images (USE-130). One account at the first four
+ * limits makes at most about 54,000 requests a month, about 5% of the Hobby
+ * plan's million: the days bind, not the minutes. Images add at most 12,000.
  */
 export const DEFAULT_REQUEST_LIMITS: Readonly<Record<RequestKind, RequestLimit>> = {
   // 30 a minute, not the owner's 20: a slow typist's search runs after each
   // key, and the design review measured natural typing at 16 searches in 49
-  // seconds (fix round 1 of PR #120). Awaiting the owner's confirmation; to go
-  // back, set 20 here and in the docs that name it.
+  // seconds (fix round 1 of PR #120). Recommended to the owner on 10 December
+  // 2026 and standing, since the owner did not object (USE-116); to go back,
+  // set 20 here and in the docs that name it.
   search: { perMinute: 30, perDay: 300 },
   export: { perMinute: 30, perDay: 200 },
   item: { perMinute: 60, perDay: 1000 },
   capture: { perMinute: 60, perDay: 300 },
+  // In units of 256 KiB, not requests (USE-130): a cold home page of 30
+  // screenshots is about 60 units, and the day's 400 are at most about 100 MB
+  // a day for one account. The owner's decision of 10 December 2026 (USE-130),
+  // which also has the export's downloads share it; to change it, set it here
+  // and in the docs that name it.
+  image: { perMinute: 200, perDay: 400 },
 };
 
 export const REQUEST_LIMIT_SETTINGS: Readonly<Record<RequestKind, string>> = {
@@ -44,6 +59,7 @@ export const REQUEST_LIMIT_SETTINGS: Readonly<Record<RequestKind, string>> = {
   export: "REQUEST_LIMIT_EXPORT",
   item: "REQUEST_LIMIT_ITEM",
   capture: "REQUEST_LIMIT_CAPTURE",
+  image: "REQUEST_LIMIT_IMAGE",
 };
 
 // Two whole numbers from 1 to 9,999,999, per minute then per day, with a
@@ -125,10 +141,15 @@ export function verdictOfWait(seconds: number): RequestVerdict {
  * when the database gives no usable answer; the endpoint then fails rather
  * than going on uncounted.
  */
-export async function takeRequest(supabase: SupabaseClient, kind: RequestKind, limit: RequestLimit, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<RequestVerdict> {
+export async function takeRequest(supabase: SupabaseClient, kind: CountedKind, limit: RequestLimit, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<RequestVerdict> {
+  return verdictOf(() => supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)));
+}
+
+/** The verdict in a count's answer. Throws `RequestCountError` when there is no usable one. */
+async function verdictOf(ask: () => PromiseLike<{ data: unknown; error: unknown }>): Promise<RequestVerdict> {
   let answer: { data: unknown; error: unknown };
   try {
-    answer = await supabase.rpc("take_request", { p_kind: kind, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs));
+    answer = await ask();
   } catch {
     throw new RequestCountError();
   }
@@ -142,10 +163,38 @@ export async function takeRequest(supabase: SupabaseClient, kind: RequestKind, l
 }
 
 /** What a session endpoint is given: count one request of its kind with the caller's own client. */
-export type TakeRequest = (supabase: SupabaseClient, kind: RequestKind) => Promise<RequestVerdict>;
+export type TakeRequest = (supabase: SupabaseClient, kind: CountedKind) => Promise<RequestVerdict>;
 
 /** The app's: the deployment's limit for the kind, read for each request, then the count. */
 export const takeSessionRequest: TakeRequest = async (supabase, kind) => takeRequest(supabase, kind, requestLimitOrReport(kind));
+
+/** One image unit: 256 KiB. */
+export const IMAGE_UNIT_BYTES = 256 * 1024;
+/** The most units one count may take: 10 MiB, the bucket's largest file. The database refuses more. */
+export const MAX_IMAGE_UNITS = 40;
+
+/** The units a file of `bytes` counts in all: one for each 256 KiB it has started, and at least one. */
+export function imageUnits(bytes: number): number {
+  return Math.max(1, Math.ceil(bytes / IMAGE_UNIT_BYTES));
+}
+
+/**
+ * Count `units` image units (1 to 40) for the signed-in account, with its
+ * own client: `take_image_request` answers for `auth.uid()` only and counts
+ * the `image` kind only. Throws `RequestCountError` as `takeRequest` does.
+ */
+export async function takeImageRequest(supabase: SupabaseClient, units: number, limit: RequestLimit, timeoutMs: number = REQUEST_COUNT_TIMEOUT_MS): Promise<RequestVerdict> {
+  if (!Number.isInteger(units) || units < 1 || units > MAX_IMAGE_UNITS) throw new RequestCountError();
+  return verdictOf(() =>
+    supabase.rpc("take_image_request", { p_units: units, p_per_minute: limit.perMinute, p_per_day: limit.perDay }).abortSignal(AbortSignal.timeout(timeoutMs)),
+  );
+}
+
+/** What the image route is given: count `units` image units with the caller's own client. */
+export type TakeImageRequest = (supabase: SupabaseClient, units: number) => Promise<RequestVerdict>;
+
+/** The app's: the deployment's image limit, read for each request, then the count. */
+export const takeSessionImageRequest: TakeImageRequest = async (supabase, units) => takeImageRequest(supabase, units, requestLimitOrReport("image"));
 
 /** Fixed words, for every caller: the app's own pages show their own. */
 export const SLOW_DOWN_MESSAGE = "Too many requests. Try again after the number of seconds in Retry-After.";

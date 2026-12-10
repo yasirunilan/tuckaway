@@ -109,3 +109,39 @@ describe("coming back to home from an item", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Nothing saved yet" }));
   });
 });
+
+// USE-130 fix round 1: a server-drawn thumbnail can fail before the page's
+// script runs (a quick 429 from the image route), and then no error event
+// arrives. The simulated page loads no picture, so every <img> in it is
+// already `complete` with no width, as a failed one is.
+describe("a thumbnail that failed before the page's script ran", () => {
+  const ROUTE = "/api/items/dddddddd-dddd-4ddd-8ddd-dddddddddddd/image";
+  const PICTURE = toListItem(
+    { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", kind: "image", status: "ready", sourceUrl: null, note: null, skipAi: false, createdAt: "2026-12-05T11:00:00+00:00", title: "A made-up picture" },
+    ROUTE,
+  );
+  const pictures = () => document.querySelectorAll("main li img");
+
+  it("shows the placeholder, not the browser's broken-image icon", async () => {
+    await showHome(home([PICTURE]));
+    expect(pictures()).toHaveLength(0);
+    // The placeholder's image icon is there instead.
+    expect(document.querySelector("main li svg")).not.toBeNull();
+  });
+
+  it.each([
+    ["not yet asked for (lazy)", false, 0],
+    ["loaded", true, 64],
+  ])("keeps a picture that is %s", async (_what, complete, width) => {
+    const completeSpy = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(complete);
+    const widthSpy = vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(width);
+    try {
+      await showHome(home([PICTURE]));
+      expect(pictures()).toHaveLength(1);
+      expect(pictures()[0].getAttribute("src")).toBe(ROUTE);
+    } finally {
+      completeSpy.mockRestore();
+      widthSpy.mockRestore();
+    }
+  });
+});
