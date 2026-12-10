@@ -801,6 +801,50 @@ Do these after the first deployment and after any change to the settings. Use on
 
     Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
 21. **Stopping an account works at the hosted sign-in service** (USE-116, threats 94 and 207). It rests on the sign-in service refusing a banned account, which was checked on the local stack only. Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8, sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended. At its next click the private window should go to the sign-in page, and a new code for the test address should get "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.". Then run `select private.restart_account('<the test address>');` and sign in again with a new code: it should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account"). If the stopped account can still sign in, tell the team: the hosted sign-in service then does not read the ban the way the local one does.
+22. **The hosted database cuts words as the local stack does** (USE-135; run it before USE-138 switches search to the app's word cutter). The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing. It took 7.9 seconds on a laptop's local stack; its time on the hosted project is not known. If SQL Editor stops it with a timeout, tell the team and don't run it again. Paste it into SQL Editor and run it:
+    ```sql
+    with cps as (
+      select c, pg_catalog.chr(c) as ch
+        from pg_catalog.generate_series(128, 1114111) as c
+       where c not between 55296 and 57343
+    ),
+    probe as (
+      select c,
+             (select p.tokid = 2 from pg_catalog.ts_parse('default', ch) as p limit 1) as letter,
+             (select p.tokid = 22 and pg_catalog.length(p.token) = 2 from pg_catalog.ts_parse('default', '1' || ch) as p limit 1) as digit,
+             (select p.tokid = 13 from pg_catalog.ts_parse('default', '<a ' || ch || '>') as p limit 1) as tag,
+             (select p.tokid = 23 from pg_catalog.ts_parse('default', '&#x' || ch || ';') as p limit 1) as hex,
+             (select pg_catalog.length(p.token) = 3 from pg_catalog.ts_parse('default', 'a' || ch || 'b') as p limit 1) as joined,
+             pg_catalog.ascii((pg_catalog.ts_lexize('simple', ch))[1]) as lower
+        from cps
+    ),
+    classes as (
+      select c,
+             (case when letter then 1 else 0 end)
+             | (case when digit then 2 else 0 end)
+             | (case when tag and not digit then 4 else 0 end)
+             | (case when hex then 8 else 0 end)
+             | (case when joined and not letter and not digit then 16 else 0 end) as flags,
+             lower
+        from probe
+    )
+    select pg_catalog.current_setting('server_version') as postgres,
+           d.datcollate as collate,
+           d.datctype as ctype,
+           d.datlocprovider as provider,
+           -- datlocale from Postgres 17, daticulocale before it.
+           coalesce(pg_catalog.to_jsonb(d) ->> 'datlocale', pg_catalog.to_jsonb(d) ->> 'daticulocale') as locale,
+           pg_catalog.pg_encoding_to_char(d.encoding) as encoding,
+           (select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+                     pg_catalog.string_agg(c || ':' || flags || ':' || lower, ',' order by c), 'UTF8')), 'hex')
+              from classes
+             where flags <> 0 or lower <> c) as char_table_digest,
+           -- Postgres 17.12 keeps a word of exactly 2,047 bytes; earlier releases leave it out.
+           pg_catalog.length(pg_catalog.to_tsvector('simple', pg_catalog.repeat('a', 2047))) = 1 as keeps_2047_byte_word
+      from pg_catalog.pg_database as d
+     where d.datname = pg_catalog.current_database()
+    ```
+    The local stack shows `17.6`, `en_US.UTF-8` for both collate and ctype, provider `i`, locale `en-US`, encoding `UTF8`, the fingerprint `a43be80685363e3274ecea289e3302efffa380e6df1b233ee2464a502d9ca8c8` (the same as `CHAR_TABLE_DIGEST` in `src/lib/search/words/char-table.ts`) and `false` for the last column. The hosted project runs Postgres 17.12, so expect a different version and `true` in the last column: 17.12 keeps a word of exactly 2,047 bytes (of UTF-8, counted as the word is written: the query's word is 2,047 `a`), and so does the app's cutter, while the local stack's 17.6 leaves it out; the same goes for every other kind of token, such as a number, a link or an address, and both drop longer ones (see "Word cutter in the app" in `docs/ARCHITECTURE.md`). A search can tell the difference, because each query term also finds the words it begins, so if the hosted project shows `false`, the cutter and today's hosted search differ on such words: tell the team before USE-138. The locale settings, the encoding and the fingerprint should match. Write down all eight values and tell the team. If the fingerprint differs, today's hosted search already treats some letters outside ASCII differently from the local one, and the table must be built from the hosted database's answers before USE-138.
 
 ### Phones
 
@@ -939,10 +983,12 @@ Rarely, a test's save, update or database function call gets a 502 from the loca
 | `public` | The web app manifest, the share target's service worker, the app icons and Google's G for "Continue with Google" (from Google's own asset bundle) |
 | `android` | The example Bubblewrap manifest for the Android app from Google Play, and its test. The real Android project and its key are never in the repository |
 | `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
+| `src/lib/search/words` | The app's word cutter: the same lexemes as today's search makes in Postgres, without the text going to the database (USE-135) |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |
+| `tests/fixtures` | Made-up texts and Snowball's test vocabulary for the word cutter's tests |
 | `docs` | Architecture, threat model and design |
 
 ## License
 
-[AGPL-3.0](LICENSE)
+[AGPL-3.0](LICENSE). Parts come from PostgreSQL and the Snowball project under their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
