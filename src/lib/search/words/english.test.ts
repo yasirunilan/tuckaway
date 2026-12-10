@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { tsvectorLimitTexts } from "../../../../tests/fixtures/word-cases";
+import { tsvectorBoundaryTexts, tsvectorLimitTexts } from "../../../../tests/fixtures/word-cases";
 import { lexemeSet, toLexemes, tsvectorBytes, TsvectorTooLong } from "./english";
 
 // Each of these is what to_tsvector('english', …) gives in Postgres 17.
@@ -64,6 +64,24 @@ describe("toLexemes", () => {
     expect([...toLexemes("Ⱥ".repeat(1023) + "a later")]).toEqual([["later", [2]]]);
   });
 
+  it("counts those 2,047 bytes in UTF-8 as the word is written, not in UTF-16 units or characters, nor once lower-cased", () => {
+    // ts_parse.c tests lenlemm, the bytes of the word as the parser found
+    // it, before a dictionary lower-cases it.
+    const cut = (word: string) => [...toLexemes(word + " hotels")];
+    expect(cut("é".repeat(1023))).toEqual([["é".repeat(1023), [1]], ["hotel", [2]]]);
+    expect(cut("é".repeat(1024))).toEqual([["hotel", [1]]]);
+    expect(cut("東".repeat(682))).toEqual([["東".repeat(682), [1]], ["hotel", [2]]]);
+    expect(cut("東".repeat(683))).toEqual([["hotel", [1]]]);
+    expect(cut("𐐀".repeat(511))).toEqual([["𐐨".repeat(511), [1]], ["hotel", [2]]]);
+    expect(cut("𐐀".repeat(512))).toEqual([["hotel", [1]]]);
+    // The Kelvin sign is 3 bytes and the dotted capital I 2; each
+    // lower-cases to a letter of one byte.
+    expect(cut("\u212a".repeat(682))).toEqual([["k".repeat(682), [1]], ["hotel", [2]]]);
+    expect(cut("\u212a".repeat(683))).toEqual([["hotel", [1]]]);
+    expect(cut("İ".repeat(1023))).toEqual([["i".repeat(1023), [1]], ["hotel", [2]]]);
+    expect(cut("İ".repeat(1024))).toEqual([["hotel", [1]]]);
+  });
+
   it("leaves out a lexeme that lower-casing made longer than 2,047 bytes, but keeps its position", () => {
     // "Ⱥ" is 2 bytes and "ⱥ" 3. Postgres 17.11 and later do this
     // (ts_parse.c); 17.6, on the local stack, crashes on such a word, so the
@@ -119,6 +137,23 @@ describe("a tsvector of more than 1,048,575 bytes", () => {
     expect(tsvectorBytes(toLexemes(limits[0].text.slice(0, -1)))).toBe(1_048_566);
     // The second text's first lexemes keep 255 positions each.
     expect(toLexemes(limits[1].text.slice(0, -1)).get("qaa")).toHaveLength(255);
+  });
+
+  it("is cut at 1,048,574 bytes and refused at 1,048,576, the sizes either side of the limit", () => {
+    // A tsvector's size is always even, so these two pin the limit.
+    const [under, over] = tsvectorBoundaryTexts();
+    expect([under.bytes, over.bytes]).toEqual([1_048_574, 1_048_576]);
+    const lexemes = toLexemes(under.text);
+    expect(lexemes.size).toBe(1045);
+    expect(tsvectorBytes(lexemes)).toBe(1_048_574);
+    let refusal: unknown = null;
+    try {
+      toLexemes(over.text);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(TsvectorTooLong);
+    expect((refusal as TsvectorTooLong).bytes).toBe(1_048_576);
   });
 
   it("names only the size, not the text", () => {

@@ -92,6 +92,28 @@ export const EDGE_TEXTS: readonly string[] = [
   "𐐀".repeat(249) + "ings",
   "𐐀".repeat(249) + "ations",
   "hotels " + "é".repeat(498) + "ations hotel",
+  // Words of more than 2,047 bytes made of letters of 2, 3 and 4 bytes, each
+  // before a word that is not a stop word, and the longest of each letter
+  // under the limit. A word over the limit is dropped with no position, so
+  // "hotel" is at 1; counted in UTF-16 units or in characters it would be
+  // under the limit and push "hotel" to 2. The Kelvin sign and the dotted
+  // capital I lower-case to one byte, so a count after lower-casing would
+  // also add a lexeme. Postgres 17.6 drops such a word before it lower-cases
+  // it, so these are safe on the local stack; letters whose lower case is
+  // longer, such as "Ⱥ", are not.
+  "é".repeat(1023) + " hotels",
+  "é".repeat(1024) + " hotels",
+  "東".repeat(682) + " hotels",
+  "東".repeat(683) + " hotels",
+  "𐐀".repeat(511) + " hotels",
+  "𐐀".repeat(512) + " hotels",
+  "\u212a".repeat(682) + " hotels",
+  "\u212a".repeat(683) + " hotels",
+  "İ".repeat(1023) + " hotels",
+  "İ".repeat(1100) + " hotels",
+  "ok " + "ක".repeat(700) + " running",
+  "before " + "é".repeat(1100) + " the hotels",
+  "日本語のテキストはスペースなしで書かれます".repeat(34).slice(0, 700) + " hotels",
   // Lone surrogates
   "a\ud800b \udc00c",
   // Mixed
@@ -192,6 +214,33 @@ export function tsvectorLimitTexts(): { text: string; bytes: number }[] {
   return [
     { text: compounds("", 177_178), bytes: 1_048_578 },
     { text: compounds(MANY_POSITIONS, 192_103), bytes: 1_048_580 },
+  ];
+}
+
+/** Consonants but y, s and l: a word of them has no vowel, so Porter2 leaves it as it is, and none is a stop word. */
+const CONSONANTS = "bcdfghjkmnpqrtvwxz";
+
+/** Word `index` of `length` consonants. Its first three letters number it, so each word is a lexeme of its own. */
+function consonantWord(index: number, length: number): string {
+  let head = "";
+  for (let k = 0, n = index; k < 3; k++, n = Math.floor(n / CONSONANTS.length)) head += CONSONANTS[n % CONSONANTS.length];
+  return head + "z".repeat(length - 3);
+}
+
+/**
+ * The texts either side of the limit: a tsvector of 1,048,574 bytes, which
+ * Postgres and the cutter both cut, and one of 1,048,576, which both refuse.
+ * A tsvector's size is always even, so these two pin MAXSTRPOS (1,048,575)
+ * exactly. Each word is a lexeme with one position, so a word of L letters,
+ * L even, takes L + 4 bytes: 1,044 words of 1,000 letters take 1,048,176,
+ * and a last word of 394 letters (398 bytes) makes 1,048,574, or one of 396
+ * (400 bytes) 1,048,576. The sizes are worked out here, not by the cutter.
+ */
+export function tsvectorBoundaryTexts(): { text: string; bytes: number }[] {
+  const words = Array.from({ length: 1044 }, (_, i) => consonantWord(i, 1000));
+  return [
+    { text: [...words, consonantWord(1044, 394)].join(" "), bytes: 1_048_574 },
+    { text: [...words, consonantWord(1044, 396)].join(" "), bytes: 1_048_576 },
   ];
 }
 

@@ -10,6 +10,7 @@ import {
   GUESS_TEXTS,
   LIMIT_TEXTS,
   randomSnippets,
+  tsvectorBoundaryTexts,
   tsvectorLimitTexts,
   WORD_2047_TEXTS,
 } from "../../../../tests/fixtures/word-cases";
@@ -23,8 +24,18 @@ import { TOKENIZER_VERSION } from "./version";
  * same lines, so that changing one here alone fails.
  */
 const VERSIONS: readonly { version: number; digest: string }[] = [
-  { version: 1, digest: "b6bba5bc2bef4cfc4e0e298a0a106417eb019555d9b0d99a79743638bf79f102" },
+  { version: 1, digest: "fc0d011d92ea2212159e52f1a8b32b1563cfce05cee5fdf2df386b0dfa1f6b73" },
 ];
+
+/**
+ * Words whose lexemes pass 2,047 bytes, because "Ⱥ" (2 bytes) lower-cases to
+ * "ⱥ" (3): the cutter leaves the lexeme out and keeps its position, as
+ * Postgres 17.11 and later do. Postgres 17.6, the local stack's, crashes on
+ * them, so the parity test cannot judge them and they are never sent to a
+ * stack; english.test.ts checks them against the source, and the digest
+ * holds them so that a change to this rule is seen too.
+ */
+const OVER_LIMIT_LEXEME_TEXTS = ["Ⱥ".repeat(683) + " later", "Ⱥ".repeat(1023) + "a later", "x " + "Ⱥ".repeat(700) + " hotels"];
 
 /** Snowball's test vocabulary, as it is and with common endings, as texts of 1,000 words. */
 function vocabularyTexts(): string[] {
@@ -53,8 +64,11 @@ function outputDigest(): string {
     ...CHAIN_TEXTS,
     DEEP_TEXT,
     ...LIMIT_TEXTS,
+    ...OVER_LIMIT_LEXEME_TEXTS,
     // Each refused, and one character shorter.
     ...tsvectorLimitTexts().flatMap(({ text }) => [text.slice(0, -1), text]),
+    // Either side of the size limit.
+    ...tsvectorBoundaryTexts().map(({ text }) => text),
     ...randomSnippets(2000, 80, 135),
     ...vocabularyTexts(),
   ];

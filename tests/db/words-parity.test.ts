@@ -33,6 +33,7 @@ import {
   LIMIT_TEXTS,
   randomSnippets,
   seededRandom,
+  tsvectorBoundaryTexts,
   tsvectorLimitTexts,
   WORD_2047_TEXTS,
 } from "../fixtures/word-cases";
@@ -306,6 +307,28 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     }
   }, 60_000);
 
+  it("cuts a tsvector of exactly 1,048,574 bytes the same, and refuses one of 1,048,576 as Postgres does", async () => {
+    // A tsvector's size is always even, so these two sizes pin the limit.
+    const [under, over] = tsvectorBoundaryTexts();
+    expect(tsvectorBytes(toLexemes(under.text))).toBe(under.bytes);
+    const [cut] = await sql`
+      select pg_catalog.pg_column_size(v) - 8 - 4 * pg_catalog.length(v) as bytes
+        from (select pg_catalog.to_tsvector('english', ${under.text}) as v) as x`;
+    expect(cut.bytes).toBe(under.bytes);
+    expect(await mismatches([under.text], 1)).toEqual([]);
+
+    let refusal: unknown = null;
+    try {
+      toLexemes(over.text);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(TsvectorTooLong);
+    expect((refusal as TsvectorTooLong).bytes).toBe(over.bytes);
+    // Postgres raises the same message, naming the same size and limit.
+    await expect(sql`select pg_catalog.to_tsvector('english', ${over.text})::text as v`).rejects.toThrow((refusal as TsvectorTooLong).message);
+  }, 60_000);
+
   it("cuts a chain of 3,500 addresses the same, deeper than the parser without its memo can go", async () => {
     // Postgres takes about 1.4 s here (its time grows with the square of
     // the length), and stops with "stack depth limit exceeded" somewhere
@@ -408,6 +431,7 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       ...LIMIT_TEXTS,
       ...WORD_2047_TEXTS.map((t) => t.text),
       ...tsvectorLimitTexts().map(({ text }) => text),
+      ...tsvectorBoundaryTexts().map(({ text }) => text),
       ...SNIPPETS,
       ...CORPUS_FIELDS,
       ...LINK_PAIRS.map(([source, final]) => linkWords(source, final)),
