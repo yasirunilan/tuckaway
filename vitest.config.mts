@@ -58,7 +58,7 @@ export default defineConfig({
       {
         resolve: { alias },
         test: {
-          // Runs against the local Supabase stack: `supabase start` first.
+          // Runs against the local Supabase stack: `pnpm db:start` first.
           name: "db",
           include: ["tests/db/**/*.test.ts"],
           environment: "node",
@@ -91,7 +91,7 @@ export default defineConfig({
         resolve: { alias },
         test: {
           // Runs against the built app and the local Supabase stack:
-          // `pnpm build` and `supabase start` first.
+          // `pnpm build` and `pnpm db:start` first.
           name: "built",
           include: ["tests/built/**/*.test.ts"],
           environment: "node",
@@ -110,7 +110,7 @@ export default defineConfig({
           // their spend (`pnpm test:live`, USE-42). No other script names
           // this project, so `pnpm check`, `pnpm test:db` and
           // `pnpm test:built` never make a live call. Needs a private local
-          // Supabase stack: `supabase start` first.
+          // Supabase stack: `pnpm db:start` first.
           name: "live",
           include: ["tests/live/**/*.test.ts"],
           environment: "node",

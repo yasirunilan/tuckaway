@@ -27,7 +27,7 @@ export default async function setup(project: TestProject) {
   try {
     output = execFileSync("supabase", ["status", "-o", "env"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   } catch {
-    throw new Error("The local Supabase stack is not running. Run `supabase start` first.");
+    throw new Error("The local Supabase stack is not running. Run `pnpm db:start` first.");
   }
   const env = Object.fromEntries(
     output
