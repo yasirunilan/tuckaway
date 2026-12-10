@@ -82,6 +82,66 @@ describe("toLexemes", () => {
     expect(cut("İ".repeat(1024))).toEqual([["hotel", [1]]]);
   });
 
+  it("holds every kind of token to those 2,047 bytes, not only words: numbers, versions, hosts, addresses, paths, links and hyphenated words", () => {
+    // ts_parse.c tests `type > 0 && lenlemm > MAXSTRLEN` before any
+    // dictionary sees the token, so the rule is the same whether the token
+    // is stemmed or only lower-cased. Each pair is a token of 2,047 bytes,
+    // which is kept, and one of 2,048, which is dropped with no position.
+    const cut = (token: string) => [...toLexemes(token + " hotels")];
+    const dots = (count: number) => Array.from({ length: count }, () => "1").join(".");
+    const pairs: [string, string, string][] = [
+      ["an unsigned number", "1".repeat(2047), "1".repeat(2048)],
+      ["a signed number", "-" + "7".repeat(2046), "-" + "7".repeat(2047)],
+      ["a decimal", "3." + "1".repeat(2045), "3." + "1".repeat(2046)],
+      ["a version", dots(1024), dots(1023) + ".11"],
+      ["a host", "a".repeat(2043) + ".com", "a".repeat(2044) + ".com"],
+      ["an address", "a".repeat(2035) + "@example.com", "a".repeat(2036) + "@example.com"],
+      ["a path", "/" + "a".repeat(2040) + "/x.txt", "/" + "a".repeat(2041) + "/x.txt"],
+    ];
+    for (const [kind, kept, dropped] of pairs) {
+      expect(cut(kept), kind).toEqual([[kept, [1]], ["hotel", [2]]]);
+      expect(cut(dropped), kind).toEqual([["hotel", [1]]]);
+    }
+    // A link gives the link, its host and its path, each held to the limit
+    // on its own; here only the link reaches it.
+    const path = (length: number) => "/" + "a".repeat(length);
+    expect(cut("https://example.com" + path(2035))).toEqual([
+      ["example.com" + path(2035), [1]],
+      ["example.com", [2]],
+      [path(2035), [3]],
+      ["hotel", [4]],
+    ]);
+    expect(cut("https://example.com" + path(2036))).toEqual([
+      ["example.com", [1]],
+      [path(2036), [2]],
+      ["hotel", [3]],
+    ]);
+    // A hyphenated word is held to the limit as a whole, and so is each of
+    // its parts: a whole of 2,048 bytes is dropped, and its parts are kept.
+    expect(cut("re-" + "x".repeat(2044))).toEqual([
+      ["re-" + "x".repeat(2044), [1]],
+      ["re", [2]],
+      ["x".repeat(2044), [3]],
+      ["hotel", [4]],
+    ]);
+    expect(cut("re-" + "x".repeat(2045))).toEqual([
+      ["re", [1]],
+      ["x".repeat(2045), [2]],
+      ["hotel", [3]],
+    ]);
+    expect(cut("a1-" + "b".repeat(2044))).toEqual([
+      ["a1-" + "b".repeat(2044), [1]],
+      ["a1", [2]],
+      ["b".repeat(2044), [3]],
+      ["hotel", [4]],
+    ]);
+    expect(cut("a1-" + "b".repeat(2045))).toEqual([
+      ["a1", [1]],
+      ["b".repeat(2045), [2]],
+      ["hotel", [3]],
+    ]);
+  });
+
   it("leaves out a lexeme that lower-casing made longer than 2,047 bytes, but keeps its position", () => {
     // "Ⱥ" is 2 bytes and "ⱥ" 3. Postgres 17.11 and later do this
     // (ts_parse.c); 17.6, on the local stack, crashes on such a word, so the

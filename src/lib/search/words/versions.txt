@@ -6,7 +6,9 @@
 # whose output changed in place would leave rows that no longer match their
 # version. A change to the output raises TOKENIZER_VERSION and adds a line
 # here and to VERSIONS in version.test.ts; the test fails when the two lists
-# differ, so a line changed in one file alone is caught.
+# differ, so a line changed in one file alone is caught. CI's secret scan job,
+# which has the history, fails a change to a line that was here before, so a
+# line changed in both files is caught too.
 #
 # Version 1 (USE-135) was last changed before anything was stored.
-1 fc0d011d92ea2212159e52f1a8b32b1563cfce05cee5fdf2df386b0dfa1f6b73
+1 e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae

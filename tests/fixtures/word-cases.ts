@@ -114,6 +114,25 @@ export const EDGE_TEXTS: readonly string[] = [
   "ok " + "ක".repeat(700) + " running",
   "before " + "é".repeat(1100) + " the hotels",
   "日本語のテキストはスペースなしで書かれます".repeat(34).slice(0, 700) + " hotels",
+  // Tokens of more than 2,047 bytes that are not words of letters: a
+  // version, numbers (unsigned, decimal and signed), a link, an address, a
+  // host, a path and hyphenated words, each before a word that is not a stop
+  // word. Postgres drops a token over the limit with no position whatever
+  // its type (ts_parse.c tests `type > 0 && lenlemm > MAXSTRLEN` before any
+  // dictionary sees it), and keeps a link's host and a hyphenated word's
+  // parts that are under it. A rule kept for words alone, or skipped for a
+  // token with a hyphen, moves "hotel". All ASCII, so safe on 17.6.
+  Array.from({ length: 1100 }, () => "1").join(".") + " hotels",
+  "1".repeat(2100) + " hotels",
+  "3." + "14159265358979".repeat(150) + " hotels",
+  "-" + "7".repeat(2100) + " hotels",
+  "https://example.com/" + "a".repeat(2100) + " hotels",
+  "mail " + "a".repeat(2100) + "@example.com hotels",
+  "a".repeat(2100) + ".example.com hotels",
+  "/" + "a".repeat(2100) + "/x.txt hotels",
+  "ab-".repeat(700) + "cd hotels",
+  "a1-".repeat(700) + "cd hotels",
+  "re-" + "x".repeat(2100) + " hotels",
   // Lone surrogates
   "a\ud800b \udc00c",
   // Mixed
@@ -170,19 +189,43 @@ export const DEEP_TEXT = "a1@".repeat(3500);
 export const LIMIT_TEXTS: readonly string[] = ["Ⱥ".repeat(682), "Ⱥ".repeat(682) + "a later"];
 
 /**
- * Texts with a word of exactly 2,047 bytes, whose lower case is no longer.
- * Postgres 17.12 keeps such a word, as the cutter does (ts_parse.c,
- * `lenlemm > MAXSTRLEN`); 17.6 to 17.11 leave it out with no position
- * (`>=`), so they cut `text` as the cutter cuts `without`.
+ * Texts with a token of exactly 2,047 bytes, whose lower case is no longer:
+ * words, and an unsigned number, a host, an address and a version, which
+ * are only lower-cased. Postgres 17.12 keeps such a token, of any type, as
+ * the cutter does (ts_parse.c, `lenlemm > MAXSTRLEN`); 17.6 to 17.11 leave
+ * it out with no position (`>=`), so they cut `text` as the cutter cuts
+ * `without`.
  */
-export const WORD_2047_TEXTS: readonly { text: string; word: string; without: string }[] = [
+export const WORD_2047_TEXTS: readonly { text: string; token: string; without: string }[] = [
   ["", "a".repeat(2047), ""],
   ["", "a".repeat(2047), " after"],
   ["", "x".repeat(2047), " later"],
   ["before ", "Q".repeat(2047), " after"],
   ["one ", "É".repeat(1023) + "A", " two"],
   ["x ", "𐐀".repeat(511) + "abc", " y"],
-].map(([before, word, after]) => ({ text: before + word + after, word, without: before + after }));
+  ["see ", "1".repeat(2047), " hotels"],
+  ["", "a".repeat(2043) + ".com", " hotels"],
+  ["mail ", "a".repeat(2035) + "@example.com", " hotels"],
+  ["", Array.from({ length: 1024 }, () => "1").join("."), " hotels"],
+].map(([before, token, after]) => ({ text: before + token + after, token, without: before + after }));
+
+/**
+ * A release as Postgres's server_version_num gives it: major * 10000 +
+ * minor (PG_VERSION_NUM, from configure.ac and meson.build), so 17.6 is
+ * 170006 and 17.12 is 170012. Reads "17.12" and also "17.12 (Debian …)".
+ */
+export function serverVersionNum(version: string): number {
+  const [, major, minor] = version.match(/^(\d+)\.(\d+)\b/) ?? [];
+  if (major === undefined) throw new Error(`Not a Postgres release: ${version}`);
+  return Number(major) * 10000 + Number(minor);
+}
+
+/**
+ * The first Postgres that keeps a token of exactly 2,047 bytes, as the
+ * cutter does: ts_parse.c tests `lenlemm > MAXSTRLEN` from REL_17_12, and
+ * `>=` from REL_17_6 to REL_17_11.
+ */
+export const KEEPS_2047_BYTE_WORD_FROM = serverVersionNum("17.12");
 
 /** `start`, then hyphenated compounds of 40 parts of 10 random Chinese characters, cut to `length` characters. */
 function compounds(start: string, length: number): string {

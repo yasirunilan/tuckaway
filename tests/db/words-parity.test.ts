@@ -5,7 +5,7 @@
 // tsvectors are compared as Postgres prints them: the same lexemes, each at
 // the same positions, or the test fails and prints the text. Two cases are
 // compared as they must differ: a text whose tsvector Postgres refuses, which
-// the cutter must refuse too, and a word of exactly 2,047 bytes, which a
+// the cutter must refuse too, and a token of exactly 2,047 bytes, which a
 // stack older than 17.12 leaves out and the cutter keeps.
 //
 // Nothing here is stored: the texts go to Postgres's functions and back.
@@ -30,9 +30,11 @@ import {
   DEEP_TEXT,
   EDGE_TEXTS,
   GUESS_TEXTS,
+  KEEPS_2047_BYTE_WORD_FROM,
   LIMIT_TEXTS,
   randomSnippets,
   seededRandom,
+  serverVersionNum,
   tsvectorBoundaryTexts,
   tsvectorLimitTexts,
   WORD_2047_TEXTS,
@@ -42,13 +44,7 @@ const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 
 afterAll(() => sql.end());
 
-/**
- * The first Postgres 17 that keeps a word of exactly 2,047 bytes, as the
- * cutter does: ts_parse.c tests `lenlemm > MAXSTRLEN` from REL_17_12, and
- * `>=` from REL_17_6 to REL_17_11.
- */
-const KEEPS_2047_BYTE_WORD_FROM = 171200;
-
+/** The stack's server_version_num, which KEEPS_2047_BYTE_WORD_FROM (17.12, 170012) is compared with. */
 async function serverVersion(): Promise<number> {
   const [row] = await sql`select pg_catalog.current_setting('server_version_num')::int as version`;
   return row.version;
@@ -164,8 +160,12 @@ function queryList(): string[] {
 
 describe("the app's word cutter against to_tsvector('english', …)", () => {
   it("is compared against Postgres 17 with the English configuration the cutter copies", async () => {
-    const [row] = await sql`select pg_catalog.current_setting('server_version_num')::int as version`;
+    const [row] = await sql`
+      select pg_catalog.current_setting('server_version') as name, pg_catalog.current_setting('server_version_num')::int as version`;
     expect(Math.floor(row.version / 10000)).toBe(17);
+    // The tests below compare server_version_num with a release worked out
+    // by serverVersionNum, so its format is checked against this stack.
+    expect(row.version, `server_version_num of Postgres ${row.name}`).toBe(serverVersionNum(row.name));
     // A known case first, so the comparisons below cannot pass on a stack
     // that cuts nothing.
     const [known] = await sql`select pg_catalog.to_tsvector('english', 'the hotels and the hotel')::text as v`;
@@ -191,10 +191,12 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     expect(check.char_table_digest).toBe(CHAR_TABLE_DIGEST);
     // The rule the test of WORD_2047_TEXTS below expects from this stack's
     // version, which health check 22 in the README also shows.
+    const version = await serverVersion();
     expect(
       check.keeps_2047_byte_word,
-      `Postgres ${check.postgres} does not treat a word of exactly 2,047 bytes as its version says (from 17.12 it keeps it).`,
-    ).toBe((await serverVersion()) >= KEEPS_2047_BYTE_WORD_FROM);
+      `Postgres ${check.postgres} (server_version_num ${version}) ${check.keeps_2047_byte_word ? "keeps" : "leaves out"} a word of exactly ` +
+        `2,047 bytes, but KEEPS_2047_BYTE_WORD_FROM (${KEEPS_2047_BYTE_WORD_FROM}) expects the other: Postgres keeps it from 17.12.`,
+    ).toBe(version >= KEEPS_2047_BYTE_WORD_FROM);
   }, 120_000);
 
   it("drops the same 127 stop words", async () => {
@@ -248,17 +250,18 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     expect(await mismatches([...GUESS_TEXTS, ...CHAIN_TEXTS, ...LIMIT_TEXTS], 4)).toEqual([]);
   }, 60_000);
 
-  it("keeps a word of exactly 2,047 bytes as Postgres 17.12 does, where an older stack differs in that alone", async () => {
+  it("keeps a token of exactly 2,047 bytes as Postgres 17.12 does, where an older stack differs in that alone", async () => {
     const texts = WORD_2047_TEXTS.map((t) => t.text);
-    for (const { text, word } of WORD_2047_TEXTS) expect(toLexemes(text).has(lowerWord(word)), shorten(text)).toBe(true);
+    for (const { text, token } of WORD_2047_TEXTS) expect(toLexemes(text).has(lowerWord(token)), shorten(text)).toBe(true);
     if ((await serverVersion()) >= KEEPS_2047_BYTE_WORD_FROM) {
       expect(await mismatches(texts, 1)).toEqual([]);
       return;
     }
-    // Postgres 17.6 to 17.11 leave the word out, with no position, so this
+    // Postgres 17.6 to 17.11 leave the token out, with no position, so this
     // stack must cut each text exactly as the cutter cuts it without that
-    // word: any other difference fails. On a stack of 17.12 or later the
-    // branch above compares the texts themselves.
+    // token: any other difference fails. On a stack of 17.12 or later
+    // (server_version_num 170012 or more) the branch above compares the
+    // texts themselves.
     const rows = await sql`
       select t.i::int as i, pg_catalog.to_tsvector('english', t.txt)::text as theirs
         from unnest(${texts}::text[]) with ordinality as t(txt, i)

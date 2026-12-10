@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isBuiltin } from "node:module";
@@ -724,5 +724,66 @@ describe("the workflow", () => {
     // Linux's local range on the runner (Ubuntu's default).
     const handedOut = ports.filter((port) => port >= 32768 && port <= 60999);
     expect(handedOut.filter((port) => port < first || port > last)).toEqual([]);
+  });
+
+  // USE-135: the secret scan job, which has the history, fails a change to a
+  // line of the word cutter's versions.txt that was there before. The step's
+  // script runs here as GitHub runs it (`bash -e`, and with pipefail, as
+  // `shell: bash` would), in throwaway repositories.
+  describe("the check that no version line of the word cutter changes", () => {
+    const VERSIONS_FILE = "src/lib/search/words/versions.txt";
+    const secrets = jobs.get("secrets") ?? "";
+    const start = secrets.indexOf("\n      - name: Check that no version line of the word cutter changes\n");
+    const next = secrets.indexOf("\n      - ", start + 1);
+    const step = start === -1 ? "" : secrets.slice(start + 1, next === -1 ? undefined : next);
+    // The lines under `run: |`, indented by ten spaces.
+    const body = step.slice(step.indexOf("        run: |\n") + "        run: |\n".length).split("\n");
+    const end = body.findIndex((line) => line !== "" && !line.startsWith(" ".repeat(10)));
+    const script = body
+      .slice(0, end === -1 ? undefined : end)
+      .map((line) => line.slice(10))
+      .join("\n");
+
+    let repositories = 0;
+    /** The script's exit status, with versions.txt as `before` in the base commit and as `after` in the files checked out. */
+    function check(before: string | null, after: string | null, { base = true } = {}) {
+      const repo = repository(`versions-${++repositories}`);
+      if (before !== null) repo.write(VERSIONS_FILE, before);
+      const sha = repo.commit("base");
+      if (after === null) rmSync(path.join(repo.dir, VERSIONS_FILE));
+      else repo.write(VERSIONS_FILE, after);
+      const env = { ...GIT_ENV, BEFORE_SHA: base ? sha : "" };
+      const [plain, pipefail] = [["-e"], ["--noprofile", "--norc", "-eo", "pipefail"]].map(
+        (flags) => spawnSync("bash", [...flags, "-c", script], { cwd: repo.dir, env, encoding: "utf8" }).status,
+      );
+      expect(pipefail).toBe(plain);
+      return plain;
+    }
+
+    it("runs on every pull request and push, whatever failed before it, against the base or main before the push", () => {
+      expect(step).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
+      expect(step).toContain("BEFORE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}");
+      expect(script).toMatch(new RegExp(`^file=${VERSIONS_FILE}$`, "m"));
+      expect(read(VERSIONS_FILE)).toMatch(/^1 [0-9a-f]{64}$/m);
+    });
+
+    const COMMENTS = "# Lines are only added.\n\n";
+    it.each([
+      ["a line is added", 0, `${COMMENTS}1 aaa\n`, `${COMMENTS}1 aaa\n2 bbb\n`],
+      ["only the comments and blank lines change", 0, `${COMMENTS}1 aaa\n`, "# Other words.\n1 aaa\n\n2 bbb\n"],
+      ["the file is new", 0, null, "1 aaa\n"],
+      ["the file held no version yet", 0, COMMENTS, "1 bbb\n"],
+      ["version 1's digest is changed in place, in both lists", 1, `${COMMENTS}1 aaa\n`, `${COMMENTS}1 bbb\n`],
+      ["an older version's digest is changed", 1, "1 aaa\n2 bbb\n", "1 aaa\n2 ccc\n3 ddd\n"],
+      ["a line is removed", 1, "1 aaa\n2 bbb\n", "1 aaa\n"],
+      ["a line is put before the old ones", 1, "1 aaa\n", "0 zzz\n1 aaa\n"],
+      ["the file is removed", 1, "1 aaa\n", null],
+    ])("when %s, exits %i", (_, status, before, after) => {
+      expect(check(before, after)).toBe(status);
+    });
+
+    it("passes when there is no commit to compare with", () => {
+      expect(check("1 aaa\n", "1 bbb\n", { base: false })).toBe(0);
+    });
   });
 });

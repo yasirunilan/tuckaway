@@ -21,10 +21,12 @@ import { TOKENIZER_VERSION } from "./version";
  * Each version of the cutter and a SHA-256 of its output on the texts below.
  * Add a line, never change one: a stored row says which version cut it, and
  * USE-138 cuts again the rows of every older version. versions.txt holds the
- * same lines, so that changing one here alone fails.
+ * same lines, so that changing one here alone fails, and CI's secret scan
+ * job fails a change to a line of versions.txt that main already has
+ * (scripts/ci-plan.test.ts tests that step).
  */
 const VERSIONS: readonly { version: number; digest: string }[] = [
-  { version: 1, digest: "fc0d011d92ea2212159e52f1a8b32b1563cfce05cee5fdf2df386b0dfa1f6b73" },
+  { version: 1, digest: "e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae" },
 ];
 
 /**
