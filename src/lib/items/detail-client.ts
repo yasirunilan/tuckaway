@@ -162,14 +162,18 @@ export async function fetchText(fetcher: Fetcher, id: string, owner: string): Pr
   return typeof reply.body.text === "string" ? { text: reply.body.text } : "failed";
 }
 
+/** The types the image route sends, read from its reply: it types a picture by its bytes. */
+const PICTURE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
 /**
- * Why the item's picture did not load, asked once after an `<img>` failed
- * (its error event carries no reason). One request to the image route that
- * names the page's account; only the status is read and the body is let go.
- * `ok`: the route would serve it now, so the page shows it again. Counted
- * like any picture request (USE-130).
+ * The item's picture, asked for once after an `<img>` failed (its error
+ * event carries no reason). One request to the image route that names the
+ * page's account. `{ picture }`: the route served it now, and its bytes are
+ * kept, so the page shows them from a `blob:` address instead of asking the
+ * route a second time (USE-130: each request is counted in image units).
+ * Anything else says why it is not shown.
  */
-export async function checkImage(fetcher: Fetcher, id: string, owner: string): Promise<"ok" | Refusal | Slowed> {
+export async function checkImage(fetcher: Fetcher, id: string, owner: string): Promise<{ picture: Blob } | Refusal | Slowed> {
   if (!isUuid(id)) return "not_found";
   try {
     const response = await fetcher(imageRoute(id), {
@@ -180,8 +184,13 @@ export async function checkImage(fetcher: Fetcher, id: string, owner: string): P
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status === 200) {
-      await response.body?.cancel().catch(() => {});
-      return "ok";
+      const type = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      if (!PICTURE_TYPES.includes(type)) {
+        await response.body?.cancel().catch(() => {});
+        return "failed";
+      }
+      const picture = await response.blob();
+      return picture.size > 0 ? { picture: new Blob([picture], { type }) } : "failed";
     }
     if (response.status === 401) return "signed_out";
     if (response.status === 404) return "not_found";

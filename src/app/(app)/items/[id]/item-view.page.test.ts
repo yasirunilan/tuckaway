@@ -202,7 +202,7 @@ describe('"Show all" on text with more to load', () => {
     await user.keyboard("{Enter}");
     await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 40_000 }, { status: 429, headers: { "retry-after": "40000" } }));
     expect(again.isConnected).toBe(false);
-    const line = screen.getByText(/^You've reached today's limit for loading items\. It works again from /).closest("p");
+    const line = screen.getByText(/^You've reached today's limit for loading images\. It works again from /).closest("p");
     expect(document.activeElement).toBe(line);
   });
 
@@ -218,8 +218,10 @@ describe('"Show all" on text with more to load', () => {
     expect(new Headers(init?.headers).get("x-tuckaway-account")).toBe(OWNER);
     expect(init?.cache).toBe("no-store");
     await network.answer(new Response(new Uint8Array([0x89, 0x50]), { status: 200, headers: { "content-type": "image/png" } }));
+    // Drawn from the bytes that answer brought, so it is not downloaded, or counted, twice (fix round 1).
     const again = document.querySelector("img");
-    expect(again?.getAttribute("src")).toBe(`/api/items/${ID}/image`);
+    expect(again?.getAttribute("src")).toMatch(/^blob:/);
+    expect(network.stub).toHaveBeenCalledTimes(1);
     // A second failure is the failed state, with no further request by itself.
     await act(async () => void again!.dispatchEvent(new Event("error")));
     expect(network.stub).toHaveBeenCalledTimes(1);
@@ -231,7 +233,58 @@ describe('"Show all" on text with more to load', () => {
     draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
     await network.answer(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }));
     expect(screen.queryByText("Couldn't show this image.")).toBeNull();
+    expect(screen.getByText("You've been signed out. Sign in again to continue.")).toBeTruthy();
+    // Nothing was offered before, so nothing is offered now.
     expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
+  });
+
+  // Fix round 1: the button stays in place while the page asks, marked busy,
+  // so focus never drops to the page, whatever the answer.
+  describe("focus after the picture's Try again", () => {
+    async function pressTryAgain() {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const network = heldFetch();
+      draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
+      // The check made by itself fails, and offers Try again.
+      await network.answer(new Response("down", { status: 500 }));
+      const button = screen.getByRole("button", { name: "Try again to show the image" });
+      button.focus();
+      await user.keyboard("{Enter}");
+      // Asking: the same button, marked busy, still focused, and no second request on another press.
+      expectBusy(button, "Try again");
+      await user.keyboard("{Enter}");
+      expect(network.stub).toHaveBeenCalledTimes(2);
+      return { button, network };
+    }
+
+    it.each([
+      ["a minute's refusal", () => Response.json({ error: "slow_down", message: "m", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }), "Too many requests at once. Wait a minute, then try again."],
+      ["not found", () => Response.json({ error: "not_found", message: "There is nothing at this address." }, { status: 404 }), "Couldn't show this image."],
+      ["a server error", () => new Response("down", { status: 500 }), "Couldn't show this image."],
+      ["signed out", () => Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }), "You've been signed out. Sign in again to continue."],
+    ])("keeps it on the button after %s", async (_what, answer, words) => {
+      const { button, network } = await pressTryAgain();
+      await network.answer(answer());
+      expect(button.isConnected).toBe(true);
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-disabled")).toBeNull();
+      expect(screen.getByText(words)).toBeTruthy();
+    });
+
+    it("moves it to View full size when the picture now loads, which the press's own answer brought", async () => {
+      const { button, network } = await pressTryAgain();
+      await network.answer(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { "content-type": "image/png" } }));
+      const picture = document.querySelector("img");
+      expect(picture?.getAttribute("src")).toMatch(/^blob:/);
+      // Until the picture is drawn the button stays, busy, with focus.
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => void picture!.dispatchEvent(new Event("load")));
+      expect(button.isConnected).toBe(false);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "View full size" }));
+      // Two requests in all: the check by itself and the press. The picture was not fetched a third time.
+      expect(network.stub).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("keeps the button, and focus on it, for a minute's refusal", async () => {

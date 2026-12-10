@@ -76,8 +76,12 @@ export type ExportState =
   | (Running & { phase: "done"; file: HeldFile })
   | (Running & { phase: "stopped" })
   | (Running & { phase: "limit"; from: string | null })
-  /** Too many requests from the account today (USE-116): the export stops, to be started again from `slowDown`'s time. */
-  | (Running & { phase: "slowed"; slowDown: SlowDown })
+  /**
+   * Too many requests from the account today (USE-116): the export stops, to
+   * be started again from `slowDown`'s time. `limit` is `images` when the
+   * image limit stopped a download (USE-130), else the export's own.
+   */
+  | (Running & { phase: "slowed"; slowDown: SlowDown; limit: "exporting" | "images" })
   | { phase: "signed_out"; sent: Sent | null }
   | { phase: "account_changed" };
 
@@ -88,6 +92,7 @@ class Stop extends Error {
     readonly reason: "signed_out" | "account_changed" | "server" | "limit" | "slowed" | "aborted",
     readonly from: string | null = null,
     readonly slowDown: SlowDown | null = null,
+    readonly limit: "exporting" | "images" = "exporting",
   ) {
     super(reason);
   }
@@ -296,7 +301,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
           }
         };
         await Promise.all(Array.from({ length: LANES }, lane));
-        if (forTheDay) throw new Stop("slowed", null, forTheDay);
+        if (forTheDay) throw new Stop("slowed", null, forTheDay, "images");
       }
       if (deferred.length > 0) await untilOnline(signal);
       if (failed.length > 0) {
@@ -380,7 +385,7 @@ export function createExportRun(deps: RunDeps): ExportRun {
         return set({ ...run, phase: "limit", from: stop.from });
       case "slowed":
         dropEverything();
-        return set({ ...run, phase: "slowed", slowDown: stop.slowDown! });
+        return set({ ...run, phase: "slowed", slowDown: stop.slowDown!, limit: stop.limit });
       case "server":
         // The part is dropped; the plan and what was sent stay, so "Try part n again" can carry on.
         abort();

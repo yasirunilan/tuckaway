@@ -144,21 +144,39 @@ describe("toDetail", () => {
 });
 
 describe("checkImage (USE-130)", () => {
-  it("asks the item's image route once, naming the page's account, for a fresh answer, and lets the bytes go", async () => {
+  it("asks the item's image route once, naming the page's account, for a fresh answer, and keeps the picture's bytes so they are not fetched again", async () => {
     const seen: Seen = [];
-    let cancelled = false;
-    const body = new ReadableStream({ cancel: () => void (cancelled = true) });
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
     const fetcher: Fetcher = async (input, init) => {
       seen.push({ input, init });
-      return new Response(body, { status: 200, headers: { "content-type": "image/png" } });
+      return new Response(bytes, { status: 200, headers: { "content-type": "image/png" } });
     };
-    expect(await checkImage(fetcher, ID, USER)).toBe("ok");
+    const result = await checkImage(fetcher, ID, USER);
+    if (typeof result !== "object" || !("picture" in result)) throw new Error(`no picture: ${JSON.stringify(result)}`);
+    expect(result.picture.type).toBe("image/png");
+    expect(new Uint8Array(await result.picture.arrayBuffer())).toEqual(bytes);
     expect(seen).toHaveLength(1);
     expect(seen[0].input).toBe(ROUTE);
     expect(seen[0].init.method).toBe("GET");
     expect(seen[0].init.cache).toBe("no-store");
     expect(new Headers(seen[0].init.headers).get("x-tuckaway-account")).toBe(USER);
+  });
+
+  it.each([
+    ["no type", null],
+    ["a page", "text/html"],
+    ["JSON", "application/json"],
+    ["an SVG", "image/svg+xml"],
+  ])("keeps no bytes sent as %s, and lets them go", async (_what, type) => {
+    let cancelled = false;
+    const body = new ReadableStream({ cancel: () => void (cancelled = true) });
+    const fetcher: Fetcher = async () => new Response(body, { status: 200, headers: type ? { "content-type": type } : {} });
+    expect(await checkImage(fetcher, ID, USER)).toBe("failed");
     expect(cancelled).toBe(true);
+  });
+
+  it("keeps no empty picture", async () => {
+    expect(await checkImage(async () => new Response(new Uint8Array(0), { status: 200, headers: { "content-type": "image/png" } }), ID, USER)).toBe("failed");
   });
 
   it("tells signed out, not found, another account, the limits and failure apart", async () => {

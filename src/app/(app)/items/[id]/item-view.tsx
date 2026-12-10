@@ -26,7 +26,7 @@ import {
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
 import { displayTitle, rowView, toListItem, type ItemSource } from "@/lib/items/summary";
-import { itemDataText, type SlowDown } from "@/lib/limits/slow-down";
+import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
 
 import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { StaleNotice } from "../../item-list";
@@ -48,7 +48,7 @@ import { EditTitleAndTags } from "./edit-sheet";
 //   it led to (`linkTarget`, which is `safeHttpUrl`, applied to each address
 //   on its own), and the picture's src, which is only ever the item's own
 //   image route (`imageUrlOf` on the server, `safeImageRoute` again in the
-//   browser).
+//   browser), or a `blob:` address this page made from that route's reply.
 // - A name for screen readers that includes saved data, such as the host in
 //   "Open link to example.com in a new tab", is made of text nodes: the
 //   visible words plus visually hidden ones inside the control. The two
@@ -1049,30 +1049,45 @@ type PictureProps = { id: string; owner: string; initialUrl: string | null; sett
  * next/image: that would pull a private picture through the app server's
  * image cache. The address is only ever the `src` of an `img`: it is never
  * shown as text, put in an address, opened in a tab or copied, and it is
- * useless without the owner's session.
+ * useless without the owner's session. After a failed load the page asks the
+ * route itself, and a picture it gets then is shown from a `blob:` address
+ * made from those bytes, so it is not downloaded, or counted, twice.
  */
 function Picture({ id, owner, initialUrl, settle }: PictureProps) {
-  const link = initialUrl;
-  // Bumped to draw the picture again after "Try again": a new <img> asks the route again.
-  const [attempt, setAttempt] = useState(0);
+  // The route's address, or a `blob:` address of the bytes a check brought.
+  const [link, setLink] = useState<string | null>(initialUrl);
+  const made = useRef<string | null>(null);
   const image = useRef<HTMLImageElement>(null);
+  const viewButton = useRef<HTMLButtonElement>(null);
   // An item with no picture the route serves shows the failed state at once.
-  const [phase, setPhase] = useState<"loading" | "checking" | "shown" | "failed" | "signed_out">(link ? "loading" : "failed");
+  const [phase, setPhase] = useState<"loading" | "checking" | "shown" | "failed" | "signed_out">(initialUrl ? "loading" : "failed");
   // Why it failed, when it was the account's request limits (USE-116), and
   // whether a press asked: the day's line then takes the focus of the button it removes.
   const [slowed, setSlowed] = useState<{ slowDown: SlowDown; pressed: boolean } | null>(null);
+  // "Try again" has been offered. From then on it stays in place, marked
+  // busy while the page asks, so focus never drops to the page (fix round 1).
+  const [offered, setOffered] = useState(!initialUrl);
   const [full, setFull] = useState(false);
   // One check is made without a press; after that, only "Try again" asks.
   const askedAlone = useRef(false);
   const asking = useRef(false);
+  // A press brought the picture: focus moves to "View full size" once it is drawn.
+  const focusView = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
+
+  // A failure offers "Try again". Signed out does not, but a button already
+  // offered stays, with focus on it, beside the signed-out line.
+  function fail(next: "failed" | "signed_out") {
+    setPhase(next);
+    if (next === "failed") setOffered(true);
+  }
 
   // An <img> that fails says nothing about why, so the route is asked once:
   // the account's limits, a session that ended or changed, and a picture that
-  // is not there are each shown as designed. When the route would serve it
-  // now, the picture is drawn again.
+  // is not there are each shown as designed. A picture the route serves now
+  // is drawn from the bytes of that same answer.
   async function retry(pressed = false): Promise<void> {
-    if (asking.current) return;
+    if (asking.current || (pressed && phase === "loading")) return;
     asking.current = true;
     // No <img> while the route is asked, so the picture is not requested twice.
     setPhase("checking");
@@ -1080,25 +1095,25 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     asking.current = false;
     setSlowed(isSlowed(result) ? { slowDown: result.slowDown, pressed } : null);
     if (isSlowed(result)) {
-      setPhase("failed");
+      fail("failed");
       return;
     }
     if (isRefusal(result)) {
       // A picture that is not there is this block's failure, not a missing page.
-      setPhase(result === "not_found" ? "failed" : (settle(result) ?? "failed"));
+      const settled = result === "not_found" ? "failed" : settle(result);
+      if (settled) fail(settled);
       return;
     }
-    if (!link) {
-      setPhase("failed");
-      return;
-    }
-    setAttempt((count) => count + 1);
+    if (made.current) URL.revokeObjectURL(made.current);
+    made.current = URL.createObjectURL(result.picture);
+    focusView.current = pressed;
+    setLink(made.current);
     setPhase("loading");
   }
 
   function failedToLoad() {
     if (askedAlone.current) {
-      setPhase("failed");
+      fail("failed");
       return;
     }
     askedAlone.current = true;
@@ -1117,11 +1132,24 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (phase !== "shown" || !focusView.current) return;
+    focusView.current = false;
+    viewButton.current?.focus();
+  }, [phase]);
+
+  // The bytes a check brought are let go with the page.
+  useEffect(
+    () => () => {
+      if (made.current) URL.revokeObjectURL(made.current);
+    },
+    [],
+  );
+
   function viewFull() {
     // The same address as the picture on screen, so the browser has it already.
     setFull(true);
   }
-
 
   useEffect(() => {
     const element = dialog.current;
@@ -1151,6 +1179,7 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
   }, []);
 
   const shown = phase === "shown";
+  const busy = phase === "checking" || phase === "loading";
   return (
     <section className={BLOCK}>
       <h2 className="sr-only">Image</h2>
@@ -1160,7 +1189,7 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
         {link && (phase === "loading" || phase === "shown") ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            key={attempt}
+            key={link}
             ref={image}
             src={link}
             alt="Saved image"
@@ -1178,7 +1207,7 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
         ) : null}
       </div>
       {shown ? (
-        <Button variant="text" onClick={viewFull} className="mt-1">
+        <Button ref={viewButton} variant="text" onClick={viewFull} className="mt-1">
           View full size
         </Button>
       ) : null}
@@ -1186,15 +1215,15 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
       <div role="alert" className="mt-2 empty:hidden">
         {phase === "failed" && slowed ? (
           <SlowDownLine slowDown={slowed.slowDown} takeFocus={slowed.pressed}>
-            {itemDataText(slowed.slowDown)}
+            {pictureText(slowed.slowDown)}
           </SlowDownLine>
         ) : null}
         {phase === "failed" && !slowed ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
         {phase === "signed_out" ? <SignedOut /> : null}
       </div>
       {/* Turned away for the day (USE-116): no button until it works again. */}
-      {phase === "failed" && !slowed?.slowDown.forTheDay ? (
-        <Button variant="text" onClick={() => void retry(true)}>
+      {offered && !shown && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
+        <Button variant="text" onClick={() => void retry(true)} aria-disabled={busy || undefined} className={BUSY}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>
       ) : null}

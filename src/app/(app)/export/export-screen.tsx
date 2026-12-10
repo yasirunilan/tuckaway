@@ -292,7 +292,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         focusHeading();
         break;
       case "slowed":
-        alarm(exportStoppedView(current.sent.parts, current.slowDown).alert);
+        alarm(exportStoppedView(current.sent.parts, current.slowDown, {}, current.limit).alert);
         focusHeading();
         break;
       case "stopped":
@@ -720,7 +720,7 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
       );
     case "slowed": {
       // Too many requests today (USE-116): everything held is let go, as at the weekly limit.
-      const view = exportStoppedView(state.sent.parts, state.slowDown);
+      const view = exportStoppedView(state.sent.parts, state.slowDown, {}, state.limit);
       return (
         <>
           <StatusLine icon={<PauseCircleIcon size={20} />} tone="pending">
