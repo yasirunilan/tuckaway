@@ -80,6 +80,32 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
             git /repo --redact --no-banner --exit-code 1
+      # USE-135: search stores with each row the version of the word cutter
+      # that cut it, so a version's line in versions.txt never changes once it
+      # is on main. The unit tests see one commit and catch a line changed in
+      # only one of its two lists; this job has the history, so it also
+      # catches one changed in both. Tested in scripts/ci-plan.test.ts.
+      - name: Check that no version line of the word cutter changes
+        if: ${{ !cancelled() }}
+        env:
+          # The pull request's base, or main before the push.
+          BEFORE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          file=src/lib/search/words/versions.txt
+          if [ -z "$BEFORE_SHA" ] || ! git cat-file -e "$BEFORE_SHA:$file" 2>/dev/null; then
+            echo "$file is new in this change: no line to keep."
+            exit 0
+          fi
+          lines() { grep -v -e '^#' -e '^$' || true; }
+          before=$(git show "$BEFORE_SHA:$file" | lines)
+          after=
+          if [ -f "$file" ]; then after=$(lines <"$file"); fi
+          count=$(printf '%s\n' "$before" | grep -c . || true)
+          if [ "$(printf '%s\n' "$after" | awk -v n="$count" 'NR <= n')" != "$before" ]; then
+            echo "::error file=$file::A version line of $file that was there before has changed or gone. Lines are only added: put it back, raise TOKENIZER_VERSION and add a line."
+            exit 1
+          fi
+          echo "The $count version lines that were there before are unchanged."
 
   # Every change that is not documentation only runs one of the next two jobs:
   # this one when the database tests are needed, the other when they are not.
