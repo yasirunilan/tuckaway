@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { BudgetConfigError, type BudgetSettings } from "@/lib/ai/budget";
+import { ContentKeyError, requireMainKey } from "@/lib/crypto";
 
 import { runCleanupLane } from "./cleanup";
 import { EMBED_JOB_TIMEOUT_MS, processEmbedJob, type EmbedJobOutcome } from "./embed-only";
@@ -195,8 +196,10 @@ export type WorkerResult = WorkerCounts & {
    * `ai_busy`: the provider was rate-limiting or overloaded; the run stopped
    * claiming after that round.
    * `queue_error`: claiming failed; jobs already claimed were still finished.
+   * `content_key`: the content main key is refused (USE-137), and no job was
+   * claimed, so none lost an attempt.
    */
-  status: "ok" | "ai_config" | "ai_busy" | "queue_error";
+  status: "ok" | "ai_config" | "ai_busy" | "queue_error" | "content_key";
 };
 
 const COUNTED: Record<JobOutcome, keyof WorkerCounts> = {
@@ -252,6 +255,15 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
     deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });
     return { status, ...counts };
   };
+
+  // Without the main key no account's key opens, so nothing could be stored
+  // (USE-137). src/lib/crypto has said why in the log, once per process.
+  try {
+    requireMainKey();
+  } catch (error) {
+    if (!(error instanceof ContentKeyError)) throw error;
+    return finish("content_key");
+  }
 
   // Built before claiming: a claim uses up one of a job's attempts, and a bad
   // setting must not burn attempts on jobs that never had a chance.

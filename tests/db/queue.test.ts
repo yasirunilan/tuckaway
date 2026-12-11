@@ -13,6 +13,7 @@ import {
   getJob,
   itemStatus,
   makeDue,
+  SEALED_SHAPE,
   snapshot,
   usageTotal,
 } from "./queue-helpers";
@@ -20,6 +21,8 @@ import {
 // These tests call the queue functions the way the worker does: through the
 // API with the service key. They claim only note jobs, so the link and image
 // jobs that every test user also owns stay untouched.
+const SEALED_FIELDS = { title_sealed: SEALED_SHAPE, summary_sealed: SEALED_SHAPE, item_type_sealed: SEALED_SHAPE, tags_sealed: SEALED_SHAPE };
+
 let a: TestUser;
 let b: TestUser;
 
@@ -132,14 +135,14 @@ describe("a lock that expired", () => {
     const before = await snapshot(a);
     const completed = await admin.rpc("complete_enrich_job", completeArgs(first));
     expect(completed.error).toBeNull();
-    expect(completed.data).toBe(false);
+    expect(completed.data).toBe("stale");
     const failed = await admin.rpc("fail_job", failArgs(first, { p_ai_input_tokens: 50 }));
     expect(failed.data).toBe("stale");
     expect(await snapshot(a)).toBe(before);
 
     // The new holder is unaffected and can still finish.
     const finished = await admin.rpc("complete_enrich_job", completeArgs(second));
-    expect(finished.data).toBe(true);
+    expect(finished.data).toBe("done");
     expect((await getJob(note.jobId)).status).toBe("done");
   });
 
@@ -169,12 +172,16 @@ describe("complete_enrich_job", () => {
     const usageBefore = await usageTotal(a);
     const [job] = await claim();
 
-    const { data, error } = await admin.rpc("complete_enrich_job", completeArgs(job));
+    const { data, error } = await admin.rpc("complete_enrich_job", completeArgs(job, { p_own_words: [1], p_head_words: [2], p_text_words: [3], p_words_version: 2 }));
     expect(error).toBeNull();
-    expect(data).toBe(true);
+    expect(data).toBe("done");
 
     const content = await admin.from("item_content").select("*").eq("item_id", note.itemId).single();
-    expect(content.data).toMatchObject({ user_id: a.id, title: "A title", summary: "A summary", item_type: "note", tags: ["one", "two"], model: "test/describe" });
+    expect(content.data).toMatchObject({ user_id: a.id, ...SEALED_FIELDS, extracted_text_sealed: null, model: "test/describe", head_words: [2], text_words: [3], words_version: 2 });
+    // Nothing of it is stored readable (threat 217).
+    expect(content.data).toMatchObject({ title: null, summary: null, item_type: null, tags: [], extracted_text: null });
+    const item = await admin.from("items").select("own_words, words_version, final_url, final_url_sealed").eq("id", note.itemId).single();
+    expect(item.data).toEqual({ own_words: [1], words_version: 2, final_url: null, final_url_sealed: null });
     const vector = await admin.from("item_embeddings").select("user_id, model, dimensions, embedding").eq("item_id", note.itemId).single();
     expect(vector.data).toMatchObject({ user_id: a.id, model: "test/embed", dimensions: 2 });
     expect(JSON.parse(vector.data!.embedding)).toEqual([0.6, 0.8]);
@@ -188,12 +195,12 @@ describe("complete_enrich_job", () => {
   it("changes nothing when called a second time", async () => {
     await addNote(a, "finished once");
     const [job] = await claim();
-    expect((await admin.rpc("complete_enrich_job", completeArgs(job))).data).toBe(true);
+    expect((await admin.rpc("complete_enrich_job", completeArgs(job))).data).toBe("done");
 
     const before = await snapshot(a);
-    const again = await admin.rpc("complete_enrich_job", completeArgs(job, { p_title: "Overwritten", p_ai_input_tokens: 999 }));
+    const again = await admin.rpc("complete_enrich_job", completeArgs(job, { p_title_sealed: `${SEALED_SHAPE}01`, p_ai_input_tokens: 999 }));
     expect(again.error).toBeNull();
-    expect(again.data).toBe(false);
+    expect(again.data).toBe("stale");
     expect(await snapshot(a)).toBe(before);
   });
 
@@ -202,9 +209,9 @@ describe("complete_enrich_job", () => {
     const [job] = await claim();
     const done = await admin.rpc(
       "complete_enrich_job",
-      completeArgs(job, { p_store_content: false, p_title: null, p_summary: null, p_item_type: null, p_tags: [], p_model: null, p_embedding: null, p_embedding_model: null, p_ai_input_tokens: 0, p_ai_output_tokens: 0, p_embedding_tokens: 0 }),
+      completeArgs(job, { p_store_content: false, p_embedding: null, p_embedding_model: null, p_ai_input_tokens: 0, p_ai_output_tokens: 0, p_embedding_tokens: 0 }),
     );
-    expect(done.data).toBe(true);
+    expect(done.data).toBe("done");
     expect((await admin.from("item_content").select("item_id").eq("item_id", note.itemId)).data).toEqual([]);
     expect((await admin.from("item_embeddings").select("item_id").eq("item_id", note.itemId)).data).toEqual([]);
     expect(await itemStatus(note.itemId)).toBe("ready");
@@ -214,8 +221,8 @@ describe("complete_enrich_job", () => {
     const note = await addNote(a, "guarded");
     const [job] = await claim();
     const before = await snapshot(a);
-    expect((await admin.rpc("complete_enrich_job", completeArgs({ ...job, lock_token: randomUUID() }))).data).toBe(false);
-    expect((await admin.rpc("complete_enrich_job", completeArgs(job, { p_lock_token: null }))).data).toBe(false);
+    expect((await admin.rpc("complete_enrich_job", completeArgs({ ...job, lock_token: randomUUID() }))).data).toBe("stale");
+    expect((await admin.rpc("complete_enrich_job", completeArgs(job, { p_lock_token: null }))).data).toBe("stale");
     expect(await snapshot(a)).toBe(before);
     expect((await getJob(note.jobId)).status).toBe("running");
   });
@@ -224,18 +231,36 @@ describe("complete_enrich_job", () => {
     const note = await addNote(a, "still queued");
     const before = await snapshot(a);
     const result = await admin.rpc("complete_enrich_job", completeArgs({ job_id: note.jobId, user_id: a.id, lock_token: randomUUID() }));
-    expect(result.data).toBe(false);
+    expect(result.data).toBe("stale");
     expect(await snapshot(a)).toBe(before);
+  });
+
+  it.each(["p_title_sealed", "p_summary_sealed", "p_item_type_sealed", "p_tags_sealed", "p_extracted_text_sealed"])("refuses readable text in %s, and stores nothing", async (argument) => {
+    const note = await addNote(a, "readable?");
+    const [job] = await claim();
+    const before = await snapshot(a);
+    const result = await admin.rpc("complete_enrich_job", completeArgs(job, { [argument]: "a title that anyone can read" }));
+    expect(result.error?.code).toBe("23514");
+    expect(await snapshot(a)).toBe(before);
+    expect((await getJob(note.jobId)).status).toBe("running");
+  });
+
+  it("keeps the item's final address and words when it stores no description", async () => {
+    const note = await addNote(a, "kept as it was");
+    await admin.from("items").update({ own_words: [7], words_version: 1 }).eq("id", note.itemId);
+    const [job] = await claim();
+    expect((await admin.rpc("complete_enrich_job", completeArgs(job, { p_store_content: false, p_own_words: [8] }))).data).toBe("done");
+    expect((await admin.from("items").select("own_words, words_version").eq("id", note.itemId).single()).data).toEqual({ own_words: [7], words_version: 1 });
   });
 
   it("rolls everything back when one part of the result is rejected", async () => {
     const note = await addNote(a, "half written?");
     const [job] = await claim();
     const before = await snapshot(a);
-    // 21 tags break a column check on item_content, after the job row was locked.
-    const tooMany = Array.from({ length: 21 }, (_, index) => `tag${index}`);
-    const result = await admin.rpc("complete_enrich_job", completeArgs(job, { p_tags: tooMany }));
-    expect(result.error).not.toBeNull();
+    // A final address is for a link only: the item's own check refuses it on
+    // a note, after the content row was written and the job row locked.
+    const result = await admin.rpc("complete_enrich_job", completeArgs(job, { p_final_url_sealed: SEALED_SHAPE }));
+    expect(result.error?.code).toBe("23514");
     expect(await snapshot(a)).toBe(before);
     expect((await getJob(note.jobId)).status).toBe("running");
   });
@@ -338,9 +363,9 @@ describe("another user's job", () => {
     const [beforeA, beforeB] = await Promise.all([snapshot(a), snapshot(b)]);
 
     // Alice's job id and lock token, but Bob named as the owner.
-    const completed = await admin.rpc("complete_enrich_job", completeArgs({ ...alices, user_id: b.id }, { p_title: "planted" }));
+    const completed = await admin.rpc("complete_enrich_job", completeArgs({ ...alices, user_id: b.id }));
     expect(completed.error).toBeNull();
-    expect(completed.data).toBe(false);
+    expect(completed.data).toBe("stale");
     const failed = await admin.rpc("fail_job", failArgs({ ...alices, user_id: b.id }, { p_ai_input_tokens: 1000 }));
     expect(failed.data).toBe("stale");
 
@@ -349,7 +374,7 @@ describe("another user's job", () => {
 
     // With the right owner the same call works, so the refusals above were
     // about the owner and nothing else.
-    expect((await admin.rpc("complete_enrich_job", completeArgs(alices))).data).toBe(true);
+    expect((await admin.rpc("complete_enrich_job", completeArgs(alices))).data).toBe("done");
   });
 });
 
@@ -357,7 +382,7 @@ describe("the queue functions are closed to users", () => {
   const calls = (job: { job_id: string; user_id: string; lock_token: string }) =>
     [
       ["claim_jobs", { p_limit: 5, p_global_max: 5, p_per_user_max: 5, p_visibility_seconds: 300, p_item_kinds: ["note"] }],
-      ["complete_enrich_job", completeArgs(job, { p_title: "forged" })],
+      ["complete_enrich_job", completeArgs(job)],
       ["fail_job", failArgs(job, { p_retryable: false })],
     ] as const;
 

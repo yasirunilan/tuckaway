@@ -21,9 +21,9 @@ import { searchWith, seedForBoth, type SearchFunction } from "./search-both";
 import { createSearchUser, deleteSearchUser, type SearchUser, type Seed } from "./search-helpers";
 
 // Word search on fingerprints (USE-138, decision 129, threats 65 and 223):
-// search_sealed_items, and the app's search as USE-137 will switch it on.
-// Every item is planted as the database owner, sealed, as USE-137 will store
-// it, with the fingerprints the app makes. A and B each hold the same 40
+// search_sealed_items, and the app's search, which calls it (USE-137). Every
+// item is planted as the database owner, sealed, with the fingerprints the
+// app makes. A and B each hold the same 40
 // made-up items under their own key; C holds one item whose fields share no
 // word. Nothing is queued.
 
@@ -101,7 +101,7 @@ const OFF: Meaning = { state: "off" };
 
 /** The app's search, by fingerprints. */
 async function search(user: Account, query: string, { client = user.client, meaning = OFF }: { client?: SearchUser["client"]; meaning?: Meaning } = {}) {
-  const run = await searchItems(client, user.id, query, { meaning, today: new Date().toISOString().slice(0, 10), defer: () => {}, writeLine: () => {}, words: "fingerprints" });
+  const run = await searchItems(client, user.id, query, { meaning, today: new Date().toISOString().slice(0, 10), defer: () => {}, writeLine: () => {} });
   return run.page.items;
 }
 

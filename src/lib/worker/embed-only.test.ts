@@ -4,11 +4,12 @@ import { createAiAdapter, SHORT_EMBED_BYTES, type AiAdapter, type CallOptions } 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { AiCallError, type AiFailure } from "@/lib/ai/errors";
 import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, fakeEmbedding } from "@/lib/ai/fake";
+import type { Unreadable } from "@/lib/items/sealed-read";
 import { cutToBytes, utf8Length } from "@/lib/text";
 
 import { EMBED_JOB_TIMEOUT_MS, embedOnlyText, processEmbedJob, type EmbedDeps } from "./embed-only";
 import { createRunState, type RunState } from "./enrich";
-import { MAX_SKIPPED_BACKGROUND_USERS, QueueError, type ClaimedJob, type EmbedFinish, type EmbedQueue, type EmbedSource, type Queue } from "./queue";
+import { MAX_SKIPPED_BACKGROUND_USERS, MAX_SKIPPED_USERS, QueueError, type ClaimedJob, type EmbedFinish, type EmbedQueue, type EmbedSource, type Queue } from "./queue";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(1);
@@ -65,7 +66,7 @@ type Harness = {
  */
 function harness(
   options: {
-    sources?: (EmbedSource | null | Error)[];
+    sources?: (EmbedSource | Unreadable | null | Error)[];
     ai?: Partial<AiAdapter>;
     checkBudget?: Queue["checkBudget"];
     finish?: EmbedQueue["finishEmbedJob"];
@@ -190,6 +191,37 @@ describe("processEmbedJob", () => {
     await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS);
     expect(h.embedCalls()).toBe(0);
     expect(h.finishes).toEqual([{ outcome: "done", code: "item_missing", embeddingTokens: 0 }]);
+  });
+
+  // USE-137. The second read may be the one that meets it.
+  describe("a sealed description", () => {
+    it.each([1, 2])("that won't open closes the job with no call (read %i)", async (read) => {
+      const h = harness({ sources: [...(read === 2 ? [source()] : []), { unreadable: "unreadable" }] });
+      await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS);
+      expect(h.embedCalls()).toBe(0);
+      expect(h.finishes).toEqual([{ outcome: "done", code: "unreadable", embeddingTokens: 0 }]);
+      expect([...h.run.ceilingUsers]).toEqual([]);
+    });
+
+    it.each([
+      ["account_key", 1],
+      ["account_key", 2],
+      ["content_key", 1],
+    ] as const)("whose key can't be had (%s) holds the job in its place and leaves the account out of the run (read %i)", async (code, read) => {
+      const h = harness({ sources: [...(read === 2 ? [source()] : []), { unreadable: code }] });
+      expect(await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS)).toBe("held");
+      expect(h.embedCalls()).toBe(0);
+      expect(h.finishes).toEqual([{ outcome: "hold", code: "account_key", waitSeconds: 0, nextUtcDay: false, embeddingTokens: 0 }]);
+      expect([...h.run.ceilingUsers]).toEqual([USER]);
+    });
+
+    it("holds it to the next UTC day when the run's list has no room for the account", async () => {
+      const run = createRunState();
+      for (let n = 0; n < MAX_SKIPPED_USERS; n += 1) run.ceilingUsers.add(uuid(1000 + n));
+      const h = harness({ run, sources: [{ unreadable: "account_key" }] });
+      await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS);
+      expect(h.finishes).toEqual([{ outcome: "hold", code: "account_key", waitSeconds: 0, nextUtcDay: true, embeddingTokens: 0 }]);
+    });
   });
 
   describe("the daily ceiling", () => {

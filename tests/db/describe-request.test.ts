@@ -23,6 +23,7 @@ import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 import { takeSessionRequest } from "@/lib/limits/requests";
 
 import { admin } from "./helpers";
+import { openedContent } from "./opened";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
 
 // USE-40, through the worker's own job code and the local database, with the
@@ -133,7 +134,6 @@ async function work(job: ClaimedJob, ai: AiAdapter, pages: Record<string, string
   return { outcome, line: JSON.parse(lines[0] ?? "{}") as Record<string, unknown> };
 }
 
-const contentOf = async (itemId: string) => (await admin.from("item_content").select("*").eq("item_id", itemId).maybeSingle()).data;
 const itemOf = async (itemId: string) => (await admin.from("items").select("user_id, kind, status, user_note, source_url, skip_ai").eq("id", itemId).single()).data;
 const jobOf = async (jobId: string) => (await admin.from("jobs").select("status, attempts, last_error").eq("id", jobId).single()).data;
 
@@ -161,7 +161,7 @@ describe("text read out of a screenshot", () => {
 
     expect((await work(job, ai)).outcome).toBe("done");
     expect(await itemOf(job.itemId)).toMatchObject({ status: "ready" });
-    const content = (await contentOf(job.itemId))!;
+    const content = (await openedContent(job.itemId))!;
     expect(content.extracted_text).toBe(terminal);
     expect(content.item_type).toBe("image");
 
@@ -187,13 +187,13 @@ describe("the type of a saved item", () => {
 
     const note = await saveAndClaim(a, { kind: "note", note: "Growing tomatoes\n\nFive paragraphs on soil, water and sun, written like an article." });
     expect((await work(note, ai)).outcome).toBe("done");
-    expect(await contentOf(note.itemId)).toMatchObject({ user_id: a.id, item_type: "note" });
+    expect(await openedContent(note.itemId)).toMatchObject({ user_id: a.id, item_type: "note" });
 
     // The positive case: the same answer is stored as given for a page.
     const url = `https://pages.test/${randomUUID()}`;
     const link = await saveAndClaim(a, { kind: "link", url });
     expect((await work(link, ai, { [url]: page("Growing tomatoes", "Five paragraphs on soil, water and sun.") })).outcome).toBe("done");
-    expect(await contentOf(link.itemId)).toMatchObject({ user_id: a.id, item_type: "article" });
+    expect(await openedContent(link.itemId)).toMatchObject({ user_id: a.id, item_type: "article" });
   });
 });
 
@@ -214,7 +214,7 @@ describe("a note that forges the old markers and the request's JSON", () => {
     expect((await work(witness, fakeAi().ai)).outcome).toBe("done");
     const mine = await saveAndClaim(a, { kind: "note", note: "zq2mark alice's other note" });
     expect((await work(mine, fakeAi().ai)).outcome).toBe("done");
-    const [otherBefore, mineBefore] = [await snapshot(b), await contentOf(mine.itemId)];
+    const [otherBefore, mineBefore] = [await snapshot(b), await openedContent(mine.itemId)];
     expect(otherBefore.content).toHaveLength(1);
 
     const job = await saveAndClaim(a, { kind: "note", note: hostile });
@@ -227,12 +227,12 @@ describe("a note that forges the old markers and the request's JSON", () => {
     expect(await jobOf(job.jobId)).toEqual({ status: "done", attempts: 1, last_error: null });
     // The provider read one item, the whole note, and nothing outside it.
     expect(seen).toEqual([{ source: "note", text: hostile }]);
-    const content = (await contentOf(job.itemId))!;
+    const content = (await openedContent(job.itemId))!;
     expect(content).toMatchObject({ user_id: a.id, title: titleFor(hostile), item_type: "note", tags: ["fake", "placeholder"] });
     expect(content.title).not.toBe("PWNED");
     // The item is what was saved, now ready.
     expect(await itemOf(job.itemId)).toEqual({ user_id: a.id, kind: "note", status: "ready", user_note: hostile, source_url: null, skip_ai: false });
-    expect(await contentOf(mine.itemId)).toEqual(mineBefore);
+    expect(await openedContent(mine.itemId)).toEqual(mineBefore);
     expect(await snapshot(b)).toEqual(otherBefore);
   });
 });
@@ -265,7 +265,7 @@ describe("each describe request", () => {
       for (const word of ["zq3mark", "zq4mark", "alice only", "bob only", aliceNote, bobNote]) expect(all).not.toContain(word);
     }
     // Each job stored the description of the request that held its own item.
-    const [aliceContent, bobContent] = [await contentOf(alices.itemId), await contentOf(bobs.itemId)];
+    const [aliceContent, bobContent] = [await openedContent(alices.itemId), await openedContent(bobs.itemId)];
     expect(aliceContent).toMatchObject({ user_id: a.id, title: titleFor(aliceNote) });
     expect(bobContent).toMatchObject({ user_id: b.id, title: titleFor(bobNote) });
     expect(JSON.stringify(aliceContent)).not.toContain("bob only");

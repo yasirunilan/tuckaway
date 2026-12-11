@@ -8,7 +8,7 @@ import { newWrappedCandidate, openAccountKey, sealList, sealText } from "@/lib/c
 import { KeyStoreError } from "@/lib/keys/session";
 
 import { A as FOLDER_OWNER, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
-import { holdsSealedValue, loadItem, loadItemRef, openItem, readTextOf, takeCodePoints, TEXT_START_CODE_POINTS, toItemDetail, unreadableItemDetail, type ReadableItem, type StoredItem } from "./detail";
+import { contentStamps, loadItem, loadItemRef, openItem, readTextOf, takeCodePoints, TEXT_START_CODE_POINTS, toItemDetail, unreadableItemDetail, type ReadableItem, type StoredItem } from "./detail";
 import { fakeSupabase, ID, storedRow, USER } from "./detail-testing";
 import { ItemsBackendError } from "./list";
 import type { KeyAnswer } from "./sealed-read";
@@ -357,7 +357,6 @@ describe("an item with sealed content (USE-136)", () => {
     "user_note_sealed",
     "title_sealed",
     "summary_sealed",
-    "item_type_sealed",
     "tags_sealed",
     "extracted_text_sealed",
     "owner_title_sealed",
@@ -417,10 +416,8 @@ describe("an item with sealed content (USE-136)", () => {
     expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "content", event: "unreadable", itemId: ID, code: "unreadable" }]);
   });
 
-  it("does not open what the page does not show: the type, a note's address, and the AI's fields of an item marked don't analyze", async () => {
+  it("does not open what the page does not show: a note's address, and the AI's fields of an item marked don't analyze", async () => {
     const lines: string[] = [];
-    const typeOnly = await openItem(sealedRow({}, { item_type_sealed: "\\x01" }), keyGives(), (line) => lines.push(line));
-    expect(typeOnly).not.toHaveProperty("unreadable");
     const note = await openItem(sealedRow({ kind: "note", source_url_sealed: "\\x01", final_url_sealed: null }), keyGives(), (line) => lines.push(line));
     expect(note).not.toHaveProperty("unreadable");
     const notAnalyzed = await openItem(sealedRow({ skip_ai: true }, { title_sealed: "\\x01", summary_sealed: "\\x01", tags_sealed: "\\x01", extracted_text_sealed: "\\x01" }), keyGives(), (line) => lines.push(line));
@@ -463,14 +460,13 @@ describe("an item with sealed content (USE-136)", () => {
     expect(JSON.stringify(detail)).not.toContain("Phone");
   });
 
-  it("tells an item holding a sealed value, in any of its 11 columns, from one holding none", () => {
-    expect(holdsSealedValue(raw())).toBe(false);
-    expect(holdsSealedValue(raw({ item_content: null }))).toBe(false);
-    for (const column of SEALED_COLUMNS.slice(0, 3)) expect(holdsSealedValue(raw({ [column]: "\\x01" })), column).toBe(true);
-    for (const column of SEALED_COLUMNS.slice(3)) {
-      expect(holdsSealedValue(raw({ item_content: content({ [column]: "\\x01" }) })), column).toBe(true);
-      expect(holdsSealedValue(raw({ item_content: [content({ [column]: "\\x01" })] })), column).toBe(true);
-    }
+  it("gives a content row's two stamps as the exact text the database sent, and none without a row", () => {
+    const stamps = { updated_at: "2026-12-11T10:00:00.123456+00:00", owner_changed_at: "2026-12-11T10:00:01.654321+00:00" };
+    const wanted = { updatedAt: stamps.updated_at, ownerChangedAt: stamps.owner_changed_at };
+    expect(contentStamps(raw({ item_content: content(stamps) }))).toEqual(wanted);
+    expect(contentStamps(raw({ item_content: [content(stamps)] }))).toEqual(wanted);
+    expect(contentStamps(raw({ item_content: content({ updated_at: stamps.updated_at, owner_changed_at: null }) }))).toEqual({ ...wanted, ownerChangedAt: null });
+    expect(contentStamps(raw({ item_content: null }))).toEqual({ updatedAt: null, ownerChangedAt: null });
   });
 });
 

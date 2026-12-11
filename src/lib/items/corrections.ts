@@ -1,11 +1,12 @@
 import { BLANK, codePoints, isPlainText, JOINERS, REFUSED, within } from "@/lib/plain-text";
 
 // The rules for the title and tags an owner gives an item (USE-50), for the
-// item page and for `PATCH /api/items/[id]`. The same rules are checks in the
-// database (`private.is_plain_title`, `private.is_owner_tag`,
-// `private.are_owner_tags`, `private.are_removed_tags`), and
-// `tests/title-cases.ts` and `tests/tag-cases.ts` run through both. Change
-// them together.
+// item page and for `PATCH /api/items/[id]`. Since USE-137 the database
+// stores both sealed and cannot check them, so these are the only rules. It
+// keeps the same ones (`private.is_plain_title`, `private.is_owner_tag`,
+// `private.are_owner_tags`, `private.are_removed_tags`) for its readable
+// columns until USE-143 drops those, and `tests/title-cases.ts` and
+// `tests/tag-cases.ts` run through both. Change them together.
 //
 // The page normalises what the owner typed; the route and the database only
 // check. Every text the page's normalising can produce from the tag list's
@@ -166,6 +167,30 @@ export function showsCorrection(item: { title: string | null; tags: readonly str
   if (change.title !== undefined && item.title !== change.title) return false;
   if ((change.tagsAdded ?? []).some((tag) => !item.tags.includes(tag))) return false;
   return !(change.tagsRemoved ?? []).some((tag) => item.tags.includes(tag));
+}
+
+/**
+ * The owner's two lists after one save (USE-137): what `correct_item` worked
+ * out in the database until the lists were sealed. Added: the stored ones
+ * without those removed now, then the new ones not already there. Removed:
+ * those removed now, then the stored ones neither added nor removed now, the
+ * newest 40. Null when there would be more added than the owner may keep.
+ *
+ * The AI's tags play no part, so the same save sent twice stores the same
+ * lists, and two pages that change different tags both keep their changes.
+ * With no tag changed the lists stay as they are, null ("not changed by the
+ * owner") included.
+ */
+export function mergeOwnerTags(
+  stored: { added: string[] | null; removed: string[] | null },
+  { tagsAdded = [], tagsRemoved = [] }: Pick<Correction, "tagsAdded" | "tagsRemoved">,
+): { added: string[] | null; removed: string[] | null } | null {
+  if (tagsAdded.length === 0 && tagsRemoved.length === 0) return stored;
+  const before = { added: stored.added ?? [], removed: stored.removed ?? [] };
+  const added = [...before.added.filter((tag) => !tagsRemoved.includes(tag)), ...tagsAdded.filter((tag) => !before.added.includes(tag))];
+  if (added.length > TAGS_MAX) return null;
+  const removed = [...tagsRemoved, ...before.removed.filter((tag) => !tagsAdded.includes(tag) && !tagsRemoved.includes(tag))];
+  return { added, removed: removed.slice(0, REMOVED_MAX) };
 }
 
 // ---------------------------------------------------------------------------

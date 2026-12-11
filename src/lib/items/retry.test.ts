@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 
+import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
 import { MAX_BODY_BYTES, type ItemEditDeps } from "./detail-handlers";
 import { ID, OTHER, USER } from "./detail-testing";
 import { handleRetry } from "./retry";
@@ -59,6 +60,19 @@ async function whole(response: Response) {
 }
 
 describe("POST /api/items/[id]/retry", () => {
+  // USE-137: with the main key refused the item could not be described.
+  it.each(wrongMainKeys())("answers 500, and queues and counts nothing, with $name", async ({ settings }) => {
+    const { deps, calls, lines } = fake();
+    const response = await withMainKey(settings, () => ask(deps));
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).toBe("server_error");
+    expect(calls).toEqual([]);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["content_key"]);
+    // The right key, set again, lets the same request through.
+    expect((await ask(deps)).status).toBe(200);
+    expect(calls).toHaveLength(1);
+  });
+
   it.each(["queued", "already_pending", "ready"])("answers 200 with %s and the caller's own id, never cached", async (word) => {
     const { deps, calls } = fake({ answer: { data: word, error: null } });
     const response = await ask(deps);

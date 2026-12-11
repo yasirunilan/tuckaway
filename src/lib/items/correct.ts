@@ -1,32 +1,42 @@
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { AccountKeyError, ContentKeyError, sealList, sealText, type AccountKey, type SealedHex } from "@/lib/crypto";
+import { sessionAccountKey } from "@/lib/keys/session";
+import { headWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
-import { parseCorrection, type Correction } from "./corrections";
+import { mergeOwnerTags, parseCorrection, type Correction } from "./corrections";
 import { isUuid } from "./cursor";
-import { holdsSealedValue, loadItem, openItem, toItemDetail, unreadableItemDetail, type ItemDetail } from "./detail";
+import { contentStamps, loadItem, openItem, rowContent, toItemDetail, unreadableItemDetail, type ItemDetail, type ReadableItem, type StoredItem } from "./detail";
 import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemEditDeps, type Who } from "./detail-handlers";
 import { BACKEND_TIMEOUT_MS } from "./list";
 import { itemLogLine } from "./log";
-import { isUnreadable, readKeyOnce } from "./sealed-read";
+import { isUnreadable } from "./sealed-read";
 
 // `PATCH /api/items/[id]`, body `{ title?, tagsAdded?, tagsRemoved? }`: the
-// signed-in owner corrects one item's title and tags (USE-50). The decision
-// is the database's: `correct_item` runs with the caller's own session, takes
-// the item id and the change and nothing else, and answers with one of three
-// fixed words. The service key is not used on this path, and nothing here is
-// ever sent to an AI provider.
+// signed-in owner corrects one item's title and tags (USE-50). The app reads
+// what the owner changed before, applies the change, and stores the whole of
+// it sealed with the account's own key (USE-137). Whose item it is, and
+// whether it has changed since it was read, the database decides:
+// `correct_item` runs with the caller's own session, takes no user, and
+// answers with one of four fixed words. The service key is not used on this
+// path, and nothing here is ever sent to an AI provider.
 //
 // Nothing the owner wrote is logged or quoted back: the log line holds the
 // event, the outcome, the item's id and kind when it is the caller's, and the
 // time (threat 164).
 
 /**
- * The route's three database calls (the item read, the function, and the
- * read after it) share this budget, each still at most `BACKEND_TIMEOUT_MS`,
- * so the route's own work ends before the page stops waiting at 15 seconds.
+ * The route's database calls (the item read, the key's read, the function,
+ * and the read after it) share this budget, each still at most
+ * `BACKEND_TIMEOUT_MS`, so the route's own work ends before the page stops
+ * waiting at 15 seconds.
  */
 export const CORRECT_BUDGET_MS = 10_000;
+
+/** How often, in all, a save is tried while the item's content keeps changing under it. */
+const SAVE_TRIES = 3;
 
 const MESSAGES = {
   ...ITEM_MESSAGES,
@@ -43,17 +53,47 @@ function refuse(status: number, code: Code): Response {
   return Response.json({ error: code, message: MESSAGES[code] }, { status, headers: NO_STORE });
 }
 
+/** `correct_item`'s arguments. Its three sealed values are the item's whole owner state: null is "not changed by the owner". */
+type CorrectItemArgs = {
+  p_item_id: string;
+  p_owner_title_sealed: SealedHex<"item_content.owner_title"> | null;
+  p_owner_tags_added_sealed: SealedHex<"item_content.owner_tags_added"> | null;
+  p_owner_tags_removed_sealed: SealedHex<"item_content.owner_tags_removed"> | null;
+  p_head_words: number[];
+  p_words_version: number;
+  p_expected_updated_at: string | null;
+  p_expected_owner_changed_at: string | null;
+};
+
+/**
+ * What to store for a correction of `stored`, which `item` is the opened form
+ * of, or null when it would keep more added tags than an item may have.
+ */
+function correctedItem(key: AccountKey, stored: StoredItem, item: ReadableItem, change: Correction): CorrectItemArgs | null {
+  const content = rowContent(item);
+  const tags = mergeOwnerTags({ added: content?.owner_tags_added ?? null, removed: content?.owner_tags_removed ?? null }, change);
+  if (!tags) return null;
+  const title = change.title ?? content?.owner_title ?? null;
+  const stamps = contentStamps(stored);
+  // The words of what the page will show: for an item marked "don't
+  // analyze", what the AI wrote is not shown, and `item` does not hold it.
+  const shown = toItemDetail({ ...item, item_content: { title: null, summary: null, tags: null, extracted_text: null, ...content, owner_title: title, owner_tags_added: tags.added, owner_tags_removed: tags.removed } });
+  return {
+    p_item_id: stored.id,
+    p_owner_title_sealed: title === null ? null : sealText(key, "item_content.owner_title", stored.id, title),
+    p_owner_tags_added_sealed: tags.added === null ? null : sealList(key, "item_content.owner_tags_added", stored.id, tags.added),
+    p_owner_tags_removed_sealed: tags.removed === null ? null : sealList(key, "item_content.owner_tags_removed", stored.id, tags.removed),
+    p_head_words: headWords(key, { title: shown.title, summary: shown.summary, tags: shown.tags }),
+    p_words_version: TOKENIZER_VERSION,
+    p_expected_updated_at: stamps.updatedAt,
+    p_expected_owner_changed_at: stamps.ownerChangedAt,
+  };
+}
+
 /** The function's answer, or null when there was none that can be used. Never throws. */
-async function askDatabase(supabase: Who["supabase"], id: string, change: Correction, timeoutMs: number): Promise<string | null> {
+async function askDatabase(supabase: Who["supabase"], args: CorrectItemArgs, timeoutMs: number): Promise<string | null> {
   try {
-    const { data, error } = await supabase
-      .rpc("correct_item", {
-        p_item_id: id,
-        p_title: change.title ?? null,
-        p_tags_added: change.tagsAdded ?? null,
-        p_tags_removed: change.tagsRemoved ?? null,
-      })
-      .abortSignal(AbortSignal.timeout(timeoutMs));
+    const { data, error } = await supabase.rpc("correct_item", args).abortSignal(AbortSignal.timeout(timeoutMs));
     // The error is dropped, not passed on: it can quote a value.
     if (error || typeof data !== "string") return null;
     return data;
@@ -102,7 +142,7 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       log("not_found");
       return refuse(404, "not_found");
     }
-    const item = await loadItem(who.supabase, who.userId, id, left());
+    let item = await loadItem(who.supabase, who.userId, id, left());
     if (!item) {
       log("not_found");
       return refuse(404, "not_found");
@@ -111,19 +151,35 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       log(parsed.code, item.id, item.kind);
       return refuse(400, parsed.code);
     }
-    // correct_item writes the owner's values readable. Beside a sealed value
-    // that would leave readable text next to sealed text (threat 217 in
-    // USE-137's plan), so an item holding one is refused, before any key is
-    // read or anything is opened, until USE-137 brings sealed corrections.
-    // The page offers no edit on an item that can't be read.
-    if (holdsSealedValue(item)) {
-      log("sealed", item.id, item.kind);
-      return refuse(500, "server_error");
-    }
 
-    const budget = left();
-    const answer = budget > 0 ? await askDatabase(who.supabase, item.id, parsed.correction, budget) : null;
-    if (answer === "not_found") {
+    // The account's key, made now if it has none. One that is refused stops
+    // the save before anything is written.
+    const key = await sessionAccountKey(who.supabase, who.userId, { create: true, timeoutMs: left() });
+    if (!key) throw new Error("no account key");
+    let answer: string | null = "changed";
+    for (let tries = 1; answer === "changed" && tries <= SAVE_TRIES; tries += 1) {
+      // Another tab's correction, or a description, was stored since the
+      // item was read: the change is made to what it holds now.
+      if (tries > 1) item = await loadItem(who.supabase, who.userId, id, left());
+      if (!item) {
+        answer = "not_found";
+        break;
+      }
+      const opened = await openItem(item, async () => key, deps.log);
+      if (isUnreadable(opened)) {
+        // The page offers no edit on an item that can't be read.
+        log("unreadable", item.id, item.kind);
+        return refuse(500, "server_error");
+      }
+      const args = correctedItem(key, item, opened, parsed.correction);
+      if (!args) {
+        log("too_many_tags", item.id, item.kind);
+        return refuse(400, "invalid_correction");
+      }
+      const budget = left();
+      answer = budget > 0 ? await askDatabase(who.supabase, args, budget) : null;
+    }
+    if (!item || answer === "not_found") {
       // Deleted by another request between the read and now: the same
       // answer as for any item that is not there.
       log("not_found");
@@ -135,8 +191,8 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       return refuse(400, "invalid_correction");
     }
     if (answer !== "saved") {
-      // Any word the function is not known to say is a fault, not an answer.
-      log("server_error", item.id, item.kind);
+      // Any other word the function is not known to say is a fault, not an answer.
+      log(answer === "changed" ? "changed" : "server_error", item.id, item.kind);
       return refuse(500, "server_error");
     }
 
@@ -147,7 +203,7 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       const after = left();
       const stored = after > 0 ? await loadItem(who.supabase, who.userId, item.id, after) : null;
       if (stored) {
-        const opened = await openItem(stored, readKeyOnce(who.supabase, who.userId), deps.log);
+        const opened = await openItem(stored, async () => key, deps.log);
         shown = isUnreadable(opened) ? unreadableItemDetail(stored) : toItemDetail(opened, who.userId);
       }
     } catch {
@@ -163,9 +219,9 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
     // `owner` lets the page check, once more, that the reply is for the
     // account it is showing. It is the caller's own id and nothing else.
     return Response.json({ result: "saved", item: shown, owner: who.userId }, { status: 200, headers: NO_STORE });
-  } catch {
+  } catch (error) {
     // The error is not logged: a database error can quote a row.
-    log("server_error");
+    log(error instanceof ContentKeyError ? "content_key" : error instanceof AccountKeyError ? "account_key" : "server_error");
     return refuse(500, "server_error");
   }
 }

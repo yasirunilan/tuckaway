@@ -12,6 +12,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { foundByWords, openedContent } from "./opened";
 import { addNote, deleteNotes, getJob, itemStatus, makeDue, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
 
 // The whole worker against the local database, with the built-in fake models
@@ -92,15 +93,15 @@ describe("one worker run with the fake AI setting and no AI key", () => {
     expect(await result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 });
 
     expect(await itemStatus(note.itemId)).toBe("ready");
-    const content = await admin.from("item_content").select("*").eq("item_id", note.itemId).single();
-    expect(content.data).toMatchObject({
+    const content = (await openedContent(note.itemId))!;
+    expect(content).toMatchObject({
       user_id: a.id,
       title: "Call the dentist about the appointment on Tuesday",
       item_type: "note",
       model: "fake/describe-v1",
     });
-    expect(content.data!.summary).toMatch(/fake model/);
-    expect(content.data!.tags.length).toBeGreaterThan(0);
+    expect(content.summary).toMatch(/fake model/);
+    expect(content.tags.length).toBeGreaterThan(0);
     expect(await getJob(note.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null, lock_token: null });
   });
 
@@ -195,8 +196,7 @@ describe("a job that fails", () => {
     expect(await run(() => ai).result).toMatchObject({ claimed: 1, done: 1, retried: 0 });
 
     expect(await itemStatus(note.itemId)).toBe("ready");
-    const content = await admin.from("item_content").select("title, summary, item_type, tags, model").eq("item_id", note.itemId).single();
-    expect(content.data).toEqual({ title: "x".repeat(80), summary: null, item_type: "note", tags: [], model: "test/describe" });
+    expect(await openedContent(note.itemId)).toMatchObject({ title: "x".repeat(80), summary: null, item_type: "note", tags: [], model: "test/describe" });
   });
 });
 
@@ -221,16 +221,12 @@ describe("a note whose reply claims to have read text", () => {
     expect(await run(() => ai).result).toMatchObject({ claimed: 1, done: 1 });
 
     expect(await itemStatus(note.itemId)).toBe("ready");
-    const content = await admin.from("item_content").select("title, extracted_text").eq("item_id", note.itemId).single();
-    expect(content.data).toEqual({ title: "Shopping", extracted_text: null });
+    expect(await openedContent(note.itemId)).toMatchObject({ title: "Shopping", extracted_text: null });
     expect(embedded.join("\n")).toContain("buy oat milk");
     expect(embedded.join("\n")).not.toContain(word);
-    // The owner's full-text search does not find the note by that word, and does by its title.
-    const byModelWord = await a.client.from("item_content").select("item_id").textSearch("search_text", word);
-    expect(byModelWord.error).toBeNull();
-    expect(byModelWord.data).toEqual([]);
-    const byTitle = await a.client.from("item_content").select("item_id").textSearch("search_text", "shopping").eq("item_id", note.itemId);
-    expect(byTitle.data).toEqual([{ item_id: note.itemId }]);
+    // The owner's search does not find the note by that word, and does by its title.
+    expect(await foundByWords(a, word)).toEqual([]);
+    expect((await foundByWords(a, "shopping")).map((row) => row.id)).toContain(note.itemId);
   });
 });
 
@@ -254,8 +250,7 @@ describe("a note whose reply has a title that is empty once it is cleaned", () =
 
     expect(model.doGenerateCalls).toHaveLength(2);
     expect(await itemStatus(note.itemId)).toBe("ready");
-    const content = await admin.from("item_content").select("title, summary, item_type, tags").eq("item_id", note.itemId).single();
-    expect(content.data).toEqual({ title: "buy oat milk", summary: null, item_type: "note", tags: [] });
+    expect(await openedContent(note.itemId)).toMatchObject({ title: "buy oat milk", summary: null, item_type: "note", tags: [] });
   });
 });
 
@@ -423,8 +418,7 @@ describe("worker logs", () => {
       spy.mockRestore();
     }
     // The stored title does hold the note's words, so the sentinel was really in play.
-    const content = await admin.from("item_content").select("title").eq("item_id", note.itemId).single();
-    expect(content.data!.title).toContain(sentinel);
+    expect((await openedContent(note.itemId))!.title).toContain(sentinel);
   });
 
   it("never show a provider's error message, and the stored error is a code", async () => {
@@ -453,14 +447,14 @@ describe("worker logs", () => {
   it("never show the failing row when the database rejects a result", async () => {
     const sentinel = `SENTINEL-${randomUUID()}`;
     const note = await addNote(a, "an ordinary note");
-    // 600 characters breaks the title's column check, so Postgres reports the
-    // failing row, sentinel included, in the error it sends back.
+    // 3,000 characters, sealed, break the size check on the title's column,
+    // so Postgres reports the failing row in the error it sends back.
     const { ai } = aiWith(async () => ({
       status: "ok",
       model: "test/describe",
       inputTokens: 1,
       outputTokens: 1,
-      description: { title: `${sentinel}${"x".repeat(600)}`, summary: "s", itemType: "note", tags: [], extractedText: "" },
+      description: { title: `${sentinel}${"x".repeat(3000)}`, summary: "s", itemType: "note", tags: [], extractedText: "" },
     }));
     const spies = consoleSpies();
 

@@ -4,9 +4,13 @@ import { z } from "zod";
 import { budgetArgs, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
 import { JOB_TOKEN_BOUND } from "@/lib/ai/job-bound";
 import { appArgs, priceArgs, type Line } from "@/lib/budget/lines";
+import { AccountKeyError, bytesForDatabase, ContentKeyError, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type AccountKey, type WrappedKey } from "@/lib/crypto";
+import { isUnreadable, openFields, type KeyAnswer, type Unreadable } from "@/lib/items/sealed-read";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
+
+import { openOwnerValues, sealDescription, shownWords, type SealedDescription } from "./sealed";
 
 // The only worker module that touches the service-key client. The client
 // bypasses row-level security, so every call here carries the user of the
@@ -14,7 +18,9 @@ import { createServiceClient } from "@/lib/supabase/service";
 // loadItem filters by it, and every storage call (read, look up, write,
 // remove) is refused before storage is asked unless its path is in that
 // user's folder. The calls that hand out work (the claims, and the sweep's
-// list of accounts) return each piece of it with its own user.
+// list of accounts) return each piece of it with its own user. A job's
+// content key (USE-137) comes from job_account_key, which answers only for the
+// job's own id, user and lock token, and it opens only for that user.
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -70,8 +76,26 @@ const embedContentSchema = z.object({
   summary: z.string().nullable(),
   tags: z.array(z.string()),
   extracted_text: z.string().nullable(),
+  title_sealed: z.string().nullable(),
+  summary_sealed: z.string().nullable(),
+  tags_sealed: z.string().nullable(),
+  extracted_text_sealed: z.string().nullable(),
   model: z.string().nullable(),
 });
+
+// The owner's side of a content row, read only as a description is stored,
+// because the words that find the item follow the title and tags shown
+// (USE-137). `owner_changed_at` goes back as the exact text it came in: a
+// Date would drop its microseconds, and every store would look overtaken.
+const ownerRowSchema = z.object({
+  owner_title_sealed: z.string().nullable(),
+  owner_tags_added_sealed: z.string().nullable(),
+  owner_tags_removed_sealed: z.string().nullable(),
+  owner_changed_at: z.string().nullable(),
+});
+
+/** How often, in all, a description's store is tried while its owner keeps correcting the item. */
+const STORE_TRIES = 3;
 
 export type ClaimedJob = {
   jobId: string;
@@ -172,6 +196,10 @@ export type TokenUsage = { aiInputTokens: number; aiOutputTokens: number; embedd
 export type JobResult = TokenUsage & {
   /** null: finish the job without storing a description ("don't analyze"). */
   content: {
+    /** The account's own key, which all of this is sealed with. */
+    key: AccountKey;
+    /** The job's item as it was read: the words of its note and link are stored with the description. */
+    item: Pick<WorkerItem, "userNote" | "sourceUrl">;
     title: string;
     summary: string | null;
     itemType: string;
@@ -264,6 +292,7 @@ export class QueueError extends Error {
       | "claim"
       | "claim_embeds"
       | "load"
+      | "account_key"
       | "load_embed"
       | "finish_embed"
       | "complete"
@@ -306,9 +335,18 @@ export type Queue = {
   /** The job's item, or null when it no longer exists. */
   loadItem(job: ClaimedJob): Promise<WorkerItem | null>;
   /**
+   * The content key of the job's account, while the job is still this
+   * claim's (USE-137). Throws `AccountKeyError` when the account's key won't
+   * open or none comes back, `ContentKeyError` when the main key is refused,
+   * and `QueueError` when the database fails.
+   */
+  accountKey(job: ClaimedJob): Promise<AccountKey>;
+  /**
    * False when the job's lock was lost: nothing was written. True otherwise.
    * The database drops the description and vector if the item is marked
-   * "don't analyze" at that moment, and still finishes the job.
+   * "don't analyze" at that moment, and still finishes the job. When the
+   * owner corrects the item while its description is being stored, their
+   * correction is read again and the store tried again, three times in all.
    */
   completeJob(job: ClaimedJob, result: JobResult): Promise<boolean>;
   failJob(job: ClaimedJob, failure: JobFailure): Promise<FailOutcome>;
@@ -391,8 +429,12 @@ export type CleanupQueue = {
 export type EmbedQueue = {
   /** Up to `limit` due embed-only jobs, queued first for accounts that have none open. Throws `QueueError`. */
   claimEmbedJobs(options: EmbedClaimOptions): Promise<ClaimedJob[]>;
-  /** The job's item and its stored description, read with the job's user, or null when the item is gone. Throws `QueueError`. */
-  loadEmbedSource(job: ClaimedJob): Promise<EmbedSource | null>;
+  /**
+   * The job's item and its stored description, read with the job's user and
+   * opened with its account's key, or null when the item is gone.
+   * `unreadable`: the description can't be read, and why. Throws `QueueError`.
+   */
+  loadEmbedSource(job: ClaimedJob): Promise<EmbedSource | Unreadable | null>;
   /** End the job. Throws `QueueError` when there is no answer. */
   finishEmbedJob(job: ClaimedJob, finish: EmbedFinish): Promise<EmbedFinishAnswer>;
 };
@@ -437,6 +479,20 @@ export const DEFAULT_DB_TIMEOUT_MS = 5_000;
 
 type Operation = ConstructorParameters<typeof QueueError>[0];
 
+/** What `complete_enrich_job` gets in place of a description from a job that stores none. */
+const NOTHING_SEALED: Record<keyof SealedDescription, null> = {
+  p_title_sealed: null,
+  p_summary_sealed: null,
+  p_item_type_sealed: null,
+  p_tags_sealed: null,
+  p_extracted_text_sealed: null,
+  p_final_url_sealed: null,
+  p_model: null,
+  p_own_words: null,
+  p_text_words: null,
+  p_words_version: null,
+};
+
 /**
  * Bound one database call. The signal cancels the request; the race covers a
  * connection that ignores the signal. Without this a database that stops
@@ -477,7 +533,36 @@ export function createQueue(
     orphanRemoveTimeoutMs = DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
   }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number } = {},
 ): Queue & CleanupQueue & EmbedQueue & OrphanQueue {
+  /** `Queue.accountKey`, below. */
+  async function accountKey(job: ClaimedJob): Promise<AccountKey> {
+    // A wrong main key makes nothing, and asks the database nothing.
+    requireMainKey();
+    /** The account's stored row, offering `candidate` first if there is one. Null: no row. */
+    const ask = async (candidate: WrappedKey | null): Promise<unknown> => {
+      const { data, error } = await bounded("account_key", timeoutMs, (signal) => client.rpc("job_account_key", {
+        p_job_id: job.jobId,
+        p_user_id: job.userId,
+        p_lock_token: job.lockToken,
+        p_kek_id: candidate?.kekId ?? null,
+        p_wrapped: candidate ? bytesForDatabase(candidate.wrapped) : null,
+      }).abortSignal(signal));
+      if (error) throw new QueueError("account_key");
+      const found: unknown = Array.isArray(data) ? data[0] : data;
+      return found ?? null;
+    };
+    // Read first, as a capture token's save does (USE-153): only an account
+    // with no key is offered one. No row even after the offer means the job's
+    // lock was lost, which its release then says.
+    const row = keyRowFromDatabase((await ask(null)) ?? (await ask(newWrappedCandidate(job.userId))));
+    if (!row) throw new AccountKeyError("malformed_row");
+    // The account's id binds the wrap, so another account's key would not
+    // open here.
+    return openAccountKey(job.userId, row);
+  }
+
   return {
+    accountKey,
+
     async claimJobs(options) {
       const { data, error } = await bounded("claim", timeoutMs, (signal) => client.rpc("claim_jobs", {
         p_limit: options.limit,
@@ -531,26 +616,49 @@ export function createQueue(
     },
 
     async completeJob(job, result) {
-      const { data, error } = await bounded("complete", timeoutMs, (signal) => client.rpc("complete_enrich_job", {
-        p_job_id: job.jobId,
-        p_user_id: job.userId,
-        p_lock_token: job.lockToken,
-        p_store_content: result.content !== null,
-        p_title: result.content?.title ?? null,
-        p_summary: result.content?.summary ?? null,
-        p_item_type: result.content?.itemType ?? null,
-        p_tags: result.content?.tags ?? [],
-        p_extracted_text: result.content?.extractedText ?? null,
-        p_model: result.content?.model ?? null,
-        p_embedding: result.embedding?.vector ?? null,
-        p_embedding_model: result.embedding?.model ?? null,
-        p_ai_input_tokens: result.aiInputTokens,
-        p_ai_output_tokens: result.aiOutputTokens,
-        p_embedding_tokens: result.embeddingTokens,
-        p_final_url: result.content?.finalUrl ?? null,
-      }).abortSignal(signal));
-      if (error || typeof data !== "boolean") throw new QueueError("complete");
-      return data;
+      const { content } = result;
+      // Sealed once, for the job's own item: only the words of the title and
+      // tags depend on what the owner may be changing meanwhile.
+      const sealed = content ? sealDescription(job.itemId, content) : NOTHING_SEALED;
+      return bounded("complete", timeoutMs, async (signal) => {
+        for (let tries = 0; tries < STORE_TRIES; tries += 1) {
+          let headWords: number[] | null = null;
+          let ownerChangedAt: string | null = null;
+          if (content) {
+            const stored = await client
+              .from("item_content")
+              .select("owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed, owner_changed_at")
+              .eq("item_id", job.itemId)
+              .eq("user_id", job.userId)
+              .abortSignal(signal)
+              .maybeSingle();
+            const owner = ownerRowSchema.nullable().safeParse(stored.data);
+            if (stored.error || !owner.success) throw new QueueError("complete");
+            headWords = shownWords(content, openOwnerValues(content.key, job.itemId, owner.data));
+            ownerChangedAt = owner.data?.owner_changed_at ?? null;
+          }
+          const { data, error } = await client
+            .rpc("complete_enrich_job", {
+              p_job_id: job.jobId,
+              p_user_id: job.userId,
+              p_lock_token: job.lockToken,
+              p_store_content: content !== null,
+              ...sealed,
+              p_head_words: headWords,
+              p_owner_changed_at: ownerChangedAt,
+              p_embedding: result.embedding?.vector ?? null,
+              p_embedding_model: result.embedding?.model ?? null,
+              p_ai_input_tokens: result.aiInputTokens,
+              p_ai_output_tokens: result.aiOutputTokens,
+              p_embedding_tokens: result.embeddingTokens,
+            })
+            .abortSignal(signal);
+          const answer = z.enum(["done", "stale", "owner_changed"]).safeParse(data);
+          if (error || !answer.success) throw new QueueError("complete");
+          if (answer.data !== "owner_changed") return answer.data === "done";
+        }
+        throw new QueueError("complete");
+      });
     },
 
     async failJob(job, failure) {
@@ -674,7 +782,7 @@ export function createQueue(
           client.from("items").select("id, user_id, kind, status, skip_ai, user_note").eq("id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
         ),
         bounded("load_embed", timeoutMs, (signal) =>
-          client.from("item_content").select("title, summary, tags, extracted_text, model").eq("item_id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
+          client.from("item_content").select("title, summary, tags, extracted_text, title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, model").eq("item_id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
         ),
       ]);
       if (item.error || content.error) throw new QueueError("load_embed");
@@ -682,12 +790,33 @@ export function createQueue(
       const row = embedItemSchema.safeParse(item.data);
       const stored = content.data === null ? null : embedContentSchema.safeParse(content.data);
       if (!row.success || (stored !== null && !stored.success)) throw new QueueError("load_embed");
-      return {
-        item: { id: row.data.id, userId: row.data.user_id, kind: row.data.kind, status: row.data.status, skipAi: row.data.skip_ai, userNote: row.data.user_note },
-        content: stored?.data
-          ? { title: stored.data.title, summary: stored.data.summary, tags: stored.data.tags, extractedText: stored.data.extracted_text, model: stored.data.model }
-          : null,
+      const found = { id: row.data.id, userId: row.data.user_id, kind: row.data.kind, status: row.data.status, skipAi: row.data.skip_ai, userNote: row.data.user_note };
+      if (!stored?.data) return { item: found, content: null };
+      const columns = stored.data;
+      const key = async (): Promise<KeyAnswer> => {
+        try {
+          return await accountKey(job);
+        } catch (error) {
+          if (error instanceof ContentKeyError) return "content_key";
+          if (error instanceof AccountKeyError) return "account_key";
+          throw error;
+        }
       };
+      // Nothing is written here for one that can't be read: the job's own
+      // line in the log says it.
+      const opened = await openFields(
+        job.itemId,
+        {
+          title: { field: "item_content.title", readable: columns.title, sealed: columns.title_sealed },
+          summary: { field: "item_content.summary", readable: columns.summary, sealed: columns.summary_sealed },
+          tags: { field: "item_content.tags", readable: columns.tags, sealed: columns.tags_sealed },
+          text: { field: "item_content.extracted_text", readable: columns.extracted_text, sealed: columns.extracted_text_sealed },
+        },
+        key,
+        () => {},
+      );
+      if (isUnreadable(opened)) return opened;
+      return { item: found, content: { title: opened.title, summary: opened.summary, tags: opened.tags ?? [], extractedText: opened.text, model: columns.model } };
     },
 
     async finishEmbedJob(job, finish) {

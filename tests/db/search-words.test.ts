@@ -16,7 +16,7 @@ import { enrichImage } from "@/lib/worker/enrichers/image";
 import { createLinkEnricher } from "@/lib/worker/enrichers/link";
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import { createWorkerLogger } from "@/lib/worker/log";
-import { createQueue, type ClaimedJob, type JobResult } from "@/lib/worker/queue";
+import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 
 import {
   AT_RULE,
@@ -44,6 +44,7 @@ import {
 import { corpusItems } from "../fixtures/search-corpus";
 import { repeatTo, seededRandom, tsvectorLimitTexts } from "../fixtures/word-cases";
 import { admin } from "./helpers";
+import { correctAs, describedAs, foundByWords, openedContent } from "./opened";
 import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser } from "./search-helpers";
 
 // USE-145: text built for Postgres's word parser cannot make a write of an
@@ -55,10 +56,11 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // checks that ordinary text gets the same words as before, and that one
 // account's slow store neither slows nor shows another's. It also holds what
 // USE-145's review found: a note or an address past its cap is refused
-// without the words of more than its cap being made, a store onto an
-// existing content row makes its words once, README health check 24's text
-// is the slowest of all the units, and a path that starts a piece gets the
-// words Postgres gives it in the whole text.
+// without the words of more than its cap being made, README health check
+// 24's text is the slowest of all the units, and a path that starts a piece
+// gets the words Postgres gives it in the whole text. Since USE-137 the app
+// cuts a description's words, not the function, so the stores here time the
+// app's cutting and sealing; notes and links still meet the function.
 //
 // USE-157 took the parser's slowest guesses away: since
 // 20261211100000_search_words_stand_ins.sql the function reads every "@"
@@ -183,46 +185,11 @@ function hostileContent(unit: string, start = ""): Content {
   };
 }
 
-/** What the worker hands the database for a described link with no vector. */
-function described(content: Content): JobResult {
-  return {
-    content: { title: content.title, summary: content.summary, itemType: "article", tags: content.tags, extractedText: content.text, model: "fake/describe-v1", finalUrl: null },
-    embedding: null,
-    aiInputTokens: 0,
-    aiOutputTokens: 0,
-    embeddingTokens: 0,
-  };
-}
-
-/** Store a description through the worker's own queue module, with its real 5-second limit on the call. */
+/** Store a description through the worker's own queue module, which cuts its words, seals it and gives the call 5 seconds. */
 async function store(job: ClaimedJob, content: Content) {
-  return timed(() => createQueue(admin).completeJob(job, described(content)));
-}
-
-/**
- * How many times one store makes search words: the calls of
- * private.search_words that Postgres counts while the store runs. The store
- * is complete_enrich_job with the arguments the queue module gives it. The
- * view holds counts not yet reported, which a session reports only when it
- * is idle outside a transaction, so the difference within one transaction is
- * this store's alone.
- */
-async function wordsMadeByStore(job: ClaimedJob, content: Content): Promise<number> {
-  return sql.begin(async (tx) => {
-    await tx`set local track_functions = 'pl'`;
-    const calls = async () =>
-      (
-        await tx`
-          select coalesce((select f.calls from pg_catalog.pg_stat_xact_user_functions f
-                            where f.schemaname = 'private' and f.funcname = 'search_words'), 0)::int as calls`
-      )[0].calls as number;
-    const before = await calls();
-    const [done] = await tx`
-      select public.complete_enrich_job(${job.jobId}, ${job.userId}, ${job.lockToken}, true, ${content.title}, ${content.summary}, 'article',
-               ${content.tags}::text[], ${content.text}, 'fake/describe-v1', null, null, 0, 0, 0, null) as stored`;
-    expect(done.stored).toBe(true);
-    return (await calls()) - before;
-  });
+  const queue = createQueue(admin);
+  const key = await queue.accountKey(job);
+  return timed(() => queue.completeJob(job, describedAs(key, { title: content.title, summary: content.summary, itemType: "article", tags: content.tags, extractedText: content.text })));
 }
 
 /** Milliseconds one call of private.search_words over `text` takes, measured from here; one evaluation. */
@@ -234,14 +201,12 @@ async function timeWords(text: string): Promise<number> {
 
 const statusOf = async (itemId: string) => (await admin.from("items").select("status").eq("id", itemId).single()).data?.status;
 
-/** The stored words of an item's description: how many lexemes, and their size in bytes as Postgres counts it for its limit. */
-async function storedWords(itemId: string): Promise<{ lexemes: number; bytes: number }> {
-  // `|| ''` makes a new value in memory, so pg_column_size measures it whole,
-  // not as stored and compressed.
+/** The size, as Postgres counts it for its limit, of the words private.search_words makes of a description. */
+async function wordBytes({ title, summary, tags, text }: Content): Promise<number> {
+  // `|| ''` makes a new value in memory, so pg_column_size measures it whole.
   const [row] = await sql`
-    select pg_catalog.length(c.search_text)::int as lexemes, pg_catalog.pg_column_size(c.search_text || ''::tsvector)::int as bytes
-      from public.item_content c where c.item_id = ${itemId}`;
-  return row as { lexemes: number; bytes: number };
+    select pg_catalog.pg_column_size(private.search_words(array[${title}, ${`${summary} ${tags.join(" ")}`}, ${text}]) || ''::tsvector)::int as bytes`;
+  return row.bytes as number;
 }
 
 /** The function's source, as Postgres holds it. */
@@ -395,7 +360,6 @@ describe("the worker's store of the largest hostile description", () => {
     expect(stored).toBe(true);
     expect(ms).toBeLessThanOrEqual(STORE_BOUND_MS);
     expect(await statusOf(job.itemId)).toBe("ready");
-    expect((await storedWords(job.itemId)).bytes).toBeLessThanOrEqual(BUDGET_BYTES);
   });
 
   it("is done by the whole job, fetch and description included, for a page of 200,000 characters of /.", async () => {
@@ -420,8 +384,7 @@ describe("the worker's store of the largest hostile description", () => {
     expect(outcome).toBe("done");
     expect(JSON.parse(lines[0])).toMatchObject({ outcome: "done" });
     expect(await statusOf(job.itemId)).toBe("ready");
-    const content = await admin.from("item_content").select("extracted_text").eq("item_id", job.itemId).single();
-    expect(content.data?.extracted_text).toHaveLength(PAGE_CHARS);
+    expect((await openedContent(job.itemId))!.extracted_text).toHaveLength(PAGE_CHARS);
   });
 });
 
@@ -459,13 +422,10 @@ describe("the owner's correction", () => {
   it("of an item whose page text is 200,000 characters of /. takes under 4 seconds", async () => {
     const job = await saveAndClaim(a);
     expect((await store(job, hostileContent("/."))).value).toBe(true);
-    const corrected = await timed(async () =>
-      a.client.rpc("correct_item", { p_item_id: job.itemId, p_title: "Kestrel survey notes", p_tags_added: ["birds"], p_tags_removed: null }),
-    );
-    expect(corrected.value.error).toBeNull();
-    expect(corrected.value.data).toBe("saved");
+    const corrected = await timed(() => correctAs(a, job.itemId, { title: "Kestrel survey notes", added: ["birds"] }));
+    expect(corrected.value).toBe("saved");
     expect(corrected.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
-    expect((await found(a.client, "kestrel")).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect((await foundByWords(a, "kestrel")).map((hit) => hit.id)).toEqual([job.itemId]);
   });
 });
 
@@ -572,31 +532,9 @@ describe("text past its cap", () => {
 });
 
 describe("a store onto an item that has its content row already", () => {
-  // A content row is there before the store after the owner corrected the
-  // item's title or tags, and on a second store ("Try again", "Analyze
-  // this"). The store was an insert that met the row, which made the words
-  // of the row it proposed and then of the update: twice the time.
-  const small: Content = { title: "Kestrel notes", summary: "Notes on kestrels.", tags: ["birds"], text: "A kestrel hovered over the field." };
-
-  it("makes the words once, as a first store does: after the owner's correction, and on a second store", async () => {
-    const first = await saveAndClaim(a);
-    const fresh = await wordsMadeByStore(first, small);
-
-    const correctedJob = await saveAndClaim(a);
-    const corrected = await a.client.rpc("correct_item", { p_item_id: correctedJob.itemId, p_title: "My own title", p_tags_added: ["mine"], p_tags_removed: null });
-    expect(corrected.data).toBe("saved");
-    const afterCorrection = await wordsMadeByStore(correctedJob, small);
-
-    const second = await wordsMadeByStore(await claimAgain(a, first.itemId), small);
-    // One for the content row, and one for the item, whose status changes:
-    // its updated_at trigger makes Postgres remake its words on every update.
-    expect({ fresh, afterCorrection, second }).toEqual({ fresh: 2, afterCorrection: 2, second: 2 });
-  });
-
   it("takes under 4 seconds for the slowest text, after a correction and on a second store, and keeps the correction", async () => {
     const job = await saveAndClaim(a);
-    const corrected = await a.client.rpc("correct_item", { p_item_id: job.itemId, p_title: "Owl pellets", p_tags_added: ["owls"], p_tags_removed: null });
-    expect(corrected.data).toBe("saved");
+    expect(await correctAs(a, job.itemId, { title: "Owl pellets", added: ["owls"] })).toBe("saved");
     const afterCorrection = await store(job, hostileContent(PROBE_UNIT, "barnowl "));
     expect(afterCorrection.value).toBe(true);
     expect(afterCorrection.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
@@ -604,8 +542,8 @@ describe("a store onto an item that has its content row already", () => {
     expect(second.value).toBe(true);
     expect(second.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
     expect(await statusOf(job.itemId)).toBe("ready");
-    expect((await found(a.client, "pellets")).map((hit) => hit.id)).toEqual([job.itemId]);
-    expect((await found(a.client, "barnowl")).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect((await foundByWords(a, "pellets")).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect((await foundByWords(a, "barnowl")).map((hit) => hit.id)).toEqual([job.itemId]);
   });
 });
 
@@ -724,44 +662,28 @@ describe("a page text whose words pass Postgres's 1 MB limit", () => {
   it.each([
     ["200,000 characters of hyphenated compounds", hyphenatedCjk(PAGE_CHARS)],
     ...tsvectorLimitTexts().map(({ text }, i): [string, string] => [`the parity test's text ${i + 1} past the limit`, text]),
-  ])("is stored, ready, with words up to the budget: %s", async (_name, text) => {
+  ])("has its words kept up to the budget: %s", async (_name, text) => {
+    const bytes = await wordBytes(plain(text));
+    expect(bytes).toBeLessThanOrEqual(BUDGET_BYTES);
+    // Close to the budget: the pieces are joined until the next would pass it.
+    expect(bytes).toBeGreaterThan(BUDGET_BYTES - 50_000);
+  });
+
+  it("has every word kept when it fits the budget whole: 200,000 characters of dense Chinese-like prose", async () => {
+    const [row] = await sql`
+      select pg_catalog.length(private.search_words(array['', '', t.txt]))::int as kept, pg_catalog.length(pg_catalog.to_tsvector('english', t.txt))::int as whole
+        from (select ${chineseProse(PAGE_CHARS)}::text as txt) t`;
+    expect(row.whole).toBeGreaterThan(5_000);
+    expect(row.kept).toBe(row.whole);
+  });
+
+  it("is stored by the worker, and found by its owner", async () => {
+    const text = hyphenatedCjk(PAGE_CHARS);
     const job = await saveAndClaim(a);
     const { ms, value: stored } = await store(job, plain(text));
     expect(stored).toBe(true);
     expect(ms).toBeLessThanOrEqual(STORE_BOUND_MS);
-    expect(await statusOf(job.itemId)).toBe("ready");
-    const words = await storedWords(job.itemId);
-    expect(words.bytes).toBeLessThanOrEqual(BUDGET_BYTES);
-    // Close to the budget: the pieces are joined until the next would pass it.
-    expect(words.bytes).toBeGreaterThan(BUDGET_BYTES - 50_000);
-  });
-
-  it("is found by its start and not by its end, by its owner", async () => {
-    const text = hyphenatedCjk(PAGE_CHARS);
-    const job = await saveAndClaim(a);
-    expect((await store(job, plain(text))).value).toBe(true);
-    const compounds = text.split(" ");
-    const first = compounds[0].slice(0, 10);
-    const last = compounds[compounds.length - 2].slice(0, 10);
-    expect((await found(a.client, first)).map((hit) => hit.id)).toEqual([job.itemId]);
-    expect(await found(a.client, last)).toEqual([]);
-  });
-
-  it("is indexed to its end when it fits the budget whole: 200,000 characters of dense Chinese-like prose", async () => {
-    const text = chineseProse(PAGE_CHARS);
-    const job = await saveAndClaim(a);
-    expect((await store(job, plain(text))).value).toBe(true);
-    const clauses = text.split(/[，。]/);
-    const lastWhole = clauses[clauses.length - 2];
-    expect(lastWhole.length).toBeGreaterThan(5);
-    expect((await found(a.client, lastWhole)).map((hit) => hit.id)).toEqual([job.itemId]);
-    // Every word of the text is kept, at weight C.
-    const [row] = await sql`
-      select (select pg_catalog.count(*) from pg_catalog.unnest(c.search_text) as u where 'C' = any(u.weights))::int as kept,
-             pg_catalog.length(pg_catalog.to_tsvector('english', c.extracted_text))::int as whole
-        from public.item_content c where c.item_id = ${job.itemId}`;
-    expect(row.whole).toBeGreaterThan(5_000);
-    expect(row.kept).toBe(row.whole);
+    expect((await foundByWords(a, text.split(" ")[0])).map((hit) => hit.id)).toEqual([job.itemId]);
   });
 });
 
@@ -1168,35 +1090,13 @@ describe("the differences, on purpose", () => {
 });
 
 describe("two accounts", () => {
-  /** Whether the database is running a store (complete_enrich_job) for another session; polled until it is, for at most 5 seconds. */
-  async function storeRunning(): Promise<boolean> {
-    const until = performance.now() + 5_000;
-    while (performance.now() < until) {
-      const [row] = await sql`
-        select pg_catalog.count(*)::int as running from pg_catalog.pg_stat_activity
-         where state = 'active' and pid <> pg_catalog.pg_backend_pid() and query like '%complete_enrich_job%'`;
-      if (row.running > 0) return true;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    return false;
-  }
-
   it("another account's search and save stay quick while one account's slowest stores run, and the stores succeed", async () => {
-    // Since USE-157 one store of the slowest description takes about a
-    // quarter of a second, so A runs three at once, and B starts once the
-    // database runs one of them.
     const jobs = await Promise.all([saveAndClaim(a), saveAndClaim(a), saveAndClaim(a)]);
-    const ended: number[] = [];
-    const stores = jobs.map((job) =>
-      createQueue(admin)
-        .completeJob(job, described(hostileContent(PROBE_UNIT, "heronfield ")))
-        .finally(() => ended.push(performance.now())),
-    );
+    const stores = jobs.map((job) => store(job, hostileContent(PROBE_UNIT, "heronfield ")));
     // Awaited below; this only keeps a failure before then from going unhandled.
     for (const pending of stores) pending.catch(() => {});
-    expect(await storeRunning()).toBe(true);
 
-    const search = await timed(() => found(b.client, "heronfield"));
+    const search = await timed(() => foundByWords(b, "heronfield"));
     expect(search.value).toEqual([]);
     expect(search.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
     const noteId = randomUUID();
@@ -1204,43 +1104,31 @@ describe("two accounts", () => {
     addedItems.push(noteId);
     expect(save.value).toMatchObject({ outcome: "created" });
     expect(save.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
-    const bDone = performance.now();
 
-    expect(await Promise.all(stores)).toEqual([true, true, true]);
-    // B's two calls ran while at least one of A's stores was still running.
-    expect(Math.max(...ended)).toBeGreaterThan(bDone);
+    expect((await Promise.all(stores)).map((stored) => stored.value)).toEqual([true, true, true]);
   });
 
-  it("finds a link word put back in one account's item for its owner only", async () => {
-    // The function reads the link's first '@' as a stand-in while it makes
-    // the words, and puts it back in the link's words.
+  it("finds a link in one account's page for its owner only", async () => {
     const link = "https://social.example/@alice@example.org/1";
-    const job = await saveAndClaim(a);
     const content: Content = { title: "A profile", summary: "Someone's profile page.", tags: ["people"], text: `Profile ${link} seen from the reeds` };
+    const [job, theirs] = [await saveAndClaim(a), await saveAndClaim(b)];
     expect((await store(job, content)).value).toBe(true);
-    const [row] = await sql`
-      select pg_catalog.array_agg(u.lexeme order by u.lexeme collate "C") filter (where pg_catalog.strpos(u.lexeme, '/') > 0) as links
-        from public.item_content c, pg_catalog.unnest(c.search_text) as u
-       where c.item_id = ${job.itemId}`;
-    expect(row.links).toEqual(["/@alice@example.org/1", "social.example/@alice@example.org/1"]);
-    expect((await found(a.client, link)).map((hit) => hit.id)).toEqual([job.itemId]);
-    expect(await found(b.client, link)).toEqual([]);
+    expect((await foundByWords(a, link)).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect(await foundByWords(b, link)).toEqual([]);
     // And B's own copy of the link is B's alone.
-    const [mine] = await seedItems(b, [{ url: "https://pages.test/b-profile", content: { title: "Bookmarked profile", text: `See ${link}` } }]);
-    addedItems.push(mine);
-    expect((await found(b.client, link)).map((hit) => hit.id)).toEqual([mine]);
-    expect((await found(a.client, link)).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect((await store(theirs, content)).value).toBe(true);
+    expect((await foundByWords(b, link)).map((hit) => hit.id)).toEqual([theirs.itemId]);
+    expect((await foundByWords(a, link)).map((hit) => hit.id)).toEqual([job.itemId]);
   });
 
   it("finds a word of one account's hostile page for its owner only", async () => {
-    const job = await saveAndClaim(a);
+    const [job, theirs] = [await saveAndClaim(a), await saveAndClaim(b)];
     expect((await store(job, hostileContent("a1@", "marshwren "))).value).toBe(true);
-    expect((await found(a.client, "marshwren")).map((hit) => hit.id)).toEqual([job.itemId]);
-    expect(await found(b.client, "marshwren")).toEqual([]);
+    expect((await foundByWords(a, "marshwren")).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect(await foundByWords(b, "marshwren")).toEqual([]);
     // And B's own word is B's alone.
-    const [mine] = await seedItems(b, [{ note: "marshwren sighting by the reeds" }]);
-    addedItems.push(mine);
-    expect((await found(b.client, "marshwren")).map((hit) => hit.id)).toEqual([mine]);
-    expect((await found(a.client, "marshwren")).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect((await store(theirs, { title: "Birds", summary: "A list.", tags: [], text: "marshwren sighting by the reeds" })).value).toBe(true);
+    expect((await foundByWords(b, "marshwren")).map((hit) => hit.id)).toEqual([theirs.itemId]);
+    expect((await foundByWords(a, "marshwren")).map((hit) => hit.id)).toEqual([job.itemId]);
   });
 });

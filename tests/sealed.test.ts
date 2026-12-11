@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { openAccountKey, openList, openText, sealedFromDatabase, sealList, sealText, SealedValueError, type ListField, type SearchField, type TextField } from "@/lib/crypto";
+import { newWrappedCandidate, openAccountKey, openList, openText, sealedFromDatabase, sealList, sealText, SealedValueError, type ListField, type SearchField, type TextField } from "@/lib/crypto";
 
-import { asBytea, fingerprintOf, madeUpAccountKey, openContent, sealContent, sealTags, wrapAccountKey } from "./sealed";
+import { asBytea, fingerprintOf, madeUpAccountKey, openContent, sealContent, sealTags, unwrapAccountKey, wrapAccountKey } from "./sealed";
 
 // The tests' own copy of the sealed format (tests/sealed.ts) against the
 // app's codec (src/lib/crypto/content.ts), both ways, under the run's
@@ -39,6 +39,14 @@ describe("the tests' copy of the sealed format", () => {
     expect(wrapped.wrapped).toHaveLength(61);
     expect(() => openAccountKey(USER, wrapped)).not.toThrow();
     expect(() => openAccountKey(OTHER_USER, wrapped)).toThrow();
+  });
+
+  it("unwraps the key of a row that the app made, for that account only", () => {
+    const candidate = newWrappedCandidate(USER);
+    const app = openAccountKey(USER, candidate);
+    const opened = unwrapAccountKey(USER, candidate);
+    expect(openText(app, "items.user_note", ITEM, sealContent(opened, "items.user_note", ITEM, "a note"))).toBe("a note");
+    expect(() => unwrapAccountKey(OTHER_USER, candidate)).toThrow();
   });
 
   it.each(TEXT_FIELDS)("seals %s as the codec opens it, and opens what the codec seals", (field) => {

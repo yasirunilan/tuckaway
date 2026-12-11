@@ -15,7 +15,7 @@ const WORD = /[\p{L}\p{N}]+/gu;
 const queryText = (query: string): string => Array.from(query.toWellFormed()).slice(0, QUERY_CHARS).join("");
 
 /**
- * The terms of a search query, the same as `search_items` makes them today
+ * The terms of a search query, the same as `search_items` makes them
  * (20261208070000_search_ranking.sql): the first 200 characters, cut as
  * typed and again with ASCII punctuation turned into spaces (so
  * "example.com/guide" also gives "exampl" and "guid"), each lexeme placed at

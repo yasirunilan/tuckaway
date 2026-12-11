@@ -8,6 +8,7 @@ import { reached, type Line } from "@/lib/budget/lines";
 import type { Enricher } from "./enrichers/types";
 import { MAX_SKIPPED_BACKGROUND_USERS, MAX_SKIPPED_USERS, type ClaimedJob, type ClaimOptions, type JobRelease, type Queue } from "./queue";
 import { runWorker } from "./run";
+import { madeUpKey } from "./testing";
 
 // USE-56: imported images (priority 1) are read only while their user's
 // spend today is under 80% of the ceiling; everything else keeps the whole
@@ -52,6 +53,7 @@ function memoryQueue(jobs: { userId: string; priority: 0 | 1 }[], spend: Record<
   const releases: { job: ClaimedJob; release: JobRelease }[] = [];
   const claimedIds: string[] = [];
   const queue: Queue = {
+    accountKey: madeUpKey,
     async claimJobs(options) {
       claims.push(structuredClone(options));
       if (claims.length > MAX_CLAIMS) throw new Error("claimed too often");
