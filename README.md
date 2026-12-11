@@ -896,6 +896,15 @@ Do these after the first deployment and after any change to the settings. Use on
     select kek_id, octet_length(wrapped), created_at from account_keys;
     ```
     Expect one row for each account that has saved since this version, each with `k1` and `61`, and nothing that reads as a key. In Vercel's logs, search for `content_key refused`: there should be no such line. If there is, see "The content key".
+24. **The hosted database makes search words in bounded time** (USE-145, threats 214 and 215). Run it once `20261210110000_bounded_search_words.sql` is applied (see "USE-145" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
+    ```sql
+    select rolname, rolconfig from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authenticator') order by 1;
+    ```
+    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,001 characters of `1e@1e@…` (`tests/db/search-words.test.ts` checks that no text it knows, mixes included, takes more than a quarter longer):
+    ```sql
+    select pg_catalog.length(private.search_words(array[pg_catalog.repeat('1e@', 66667)])) as lexemes;
+    ```
+    It should show `1`. Note the time SQL Editor shows: 0.9 s on a laptop's local stack, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which measured about half the time, and the pieces from 2,048 characters to 1,024 if that is not enough. Write down both results and tell the team.
 
 ### Phones
 
@@ -914,6 +923,23 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-145: hostile text can't make the database spend minutes on search words
+
+**Only the owner applies `20261210110000_bounded_search_words.sql` to the hosted project,** after `20261210100000_account_keys.sql` (USE-134, below). It adds one function, `private.search_words`, gives both search columns new expressions that call it, and replaces `complete_enrich_job` with the same signature so that a store makes the search words once, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so the order with the merge does not matter: push it, then the team merges as usual. No Vercel setting is needed.
+
+1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, and saves and searches wait until it ends. In SQL Editor run:
+   ```sql
+   select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
+   ```
+   On a laptop's local stack, 1,000 items with 20,000 characters of page text each took 2.1 s to 3.4 s in different runs; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
+2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer:
+   ```sh
+   git fetch origin && git switch --detach origin/use-145-bounded-search-words && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210110000_bounded_search_words.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. Then tell the team it is applied.
+3. **Run health check 22** if you have not run it since USE-135: the break characters rest on the same character tables, so its fingerprint should equal the local one.
+4. **Run health check 24,** and write down both of its results.
 
 ### USE-134: each account gets its own content key
 

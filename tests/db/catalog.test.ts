@@ -128,6 +128,47 @@ describe("every table, including ones added in future", () => {
     );
   });
 
+  it("makes search words with one pure function, run with the writer's rights by both search columns (USE-145)", async () => {
+    // Signed-in users save items and change their notes, so the generated
+    // column runs it as them; the worker and capture tokens write as the
+    // service role. Nobody else may run it, and nobody reaches it through
+    // the Data API: `private` is not exposed and API roles have no usage on it.
+    const [fn] = await sql`
+      select p.provolatile = 'i' as immutable, p.proparallel = 's' as parallel_safe, p.prosecdef as definer,
+             coalesce(p.proconfig, '{}') as config,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE') as everyone,
+             has_schema_privilege('authenticated', 'private', 'usage') as authenticated_schema,
+             has_schema_privilege('anon', 'private', 'usage') as anon_schema
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'private' and p.proname = 'search_words'`;
+    expect({ ...fn }).toEqual({
+      immutable: true,
+      parallel_safe: true,
+      definer: false,
+      config: ['search_path=""'],
+      authenticated: true,
+      service_role: true,
+      anon: false,
+      everyone: false,
+      authenticated_schema: false,
+      anon_schema: false,
+    });
+    const columns = await sql`
+      select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) ~ '^\\(?private\\.search_words\\(' as uses_it
+        from pg_catalog.pg_attrdef d
+        join pg_catalog.pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
+        join pg_catalog.pg_class c on c.oid = d.adrelid
+       where a.attname = 'search_text' and a.attgenerated = 's'
+       order by 1`;
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      { tbl: "item_content", uses_it: true },
+      { tbl: "items", uses_it: true },
+    ]);
+  });
+
   it("only has permissive policies that compare user_id with the signed-in user", async () => {
     const policies = await sql`
       select tablename, policyname, roles::text[] as roles, coalesce(qual, with_check) as rule
