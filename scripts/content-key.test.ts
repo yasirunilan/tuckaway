@@ -425,18 +425,18 @@ describe("pnpm content-key:check", () => {
   });
 });
 
-// The owner follows the README's upgrade note before the pull request merges,
-// from a checkout of main. Main has neither the scripts this version adds nor
-// its migration, so every step that needs one must run from the pull
-// request's branch. QA's round 2 found step 1 sending the owner to make the
-// key with a script that main does not have.
-describe("the README's upgrade note for USE-134, followed from main", () => {
-  type Checkout = "main" | "branch";
-  type Run = { step: string; command: string; script: string | null; on: Checkout };
+// The README's upgrade notes for the content key are followed from a checkout
+// of main, now that main has the scripts and the migrations (USE-156, item 1,
+// fixed in USE-153). Before, the USE-134 note sent the owner to the pull
+// request's branch, which was deleted when it merged.
+describe("the README's upgrade notes for the content key, followed from main", () => {
+  type Run = { step: string; command: string; script: string | null };
 
-  const BRANCH = "origin/use-134-content-keys";
-  const ADDED = ["content-key:new", "content-key:check"];
-  // The sections the note sends the owner to, by the name it gives them.
+  const NOTES = {
+    "USE-134": "### USE-134: each account gets its own content key",
+    "USE-153": "### USE-153: content-key follow-ups, before anything is encrypted",
+  };
+  // The sections the notes send the owner to, by the name they give them.
   const SECTIONS: Record<string, string> = { '"The content key"': "### The content key" };
   const readme = readFileSync(path.join(repository, "README.md"), "utf8").split("\n");
   const scripts = Object.keys(JSON.parse(readFileSync(path.join(repository, "package.json"), "utf8")).scripts);
@@ -473,26 +473,20 @@ describe("the README's upgrade note for USE-134, followed from main", () => {
   }
 
   /**
-   * Follows a section's steps in order, from a checkout of main: each command
-   * of their shell blocks, and the steps of another section where a step sends
-   * the owner there, as in `steps 2 to 4 of "The content key"`.
+   * Follows a section's steps in order: each command of their shell blocks,
+   * and the steps of another section where a step sends the owner there, as
+   * in `steps 1 to 4 of "The content key"`. Records every pnpm script run and
+   * every switch of branch.
    */
   function follow(heading: string) {
-    let on: Checkout = "main";
     const runs: Run[] = [];
-    const leftOnBranch: string[] = [];
+    const switches: string[] = [];
 
     const command = (step: string, text: string) => {
       // Settings given before a command, as in `NAME=value pnpm …`, are not part of it.
       const words = text.replace(/^(?:[A-Z_][A-Z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)*/, "").split(/\s+/);
-      if (words[0] === "git" && ["switch", "checkout"].includes(words[1])) {
-        const to = words.slice(2).join(" ");
-        if (to === `--detach ${BRANCH}`) on = "branch";
-        else if (to === "main") on = "main";
-        else throw new Error(`Step ${step} switches to ${to}, which this test does not know.`);
-      } else if (words[0] === "pnpm" && words[1] !== "install") {
-        runs.push({ step, command: words.join(" "), script: words[1] === "exec" ? null : words[1], on });
-      }
+      if (words[0] === "git" && ["switch", "checkout"].includes(words[1])) switches.push(`step ${step}: ${words.join(" ")}`);
+      else if (words[0] === "pnpm" && words[1] !== "install") runs.push({ step, command: words.join(" "), script: words[1] === "exec" ? null : words[1] });
     };
 
     const walk = (step: string, lines: string[], depth: number) => {
@@ -501,11 +495,8 @@ describe("the README's upgrade note for USE-134, followed from main", () => {
       for (const line of lines) {
         const marker = fence(line);
         if (marker && shell === null) shell = /^(sh|bash|shell|zsh)$/.test(marker[1]);
-        else if (marker) {
-          // Each block is run on its own, so it must leave the checkout on main.
-          if (on !== "main") leftOnBranch.push(step);
-          shell = null;
-        } else if (shell) {
+        else if (marker) shell = null;
+        else if (shell) {
           for (const part of line.split(/&&|\|\||[;|]/)) if (part.trim()) command(step, part.trim());
         } else if (shell === null) {
           for (const [, first, last = first, name] of line.matchAll(/\bsteps? (\d+)(?: to (\d+))? of ("[^"]+")/g)) {
@@ -522,31 +513,31 @@ describe("the README's upgrade note for USE-134, followed from main", () => {
     };
 
     for (const [n, lines] of steps(section(heading))) walk(n, lines, 0);
-    return { runs, leftOnBranch };
+    return { runs, switches };
   }
 
-  let followed: ReturnType<typeof follow>;
-  beforeAll(() => {
-    followed = follow("### USE-134: each account gets its own content key");
+  const keyAndPush = (runs: Run[]) => runs.filter(({ script, command }) => script === "content-key:new" || command.startsWith("pnpm exec supabase db push"));
+
+  it("names no deleted branch, and never says that main lacks the script that makes the key", () => {
+    expect(readme.filter((line) => line.includes("use-134-content-keys"))).toEqual([]);
+    expect(readme.filter((line) => /\bmain`? (has no|lacks|does not have|doesn't have)\b[^.]*content-key:new/.test(line))).toEqual([]);
   });
 
-  it("knows the scripts this version adds", () => {
-    for (const script of ADDED) expect(scripts).toContain(script);
+  it.each(Object.entries(NOTES))("runs, for %s, only scripts that main's package.json has, and never switches branch", (_note, heading) => {
+    const followed = follow(heading);
+    expect(followed.runs.length).toBeGreaterThan(0);
+    expect(followed.runs.filter(({ script }) => script !== null && !scripts.includes(script))).toEqual([]);
+    expect(followed.switches).toEqual([]);
   });
 
-  it("runs each script on a checkout that has it", () => {
-    const has: Record<Checkout, string[]> = { main: scripts.filter((script) => !ADDED.includes(script)), branch: scripts };
-    expect(followed.runs.filter(({ script, on }) => script !== null && !has[on].includes(script))).toEqual([]);
-  });
-
-  it("makes the key and applies the migration from the pull request's branch, once each", () => {
-    expect(followed.runs.filter(({ script, command }) => script === "content-key:new" || command.startsWith("pnpm exec supabase db push"))).toEqual([
-      { step: "1", command: "pnpm content-key:new --out ~/tuckaway-content-key.txt", script: "content-key:new", on: "branch" },
-      { step: "2", command: "pnpm exec supabase db push --remote", script: null, on: "branch" },
+  it("makes the key once and pushes the migration once, for USE-134", () => {
+    expect(keyAndPush(follow(NOTES["USE-134"]).runs)).toEqual([
+      { step: '1, then "The content key" 1', command: "pnpm content-key:new --out ~/tuckaway-content-key.txt", script: "content-key:new" },
+      { step: "2", command: "pnpm exec supabase db push --remote", script: null },
     ]);
   });
 
-  it("puts the checkout back on main at the end of every command block", () => {
-    expect(followed.leftOnBranch).toEqual([]);
+  it("pushes the migration once, and makes no key, for USE-153", () => {
+    expect(keyAndPush(follow(NOTES["USE-153"]).runs)).toEqual([{ step: "2", command: "pnpm exec supabase db push --remote", script: null }]);
   });
 });
