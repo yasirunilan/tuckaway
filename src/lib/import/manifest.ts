@@ -137,27 +137,31 @@ export async function readUnfinished(store: RecordStore, account: string, now: n
 }
 
 /**
- * What `store` holds of `account`'s import `importId`, read now. An import is
- * carried on only while it is `held`: its record is there, can be read, and
- * has something left to do (USE-149). `gone`: another tab discarded, finished
- * or stopped it. `unreadable`: its record doesn't parse, the read fails, or
- * there is no store; that fails too, since nothing says the import is still
- * this device's to carry on. Records are only read here: the import page's
- * next read deletes one that can't be read, and says so.
+ * What `store` holds of `account`'s import `importId`, read now (USE-149).
+ * - `held`: its record is there, can be read, and has something left to do.
+ * - `gone`: another tab discarded, finished or stopped it.
+ * - `unreadable`: its record doesn't parse.
+ * - `unavailable`: there is no store, or the read fails, so the device can't
+ *   say. Carrying a page's own import on skips the record then (it can't tell
+ *   whether another tab ended it); carrying on from the record fails.
+ * Records are only read here: the import page's next read deletes one that
+ * can't be read, and says so.
  */
-export async function findImport(store: RecordStore | null, account: string, importId: string): Promise<"held" | "gone" | "unreadable"> {
-  if (!store) return "unreadable";
+export async function findImport(store: RecordStore | null, account: string, importId: string): Promise<"held" | "gone" | "unreadable" | "unavailable"> {
+  if (!store) return "unavailable";
+  let all: unknown[];
   try {
-    for (const raw of await store.all()) {
-      if ((raw as { importId?: unknown } | null)?.importId !== importId) continue;
-      const parsed = recordSchema.safeParse(raw);
-      if (!parsed.success) return "unreadable";
-      return parsed.data.account === account && isUnfinished(parsed.data.entries) ? "held" : "gone";
-    }
-    return "gone";
+    all = await store.all();
   } catch {
-    return "unreadable";
+    return "unavailable";
   }
+  for (const raw of all) {
+    if ((raw as { importId?: unknown } | null)?.importId !== importId) continue;
+    const parsed = recordSchema.safeParse(raw);
+    if (!parsed.success) return "unreadable";
+    return parsed.data.account === account && isUnfinished(parsed.data.entries) ? "held" : "gone";
+  }
+  return "gone";
 }
 
 /** Called when a page is drawn for `account`: every other account's record goes (threat 106). */

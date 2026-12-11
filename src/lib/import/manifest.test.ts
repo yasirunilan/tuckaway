@@ -163,7 +163,8 @@ describe("the device's record of an import", () => {
 
 // A kept import is carried on only while the device holds its record, read
 // just then (USE-149): another tab may have discarded, finished or stopped it
-// meanwhile. What can't be told fails, so nothing is carried on.
+// meanwhile. A record that doesn't parse fails; a device that can't read its
+// records says so apart, since then the record can't tell either way.
 describe("what the device holds of one import", () => {
   const OTHER_ID = "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
 
@@ -186,13 +187,18 @@ describe("what the device holds of one import", () => {
     expect(await findImport(store, ALICE, bobs.importId)).toBe("gone");
   });
 
-  it("can't tell, and so doesn't hold it, when its record doesn't parse, the read fails or there is no store", async () => {
+  it("doesn't hold it when its record doesn't parse", async () => {
     const store = memoryStore();
     store.rows.set(OTHER_ID, { importId: OTHER_ID, account: ALICE, entries: "nope" });
-    const failing: RecordStore = { ...memoryStore(), all: async () => Promise.reject(new Error("blocked")) };
     expect(await findImport(store, ALICE, OTHER_ID)).toBe("unreadable");
-    expect(await findImport(failing, ALICE, OTHER_ID)).toBe("unreadable");
-    expect(await findImport(null, ALICE, OTHER_ID)).toBe("unreadable");
+  });
+
+  // The coordinator's decision for USE-149's last round: with nowhere
+  // reliable to keep the record, the device can't say, and says so apart.
+  it("can't say when the read fails or there is no store", async () => {
+    const failing: RecordStore = { ...memoryStore(), all: async () => Promise.reject(new Error("blocked")) };
+    expect(await findImport(failing, ALICE, OTHER_ID)).toBe("unavailable");
+    expect(await findImport(null, ALICE, OTHER_ID)).toBe("unavailable");
   });
 
   it("only reads, and looks at no other import's record", async () => {

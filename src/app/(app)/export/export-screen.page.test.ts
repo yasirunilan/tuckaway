@@ -220,3 +220,85 @@ describe("the export page, shown again after the app's own 'Leave'", () => {
     expect(closeTab()).toBe(true);
   });
 });
+
+// Review, final round of USE-149: effects that speak run again when the page
+// is shown, while it still draws the build it left. Shown again, the page
+// counts afresh, and says nothing of that build.
+describe("the export page, shown again, of the build it dropped", () => {
+  const one = { ...plan, items: 1 };
+  const alertRegion = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+  let items: () => Promise<Response>;
+
+  beforeEach(() => {
+    items = () => new Promise<Response>(() => {});
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json(one);
+      if (url.startsWith("/api/export/items")) return items();
+      throw new Error(`unexpected request ${url}`);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("left while its connection was lost: says nothing of a build it dropped (no 'Export resumed.')", async () => {
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    // The connection goes, then Start export: the build waits for it.
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => alertRegion().textContent?.startsWith("Connection lost") === true);
+    expect(alertRegion().textContent).toMatch(/^Connection lost/);
+    await settle(2000);
+
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1)?.startsWith("Ready to export") === true);
+    await settle(2000);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(texts.filter(Boolean)).toEqual(["Ready to export: 1 item and 0 images, in one file."]);
+  });
+
+  it("left while waiting out a minute of too many requests: says nothing of a build it dropped", async () => {
+    items = async () => Response.json({ error: "slow_down", retryAfter: 60 }, { status: 429, headers: { "retry-after": "60" } });
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => region().textContent?.includes("minute") === true);
+    const waitingLine = region().textContent;
+    await settle(2000);
+
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1)?.startsWith("Ready to export") === true);
+    await settle(2000);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(texts.filter(Boolean), `waiting line was: ${waitingLine}`).toEqual(["Ready to export: 1 item and 0 images, in one file."]);
+  });
+
+  it("still says 'Export resumed.' when the connection comes back during a build", async () => {
+    render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => alertRegion().textContent?.startsWith("Connection lost") === true);
+    await settle(2000);
+    const texts = heard(region());
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event("online")));
+    await until(() => texts.includes("Export resumed."));
+    expect(texts).toContain("Export resumed.");
+  });
+});

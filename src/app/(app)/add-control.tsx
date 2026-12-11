@@ -213,11 +213,13 @@ export function AddControl() {
         // after a close request with no press on the page since the last one,
         // is followed by the browser's own close, which closedByBrowser tells
         // the state: told here as well, the waiting save would be shown in a
-        // dialog the browser then closes (USE-149).
+        // dialog the browser then closes (USE-149). No `cancel` comes while
+        // home is hidden: the clean-up above closes the dialog first, and the
+        // browser sends `cancel` only to an open modal dialog.
         onCancel={(event) => {
           if (!event.cancelable) return;
           event.preventDefault();
-          if (homeShown.current) close();
+          close();
         }}
         // A tap on the scrim lands on the dialog itself; anything inside it lands on a child.
         onClick={(event) => {

@@ -9,8 +9,10 @@ import { Switch } from "@/components/switch";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { createImport, type CallError } from "@/lib/import/client";
+import { createUploadGate, type Press } from "@/lib/import/gate";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
-import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
+import { batchReducer, classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
+import { signedOutSince } from "@/lib/import/writer";
 import { getMyLimits } from "@/lib/limits/actions";
 import { importFit, planStop, type Fit, type MyLimits } from "@/lib/limits/limits";
 import { fitNote, spaceNote } from "@/lib/limits/words";
@@ -140,6 +142,13 @@ async function unfinishedOn(owner: string, declined: ReadonlySet<string>, keepUn
   }
 }
 
+/**
+ * What the record says of an import to carry on from it (USE-149): a store
+ * that can't be read fails as a record that can't, since the import can only
+ * be carried on from a record that was read.
+ */
+const fromRecord = (found: Awaited<ReturnType<typeof findImport>>) => (found === "unavailable" ? "unreadable" : found);
+
 /** Why the page gave way from a kept import (USE-149), with the import's total, as in "Importing 400 screenshots". */
 type GaveWay = { why: GoneWhy; total: number };
 /** The ones said with a line of their own; a record that can't be read has its own line already. */
@@ -202,6 +211,18 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // Chosen. Every read as on arrival forgets them (below), so the page then
   // offers what the record holds, as Settings does (QA, fix round 3).
   const declined = useRef(new Set<string>());
+  // The upload gate (USE-149, `@/lib/import/gate`): every upload of this
+  // page's imports passes it. It follows the page shown and hidden, in a
+  // layout effect, so a hide closes it before anything that answers later,
+  // such as the server creating an import, can find it open.
+  const [gate] = useState(createUploadGate);
+  useLayoutEffect(() => {
+    gate.show();
+    return () => gate.hide();
+  }, [gate]);
+  // When the page was first drawn for `owner`. Once this device has signed
+  // out since, someone else may be signed in (USE-149).
+  const [drawnAt] = useState(Date.now);
 
   // The router keeps a page that is left, hidden, and shows the same one
   // again on Back, Forward or a link (USE-149). It comes back as it was left
@@ -263,9 +284,13 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const keepUnreadable = kept === "check" && showsSummary();
     let live = true;
     void (async () => {
-      await clearOtherImportRecords(owner);
+      // Every other account's record goes when a page is drawn for an
+      // account (threat 106). Not from a page drawn before this device last
+      // signed out, as when a kept import gives way after a sign-out: whoever
+      // is signed in now may be one of those accounts (review, final round).
+      if (!signedOutSince(drawnAt)) await clearOtherImportRecords(owner);
       const found = await unfinishedOn(owner, declined.current, keepUnreadable);
-      const mine = own === null ? "held" : await findImport(browserRecordStore(), owner, own);
+      const mine = own === null ? "held" : fromRecord(await findImport(browserRecordStore(), owner, own));
       if (!live) return;
       if (kept === "check" && mine === "held") return takeOver(found);
       const gave = after.current;
@@ -281,8 +306,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     return () => {
       live = false;
     };
-    // `say` is the same function for the page's life: it never reads the record again by itself.
-  }, [owner, arrivals, say]);
+    // `say` and `drawnAt` are the same for the page's life: neither reads the record again by itself.
+  }, [owner, arrivals, say, drawnAt]);
 
   // An import that is over is not shown again: as the router hides the page,
   // it goes back to loading, so it reads the device's record when shown, as on
@@ -361,6 +386,16 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     }
   }
 
+  /**
+   * The batch as it starts (USE-149): sending, when the press that started it
+   * opens the upload gate because the page has stayed shown since. Otherwise,
+   * as when the page was left while the server created the import, it starts
+   * paused, and waits for "Resume" and its checks.
+   */
+  function begin(batch: Batch, press: Press): Batch {
+    return gate.arm(press) ? batch : batchReducer(batch, { type: "pause" });
+  }
+
   /** USE-25's rule: true when on, false only when turned off against the setting, otherwise left to the server. */
   function wireSkipAi(): boolean | undefined {
     if (skipAi) return true;
@@ -376,6 +411,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (chosen.choice.kind !== "ok" || starting) return;
     const fit = fitNow(limits, chosen.choice.usable.length, Date.now());
     if (fit && fit.fit.fits === 0) return;
+    const press = gate.press();
     // As it stands when Import is pressed: shown word for word while uploading.
     const note = noteFor(!skipAi, fit ? fit.fit.fits : chosen.choice.usable.length);
     setStarting(true);
@@ -413,7 +449,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const entries = usable.map((file) => entryFor(file, crypto.randomUUID()));
     // The server fixed the batch's choice; a batch it made "don't analyze" has no note.
     // Only what fits is sent now; the rest stays in the device's record for another day (USE-102).
-    setView({ kind: "batch", started: { batch: newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null), files: usable, note: created.skipAi ? null : note } });
+    const batch = begin(newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null), press);
+    setView({ kind: "batch", started: { batch, files: usable, note: created.skipAi ? null : note, since: press.at } });
   }
 
   async function continueOld(record: ImportRecord, files: File[], match: Match) {
@@ -422,7 +459,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     // on here, they would be stored twice: the page shows what the record
     // holds now, as on arrival (USE-149, QA fix round 3). A record that can't
     // be read fails the same way, and the page says so.
-    const found = await findImport(browserRecordStore(), owner, record.importId);
+    const press = gate.press();
+    const found = fromRecord(await findImport(browserRecordStore(), owner, record.importId));
     if (found !== "held") return arriveAgain(found === "unreadable" ? { why: "unreadable", total: record.entries.length } : null);
     const entries: Entry[] = [];
     const aligned: (File | null)[] = [];
@@ -450,10 +488,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const fit = fitNow(limits, sending, Date.now());
     if (fit && fit.fit.fits === 0) return;
     const note = noteFor(!record.skipAi && record.analysisStopped !== true, fit ? fit.fit.fits : sending);
-    setView({
-      kind: "batch",
-      started: { batch: newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null), files: aligned, note },
-    });
+    const batch = begin(newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null), press);
+    setView({ kind: "batch", started: { batch, files: aligned, note, since: press.at } });
   }
 
   async function reloadSetting() {
@@ -478,6 +514,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       <BatchView
         owner={owner}
         started={view.started}
+        gate={gate}
         budget={budget}
         serverNow={serverNow}
         onImportMore={() => {

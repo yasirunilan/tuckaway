@@ -223,7 +223,10 @@ export function ExportScreen({ owner }: { owner: string }) {
   // Waiting out a minute of too many requests (USE-116) is said once each time it starts.
   const waiting = state.phase === "building" && state.waiting === true;
   useEffect(() => {
-    if (waiting) announce(EXPORT_WAITING_STATUS);
+    // Effects run again when the page is shown: by then it counts afresh,
+    // and the build that waited is gone (USE-149).
+    const now = run.get();
+    if (waiting && now.phase === "building" && now.waiting === true) announce(EXPORT_WAITING_STATUS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
   const previous = useRef<{ phase: Phase; offline: boolean }>({ phase: "counting", offline: false });
@@ -241,7 +244,8 @@ export function ExportScreen({ owner }: { owner: string }) {
     if (!HOLDING.includes(phase)) requestAnimationFrame(() => setConfirm(null));
     if (before.offline && !offline) {
       clearAlert();
-      announce("Export resumed.");
+      // Only for a build still under way: counting afresh as the page is shown again ends the one that waited (USE-149).
+      if (current.phase === "building") announce("Export resumed.");
     }
     if (offline && !before.offline) alarm("Connection lost. The export carries on when you're back online.");
     if (before.phase === phase) return;

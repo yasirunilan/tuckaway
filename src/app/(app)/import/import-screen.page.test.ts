@@ -50,7 +50,21 @@ vi.mock("@/lib/import/manifest", async (original) => {
     delete: async (importId: string) => void records.delete(importId),
     clear: async () => records.clear(),
   };
-  return { ...real, browserRecordStore: () => store };
+  // The module's own clears call its own `browserRecordStore`, not this one:
+  // here they work on the same store, as in a browser (review, final round).
+  const quietly = async (work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch {
+      // As the module's own: they never throw.
+    }
+  };
+  return {
+    ...real,
+    browserRecordStore: () => store,
+    clearOtherImportRecords: (account: string) => quietly(() => real.clearOtherAccounts(store, account)),
+    clearAllImportRecords: () => quietly(() => store.clear()),
+  };
 });
 
 const prepare = vi.hoisted(() => ({ answer: null as (() => Promise<PreparedImage>) | null }));
@@ -924,18 +938,22 @@ describe("the line that says why a kept import wasn't carried on", () => {
     expect(saves).toHaveLength(0);
   });
 
-  it("after Resume when this device can't store records at all, says the record can't be read", async () => {
+  // The coordinator's decision for USE-149's last round: with nowhere
+  // reliable to keep the record, Resume skips only the record check.
+  it("after Resume when this device can't read its records now, carries on after the sign-out and session checks", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const { mine } = await keptPaused(user);
-    records.delete(mine);
+    await keptPaused(user);
     const manifest = await import("@/lib/import/manifest");
     const none = vi.spyOn(manifest, "browserRecordStore").mockReturnValue(null);
+    const asked = vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === "/api/session").length;
     await user.click(button("Resume"));
     await settle();
     none.mockRestore();
-    expect(heading()).toBe("Import screenshots");
-    expect(screen.getByText(UNREADABLE)).toBeTruthy();
-    expect(saves).toHaveLength(0);
+    expect(vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === "/api/session").length).toBe(asked + 1);
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(screen.queryByText(UNREADABLE)).toBeNull();
+    // Shot 3, which waited, is on its way.
+    expect(saves).toHaveLength(1);
   });
 
   it("goes when images are chosen", async () => {
@@ -1052,6 +1070,38 @@ describe("the import page, with a record that can't be read", () => {
     expect(heading()).toBe("Import screenshots");
     expect(screen.getByText(UNREADABLE)).toBeTruthy();
     expect(records.has("unreadable")).toBe(false);
+  });
+
+  // QA's mutation IS10: a read that a hide cut short is dropped. Applied
+  // while hidden, it would turn the summary into another screen, whose read
+  // as on arrival then deletes the record that can't be read.
+  it("is still left by a summary whose read a hide cut short: that read is dropped, and the next is a summary's", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle();
+    await importShots(user);
+    for (let n = 0; n < 3; n += 1) await answer(SAVED);
+    expect(heading()).toBe("3 screenshots imported");
+    view.rerender(page("hidden"));
+    await settle();
+    // Another tab leaves an import of other shots unfinished, beside a record that can't be read.
+    recordOfShots(4);
+    unreadable();
+    reading.hold = true;
+    view.rerender(page("visible"));
+    await settle();
+    expect(reading.waiting.length).toBeGreaterThan(0);
+    // Hidden again while that read waits; it ends while the page is hidden.
+    view.rerender(page("hidden"));
+    await settle();
+    reading.hold = false;
+    for (const read of reading.waiting.splice(0)) read();
+    await settle();
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Your last import didn't finish");
+    expect(screen.queryByText(UNREADABLE)).toBeNull();
+    expect(records.has("unreadable")).toBe(true);
   });
 
   it.each([
@@ -1250,5 +1300,380 @@ describe("the import page's focus when shown again", () => {
     await settle();
     await leaveAndComeBackFromTheBody(view);
     expect(heading()).toBe("Nothing was imported");
+  });
+});
+
+// QA, final round of USE-149: the page is left while "Import 3 images" waits for the server to create the import.
+// The batch view is drawn into the hidden page, and its effects first run when the page is shown again, as if it
+// had just arrived. The owner's decision: a kept import never carries on by itself when shown again, and nothing is
+// uploaded until Resume's checks pass.
+describe("QA: the page left while Import waits for the server to create the import", () => {
+  async function leftWhileStarting() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    prepare.answer = async () => ready;
+    let create: (response: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === "/api/imports") return new Promise<Response>((resolve) => (create = resolve));
+        if (String(input) === "/api/session") return new Response(null, { status: 204 });
+        throw new Error(`unexpected request ${String(input)}`);
+      }),
+    );
+    const view = render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeTruthy();
+    // Left while "Starting…"; the server creates the import meanwhile.
+    view.rerender(page("hidden"));
+    await settle();
+    await act(async () => create(Response.json({ skipAi: true }, { status: 201 })));
+    await settle();
+    expect(saves).toHaveLength(0);
+    return view;
+  }
+
+  it("uploads nothing when shown again, and shows the import paused with Resume", async () => {
+    const view = await leftWhileStarting();
+    view.rerender(page("visible"));
+    await settle();
+    expect(saves).toHaveLength(0);
+    expect(heading()).toBe("Import paused");
+  });
+
+  it("after Sign out in another tab while hidden (and a sign-in again as the same account), uploads nothing when shown again", async () => {
+    const view = await leftWhileStarting();
+    markSignedOut(Date.now());
+    await settle();
+    view.rerender(page("visible"));
+    await settle();
+    expect(saves).toHaveLength(0);
+  });
+});
+
+// The upload gate (USE-149): Import opens it only when the page is still
+// shown when the server creates the import, and has stayed shown since the
+// press. Otherwise the import starts paused and waits for "Resume".
+describe("the upload gate, opened by Import", () => {
+  /** The server creates the import when the test says so; the session check says this account. */
+  function serverCreatesLater() {
+    let create: (response: Response) => void = () => {};
+    const stub = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/imports") return new Promise<Response>((resolve) => (create = resolve));
+      if (String(input) === "/api/session") return new Response(null, { status: 204 });
+      throw new Error(`unexpected request ${String(input)}`);
+    });
+    vi.stubGlobal("fetch", stub);
+    return {
+      answer: () => create(Response.json({ skipAi: true }, { status: 201 })),
+      sessions: () => stub.mock.calls.filter(([input]) => String(input) === "/api/session").length,
+    };
+  }
+
+  /** Chooses the three shots and presses Import; the server hasn't answered. */
+  async function pressed(user: User) {
+    const server = serverCreatesLater();
+    prepare.answer = async () => ready;
+    const view = render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(button("Starting…")).toBeTruthy();
+    return { view, server };
+  }
+
+  it("answered while the page is shown, starts sending at once", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { server } = await pressed(user);
+    await act(async () => server.answer());
+    await settle();
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(saves).toHaveLength(2);
+  });
+
+  it("answered while hidden, starts paused: shown again it says so and writes nothing, and Resume carries it on after its checks, one item per image", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { view, server } = await pressed(user);
+    view.rerender(page("hidden"));
+    await settle();
+    await act(async () => server.answer());
+    await settle();
+    // Drawn paused into the hidden page, so it never shows "Importing" while nothing is sent.
+    expect(document.querySelector("h1")?.textContent).toBe("Import paused");
+    act(() => view.rerender(page("visible")));
+    expect(heading()).toBe("Import paused");
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    await until(() => status() === "Import paused.");
+    expect(status()).toBe("Import paused.");
+    expect(saves).toHaveLength(0);
+    expect(records.size).toBe(0);
+
+    await user.click(button("Resume"));
+    await settle();
+    expect(server.sessions()).toBe(1);
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(records.size).toBe(1);
+    let sent = 0;
+    while (saves.length > 0) {
+      sent += 1;
+      await answer(SAVED);
+    }
+    expect(sent).toBe(3);
+    expect(heading()).toBe("3 screenshots imported");
+  });
+
+  it("hidden and shown again before the server answered, still starts paused: any hide closes the gate", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { view, server } = await pressed(user);
+    await leaveAndComeBack(view);
+    await act(async () => server.answer());
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(saves).toHaveLength(0);
+  });
+
+  it("hidden as the server answered, before the import was first drawn, starts nothing when shown", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { view, server } = await pressed(user);
+    const uuids = vi.spyOn(crypto, "randomUUID");
+    await act(async () => {
+      server.answer();
+      // The page makes the import's entries once the server has answered, then
+      // draws it: the page is hidden in the same moment, before its first effect.
+      for (let turn = 0; turn < 50 && uuids.mock.calls.length < 3; turn += 1) await vi.advanceTimersByTimeAsync(0);
+      view.rerender(page("hidden"));
+    });
+    await settle();
+    uuids.mockRestore();
+    // The import was drawn, sending, into the hidden page.
+    expect(document.querySelector("h1")?.textContent).toBe("Importing 3 screenshots");
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(saves).toHaveLength(0);
+  });
+
+  it("after a sign-out on this device while the server answered, uploads nothing and gives way, saying why", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { server } = await pressed(user);
+    // Another tab: "Sign out", then a sign-in again as the same account, so the server still creates the import.
+    markSignedOut(Date.now());
+    // The answer comes a moment after the sign-out.
+    await settle();
+    await act(async () => server.answer());
+    await settle();
+    expect(saves).toHaveLength(0);
+    expect(heading()).toBe("Import screenshots");
+    expect(line(SIGNED_OUT)).toBeTruthy();
+  });
+
+  it("Import on 'Continue your last import', hidden before its record was read, starts paused", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    prepare.answer = async () => ready;
+    serverStarts();
+    recordOfShots();
+    const view = render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+    reading.hold = true;
+    await user.click(button("Import 2 images"));
+    view.rerender(page("hidden"));
+    await settle();
+    reading.hold = false;
+    for (const read of reading.waiting.splice(0)) read();
+    await settle();
+    expect(document.querySelector("h1")?.textContent).toBe("Import paused");
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(saves).toHaveLength(0);
+  });
+
+  it("closes on a running import when this device signs out: the next upload doesn't start, and the page says why", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(page("visible"));
+    await settle();
+    await importShots(user);
+    expect(saves).toHaveLength(2);
+    markSignedOut(Date.now());
+    records.clear();
+    await answer(SAVED);
+    expect(heading()).toBe("Import screenshots");
+    expect(line(SIGNED_OUT)).toBeTruthy();
+    await until(() => status() === SIGNED_OUT);
+    expect(status()).toBe(SIGNED_OUT);
+    // The other upload under way ends; nothing starts after it, and no record comes back.
+    await answer(SAVED);
+    expect(saves).toHaveLength(0);
+    expect(records.size).toBe(0);
+  });
+});
+
+// Review, final round of USE-149: a browser with no IndexedDB, as in a private
+// window in some browsers. The record can't tell whether another tab ended
+// the import, so Resume skips only that check (the coordinator's decision).
+describe("on a device that can't keep records, a page never left", () => {
+  beforeEach(async () => {
+    const manifest = await import("@/lib/import/manifest");
+    vi.spyOn(manifest, "browserRecordStore").mockReturnValue(null);
+    serverStarts();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const imports = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === "/api/imports").length;
+
+  it("Pause then Resume carries the import on, and nothing is imported twice", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    prepare.answer = async () => ready;
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    // Shots 1 and 2 are saved; shot 3 is on its way when the person presses Pause.
+    for (const upload of saves.splice(0)) await act(async () => upload(SAVED));
+    await settle();
+    await user.click(button("Pause"));
+    await settle();
+    for (const upload of saves.splice(0)) await act(async () => upload(SAVED));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    await user.click(button("Resume"));
+    await settle();
+    await settle();
+    expect(heading()).toBe("3 screenshots imported");
+    expect(screen.queryByText(UNREADABLE)).toBeNull();
+    expect(imports()).toBe(1);
+    expect(saves).toHaveLength(0);
+  });
+
+  it("Pause then Resume, with shots still to send, carries the import on", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    prepare.answer = async () => ready;
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(heading()).toBe("Importing 3 screenshots");
+    await user.click(button("Pause"));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    await user.click(button("Resume"));
+    await settle();
+    await settle();
+    const shown = document.body.textContent;
+    expect(heading(), shown ?? "").toBe("Importing 3 screenshots");
+  });
+
+  it("'Connection lost' carries on by itself when the connection comes back", async () => {
+    prepare.answer = async () => ready;
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    for (const upload of saves.splice(0)) await act(async () => upload({ outcome: "failed" }));
+    await settle();
+    expect(heading()).toBe("Connection lost");
+    expect(screen.getByText(/The import carries on by itself when you're back online\./)).toBeTruthy();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event("online")));
+    await settle();
+    await settle();
+    const shown = document.body.textContent;
+    expect(heading(), shown ?? "").toBe("Importing 3 screenshots");
+  });
+
+  it("'Try now' and 'Try 1 again' carry the import on too", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    prepare.answer = async () => ready;
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    for (const upload of saves.splice(0)) await act(async () => upload({ outcome: "failed" }));
+    await settle();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await user.click(button("Try now"));
+    await settle();
+    expect(heading()).toBe("Importing 3 screenshots");
+    // Shot 1 is saved; shot 2 fails on our side three times; shot 3 is saved.
+    await answer(SAVED);
+    await answer({ outcome: "server" });
+    await answer(SAVED);
+    for (const wait of [2000, 10_000]) {
+      await act(async () => void (await vi.advanceTimersByTimeAsync(wait)));
+      await answer({ outcome: "server" });
+    }
+    expect(heading()).toBe("2 of 3 imported");
+    await user.click(button("Try 1 again"));
+    await settle();
+    expect(saves).toHaveLength(1);
+    await answer(SAVED);
+    expect(heading()).toBe("3 screenshots imported");
+  });
+});
+
+// Review, final round of USE-149: on a shared computer, a kept import page of
+// one account gives way after a sign-out, with another account signed in now.
+describe("a kept import page of one account, after another account signed in on this device", () => {
+  const BOB = "33333333-3333-4333-8333-333333333333";
+  const BOB_IMPORT = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+
+  it("gives way without deleting the record of the account signed in now", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const view = render(page("visible"));
+    await settle();
+    await importShots(user);
+    expect(heading()).toBe("Importing 3 screenshots");
+    view.rerender(page("hidden"));
+    await settle();
+    for (const save of saves.splice(0)) await act(async () => save(SAVED));
+    await settle();
+    // Another tab: "Sign out" (marker, every record goes), then Bob signs in and leaves an import unfinished.
+    markSignedOut(Date.now());
+    records.clear();
+    const entries: Entry[] = shots(7).map((file, n) => ({ ...entryFor(file, `5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8${n}`), state: n === 0 ? "saved" : "waiting" }));
+    const bobs = recordOf(BOB, newBatch(BOB_IMPORT, true, Date.now(), entries), Date.now());
+    records.set(bobs.importId, bobs);
+    // This tab, still drawn for the first account, is shown again by Forward.
+    view.rerender(page("visible"));
+    await settle();
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+    expect(records.has(BOB_IMPORT)).toBe(true);
+  });
+
+  it("drawn after that sign-out, deletes the other account's record, as any page drawn for an account does", async () => {
+    const entries: Entry[] = shots(7).map((file, n) => ({ ...entryFor(file, `5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8${n}`), state: n === 0 ? "saved" : "waiting" }));
+    markSignedOut(Date.now() - 1000);
+    records.set(BOB_IMPORT, recordOf(BOB, newBatch(BOB_IMPORT, true, Date.now(), entries), Date.now()));
+    render(page("visible"));
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+    expect(records.has(BOB_IMPORT)).toBe(false);
   });
 });
