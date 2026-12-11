@@ -1,8 +1,9 @@
-// Texts for the database's search words (USE-145): units that make Postgres's
-// parser slow, made-up prose in several scripts, and the rules' numbers.
-// tests/db/search-words.test.ts stores them through the app's own paths and
-// compares private.search_words with to_tsvector. USE-138 reuses them to
-// compare the app's twin of the rules with the function. Every text is made up.
+// Texts for the database's search words (USE-145, USE-157): units that make
+// Postgres's parser slow, made-up prose in several scripts, and the rules'
+// numbers and characters. tests/db/search-words.test.ts stores them through
+// the app's own paths and compares private.search_words with to_tsvector.
+// USE-138 reuses them to compare the app's twin of the rules with the
+// function. Every text is made up.
 
 import { readFileSync } from "node:fs";
 
@@ -14,6 +15,12 @@ import { GUESS_UNITS, seededRandom } from "./word-cases";
  * USE-145 plan (comments, attributes, underscores, versions, scientific
  * numbers before an "@", accents, CJK before an "@"). Kept apart from
  * GUESS_UNITS, which feeds the cutter's version digest.
+ *
+ * The nine before the mixes came from USE-157: "1E@", whose capital "E" a
+ * narrower class for the "@" rule would miss, and the host and path guesses
+ * that USE-157's search under the changed function found slowest, each of
+ * which reads to the end of its stretch ("x_" is README health check 24's
+ * text since).
  *
  * The last four are mixes found in USE-145's review: chains of "@" that each
  * end at "<!--", one stretch of 253 or 254 characters at a time. After an
@@ -37,14 +44,31 @@ export const INDEX_UNITS: readonly string[] = [
   "<!D ",
   "é-1-",
   "中@1",
+  "1E@",
+  "x_",
+  "a_",
+  "e_",
+  "_e_e",
+  "1-a_1_",
+  "1.a_1_",
+  "./~/./~/",
+  "/./.",
   "1e@".repeat(83) + "<!-- ",
   "a1@".repeat(83) + "<!-- ",
   "e1@".repeat(83) + "<!-- ",
   "1e@".repeat(82) + "<!--<!-- ",
 ];
 
-/** The text of README health check 24: 200,001 characters of the slowest unit known, "1e@". */
-export const PROBE_TEXT = "1e@".repeat(66_667);
+/**
+ * The unit of README health check 24's text, the slowest known since USE-157:
+ * at each "_" the parser guesses a host, which reads to the end of its
+ * stretch. Until USE-157 it was "1e@", whose chains of "@" the function now
+ * reads without the parser's second parsers.
+ */
+export const PROBE_UNIT = "x_";
+
+/** The text of README health check 24: 200,000 characters of the slowest unit known. */
+export const PROBE_TEXT = PROBE_UNIT.repeat(100_000);
 
 /** A unit as a test names it: a long one as its repeated start and the rest, `"1e@"×83 + "<!-- "`. */
 export function unitName(unit: string): string {
@@ -106,6 +130,85 @@ export function longestStretch(text: string): number {
   }
   return longest;
 }
+
+/**
+ * `text` with a space after every 255th code point of a stretch with no break
+ * character: the function's stretch rule, written apart from its SQL, which
+ * adds the spaces block by block as it reads the text (USE-157).
+ */
+export function cutStretches(text: string): string {
+  return cutStretchesAt(text, STRETCH_CHARS);
+}
+
+/**
+ * The stretch rule at another length, such as the documented fallback's 128.
+ * A function of its own, so that cutStretches keeps one argument:
+ * `texts.map(cutStretches)` would pass each index as the length.
+ */
+export function cutStretchesAt(text: string, stretch: number): string {
+  let cut = "";
+  let run = 0;
+  for (const char of text) {
+    cut += char;
+    if (isBreak(char.codePointAt(0)!)) {
+      run = 0;
+    } else if (++run === stretch) {
+      cut += " ";
+      run = 0;
+    }
+  }
+  return cut;
+}
+
+/**
+ * The "@" rule (USE-157), as a pattern that both Postgres's regex engine and
+ * JavaScript read the same: an "@" that ASCII letters or digits, or none,
+ * and then another "@" follow. Such an "@" can never begin an address, but
+ * after it Postgres's parser starts a second parser, which reaches the next
+ * such "@" and starts a third. In each piece the function reads every such
+ * "@" as a stand-in: with "$", "x.yz/@a@b@c.example" as
+ * "x.yz/$a$b@c.example", and "x.yz/@@b" as "x.yz/$@b".
+ */
+export const AT_RULE = "@(?=[A-Za-z0-9]*@)";
+
+/**
+ * The stand-ins for the "@" rule, in the order the function tries them: it
+ * takes the first that nowhere in the piece comes after a "/" and a run of
+ * link characters, the only place a link's path could hold it already, and
+ * when all six do, the first, without putting it back. Paths, routes and
+ * globs count as well as links, so ordinary text can get there:
+ * "app/[slug]/page.tsx", "app/(shop)/cart", "routes/$id.tsx" and
+ * "src/*.ts" hold all six. None is named in the parser's tables, none is
+ * a letter, a digit, a joiner or a space, and each is a link character, as
+ * "@" is. Only a link's path can hold one inside a word.
+ */
+export const STAND_INS: readonly string[] = ["$", "*", "(", ")", "[", "]"];
+
+/**
+ * The characters Postgres's parser takes in a link (p_isurlchar), as ranges
+ * of code points: ASCII 0x21 to 0x7E without `"`, `<`, `>`, `\`, `^`, a
+ * backtick, `{`, `|` and `}`, 85 characters. The function's class
+ * `[]!#-;=?-[_a-z~]` is these.
+ */
+export const URL_CHAR_RANGES: readonly (readonly [number, number])[] = [
+  [0x21, 0x21],
+  [0x23, 0x3b],
+  [0x3d, 0x3d],
+  [0x3f, 0x5b],
+  [0x5d, 0x5d],
+  [0x5f, 0x5f],
+  [0x61, 0x7a],
+  [0x7e, 0x7e],
+];
+
+/**
+ * What the function reads the "<" of an unclosed "<!--" as: a "<!--" that no
+ * "-->" starting 4 or more characters later closes reads to the end of its
+ * piece and fails, and a failed "<" is a blank. "^" is named nowhere in the
+ * parser's tables and, like "<", is not a link character, so it is a blank in
+ * every state.
+ */
+export const COMMENT_STAND_IN = "^";
 
 /** A random CJK ideograph from U+4E00 to U+8DFF: one UTF-16 unit, a letter to the parser. */
 function ideograph(random: () => number): string {

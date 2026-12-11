@@ -897,15 +897,17 @@ Do these after the first deployment and after any change to the settings. Use on
     select kek_id, octet_length(wrapped), created_at from account_keys;
     ```
     Expect one row for each account that has saved since this version, each with `k1` and `61`, and nothing that reads as a key. In Vercel's logs, search for `content_key refused`: there should be no such line. If there is, see "The content key".
-24. **The hosted database makes search words in bounded time** (USE-145, threats 214 and 215). Run it once `20261210110000_bounded_search_words.sql` is applied (see "USE-145" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
+24. **The hosted database makes search words in bounded time** (USE-145 and USE-157, threats 214 and 215). Run it once `20261211100000_search_words_stand_ins.sql` is applied (see "USE-157" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
     ```sql
     select rolname, rolconfig from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authenticator') order by 1;
     ```
-    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,001 characters of `1e@1e@…` (`tests/db/search-words.test.ts` checks that no text it knows, mixes included, takes more than a quarter longer):
+    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,000 characters of `x_x_x_…` (`tests/db/search-words.test.ts` checks that no text it knows, mixes included, takes more than a quarter longer):
     ```sql
-    select pg_catalog.length(private.search_words(array[pg_catalog.repeat('1e@', 66667)])) as lexemes;
+    select pg_catalog.length(private.search_words(array[pg_catalog.repeat('x_', 100000)])) as lexemes;
     ```
-    It should show `1`. Note the time SQL Editor shows: 0.9 s on a laptop's local stack, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which measured about half the time, and the pieces from 2,048 characters to 1,024 if that is not enough. Write down both results and tell the team.
+    It should show `1`. Note the time SQL Editor shows: about 0.25 s on a laptop's local stack, about 0.85 s on the hosted project, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break can then drop from 255 characters to 128, which the hosted project does not need and which takes the slowest text about 0.6 times as long: 0.12 s to 0.13 s on a laptop, against 0.21 s to 0.23 s. Write down both results and tell the team.
+
+    On the hosted project (11 Dec 2026, two read-only runs), the timeouts were as above, this query's text took 861 ms and 828 ms, and the slowest of the 44 known texts, 200,000 characters of `1.a_1_1.a_1_…`, took 940 ms and 938 ms: about 4 times a laptop's time, and well under 2.5 seconds. USE-145's slowest text, `1e@1e@…`, took 232 ms, where USE-145's function took 4.2 s (4,199 ms and 4,217 ms).
 
 ### Phones
 
@@ -941,6 +943,26 @@ Newest first.
    ```
 3. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes.
 4. **After the deploy,** open home and one item, search for a word you know is saved, and start an export and cancel it. Everything shows as before, since nothing is encrypted yet. No Vercel setting changes.
+
+### USE-157: the slowest known text's search words take a quarter of the time
+
+**The owner applied `20261211100000_search_words_stand_ins.sql` to the hosted project on 11 Dec 2026, so nothing is left to do there.** If you run your own copy, the steps below are for you. The migration replaces `private.search_words` with the same signature and grants, and sets both search columns' expressions again, unchanged, which rewrites `items` and `item_content`: text built to be slow gets its search words in about a quarter of the time, with the same words but for one difference on purpose. In a page or note that names certain paths and a link such as `https://social.example/@kim@example.org` close together, that link's words get `$` in place of its first `@`, and in general in place of every `@` in a link's path that letters or digits, or none, and then another `@` follow (see "Differences on purpose" under "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). The owner accepted that for Tuckaway (USE-157's owner question 1, 11 Dec 2026); applying the migration brings it to your copy too. Nothing in the app changes, so it does not matter whether you deploy or apply first. No Vercel setting is needed.
+
+1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, as USE-145's did, and saves and searches wait until it ends. In SQL Editor run:
+   ```sql
+   select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
+   ```
+   On a busy laptop's local stack, 1,000 items with 20,000 characters of page text each took 3.2 s to 4.5 s in different runs, about what USE-145's migration took in the same runs; expect perhaps two to three times that on a hosted project. Apply it at a quiet moment.
+2. **If you have not applied USE-153's migration, do step 1 of its note below first.** Its `20261211090000_canonical_key_ids.sql` goes before this one, and the push in the next step applies both.
+3. **Apply it** from `main`, once `main` on GitHub holds this version, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/main && pnpm install && pnpm exec supabase db push --remote
+   git switch main && git pull && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and lists the migrations your project lacks, `20261211100000_search_words_stand_ins.sql` among them. If it lists any other, answer no, do what that migration's own note in this section asks before it is applied, then run both lines again and answer yes. If it is the only one, answer yes.
+
+   If it stops with `Remote migration versions not found in local migrations directory`, your checkout lacks a migration your project has, such as one pushed from a branch. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on your project as reverted. Get a checkout that holds that migration first.
+4. **Run health check 24,** and write down both of its results.
 
 ### USE-153: content-key follow-ups, before anything is encrypted
 

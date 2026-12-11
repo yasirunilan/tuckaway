@@ -396,11 +396,18 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     // (20261210110000_bounded_search_words.sql); the note is cut to its cap
     // of 10,000 characters before that, and each address to its cap of
     // 2,048 before it is cut into words. Every stored note and address is
-    // within its cap, so those cuts change no words. Text with no longer
-    // stretch and no piece end gets the same words as to_tsvector whole,
-    // which is what toLexemes is compared with above;
-    // tests/db/search-words.test.ts holds that. USE-138's twin of the rules
-    // is compared with the function there, on tests/fixtures/index-cases.ts.
+    // within its cap, so those cuts change no words. Since USE-157
+    // (20261211100000_search_words_stand_ins.sql, which set these same
+    // expressions again) the function also reads every "@" that ASCII
+    // letters or digits, or none, and then another "@" follow as a stand-in,
+    // and the "<" of a "<!--" that nothing closes as "^"; neither changes a
+    // word, apart from one difference in link words that ordinary text can
+    // meet, though rarely (docs/ARCHITECTURE.md, section 4, "Differences on
+    // purpose"). Apart from it, text with no longer stretch and no piece end
+    // gets the same words as to_tsvector whole, which is what toLexemes is
+    // compared with above; tests/db/search-words.test.ts holds that, and the
+    // difference. USE-138's twin of the rules is compared with the function
+    // there, on tests/fixtures/index-cases.ts.
     const rows = await sql`
       select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr
         from pg_catalog.pg_attrdef d
