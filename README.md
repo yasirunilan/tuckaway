@@ -631,7 +631,7 @@ Every account, the owner's included, has a limit a minute and a limit a UTC day 
 |---|---|---|---|
 | Search | `POST /api/search` | `REQUEST_LIMIT_SEARCH` | 30 / 300 (the owner decided 20 a minute; 30, because a slow typist's search runs after each key, was recommended on 10 December 2026 and standing, since the owner did not object (USE-116)) |
 | Export | the plan, each page of item records and each batch of image addresses | `REQUEST_LIMIT_EXPORT` | 30 / 200 |
-| The item page's data | "Show more" on home, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
+| The item page's data | "Show more" on home, home shown again after another page, an item, its whole text | `REQUEST_LIMIT_ITEM` | 60 / 1,000 |
 | Capture | `POST /api/capture` and `POST /api/capture/upload`, from the app's pages and from capture tokens together | `REQUEST_LIMIT_CAPTURE` | 60 / 300 |
 | Images | every picture the app shows or exports, `GET /api/items/<id>/image`, counted in **units of 256 KiB**: one more for each 256 KiB a file has started, so a 0.3 MB screenshot is 2 units, and one unit for each request that gets as far as the count (see below) | `REQUEST_LIMIT_IMAGE` | 200 / 400 units (the owner's decision of 10 December 2026, USE-130) |
 
