@@ -54,6 +54,7 @@ const { proxy } = await import("@/proxy");
 const { GET: listRoute } = await import("@/app/api/items/route");
 const { GET: detailRoute, PATCH: correctRoute, DELETE: deleteRoute } = await import("@/app/api/items/[id]/route");
 const { GET: textRoute } = await import("@/app/api/items/[id]/text/route");
+const { GET: imageRoute } = await import("@/app/api/items/[id]/image/route");
 const { POST: searchRoute } = await import("@/app/api/search/route");
 const { GET: planRoute } = await import("@/app/api/export/route");
 const { GET: exportItemsRoute } = await import("@/app/api/export/items/route");
@@ -497,6 +498,10 @@ describe("an item whose sealed note won't open shows one fixed state, and the re
     expect(plan.parts.flatMap((part: { images: { id: string }[] }) => part.images.map((image) => image.id))).toContain(ids.unreadableImage);
     const links = await okJson(await send(a, "POST", "/api/export/links", linksRoute as Handler, { body: JSON.stringify({ ids: [ids.unreadableImage] }) }));
     expect(links.body.links).toEqual([{ id: ids.unreadableImage, link: `/api/items/${ids.unreadableImage}/image` }]);
+    // The image route opens no content, so it still serves the picture the export fetches.
+    const picture = await send(a, "GET", `/api/items/${ids.unreadableImage}/image`, imageRoute as Handler, { id: ids.unreadableImage });
+    expect(picture.status).toBe(200);
+    expect(Buffer.from(await picture.arrayBuffer()).equals(PNG)).toBe(true);
     // On home: the fixed state, never the picture.
     expectUnreadableRow(by(await homeRows(a), ids.unreadableImage));
   });
@@ -744,15 +749,21 @@ describe("reads of plain items make no key and ask for none (USE-136)", () => {
       asked.push(input instanceof Request ? input.url : String(input));
       return realFetch(input, init);
     });
-    await withMainKey({}, async () => {
+    const readAll = async () => {
       const rows = await homeRows(plain);
       expect(by(rows, note)).toMatchObject({ title: NOTE.title, unreadable: false });
       expect(by(rows, link)).toMatchObject({ title: LINK.title, site: "example.com", unreadable: false });
+      expect((await listRows(plain)).map((row) => row.unreadable)).toEqual([false, false]);
       expect((await search(plain, "heron")).map((row) => row.id)).toEqual([note]);
       expect(await pageItem(plain, link)).toMatchObject({ url: LINK.url, summary: LINK.summary, unreadable: false });
+      expect(await detailOf(plain, note)).toMatchObject({ note: "A plain note about a heron", unreadable: false });
       expect(await textOf(plain, link)).toBe(LINK.text);
       expect((await exportRows(plain)).map((row) => row.unreadable)).toEqual([false, false]);
-    });
+    };
+    // With the main key set, a read that asked for the key would reach the table.
+    await readAll();
+    // With none, a preview's case, the reads are the same.
+    await withMainKey({}, readAll);
     // The reads did reach the Data API, so the spy saw them.
     expect(asked.some((url) => url.includes("/rest/v1/items"))).toBe(true);
     expect(asked.filter((url) => url.includes("account_keys"))).toEqual([]);
