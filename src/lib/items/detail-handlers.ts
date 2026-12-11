@@ -13,7 +13,7 @@ import { isUnreadable, readKeyOnce } from "./sealed-read";
 // session, so row-level security decides whether the item exists for them.
 // None takes a parameter that names a user, a path or a size.
 
-export type ItemDetailDeps = Omit<ItemsDeps, "budget"> & { now(): number };
+export type ItemDetailDeps = Omit<ItemsDeps, "budget" | "importBacklog"> & { now(): number };
 
 /**
  * What the item's edits and actions run with: retry, analyze, correct and

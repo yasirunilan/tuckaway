@@ -71,6 +71,7 @@ function itemDeps(ended: boolean) {
     now: () => 0,
     sessionEnded: asked,
     budget: async () => null,
+    importBacklog: async () => null,
   };
   return { deps, asked };
 }

@@ -28,7 +28,8 @@ export const itemsDeps: ItemsDeps = {
   },
   takeRequest: takeSessionRequest,
   log: (line) => console.log(line),
-  budget: (supabase) => readOwnBudgetStatus(supabase, Date.now()),
+  budget: (supabase, pace) => readOwnBudgetStatus(supabase, Date.now(), pace),
+  importBacklog: readImportBacklog,
   // A read that failed because the session ended answers "signed out", not 500.
   sessionEnded: cookieSessionEnded,
 };

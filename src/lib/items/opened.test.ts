@@ -14,6 +14,7 @@ import {
   resetOpened,
   seenFor,
   takeReturnFocus,
+  seenBefore,
   watchSeen,
   withoutDeleted,
   withSeen,
@@ -119,6 +120,27 @@ describe("what the item page saw", () => {
     noteSeen(BOB, ID2, ready);
     expect(seenFor(ALICE).size).toBe(0);
     expect(seenFor(BOB).has(ID)).toBe(false);
+  });
+
+  // Home shown again reads its rows again (USE-154): what the server sends
+  // is newer than what the item page saw before.
+  it("is not laid over a row that the server sent after it, until the item page sees something new", () => {
+    const waiting: SeenRow = { ...ready, status: "pending", title: "example.com/x", titleFrom: "link" };
+    noteSeen(ALICE, ID, waiting);
+    noteSeen(ALICE, ID2, ready);
+    const sent = row(ID, { status: "ready", title: "Sent by the server" });
+    const older = seenBefore(new Map(), seenFor(ALICE), [sent]);
+    const drawn = () => withSeen([sent, row(ID2)], seenFor(ALICE), older);
+    expect(drawn()[0]).toEqual(sent);
+    // A row that was not sent again still shows what was seen.
+    expect(drawn()[1].title).toBe("Now it has a title");
+    // The same state noted again, as by an item page shown again, changes nothing.
+    noteSeen(ALICE, ID, { ...waiting });
+    expect(drawn()[0]).toEqual(sent);
+    noteSeen(ALICE, ID, { ...ready, title: "Edited since" });
+    expect(drawn()[0].title).toBe("Edited since");
+    // What was already older stays so when another page comes.
+    expect(seenBefore(older, seenFor(ALICE), [row(ID2)]).get(ID)).toEqual(waiting);
   });
 
   it("does not touch a row that is still uploading", () => {

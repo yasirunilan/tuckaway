@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button, FOCUS, TEXT_LINK } from "@/components/button";
 import { ErrorIcon, ImagesIcon, PadlockIcon } from "@/components/icons";
@@ -10,9 +10,9 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
-import { fetchMore } from "@/lib/items/client";
-import { appendPage, listFor, rowsOf, setMore, startList, type ListState } from "@/lib/items/list-state";
-import { clearDeletedNotice } from "@/lib/items/opened";
+import { fetchFirst, fetchMore, type LoadedPage } from "@/lib/items/client";
+import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
+import { clearDeletedNotice, seenBefore, seenFor } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
@@ -22,6 +22,7 @@ import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { InstallHint } from "./install-guidance";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
+import { ListSkeleton } from "./list-skeleton";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
 import { SlowDownLine } from "./slow-down-line";
@@ -164,8 +165,59 @@ export function ItemList(props: ItemListProps) {
   return state.stale ? <StaleNotice /> : <LoadedList {...props} />;
 }
 
+/**
+ * Asks the server for the first page again when home is shown again, and
+ * hands it to `onPage`. True while it waits for the answer.
+ *
+ * The router keeps home, hidden, and Back shows it as it was left without
+ * asking for anything (USE-154). React runs a layout effect again when it
+ * shows a page, so this asks once each time home is shown. A link to home
+ * brings a newer page with it (`serverNow`), and then nothing is asked. A
+ * home that the browser itself kept, with its whole document, asks too. With
+ * no answer, or a refusal, home stays as it is.
+ */
+function useFirstPageAgain(owner: string, serverNow: number, onPage: (page: LoadedPage) => void): boolean {
+  const { dispatch } = useSave();
+  const [asking, setAsking] = useState(false);
+  const shownWith = useRef<number | null>(null);
+  const give = useRef(onPage);
+  useLayoutEffect(() => {
+    give.current = onPage;
+  });
+
+  useLayoutEffect(() => {
+    let current = true;
+    async function ask() {
+      setAsking(true);
+      const page = await fetchFirst((input, init) => fetch(input, init), owner);
+      // Home was left meanwhile, or a newer page came: the next showing asks again.
+      if (!current) return;
+      setAsking(false);
+      if (page === "account_changed") dispatch({ type: "account_changed" });
+      else if (page !== null && typeof page === "object" && "items" in page) give.current(page);
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void ask();
+    };
+
+    if (shownWith.current !== null && serverNow <= shownWith.current) void ask();
+    else shownWith.current = serverNow;
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      current = false;
+      setAsking(false);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [owner, serverNow, dispatch]);
+
+  return asking;
+}
+
+/** What home shows besides the rows: the import row, its estimate, and the paused notice. */
+type Around = { importBacklog: ImportBacklog | null; budget: BudgetStatus | null; importPace: BudgetStatus["importPace"] };
+
 /** What was saved in this visit, then what the server sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: firstBudget = null, search }: ItemListProps) {
+function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog = null, budget: firstBudget = null, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
@@ -173,12 +225,38 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
   // Not `held` as it is: if it was filled for another account, it is not drawn.
   const list = listFor(held, owner, initial);
   const loaded = rowsOf(list, added);
+  // What the item page saw of a row before the server sent it: the server's is newer.
+  const [older, setOlder] = useState(() => seenBefore(new Map(), seenFor(owner), initial.items));
   // Without the rows of items deleted in this visit.
-  const items = useSeen(owner, loaded);
+  const items = useSeen(owner, loaded, older);
   useReturnFocus(owner, loaded);
   useClearDeletedOnLeave();
-  // Kept up to date by "Show more", whose reply carries it while a row waits.
-  const [budget, setBudget] = useState(firstBudget);
+  const fromServer: Around = { importBacklog: firstBacklog, budget: firstBudget, importPace: firstBudget?.importPace };
+  // "Show more" keeps the budget up to date too: its reply carries it while a row waits.
+  const [heldAround, setAround] = useState({ owner, ...fromServer });
+  const { importBacklog, budget, importPace } = heldAround.owner === owner ? heldAround : fromServer;
+
+  /** A newer first page has come: home shows what is saved now (USE-154). */
+  function takeFirstPage(page: ItemsPage, around: Around) {
+    setOlder((before) => seenBefore(before, seenFor(owner), page.items));
+    setHeld((before) => withFirstPage(before, owner, page));
+    setAround({ owner, ...around });
+  }
+  // With home drawn again by the server, as for a link to home.
+  const [takenAt, setTakenAt] = useState(serverNow);
+  if (serverNow > takenAt) {
+    setTakenAt(serverNow);
+    takeFirstPage(initial, fromServer);
+  }
+  // Or in answer to this, when home is shown again.
+  const asking = useFirstPageAgain(owner, serverNow, (page) =>
+    takeFirstPage(page, {
+      // What could not be read stays as it was.
+      importBacklog: page.importBacklog === undefined ? importBacklog : page.importBacklog,
+      budget: page.budget ?? budget,
+      importPace: page.budget ? page.budget.importPace : importPace,
+    }),
+  );
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -191,22 +269,26 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
   // there is nothing paused to explain.
   const importsOnly = current === "imports" || current === "app_imports";
   const paused = importsOnly ? (importBacklog ? current : null) : current === "credit" || current === "app" || waiting ? current : null;
-  // The import row's estimate, from the counts home loaded with: the row does
-  // not refresh on its own, and nor does its estimate.
-  const importDays = importBacklog ? estimateDays(importBacklog.waiting, firstBudget?.importPace) : null;
+  // The import row's estimate, from the counts home was last shown with: the
+  // row does not refresh on its own, and nor does its estimate.
+  const importDays = importBacklog ? estimateDays(importBacklog.waiting, importPace) : null;
 
   async function showMore() {
-    if (!list.nextCursor || list.more === "loading") return;
+    const cursor = list.nextCursor;
+    if (!cursor || list.more === "loading") return;
     clearDeletedNotice();
     setHeld((current) => setMore(listFor(current, owner, initial), owner, "loading"));
-    const page = await fetchMore((input, init) => fetch(input, init), list.nextCursor, owner);
+    const page = await fetchMore((input, init) => fetch(input, init), cursor, owner);
     if (page === "account_changed") {
       // Nothing from the reply is kept, and everything on screen goes.
       dispatch({ type: "account_changed" });
       return;
     }
-    if (page && typeof page === "object" && "budget" in page && page.budget) setBudget(page.budget);
+    const newer = page && typeof page === "object" && "budget" in page ? page.budget : null;
+    if (newer) setAround((before) => ({ ...before, budget: newer }));
     setHeld((current) => {
+      // The list has started over meanwhile: this page does not follow it.
+      if (current.nextCursor !== cursor) return current;
       if (page === "signed_out") return setMore(current, owner, "signed_out");
       if (page && "slowDown" in page) return setMore(current, owner, page.slowDown);
       return page ? appendPage(current, owner, page) : setMore(current, owner, "failed");
@@ -215,7 +297,9 @@ function LoadedList({ owner, initial, serverNow, importBacklog = null, budget: f
 
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  if (items.length === 0 && !importBacklog) return <EmptyState owner={owner} />;
+  // Home shown again does not say "Nothing saved yet" before the server has
+  // answered, unless the last item was deleted in this visit.
+  if (items.length === 0 && !importBacklog) return asking && loaded.length === 0 ? <ListSkeleton /> : <EmptyState owner={owner} />;
 
   // The spacing of the design: 16px under the search box, 20px above "Recent".
   const notice =

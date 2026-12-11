@@ -17,6 +17,7 @@ import {
   watchSeen,
   withoutDeleted,
   withSeen,
+  type SeenRow,
 } from "@/lib/items/opened";
 import { rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { relativeTime } from "@/lib/items/time";
@@ -38,16 +39,17 @@ export function useDeleted(owner: string): ReadonlySet<string> {
 /**
  * The rows with what the item page has since seen of them (one became ready,
  * say) laid over what they were loaded with, and without those it deleted.
- * Only ever `owner`'s.
+ * Only ever `owner`'s. `older`: what was seen of a row before the server sent
+ * it again, which is not laid over it.
  */
-export function useSeen<Row extends ListItem>(owner: string, rows: Row[]): Row[] {
+export function useSeen<Row extends ListItem>(owner: string, rows: Row[], older?: ReadonlyMap<string, SeenRow>): Row[] {
   const seen = useSyncExternalStore(
     watchSeen,
     () => seenFor(owner),
     () => seenFor(owner),
   );
   const deleted = useDeleted(owner);
-  return withoutDeleted(withSeen(rows, seen), deleted);
+  return withoutDeleted(withSeen(rows, seen, older), deleted);
 }
 
 /** Marks what takes the focus when a deleted row leaves nothing to focus: the empty state's heading or "No matches". */

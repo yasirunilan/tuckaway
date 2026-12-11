@@ -95,16 +95,27 @@ export function seenFor(owner: string): ReadonlyMap<string, SeenRow> {
 /**
  * The rows with what the item page has since seen of them laid over. An image
  * still uploading is left alone. Where the title came from is laid over only
- * the rows that carry it: search results.
+ * the rows that carry it: search results. `older` is not laid over: what was
+ * seen of a row before the server sent it again (`seenBefore`).
  */
-export function withSeen<Row extends ListItem>(rows: Row[], seenRows: ReadonlyMap<string, SeenRow>): Row[] {
+export function withSeen<Row extends ListItem>(rows: Row[], seenRows: ReadonlyMap<string, SeenRow>, older: ReadonlyMap<string, SeenRow> = NOTHING): Row[] {
   if (seenRows.size === 0) return rows;
   return rows.map((row) => {
     const now = seenRows.get(row.id);
-    if (!now || row.status === "uploading") return row;
+    if (!now || now === older.get(row.id) || row.status === "uploading") return row;
     const { titleFrom, ...shown } = now;
     return "titleFrom" in row ? { ...row, ...shown, titleFrom } : { ...row, ...shown };
   });
+}
+
+/** `older`, and what has been seen so far of `rows`, which the server has just sent: theirs is the newer state (USE-154). */
+export function seenBefore(older: ReadonlyMap<string, SeenRow>, seenRows: ReadonlyMap<string, SeenRow>, rows: readonly { id: string }[]): ReadonlyMap<string, SeenRow> {
+  const next = new Map(older);
+  for (const { id } of rows) {
+    const row = seenRows.get(id);
+    if (row) next.set(id, row);
+  }
+  return next;
 }
 
 // Items deleted in this visit, per account, and the "Item deleted." line home

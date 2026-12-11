@@ -1,13 +1,14 @@
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { parseBudgetStatus } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
+import type { ImportBacklog } from "@/lib/import/backlog";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import { safeImageRoute } from "./image-url";
 import type { ItemsPage, ListItem } from "./summary";
 
-// "Show more", from the browser. The reply is checked field by field before
-// it reaches the list, so the list only ever holds the shapes it draws.
+// "Show more", and home shown again (USE-154), from the browser. The reply is
+// checked field by field before it reaches the list, so the list only ever holds the shapes it draws.
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -36,9 +37,16 @@ export function toItem(value: unknown): ListItem | null {
   };
 }
 
+/**
+ * One page, as the server sent it. `budget`: the daily AI ceiling as the
+ * server last saw it, in the first page and in one that holds a waiting row
+ * (USE-38). `importBacklog`, in the first page only: imported images waiting
+ * to be read (USE-24), or null for none.
+ */
+export type LoadedPage = ItemsPage & { budget?: BudgetStatus; importBacklog?: ImportBacklog | null };
+
 export type MoreResult =
-  /** `budget`: the daily AI ceiling as the server last saw it, when the page holds a waiting row (USE-38). */
-  | (ItemsPage & { budget?: BudgetStatus })
+  | LoadedPage
   /** The session is gone: trying again cannot help. */
   | "signed_out"
   /** The session now belongs to another account than the page was drawn for. Nothing may be drawn. */
@@ -54,9 +62,27 @@ export type MoreResult =
  * has become someone else's, and the reply is checked for the same account
  * before a single row is handed on. Never throws.
  */
-export async function fetchMore(fetcher: Fetcher, cursor: string, owner: string): Promise<MoreResult> {
+export function fetchMore(fetcher: Fetcher, cursor: string, owner: string): Promise<MoreResult> {
+  return fetchPage(fetcher, `/api/items?cursor=${encodeURIComponent(cursor)}`, owner);
+}
+
+/** The first page for `owner`, with what home loads beside it: what is saved now, for home shown again (USE-154). Otherwise as `fetchMore`. */
+export function fetchFirst(fetcher: Fetcher, owner: string): Promise<MoreResult> {
+  return fetchPage(fetcher, "/api/items", owner);
+}
+
+/** An `importBacklog` field, checked: null for none, undefined when the reply holds none that can be used. */
+function toBacklog(value: unknown): ImportBacklog | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "object") return undefined;
+  const { waiting, total, latest } = value as Record<string, unknown>;
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  return count(waiting) && count(total) && typeof latest === "string" ? { waiting, total, latest } : undefined;
+}
+
+async function fetchPage(fetcher: Fetcher, address: string, owner: string): Promise<MoreResult> {
   try {
-    const response = await fetcher(`/api/items?cursor=${encodeURIComponent(cursor)}`, {
+    const response = await fetcher(address, {
       headers: { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -68,7 +94,7 @@ export async function fetchMore(fetcher: Fetcher, cursor: string, owner: string)
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
     if (response.status !== 200) return null;
-    const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown; budget?: unknown } | null;
+    const body = (await response.json()) as { items?: unknown; nextCursor?: unknown; owner?: unknown; budget?: unknown; importBacklog?: unknown } | null;
     if (!body) return null;
     // Rows for anyone but this page's account are not looked at, let alone drawn.
     if (body.owner !== owner) return "account_changed";
@@ -80,7 +106,13 @@ export async function fetchMore(fetcher: Fetcher, cursor: string, owner: string)
       items.push(item);
     }
     const budget = parseBudgetStatus(body.budget);
-    return { items, nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null, ...(budget ? { budget } : {}) };
+    const importBacklog = toBacklog(body.importBacklog);
+    return {
+      items,
+      nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null,
+      ...(budget ? { budget } : {}),
+      ...(importBacklog !== undefined ? { importBacklog } : {}),
+    };
   } catch {
     return null;
   }

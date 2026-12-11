@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { RequestCountError } from "@/lib/limits/requests";
 import { allowEveryRequest, recordRequests } from "@/lib/limits/requests-testing";
 
-import { fetchMore } from "./client";
+import { fetchFirst, fetchMore } from "./client";
 import { handleList, type ItemsDeps } from "./handlers";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -35,6 +35,7 @@ function fakeDeps(rows: unknown[] | Error, signedIn = true, errorCode?: string):
     takeRequest: allowEveryRequest,
     log: (line) => lines.push(line),
     budget: async () => null,
+    importBacklog: async () => null,
   };
   return { deps, seen, lines };
 }
@@ -73,18 +74,49 @@ describe("GET /api/items", () => {
     expect(seen.filters).toEqual([`user_id=${USER}`, FOLDED]);
   });
 
-  it("sends the caller's AI ceiling status only while a row on the page waits to be read (USE-38)", async () => {
+  it("sends the caller's AI ceiling status with a later page only while a row on it waits to be read (USE-38)", async () => {
+    const more = `?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${ID}`)}`;
     const paused = { spentUsd: 0.31, ceilingUsd: 0.3, paused: "user" as const, resumesAt: "2026-12-07T00:00:00.000Z" };
     let reads = 0;
     const ready = fakeDeps([row(1)]);
     ready.deps.budget = async () => (reads++, paused);
-    expect((await (await handleList(get(), ready.deps)).json()).budget).toBeNull();
+    expect((await (await handleList(get(more), ready.deps)).json()).budget).toBeNull();
     expect(reads).toBe(0);
 
     const waiting = fakeDeps([{ ...row(1), status: "pending", skip_ai: false }]);
     waiting.deps.budget = async () => (reads++, paused);
-    expect((await (await handleList(get(), waiting.deps)).json()).budget).toEqual(paused);
+    expect((await (await handleList(get(more), waiting.deps)).json()).budget).toEqual(paused);
     expect(reads).toBe(1);
+  });
+
+  // Home shown again asks for its first page (USE-154), and gets what home loads with.
+  it("sends the first page with the imported images that wait and the AI ceiling, whatever waits", async () => {
+    const backlog = { waiting: 3, total: 10, latest: "2026-12-05T09:00:00+00:00" };
+    const status = { spentUsd: 0.1, ceilingUsd: 0.3, paused: null, resumesAt: null };
+    const asked: { of: string; supabase: unknown; pace?: unknown }[] = [];
+    const { deps } = fakeDeps([row(1)]);
+    deps.importBacklog = async (supabase) => (asked.push({ of: "backlog", supabase }), backlog);
+    deps.budget = async (supabase, pace) => (asked.push({ of: "budget", supabase, pace: { userId: pace?.userId, when: await pace?.when } }), status);
+    const who = await deps.authenticate();
+    expect(await (await handleList(get(), deps)).json()).toMatchObject({ items: [{ title: "note 1" }], nextCursor: null, importBacklog: backlog, budget: status, owner: USER });
+    // Both with the caller's own client; the import pace for the caller, because images wait.
+    expect(asked).toEqual([
+      { of: "backlog", supabase: who?.supabase },
+      { of: "budget", supabase: who?.supabase, pace: { userId: USER, when: true } },
+    ]);
+
+    deps.importBacklog = async () => null;
+    expect((await (await handleList(get(), deps)).json()).importBacklog).toBeNull();
+    expect(asked.at(-1)).toMatchObject({ pace: { when: false } });
+  });
+
+  it("sends no import row with a later page, and does not read it", async () => {
+    const { deps } = fakeDeps([row(1)]);
+    deps.importBacklog = async () => {
+      throw new Error("not for a later page");
+    };
+    const body = await (await handleList(get(`?cursor=${encodeURIComponent(`2026-12-05T09:00:00.000000Z~${ID}`)}`), deps)).json();
+    expect("importBacklog" in body).toBe(false);
   });
 
   it("hands out a cursor when there is another page, and never the extra row", async () => {
@@ -316,6 +348,39 @@ describe("fetchMore", () => {
         USER,
       ),
     ).toBeNull();
+  });
+});
+
+describe("fetchFirst (USE-154)", () => {
+  const item = { id: ID, kind: "note", status: "ready", title: "t", site: null, notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false };
+  const backlog = { waiting: 3, total: 10, latest: "2026-12-05T09:00:00+00:00" };
+  const status = { spentUsd: 0.1, ceilingUsd: 0.3, paused: null, resumesAt: null };
+  const body = { items: [item], nextCursor: null, owner: USER };
+
+  it("asks for the first page, naming the account the page was drawn for", async () => {
+    const asked: [string, string | null][] = [];
+    const page = await fetchFirst(async (url, init) => {
+      asked.push([url, new Headers(init.headers).get("x-tuckaway-account")]);
+      return Response.json({ ...body, importBacklog: backlog, budget: status });
+    }, USER);
+    expect(asked).toEqual([["/api/items", USER]]);
+    expect(page).toEqual({ items: [item], nextCursor: null, importBacklog: backlog, budget: status });
+  });
+
+  it.each([
+    ["none wait", null, { importBacklog: null }],
+    ["it is missing", undefined, {}],
+    ["it is not one", "3", {}],
+    ["a count is not one", { ...backlog, waiting: -1 }, {}],
+    ["a count is not whole", { ...backlog, total: 1.5 }, {}],
+    ["its time is missing", { waiting: 3, total: 10 }, {}],
+  ])("takes the waiting imported images field by field: %s", async (_what, sent, kept) => {
+    expect(await fetchFirst(async () => Response.json({ ...body, importBacklog: sent }), USER)).toEqual({ items: [item], nextCursor: null, ...kept });
+  });
+
+  it("hands on nothing for another account", async () => {
+    expect(await fetchFirst(async () => Response.json({ ...body, owner: "22222222-2222-4222-8222-222222222222" }), USER)).toBe("account_changed");
+    expect(await fetchFirst(async () => Response.json({ error: "account_changed" }, { status: 409 }), USER)).toBe("account_changed");
   });
 });
 
