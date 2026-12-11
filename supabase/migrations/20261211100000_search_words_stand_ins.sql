@@ -25,29 +25,31 @@
 -- "looking for a host" flag and goes back, and on its number-word path, where
 -- it starts a third parser. So each '@' started a chain to the end of its
 -- 255-character stretch. A second parser that reaches the next '@' along that
--- path ends with a number-word or an address, never a host, so an '@' that
--- ASCII letters and digits and then another '@' follow can never begin an
--- address, whatever comes after. Next came comments: each '<!--' that nothing
--- closes reads to the end of its piece and fails.
+-- path ends with a number-word or an address, never a host, and no host
+-- starts at an '@', so an '@' that ASCII letters or digits, or none, and then
+-- another '@' follow can never begin an address, whatever comes after. Next
+-- came comments: each '<!--' that nothing closes reads to the end of its
+-- piece and fails.
 --
 -- The rules (src/lib/search/words/parser.ts is a state-by-state port of the
 -- parser's tables, which they were worked out from):
 --
---   1. The '@' rule. In each piece, an '@' that ASCII letters and digits and
---      then another '@' follow (@(?=[A-Za-z0-9]*@)) is read as a stand-in,
---      one of '$', '*', '(', ')', '[' and ']'. None is named in the parser's
---      tables, none is a letter, a digit, a joiner or a space, and each is a
---      URL character, as '@' is, so in every state but the address one the
---      parser does with it exactly what it does with that '@', and it never
---      starts the second parser. Only a link's path can hold it inside a
---      word (the url and url_path words), so the piece's words get it back
---      as '@'. The stand-in used is the first that nowhere in the piece
---      comes after a '/' and a run of URL characters, the only place a
---      link's path could hold it already, so putting it back is exact. When
---      all six do, '$' is used and not put back: the one difference
---      (below). After the rule no second parser starts a third: a parser
---      reaches a later '@' along its number-word path only through ASCII
---      letters and digits, and the rule made the '@' before them a stand-in.
+--   1. The '@' rule. In each piece, every '@' that ASCII letters or digits,
+--      or none, and then another '@' follow (@(?=[A-Za-z0-9]*@)) is read as
+--      a stand-in, one of '$', '*', '(', ')', '[' and ']'. None is named in
+--      the parser's tables, none is a letter, a digit, a joiner or a space,
+--      and each is a URL character, as '@' is, so in every state but the
+--      address one the parser does with it exactly what it does with that
+--      '@', and it never starts the second parser. Only a link's path can
+--      hold it inside a word (the url and url_path words), so the piece's
+--      words get it back as '@'. The stand-in used is the first that
+--      nowhere in the piece comes after a '/' and a run of URL characters,
+--      the only place a link's path could hold it already, so putting it
+--      back is exact. When all six do, '$' is used and not put back: the
+--      one difference (below). After the rule no second parser starts a
+--      third: a parser reaches a later '@' along its number-word path only
+--      through ASCII letters and digits, or none, and the rule made the '@'
+--      before them a stand-in.
 --   2. The comment rule. In each piece, the '<' of every '<!--' that no
 --      '-->' starting 4 or more characters later closes is read as '^'. Such
 --      a comment reads to the end of the piece and fails, and a failed '<'
@@ -62,40 +64,42 @@
 --      0.1 s, and a text with no such stretch pays only the test.
 --
 -- Measured on a laptop's local stack, 200,000 characters each, best of 3,
--- before and now: '1e@' 0.85 s and 0.05 s, and every '@' chain of the
--- known texts (the four mixes included) at most 0.06 s; '<!--' 0.43 s and
--- 0.02 s. The slowest known text is now 'x_x_x_…', which guesses a host at
--- each '_' to the end of its stretch: about 0.3 s before and 0.21 s to
--- 0.23 s now, as are its kin ('e_', 'a_', '_e_e', '~/'); README health
--- check 24 times it instead. The words of the worker's largest hostile store
--- (a 500-character title, a 4,000-character summary, 20 tags of 40 and
--- 200,000 characters of page text) take at most about 0.23 s, where they
--- took about 0.9 s. 200,000 characters of hyphenated Chinese, which fill the
--- budget, take 35 ms (90 ms before), and 200,000 characters of this
--- repository's documents 27 ms (27 ms), each for the same tsvector. A search
--- under this function (every unit of 1 to 3 symbols over 29 symbols, every
--- pair of 49 known units, every unit of 1 to 4 symbols over 12 guess
--- symbols) found nothing slower than those guesses.
--- tests/db/search-words.test.ts holds the bounds.
+-- before and now: '1e@' 0.85 s and 0.05 s, and every other '@' chain of the
+-- known texts that took 0.6 s to 0.85 s (the four mixes included) 0.05 s to
+-- 0.06 s now; '@@@…' and 'a@a@…', never among those chains, 0.11 s to
+-- 0.14 s and 0.07 s to 0.09 s; '<!--' 0.43 s and 0.02 s. The slowest known
+-- text is now 'x_x_x_…', which guesses a host at each '_' to the end of its
+-- stretch: about 0.3 s before and 0.21 s to 0.23 s now, as are its kin
+-- ('e_', 'a_', '_e_e', '~/'); README health check 24 times it instead. The
+-- words of the worker's largest hostile store (a 500-character title, a
+-- 4,000-character summary, 20 tags of 40 and 200,000 characters of page
+-- text) take at most about 0.23 s, where they took about 0.9 s. 200,000
+-- characters of hyphenated Chinese, which fill the budget, take 35 ms (90 ms
+-- before), and 200,000 characters of this repository's documents 27 ms
+-- (27 ms), each for the same tsvector. A search under this function (every
+-- unit of 1 to 3 symbols over 29 symbols, every pair of 49 known units,
+-- every unit of 1 to 4 symbols over 12 guess symbols) found nothing slower
+-- than those guesses. tests/db/search-words.test.ts holds the bounds.
 --
--- Every text gets the same tsvector as before, as long as each piece that
--- holds an '@', letters or digits, and another '@' has a free stand-in. The
--- one difference: in a piece of up to 2,048 characters where each of '$',
--- '*', '(', ')', '[' and ']' comes after a '/' and a run of URL characters,
--- an '@' in a link's path that ASCII letters or digits and then another '@'
--- follow reads '$' in that link's two words (url and url_path). Positions,
--- weights and every other word, the link's host included, stay the same.
--- The six need not be in links: paths, routes and globs count too, so
--- ordinary text can get there. 'app/[slug]/page.tsx', 'app/(shop)/cart',
--- 'routes/$id.tsx' and 'src/**/*.ts' hold all six, though Postgres reads
--- none of them as a link, and a page or note that names them and links to
--- a Mastodon-style profile, 'https://social.example/@kim@example.org', in
--- the same piece gets 'social.example/$kim@example.org' and
--- '/$kim@example.org' for that link's words. A row stored before gets it
--- when this migration rewrites the tables. It changes only the words of the
--- item that holds the text. This is USE-157's owner question 1, and the
--- owner's answer is recorded on USE-157 (docs/ARCHITECTURE.md, section 4,
--- "Differences on purpose").
+-- Every text gets the same tsvector as before, as long as each piece in
+-- which the '@' rule reads an '@' as a stand-in has a free stand-in. The one
+-- difference: in a piece of up to 2,048 characters where each of '$', '*',
+-- '(', ')', '[' and ']' comes after a '/' and a run of URL characters, every
+-- '@' in a link's path that ASCII letters or digits, or none, and then
+-- another '@' follow reads '$' in that link's two words (url and url_path):
+-- 'x.yz/@a@b@c.example' reads 'x.yz/$a$b@c.example', and 'x.yz/@@b' reads
+-- 'x.yz/$@b'. Positions, weights and every other word, the link's host
+-- included, stay the same. The six need not be in links: paths, routes and
+-- globs count too, so ordinary text can get there. 'app/[slug]/page.tsx',
+-- 'app/(shop)/cart', 'routes/$id.tsx' and 'src/**/*.ts' hold all six, though
+-- Postgres reads none of them as a link, and a page or note that names them
+-- and links to a Mastodon-style profile,
+-- 'https://social.example/@kim@example.org', in the same piece gets
+-- 'social.example/$kim@example.org' and '/$kim@example.org' for that link's
+-- words. A row stored before gets it when this migration rewrites the
+-- tables. It changes only the words of the item that holds the text. This is
+-- USE-157's owner question 1, and the owner's answer is recorded on USE-157
+-- (docs/ARCHITECTURE.md, section 4, "Differences on purpose").
 --
 -- This rewrites items and item_content under an exclusive lock, as
 -- 20261210110000 did, and in the same time, since ordinary text costs what it
@@ -204,16 +208,16 @@ begin
           end if;
         end if;
         v_held := pg_catalog.substr(v_held, pg_catalog.char_length(v_piece) + 1);
-        -- 4. An '@' that ASCII letters and digits and another '@' follow can
-        -- never begin an address, but the parser starts a second parser after
-        -- it, which reaches the next such '@' and starts a third. It is read as
-        -- a stand-in, which the parser treats as it treats that '@' in every
-        -- state but the address one. Only a link's path can hold the stand-in
-        -- in a word, so it is put back as '@' in the piece's words; the first
-        -- stand-in that nowhere in the piece comes after a '/' and a run of
-        -- URL characters is used, so putting it back is exact. When all six
-        -- do, in paths, routes and globs as well as links, '$' is used and
-        -- not put back.
+        -- 4. An '@' that ASCII letters or digits, or none, and then another
+        -- '@' follow can never begin an address, but the parser starts a
+        -- second parser after it, which reaches the next such '@' and starts a
+        -- third. Each such '@' is read as a stand-in, which the parser treats
+        -- as it treats that '@' in every state but the address one. Only a
+        -- link's path can hold the stand-in in a word, so it is put back as
+        -- '@' in the piece's words; the first stand-in that nowhere in the
+        -- piece comes after a '/' and a run of URL characters is used, so
+        -- putting it back is exact. When all six do, in paths, routes and
+        -- globs as well as links, '$' is used and not put back.
         v_x := null;
         v_exact := false;
         if pg_catalog.strpos(v_piece, '@') > 0 and v_piece ~ '@[A-Za-z0-9]*@' then

@@ -60,10 +60,10 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // words Postgres gives it in the whole text.
 //
 // USE-157 took the parser's slowest guesses away: since
-// 20261211100000_search_words_stand_ins.sql the function reads an "@" that
-// ASCII letters and digits and another "@" follow as a stand-in, and the "<"
-// of a "<!--" that nothing closes as "^", and adds the stretch rule's spaces
-// as it reads the text in blocks. This file compares each rule with
+// 20261211100000_search_words_stand_ins.sql the function reads every "@"
+// that ASCII letters or digits, or none, and then another "@" follow as a
+// stand-in, and the "<" of a "<!--" that nothing closes as "^", and adds the
+// stretch rule's spaces as it reads the text in blocks. This file compares each rule with
 // to_tsvector, pins the one difference on purpose and the ordinary text that
 // meets it, reads the rules' classes as the regex engine does, and holds the
 // texts the rules made fast to a share of health check 24's text,
@@ -914,7 +914,7 @@ describe("USE-157's rules", () => {
     expect(await classRanges(link!)).toEqual(URL_CHAR_RANGES);
   }, 60_000);
 
-  it("an '@' that letters and digits and another '@' follow changes no word: the stand-in is read like it and put back in links", async () => {
+  it("an '@' that letters or digits, or none, and then another '@' follow changes no word: the stand-in is read like it and put back in links", async () => {
     // Made-up texts of "@", letters and digits, dots, hyphens, underscores,
     // links, addresses, Mastodon-style links, tags, quotes, comments and the
     // stand-ins. A piece where all six stand-ins come after a "/" and a run
@@ -1034,7 +1034,7 @@ describe("the differences, on purpose", () => {
     expect(row).toEqual({ now: [STRETCH_CHARS, STRETCH_CHARS, 600 - 2 * STRETCH_CHARS], before: [600] });
   });
 
-  it("in a piece where all six stand-ins come after a '/' and a run of link characters, a link-path '@' that letters or digits and another '@' follow reads '$' in that link's two words", async () => {
+  it("in a piece where all six stand-ins come after a '/' and a run of link characters, a link-path '@' that letters or digits, or none, and then another '@' follow reads '$' in that link's two words", async () => {
     // USE-157's one difference (its owner question 1). No stand-in is free,
     // so '$' is used and not put back. Every other word, and every position
     // and weight, stays as to_tsvector gives it.
@@ -1051,6 +1051,31 @@ describe("the differences, on purpose", () => {
         ]),
       ),
     );
+  });
+
+  it("reads '$' for every such '@' of a link's path, one with no letters before the next '@' too, and puts every one back while a stand-in is free", async () => {
+    // Found by USE-157's second QA round: the rule takes an '@' with no
+    // letters or digits before the next '@' as well as one with some, and
+    // every such '@' of a path changes, not only the first. The documents and
+    // the migration's header give these two links as examples.
+    const links = "x.yz/@@b and x.yz/@a@b@c.example";
+    const held = `Paths a.bc/$*()[] and ${links} here`;
+    expect(heldStandIns(held)).toEqual(STAND_INS);
+    expect(await wordsOf(held, "mine")).toEqual(
+      readAs(
+        await wordsOf(held, "whole"),
+        new Map([
+          ["x.yz/@@b", "x.yz/$@b"],
+          ["/@@b", "/$@b"],
+          ["x.yz/@a@b@c.example", "x.yz/$a$b@c.example"],
+          ["/@a@b@c.example", "/$a$b@c.example"],
+        ]),
+      ),
+    );
+    // With "]" free, the same links keep every "@".
+    const free = `Paths a.bc/$*()[ and ${links} here`;
+    expect(heldStandIns(free)).toEqual(STAND_INS.slice(0, 5));
+    expect(await differFromWhole([free])).toEqual([]);
   });
 
   it("ordinary text can meet it: paths, routes and globs that are no links hold all six, so a link in the same note reads '$', and its owner still finds it", async () => {

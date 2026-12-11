@@ -129,12 +129,15 @@ describe("the stretch rule, written apart from the function", () => {
 });
 
 describe("the '@' rule's characters", () => {
-  it("matches an '@' that ASCII letters and digits and another '@' follow, in JavaScript as in Postgres", () => {
+  it("matches every '@' that ASCII letters or digits, or none, and then another '@' follow, in JavaScript as in Postgres", () => {
     const marked = (text: string) => text.replace(new RegExp(AT_RULE, "g"), () => "$");
     expect(marked("1e@1e@1e@")).toBe("1e$1e$1e@");
     expect(marked("a@b@@c")).toBe("a$b$@c");
     expect(marked("x@example.org a@b.c@d é@é@")).toBe("x@example.org a@b.c@d é@é@");
     expect(marked("Q@Z9@")).toBe("Q$Z9@");
+    // No letters at all count too, and every such '@' of a path, not only its first.
+    expect(marked("x.yz/@@b")).toBe("x.yz/$@b");
+    expect(marked("x.yz/@a@b@c.example")).toBe("x.yz/$a$b@c.example");
   });
 
   it("names six stand-ins and the comment's, each a character the parser names nowhere", () => {

@@ -153,10 +153,12 @@ export function cutStretches(text: string): string {
 
 /**
  * The "@" rule (USE-157), as a pattern that both Postgres's regex engine and
- * JavaScript read the same: an "@" that ASCII letters and digits and then
- * another "@" follow. Such an "@" can never begin an address, but after it
- * Postgres's parser starts a second parser, which reaches the next such "@"
- * and starts a third. In each piece the function reads it as a stand-in.
+ * JavaScript read the same: an "@" that ASCII letters or digits, or none,
+ * and then another "@" follow. Such an "@" can never begin an address, but
+ * after it Postgres's parser starts a second parser, which reaches the next
+ * such "@" and starts a third. In each piece the function reads every such
+ * "@" as a stand-in: with "$", "x.yz/@a@b@c.example" as
+ * "x.yz/$a$b@c.example", and "x.yz/@@b" as "x.yz/$@b".
  */
 export const AT_RULE = "@(?=[A-Za-z0-9]*@)";
 
