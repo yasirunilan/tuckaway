@@ -5,7 +5,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { ItemDetail } from "@/lib/items/detail";
-import { resetOpened } from "@/lib/items/opened";
+import { resetOpened, seenFor } from "@/lib/items/opened";
 
 import { SaveProvider } from "../../save-provider";
 import { ItemScreen } from "./item-view";
@@ -1105,5 +1105,42 @@ describe('"Analyze this" on a ready item marked don\'t analyze', () => {
     analyze.focus();
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete item" }));
+  });
+});
+
+// Review of USE-154, fix round 3: Back pressed the moment Save was, and home
+// showed the old title until the next Back. The router hides this page, which
+// then runs no effects, before the reply comes.
+describe("a reply that lands while the page is hidden", () => {
+  const page = (mode: "visible" | "hidden", initial: ItemDetail) =>
+    createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial })));
+
+  beforeEach(() => resetOpened());
+
+  it("tells the list the corrected title", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const initial = detail({ status: "ready" });
+    const view = render(page("visible", initial));
+    expect(seenFor(OWNER).get(ID)?.title).toBe("A made-up note");
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    const title = screen.getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "A made-up new title");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    view.rerender(page("hidden", initial));
+    await network.answer(reply({ result: "saved", owner: OWNER, item: detail({ status: "ready", title: "A made-up new title", titleChanged: true }) }));
+    expect(seenFor(OWNER).get(ID)?.title).toBe("A made-up new title");
+  });
+
+  it('tells the list that "Try again" started reading the item again', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const initial = detail({ status: "failed" });
+    const view = render(page("visible", initial));
+    await user.click(screen.getByRole("button", { name: "Try again to read this note" }));
+    view.rerender(page("hidden", initial));
+    await network.answer(reply({ result: "queued", owner: OWNER }));
+    expect(seenFor(OWNER).get(ID)?.status).toBe("pending");
   });
 });

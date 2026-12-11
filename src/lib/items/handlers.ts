@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
-import type { BudgetStatus } from "@/lib/budget/status";
+import type { BudgetStatus, PaceRequest } from "@/lib/budget/status";
+import type { ImportBacklog } from "@/lib/import/backlog";
 import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 
 import { decodeCursor } from "./cursor";
@@ -14,14 +15,16 @@ export type ItemsDeps = {
   authenticate(): Promise<{ userId: string; supabase: SupabaseClient } | null>;
   /**
    * Count this request against the account's limits for the item page's
-   * data (USE-116), with the caller's own client: "Show more", the item, its
-   * whole text. Pictures are counted on their own, in units (USE-130).
+   * data (USE-116), with the caller's own client: "Show more", home shown
+   * again (USE-154), the item, its whole text. Pictures are counted on their own, in units (USE-130).
    * Edits and deletes are not counted.
    */
   takeRequest: TakeRequest;
   log(line: string): void;
-  /** The caller's daily AI ceiling, read with their own client (USE-38). Null when it could not be read. Never throws. */
-  budget(supabase: SupabaseClient): Promise<BudgetStatus | null>;
+  /** The caller's daily AI ceiling, read with their own client (USE-38), with the import pace when `pace` asks for it. Null when it could not be read. Never throws. */
+  budget(supabase: SupabaseClient, pace?: PaceRequest): Promise<BudgetStatus | null>;
+  /** The caller's imported images waiting to be read, for home's one import row (USE-24). Null when none wait, undefined when it could not be read. Never throws. */
+  importBacklog(supabase: SupabaseClient): Promise<ImportBacklog | null | undefined>;
   /**
    * Whether the session has ended, asked only before a server error is sent:
    * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
@@ -44,7 +47,8 @@ function refuse(status: number, code: keyof typeof MESSAGES): Response {
 
 /**
  * `GET /api/items`: the next page of the signed-in user's items, for "Show
- * more". The only parameter is `cursor`. There is deliberately none that
+ * more". With no cursor, the first page and what home loads beside it, for
+ * home shown again (USE-154). The only parameter is `cursor`. There is deliberately none that
  * names a user or an item, and an unknown one refuses the request instead of
  * being ignored, so a later mistake cannot turn one into a filter.
  */
@@ -83,6 +87,20 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
     if (given.length > 1) return refuse(400, "invalid_cursor");
     const cursor = given.length === 1 ? decodeCursor(given[0]) : null;
     if (given.length === 1 && !cursor) return refuse(400, "invalid_cursor");
+
+    if (!cursor) {
+      // What home loads with, as `loadFirstPage` reads it: the rows, the
+      // imported images folded into one row, and the ceiling.
+      const backlog = deps.importBacklog(who.supabase);
+      const [page, importBacklog, budget] = await Promise.all([
+        listItems(who.supabase, who.userId, null, PAGE_SIZE, deps.log),
+        backlog,
+        deps.budget(who.supabase, { userId: who.userId, when: backlog.then((found) => found !== null) }),
+      ]);
+      // Left out of the reply then, so that home keeps the row it has.
+      if (importBacklog === undefined) deps.log(JSON.stringify({ source: "items", event: "list", outcome: "import_backlog_unread" }));
+      return Response.json({ ...page, importBacklog, budget, owner: who.userId }, { status: 200, headers: NO_STORE });
+    }
 
     // A row that can't be read is written to the log on a line of its own.
     const page = await listItems(who.supabase, who.userId, cursor, PAGE_SIZE, deps.log);

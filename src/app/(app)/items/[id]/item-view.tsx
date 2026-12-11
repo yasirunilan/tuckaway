@@ -127,6 +127,19 @@ export function ItemLoadError() {
   );
 }
 
+/**
+ * Tells the list what the item page sees of `item`. Where the title came from
+ * goes with it, so a search row keeps the reason its new title does not show
+ * (USE-50).
+ */
+function noteRow(owner: string, item: ItemDetail) {
+  const source: ItemSource = { id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title };
+  // An item that can't be read shows the same fixed state in its row (USE-136).
+  const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
+  const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;
+  noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable });
+}
+
 type ItemScreenProps = {
   /** Whose item this is, from the server. Every request the page makes names them. */
   owner: string;
@@ -184,15 +197,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const say = (text: string) => setAnnouncement((before) => said(before, text));
 
   // The list, if the person came from it, shows this item as it is now.
-  // Where the title came from goes with it, so a search row keeps the reason
-  // its new title does not show (USE-50).
-  useEffect(() => {
-    const source: ItemSource = { id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title };
-    // An item that can't be read shows the same fixed state in its row (USE-136).
-    const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
-    const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;
-    noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable });
-  }, [owner, item]);
+  useEffect(() => noteRow(owner, item), [owner, item]);
 
   // A reply that turns the open item into one that can't be shown (USE-136),
   // after "Check now", "Try again", "Analyze this", a save or the page's own
@@ -211,9 +216,19 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     unreadableTitle.current?.focus();
   }, [item.unreadable]);
 
-  // An item from a reply after a correction. A reply that carries no address
-  // for the picture leaves the one on screen.
-  const takeItem = (next: ItemDetail) => setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
+  // An item from a reply. The list is told as it lands, not only once it is
+  // drawn: a page the router has hidden runs no effects, and Back pressed
+  // the moment Save is leaves before the reply comes (USE-154).
+  const showItem = (next: ItemDetail) => {
+    noteRow(owner, next);
+    setItem(next);
+  };
+  // After a correction, a reply that carries no address for the picture
+  // leaves the one on screen.
+  const takeItem = (next: ItemDetail) => {
+    noteRow(owner, next);
+    setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
+  };
 
   const settle: Settle = (refusal) => {
     if (refusal === "account_changed") {
@@ -277,7 +292,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         <PendingBlock
           item={item}
           owner={owner}
-          onItem={setItem}
+          onItem={showItem}
           say={say}
           settle={settle}
           moveFocus={moveFocus}
@@ -286,7 +301,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           serverNow={serverNow}
         />
       ) : null}
-      {item.status === "failed" ? <FailedBlock item={item} owner={owner} paused={retryPaused === true} onItem={setItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
+      {item.status === "failed" ? <FailedBlock item={item} owner={owner} paused={retryPaused === true} onItem={showItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
       {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} finalUrl={item.finalUrl} /> : null}
       {item.note ? (
@@ -307,7 +322,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
               item={item}
               owner={owner}
               paused={retryPaused === true}
-              onItem={setItem}
+              onItem={showItem}
               say={say}
               settle={(refusal) => {
                 // Nothing was written or sent, and the notice says so.

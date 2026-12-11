@@ -10,10 +10,14 @@ import {
   noteSeen,
   noticeShown,
   openedFromList,
+  openedItem,
   replacementPath,
   resetOpened,
   seenFor,
   takeReturnFocus,
+  newToHome,
+  noteDrawn,
+  seenBefore,
   watchSeen,
   withoutDeleted,
   withSeen,
@@ -97,6 +101,19 @@ describe("the row that was opened", () => {
     expect(takeReturnFocus()).toBeNull();
   });
 
+  it("names the item last opened, also once focus has gone back to it (USE-154)", () => {
+    expect(openedItem()).toBeNull();
+    noteOpened(ID);
+    go(`/items/${ID}`, false);
+    go("/", true);
+    takeReturnFocus();
+    expect(openedItem()).toBe(ID);
+    noteOpened(ID2);
+    expect(openedItem()).toBe(ID2);
+    noteOpened("../x");
+    expect(openedItem()).toBe(ID2);
+  });
+
   it("listens to history once, however many rows are opened", () => {
     noteOpened(ID);
     noteOpened(ID2);
@@ -119,6 +136,45 @@ describe("what the item page saw", () => {
     noteSeen(BOB, ID2, ready);
     expect(seenFor(ALICE).size).toBe(0);
     expect(seenFor(BOB).has(ID)).toBe(false);
+  });
+
+  // Home shown again reads its rows again (USE-154): what the server sends
+  // is newer than what the item page saw before.
+  it("is not laid over a row that the server sent after it, until the item page sees something new", () => {
+    const waiting: SeenRow = { ...ready, status: "pending", title: "example.com/x", titleFrom: "link" };
+    noteSeen(ALICE, ID, waiting);
+    noteSeen(ALICE, ID2, ready);
+    const sent = row(ID, { status: "ready", title: "Sent by the server" });
+    const older = seenBefore(new Map(), seenFor(ALICE), [sent]);
+    const drawn = () => withSeen([sent, row(ID2)], seenFor(ALICE), older);
+    expect(drawn()[0]).toEqual(sent);
+    // A row that was not sent again still shows what was seen.
+    expect(drawn()[1].title).toBe("Now it has a title");
+    // The same state noted again, as by an item page shown again, changes nothing.
+    noteSeen(ALICE, ID, { ...waiting });
+    expect(drawn()[0]).toEqual(sent);
+    noteSeen(ALICE, ID, { ...ready, title: "Edited since" });
+    expect(drawn()[0].title).toBe("Edited since");
+    // What was already older stays so when another page comes.
+    expect(seenBefore(older, seenFor(ALICE), [row(ID2)]).get(ID)).toEqual(waiting);
+  });
+
+  // What tells Back that home has drawn this page before, also when the
+  // router made home again (USE-154).
+  it("tells a page home has not drawn from one it has, for each account", () => {
+    expect(newToHome(ALICE, 1000)).toBe(true);
+    noteDrawn(ALICE, 1000);
+    expect(newToHome(ALICE, 1000)).toBe(false);
+    expect(newToHome(ALICE, 999)).toBe(false);
+    expect(newToHome(ALICE, 1001)).toBe(true);
+    // An older page drawn again does not make the newer one new.
+    noteDrawn(ALICE, 500);
+    expect(newToHome(ALICE, 1000)).toBe(false);
+    expect(newToHome(BOB, 1)).toBe(true);
+    noteDrawn(BOB, 1);
+    expect(newToHome(BOB, 1)).toBe(false);
+    resetOpened();
+    expect(newToHome(BOB, 1)).toBe(true);
   });
 
   it("does not touch a row that is still uploading", () => {

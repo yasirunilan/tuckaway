@@ -36,16 +36,17 @@ export async function readImportsWaiting(supabase: SupabaseClient): Promise<numb
   }
 }
 
-/** Null when nothing waits, and when it could not be read: either way there is no row to show. */
-export async function readImportBacklog(supabase: SupabaseClient): Promise<ImportBacklog | null> {
+/** Null when nothing waits, undefined when it could not be read: home then keeps the row it has (USE-154). Never throws. */
+export async function readImportBacklog(supabase: SupabaseClient): Promise<ImportBacklog | null | undefined> {
   try {
     const { data, error } = await supabase.rpc("import_backlog").abortSignal(AbortSignal.timeout(TIMEOUT_MS));
-    if (error) return null;
-    const parsed = z.array(row).safeParse(data);
-    const found = parsed.success ? parsed.data[0] : undefined;
-    if (!found || found.waiting === 0 || found.latest === null) return null;
-    return { waiting: found.waiting, total: found.total, latest: found.latest };
+    if (error) return undefined;
+    const parsed = z.array(row).max(1).safeParse(data);
+    if (!parsed.success) return undefined;
+    const found = parsed.data[0];
+    if (!found || found.waiting === 0) return null;
+    return found.latest === null ? undefined : { waiting: found.waiting, total: found.total, latest: found.latest };
   } catch {
-    return null;
+    return undefined;
   }
 }

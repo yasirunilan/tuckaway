@@ -28,6 +28,7 @@ delete process.env.CAPTURE_TOKEN_DAILY_CAP;
 const { POST: createRoute } = await import("@/app/api/imports/route");
 const { POST: checkRoute } = await import("@/app/api/imports/[id]/check/route");
 const { POST: captureRoute } = await import("@/app/api/capture/route");
+const { GET: itemsRoute } = await import("@/app/api/items/route");
 const { listItems } = await import("@/lib/items/list");
 const { readImportBacklog } = await import("@/lib/import/backlog");
 const { createToken } = await import("@/lib/tokens/manage");
@@ -332,6 +333,28 @@ describe("imports between accounts", () => {
     await addImported(a, theirs, 3);
     expect(await readImportBacklog(b.client)).toBeNull();
     expect(await readImportBacklog(a.client)).toMatchObject({ waiting: 3, total: 3 });
+  });
+
+  // Home shown again reads its first page from GET /api/items (USE-154).
+  it("keeps the import row in GET /api/items to the caller's own images, also when the request names the other account", async () => {
+    await addImported(a, await newImport(a), 3);
+    const read = (as: SessionUser, drawnFor: SessionUser = as) =>
+      withJar(as.jar, () => itemsRoute(new Request("http://localhost:3000/api/items", { headers: { ...PAGE_HEADERS, "x-tuckaway-account": drawnFor.id } })));
+
+    const own = await (await read(a)).json();
+    expect(own).toMatchObject({ owner: a.id, importBacklog: { waiting: 3, total: 3 }, budget: { spentUsd: 0, importPace: { basis: "typical" } } });
+    // The images themselves are not rows of the page: they are the import row.
+    expect(own.items.map((item: { id: string }) => item.id).sort()).toEqual([a.itemId, a.imageItemId].sort());
+
+    const other = await (await read(b)).json();
+    expect(other).toMatchObject({ owner: b.id, importBacklog: null });
+    expect(other.items.map((item: { id: string }) => item.id).sort()).toEqual([b.itemId, b.imageItemId].sort());
+    expect("importPace" in other.budget).toBe(false);
+    expect(JSON.stringify(other)).not.toContain(a.id);
+
+    const named = await read(b, a);
+    expect(named.status).toBe(409);
+    expect(await named.text()).not.toContain("importBacklog");
   });
 });
 
