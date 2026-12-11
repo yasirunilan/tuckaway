@@ -356,6 +356,19 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
   it("copies the expressions of today's search columns, which have not changed", async () => {
     // fields.ts and the corpus test above follow these. When a migration
     // changes one, change fields.ts with it and raise TOKENIZER_VERSION.
+    // Since USE-145 each field's text is cut by private.search_words before
+    // Postgres parses it: at most 200,000 characters, a space between an "@"
+    // and a "<", a space after every 255th character of a stretch with no
+    // break character, pieces of at most 2,048 characters, each after the
+    // first parsed after a space, and a budget of 1,000,000 bytes
+    // (20261210110000_bounded_search_words.sql); the note is cut to its cap
+    // of 10,000 characters before that, and each address to its cap of
+    // 2,048 before it is cut into words. Every stored note and address is
+    // within its cap, so those cuts change no words. Text with no longer
+    // stretch and no piece end gets the same words as to_tsvector whole,
+    // which is what toLexemes is compared with above;
+    // tests/db/search-words.test.ts holds that. USE-138's twin of the rules
+    // is compared with the function there, on tests/fixtures/index-cases.ts.
     const rows = await sql`
       select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr
         from pg_catalog.pg_attrdef d
@@ -366,11 +379,11 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     expect(rows.map((r) => [r.tbl, r.expr])).toEqual([
       [
         "item_content",
-        "((setweight(to_tsvector('english'::regconfig, COALESCE(owner_title, title, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, ((COALESCE(summary, ''::text) || ' '::text) || private.tags_to_text(private.effective_tags(tags, owner_tags_added, owner_tags_removed)))), 'B'::\"char\")) || setweight(to_tsvector('english'::regconfig, COALESCE(extracted_text, ''::text)), 'C'::\"char\"))",
+        "private.search_words(ARRAY[COALESCE(owner_title, title, ''::text), ((COALESCE(summary, ''::text) || ' '::text) || private.tags_to_text(private.effective_tags(tags, owner_tags_added, owner_tags_removed))), COALESCE(extracted_text, ''::text)])",
       ],
       [
         "items",
-        "(setweight(to_tsvector('english'::regconfig, COALESCE(user_note, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, ((regexp_replace(regexp_replace(COALESCE(source_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text) || ' '::text) || regexp_replace(regexp_replace(COALESCE(final_url, ''::text), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text))), 'D'::\"char\"))",
+        "(private.search_words(ARRAY[\"left\"(COALESCE(user_note, ''::text), 10000)]) || setweight(to_tsvector('english'::regconfig, ((regexp_replace(regexp_replace(\"left\"(COALESCE(source_url, ''::text), 2048), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text) || ' '::text) || regexp_replace(regexp_replace(\"left\"(COALESCE(final_url, ''::text), 2048), '^https?://(www\\.)?'::text, ''::text, 'i'::text), '[^a-zA-Z0-9]+'::text, ' '::text, 'g'::text))), 'D'::\"char\"))",
       ],
     ]);
     const [fn] = await sql`
