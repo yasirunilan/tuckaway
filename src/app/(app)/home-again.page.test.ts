@@ -727,7 +727,7 @@ describe("home shown again with an item saved in this visit", () => {
   // Review, fix round 3: with the device's clock behind, a row saved while
   // Back's answer was on its way was taken to be further down, and hidden.
   it("shows first one saved while Back's answer is on its way, whatever the device's clock says", async () => {
-    let save = (_row: ListItem) => {};
+    let save: (row: ListItem) => void = () => {};
     function Saver() {
       const { dispatch } = useSave();
       save = (row) => dispatch({ type: "add", key: 0, item: row, announce: "Saved." });
