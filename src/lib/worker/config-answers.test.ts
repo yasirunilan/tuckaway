@@ -13,6 +13,7 @@ import type { EnricherRegistry } from "./enrichers/types";
 import { createWorkerLogger, type LogFields } from "./log";
 import { MAX_SKIPPED_JOBS, QueueError, type ClaimedJob, type ClaimOptions, type ItemKind, type JobRelease, type Queue, type WorkerItem } from "./queue";
 import { runWorker, WORKER_LIMITS, type WorkerOptions } from "./run";
+import { madeUpKey } from "./testing";
 
 // USE-52: a saved item that keeps stopping the worker fails on its own after
 // five runs, while a setting that really is wrong still fails nothing. The
@@ -76,6 +77,7 @@ function memoryQueue(options: QueueOptions = {}) {
     user.output += spent.aiOutputTokens;
   };
   const queue: Queue = {
+    accountKey: madeUpKey,
     async claimJobs(claim) {
       claims.push(claim);
       if (options.claimFails?.(claims.length)) throw new QueueError("claim");

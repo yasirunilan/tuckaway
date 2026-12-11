@@ -15,6 +15,7 @@ import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { correctAs, openedContent } from "./opened";
 import { addNote, ageLock, claim, failArgs, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
 
 // USE-51: an item that has a description and no vector gets one at a later
@@ -198,7 +199,7 @@ async function itemRow(itemId: string) {
 /** The text an embed-only job sends for an item, from what is stored now. */
 async function storedText(itemId: string): Promise<string> {
   const item = await itemRow(itemId);
-  const content = await contentRow(itemId);
+  const content = await openedContent(itemId);
   return embedOnlyText({
     item: { id: item.id, userId: item.user_id, kind: item.kind, status: item.status, skipAi: item.skip_ai, userNote: item.user_note },
     content: content ? { title: content.title, summary: content.summary, tags: content.tags, extractedText: content.extracted_text, model: content.model } : null,
@@ -327,8 +328,7 @@ describe("a ready item with a description and no vector", () => {
 
   it("never sends the owner's corrections: the AI's title and tags are embedded, not the owner's", async () => {
     const id = await described(a, { content: { title: "The AI's own title", tags: ["aitag"] } });
-    const corrected = await a.client.rpc("correct_item", { p_item_id: id, p_title: "Ownerword title", p_tags_added: ["ownertag"], p_tags_removed: ["aitag"] });
-    expect(corrected.data).toBe("saved");
+    expect(await correctAs(a, id, { title: "Ownerword title", added: ["ownertag"], removed: ["aitag"] })).toBe("saved");
     const sent: string[] = [];
     const { ai: base } = metered();
     const ai: AiAdapter = { ...base, embed: (text, options) => (sent.push(text), base.embed(text, options)) };

@@ -8,10 +8,11 @@ import { RequestCountError, type TakeRequest } from "@/lib/limits/requests";
 import { recordRequests } from "@/lib/limits/requests-testing";
 
 import { DEFAULT_SEARCH_SETTINGS, type SearchSettings } from "./config";
+import { queryWords } from "./fingerprints";
 import { handleSearch, MAX_BODY_BYTES, type SearchDeps } from "./handlers";
 import { createSearchLogger } from "./log";
 import { LATE_EMBED_LIMIT_MS, type Meaning } from "./search";
-import { row, stubClient, type Calls, type Script } from "./testing";
+import { row, stubClient, stubKey, type Calls, type Script } from "./testing";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -93,6 +94,13 @@ function post(body: unknown, { headers = {}, raw, method = "POST" }: Options = {
   return new Request(`${ORIGIN}/api/search`, { method, headers: all, body: raw !== undefined ? raw : JSON.stringify(body) });
 }
 
+/** A query's words as the database function takes them, made with the signed-in account's key. */
+function wordArgs(query: string) {
+  const { title, about, text, note, link } = queryWords(stubKey(USER), query);
+  expect(title.length).toBeGreaterThan(0);
+  return { p_title: title, p_about: about, p_text: text, p_note: note, p_link: link };
+}
+
 const searchFor = (body: unknown, options?: Options) => handleSearch(post(body, options), deps);
 
 async function expectRefused(response: Response, status: number, code: string) {
@@ -102,6 +110,7 @@ async function expectRefused(response: Response, status: number, code: string) {
   expect(JSON.parse(text).error).toBe(code);
   expect(text).not.toContain("SENTINEL");
   // Refused before anything was read, counted or sent to a model.
+  expect(calls.key).toEqual([]);
   expect(calls.search).toEqual([]);
   expect(calls.usage).toEqual([]);
   expect(calls.record).toEqual([]);
@@ -261,13 +270,17 @@ describe("POST /api/search: what may be sent", () => {
   });
 
   it("accepts 200 characters, counted as the database counts them", async () => {
-    expect((await searchFor({ q: "🙂".repeat(200) })).status).toBe(200);
-    expect(calls.search[0].args.p_query).toBe("🙂".repeat(200));
+    const query = `${"🙂".repeat(192)} pricing`;
+    expect((await searchFor({ q: query })).status).toBe(200);
+    expect(calls.search[0].args).toMatchObject(wordArgs("pricing"));
   });
 
   it("trims the query and turns control characters into spaces before searching", async () => {
+    const model = embedder(async () => vector());
+    meaning = on(model.embedder);
     expect((await searchFor({ q: "  pricing\n\tguide\u0007 " })).status).toBe(200);
-    expect(calls.search[0].args.p_query).toBe("pricing  guide");
+    expect(model.asked[0].text).toBe("pricing  guide");
+    expect(calls.search[0].args).toMatchObject(wordArgs("pricing guide"));
   });
 
   it("answers no malformed body with a server error", async () => {
@@ -290,9 +303,9 @@ describe("POST /api/search: what may be sent", () => {
 
 describe("POST /api/search: the reply", () => {
   it("is the rows in the home list's shape, why each matched, and whose they are", async () => {
-    const link = row({ kind: "link", source_url: "https://www.example.com/blog/pricing-guide", user_note: null, title: null, matched: ["link"] });
+    const link = row({ kind: "link", source_url: "https://www.example.com/blog/pricing-guide", user_note: null, matched: ["link"] });
     const pictureId = crypto.randomUUID();
-    const image = row({ id: pictureId, kind: "image", file_path: `${USER}/${pictureId}.webp`, user_note: null, title: "Boarding pass", ai_title: "Boarding pass", matched: ["text", "meaning"] });
+    const image = row({ id: pictureId, kind: "image", file_path: `${USER}/${pictureId}.webp`, user_note: null, ai_title: "Boarding pass", matched: ["text", "meaning"] });
     const note = row({ user_note: "sell the automobile", matched: ["meaning"], skip_ai: true });
     use({ search: [{ data: [link, image, note], error: null }] });
 
@@ -330,13 +343,13 @@ describe("POST /api/search: the reply", () => {
     expect(await response.json()).toEqual({ items: [], more: false, owner: USER });
   });
 
-  it("sends the query in the body of the database call, and names no user in it", async () => {
+  it("sends the query as fingerprints, in the body of the database call, and names no user in it", async () => {
     await searchFor({ q: QUERY });
     expect(calls.search).toHaveLength(1);
-    // No third argument: `{ get: true }` would put the query in an address.
+    // No third argument: `{ get: true }` would put them in an address.
     expect(calls.search[0].options).toBeUndefined();
-    expect(Object.keys(calls.search[0].args).sort()).toEqual(["p_embedding", "p_embedding_model", "p_limit", "p_min_similarity", "p_query", "p_strong_similarity"]);
-    expect(JSON.stringify(calls.search[0].args)).not.toContain(USER);
+    expect(calls.search[0].args).toEqual({ ...wordArgs(QUERY), p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_strong_similarity: null, p_limit: 51 });
+    expect(JSON.stringify(calls.search[0].args)).not.toMatch(new RegExp(`${USER}|divorc|lawyer`, "i"));
   });
 
   it("drops reasons it does not know and keeps the fixed order", async () => {
@@ -364,12 +377,11 @@ describe("POST /api/search: the reply", () => {
     expect((await searchFor({ q: QUERY })).status).toBe(500);
   });
 
-  // A database without USE-136's migration answers search_items' old ten
-  // columns: the search fails, rather than showing rows without their titles.
-  it.each(["source_url_sealed", "user_note_sealed", "owner_title", "owner_title_sealed", "ai_title", "title_sealed"])("fails on a row without %s, which an old database's rows lack", async (column) => {
-    const old: Record<string, unknown> = row({ title: "A saved title" });
-    delete old[column];
-    use({ search: [{ data: [old], error: null }] });
+  // The search fails, rather than showing rows without their titles.
+  it.each(["source_url_sealed", "user_note_sealed", "owner_title", "owner_title_sealed", "ai_title", "title_sealed"])("fails on a row without %s", async (column) => {
+    const short: Record<string, unknown> = row();
+    delete short[column];
+    use({ search: [{ data: [short], error: null }] });
     expect((await searchFor({ q: QUERY })).status).toBe(500);
   });
 });
@@ -397,7 +409,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expect(model.asked[0].options?.maxRetries).toBe(0);
     expect(model.asked[0].options?.signal).toBeInstanceOf(AbortSignal);
     expect(calls.search).toHaveLength(1);
-    expect(calls.search[0].args).toMatchObject({ p_query: QUERY, p_embedding: VECTOR, p_embedding_model: "test/embed", p_min_similarity: 0.42, p_strong_similarity: 0.61 });
+    expect(calls.search[0].args).toMatchObject({ ...wordArgs(QUERY), p_embedding: VECTOR, p_embedding_model: "test/embed", p_min_similarity: 0.42, p_strong_similarity: 0.61 });
     // The counter was read for this user and today, and took the call.
     expect(calls.usage[0].filters).toEqual([
       ["user_id", USER],

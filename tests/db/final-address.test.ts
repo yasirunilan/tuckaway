@@ -16,7 +16,8 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { completeArgs, getJob, getJobForItem, itemStatus, snapshot } from "./queue-helpers";
+import { foundByWords, openedFinalUrl, readableColumnsOf } from "./opened";
+import { completeArgs, getJob, getJobForItem, itemStatus, SEALED_SHAPE, snapshot } from "./queue-helpers";
 
 // USE-57: a saved link keeps the address the fetcher finally reached. Links
 // are read through the whole worker and the local database, from a pretend
@@ -70,7 +71,9 @@ async function addLink(user: TestUser, url: string) {
   return { itemId: item.data.id, jobId: job.id };
 }
 
-const finalOf = async (itemId: string) => (await admin.from("items").select("final_url").eq("id", itemId).single()).data?.final_url as string | null;
+const finalOf = openedFinalUrl;
+/** The sealed final address, as it is stored. */
+const sealedFinalOf = async (itemId: string) => (await admin.from("items").select("final_url_sealed").eq("id", itemId).single()).data?.final_url_sealed as string | null;
 
 /** Put a link's finished job back in the queue, due now, as a later read. */
 async function queueAgain(jobId: string) {
@@ -115,8 +118,10 @@ describe("a link that redirects", () => {
     expect(await result).toMatchObject({ claimed: 1, done: 1 });
     expect(web.requested).toHaveLength(3);
 
-    const item = await admin.from("items").select("source_url, final_url, status").eq("id", link.itemId).single();
-    expect(item.data).toEqual({ source_url: saved, final_url: `https://www.landing${tag}.test/article?utm=${tag}`, status: "ready" });
+    const item = await admin.from("items").select("source_url, status").eq("id", link.itemId).single();
+    expect(item.data).toEqual({ source_url: saved, status: "ready" });
+    expect(await finalOf(link.itemId)).toBe(`https://www.landing${tag}.test/article?utm=${tag}`);
+    expect(await readableColumnsOf(link.itemId)).toEqual([]);
     // Not in the logs, the job or the stored error.
     const logged = lines.join("\n");
     for (const sentinel of [tag, "landing", "hop.test", "short.test"]) expect(logged).not.toContain(sentinel);
@@ -131,19 +136,15 @@ describe("a link that redirects", () => {
     expect(await run({ [saved]: { status: 302, headers: { location: `https://${word}.test/page` } }, [`https://${word}.test/page`]: PAGE("Found") }).result).toMatchObject({ done: 1 });
     expect(await finalOf(link.itemId)).toBe(`https://${word}.test/page`);
 
-    const search = (client: TestUser["client"], query: string) => client.rpc("search_items", { p_query: query, p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_limit: 51 });
-    const mine = await search(a.client, word);
-    expect(mine.error).toBeNull();
-    const row = (mine.data as { id: string; matched: string[] }[]).find((hit) => hit.id === link.itemId);
-    expect(row?.matched).toEqual(["link"]);
+    const mine = await foundByWords(a, word);
+    const row = mine.find((hit) => hit.id === link.itemId);
+    expect(row?.match).toEqual({ in: ["link"], meaning: false });
     // The row carries no final address: search answers with the saved one.
-    expect(JSON.stringify(mine.data)).not.toContain(`${word}.test`);
+    expect(JSON.stringify(mine)).not.toContain(`${word}.test`);
     // B searches for the same word and finds nothing.
-    const theirs = await search(b.client, word);
-    expect(theirs.error).toBeNull();
-    expect(theirs.data).toEqual([]);
+    expect(await foundByWords(b, word)).toEqual([]);
     // A word in neither address finds nothing.
-    expect(((await search(a.client, `zz${tag}nothing`)).data as unknown[]).length).toBe(0);
+    expect(await foundByWords(a, `zz${tag}nothing`)).toEqual([]);
   });
 
   it.each([
@@ -250,42 +251,43 @@ describe("complete_enrich_job and the final address", () => {
     if (updated.count !== 1) throw new Error("running: no such job");
     return { ...link, job: { job_id: link.jobId, user_id: user.id, lock_token: lockToken } };
   }
-  const FINAL = "https://landed.test/page";
+  // What a job hands over: a sealed address. The function never looks inside.
+  const FINAL = `${SEALED_SHAPE}0a`;
 
   it("writes it for the job's own user with the job's own lock (so the refusals below mean something)", async () => {
     const job = await running(a);
-    const { data, error } = await admin.rpc("complete_enrich_job", completeArgs(job.job, { p_item_type: "article", p_final_url: FINAL }));
+    const { data, error } = await admin.rpc("complete_enrich_job", completeArgs(job.job, { p_final_url_sealed: FINAL }));
     expect(error).toBeNull();
-    expect(data).toBe(true);
-    expect(await finalOf(job.itemId)).toBe(FINAL);
+    expect(data).toBe("done");
+    expect(await sealedFinalOf(job.itemId)).toBe(FINAL);
   });
 
   it("writes nothing for a stale lock", async () => {
     const job = await running(a);
-    const { data } = await admin.rpc("complete_enrich_job", completeArgs({ ...job.job, lock_token: randomUUID() }, { p_item_type: "article", p_final_url: FINAL }));
-    expect(data).toBe(false);
-    expect(await finalOf(job.itemId)).toBeNull();
+    const { data } = await admin.rpc("complete_enrich_job", completeArgs({ ...job.job, lock_token: randomUUID() }, { p_final_url_sealed: FINAL }));
+    expect(data).toBe("stale");
+    expect(await sealedFinalOf(job.itemId)).toBeNull();
     expect(await getJob(job.jobId)).toMatchObject({ status: "running" });
   });
 
   it("writes nothing when the call names user B for user A's job, and leaves B's rows alone", async () => {
     const job = await running(a);
     const before = await snapshot(b);
-    const { data } = await admin.rpc("complete_enrich_job", completeArgs({ ...job.job, user_id: b.id }, { p_item_type: "article", p_final_url: FINAL }));
-    expect(data).toBe(false);
-    expect(await finalOf(job.itemId)).toBeNull();
+    const { data } = await admin.rpc("complete_enrich_job", completeArgs({ ...job.job, user_id: b.id }, { p_final_url_sealed: FINAL }));
+    expect(data).toBe("stale");
+    expect(await sealedFinalOf(job.itemId)).toBeNull();
     expect(await snapshot(b)).toBe(before);
   });
 
   it("leaves the address as it was when no description is stored", async () => {
     const job = await running(a);
-    await admin.from("items").update({ final_url: "https://earlier.test/kept" }).eq("id", job.itemId);
-    const { data } = await admin.rpc("complete_enrich_job", completeArgs(job.job, { p_store_content: false, p_final_url: FINAL }));
-    expect(data).toBe(true);
-    expect(await finalOf(job.itemId)).toBe("https://earlier.test/kept");
+    await admin.from("items").update({ final_url_sealed: `${SEALED_SHAPE}0b` }).eq("id", job.itemId);
+    const { data } = await admin.rpc("complete_enrich_job", completeArgs(job.job, { p_store_content: false, p_final_url_sealed: FINAL }));
+    expect(data).toBe("done");
+    expect(await sealedFinalOf(job.itemId)).toBe(`${SEALED_SHAPE}0b`);
   });
 
-  it("exists once, takes the final address last, and only the service role may run it", async () => {
+  it("exists once, takes it sealed, and only the service role may run it", async () => {
     const rows = await sql`
       select p.oid::regprocedure::text as signature,
              has_function_privilege('service_role', p.oid, 'execute') as service_role,
@@ -297,7 +299,7 @@ describe("complete_enrich_job and the final address", () => {
     expect(rows.map((row) => ({ ...row }))).toEqual([
       {
         signature:
-          "complete_enrich_job(uuid,uuid,uuid,boolean,text,text,text,text[],text,text,double precision[],text,bigint,bigint,bigint,text)",
+          "complete_enrich_job(uuid,uuid,uuid,boolean,bytea,bytea,bytea,bytea,bytea,bytea,text,integer[],integer[],integer[],smallint,timestamp with time zone,double precision[],text,bigint,bigint,bigint)",
         service_role: true,
         authenticated: false,
         anon: false,
@@ -306,10 +308,10 @@ describe("complete_enrich_job and the final address", () => {
     ]);
     const job = await running(a);
     for (const client of [a.client, anon]) {
-      const { error } = await client.rpc("complete_enrich_job", completeArgs(job.job, { p_final_url: FINAL }));
+      const { error } = await client.rpc("complete_enrich_job", completeArgs(job.job, { p_final_url_sealed: FINAL }));
       expect(error).not.toBeNull();
     }
-    expect(await finalOf(job.itemId)).toBeNull();
+    expect(await sealedFinalOf(job.itemId)).toBeNull();
   });
 });
 

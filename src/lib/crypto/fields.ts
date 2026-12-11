@@ -11,7 +11,7 @@ import "server-only";
 //   content:                  tuckaway:1:<field>:<user id>:<item id>
 //
 // The ids are lowercase canonical UUIDs, as Postgres writes them, checked
-// before use. Nothing is sealed with a content binding before USE-137.
+// before use.
 
 const PREFIX = "tuckaway:1";
 

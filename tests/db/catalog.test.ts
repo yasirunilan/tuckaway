@@ -83,9 +83,12 @@ describe("every table, including ones added in future", () => {
       select privilege_type, array_agg(column_name::text order by column_name) as columns from information_schema.role_column_grants
       where table_schema = 'public' and table_name = 'item_content' and grantee = 'service_role' and privilege_type in ('INSERT', 'UPDATE')
       group by privilege_type order by 1`;
-    expect(columns.map((row) => ({ ...row }))).toEqual([
-      { privilege_type: "INSERT", columns: ["extracted_text", "item_id", "item_type", "model", "summary", "tags", "title", "user_id"] },
-      { privilege_type: "UPDATE", columns: ["extracted_text", "item_type", "model", "summary", "tags", "title"] },
+    // USE-137: the AI's sealed columns and the item's words, beside the
+    // readable ones until USE-143 drops those.
+    const AI_COLUMNS = ["extracted_text", "extracted_text_sealed", "head_words", "item_type", "item_type_sealed", "model", "summary", "summary_sealed", "tags", "tags_sealed", "text_words", "title", "title_sealed", "words_version"];
+    expect(columns.map((row) => ({ ...row, columns: [...row.columns].sort() }))).toEqual([
+      { privilege_type: "INSERT", columns: [...AI_COLUMNS, "item_id", "user_id"].sort() },
+      { privilege_type: "UPDATE", columns: AI_COLUMNS },
     ]);
   });
 
@@ -111,8 +114,8 @@ describe("every table, including ones added in future", () => {
     expect({ ...mark }).toEqual({ update: false, insert: true });
   });
 
-  // USE-136, decision 125: written from USE-137. No grant names them: the
-  // column grants pinned above are unchanged, so no API role writes them.
+  // USE-136, decision 125. The column grants pinned above say who writes
+  // which: the worker's key the AI's, and no API role the others (USE-137).
   it("gives every content column a sealed bytea twin with no default, held to its shape and to one form at a time (USE-136)", async () => {
     const SIZES: Record<string, Record<string, number>> = {
       item_content: { extracted_text: 800029, item_type: 229, owner_tags_added: 1690, owner_tags_removed: 9750, owner_title: 829, summary: 16029, tags: 4890, title: 2029 },
@@ -308,7 +311,7 @@ describe("the rest of the schema", () => {
     { name: "ai_budget_for_me", arguments: "", definer: true },
     { name: "analyze_item", arguments: "p_item_id uuid", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
-    { name: "correct_item", arguments: "p_item_id uuid, p_title text, p_tags_added text[], p_tags_removed text[]", definer: true },
+    { name: "correct_item", arguments: "p_item_id uuid, p_owner_title_sealed bytea, p_owner_tags_added_sealed bytea, p_owner_tags_removed_sealed bytea, p_head_words integer[], p_words_version smallint, p_expected_updated_at timestamp with time zone, p_expected_owner_changed_at timestamp with time zone", definer: true },
     // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
     { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
@@ -338,6 +341,19 @@ describe("the rest of the schema", () => {
       where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
       order by p.proname, 2`;
     expect(functions.map((row) => ({ ...row }))).toEqual(API_FUNCTIONS);
+  });
+
+  it("names no readable content column in the two functions that store content, so neither can write one (USE-137, threat 217)", async () => {
+    const functions = await sql`
+      select p.proname, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as source from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname in ('complete_enrich_job', 'correct_item') order by 1`;
+    expect(functions.map((row) => row.proname)).toEqual(["complete_enrich_job", "correct_item"]);
+    for (const { proname, source } of functions) {
+      for (const column of ["source_url", "final_url", "user_note", "title", "summary", "item_type", "tags", "extracted_text", "owner_title", "owner_tags_added", "owner_tags_removed"]) {
+        expect(source, `${proname} and ${column}`).not.toMatch(new RegExp(`\\b${column}\\b`));
+      }
+      expect(source, proname).toMatch(/\b(tags|owner_title)_sealed\b/);
+    }
   });
 
   it("gives search_items' strong mark a default, so a call with the five earlier arguments still resolves", async () => {

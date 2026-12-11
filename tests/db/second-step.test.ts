@@ -18,7 +18,7 @@ import { runWorker } from "@/lib/worker/run";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
-import { getJobForItem, makeDue, NOTES_ONLY } from "./queue-helpers";
+import { getJobForItem, makeDue, NO_CORRECTION, NOTES_ONLY } from "./queue-helpers";
 import { totp, wrongCode } from "./totp";
 
 // The authenticator app as a second step at sign-in (USE-49): the real server
@@ -172,7 +172,7 @@ async function reach(client: SupabaseClient, token: string, own: TestUser, other
   met.search_sealed_items = code(await client.rpc("search_sealed_items", { ...none, p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_strong_similarity: null, p_limit: 5 }), "ok");
   met.retry_item = code(await client.rpc("retry_item", { p_item_id: fresh }), "ok");
   met.analyze_item = code(await client.rpc("analyze_item", { p_item_id: fresh }), "ok");
-  met.correct_item = code(await client.rpc("correct_item", { p_item_id: fresh, p_title: "A title", p_tags_added: null, p_tags_removed: null }), "ok");
+  met.correct_item = code(await client.rpc("correct_item", { ...NO_CORRECTION, p_item_id: fresh }), "ok");
   met.delete_item = code(await client.rpc("delete_item", { p_item_id: fresh }), "ok");
   met.check_import = code(await client.rpc("check_import", { p_import_id: fresh }), "ok");
   met.import_backlog = code(await client.rpc("import_backlog"), "ok");

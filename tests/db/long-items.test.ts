@@ -26,7 +26,8 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 
 import { admin } from "./helpers";
-import { createSearchUser, deleteSearchUser, found, type SearchUser } from "./search-helpers";
+import { foundByWords, openedContent } from "./opened";
+import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
 
 // USE-36, through the worker's own job code and the local database: the two
 // kinds of item that lost their description in the first check with a live
@@ -136,7 +137,6 @@ async function work(job: ClaimedJob, ai: AiAdapter, pages: Record<string, string
 }
 
 const itemOf = async (itemId: string) => (await admin.from("items").select("status").eq("id", itemId).single()).data;
-const contentOf = async (itemId: string) => (await admin.from("item_content").select("*").eq("item_id", itemId).maybeSingle()).data;
 const vectorsOf = async (itemId: string) => (await admin.from("item_embeddings").select("user_id, model, embedding").eq("item_id", itemId)).data ?? [];
 const jobOf = async (jobId: string) => (await admin.from("jobs").select("status, attempts, last_error").eq("id", jobId).single()).data;
 
@@ -182,7 +182,7 @@ describe("a long page in a script that costs many tokens a character", () => {
     expect(line).toMatchObject({ outcome: "done", description: "ok", vector: "stored" });
     expect(await itemOf(job.itemId)).toEqual({ status: "ready" });
     expect(await jobOf(job.jobId)).toEqual({ status: "done", attempts: 1, last_error: null });
-    const content = (await contentOf(job.itemId))!;
+    const content = (await openedContent(job.itemId))!;
     expect(content.user_id).toBe(a.id);
     // The fake model titles an item by its first words: the page's own title comes first.
     expect(content.title.startsWith(title)).toBe(true);
@@ -208,8 +208,8 @@ describe("a long page in a script that costs many tokens a character", () => {
 
     // Found by a word of its own text, by its owner only.
     const word = text.split(" ")[0].slice(0, 5);
-    if (script !== "japanese") expect((await found(a.client, word)).map((hit) => hit.id)).toContain(job.itemId);
-    expect(await found(b.client, word)).toEqual([]);
+    if (script !== "japanese") expect((await foundByWords(a, word)).map((hit) => hit.id)).toContain(job.itemId);
+    expect(await foundByWords(b, word)).toEqual([]);
   });
 
   it("in Sinhala was refused before: the first 8,000 characters are more than the fake model takes, as with the live one", async () => {
@@ -242,7 +242,7 @@ describe("an embedding that cannot be made", () => {
     expect(meter.embed[0].bytes).toBeGreaterThan(SHORT_EMBED_BYTES);
     expect(meter.embed[1].bytes).toBeLessThanOrEqual(SHORT_EMBED_BYTES);
 
-    const content = (await contentOf(job.itemId))!;
+    const content = (await openedContent(job.itemId))!;
     expect(content.title.startsWith("Wetland birds of the old canal")).toBe(true);
     expect(content.extracted_text).toBe(text);
     expect(content.summary).toMatch(/fake model/);
@@ -255,7 +255,7 @@ describe("an embedding that cannot be made", () => {
 
     // Keyword search finds it by its title, its note and its page text.
     for (const query of ["wetland", "heron sanctuary", text.split(" ")[0].slice(0, 5)]) {
-      expect((await found(a.client, query)).map((hit) => hit.id)).toContain(job.itemId);
+      expect((await foundByWords(a, query)).map((hit) => hit.id)).toContain(job.itemId);
     }
     // Nothing of the page or of the provider's refusal is in the log line.
     expect(raw).not.toContain("maximum input length");
@@ -298,10 +298,10 @@ describe("an embedding that cannot be made", () => {
     expect(embedCalls).toBe(1);
     expect(meter.describe).toHaveLength(1);
     expect(await jobOf(job.jobId)).toMatchObject({ status: "done", attempts: 1 });
-    expect((await contentOf(job.itemId))!.title).toBe("quince jelly needs more sugar than you think");
+    expect((await openedContent(job.itemId))!.title).toBe("quince jelly needs more sugar than you think");
     expect(await vectorsOf(job.itemId)).toEqual([]);
     expect(added(await counted(a), before)).toEqual(fakeBilled(meter));
-    expect((await found(a.client, "quince")).map((hit) => hit.id)).toContain(job.itemId);
+    expect((await foundByWords(a, "quince")).map((hit) => hit.id)).toContain(job.itemId);
   });
 });
 
@@ -316,7 +316,7 @@ describe("a screenshot full of text", () => {
     expect(outcome).toBe("done");
     expect(line).toMatchObject({ outcome: "done", description: "cut", vector: "stored" });
     expect(await itemOf(job.itemId)).toEqual({ status: "ready" });
-    const content = (await contentOf(job.itemId))!;
+    const content = (await openedContent(job.itemId))!;
     expect(content.title).toBe("old city hill palace water garden wall painting");
     expect(content.title).not.toBe(FALLBACK_IMAGE_TITLE);
     expect(content.summary).toMatch(/fake model/);
@@ -333,7 +333,7 @@ describe("a screenshot full of text", () => {
     expect(added(await counted(a), before)).toEqual(fakeBilled(meter));
     expect(added(await counted(a), before).output).toBe(MAX_OUTPUT_TOKENS.image);
     expect(await counted(b)).toEqual(beforeB);
-    expect((await found(a.client, "palace garden")).map((hit) => hit.id)).toContain(job.itemId);
+    expect((await foundByWords(a, "palace garden")).map((hit) => hit.id)).toContain(job.itemId);
   });
 
   it("gets a real title and summary from a second, different request when the cut reply cannot be used", async () => {
@@ -351,7 +351,7 @@ describe("a screenshot full of text", () => {
       ["full", "length"],
       ["short", "stop"],
     ]);
-    const content = (await contentOf(job.itemId))!;
+    const content = (await openedContent(job.itemId))!;
     expect(content.title).toBe("old city hill palace water garden wall painting");
     expect(content.summary).toMatch(/fake model/);
     expect(content.extracted_text).toBeNull();
@@ -370,7 +370,7 @@ describe("a screenshot full of text", () => {
 
     expect(outcome).toBe("done");
     expect(line).toMatchObject({ description: "fallback", vector: "none" });
-    expect(await contentOf(job.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, summary: null, tags: [], extracted_text: null });
+    expect(await openedContent(job.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, summary: null, tags: [], extracted_text: null });
     // The placeholder is not embedded: the embedding model was never called.
     expect(meter.embed).toEqual([]);
     expect(await vectorsOf(job.itemId)).toEqual([]);
@@ -394,7 +394,7 @@ describe("a screenshot full of text", () => {
     const { line } = await work(job, ai);
 
     expect(line).toMatchObject({ description: "fallback", vector: "stored" });
-    expect((await contentOf(job.itemId))!.title).toBe(note);
+    expect((await openedContent(job.itemId))!.title).toBe(note);
     const vectors = await vectorsOf(job.itemId);
     expect(vectors).toHaveLength(1);
     expect(JSON.parse(vectors[0].embedding)).toEqual(fakeEmbedding(`${note}\nsecond line`).map((value) => expect.closeTo(value, 5)));
@@ -409,7 +409,7 @@ describe("a screenshot full of text", () => {
     for (const job of jobs) {
       const { ai } = fakeAi({ invalidReplies: 2 });
       expect((await work(job, ai)).outcome).toBe("done");
-      expect((await contentOf(job.itemId))!.title).toBe(FALLBACK_IMAGE_TITLE);
+      expect((await openedContent(job.itemId))!.title).toBe(FALLBACK_IMAGE_TITLE);
       expect(await vectorsOf(job.itemId)).toEqual([]);
     }
   });
@@ -477,8 +477,8 @@ describe("every billed token", () => {
     expect(added(await counted(b), beforeB)).toEqual(fakeBilled(second.meter));
     expect(added(await counted(a), beforeA)).toEqual(fakeBilled(first.meter));
     // Each finds only their own.
-    expect((await found(a.client, "tide")).map((hit) => hit.id)).toEqual([mine.itemId]);
-    expect(await found(a.client, "bus routes")).toEqual([]);
-    expect((await found(b.client, "bus routes")).map((hit) => hit.id)).toEqual([theirs.itemId]);
+    expect((await foundByWords(a, "tide")).map((hit) => hit.id)).toEqual([mine.itemId]);
+    expect(await foundByWords(a, "bus routes")).toEqual([]);
+    expect((await foundByWords(b, "bus routes")).map((hit) => hit.id)).toEqual([theirs.itemId]);
   });
 });

@@ -15,7 +15,8 @@ import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { NOTES_ONLY } from "./queue-helpers";
+import { openedContent } from "./opened";
+import { completeArgs, NOTES_ONLY } from "./queue-helpers";
 
 // Retrying a failed item (USE-33): the database function `retry_item`, called
 // the way the app calls it (the owner's own session through the database
@@ -397,10 +398,8 @@ describe("retry_item: what it does with each state", () => {
       expect(await retry(a, itemId)).toBe("queued");
     });
     const after = await snapshot(a);
-    const completed = await admin.rpc("complete_enrich_job", {
-      p_job_id: old.id, p_user_id: a.id, p_lock_token: randomUUID(), p_store_content: true, p_title: "stale", p_summary: "stale", p_item_type: "note", p_tags: [], p_extracted_text: null, p_model: "m", p_embedding: null, p_embedding_model: null, p_ai_input_tokens: 0, p_ai_output_tokens: 0, p_embedding_tokens: 0,
-    });
-    expect(completed.data).toBe(false);
+    const completed = await admin.rpc("complete_enrich_job", completeArgs({ job_id: old.id, user_id: a.id, lock_token: randomUUID() }));
+    expect(completed.data).toBe("stale");
     const failed = await admin.rpc("fail_job", { p_job_id: old.id, p_user_id: a.id, p_lock_token: randomUUID(), p_error_code: "ai_error", p_retryable: false, p_ai_input_tokens: 0, p_ai_output_tokens: 0, p_embedding_tokens: 0 });
     expect(failed.data).toBe("stale");
     expect(await snapshot(a)).toBe(after);
@@ -555,8 +554,7 @@ describe("a retried item and the queue", () => {
     expect(await statusOf(itemId)).toBe("ready");
     const jobs = await jobsOf(itemId);
     expect(jobs.map((job) => job.status)).toEqual(["failed", "done"]);
-    const content = await admin.from("item_content").select("title, summary").eq("item_id", itemId).single();
-    expect(content.data?.summary).toBeTruthy();
+    expect((await openedContent(itemId))?.summary).toBeTruthy();
     await removeItem(a, itemId);
   });
 
@@ -797,14 +795,12 @@ describe("races", () => {
         Promise.all([
           rpcOutcome(a.client.rpc("retry_item", { p_item_id: running.itemId })),
           rpcOutcome(
-            admin.rpc("complete_enrich_job", {
-              p_job_id: running.jobId, p_user_id: a.id, p_lock_token: running.lockToken, p_store_content: true, p_title: "t", p_summary: "s", p_item_type: "note", p_tags: [], p_extracted_text: null, p_model: "test/describe", p_embedding: null, p_embedding_model: null, p_ai_input_tokens: 1, p_ai_output_tokens: 1, p_embedding_tokens: 0,
-            }),
+            admin.rpc("complete_enrich_job", completeArgs({ job_id: running.jobId, user_id: a.id, lock_token: running.lockToken })),
           ),
         ]),
       );
       tally(outcomes, `${retried}/${completed}`);
-      expect(completed).toBe("true");
+      expect(completed).toBe("done");
       // Before the worker finished it was pending; after, ready. Never queued.
       expect(["already_pending", "ready"]).toContain(retried);
       expect(await statusOf(running.itemId)).toBe("ready");

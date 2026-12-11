@@ -2,7 +2,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { bytesForDatabase, sealedFromDatabase } from "@/lib/crypto";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
 
+import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
+import { asBytea, fingerprintOf, madeUpAccountKey, openContent, sealContent, sealTags, wrapAccountKey } from "../../../tests/sealed";
+import { REFUSED_TAGS } from "../../../tests/tag-cases";
+import { REFUSED_TITLES } from "../../../tests/title-cases";
 import { CORRECT_BUDGET_MS, handleCorrect } from "./correct";
 import { MAX_CORRECTION_BYTES, type ItemEditDeps } from "./detail-handlers";
 import { ID, OTHER, storedRow, USER } from "./detail-testing";
@@ -14,8 +20,10 @@ const HOSTILE = "SECRET <script>alert(1)</script>";
 
 type Answer = { data: unknown; error: unknown } | "throws" | "stall";
 type FakeOptions = {
-  /** What correct_item answers. */
-  answer?: Answer;
+  /** What correct_item answers: the same each time, or in turn. */
+  answer?: Answer | Answer[];
+  /** The account's stored key. A made-up one unless set. */
+  keyRow?: { data: unknown; error: unknown };
   /** What each item read returns, in turn: rows, an error, or a stall. */
   reads?: (unknown[] | "error" | "stall")[];
   signedIn?: boolean;
@@ -23,14 +31,51 @@ type FakeOptions = {
   tick?: number;
 };
 
-/** The user's own client, as far as a correction uses it: item reads and one function call, recorded. */
+// The account's made-up key, as the tests' own copy of the sealed format holds it.
+const account = madeUpAccountKey(USER);
+const keyRowOf = ({ kekId, wrapped }: ReturnType<typeof wrapAccountKey>) => ({ data: { kek_id: kekId, wrapped: bytesForDatabase(wrapped) }, error: null });
+const sealed = (field: string, value: string) => asBytea(sealContent(account, `item_content.${field}`, ID, value));
+const sealedTags = (field: string, tags: string[]) => asBytea(sealTags(account, `item_content.${field}`, ID, tags));
+
+/** What one call of `correct_item` would store, opened. */
+function storedBy(args: unknown) {
+  const { p_owner_title_sealed, p_owner_tags_added_sealed, p_owner_tags_removed_sealed, ...rest } = args as Record<string, unknown>;
+  const open = (field: string, value: unknown) => (value === null ? null : openContent(account, `item_content.${field}`, ID, sealedFromDatabase(value)!).toString("utf8"));
+  const list = (field: string, value: unknown) => JSON.parse(open(field, value) ?? "null");
+  return {
+    title: open("owner_title", p_owner_title_sealed),
+    added: list("owner_tags_added", p_owner_tags_added_sealed),
+    removed: list("owner_tags_removed", p_owner_tags_removed_sealed),
+    rest,
+  };
+}
+
+const STAMPS = { updated_at: "2026-12-11T10:00:00.123456+00:00", owner_changed_at: "2026-12-11T10:00:01.654321+00:00" };
+/** A described item whose description, and what the owner changed, are sealed. */
+const sealedItem = (change: Record<string, unknown> = {}, row: Record<string, unknown> = {}) =>
+  storedRow({
+    item_content: {
+      title: null,
+      summary: null,
+      tags: [],
+      extracted_text: null,
+      title_sealed: sealed("title", "Harbour"),
+      summary_sealed: sealed("summary", "A quiet walk"),
+      tags_sealed: sealedTags("tags", ["travel", "coast"]),
+      ...STAMPS,
+      ...change,
+    },
+    ...row,
+  });
+
+/** The user's own client, as far as a correction uses it: item reads, the key's read and the function calls, recorded. */
 function fake(options: FakeOptions = {}) {
   const calls: { name: string; args: unknown; timeout?: number }[] = [];
   const lines: string[] = [];
   const reads = [...(options.reads ?? [[storedRow()], [storedRow({ item_content: { title: "T", summary: null, tags: ["a"], extracted_text: null, owner_title: "New", owner_tags_added: ["b"], owner_tags_removed: ["a"] } })]])];
   let clock = 1000;
   const tick = options.tick ?? 5;
-  const answer = options.answer ?? { data: "saved", error: null };
+  const answers = [options.answer ?? { data: "saved", error: null }].flat();
   const query = {
     select: () => query,
     eq: () => query,
@@ -46,11 +91,21 @@ function fake(options: FakeOptions = {}) {
       return { data: next, error: null };
     },
   };
+  const keyRead = {
+    select: () => keyRead,
+    eq: () => keyRead,
+    abortSignal: () => keyRead,
+    maybeSingle: async () => {
+      calls.push({ name: "key", args: null });
+      return options.keyRow ?? keyRowOf(wrapAccountKey(account));
+    },
+  };
   const supabase = {
-    from: () => query,
+    from: (table: string) => (table === "account_keys" ? keyRead : query),
     rpc: (name: string, args: unknown) => ({
       abortSignal: async () => {
         calls.push({ name, args });
+        const answer = answers.length > 1 ? answers.shift()! : answers[0];
         if (answer === "throws") throw new Error(`network down near ${HOSTILE}`);
         if (answer === "stall") {
           clock += 5000;
@@ -86,24 +141,144 @@ async function whole(response: Response) {
 }
 
 describe("PATCH /api/items/[id]", () => {
-  it("calls correct_item with the change and nothing else, and answers with the item as stored, never cached", async () => {
-    const { deps, calls, lines } = fake();
-    const response = await ask(deps);
+  it("calls correct_item with the change sealed, its words and the stamps it read, and answers with the item as stored, never cached", async () => {
+    const after = sealedItem({ owner_title_sealed: sealed("owner_title", "New"), owner_tags_added_sealed: sealedTags("owner_tags_added", ["b"]), owner_tags_removed_sealed: sealedTags("owner_tags_removed", ["travel", "coast"]) });
+    const { deps, calls, lines } = fake({ reads: [[sealedItem()], [after]] });
+    const response = await ask(deps, { body: JSON.stringify({ title: "New", tagsAdded: ["b"], tagsRemoved: ["coast"] }) });
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     const body = await response.json();
     expect(body).toMatchObject({ result: "saved", owner: USER, item: { id: ID, title: "New", titleChanged: true, tagsChanged: true, tags: ["b"] } });
     // The removed list never leaves the server.
     expect(JSON.stringify(body)).not.toContain("owner_tags_removed");
-    expect(calls.map((call) => call.name)).toEqual(["read", "correct_item", "read"]);
-    expect(calls[1].args).toEqual({ p_item_id: ID, p_title: "New", p_tags_added: ["b"], p_tags_removed: ["a"] });
+    expect(calls.map((call) => call.name)).toEqual(["read", "key", "correct_item", "read"]);
+    const words = [["t", "new"], ["a", "quiet"], ["a", "walk"], ["a", "travel"], ["a", "b"]];
+    expect(storedBy(calls[2].args)).toEqual({
+      title: "New",
+      added: ["b"],
+      removed: ["coast"],
+      rest: {
+        p_item_id: ID,
+        p_head_words: expect.arrayContaining(words.map(([letter, stem]) => fingerprintOf(account, letter, stem))),
+        p_words_version: TOKENIZER_VERSION,
+        p_expected_updated_at: STAMPS.updated_at,
+        p_expected_owner_changed_at: STAMPS.owner_changed_at,
+      },
+    });
+    const sent = (calls[2].args as { p_head_words: number[] }).p_head_words;
+    // Not those of the title and the tag that no longer show.
+    for (const gone of [["t", "harbour"], ["a", "coast"]]) expect(sent).not.toContain(fingerprintOf(account, gone[0], gone[1]));
     expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "items", event: "correct", itemId: ID, kind: "link", outcome: "saved", ms: expect.any(Number) }]);
   });
 
-  it("sends a part that was not changed as null", async () => {
-    const { deps, calls } = fake();
-    await ask(deps, { body: JSON.stringify({ tagsRemoved: ["Ćevapi"] }) });
-    expect(calls[1].args).toEqual({ p_item_id: ID, p_title: null, p_tags_added: null, p_tags_removed: ["Ćevapi"] });
+  // Null is "not changed by the owner", which the item page shows as such.
+  it("sends the whole of what the owner has changed: what was stored, with this change made to it", async () => {
+    const kept = { owner_title_sealed: sealed("owner_title", "Mine"), owner_tags_added_sealed: sealedTags("owner_tags_added", ["a", "b"]), owner_tags_removed_sealed: sealedTags("owner_tags_removed", ["x"]) };
+    const cases: [Record<string, unknown>, Record<string, unknown>, object][] = [
+      [{}, { title: "New" }, { title: "New", added: null, removed: null }],
+      [{}, { tagsRemoved: ["Ćevapi"] }, { title: null, added: [], removed: ["Ćevapi"] }],
+      [kept, { title: "New" }, { title: "New", added: ["a", "b"], removed: ["x"] }],
+      [kept, { tagsAdded: ["c"], tagsRemoved: ["a"] }, { title: "Mine", added: ["b", "c"], removed: ["a", "x"] }],
+    ];
+    for (const [stored, change, wanted] of cases) {
+      const { deps, calls } = fake({ reads: [[sealedItem(stored)], [sealedItem()]] });
+      await ask(deps, { body: JSON.stringify(change) });
+      expect(storedBy(calls[2].args)).toMatchObject(wanted);
+    }
+  });
+
+  it("sends null stamps for an item with no content row", async () => {
+    const { deps, calls } = fake({ reads: [[storedRow({ item_content: null })], [sealedItem()]] });
+    await ask(deps);
+    expect(calls[2].args).toMatchObject({ p_expected_updated_at: null, p_expected_owner_changed_at: null });
+  });
+
+  it("sends only the owner's words for an item marked don't analyze, whose description is not shown", async () => {
+    const { deps, calls } = fake({ reads: [[sealedItem({}, { skip_ai: true })], [sealedItem()]] });
+    await ask(deps, { body: JSON.stringify({ tagsAdded: ["b"] }) });
+    expect((calls[2].args as { p_head_words: number[] }).p_head_words).toEqual([fingerprintOf(account, "a", "b")]);
+  });
+
+  it("makes the change again to what the item holds now, when it changed since it was read", async () => {
+    const anotherTab = { ...STAMPS, owner_changed_at: "2026-12-11T10:00:02.000001+00:00", owner_tags_added_sealed: sealedTags("owner_tags_added", ["theirs"]), owner_tags_removed_sealed: sealedTags("owner_tags_removed", []) };
+    const { deps, calls } = fake({ reads: [[sealedItem()], [sealedItem(anotherTab)], [sealedItem(anotherTab)]], answer: [{ data: "changed", error: null }, { data: "saved", error: null }] });
+    expect((await ask(deps, { body: JSON.stringify({ tagsAdded: ["mine"] }) })).status).toBe(200);
+    // The account's key is read once.
+    expect(calls.map((call) => call.name)).toEqual(["read", "key", "correct_item", "read", "correct_item", "read"]);
+    expect(storedBy(calls[2].args)).toMatchObject({ added: ["mine"], rest: { p_expected_owner_changed_at: STAMPS.owner_changed_at } });
+    expect(storedBy(calls[4].args)).toMatchObject({ added: ["theirs", "mine"], rest: { p_expected_owner_changed_at: anotherTab.owner_changed_at } });
+  });
+
+  it("gives up after three tries, with a server error", async () => {
+    const { deps, calls, lines } = fake({ reads: Array(4).fill([sealedItem()]), answer: { data: "changed", error: null } });
+    expect((await ask(deps)).status).toBe(500);
+    expect(calls.filter((call) => call.name === "correct_item")).toHaveLength(3);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["changed"]);
+  });
+
+  it("answers the not-found reply when the item is deleted between two tries", async () => {
+    const { deps } = fake({ reads: [[sealedItem()], []], answer: { data: "changed", error: null } });
+    expect((await ask(deps)).status).toBe(404);
+  });
+
+  it("refuses a 21st added tag, as the database did, and writes nothing", async () => {
+    const full = { owner_tags_added_sealed: sealedTags("owner_tags_added", Array.from({ length: 20 }, (_, at) => `t${at}`)), owner_tags_removed_sealed: sealedTags("owner_tags_removed", []) };
+    const { deps, calls } = fake({ reads: [[sealedItem(full)]] });
+    const response = await ask(deps, { body: JSON.stringify({ tagsAdded: ["last"] }) });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe("invalid_correction");
+    expect(calls.map((call) => call.name)).toEqual(["read", "key"]);
+    const { deps: swap } = fake({ reads: [[sealedItem(full)], [sealedItem(full)]] });
+    expect((await ask(swap, { body: JSON.stringify({ tagsAdded: ["last"], tagsRemoved: ["t0"] }) })).status).toBe(200);
+  });
+
+  // The database can't check sealed values: these rules are the only ones.
+  it("refuses every title and tag that breaks a rule, before the key is read or anything is written", async () => {
+    const cases = [
+      ...REFUSED_TITLES.map(([name, title]) => [name, { title }, "invalid_title"] as const),
+      ...REFUSED_TAGS.map(([name, tag]) => [name, { tagsAdded: [tag] }, "invalid_tags"] as const),
+    ];
+    expect(cases.length).toBeGreaterThan(30);
+    for (const [name, body, code] of cases) {
+      const { deps, calls } = fake();
+      const response = await ask(deps, { body: JSON.stringify(body) });
+      expect([response.status, (await response.json()).error], name).toEqual([400, code]);
+      expect(calls.map((call) => call.name), name).toEqual(["read"]);
+    }
+  });
+
+  const other = wrapAccountKey(madeUpAccountKey(OTHER));
+  it.each([
+    ["is another account's, or was planted", keyRowOf(other), "account_key"],
+    ["is not a key", { data: { kek_id: "k0", wrapped: "\\x00" }, error: null }, "account_key"],
+    ["can't be read", { data: null, error: { message: HOSTILE } }, "server_error"],
+  ])("answers 500 and writes nothing when the account's key %s", async (_what, keyRow, outcome) => {
+    const { deps, calls, lines } = fake({ keyRow });
+    const response = await ask(deps);
+    expect([response.status, (await response.json()).error]).toEqual([500, "server_error"]);
+    expect(calls.map((call) => call.name)).toEqual(["read", "key"]);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual([outcome]);
+  });
+
+  it.each(wrongMainKeys())("answers 500 and writes nothing with $name", async ({ settings }) => {
+    const { deps, calls, lines } = fake();
+    expect((await withMainKey(settings, () => ask(deps))).status).toBe(500);
+    expect(calls.map((call) => call.name)).toEqual(["read"]);
+    expect(lines.map((line) => JSON.parse(line).outcome)).toEqual(["content_key"]);
+  });
+
+  it.each([
+    ["the owner's title", { owner_title_sealed: sealed("title", "sealed for another column") }],
+    ["the owner's added tags", { owner_tags_added_sealed: sealedTags("owner_tags_removed", ["x"]) }],
+    ["the description", { summary_sealed: "\\x01" + "00".repeat(40) }],
+  ])("answers 500 and writes nothing when %s won't open", async (_what, change) => {
+    const { deps, calls, lines } = fake({ reads: [[sealedItem(change)]] });
+    expect((await ask(deps)).status).toBe(500);
+    expect(calls.map((call) => call.name)).toEqual(["read", "key"]);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([
+      { source: "content", event: "unreadable", itemId: ID, code: "unreadable" },
+      expect.objectContaining({ source: "items", event: "correct", itemId: ID, outcome: "unreadable" }),
+    ]);
   });
 
   it("answers the signed-out reply and reads nothing when there is no session", async () => {

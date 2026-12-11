@@ -6,10 +6,13 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { AiCallError } from "@/lib/ai/errors";
 import type { Line } from "@/lib/budget/lines";
 
+import { AccountKeyError, ContentKeyError } from "@/lib/crypto";
+
 import { CEILING_UNKNOWN_HOLD_SECONDS } from "./enrich";
 import type { Enricher } from "./enrichers/types";
-import type { ClaimedJob, JobRelease, JobResult, Queue, TokenUsage } from "./queue";
+import { MAX_SKIPPED_USERS, QueueError, type ClaimedJob, type JobRelease, type JobResult, type Queue, type TokenUsage } from "./queue";
 import { runWorker } from "./run";
+import { madeUpKey } from "./testing";
 
 // USE-38: the daily AI ceiling, one for each user, and AI credit that has run
 // out, as the worker meets them. Since USE-69 a job held at the ceiling keeps
@@ -48,6 +51,7 @@ function ceilingQueue(owners: string[], answer: (userId: string, nth: number) =>
   const credits: CreditState[] = [];
   const claims: { skipUsers: string[]; taken: ClaimedJob[] }[] = [];
   const queue: Queue = {
+    accountKey: madeUpKey,
     async claimJobs({ limit, skipUsers }) {
       const taken = pending.filter((job) => !skipUsers.includes(job.userId)).slice(0, limit);
       for (const job of taken) pending.splice(pending.indexOf(job), 1);
@@ -233,6 +237,64 @@ describe("one user's ceiling and another user", () => {
       { code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0, ...NO_TOKENS },
       { code: "ai_ceiling_user", giveBackAttempt: true, notBeforeSeconds: 0, ...NO_TOKENS },
     ]);
+  });
+});
+
+// USE-137: what a job stores is sealed with its account's key.
+describe("an account whose content key won't open", () => {
+  const refusing = (memory: ReturnType<typeof ceilingQueue>, error: Error) => {
+    memory.queue.accountKey = async (job) => {
+      if (job.userId === ALICE) throw error;
+      return madeUpKey(job);
+    };
+  };
+
+  it.each([
+    ["planted, or wrapped with another key", new AccountKeyError("unwrap_failed")],
+    ["no row at all", new AccountKeyError("malformed_row")],
+    ["the main key refused since the run began", new ContentKeyError("missing")],
+  ])("is held with its attempt, before anything is fetched or paid for, and left out of the run; others go on (%s)", async (_what, error) => {
+    const memory = ceilingQueue([ALICE, BOB, ALICE, BOB], () => "open");
+    refusing(memory, error);
+    const { result, enriched, calls, lines } = await run(memory, { runConcurrency: 2 });
+
+    expect(memory.releases.map(({ job, release }) => ({ id: job.jobId, ...release }))).toEqual([{ id: uuid(0), code: "account_key", giveBackAttempt: true, notBeforeSeconds: 0, ...NO_TOKENS }]);
+    expect(memory.claims.map((claim) => claim.skipUsers)).toEqual([[], [ALICE], [ALICE]]);
+    expect(memory.unclaimed.map((job) => job.jobId)).toEqual([uuid(2)]);
+    // Only Bob's two items were read or described.
+    expect(enriched).toEqual([uuid(101), uuid(103)]);
+    expect(calls).toEqual({ describe: 2, embed: 2 });
+    expect(memory.completed.map(({ job }) => job.jobId)).toEqual([uuid(1), uuid(3)]);
+    expect(result).toMatchObject({ status: "ok", claimed: 3, done: 2, released: 1 });
+    expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", jobId: uuid(0), outcome: "released", errorCode: "account_key" }));
+  });
+
+  it("waits for the next UTC day when the run's list has no room for the account", async () => {
+    const crowd = Array.from({ length: MAX_SKIPPED_USERS }, (_, n) => uuid(1000 + n));
+    const memory = ceilingQueue([...crowd, ALICE], (user) => (user === ALICE ? "open" : "user"));
+    refusing(memory, new AccountKeyError("unwrap_failed"));
+    await run(memory, { runConcurrency: 4 });
+    expect(memory.releases.at(-1)).toMatchObject({ job: { userId: ALICE }, release: { code: "account_key", giveBackAttempt: true, nextUtcDay: true } });
+  });
+
+  it("is a failed attempt when the key could not be read: the database is at fault, not the key", async () => {
+    const memory = ceilingQueue([ALICE], () => "open");
+    const failures: string[] = [];
+    memory.queue.failJob = async (_job, failure) => (failures.push(failure.code), "retry");
+    refusing(memory, new QueueError("account_key"));
+    const { enriched } = await run(memory);
+    expect([failures, memory.releases, enriched]).toEqual([["database_error"], [], []]);
+  });
+
+  it("is not asked for by a job that stores nothing: one marked don't analyze, or held at the ceiling", async () => {
+    const memory = ceilingQueue([ALICE, BOB], () => "user");
+    let asked = 0;
+    memory.queue.accountKey = async (job) => (asked++, madeUpKey(job));
+    const load = memory.queue.loadItem;
+    memory.queue.loadItem = async (job) => ({ ...(await load(job))!, skipAi: job.userId === ALICE });
+    const { result } = await run(memory);
+    expect(result).toMatchObject({ claimed: 2, done: 1, released: 1 });
+    expect(asked).toBe(0);
   });
 });
 

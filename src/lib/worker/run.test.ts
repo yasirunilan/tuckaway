@@ -8,7 +8,9 @@ import { maxDuration as workerMaxDuration } from "@/app/api/worker/run/route";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { AiCallError } from "@/lib/ai/errors";
+import { AccountKey } from "@/lib/crypto";
 
+import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
 import { EMBED_JOB_TIMEOUT_MS } from "./embed-only";
 import { cameraPng, PNG_SAMPLE } from "./enrichers/image-samples";
 import {
@@ -28,6 +30,7 @@ import {
   type WorkerItem,
 } from "./queue";
 import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_EMBED_ONLY_PER_RUN, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
+import { madeUpKey } from "./testing";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(999);
@@ -49,6 +52,7 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
   const releases: { job: ClaimedJob; release: JobRelease }[] = [];
   let claims = 0;
   const queue: Queue = {
+    accountKey: madeUpKey,
     async claimJobs({ limit }) {
       claims++;
       return pending.splice(0, limit);
@@ -348,7 +352,7 @@ describe("runWorker", () => {
     expect(describes).toBe(1);
     expect(memory.failures).toEqual([]);
     expect(memory.completed[0].result).toEqual({
-      content: { title: "T", summary: "S", itemType: "note", tags: ["a"], extractedText: null, model: "test/describe", finalUrl: null },
+      content: { key: expect.any(AccountKey), item: expect.objectContaining({ userNote: "one", sourceUrl: null }), title: "T", summary: "S", itemType: "note", tags: ["a"], extractedText: null, model: "test/describe", finalUrl: null },
       embedding: null,
       aiInputTokens: 10,
       aiOutputTokens: 5,
@@ -958,6 +962,19 @@ describe("the sweep of unconfirmed uploads in a run (USE-28)", () => {
     const result = await runWorker({ ...workerDeps, orphans: orphans.queue });
     expect(result).toMatchObject({ status: "ai_config", claimed: 0, orphansRemoved: 2 });
     expect(memory.claims()).toBe(0);
+  });
+
+  // USE-137: without the main key nothing could be stored, so no job may lose
+  // an attempt to it. Cleaning stored images and the sweep need no key.
+  it.each(wrongMainKeys())("claims no job, and still cleans and sweeps, with $name", async ({ settings }) => {
+    const memory = memoryQueue(["one"]);
+    const cleanups = memoryCleanups(2);
+    const orphans = memoryOrphans(2);
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await withMainKey(settings, () => runWorker({ ...workerDeps, cleanups: cleanups.queue, orphans: orphans.queue }));
+    expect(result).toMatchObject({ status: "content_key", claimed: 0, cleaned: 2, orphansRemoved: 2 });
+    expect(memory.claims()).toBe(0);
+    expect(lines).toContainEqual(expect.objectContaining({ event: "run_finished", outcome: "content_key" }));
   });
 
   it("waits for a slow removal before the run ends", async () => {

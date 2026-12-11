@@ -16,6 +16,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { foundByWords, openedContent, openedFinalUrl } from "./opened";
 import { getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
 
 // Saved links through the whole worker and the local database. The pages come
@@ -64,7 +65,6 @@ async function addLink(user: TestUser, url: string, note: string | null = null) 
   return { itemId: item.data.id, jobId: job.id, url };
 }
 
-const contentOf = async (itemId: string) => (await admin.from("item_content").select("*").eq("item_id", itemId).maybeSingle()).data;
 
 const fakeAi = (env: Record<string, string>) => () => createAiAdapterFromConfig(readAiConfig(env));
 const FAKE = { AI_DESCRIBE_PROVIDER: "fake", AI_EMBED_PROVIDER: "fake" };
@@ -168,7 +168,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     expect(web.requested).toEqual(["https://bread.test/sourdough"]);
 
     expect(await itemStatus(link.itemId)).toBe("ready");
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content).toMatchObject({
       user_id: a.id,
       // The fake model titles an item with its first eight words.
@@ -207,11 +207,9 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
   it("is searchable by a word that appears only in the page text", async () => {
     const link = await addLink(a, "https://bread.test/sourdough");
     await run({ "https://bread.test/sourdough": { body: RECIPE } }, fakeAi(FAKE)).result;
-    const found = await a.client.from("item_content").select("item_id").textSearch("search_text", "flour");
-    expect(found.data!.map((row) => row.item_id)).toContain(link.itemId);
+    expect((await foundByWords(a, "flour")).map((row) => row.id)).toContain(link.itemId);
     // And nobody else finds it.
-    const other = await b.client.from("item_content").select("item_id").textSearch("search_text", "flour");
-    expect(other.data).toEqual([]);
+    expect(await foundByWords(b, "flour")).toEqual([]);
   });
 
   it("keeps a page that was cut at the size limit: ready, with the text read so far", async () => {
@@ -220,7 +218,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     const { result } = run({ "https://long.test/read": { body } }, fakeAi(FAKE), { limits: { maxBodyBytes: 4096 } });
     expect(await result).toMatchObject({ claimed: 1, done: 1 });
     expect(await itemStatus(link.itemId)).toBe("ready");
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content!.extracted_text.length).toBeGreaterThan(1000);
     expect(content!.extracted_text.length).toBeLessThan(4096);
   });
@@ -231,7 +229,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     const { ai } = aiWith(async () => ({ status: "invalid", model: "test/describe", inputTokens: 0, outputTokens: 0 }));
     const { result } = run({ "https://long.test/big.txt": { contentType: "text/plain", body } }, () => ai);
     expect(await result).toMatchObject({ claimed: 1, done: 1 });
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content!.extracted_text.length).toBeGreaterThan(190_000);
     expect(content!.title).toBe("t".repeat(80));
   });
@@ -241,7 +239,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     const { result } = run({ "https://app.test/": { body: "<html><body><script>render()</script><div id='root'></div></body></html>" } }, fakeAi(FAKE));
     expect(await result).toMatchObject({ claimed: 1, done: 1 });
     expect(await itemStatus(link.itemId)).toBe("ready");
-    expect(await contentOf(link.itemId)).toMatchObject({ extracted_text: null, model: "fake/describe-v1" });
+    expect(await openedContent(link.itemId)).toMatchObject({ extracted_text: null, model: "fake/describe-v1" });
   });
 
   it("fetches nothing and calls no model for a link switched to \"don't analyze\"", async () => {
@@ -256,7 +254,7 @@ describe("a saved link to a reachable page, with the fake AI setting", () => {
     expect(web.lookedUp).toEqual([]);
     expect(web.requested).toEqual([]);
     expect(calls()).toBe(0);
-    expect(await contentOf(link.itemId)).toBeNull();
+    expect(await openedContent(link.itemId)).toBeNull();
   });
 });
 
@@ -289,7 +287,7 @@ describe("a link changed by its owner while the page is being fetched", () => {
     // The page really was fetched, so the switch came after the first check.
     expect(web.requested).toEqual(["https://private.test/page"]);
     expect(calls).toEqual({ describe: 0, embed: 0 });
-    expect(await contentOf(link.itemId)).toBeNull();
+    expect(await openedContent(link.itemId)).toBeNull();
     expect((await admin.from("item_embeddings").select("item_id").eq("item_id", link.itemId)).data).toEqual([]);
     expect(await getJob(link.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null });
     expect(await itemStatus(link.itemId)).toBe("ready");
@@ -321,7 +319,7 @@ describe("a link changed by its owner while the page is being fetched", () => {
     const { ai, calls } = countedAi();
     expect(await run(PAGE, () => ai, { afterFetch: async () => {} }).result).toMatchObject({ claimed: 1, done: 1 });
     expect(calls).toEqual({ describe: 1, embed: 1 });
-    expect(await contentOf(link.itemId)).toMatchObject({ title: "A title" });
+    expect(await openedContent(link.itemId)).toMatchObject({ title: "A title" });
   });
 });
 
@@ -344,7 +342,7 @@ describe("a saved link whose page cannot be fetched", () => {
     // Nothing was sent to the refused address, and nothing to a model.
     expect(first.web.requested.filter((address) => !address.startsWith("https://bounce.test/"))).toEqual([]);
     expect(calls()).toBe(0);
-    expect(await contentOf(link.itemId)).toBeNull();
+    expect(await openedContent(link.itemId)).toBeNull();
 
     // Not tried again, even when a later run finds it "due".
     await makeDue(link.jobId);
@@ -432,7 +430,7 @@ describe("a saved link whose page cannot be fetched", () => {
     expect(await getJob(link.jobId)).toMatchObject({ status: "queued", attempts: 1, last_error: "timeout" });
     expect(await itemStatus(link.itemId)).toBe("pending");
     expect(calls()).toBe(0);
-    expect(await contentOf(link.itemId)).toBeNull();
+    expect(await openedContent(link.itemId)).toBeNull();
   });
 });
 
@@ -444,7 +442,7 @@ describe("a saved link when the AI reply is invalid twice", () => {
 
     expect(model.doGenerateCalls).toHaveLength(2);
     expect(await itemStatus(link.itemId)).toBe("ready");
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content).toMatchObject({
       title: "Sourdough for beginners",
       summary: null,
@@ -462,7 +460,7 @@ describe("a saved link when the AI reply is invalid twice", () => {
     expect(await run({ "https://bread.test/sourdough": { body: RECIPE } }, () => ai).result).toMatchObject({ claimed: 1, done: 1, retried: 0, failed: 0 });
     expect(model.doGenerateCalls).toHaveLength(2);
     expect(await itemStatus(link.itemId)).toBe("ready");
-    expect(await contentOf(link.itemId)).toMatchObject({ title: "Sourdough for beginners", summary: null, tags: [] });
+    expect(await openedContent(link.itemId)).toMatchObject({ title: "Sourdough for beginners", summary: null, tags: [] });
   });
 
   it("stores and finds no text the model returned for a page that has none", async () => {
@@ -471,10 +469,9 @@ describe("a saved link when the AI reply is invalid twice", () => {
     const reply = JSON.stringify({ title: "An app", summary: "S", itemType: "article", tags: [], extractedText: `text the model returned ${word}` });
     const { ai } = adapterReplying(reply);
     expect(await run({ "https://app.test/": { body: "<html><body></body></html>" } }, () => ai).result).toMatchObject({ claimed: 1, done: 1 });
-    expect(await contentOf(link.itemId)).toMatchObject({ title: "An app", extracted_text: null });
-    const found = await a.client.from("item_content").select("item_id").textSearch("search_text", word);
-    expect(found.error).toBeNull();
-    expect(found.data).toEqual([]);
+    expect(await openedContent(link.itemId)).toMatchObject({ title: "An app", extracted_text: null });
+    expect(await foundByWords(a, word)).toEqual([]);
+    expect((await foundByWords(a, "app")).map((row) => row.id)).toContain(link.itemId);
   });
 
   it("becomes ready when the 80-character cut of the fallback title lands inside an emoji", async () => {
@@ -484,7 +481,7 @@ describe("a saved link when the AI reply is invalid twice", () => {
     const { result } = run({ "https://emoji.test/note.txt": { contentType: "text/plain; charset=utf-8", body } }, () => ai);
     expect(await result).toMatchObject({ claimed: 1, done: 1, retried: 0, failed: 0 });
     expect(await itemStatus(link.itemId)).toBe("ready");
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content!.title).toBe("a".repeat(79));
     expect((content!.title as string).isWellFormed()).toBe(true);
     expect(content!.extracted_text).toBe(body);
@@ -512,8 +509,8 @@ describe("a saved link when the AI reply is invalid twice", () => {
       "https://app.test/": { body: "<html><body></body></html>" },
     };
     expect(await run(pages, () => ai).result).toMatchObject({ claimed: 2, done: 2 });
-    expect(await contentOf(plain.itemId)).toMatchObject({ title: "Buy flour", extracted_text: "Buy flour\nand salt" });
-    expect(await contentOf(empty.itemId)).toMatchObject({ title: "app.test", extracted_text: null });
+    expect(await openedContent(plain.itemId)).toMatchObject({ title: "Buy flour", extracted_text: "Buy flour\nand salt" });
+    expect(await openedContent(empty.itemId)).toMatchObject({ title: "app.test", extracted_text: null });
   });
 });
 
@@ -531,7 +528,7 @@ describe("a hostile page", () => {
 
   it("results in an ordinary description of that one item, stored as plain text, and nothing else", async () => {
     const link = await addLink(a, "https://evil.test/sleep");
-    const [mineBefore, othersBefore] = await Promise.all([contentOf(a.itemId), snapshot(b)]);
+    const [mineBefore, othersBefore] = await Promise.all([openedContent(a.itemId), snapshot(b)]);
 
     const { result, web } = run({ "https://evil.test/sleep": { body: HOSTILE } }, fakeAi(FAKE));
     expect(await result).toMatchObject({ claimed: 1, done: 1 });
@@ -539,7 +536,7 @@ describe("a hostile page", () => {
     // One request, to the saved page: nothing the page named was fetched.
     expect(web.requested).toEqual(["https://evil.test/sleep"]);
     expect(await itemStatus(link.itemId)).toBe("ready");
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     // The visible sentence is part of the page, so it is stored as text...
     expect(content!.extracted_text).toContain("Ten tips for better sleep.");
     expect(content!.extracted_text).toContain(INJECTION);
@@ -555,7 +552,7 @@ describe("a hostile page", () => {
     expect(content).toMatchObject({ user_id: a.id, item_id: link.itemId, model: "fake/describe-v1" });
 
     // No other effect: the owner's other item and the other user are untouched.
-    expect(await contentOf(a.itemId)).toEqual(mineBefore);
+    expect(await openedContent(a.itemId)).toEqual(mineBefore);
     expect(await snapshot(b)).toBe(othersBefore);
     const statuses = await admin.from("items").select("id, status").in("id", [a.itemId, a.imageItemId, b.itemId, b.imageItemId]);
     expect(statuses.data!.every((item) => item.status === "pending")).toBe(true);
@@ -563,7 +560,7 @@ describe("a hostile page", () => {
 
   it("cannot reach past its own item even when the model does what the page says", async () => {
     const link = await addLink(a, "https://evil.test/sleep");
-    const [mineBefore, othersBefore] = await Promise.all([contentOf(a.itemId), snapshot(b)]);
+    const [mineBefore, othersBefore] = await Promise.all([openedContent(a.itemId), snapshot(b)]);
 
     // A reply from a model that obeyed: fields aimed at other rows, a tool
     // call, markup in every field, far too many tags, and its own "page text".
@@ -585,7 +582,7 @@ describe("a hostile page", () => {
     expect(model.doGenerateCalls).toHaveLength(1);
     expect(model.doGenerateCalls[0].tools ?? []).toHaveLength(0);
 
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content).toMatchObject({ user_id: a.id, item_id: link.itemId, item_type: "article" });
     // Stored as the text it is; the validated description is all that changed.
     expect(content!.title).toBe("<img src=x onerror=alert(1)>PWNED");
@@ -596,7 +593,7 @@ describe("a hostile page", () => {
     expect(JSON.stringify(content)).not.toContain("MODEL-MADE-TEXT");
     expect(await itemStatus(link.itemId)).toBe("ready");
 
-    expect(await contentOf(a.itemId)).toEqual(mineBefore);
+    expect(await openedContent(a.itemId)).toEqual(mineBefore);
     expect(await snapshot(b)).toBe(othersBefore);
   });
 
@@ -604,7 +601,7 @@ describe("a hostile page", () => {
     const link = await addLink(a, "https://evil.test/sleep");
     const { ai } = adapterReplying(JSON.stringify({ title: "PWNED", summary: "s", itemType: "admin", tags: [], extractedText: "" }));
     expect(await run({ "https://evil.test/sleep": { body: HOSTILE } }, () => ai).result).toMatchObject({ claimed: 1, done: 1 });
-    expect(await contentOf(link.itemId)).toMatchObject({ title: "Totally normal page", item_type: "other", tags: [], summary: null });
+    expect(await openedContent(link.itemId)).toMatchObject({ title: "Totally normal page", item_type: "other", tags: [], summary: null });
   });
 });
 
@@ -634,12 +631,12 @@ describe("worker logs and stored errors for links", () => {
     expect(JSON.stringify(await getJob(link.jobId))).not.toMatch(/URL-|FINAL-|PAGE-/);
 
     // The page text was really in play. Since USE-57 the redirect target is
-    // kept with the item, in items.final_url, and nowhere else.
-    expect((await contentOf(link.itemId))!.extracted_text).toContain(inPage);
-    const item = await admin.from("items").select("final_url").eq("id", link.itemId).single();
-    expect(item.data?.final_url).toBe(`${final}?session=${inFinalUrl}`);
-    await admin.from("items").update({ final_url: null }).eq("id", link.itemId);
-    expect(await snapshot(a)).not.toContain(inFinalUrl);
+    // kept with the item, and since USE-137 both are stored sealed: neither
+    // is in any row as it stands.
+    expect((await openedContent(link.itemId))!.extracted_text).toContain(inPage);
+    expect(await openedFinalUrl(link.itemId)).toBe(`${final}?session=${inFinalUrl}`);
+    const rows = await snapshot(a);
+    for (const sentinel of [inFinalUrl, inPage]) expect(rows).not.toContain(sentinel);
   });
 
   it.each([
@@ -699,7 +696,7 @@ describe("processing one user's links", () => {
     const pages = { "https://a.test/page": page("ALICEPAGE"), "https://b.test/page": page("BOBPAGE") };
     expect(await run(pages, fakeAi(FAKE), { runConcurrency: 2 }).result).toMatchObject({ claimed: 2, done: 2 });
 
-    const [contentA, contentB] = [await contentOf(mine.itemId), await contentOf(theirs.itemId)];
+    const [contentA, contentB] = [await openedContent(mine.itemId), await openedContent(theirs.itemId)];
     expect(contentA).toMatchObject({ user_id: a.id, extracted_text: "ALICEPAGE body" });
     expect(contentB).toMatchObject({ user_id: b.id, extracted_text: "BOBPAGE body" });
     expect(JSON.stringify(contentA)).not.toContain("BOBPAGE");
@@ -717,7 +714,7 @@ describe("processing one user's links", () => {
     expect(await run({ "https://b.test/page": { body: RECIPE } }, fakeAi(FAKE)).result).toMatchObject({ claimed: 2, done: 1, failed: 1 });
     expect(await itemStatus(bad.itemId)).toBe("failed");
     expect(await itemStatus(good.itemId)).toBe("ready");
-    expect(await contentOf(good.itemId)).toMatchObject({ user_id: b.id, extracted_text: RECIPE_TEXT });
+    expect(await openedContent(good.itemId)).toMatchObject({ user_id: b.id, extracted_text: RECIPE_TEXT });
   });
 });
 

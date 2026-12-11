@@ -46,7 +46,7 @@ describe("complete_enrich_job and \"don't analyze\"", () => {
   it("stores a description and a vector when the switch is off (so the next test means something)", async () => {
     const note = await addNote(a, "analyze me");
     const [job] = await claim();
-    expect((await admin.rpc("complete_enrich_job", completeArgs(job))).data).toBe(true);
+    expect((await admin.rpc("complete_enrich_job", completeArgs(job))).data).toBe("done");
     const rows = await stored(note.itemId);
     expect(rows.content).toHaveLength(1);
     expect(rows.vectors).toHaveLength(1);
@@ -61,7 +61,7 @@ describe("complete_enrich_job and \"don't analyze\"", () => {
     // The worker still passes a full result, as it would if it had not noticed.
     const { data, error } = await admin.rpc("complete_enrich_job", completeArgs(job));
     expect(error).toBeNull();
-    expect(data).toBe(true);
+    expect(data).toBe("done");
 
     expect(await stored(note.itemId)).toEqual({ content: [], vectors: [] });
     expect(await itemStatus(note.itemId)).toBe("ready");

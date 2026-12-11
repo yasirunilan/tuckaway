@@ -7,21 +7,25 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { fakeEmbedding } from "@/lib/ai/fake";
+import { openAccountKey } from "@/lib/crypto";
 import type { ExportRow } from "@/lib/export/record";
+import { effectiveTags } from "@/lib/items/corrections";
 import type { ItemDetail } from "@/lib/items/detail";
 import type { ListItem } from "@/lib/items/summary";
+import { headWords, ownWords, textWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { withMainKey } from "../content-key-env";
-import { asBytea, madeUpAccountKey, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
+import { asBytea, madeUpAccountKey, openContent, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createAccount, deleteAccount, PNG, signInWithCode, type TestUser } from "./helpers";
 
 // Reading content stored sealed (USE-136, decisions 125 and 128, threats 221
 // and 222): every read path, through the real proxy and route handlers and
 // the pages' own loaders, with real session cookies, against the local
-// stack. Rows are planted as the database owner, as USE-137 will write them,
+// stack. Rows are planted as the database owner, as USE-137 writes them,
 // with the tests' own copy of the format (tests/sealed.ts) and made-up keys
 // under the run's made-up main key. Nothing is sealed by the app here.
 //
@@ -117,10 +121,11 @@ const ALL_FIELDS = Object.keys(FIELDS) as Field[];
 type Content = { kind: "link" | "note" | "image"; model?: string; skipAi?: boolean; status?: "ready" | "pending" | "failed"; meaning?: string } & Partial<Record<Field, string | string[]>>;
 
 /**
- * Plant one item of `owner`'s, as USE-137 will store it: each field of
- * `sealed` in its sealed column, sealed with the owner's key for its own
- * field and the item's id, the others readable. `meaning`: a vector for
- * search by meaning, from the fake model.
+ * Plant one item of `owner`'s, as USE-137 stores it: each field of `sealed`
+ * in its sealed column, sealed with the owner's key for its own field and
+ * the item's id, the others readable, and its words as fingerprints made
+ * with that key, whichever form it is in. `meaning`: a vector for search by
+ * meaning, from the fake model.
  */
 async function plant(owner: Account, content: Content, sealed: readonly Field[] | "all" = []): Promise<string> {
   const id = randomUUID();
@@ -138,6 +143,15 @@ async function plant(owner: Account, content: Content, sealed: readonly Field[] 
     if (!isSealed(field)) target[column] = value;
     else target[`${column}_sealed`] = list ? sealTags(owner.key, `${table}.${column}`, id, value as string[]) : sealContent(owner.key, `${table}.${column}`, id, value as string);
   }
+  const app = openAccountKey(owner.id, wrapAccountKey(owner.key));
+  const text = (field: Field) => (content[field] as string | undefined) ?? null;
+  const tags = (field: Field) => (content[field] as string[] | undefined) ?? null;
+  Object.assign(items, { own_words: ownWords(app, { note: text("note"), sourceUrl: text("url"), finalUrl: text("finalUrl") }), words_version: TOKENIZER_VERSION });
+  Object.assign(stored, {
+    head_words: headWords(app, { title: text("ownerTitle") ?? text("title"), summary: text("summary"), tags: effectiveTags(tags("tags"), tags("added"), tags("removed")) }),
+    text_words: textWords(app, text("text")),
+    words_version: TOKENIZER_VERSION,
+  });
   if (content.model) stored.model = content.model;
   if (["ownerTitle", "added", "removed"].some((field) => content[field as Field] !== undefined)) stored.owner_changed_at = new Date();
   await sql.begin(async (tx) => {
@@ -427,7 +441,7 @@ describe("an item stored sealed shows exactly as the same item stored readable (
     expect(contentLines().filter((line) => pairs.includes(line.itemId as string))).toEqual([]);
   });
 
-  it("in search: found by meaning alike, and by a field still readable", async () => {
+  it("in search: found by meaning alike, and by words alike", async () => {
     process.env.AI_EMBED_PROVIDER = "fake";
     const byMeaning = await search(a, "quokka lantern");
     for (const [, plain, sealed] of PAIRS.slice(0, 2)) {
@@ -435,7 +449,7 @@ describe("an item stored sealed shows exactly as the same item stored readable (
       for (const key of ["title", "site", "kind", "status", "notAnalyzed", "unreadable", "titleFrom"] as const) expect(two[key], key).toEqual(one[key]);
     }
     delete process.env.AI_EMBED_PROVIDER;
-    // Still found by their readable note and summary: the match is the same too.
+    // By a word of the note and of the summary: the match is the same too.
     for (const [query, plain, sealed] of [
       ["pelican", "readableDescribed", "sealedDescription"],
       ["walrus", "readableOwned", "sealedOwned"],
@@ -542,6 +556,10 @@ describe("a value copied from account B's row into account A's row (USE-136, cro
     const found = JSON.parse(searchText).items as Found[];
     // B's own item has the same meaning; A never gets it.
     expect(found.map((row) => row.id)).not.toContain(bItem);
+    // Nor by B's words, though A's rows hold B's sealed values.
+    delete process.env.AI_EMBED_PROVIDER;
+    expect(await search(a, "marker")).toEqual([]);
+    expect((await search(b, "marker")).map((row) => row.id)).toEqual([bItem]);
     for (const name of COPIED_SHOWN_IN_LISTS) expectUnreadableRow(by(found, ids[name]));
     for (const name of COPIED_NOT_IN_LISTS) expect(by(found, ids[name]).unreadable).toBe(false);
 
@@ -578,7 +596,7 @@ describe("a value copied from account B's row into account A's row (USE-136, cro
       expect(await stored(ids[name])).toBe(before);
     }
     const lines = logged.filter((line) => line.includes('"event":"correct"')).map((line) => JSON.parse(line));
-    expect(lines.map((line) => line.outcome)).toEqual(COPIED.map(() => "sealed"));
+    expect(lines.map((line) => line.outcome)).toEqual(COPIED.map(() => "unreadable"));
   });
 
   it("still shows B its own item whole, so the test above cannot pass on an empty database", async () => {
@@ -767,8 +785,13 @@ describe("the account's key is read once per request, however many sealed items 
     for (const [read, rowsOf] of reads) {
       asked = [];
       const rows = await rowsOf();
-      // All four sealed rows were in the one reply, so once is once for all of them.
-      expect(rows.map((row) => row.id).sort(), read).toEqual([...sealed].sort());
+      // All four sealed rows were in the one reply, so once is once for all
+      // of them. A search needs the key before it can look (USE-137).
+      expect(rows.map((row) => row.id).sort(), read).toEqual(read === "search" && !keyed ? [] : [...sealed].sort());
+      if (rows.length === 0) {
+        expect(keyReads(), read).toBe(1);
+        continue;
+      }
       expect(new Set(rows.map((row) => row.unreadable)), read).toEqual(new Set([!keyed]));
       expect(keyReads(), read).toBe(1);
     }
@@ -781,9 +804,9 @@ describe("the account's key is read once per request, however many sealed items 
 });
 
 describe("reads of plain items make no key and ask for none (USE-136)", () => {
-  it("home, search, the item page and the export work as before with no key row and no main key, and never reach account_keys", async () => {
+  it("home, the item page and the export work as before with no key row and no main key, and never reach account_keys", async () => {
     const plain = await account("plain", { keyed: false });
-    const note = await plant(plain, { ...NOTE, note: "A plain note about a heron", meaning: "heron" });
+    const note = await plant(plain, { ...NOTE, note: "A plain note about a heron" });
     const link = await plant(plain, { ...LINK });
     const asked: string[] = [];
     const realFetch = globalThis.fetch;
@@ -796,7 +819,6 @@ describe("reads of plain items make no key and ask for none (USE-136)", () => {
       expect(by(rows, note)).toMatchObject({ title: NOTE.title, unreadable: false });
       expect(by(rows, link)).toMatchObject({ title: LINK.title, site: "example.com", unreadable: false });
       expect((await listRows(plain)).map((row) => row.unreadable)).toEqual([false, false]);
-      expect((await search(plain, "heron")).map((row) => row.id)).toEqual([note]);
       expect(await pageItem(plain, link)).toMatchObject({ url: LINK.url, summary: LINK.summary, unreadable: false });
       expect(await detailOf(plain, note)).toMatchObject({ note: "A plain note about a heron", unreadable: false });
       expect(await textOf(plain, link)).toBe(LINK.text);
@@ -814,21 +836,64 @@ describe("reads of plain items make no key and ask for none (USE-136)", () => {
   });
 });
 
+// Since USE-137 a search looks for fingerprints made with the account's key.
+describe("a search without the account's key (USE-137)", () => {
+  it("finds nothing for an account that has none, and makes none", async () => {
+    const plain = await account("no-key", { keyed: false });
+    await plant(plain, { ...NOTE, note: "A plain note about a heron" });
+    expect(await search(plain, "heron")).toEqual([]);
+    expect(await keyRowCount(plain.id)).toBe(0);
+  });
+
+  it("fails, and asks the database for no items, with a refused main key or a key that won't open", async () => {
+    const asked: string[] = [];
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      asked.push(input instanceof Request ? input.url : String(input));
+      return realFetch(input, init);
+    });
+    const failed = async (user: Account) => {
+      const reply = await send(user, "POST", "/api/search", searchRoute as Handler, { body: JSON.stringify({ q: "pelican" }) });
+      expect(reply.status).toBe(500);
+      expect(await reply.json()).toEqual({ error: "server_error", message: "The search could not be run. Try again." });
+    };
+    await withMainKey({}, () => failed(a));
+    const planted = await account("planted-search", { keyed: false });
+    const [row] = await sql<{ kek_id: string; wrapped: Buffer }[]>`select kek_id, wrapped from public.account_keys where user_id = ${b.id}`;
+    await plantKeyRow(planted.id, { kekId: row.kek_id, wrapped: row.wrapped });
+    await failed(planted);
+    expect(asked.filter((url) => url.includes("search_"))).toEqual([]);
+    expect(logged.join("\n")).not.toContain("pelican");
+    // With its key, the same search finds the same account's items.
+    expect((await search(a, "pelican")).length).toBeGreaterThan(0);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Corrections and delete
 // ---------------------------------------------------------------------------
 
-describe("correcting an item that holds a sealed value (USE-136)", () => {
-  it("is refused, whether the value opens or not, with nothing written, and no key read", async () => {
-    for (const name of ["sealedLink", "sealedOwned", "changedByte"] as const) {
-      const before = await stored(ids[name]);
-      const reply = await send(a, "PATCH", `/api/items/${ids[name]}`, correctRoute as Handler, { id: ids[name], body: JSON.stringify({ tagsAdded: ["new"] }) });
-      expect(reply.status, name).toBe(500);
-      expect(await stored(ids[name])).toBe(before);
-    }
+describe("correcting an item that holds a sealed value (USE-137)", () => {
+  it("is saved, sealed, and shown as the page shows it", async () => {
+    const id = await plant(a, { ...NOTE, ...OWNED }, "all");
+    const reply = await okJson(await send(a, "PATCH", `/api/items/${id}`, correctRoute as Handler, { id, body: JSON.stringify({ tagsAdded: ["new"], tagsRemoved: ["mine"] }) }));
+    expect(reply.body).toMatchObject({ result: "saved", item: { id, title: OWNED.ownerTitle, tags: ["new"], summary: NOTE.summary, unreadable: false } });
+    const [row] = await sql`select owner_title, owner_tags_added, owner_tags_removed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed from public.item_content where item_id = ${id}`;
+    expect([row.owner_title, row.owner_tags_added, row.owner_tags_removed]).toEqual([null, null, null]);
+    const opened = (column: string, value: Buffer) => openContent(a.key, `item_content.${column}`, id, value).toString("utf8");
+    expect(opened("owner_title", row.owner_title_sealed)).toBe(OWNED.ownerTitle);
+    expect(JSON.parse(opened("owner_tags_added", row.owner_tags_added_sealed))).toEqual(["new"]);
+    expect(JSON.parse(opened("owner_tags_removed", row.owner_tags_removed_sealed))).toEqual(["mine", "made-up"]);
+    await sql`delete from public.items where id = ${id}`;
+  });
+
+  it("is refused when a value won't open, with nothing written", async () => {
+    const before = await stored(ids.changedByte);
+    const reply = await send(a, "PATCH", `/api/items/${ids.changedByte}`, correctRoute as Handler, { id: ids.changedByte, body: JSON.stringify({ tagsAdded: ["new"] }) });
+    expect(reply.status).toBe(500);
+    expect(await stored(ids.changedByte)).toBe(before);
     const outcomes = logged.filter((line) => line.includes('"event":"correct"')).map((line) => JSON.parse(line).outcome);
-    expect(outcomes).toEqual(["sealed", "sealed", "sealed"]);
-    expect(contentLines()).toEqual([]);
+    expect(outcomes).toEqual(["unreadable"]);
   });
 
   it("still corrects a plain item, and answers with it as the page shows it", async () => {

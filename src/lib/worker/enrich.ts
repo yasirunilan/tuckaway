@@ -2,6 +2,7 @@ import type { AiAdapter, CallOptions, DescribeResult, EmbedResult } from "@/lib/
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 import { AiCallError, type AiSetting } from "@/lib/ai/errors";
 import { probeDescribe, type InputType, type ProbeOutcome } from "@/lib/ai/probe";
+import { AccountKeyError, ContentKeyError } from "@/lib/crypto";
 
 import { enrichImage } from "./enrichers/image";
 import { enrichLink } from "./enrichers/link";
@@ -83,7 +84,7 @@ export type RunState = {
    * (USE-69). A job of theirs already claimed is held without asking the
    * database again. At most `MAX_SKIPPED_USERS`; a held job whose user
    * cannot be added waits for the next UTC day instead, so no run claims one
-   * twice.
+   * twice. A user whose content key won't open (USE-137) is held with them.
    */
   ceilingUsers: Set<string>;
   /**
@@ -207,7 +208,7 @@ function holdImports(run: RunState, userId: string) {
 }
 
 /** Leave every job of the user out of the run's later claims, while the list has room. */
-function holdUser(run: RunState, userId: string) {
+export function holdUser(run: RunState, userId: string) {
   if (run.ceilingUsers.size < MAX_SKIPPED_USERS) run.ceilingUsers.add(userId);
 }
 
@@ -218,6 +219,16 @@ function holdUser(run: RunState, userId: string) {
  * next run asks again once those jobs have ended.
  */
 const appHeldError = (busy: boolean) => new EnrichError(busy ? "ai_ceiling_app_busy" : "ai_ceiling_app", true, { giveBackAttempt: true, notBeforeSeconds: 0 });
+
+/**
+ * The account's content key won't open, or none came back (USE-137). Nothing
+ * of the item's is at fault, and every job of the account meets it, so the
+ * job is held exactly as at its user's whole ceiling.
+ */
+function keyRefused(run: RunState, userId: string) {
+  holdUser(run, userId);
+  return new EnrichError("account_key", true, { giveBackAttempt: true, notBeforeSeconds: 0, ...(run.ceilingUsers.has(userId) ? {} : { nextUtcDay: true }) });
+}
 
 /** The job's lock was lost while it waited for its check: nothing is called, and the release answers `stale`. */
 const lockLost = () => new EnrichError("lock_lost", true, { giveBackAttempt: true, notBeforeSeconds: 0 });
@@ -413,6 +424,13 @@ async function buildResult(
   };
   await ensureUnderCeiling(false);
 
+  // Before anything is fetched or paid for: what a job stores is sealed with
+  // its account's key (USE-137).
+  const key = await deps.queue.accountKey(job).catch((error: unknown) => {
+    if (error instanceof AccountKeyError || error instanceof ContentKeyError) throw keyRefused(deps.run, job.userId);
+    throw error;
+  });
+
   const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);
   const enriched = await enricher(item, {
@@ -577,6 +595,8 @@ async function buildResult(
   if (described.status === "ok") {
     notes.description = described.cut ? "cut" : "ok";
     content = {
+      key,
+      item,
       title: described.description.title,
       summary: described.description.summary || null,
       itemType: described.description.itemType,
@@ -590,6 +610,8 @@ async function buildResult(
     // little that is known without the model.
     notes.description = "fallback";
     content = {
+      key,
+      item,
       title: enriched.fallback.title,
       summary: null,
       itemType: enriched.fallback.itemType,

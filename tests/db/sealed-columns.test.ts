@@ -141,7 +141,7 @@ describe("each sealed column on item_content holds only a sealed value of its si
   });
 });
 
-describe("no API role writes a sealed column", () => {
+describe("who may write a sealed column", () => {
   it("not a signed-in user, even into their own item, while they can still save one readable", async () => {
     const email = `sealed-columns-user-${randomUUID()}@example.com`;
     const owner = await createAccount(email);
@@ -157,12 +157,17 @@ describe("no API role writes a sealed column", () => {
     }
   });
 
-  it("not the service role on item_content", async () => {
+  it("the service role the AI's five on item_content, sealed, and none of the owner's", async () => {
     const id = randomUUID();
     await sql`insert into public.items (id, user_id, kind, user_note, skip_ai) values (${id}, ${userId}, 'note', 'n', true)`;
     for (const column of Object.keys(CONTENT_COLUMNS)) {
-      const { error } = await admin.from("item_content").insert({ item_id: id, user_id: userId, [`${column}_sealed`]: asBytea(shaped(40)) });
-      expect(error?.code, column).toBe("42501");
+      const ai = !column.startsWith("owner_");
+      const insert = (value: string) => admin.from("item_content").insert({ item_id: id, user_id: userId, [`${column}_sealed`]: value });
+      // The AI's, sealed, for the worker (USE-137). Readable text in one is
+      // refused, with this key too, and an owner's column whatever it holds.
+      expect((await insert("a text that anyone can read")).error?.code, column).toBe(ai ? CHECK_VIOLATION : "42501");
+      expect((await insert(asBytea(shaped(40)))).error?.code, column).toBe(ai ? undefined : "42501");
+      await sql`delete from public.item_content where item_id = ${id}`;
     }
   });
 });

@@ -11,6 +11,7 @@ import { enrichNote } from "./enrichers/note";
 import { createWorkerLogger, type LogFields } from "./log";
 import type { ClaimedJob, Queue, WorkerItem } from "./queue";
 import { runWorker } from "./run";
+import { madeUpKey } from "./testing";
 
 // USE-37: what a worker run does with each kind of provider error. The
 // models are the fake ones, so the adapter's classification and the AI SDK's
@@ -66,6 +67,7 @@ function memoryQueue(count: number) {
     usage.embedding += spent.embeddingTokens;
   };
   const queue: Queue = {
+    accountKey: madeUpKey,
     async claimJobs({ limit, skipJobIds }) {
       // Oldest due first, as claim_jobs orders one account's jobs; skipped jobs take no place.
       const due = jobs
