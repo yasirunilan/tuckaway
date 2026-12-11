@@ -785,5 +785,22 @@ describe("the workflow", () => {
     it("passes when there is no commit to compare with", () => {
       expect(check("1 aaa\n", "1 bbb\n", { base: false })).toBe(0);
     });
+
+    // USE-152: while GitHub Actions has no minutes, a pull request is merged
+    // on QA's local runs of `pnpm check` and the other checks (CLAUDE.md), so
+    // `pnpm check` runs the step too, on this checkout's versions.txt against
+    // origin/main. CI's code jobs check out one commit with no origin/main,
+    // and there the secret scan job runs the step against the base instead.
+    const root = fileURLToPath(new URL("../", import.meta.url));
+    const originMain = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], { cwd: root, encoding: "utf8" });
+    const main = originMain.status === 0 ? originMain.stdout.trim() : null;
+    it.skipIf(main === null && Boolean(process.env.CI))("keeps every version line that origin/main has, on this checkout", () => {
+      expect(main, "There is no origin/main to compare versions.txt with: run `git fetch origin main`.").not.toBeNull();
+      const run = spawnSync("bash", ["-e", "-c", script], { cwd: root, env: { ...process.env, BEFORE_SHA: main ?? "" }, encoding: "utf8" });
+      expect(
+        run.status,
+        `${run.stdout}${run.stderr}Compared with origin/main at ${main}. If main has a version line this branch lacks, merge origin/main into it.`,
+      ).toBe(0);
+    });
   });
 });

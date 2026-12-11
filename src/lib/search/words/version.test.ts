@@ -27,6 +27,8 @@ import { TOKENIZER_VERSION } from "./version";
  */
 const VERSIONS: readonly { version: number; digest: string }[] = [
   { version: 1, digest: "e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae" },
+  // The output of version 1 on more texts (USE-152): the cutter did not change.
+  { version: 2, digest: "45c1aaf4d1ed6a5b68c89ee2a40a7c736126d2abccb785b7e0445965a68e7769" },
 ];
 
 /**

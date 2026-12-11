@@ -5,6 +5,8 @@
 
 const ZWJ = "\u200d";
 const ZWNJ = "\u200c";
+/** The Kelvin sign, a letter of 3 bytes whose lower case, "k", takes 1. */
+const KELVIN = "\u212a";
 
 /** Texts chosen for the parser's states and the dictionaries' edges. */
 export const EDGE_TEXTS: readonly string[] = [
@@ -92,6 +94,13 @@ export const EDGE_TEXTS: readonly string[] = [
   "𐐀".repeat(249) + "ings",
   "𐐀".repeat(249) + "ations",
   "hotels " + "é".repeat(498) + "ations hotel",
+  // Words over 1,000 bytes as written whose lower case takes fewer: 332
+  // Kelvin signs (996 bytes) and 500 "İ" (1,000), lower-cased to 332 "k" and
+  // 500 "i", then an English ending. dict_snowball.c tests the length of the
+  // word as written, so neither is stemmed; a count after lower-casing would
+  // stem both.
+  KELVIN.repeat(332) + "ations",
+  "x " + "İ".repeat(500) + "running y",
   // Words of more than 2,047 bytes made of letters of 2, 3 and 4 bytes, each
   // before a word that is not a stop word, and the longest of each letter
   // under the limit. A word over the limit is dropped with no position, so
@@ -133,6 +142,22 @@ export const EDGE_TEXTS: readonly string[] = [
   "ab-".repeat(700) + "cd hotels",
   "a1-".repeat(700) + "cd hotels",
   "re-" + "x".repeat(2100) + " hotels",
+  // Number-words of more than 2,047 bytes that hold letters outside ASCII,
+  // each before a word that is not a stop word: letters and digits (numword),
+  // and hyphenated words with digits (numhword) and their parts with digits
+  // (hword_numpart). Like the tokens above they are only lower-cased, but
+  // they can hold letters of 2 to 4 bytes, so counted in UTF-16 units they
+  // are under the limit, and those of the Kelvin sign and "İ" are under it
+  // once lower-cased too: either count moves "hotel". Each is over the limit
+  // as written, so Postgres drops it before it lower-cases it, and none holds
+  // a letter whose lower case is longer, so these are safe on 17.6 too.
+  "東京2026年".repeat(160) + " hotels",
+  "ක1".repeat(600) + " hotels",
+  "1" + "é".repeat(1100) + " hotels",
+  "1" + KELVIN.repeat(683) + " hotels",
+  "1" + "İ".repeat(1024) + " hotels",
+  "x-" + "1é".repeat(700) + " hotels",
+  "a1-" + "é".repeat(1100) + " hotels",
   // Lone surrogates
   "a\ud800b \udc00c",
   // Mixed
@@ -193,10 +218,10 @@ export const LIMIT_TEXTS: readonly string[] = ["Ⱥ".repeat(682), "Ⱥ".repeat(682
  * words, and an unsigned number, a host, an address and a version, which
  * are only lower-cased. Postgres 17.12 keeps such a token, of any type, as
  * the cutter does (ts_parse.c, `lenlemm > MAXSTRLEN`); 17.6 to 17.11 leave
- * it out with no position (`>=`), so they cut `text` as the cutter cuts
- * `without`.
+ * it out with no position (`>=`), so the parity test compares these only on
+ * a release that keeps it (keeps2047ByteWord).
  */
-export const WORD_2047_TEXTS: readonly { text: string; token: string; without: string }[] = [
+export const WORD_2047_TEXTS: readonly { text: string; token: string }[] = [
   ["", "a".repeat(2047), ""],
   ["", "a".repeat(2047), " after"],
   ["", "x".repeat(2047), " later"],
@@ -207,7 +232,7 @@ export const WORD_2047_TEXTS: readonly { text: string; token: string; without: s
   ["", "a".repeat(2043) + ".com", " hotels"],
   ["mail ", "a".repeat(2035) + "@example.com", " hotels"],
   ["", Array.from({ length: 1024 }, () => "1").join("."), " hotels"],
-].map(([before, token, after]) => ({ text: before + token + after, token, without: before + after }));
+].map(([before, token, after]) => ({ text: before + token + after, token }));
 
 /**
  * A release as Postgres's server_version_num gives it: major * 10000 +
@@ -221,11 +246,36 @@ export function serverVersionNum(version: string): number {
 }
 
 /**
- * The first Postgres that keeps a token of exactly 2,047 bytes, as the
- * cutter does: ts_parse.c tests `lenlemm > MAXSTRLEN` from REL_17_12, and
- * `>=` from REL_17_6 to REL_17_11.
+ * For each major release of Postgres, its first release that keeps a token
+ * of exactly 2,047 bytes, as the cutter does. ts_parse.c tests `lenlemm >
+ * MAXSTRLEN` from REL_17_12 and REL_18_7, and `>=`, which drops the token,
+ * before them: 17.6 to 17.11 and 18.0 to 18.6 drop it. A server_version_num
+ * compared with another major's release would give the wrong rule (18.0 is
+ * 180000, above 17.12's 170012), so each major has its own.
  */
-export const KEEPS_2047_BYTE_WORD_FROM = serverVersionNum("17.12");
+export const KEEPS_2047_BYTE_WORD_FROM: ReadonlyMap<number, number> = new Map([
+  [17, serverVersionNum("17.12")],
+  [18, serverVersionNum("18.7")],
+]);
+
+/**
+ * Whether the Postgres of this server_version_num keeps a token of exactly
+ * 2,047 bytes. Throws for a major release not in KEEPS_2047_BYTE_WORD_FROM,
+ * so that a stack moved to one stops the parity test with that message
+ * rather than being held to another release's rule.
+ */
+export function keeps2047ByteWord(version: number): boolean {
+  const major = Math.floor(version / 10000);
+  const from = KEEPS_2047_BYTE_WORD_FROM.get(major);
+  if (from === undefined) {
+    throw new Error(
+      `Postgres ${major} (server_version_num ${version}) is not in KEEPS_2047_BYTE_WORD_FROM, so the tests do not know whether it keeps ` +
+        `a token of exactly 2,047 bytes. Read parsetext() in src/backend/tsearch/ts_parse.c at its releases and add the first that tests ` +
+        "`lenlemm > MAXSTRLEN`.",
+    );
+  }
+  return version >= from;
+}
 
 /** `start`, then hyphenated compounds of 40 parts of 10 random Chinese characters, cut to `length` characters. */
 function compounds(start: string, length: number): string {
@@ -239,9 +289,12 @@ function compounds(start: string, length: number): string {
   return text.slice(0, length);
 }
 
-/** 16 words, "qaa" to "qdd", each 255 times: as many positions as a lexeme keeps. */
+/**
+ * 16 words, "qaa" to "qdd", each 300 times: more often than the 255
+ * positions a lexeme keeps, so each drops 45 of its occurrences.
+ */
 const POSITION_WORDS = Array.from({ length: 16 }, (_, i) => "q" + "abcd"[i >> 2] + "abcd"[i & 3]);
-const MANY_POSITIONS = Array.from({ length: 255 }, () => POSITION_WORDS.join(" ")).join(" ") + " ";
+const MANY_POSITIONS = Array.from({ length: 300 }, () => POSITION_WORDS.join(" ")).join(" ") + " ";
 
 /**
  * The shortest texts of two kinds whose tsvectors Postgres refuses, and the
@@ -249,14 +302,17 @@ const MANY_POSITIONS = Array.from({ length: 255 }, () => POSITION_WORDS.join(" "
  * are hyphenated compounds of 40 parts of 10 random Chinese characters: a
  * compound gives one lexeme of 1,239 bytes and 40 of 30, all different, so
  * 177,178 characters are enough, fewer than the 200,000 a page text may
- * hold. The second starts with 16 words that keep 255 positions each. One
+ * hold. The second starts with 16 words that occur 300 times each, of
+ * which each lexeme keeps 255 positions. Postgres counts only those it
+ * keeps, so it cuts that text one character shorter at 1,048,572 bytes; a
+ * count of every occurrence would add 1,440 bytes and refuse it. One
  * character fewer gives a tsvector both sides cut the same. No word passes
  * 1,239 bytes, so the local stack is safe with them.
  */
 export function tsvectorLimitTexts(): { text: string; bytes: number }[] {
   return [
     { text: compounds("", 177_178), bytes: 1_048_578 },
-    { text: compounds(MANY_POSITIONS, 192_103), bytes: 1_048_580 },
+    { text: compounds(MANY_POSITIONS, 194_983), bytes: 1_048_580 },
   ];
 }
 
