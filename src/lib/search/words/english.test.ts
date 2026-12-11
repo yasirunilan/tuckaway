@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { tsvectorBoundaryTexts, tsvectorLimitTexts } from "../../../../tests/fixtures/word-cases";
+import { tsvectorBoundaryTexts, tsvectorLastPositionText, tsvectorLimitTexts } from "../../../../tests/fixtures/word-cases";
 import { lexemeSet, toLexemes, tsvectorBytes, TsvectorTooLong } from "./english";
 
 /** The Kelvin sign, a letter of 3 bytes whose lower case, "k", takes 1. */
@@ -195,6 +195,18 @@ describe("toLexemes", () => {
     expect(long.get("last")).toEqual([16383]);
   });
 
+  it("gives a lexeme the position 16,383 once, however often its word comes back past it", () => {
+    // to_tsany.c, uniqueWORD(): a lexeme takes another position only if its
+    // last one is not MAXENTRYPOS - 1 (16,383) and differs from the new one.
+    const lexemes = toLexemes("rare " + "the ".repeat(16400) + "rare rare rare late late");
+    expect([...lexemes]).toEqual([
+      ["rare", [1, 16383]],
+      ["late", [16383]],
+    ]);
+    // 'late':16383 'rare':1,16383: 4 bytes each, 2 for each count and 2 for each position.
+    expect(tsvectorBytes(lexemes)).toBe(18);
+  });
+
   it("gives nothing for empty text", () => {
     expect(toLexemes("").size).toBe(0);
   });
@@ -261,6 +273,20 @@ describe("a tsvector of more than 1,048,575 bytes", () => {
     }
     expect(refusal).toBeInstanceOf(TsvectorTooLong);
     expect((refusal as TsvectorTooLong).bytes).toBe(1_048_576);
+  });
+
+  it("counts a lexeme's position 16,383 once, not each time its word comes back past it", () => {
+    // The 1,048,574-byte text after 16,383 stop words, so that each of its
+    // words is at 16,383, and its first word again at the end. make_tsvector
+    // counts the positions a lexeme keeps, so Postgres cuts it at 1,048,574
+    // bytes; counting that last occurrence would make 1,048,576 and refuse it.
+    const { text, bytes } = tsvectorLastPositionText();
+    expect(bytes).toBe(1_048_574);
+    expect(text.startsWith("the ".repeat(16_383) + "bbb")).toBe(true);
+    const lexemes = toLexemes(text);
+    expect(lexemes.size).toBe(1045);
+    expect([...lexemes.values()].filter((positions) => positions.length !== 1 || positions[0] !== 16383)).toEqual([]);
+    expect(tsvectorBytes(lexemes)).toBe(1_048_574);
   });
 
   it("names only the size, not the text", () => {

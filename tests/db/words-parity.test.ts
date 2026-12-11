@@ -37,6 +37,7 @@ import {
   seededRandom,
   serverVersionNum,
   tsvectorBoundaryTexts,
+  tsvectorLastPositionText,
   tsvectorLimitTexts,
   WORD_2047_TEXTS,
 } from "../fixtures/word-cases";
@@ -325,6 +326,18 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     await expect(sql`select pg_catalog.to_tsvector('english', ${over.text})::text as v`).rejects.toThrow((refusal as TsvectorTooLong).message);
   }, 60_000);
 
+  it("cuts that tsvector of 1,048,574 bytes the same with every word past the last position, one of them twice", async () => {
+    // A lexeme keeps the position 16,383 once, and only the positions it
+    // keeps count towards the limit, so the word that comes back adds nothing.
+    const late = tsvectorLastPositionText();
+    expect(tsvectorBytes(toLexemes(late.text))).toBe(late.bytes);
+    const [cut] = await sql`
+      select pg_catalog.pg_column_size(v) - 8 - 4 * pg_catalog.length(v) as bytes
+        from (select pg_catalog.to_tsvector('english', ${late.text}) as v) as x`;
+    expect(cut.bytes).toBe(late.bytes);
+    expect(await mismatches([late.text], 1)).toEqual([]);
+  }, 60_000);
+
   it("cuts a chain of 3,500 addresses the same, deeper than the parser without its memo can go", async () => {
     // Postgres takes about 1.4 s here (its time grows with the square of
     // the length), and stops with "stack depth limit exceeded" somewhere
@@ -441,6 +454,7 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       ...WORD_2047_TEXTS.map((t) => t.text),
       ...tsvectorLimitTexts().map(({ text }) => text),
       ...tsvectorBoundaryTexts().map(({ text }) => text),
+      tsvectorLastPositionText().text,
       ...SNIPPETS,
       ...CORPUS_FIELDS,
       ...LINK_PAIRS.map(([source, final]) => linkWords(source, final)),

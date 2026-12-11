@@ -789,8 +789,10 @@ describe("the workflow", () => {
     // USE-152: while GitHub Actions has no minutes, a pull request is merged
     // on QA's local runs of `pnpm check` and the other checks (CLAUDE.md), so
     // `pnpm check` runs the step too, on this checkout's versions.txt against
-    // origin/main. CI's code jobs check out one commit with no origin/main,
-    // and there the secret scan job runs the step against the base instead.
+    // origin/main. CI's code jobs check out one commit, so this checks
+    // nothing there: a pull request's checkout has no origin/main and skips
+    // it, and a push to main's makes origin/main that commit. The secret scan
+    // job runs the step against the base, or main before the push, instead.
     const root = fileURLToPath(new URL("../", import.meta.url));
     const originMain = spawnSync("git", ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"], { cwd: root, encoding: "utf8" });
     const main = originMain.status === 0 ? originMain.stdout.trim() : null;

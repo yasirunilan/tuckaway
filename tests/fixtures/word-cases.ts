@@ -167,6 +167,11 @@ export const EDGE_TEXTS: readonly string[] = [
   Array.from({ length: 300 }, () => "repeat").join(" "),
   // 20,000 tokens, past the last position
   Array.from({ length: 20000 }, (_, i) => ["alpha", "beta", "the", "gamma"][i % 4]).join(" "),
+  // Words that come back past the last position. Postgres gives a lexeme the
+  // position 16,383 once (to_tsany.c, uniqueWORD()), so "rare" is at 1 and
+  // 16,383, and "late", first seen past it, at 16,383 alone. The text above
+  // cannot show this: each of its lexemes has its 255 positions by then.
+  "rare " + "the ".repeat(16400) + "rare rare rare late late",
 ];
 
 /**
@@ -341,6 +346,20 @@ export function tsvectorBoundaryTexts(): { text: string; bytes: number }[] {
     { text: [...words, consonantWord(1044, 394)].join(" "), bytes: 1_048_574 },
     { text: [...words, consonantWord(1044, 396)].join(" "), bytes: 1_048_576 },
   ];
+}
+
+/**
+ * The text of 1,048,574 bytes above with every word past the last position:
+ * 16,383 stop words come first, so each word is at 16,383, and its first
+ * word comes again at the end. Postgres gives a lexeme the position 16,383
+ * once (to_tsany.c, uniqueWORD()) and counts only the positions it keeps, so
+ * it cuts this text at 1,048,574 bytes too. A size that counted the
+ * occurrence that keeps no position, or a second 16,383, would be 1,048,576,
+ * and the text would be refused.
+ */
+export function tsvectorLastPositionText(): { text: string; bytes: number } {
+  const [under] = tsvectorBoundaryTexts();
+  return { text: "the ".repeat(16_383) + under.text + " " + consonantWord(0, 1000), bytes: under.bytes };
 }
 
 /** Characters for the random snippets: ones that steer the parser, and letters from several scripts. */

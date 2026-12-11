@@ -11,6 +11,7 @@ import {
   LIMIT_TEXTS,
   randomSnippets,
   tsvectorBoundaryTexts,
+  tsvectorLastPositionText,
   tsvectorLimitTexts,
   WORD_2047_TEXTS,
 } from "../../../../tests/fixtures/word-cases";
@@ -29,7 +30,7 @@ import { TOKENIZER_VERSION } from "./version";
 const VERSIONS: readonly { version: number; digest: string }[] = [
   { version: 1, digest: "e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae" },
   // The output of version 1 on more texts (USE-152): the cutter did not change.
-  { version: 2, digest: "45c1aaf4d1ed6a5b68c89ee2a40a7c736126d2abccb785b7e0445965a68e7769" },
+  { version: 2, digest: "c5bc9fac03cf3fda50ed3dc869ac53f0eaacd633aa08cc97dbb8524be7d8660e" },
 ];
 
 /**
@@ -72,8 +73,9 @@ function outputDigest(): string {
     ...OVER_LIMIT_LEXEME_TEXTS,
     // Each refused, and one character shorter.
     ...tsvectorLimitTexts().flatMap(({ text }) => [text.slice(0, -1), text]),
-    // Either side of the size limit.
+    // Either side of the size limit, and at it with every word past the last position.
     ...tsvectorBoundaryTexts().map(({ text }) => text),
+    tsvectorLastPositionText().text,
     ...randomSnippets(2000, 80, 135),
     ...vocabularyTexts(),
   ];
