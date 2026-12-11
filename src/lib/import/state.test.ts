@@ -97,6 +97,13 @@ describe("connection losses", () => {
     // "Try now" does.
     expect(run(offline, { type: "resume" }).phase).toBe("running");
   });
+
+  it("pauses when the owner leaves an import whose connection is lost, and then waits for 'Resume', not for the connection (USE-149)", () => {
+    const left = run(batchOf(3), { type: "offline" }, { type: "pause" });
+    expect(left.phase).toBe("paused");
+    expect(run(left, { type: "online" }).phase).toBe("paused");
+    expect(run(left, { type: "resume" }).phase).toBe("running");
+  });
 });
 
 describe("pausing, stopping and signing out", () => {

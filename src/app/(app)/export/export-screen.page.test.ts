@@ -1,0 +1,304 @@
+import { act, render, screen } from "@testing-library/react";
+import { Activity, createElement, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { SaveProvider } from "../save-provider";
+import { ExportScreen } from "./export-screen";
+
+// The export page on a page that is left and shown again (USE-149). The
+// router keeps a page that is left hidden in <Activity>; React runs the
+// page's effect clean-ups when it hides it and the effects again when it
+// shows it. The export lets go of what it holds when hidden and counts again
+// when shown, and what it says about that must still be said.
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, back() {}, replace() {} }) }));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const NOW = Date.parse("2026-12-10T12:00:00Z");
+
+const plan = {
+  asOf: "2026-12-10T12:00:00.000Z",
+  items: 3,
+  images: 0,
+  bytes: 0,
+  missingIds: [],
+  parts: [{ number: 1, bytes: 0, images: [] }],
+  imageAllowance: { left: 200, fullExportFrom: null, cap: 200, today: "2026-12-10", week: [] },
+  owner: OWNER,
+};
+
+const page = (mode: "visible" | "hidden") => createElement(SaveProvider, null, createElement(Activity, { mode } as ActivityProps, createElement(ExportScreen, { owner: OWNER })));
+const region = () => document.querySelector<HTMLElement>('p[role="status"]')!;
+const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+/** Lets time pass, a little at a time, until `check` holds or 3 seconds are up. */
+async function until(check: () => boolean) {
+  for (let waited = 0; waited < 3000 && !check(); waited += 25) await settle(25);
+}
+
+/** Every text the region holds from now on, in order, as a screen reader would meet them. */
+function heard(element: HTMLElement): string[] {
+  const texts: string[] = [];
+  new MutationObserver(() => texts.push(element.textContent ?? "")).observe(element, { childList: true, characterData: true, subtree: true });
+  return texts;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/export") return Response.json(plan);
+      throw new Error(`unexpected request ${String(input)}`);
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the export page, left and shown again", () => {
+  it("says the export is ready again after being hidden within 1.5 seconds of saying it", async () => {
+    const view = render(page("visible"));
+    await until(() => region().textContent !== "");
+    const ready = region().textContent;
+    expect(ready).toMatch(/^Ready to export: 3 items/);
+
+    // Left while those words still hold the region, and shown again: it counts afresh.
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1) === ready);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
+    // Emptied first, so the same words are read out again.
+    expect(texts.slice(-2)).toEqual(["", ready]);
+  });
+
+  // Design review, round 4: the export counts afresh when shown again, so
+  // what was still to be said of the build it left is no longer true.
+  it("left within 1.5 seconds of 'Export started.', never says what was still to be said of that build", async () => {
+    const note = { id: "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d", kind: "note", status: "ready", createdAt: plan.asOf, updatedAt: plan.asOf, url: null, finalUrl: null, note: "a made-up note", analyze: false, description: null, edited: null };
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json({ ...plan, items: 1 });
+      if (url.startsWith("/api/export/items")) return Response.json({ items: [note], nextCursor: null, owner: OWNER });
+      throw new Error(`unexpected request ${url}`);
+    });
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => region().textContent === "Export started.");
+    // The part is built at once: its line waits its turn behind "Export started.".
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Building your export" }) === null);
+    expect(region().textContent).toBe("Export started.");
+
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1)?.startsWith("Ready to export") === true);
+    await settle(2000);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(texts.filter(Boolean)).toEqual(["Ready to export: 1 item and 0 images, in one file."]);
+  });
+
+  it("shown again, no longer holds the alert of what went wrong before it counted afresh", async () => {
+    const alert = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+    let failing = true;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/export") return failing ? new Response(null, { status: 500 }) : Response.json(plan);
+      throw new Error(`unexpected request ${String(input)}`);
+    });
+    const view = render(page("visible"));
+    await until(() => alert().textContent !== "");
+
+    view.rerender(page("hidden"));
+    await settle();
+    failing = false;
+    view.rerender(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    expect(alert().textContent).toBe("");
+  });
+
+  // Design review, fix round 2: a state with a heading of its own, such as a
+  // build or Done, is replaced by counting when the page is shown again, and
+  // focus went with the heading it left.
+  it("left while building, puts focus on the heading once it has counted again", async () => {
+    // The items never come: the build goes on until the page lets it go.
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/export") return Response.json(plan);
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+    });
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await settle(50);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Building your export");
+
+    view.rerender(page("hidden"));
+    await settle();
+    const focused = vi.spyOn(HTMLElement.prototype, "focus");
+    view.rerender(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(h1.textContent).toBe("Download everything");
+    expect(document.activeElement).toBe(h1);
+    // Without scrolling the page, as on arrival.
+    expect(focused.mock.contexts.at(-1)).toBe(h1);
+    expect(focused.mock.lastCall).toEqual([{ preventScroll: true }]);
+    focused.mockRestore();
+  });
+});
+
+// Review, fix round 3. The browser's own prompt shows while a part builds or
+// a built part has not been sent, and is skipped only after the app's own
+// "Leave", in case the router falls back to loading the next page. That
+// "Leave" was for the build it left: shown again, the page counts afresh and
+// asks again.
+describe("the export page, shown again after the app's own 'Leave'", () => {
+  // The app's own header, whose links ask before leaving an export.
+  const withHeader = (mode: "visible" | "hidden") =>
+    createElement(
+      SaveProvider,
+      null,
+      createElement("header", null, createElement("a", { href: "/settings" }, "Back")),
+      createElement(Activity, { mode } as ActivityProps, createElement(ExportScreen, { owner: OWNER })),
+    );
+
+  /** The tab is closed: true when the page asks first. */
+  function closeTab(): boolean {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  /** Starts a build, whose items never come: it goes on until the page lets it go. */
+  async function build() {
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/export") return Response.json(plan);
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+    });
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await settle(50);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Building your export");
+  }
+
+  async function leave() {
+    act(() => screen.getByRole("link", { name: "Back" }).click());
+    await settle();
+    act(() => screen.getByRole("button", { name: "Leave" }).click());
+    await settle();
+  }
+
+  it("asks again while a part builds, once the router shows the page again", async () => {
+    const view = render(withHeader("visible"));
+    await build();
+    expect(closeTab()).toBe(true);
+    await leave();
+
+    view.rerender(withHeader("hidden"));
+    await settle();
+    view.rerender(withHeader("visible"));
+    await build();
+    expect(closeTab()).toBe(true);
+  });
+
+  it("asks again while a part builds, once the browser shows the page again from its back-forward cache", async () => {
+    render(withHeader("visible"));
+    await build();
+    await leave();
+
+    // The router fell back to loading the next page, and Back brings this one out of the browser's cache.
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    act(() => void window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })));
+    await build();
+    expect(closeTab()).toBe(true);
+  });
+});
+
+// Review, final round of USE-149: effects that speak run again when the page
+// is shown, while it still draws the build it left. Shown again, the page
+// counts afresh, and says nothing of that build.
+describe("the export page, shown again, of the build it dropped", () => {
+  const one = { ...plan, items: 1 };
+  const alertRegion = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+  let items: () => Promise<Response>;
+
+  beforeEach(() => {
+    items = () => new Promise<Response>(() => {});
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json(one);
+      if (url.startsWith("/api/export/items")) return items();
+      throw new Error(`unexpected request ${url}`);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("left while its connection was lost: says nothing of a build it dropped (no 'Export resumed.')", async () => {
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    // The connection goes, then Start export: the build waits for it.
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => alertRegion().textContent?.startsWith("Connection lost") === true);
+    expect(alertRegion().textContent).toMatch(/^Connection lost/);
+    await settle(2000);
+
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1)?.startsWith("Ready to export") === true);
+    await settle(2000);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(texts.filter(Boolean)).toEqual(["Ready to export: 1 item and 0 images, in one file."]);
+  });
+
+  it("left while waiting out a minute of too many requests: says nothing of a build it dropped", async () => {
+    items = async () => Response.json({ error: "slow_down", retryAfter: 60 }, { status: 429, headers: { "retry-after": "60" } });
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => region().textContent?.includes("minute") === true);
+    const waitingLine = region().textContent;
+    await settle(2000);
+
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1)?.startsWith("Ready to export") === true);
+    await settle(2000);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(texts.filter(Boolean), `waiting line was: ${waitingLine}`).toEqual(["Ready to export: 1 item and 0 images, in one file."]);
+  });
+
+  it("still says 'Export resumed.' when the connection comes back during a build", async () => {
+    render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => alertRegion().textContent?.startsWith("Connection lost") === true);
+    await settle(2000);
+    const texts = heard(region());
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event("online")));
+    await until(() => texts.includes("Export resumed."));
+    expect(texts).toContain("Export resumed.");
+  });
+});

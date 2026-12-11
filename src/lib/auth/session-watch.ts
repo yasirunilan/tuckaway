@@ -36,6 +36,31 @@ export async function checkSession(fetcher: Fetcher, owner: string): Promise<"sa
   }
 }
 
+export type SessionVerdict = "same" | "signed_out" | "account_changed" | "unknown";
+
+/**
+ * Is this browser still signed in as `owner`, told apart: `signed_out`, or
+ * `account_changed` for another account. `unknown`: no usable answer, as when
+ * offline. Asked before something waiting is acted on: the export's Save
+ * (threat 119) and an import's "Resume" (USE-149). Never throws.
+ */
+export async function sessionVerdict(fetcher: Fetcher, owner: string): Promise<SessionVerdict> {
+  try {
+    const response = await fetcher(SESSION_CHECK_PATH, {
+      method: "GET",
+      headers: { accept: "application/json", [PAGE_ACCOUNT_HEADER]: owner },
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 204) return "same";
+    if (response.status === 401) return "signed_out";
+    if (response.status === 409) return "account_changed";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export type SessionVerifier = {
   /** Ask the server now, or once more after the question already on its way. */
   verify(): Promise<void>;

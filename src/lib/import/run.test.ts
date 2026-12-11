@@ -24,6 +24,8 @@ type Harness = {
   saves: ImageSave[];
   sleeps: number[];
   peak: { preparing: number; uploading: number };
+  /** The upload gate as the driver sees it: open unless a test shuts it, and how often it was asked. */
+  gate: { open: boolean; asked: number };
   /** Release the oldest pending prepare or save. */
   flush(): Promise<void>;
 };
@@ -39,7 +41,12 @@ function harness(answer: (save: ImageSave, attempt: number) => SaveResult = () =
   let preparing = 0;
   let uploading = 0;
   const tries = new Map<string, number>();
+  const gate = { open: true, asked: 0 };
   const deps: DriverDeps = {
+    mayUpload: () => {
+      gate.asked += 1;
+      return gate.open;
+    },
     prepare: (file) =>
       new Promise((resolve) => {
         preparing += 1;
@@ -74,6 +81,7 @@ function harness(answer: (save: ImageSave, attempt: number) => SaveResult = () =
     saves,
     sleeps,
     peak,
+    gate,
     async flush() {
       await settle();
       const at = pending.findIndex((call) => call.prepare);
@@ -273,5 +281,87 @@ describe("the import driver turned away for the account's request limits (USE-11
     expect(store.get().phase).toBe("paused");
     expect(store.get().entries[0].state).toBe("waiting");
     expect(store.get().waiting).toBe(0);
+  });
+});
+
+// The upload gate (USE-149): the driver asks it as each upload starts, and
+// sends nothing it refuses, whichever path started the lane.
+describe("the import driver and the upload gate", () => {
+  const slowed: SaveResult = { outcome: "slow_down", slowDown: { retryAfter: 60, forTheDay: false, resetsAt: "2026-12-10T00:00:00.000Z", at: 0 } };
+
+  it("asks it as each upload starts, every try of every file", async () => {
+    const store = createImportStore(batchOf(4));
+    // The first file fails once, then is saved on its second try.
+    const h = harness((save, attempt) => (save.id === "item-0" && attempt === 0 ? { outcome: "server" } : { outcome: "saved", skipAi: false }));
+    createDriver(store, chosen(4), h.deps).start();
+    await drain(h, store);
+    expect(store.get().phase).toBe("finished");
+    expect(h.saves).toHaveLength(5);
+    expect(h.gate.asked).toBe(5);
+  });
+
+  it("closed from the start, sends nothing: each lane puts its file back to wait and stops", async () => {
+    const store = createImportStore(batchOf(4));
+    const h = harness();
+    h.gate.open = false;
+    createDriver(store, chosen(4), h.deps).start();
+    await drain(h, store, 20);
+    expect(h.saves).toEqual([]);
+    expect(store.get().entries.map((entry) => entry.state)).toEqual(["waiting", "waiting", "waiting", "waiting"]);
+    // Asked once by each of the two lanes, which then stopped.
+    expect(h.gate.asked).toBe(2);
+  });
+
+  it("closed while two uploads are on their way, lets them finish and counts them, and starts nothing more", async () => {
+    const store = createImportStore(batchOf(6));
+    const h = harness();
+    createDriver(store, chosen(6), h.deps).start();
+    while (h.saves.length < 2) await h.flush();
+    h.gate.open = false;
+    await drain(h, store, 20);
+    expect(h.saves).toHaveLength(2);
+    expect(countsOf(store.get().entries)).toMatchObject({ saved: 2, left: 4 });
+    expect(store.get().entries.filter((entry) => entry.state === "waiting")).toHaveLength(4);
+  });
+
+  it("closed while a failed save waits to be tried again, does not send that try", async () => {
+    const store = createImportStore(batchOf(1));
+    const h = harness(() => ({ outcome: "server" }));
+    h.deps.sleep = async (ms) => {
+      h.sleeps.push(ms);
+      h.gate.open = false;
+    };
+    createDriver(store, chosen(1), h.deps).start();
+    await drain(h, store, 10);
+    expect(h.saves).toHaveLength(1);
+    expect(h.sleeps).toEqual([RETRY_WAITS_MS[0]]);
+    expect(store.get().entries[0]).toMatchObject({ state: "waiting", reason: null });
+  });
+
+  it("closed while a minute's refusal is waited out, does not send the file again", async () => {
+    const store = createImportStore(batchOf(1));
+    const h = harness(() => slowed);
+    h.deps.sleep = async () => void (h.gate.open = false);
+    createDriver(store, chosen(1), h.deps).start();
+    await drain(h, store, 10);
+    expect(h.saves).toHaveLength(1);
+    expect(store.get().entries[0].state).toBe("waiting");
+    expect(store.get().waiting).toBe(0);
+  });
+
+  it("opened again by the next press, carries on from where it stopped, with nothing sent twice", async () => {
+    const store = createImportStore(batchOf(5));
+    const h = harness();
+    const driver = createDriver(store, chosen(5), h.deps);
+    driver.start();
+    while (h.saves.length < 2) await h.flush();
+    h.gate.open = false;
+    await drain(h, store, 20);
+    expect(h.saves).toHaveLength(2);
+    h.gate.open = true;
+    driver.start();
+    await drain(h, store);
+    expect(store.get().phase).toBe("finished");
+    expect(h.saves.map((save) => save.id).sort()).toEqual(["item-0", "item-1", "item-2", "item-3", "item-4"]);
   });
 });

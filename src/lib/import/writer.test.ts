@@ -100,11 +100,62 @@ describe("the import record across two tabs", () => {
     expect(browser.rows.size).toBe(0);
   });
 
+  // USE-149: a kept import is not carried on after "Sign out" on this device,
+  // whoever is signed in now; the owner's own drop is not a sign-out.
+  it("says whether this device signed out since the page started the import", async () => {
+    const browser = sharedBrowser();
+    const tab = createRecordWriter({ records: browser.records, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
+    markSignedOut(500, browser.markers);
+    expect(tab.signedOut()).toBe(false);
+    await tab.drop(batch().importId);
+    expect(tab.ended()).toBe(true);
+    expect(tab.signedOut()).toBe(false);
+    await signOut(browser, 3000);
+    expect(tab.signedOut()).toBe(true);
+  });
+
   it("writes nothing for a tab now signed in to another account", async () => {
     const browser = sharedBrowser();
     const tab = createRecordWriter({ records: browser.records, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
     tab.write(batchReducer(batch(), { type: "account_changed" }));
     await tab.settled();
     expect(browser.rows.size).toBe(0);
+  });
+});
+
+// USE-149: the record says whether another tab ended an import only once this
+// page's own write has landed. Before then, carrying the import on doesn't ask it.
+describe("whether this page's write of the record has landed", () => {
+  it("is false before any write, and true once one lands", async () => {
+    const browser = sharedBrowser();
+    const tab = createRecordWriter({ records: browser.records, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
+    expect(tab.wrote()).toBe(false);
+    tab.write(batch());
+    await tab.settled();
+    expect(tab.wrote()).toBe(true);
+    expect(browser.rows.size).toBe(1);
+  });
+
+  it("stays false when every write fails, or there is no store at all", async () => {
+    const browser = sharedBrowser();
+    const failing: RecordStore = { ...browser.records, put: async () => Promise.reject(new Error("quota")) };
+    const tab = createRecordWriter({ records: failing, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
+    tab.write(batch());
+    tab.write(batch());
+    await tab.settled();
+    expect(tab.wrote()).toBe(false);
+    const nowhere = createRecordWriter({ records: null, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
+    nowhere.write(batch());
+    await nowhere.settled();
+    expect(nowhere.wrote()).toBe(false);
+  });
+
+  it("stays false when the write was a delete, after a sign-out on this device", async () => {
+    const browser = sharedBrowser();
+    const tab = createRecordWriter({ records: browser.records, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
+    markSignedOut(1500, browser.markers);
+    tab.write(batch());
+    await tab.settled();
+    expect(tab.wrote()).toBe(false);
   });
 });

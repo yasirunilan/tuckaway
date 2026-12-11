@@ -1,0 +1,103 @@
+import { act, render } from "@testing-library/react";
+import { Activity, createElement, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { REGION_GAP_MS, REGION_HOLD_MS, useRegion } from "./live-region";
+
+// The import and export pages' live region (USE-149): each text stays 1.5 s,
+// the same words twice are read twice, and the router hiding the page and
+// showing it again neither loses a text nor stops the ones after it.
+
+type Controls = { say(text: string): void; clear(): void };
+
+function Region({ controls }: { controls: Controls }) {
+  const [text, say, clear] = useRegion();
+  Object.assign(controls, { say, clear });
+  return createElement("p", { role: "status" }, text);
+}
+
+const controls: Controls = { say() {}, clear() {} };
+const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(Region, { controls }));
+const region = () => document.querySelector('p[role="status"]')!.textContent;
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const say = (text: string) => act(() => controls.say(text));
+
+/** Every text the region holds from now on, in order, as a screen reader would meet them. */
+function heard(): string[] {
+  const element = document.querySelector('p[role="status"]')!;
+  const texts: string[] = [];
+  new MutationObserver(() => texts.push(element.textContent ?? "")).observe(element, { childList: true, characterData: true, subtree: true });
+  return texts;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the live region", () => {
+  it("holds each text 1.5 seconds, and empties itself first so the same words twice are read twice", async () => {
+    render(page("visible"));
+    await say("Import paused.");
+    await say("Import paused.");
+    await wait(REGION_GAP_MS);
+    expect(region()).toBe("Import paused.");
+    await wait(REGION_HOLD_MS - 10);
+    expect(region()).toBe("Import paused.");
+    await wait(10);
+    expect(region()).toBe("");
+    await wait(REGION_GAP_MS);
+    expect(region()).toBe("Import paused.");
+  });
+
+  it("keeps speaking after being hidden while a text still held it, and shown again", async () => {
+    const view = render(page("visible"));
+    await say("Import started: 2 images.");
+    await wait(REGION_GAP_MS + 200);
+    view.rerender(page("hidden"));
+    await wait(10);
+    view.rerender(page("visible"));
+    await wait(10);
+    await say("Import paused.");
+    await wait(REGION_GAP_MS);
+    expect(region()).toBe("Import paused.");
+  });
+
+  it("says nothing while hidden, and says what was asked for meanwhile once shown again", async () => {
+    const view = render(page("visible"));
+    view.rerender(page("hidden"));
+    await wait(10);
+    const texts = heard();
+    await say("Export resumed.");
+    await wait(REGION_HOLD_MS);
+    expect(texts).toEqual([]);
+    view.rerender(page("visible"));
+    await wait(REGION_GAP_MS);
+    expect(region()).toBe("Export resumed.");
+  });
+
+  it("says a text that hiding cut off before it was written, once shown again", async () => {
+    const view = render(page("visible"));
+    await say("Import finished. 2 of 2 imported.");
+    // Hidden in the moment the region is empty, before the words are in it.
+    view.rerender(page("hidden"));
+    await wait(REGION_HOLD_MS);
+    view.rerender(page("visible"));
+    await wait(REGION_GAP_MS);
+    expect(region()).toBe("Import finished. 2 of 2 imported.");
+  });
+
+  it("clear empties the region and drops what was waiting", async () => {
+    render(page("visible"));
+    await say("Connection lost.");
+    await say("Import paused.");
+    await wait(REGION_GAP_MS);
+    act(() => controls.clear());
+    expect(region()).toBe("");
+    await wait(REGION_HOLD_MS + REGION_GAP_MS);
+    expect(region()).toBe("");
+  });
+});

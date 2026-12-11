@@ -65,6 +65,16 @@ describe("a save refused by one of the account's limits (USE-102)", () => {
   });
 });
 
+describe("saveImage, as an import's upload gate relies on it (USE-149)", () => {
+  it("sends its upload as it is called, so nothing comes between the gate's check and the request", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), json(201, { id: ID, status: "saved" })]);
+    const saving = saveImage(fetcher, image, OWNER);
+    // Not waited for: the request is already on its way.
+    expect(calls.map((call) => call.url)).toEqual([`/api/capture/upload?id=${ID}`]);
+    await saving;
+  });
+});
+
 describe("saveText", () => {
   it("posts a link as JSON with the id chosen here", async () => {
     const { fetcher, calls } = fakeFetch([json(201, { id: ID, status: "saved" })]);
