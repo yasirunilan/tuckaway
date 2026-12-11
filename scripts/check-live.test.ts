@@ -9,8 +9,8 @@ import { madeUpContentKey } from "./content-key.mjs";
 
 // `pnpm check:live --local` (USE-153) takes each secret as the value alone or
 // as its whole line as stored, `NAME=value`. Run as the deployer runs it, in
-// a process of its own with nothing in its environment but PATH and the
-// settings given, from a temporary folder whose made-up build holds a
+// a process of its own with nothing in its environment but PATH, NODE_ENV and
+// the settings given, from a temporary folder whose made-up build holds a
 // made-up key. The content key's setting name is built here at run time, so
 // this file does not trip the rule that keeps it in a few files
 // (eslint-rules/content-key-read.mjs).
@@ -31,11 +31,12 @@ beforeEach(() => {
 
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-/** The script's run over the made-up build, with only PATH and these settings set. */
+/** The script's run over the made-up build, with only PATH, NODE_ENV and these settings set. */
 function checkLive(settings: Record<string, string>) {
   const run = spawnSync(process.execPath, [SCRIPT, "--local"], {
     cwd: folder,
-    env: { PATH: process.env.PATH ?? "", ...settings },
+    // NODE_ENV only because the app's types require it; the script reads none of it.
+    env: { PATH: process.env.PATH ?? "", NODE_ENV: "test", ...settings },
     encoding: "utf8",
     timeout: 30_000,
   });
