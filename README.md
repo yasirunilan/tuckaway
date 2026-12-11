@@ -929,20 +929,25 @@ Newest first.
 
 ### USE-136: every screen reads encrypted items, and shows "This item can't be shown" when one won't decrypt
 
-**Only the owner applies `20261211105000_sealed_content_columns.sql` to the hosted project,** after `20261211090000_canonical_key_ids.sql` (USE-153, below), which is applied from `main` once USE-153 is merged. It adds an empty encrypted twin beside each column of saved content, with checks on its shape, and rebuilds `search_items` to return them (see "Reading sealed content" in docs/ARCHITECTURE.md, section 6). Nothing is encrypted yet (USE-137). The new app reads columns the old schema doesn't have, so a merge before the push would make home, search and items answer errors until the push: push first.
+**Only the owner applies `20261211105000_sealed_content_columns.sql` to the hosted project, from the pull request's branch before the merge.** The two migrations before it, `20261211090000_canonical_key_ids.sql` (USE-153, below) and `20261211100000_search_words_stand_ins.sql` (USE-157, below), were applied there on 11 Dec 2026, so this is the only one the push should list. It adds an empty encrypted twin beside each column of saved content, with checks on its shape, and rebuilds `search_items` to return them (see "Reading sealed content" in docs/ARCHITECTURE.md, section 6). Nothing is encrypted yet (USE-137). The new app reads columns the old schema doesn't have, so a merge before the push would make home, search and items answer errors until the push: push first. No Vercel setting is needed.
 
-1. **Apply the migration from the pull request's branch before it merges,** without changing your own checkout, from the repository's folder on your computer:
+1. **Push only when the pull request says its branch is up to date with `main`.** The branch must hold every migration the hosted project has, so the team merges `main` into it before asking you.
+2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-136-sealed-reads && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
+   git fetch origin && git switch --detach origin/use-136-sealed-reads && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list exactly one migration to apply, `20261211105000_sealed_content_columns.sql` (if it lists earlier ones too, they were never applied: answer no and tell the team); answer yes. It adds empty columns and checks and rebuilds `search_items`, which keeps what the running app reads, so the running app is not affected. Each new check reads its table once under a lock: milliseconds at today's size.
-2. **Check it** in SQL Editor. It should show `11`:
+   `pnpm exec supabase db push --remote` asks for the database password and should list exactly one migration to apply, `20261211105000_sealed_content_columns.sql`. Then answer yes. The running app is not affected: the migration adds empty columns and checks, and `search_items` keeps what that app reads. Each new check reads its table once under a lock: milliseconds at today's size.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+3. **Check it** in SQL Editor. It should show `11`:
    ```sql
    select count(*) as sealed_columns from information_schema.columns
     where table_schema = 'public' and table_name in ('items', 'item_content') and column_name like '%\_sealed';
    ```
-3. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes.
-4. **After the deploy,** open home and one item, search for a word you know is saved, and start an export and cancel it. Everything shows as before, since nothing is encrypted yet. No Vercel setting changes.
+4. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message. If another note asks you to push in that time, tell the team.
+5. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes.
+6. **After the deploy,** open home and one item, search for a word you know is saved, and start an export and cancel it. Everything shows as before, since nothing is encrypted yet. If a tab was already on the export page, reload it first: a page loaded before the deploy refuses the new records, and its export stops with an error.
 
 ### USE-157: the slowest known text's search words take a quarter of the time
 

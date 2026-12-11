@@ -738,6 +738,48 @@ describe("an account key that can't be had shows the state on sealed items only 
   });
 });
 
+describe("the account's key is read once per request, however many sealed items it opens (USE-136)", () => {
+  // `keyed`: whether the account has a key row. Without one the answer is
+  // "no key", which must be kept too, not asked for again at the next row.
+  it.each([
+    ["sealed items that open", true],
+    ["sealed items of an account with no key", false],
+  ])("on home, in \"Show more\", in search, on the item page and in the export: %s", async (_what, keyed) => {
+    process.env.AI_EMBED_PROVIDER = "fake";
+    const owner = await account("once", { keyed });
+    const sealed = [];
+    for (let n = 0; n < 4; n += 1) sealed.push(await plant(owner, { ...(n % 2 ? LINK : NOTE), meaning: "tundra kettle" }, "all"));
+    let asked: string[] = [];
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      asked.push(input instanceof Request ? input.url : String(input));
+      return realFetch(input, init);
+    });
+    const keyReads = () => asked.filter((url) => url.includes("/rest/v1/account_keys")).length;
+    const { asOf } = await exportPlan(owner);
+    expect(keyReads()).toBe(0);
+    const reads: [string, () => Promise<{ id: string; unreadable: boolean }[]>][] = [
+      ["home", () => homeRows(owner)],
+      ["Show more", () => listRows(owner)],
+      ["search", () => search(owner, "tundra kettle")],
+      ["the export's items page", async () => (await okJson(await send(owner, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute as Handler))).body.items],
+    ];
+    for (const [read, rowsOf] of reads) {
+      asked = [];
+      const rows = await rowsOf();
+      // All four sealed rows were in the one reply, so once is once for all of them.
+      expect(rows.map((row) => row.id).sort(), read).toEqual([...sealed].sort());
+      expect(new Set(rows.map((row) => row.unreadable)), read).toEqual(new Set([!keyed]));
+      expect(keyReads(), read).toBe(1);
+    }
+    for (const read of [pageItem, detailOf]) {
+      asked = [];
+      expect((await read(owner, sealed[0])).unreadable).toBe(!keyed);
+      expect(keyReads(), read.name).toBe(1);
+    }
+  });
+});
+
 describe("reads of plain items make no key and ask for none (USE-136)", () => {
   it("home, search, the item page and the export work as before with no key row and no main key, and never reach account_keys", async () => {
     const plain = await account("plain", { keyed: false });

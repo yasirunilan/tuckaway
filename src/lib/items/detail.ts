@@ -126,7 +126,7 @@ export type ItemDetail = {
   tags: string[];
   /** The start of the read text and whether there is more. Null when there is none. */
   text: { start: string; more: boolean } | null;
-  /** The label of the capture token that added the item, revoked or not. Null when a session added it or the token is deleted. Untrusted text. */
+  /** The label of the capture token that added the item, revoked or not. Null when a session added it, the token is deleted, or the item is `unreadable`. Untrusted text. */
   tokenLabel: string | null;
   /**
    * Image items only. `url` is the item's own image route (USE-130), or null
@@ -136,7 +136,7 @@ export type ItemDetail = {
   /**
    * Its saved content can't be read (USE-136): the page shows one fixed
    * state, its kind and date, and Delete. Every field of content is then
-   * empty: null, false or none, and no picture.
+   * empty: null, false or none, with no picture and no token label.
    */
   unreadable: boolean;
 };
@@ -303,8 +303,9 @@ const tokenLabelOf = (row: Pick<ReadableItem, "capture_tokens">) => filled((Arra
 
 /**
  * What the browser is sent for an item whose content can't be read
- * (USE-136): what is not content, and nothing else. The token's label is a
- * name the owner gave a token, not something saved in the item.
+ * (USE-136): what is not content, and nothing else. The label of the token
+ * that added it stays behind too: it is not content, but the fixed state
+ * does not show it.
  */
 export function unreadableItemDetail(row: StoredItem): ItemDetail {
   return {
@@ -322,7 +323,7 @@ export function unreadableItemDetail(row: StoredItem): ItemDetail {
     summary: null,
     tags: [],
     text: null,
-    tokenLabel: tokenLabelOf(row),
+    tokenLabel: null,
     image: null,
     unreadable: true,
   };

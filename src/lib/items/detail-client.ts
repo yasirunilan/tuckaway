@@ -71,7 +71,8 @@ export function toDetail(value: unknown): ItemDetail | null {
   }
   if (item.unreadable === true) {
     // An item whose content can't be read (USE-136) keeps nothing of its
-    // content, whatever else the reply holds: the page shows the fixed state.
+    // content, nor the token's label, whatever else the reply holds: the page
+    // shows the fixed state.
     return {
       id: item.id,
       kind: item.kind as ItemDetail["kind"],
@@ -87,7 +88,7 @@ export function toDetail(value: unknown): ItemDetail | null {
       summary: null,
       tags: [],
       text: null,
-      tokenLabel: item.tokenLabel,
+      tokenLabel: null,
       image: null,
       unreadable: true,
     };

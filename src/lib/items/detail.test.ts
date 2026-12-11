@@ -438,7 +438,7 @@ describe("an item with sealed content (USE-136)", () => {
     await expect(openItem(sealedRow(), () => Promise.reject(new KeyStoreError("read")), () => {})).rejects.toBeInstanceOf(ItemsBackendError);
   });
 
-  it("sends of an item that can't be read only what is not content", () => {
+  it("sends of an item that can't be read only what is not content, and not the label of the token that added it", () => {
     const row = sealedRow({ kind: "image", status: "failed", skip_ai: true, file_path: `${USER}/${FILE}`, capture_tokens: { label: " Phone " } });
     const detail = unreadableItemDetail(row);
     expect(detail).toEqual({
@@ -456,10 +456,11 @@ describe("an item with sealed content (USE-136)", () => {
       summary: null,
       tags: [],
       text: null,
-      tokenLabel: "Phone",
+      tokenLabel: null,
       image: null,
       unreadable: true,
     });
+    expect(JSON.stringify(detail)).not.toContain("Phone");
   });
 
   it("tells an item holding a sealed value, in any of its 11 columns, from one holding none", () => {

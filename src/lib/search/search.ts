@@ -92,14 +92,16 @@ const rowSchema = z.object({
   // USE-136: the sealed values, and the two titles apart, so the title is
   // picked here once each is open. The function's `title`, the two already
   // picked, is for the deployment before this one, and is not read. A
-  // sealed note comes whole, and only for a note. Absent only in rows made
-  // up by unit tests.
-  source_url_sealed: z.string().nullish(),
-  user_note_sealed: z.string().nullish(),
-  owner_title: z.string().nullish(),
-  owner_title_sealed: z.string().nullish(),
-  ai_title: z.string().nullish(),
-  title_sealed: z.string().nullish(),
+  // sealed note comes whole, and only for a note. Every one must be there,
+  // null or not: a database without USE-136's migration answers its old ten
+  // columns, and the search then fails, as home and the item page do there,
+  // where otherwise every row would quietly lose its title.
+  source_url_sealed: z.string().nullable(),
+  user_note_sealed: z.string().nullable(),
+  owner_title: z.string().nullable(),
+  owner_title_sealed: z.string().nullable(),
+  ai_title: z.string().nullable(),
+  title_sealed: z.string().nullable(),
 });
 
 type Row = z.infer<typeof rowSchema>;

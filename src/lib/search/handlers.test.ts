@@ -363,6 +363,15 @@ describe("POST /api/search: the reply", () => {
     use({ search: [{ data: { rows: [] }, error: null }] });
     expect((await searchFor({ q: QUERY })).status).toBe(500);
   });
+
+  // A database without USE-136's migration answers search_items' old ten
+  // columns: the search fails, rather than showing rows without their titles.
+  it.each(["source_url_sealed", "user_note_sealed", "owner_title", "owner_title_sealed", "ai_title", "title_sealed"])("fails on a row without %s, which an old database's rows lack", async (column) => {
+    const old: Record<string, unknown> = row({ title: "A saved title" });
+    delete old[column];
+    use({ search: [{ data: [old], error: null }] });
+    expect((await searchFor({ q: QUERY })).status).toBe(500);
+  });
 });
 
 describe("POST /api/search: the meaning half never fails a search", () => {

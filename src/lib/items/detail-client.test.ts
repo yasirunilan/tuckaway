@@ -92,7 +92,7 @@ describe("fetchItem", () => {
   });
 
   it("keeps nothing of an item that can't be read, whatever the reply holds (USE-136)", async () => {
-    const carried = sent({ unreadable: true, title: "made-up", titleChanged: true, tagsChanged: true, note: "made-up", summary: "made-up", tags: ["made-up"], text: { start: "made-up", more: true }, finalUrl: "https://made-up.example/", image: { url: ROUTE } });
+    const carried = sent({ unreadable: true, title: "made-up", titleChanged: true, tagsChanged: true, note: "made-up", summary: "made-up", tags: ["made-up"], text: { start: "made-up", more: true }, finalUrl: "https://made-up.example/", tokenLabel: "made-up", image: { url: ROUTE } });
     const item = await fetchItem(reply({ item: carried, owner: USER }), ID, USER);
     expect(item).toEqual({ ...sent(), title: null, url: null, tags: [], text: null, unreadable: true });
     expect(JSON.stringify(item)).not.toContain("made-up");
