@@ -12,7 +12,6 @@ import { createImport, type CallError } from "@/lib/import/client";
 import { createUploadGate, type Press } from "@/lib/import/gate";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
 import { batchReducer, classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
-import { signedOutSince } from "@/lib/import/writer";
 import { getMyLimits } from "@/lib/limits/actions";
 import { importFit, planStop, type Fit, type MyLimits } from "@/lib/limits/limits";
 import { fitNote, spaceNote } from "@/lib/limits/words";
@@ -220,9 +219,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     gate.show();
     return () => gate.hide();
   }, [gate]);
-  // When the page was first drawn for `owner`. Once this device has signed
-  // out since, someone else may be signed in (USE-149).
-  const [drawnAt] = useState(Date.now);
+  // The owner the page was drawn for, once it has cleared the other accounts' records (below).
+  const clearedFor = useRef<string | null>(null);
 
   // The router keeps a page that is left, hidden, and shows the same one
   // again on Back, Forward or a link (USE-149). It comes back as it was left
@@ -284,11 +282,14 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const keepUnreadable = kept === "check" && showsSummary();
     let live = true;
     void (async () => {
-      // Every other account's record goes when a page is drawn for an
-      // account (threat 106). Not from a page drawn before this device last
-      // signed out, as when a kept import gives way after a sign-out: whoever
-      // is signed in now may be one of those accounts (review, final round).
-      if (!signedOutSince(drawnAt)) await clearOtherImportRecords(owner);
+      // Every other account's record goes once, as a page is drawn for an
+      // account (threat 106). Not at a later read, as when a kept import gives
+      // way: by then this account may be signed out, and whoever is signed in
+      // now may be one of those accounts (USE-149's reviews).
+      if (clearedFor.current !== owner) {
+        clearedFor.current = owner;
+        await clearOtherImportRecords(owner);
+      }
       const found = await unfinishedOn(owner, declined.current, keepUnreadable);
       const mine = own === null ? "held" : fromRecord(await findImport(browserRecordStore(), owner, own));
       if (!live) return;
@@ -306,8 +307,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     return () => {
       live = false;
     };
-    // `say` and `drawnAt` are the same for the page's life: neither reads the record again by itself.
-  }, [owner, arrivals, say, drawnAt]);
+    // `say` is the same for the page's life: it doesn't read the record again by itself.
+  }, [owner, arrivals, say]);
 
   // An import that is over is not shown again: as the router hides the page,
   // it goes back to loading, so it reads the device's record when shown, as on
@@ -489,7 +490,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (fit && fit.fit.fits === 0) return;
     const note = noteFor(!record.skipAi && record.analysisStopped !== true, fit ? fit.fit.fits : sending);
     const batch = begin(newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null), press);
-    setView({ kind: "batch", started: { batch, files: aligned, note, since: press.at } });
+    setView({ kind: "batch", started: { batch, files: aligned, note, since: press.at, recorded: true } });
   }
 
   async function reloadSetting() {

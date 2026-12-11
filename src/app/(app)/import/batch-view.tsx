@@ -38,6 +38,8 @@ const REDRAW_MS = 250;
 const RECORD_MS = 1000;
 /** While the page is open, the server is asked how reading is going this often (and may start reading). */
 const CHECK_MS = 30_000;
+/** "Checking…" stays on the button at least this long, so a press is always seen to do something, as on the item page. */
+const CHECKING_MIN_MS = 600;
 /** A busy button keeps focus: it is marked aria-disabled, never disabled, as "Starting…" on Chosen. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 
@@ -88,8 +90,10 @@ export const stopText = (counts: BatchCounts) =>
  * (USE-56), shown word for word while uploading. `since`: when Import was
  * pressed (USE-149): a sign-out on this device from then on means the import
  * isn't carried on here. When the batch view is first drawn, if left out.
+ * `recorded`: the batch carries on from this device's record, read as Import
+ * was pressed, so there is a record to check before this page writes one.
  */
-export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null; since?: number };
+export type Started = { batch: Batch; files: readonly (File | null)[]; note?: StartNote | null; since?: number; recorded?: boolean };
 
 /**
  * Calls `act` at once, then after each change of the batch: at once when its
@@ -272,14 +276,14 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
    * The record is read to notice another tab discarding, finishing or
    * stopping the import. Where it can't tell, the record isn't asked and
    * the sign-out check still holds (the coordinator's decision for USE-149's
-   * last round): this page never managed to write it (no store, writes that
-   * fail, or a batch drawn while the page was hidden), or the device can't
-   * read it now.
+   * last round): there was none for this page to carry on from, and it never
+   * managed to write one (no store, writes that fail, or a new import drawn
+   * while the page was hidden), or the device can't read it now.
    */
   async function onDevice(): Promise<"held" | GoneWhy> {
     if (writer.signedOut()) return "signed_out";
     await writer.settled();
-    if (!writer.wrote()) return "held";
+    if (!started.recorded && !writer.wrote()) return "held";
     const found = await findImport(browserRecordStore(), owner, store.get().importId);
     if (found === "held" || found === "unavailable") return "held";
     return found === "gone" ? "ended" : "unreadable";
@@ -361,8 +365,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       // Drawn while the page was hidden, it hasn't written its record: nothing is, until Resume passes.
       mayWrite.current = false;
       // Kept, it was paused as it was hidden. Drawn hidden, it may still be running.
-      const phase = store.get().phase;
-      if (phase === "running" || phase === "offline") store.dispatch({ type: "pause" });
+      store.dispatch({ type: "pause" });
       if (!resumable(store.get())) {
         place.current = "back";
         hide = watch();
@@ -394,28 +397,40 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       // Taken out, this view's last press is spent.
       if (how === "hidden") gate.hide();
       else gate.disarm();
-      // The import that was sending, or waiting for the connection, waits
-      // for "Resume" now. Its record is written once more, as it is now.
-      const phase = store.get().phase;
-      if (phase === "running" || phase === "offline") store.dispatch({ type: "pause" });
+      // The import that was sending, or waiting for the connection, waits for
+      // "Resume" now: no further file is prepared, and one whose last uploads
+      // end while the page is hidden isn't finished without it. Its record is
+      // written once more, as it is now. The return, above, sees to the rest.
+      store.dispatch({ type: "pause" });
       writeRecord();
-      mayWrite.current = false;
-      place.current = "left";
     };
     // Once for this import: the store, the driver, the gate and the owner do not change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driver, store]);
 
-  // Another account is signed in, as an upload, the reading check or Resume's
-  // session check may say: the gate closes for good (USE-149).
+  // The server turned the import away (USE-149): an upload, the reading check
+  // or Resume's session check says this tab is signed out, or signed in to
+  // another account. A sign-out on this device since Import was pressed is
+  // why, whoever is signed in now: the page gives way and says so, as when
+  // the gate is the first to notice. The sign-out took the record with it, so
+  // "choose the same images to carry on" would no longer be true. Otherwise
+  // the import stops as the server said, and another account closes the gate
+  // for good.
   useEffect(() => {
+    let last = store.get().phase;
     const told = () => {
-      if (store.get().phase === "account_changed") gate.accountChanged();
+      const now = store.get().phase;
+      const turnedAway = now !== last && (now === "signed_out" || now === "account_changed");
+      last = now;
+      if (turnedAway && writer.signedOut()) return giveWay("signed_out");
+      if (now === "account_changed") gate.accountChanged();
     };
     told();
     const stop = store.subscribe(told);
     return () => void stop();
-  }, [gate, store]);
+    // `giveWay` acts once in this view's life, whichever drawing it comes from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gate, store, writer]);
 
   // --- "Resume" and the other ways on, after their checks --------------------
   /**
@@ -427,7 +442,9 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
    * Save asks it (with no answer, the checks go on: the server still refuses
    * any upload for another account or none); and this device holds the
    * import's record, read just then. Hidden meanwhile, or stopped some other
-   * way ("Stop import", a refused upload), the answer is dropped. Once they
+   * way ("Stop import", a refused upload), the answer is dropped. The button
+   * reads "Checking…" for at least 600ms, and the record is read after that,
+   * so it is still the last thing checked. Once they
    * pass, the press opens the upload gate, and carrying on writes the record
    * first, as it is, then sends. The gate is opened as of the press, so a
    * sign-out on this device while the checks ran still keeps it shut.
@@ -459,6 +476,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       giveWay("signed_out");
       return false;
     }
+    const seen = new Promise((resolve) => setTimeout(resolve, CHECKING_MIN_MS));
     const session = await sessionVerdict(fetcher, owner);
     if (!still()) return false;
     // A sign-out on this device while the server answered is told by the next check, whoever is signed in now.
@@ -466,6 +484,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       stopFor(session);
       return false;
     }
+    await seen;
+    if (!still()) return false;
     const found = await onDevice();
     if (!still()) return false;
     if (found === "held") return true;

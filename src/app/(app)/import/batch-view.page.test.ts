@@ -33,7 +33,7 @@ vi.mock("@/lib/save/client", async (original) => ({
   saveImage: () => new Promise<SaveResult>((resolve) => work.saves.push(resolve)),
 }));
 // The device's record, kept in memory as IndexedDB keeps it in a browser.
-const device = vi.hoisted(() => ({ records: new Map<string, unknown>(), puts: 0, failing: false, holdReads: false, reads: [] as (() => void)[] }));
+const device = vi.hoisted(() => ({ records: new Map<string, unknown>(), puts: 0, failing: false, holdReads: false, reads: [] as (() => void)[], holdPuts: false, waitingPuts: [] as (() => void)[], discarded: false }));
 vi.mock("@/lib/import/manifest", async (original) => {
   const real = await original<typeof import("@/lib/import/manifest")>();
   const store = {
@@ -44,8 +44,10 @@ vi.mock("@/lib/import/manifest", async (original) => {
       return [...device.records.values()];
     },
     put: async (record: { importId: string }) => {
+      // A write the test lets land later; `discarded`: another tab deleted the record as it did.
+      if (device.holdPuts) await new Promise<void>((resolve) => device.waitingPuts.push(resolve));
       device.puts += 1;
-      device.records.set(record.importId, record);
+      if (!device.discarded) device.records.set(record.importId, record);
     },
     delete: async (importId: string) => void device.records.delete(importId),
     clear: async () => device.records.clear(),
@@ -91,6 +93,10 @@ const status = () => document.querySelector('p[role="status"]')!.textContent;
 const alertText = () => document.querySelector('p[role="alert"]')!.textContent;
 const first = () => document.getElementById("import-first") as HTMLButtonElement;
 const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** "Checking…" stays at least 600ms on a button whose press carries the import on (CHECKING_MIN_MS). */
+const CHECKING_MS = 600;
+/** Lets the checks of such a press end, and what follows them. */
+const checked = () => settle(CHECKING_MS + 100);
 const saved = (record: unknown) => (record as Pick<Batch, "entries">).entries.filter((entry) => entry.state === "saved").length;
 
 /** Lets time pass, a little at a time, until `check` holds or 5 seconds are up: each text holds its live region 1.5 s. */
@@ -156,6 +162,9 @@ beforeEach(() => {
   device.failing = false;
   device.holdReads = false;
   device.reads = [];
+  device.holdPuts = false;
+  device.waitingPuts = [];
+  device.discarded = false;
   localStorage.removeItem(SIGNED_OUT_KEY);
   serverSays(204);
   vi.stubGlobal(
@@ -255,7 +264,7 @@ describe("a kept import, shown again", () => {
     expect(sessionAsks()).toBe(0);
 
     await user.click(first());
-    await settle();
+    await checked();
     expect(sessionAsks()).toBe(1);
     expect(gone).not.toHaveBeenCalled();
     expect(work.saves).toHaveLength(1);
@@ -287,7 +296,7 @@ describe("a kept import, shown again", () => {
     shown.rerender(kept("visible", { header: true }));
     await settle();
     await user.click(first());
-    await settle();
+    await checked();
     // Caught up first, then on as it goes.
     expect(device.puts).toBeGreaterThan(atHide);
     expect(saved(records.get(IMPORT_ID))).toBe(2);
@@ -344,7 +353,7 @@ describe("a kept import, shown again", () => {
     expect(sessionAsks()).toBe(0);
 
     await user.click(first());
-    await settle();
+    await checked();
     expect(heading()).toBe("Importing 2 screenshots");
     expect(work.saves).toHaveLength(2);
   });
@@ -455,6 +464,45 @@ describe("a kept import, shown again", () => {
     expect(heading()).toBe("Import paused");
   });
 
+  it("hidden before its first write had landed, waits for that write: one that another tab discarded then gives way", async () => {
+    const gone = vi.fn();
+    device.holdPuts = true;
+    const shown = render(kept("visible", { onGone: gone }));
+    await settle();
+    expect(device.waitingPuts).toHaveLength(1);
+    shown.rerender(kept("hidden", { onGone: gone }));
+    await settle();
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    // The device hasn't taken the write: the page can't say yet, and shows the import as it was left.
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(gone).not.toHaveBeenCalled();
+    device.holdPuts = false;
+    for (const put of device.waitingPuts.splice(0)) put();
+    records.clear();
+    device.discarded = true;
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+  });
+
+  it("hidden as its last uploads are under way, waits for Resume though they end meanwhile: it doesn't finish unseen", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { started: two }));
+    await settle();
+    expect(work.saves).toHaveLength(2);
+    shown.rerender(kept("hidden", { started: two }));
+    await settle();
+    await saveAll();
+    shown.rerender(kept("visible", { started: two }));
+    await settle(100);
+    expect(heading()).toBe("Import paused");
+    expect(screen.getByText("2 of 2 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
+    await user.click(first());
+    await checked();
+    expect(heading()).toBe("2 screenshots imported");
+  });
+
   it("pressed before this device answered, does nothing: the page shows the import as it was left", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const shown = await leftWithTwoSaved();
@@ -487,7 +535,7 @@ describe("a kept import, shown again", () => {
     expect(device.puts).toBe(atPause);
     expect(records.size).toBe(0);
     await user.click(first());
-    await settle();
+    await checked();
     expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
     expect(work.saves).toHaveLength(0);
   });
@@ -511,7 +559,7 @@ describe("a kept import, shown again", () => {
     expect(heading()).toBe("Import paused");
 
     await user.click(first());
-    await settle();
+    await checked();
     expect(sessionAsks()).toBe(1);
     expect(heading()).toBe("2 screenshots imported");
     // Caught up: the record says so, and nothing is left in it to carry on.
@@ -628,7 +676,35 @@ describe("'Resume' and its checks", () => {
     expect(sessionAsks()).toBe(1);
     expect(work.saves).toHaveLength(0);
     await server.answer(204);
-    await settle();
+    await checked();
+    expect(first().textContent).toBe("Pause");
+    expect(work.saves).toHaveLength(1);
+  });
+
+  it("reads 'Checking…' for at least 600ms, and reads the record only then, so one discarded meanwhile gives way", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    await backPaused({ onGone: gone });
+    await user.click(first());
+    await settle(CHECKING_MS - 50);
+    // The server answered at once.
+    expect(sessionAsks()).toBe(1);
+    expect(first().textContent).toBe("Checking…");
+    expect(work.saves).toHaveLength(0);
+    records.delete(IMPORT_ID);
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("after 600ms of 'Checking…', carries on at once", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    await user.click(first());
+    await settle(CHECKING_MS - 50);
+    expect(first().textContent).toBe("Checking…");
+    expect(work.saves).toHaveLength(0);
+    await settle(100);
     expect(first().textContent).toBe("Pause");
     expect(work.saves).toHaveLength(1);
   });
@@ -661,7 +737,7 @@ describe("'Resume' and its checks", () => {
     await backPaused();
     serverSays("nothing");
     await user.click(first());
-    await settle();
+    await checked();
     expect(heading()).toBe("Importing 3 screenshots");
     expect(work.saves).toHaveLength(1);
   });
@@ -687,7 +763,7 @@ describe("'Resume' and its checks", () => {
     markSignedOut(Date.now());
     records.clear();
     await server.answer(401);
-    await settle();
+    await checked();
     expect(gone).toHaveBeenCalledExactlyOnceWith("signed_out");
     expect(heading()).not.toBe("You've been signed out");
     expect(work.saves).toHaveLength(0);
@@ -698,7 +774,7 @@ describe("'Resume' and its checks", () => {
     const gone = vi.fn();
     await backPaused({ onGone: gone });
     await user.click(first());
-    await settle();
+    await checked();
     expect(work.saves).toHaveLength(1);
     await user.click(first());
     await settle();
@@ -708,7 +784,7 @@ describe("'Resume' and its checks", () => {
     await settle();
     expect(records.size).toBe(0);
     await user.click(first());
-    await settle();
+    await checked();
     expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
   });
 
@@ -718,7 +794,7 @@ describe("'Resume' and its checks", () => {
     await backPaused({ onGone: gone });
     records.set(IMPORT_ID, { importId: IMPORT_ID, account: OWNER, entries: "not a list" });
     await user.click(first());
-    await settle();
+    await checked();
     expect(gone).toHaveBeenCalledExactlyOnceWith("unreadable");
     expect(work.saves).toHaveLength(0);
   });
@@ -734,7 +810,7 @@ describe("'Resume' and its checks", () => {
     shown.rerender(kept("hidden"));
     await settle();
     await server.answer(answer);
-    await settle(100);
+    await checked();
     expect(work.saves).toHaveLength(0);
     serverSays(204);
     shown.rerender(kept("visible"));
@@ -763,7 +839,7 @@ describe("'Resume' and its checks", () => {
     expect(sessionAsks()).toBe(2);
     expect(first().textContent).toBe("Checking…");
     await after.answer(204);
-    await settle();
+    await checked();
     expect(heading()).toBe("Importing 3 screenshots");
   });
 
@@ -773,7 +849,7 @@ describe("'Resume' and its checks", () => {
     await backPaused({ onGone: gone });
     device.holdReads = true;
     await user.click(first());
-    await settle();
+    await checked();
     // The server has answered; the record is being read.
     expect(device.reads.length).toBeGreaterThan(0);
     device.holdReads = false;
@@ -795,7 +871,7 @@ describe("'Resume' and its checks", () => {
     serverSays("nothing");
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await user.click(first());
-    await settle();
+    await checked();
     expect(heading()).toBe("Connection lost");
     // Said once, as the import stops sending: not again for the press. In
     // small steps, so the region's emptying between two texts is drawn.
@@ -814,7 +890,7 @@ describe("'Resume' and its checks", () => {
     await settle();
     expect(records.size).toBe(0);
     await server.answer(204);
-    await settle(100);
+    await checked();
     expect(gone).not.toHaveBeenCalled();
     expect(heading()).toBe("2 of 3 imported");
     expect(work.saves).toHaveLength(0);
@@ -863,7 +939,7 @@ describe("'Resume' and its checks", () => {
     expect(first().textContent).toBe("Checking…");
     expect(work.saves).toHaveLength(0);
     await server.answer(204);
-    await settle();
+    await checked();
     expect(sessionAsks()).toBe(1);
     expect(heading()).toBe("Importing 2 screenshots");
     expect(work.saves).toHaveLength(2);
@@ -1060,7 +1136,7 @@ describe("a running import, shown, after this device signs out in another tab", 
     await settle(100);
     expect(heading()).toBe("Import paused");
     await user.click(first());
-    await settle();
+    await checked();
     expect(heading()).toBe("Importing 6 screenshots");
     expect(work.saves).toHaveLength(2);
     markSignedOut(Date.now());
@@ -1085,6 +1161,76 @@ describe("a running import, shown, after this device signs out in another tab", 
     await settle(100);
     expect(gone).toHaveBeenCalledTimes(1);
     expect(work.saves).toHaveLength(0);
+  });
+});
+
+// Design review, gate round of USE-149: the server turns the import away
+// after a sign-out on this device, before the gate's next check. The sign-out
+// took the record, so the page gives way and says so; "sign in again and
+// choose the same images" would no longer carry the import on.
+describe("an import the server turns away", () => {
+  it.each(["signed_out", "account_changed"] as const)("after a sign-out on this device (%s), gives way as signed out, and leaves the gate to the next press", async (outcome) => {
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    render(kept("visible", { onGone: gone }));
+    await settle();
+    markSignedOut(Date.now());
+    records.clear();
+    await act(async () => work.saves.shift()!({ outcome }));
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("signed_out");
+    expect(gate.closed()).toBe("signed_out");
+    expect(work.saves).toHaveLength(1);
+    expect(records.size).toBe(0);
+  });
+
+  it("with no sign-out on this device, shows 'You've been signed out' and keeps the record", async () => {
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    render(kept("visible", { onGone: gone }));
+    await settle();
+    // An earlier sign-out, before this import started, is not this one's.
+    markSignedOut(NOW - 1000);
+    await act(async () => work.saves.shift()!({ outcome: "signed_out" }));
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("You've been signed out");
+    expect(records.has(IMPORT_ID)).toBe(true);
+  });
+
+  it("another account, signed out on this device only later: stays 'Import stopped'", async () => {
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { onGone: gone }));
+    await settle();
+    await act(async () => work.saves.shift()!({ outcome: "account_changed" }));
+    await settle(100);
+    expect(heading()).toBe("Import stopped");
+    // The import was turned away before that sign-out: not as the other upload ends, nor shown again.
+    markSignedOut(Date.now());
+    await act(async () => work.saves.shift()!(SAVED));
+    await settle(100);
+    shown.rerender(kept("hidden", { onGone: gone }));
+    await settle();
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("Import stopped");
+  });
+
+  it("at the reading check, after a sign-out on this device, gives way as signed out", async () => {
+    const gone = vi.fn();
+    const started = { ...three, batch: { ...three.batch, skipAi: false } };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
+    work.prepare = async () => ready;
+    render(kept("visible", { started, onGone: gone }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    await settle();
+    markSignedOut(Date.now());
+    // The check that runs every 30 seconds; the other uploads are still under way.
+    await settle(30_000);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("signed_out");
   });
 });
 
@@ -1132,7 +1278,7 @@ describe("the upload gate, on every path that starts an upload", () => {
     expect(heading()).toBe("Import paused");
     const release = holdReads();
     await user.click(first());
-    await settle();
+    await checked();
     // The marker and the session have been checked; the record is being read.
     expect(device.reads.length).toBeGreaterThan(0);
     markSignedOut(Date.now());
@@ -1153,7 +1299,7 @@ describe("the upload gate, on every path that starts an upload", () => {
     expect(first().textContent).toBe("Try now");
     const release = holdReads();
     await user.click(first());
-    await settle();
+    await checked();
     expect(device.reads.length).toBeGreaterThan(0);
     markSignedOut(Date.now());
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
@@ -1173,7 +1319,7 @@ describe("the upload gate, on every path that starts an upload", () => {
     expect(heading()).toBe("Connection lost");
     const release = holdReads();
     connection(true);
-    await settle();
+    await checked();
     expect(device.reads.length).toBeGreaterThan(0);
     markSignedOut(Date.now());
     await release();
@@ -1198,7 +1344,7 @@ describe("the upload gate, on every path that starts an upload", () => {
     }
     const release = holdReads();
     await user.click(screen.getByRole("button", { name: "Try 1 again" }));
-    await settle();
+    await checked();
     expect(device.reads.length).toBeGreaterThan(0);
     markSignedOut(Date.now());
     await release();
@@ -1279,6 +1425,8 @@ describe("'Try now' while the browser is still offline", () => {
     new MutationObserver(() => alerts.push(alertText())).observe(document.querySelector('p[role="alert"]')!, { childList: true, characterData: true, subtree: true });
     serverSays("nothing");
     await user.click(first());
+    await settle(CHECKING_MS - 50);
+    expect(first().textContent).toBe("Checking…");
     await until(() => alerts.at(-1)?.startsWith("Connection lost") === true);
     expect(alerts.filter(Boolean)).toEqual(["Connection lost. 1 of 2 saved. The import carries on when you're back online."]);
     expect(first().textContent).toBe("Try now");
