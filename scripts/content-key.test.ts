@@ -252,13 +252,18 @@ describe("pnpm content-key:new, in a repository with other checkouts", () => {
     const before = listings();
     expect(run(["new", "--out", target()], { root: one })).toBe(1);
     expect(errors).toEqual(["The key must not be written inside the repository, or inside any other checkout of it, where it could be committed. Choose a file in your home folder."]);
+    expect(existsSync(target())).toBe(false);
     expect(listings()).toEqual(before);
     expect(out).toEqual([]);
   });
 
+  // Each test aims at a file name of its own, so a file one of them wrote
+  // cannot make another's refusal look like "already there".
   it("refuses, from the main checkout, a worktree outside its folder, and writes to a folder outside every checkout", () => {
     const before = listings();
-    expect(run(["new", "--out", path.join(elsewhere, "content-key.txt")], { root: mainCheckout })).toBe(1);
+    const target = path.join(elsewhere, "from-the-main-checkout.txt");
+    expect(run(["new", "--out", target], { root: mainCheckout })).toBe(1);
+    expect(existsSync(target)).toBe(false);
     expect(listings()).toEqual(before);
     const outside = path.join(folder, "content-key.txt");
     expect(run(["new", "--out", outside], { root: mainCheckout })).toBe(0);
