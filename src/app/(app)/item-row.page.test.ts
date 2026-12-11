@@ -33,7 +33,7 @@ const B = row("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Second made-up item");
 const C = row("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "Third made-up item");
 
 /** Home's list, inside `main` as the page draws it. */
-const home = (items: ListItem[]) => createElement("main", null, createElement(ItemList, { owner: OWNER, initial: { items, nextCursor: null }, serverNow: NOW }));
+const home = (items: ListItem[], serverNow = NOW) => createElement("main", null, createElement(ItemList, { owner: OWNER, initial: { items, nextCursor: null }, serverNow }));
 
 /** A row was pressed, its item was shown, and the browser stepped back through history. */
 function openThenGoBack(item: ListItem) {
@@ -79,7 +79,8 @@ describe("coming back to home from an item", () => {
     openThenGoBack(B);
     // The router keeps a page it left, hidden. Its copy comes first in the document.
     const kept = createElement("div", { style: { display: "none" } }, home([A, B, C]));
-    await showHome(kept, home([A, B, C]));
+    // The one on screen was read later: a home drawn again from a page it has drawn asks the server (USE-154).
+    await showHome(kept, home([A, B, C], NOW + 60_000));
     const links = document.querySelectorAll(`main li a[href="${itemPath(B.id)}"]`);
     expect(links).toHaveLength(2);
     expect(links[0].checkVisibility()).toBe(false);

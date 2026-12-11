@@ -41,8 +41,8 @@ export type FirstPage = {
   page: ItemsPage | null;
   /** The owner's "Don't analyze new items" and when it was changed, which the add sheet's switch starts from. Null when it could not be read. */
   skipAi: SkipAiValue | null;
-  /** Imported images waiting to be read, folded into one row (USE-24). Null when none wait or it could not be read. */
-  importBacklog: ImportBacklog | null;
+  /** Imported images waiting to be read, folded into one row (USE-24). Null when none wait, undefined when it could not be read. */
+  importBacklog: ImportBacklog | null | undefined;
   /**
    * The daily AI ceiling as it stands for the owner (USE-38), with the import
    * pace while imported images wait (USE-56). Null when it could not be read.
@@ -78,6 +78,7 @@ export async function loadFirstPage(): Promise<FirstPage> {
     // The import pace only while imported images wait (USE-56): the import row's estimate.
     readOwnBudgetStatus(supabase, Date.now(), { userId: user.id, when: backlog.then((found) => found !== null) }),
   ]);
+  if (importBacklog === undefined) itemsDeps.log(JSON.stringify({ source: "items", event: "home", outcome: "import_backlog_unread" }));
   // A read that failed because the session ended goes to sign-in, not to the error screen.
   if (page === null || skipAi === null) await signInIfEnded();
   return { owner: user.id, page, skipAi, importBacklog, budget, loadedAt: Date.now() };

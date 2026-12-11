@@ -5,6 +5,7 @@ import type { ImportBacklog } from "@/lib/import/backlog";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 
 import { safeImageRoute } from "./image-url";
+import { readsOn, type ListState } from "./list-state";
 import type { ItemsPage, ListItem } from "./summary";
 
 // "Show more", and home shown again (USE-154), from the browser. The reply is
@@ -42,7 +43,7 @@ export function toItem(value: unknown): ListItem | null {
  * One page, as the server sent it. `budget`: the daily AI ceiling as the
  * server last saw it, in the first page and in one that holds a waiting row
  * (USE-38). `importBacklog`, in the first page only: imported images waiting
- * to be read (USE-24), or null for none.
+ * to be read (USE-24), or null for none. Left out when it could not be read.
  */
 export type LoadedPage = ItemsPage & { budget?: BudgetStatus; importBacklog?: ImportBacklog | null };
 
@@ -70,6 +71,28 @@ export function fetchMore(fetcher: Fetcher, cursor: string, owner: string): Prom
 /** The first page for `owner`, with what home loads beside it: what is saved now, for home shown again (USE-154). Otherwise as `fetchMore`. */
 export function fetchFirst(fetcher: Fetcher, owner: string): Promise<MoreResult> {
   return fetchPage(fetcher, "/api/items", owner);
+}
+
+const isPage = (result: MoreResult): result is LoadedPage => result !== null && typeof result === "object" && "items" in result;
+
+/** The most pages home reads each time it is shown again, so that coming back to a long list does not use up the account's request limits. */
+const MOST_PAGES = 5;
+
+/**
+ * What is saved now, for home shown again with `held` (USE-154): the first
+ * page, and those after it only while a row may have come in among the ones
+ * held further down (`readsOn`), one after the other, as one long page. All
+ * of it or none: with one missing, home stays as it was left.
+ */
+export async function fetchAgain(fetcher: Fetcher, owner: string, held: ListState): Promise<MoreResult> {
+  let read = await fetchFirst(fetcher, owner);
+  for (let pages = 1; pages < MOST_PAGES; pages++) {
+    if (!isPage(read) || read.nextCursor === null || !readsOn(held, owner, read)) return read;
+    const next = await fetchMore(fetcher, read.nextCursor, owner);
+    if (!isPage(next)) return next;
+    read = { ...read, items: [...read.items, ...next.items], nextCursor: next.nextCursor };
+  }
+  return read;
 }
 
 /** An `importBacklog` field, checked: null for none, undefined when the reply holds none that can be used. */

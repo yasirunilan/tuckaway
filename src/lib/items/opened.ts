@@ -5,12 +5,12 @@ import type { ListItem, TitleSource } from "./summary";
 // and nowhere else: never in the address, never in storage. A reload, a
 // sign-in or a sign-out loads a new document and starts it empty.
 //
-// It holds three things. Which row was opened, so that "Back" can go one step
+// It holds four things. Which row was opened, so that "Back" can go one step
 // back in history and the list can put focus back on that row. What the item
 // page last saw of an item, so that a row whose item became ready while it
-// was open says so on return. And which items the item page deleted (USE-45).
-// The last two are kept per account and handed only to the account they were
-// noted for.
+// was open says so on return. Which items the item page deleted (USE-45). And
+// when the newest page home has drawn was read (USE-154). The last three are
+// kept per account and handed only to the account they were noted for.
 
 export const itemPath = (id: string): string | null => (isUuid(id) ? `/items/${id}` : null);
 
@@ -118,6 +118,22 @@ export function seenBefore(older: ReadonlyMap<string, SeenRow>, seenRows: Readon
   return next;
 }
 
+// The newest page the server has drawn for home in this visit: whose, and
+// when it was read. Kept here and not by home itself, which the router lets
+// go of once enough other pages have been opened, and which Back then makes
+// again from a page that it has drawn before.
+let drawn: { owner: string; at: number } | null = null;
+
+/** Whether a page for `owner`, read by the server at `at`, is newer than any that home has drawn. */
+export function newToHome(owner: string, at: number): boolean {
+  return drawn?.owner !== owner || at > drawn.at;
+}
+
+/** Home has drawn a page for `owner`, read by the server at `at`. */
+export function noteDrawn(owner: string, at: number): void {
+  if (newToHome(owner, at)) drawn = { owner, at };
+}
+
 // Items deleted in this visit, per account, and the "Item deleted." line home
 // shows afterwards. Ids only: never a title, an address or anything saved.
 // The list and search results drop these rows and their picture links
@@ -202,6 +218,7 @@ export function replacementPath(rows: readonly { id: string }[], path: string, i
 export function resetOpened(): void {
   opened = null;
   seen = null;
+  drawn = null;
   deleted = null;
   notice = null;
 }

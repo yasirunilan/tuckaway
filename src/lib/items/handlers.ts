@@ -23,8 +23,8 @@ export type ItemsDeps = {
   log(line: string): void;
   /** The caller's daily AI ceiling, read with their own client (USE-38), with the import pace when `pace` asks for it. Null when it could not be read. Never throws. */
   budget(supabase: SupabaseClient, pace?: PaceRequest): Promise<BudgetStatus | null>;
-  /** The caller's imported images waiting to be read, for home's one import row (USE-24). Null when none wait or it could not be read. Never throws. */
-  importBacklog(supabase: SupabaseClient): Promise<ImportBacklog | null>;
+  /** The caller's imported images waiting to be read, for home's one import row (USE-24). Null when none wait, undefined when it could not be read. Never throws. */
+  importBacklog(supabase: SupabaseClient): Promise<ImportBacklog | null | undefined>;
   /**
    * Whether the session has ended, asked only before a server error is sent:
    * an ended session is answered as signed out (src/lib/auth/session-ended.ts).
@@ -97,6 +97,8 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
         backlog,
         deps.budget(who.supabase, { userId: who.userId, when: backlog.then((found) => found !== null) }),
       ]);
+      // Left out of the reply then, so that home keeps the row it has.
+      if (importBacklog === undefined) deps.log(JSON.stringify({ source: "items", event: "list", outcome: "import_backlog_unread" }));
       return Response.json({ ...page, importBacklog, budget, owner: who.userId }, { status: 200, headers: NO_STORE });
     }
 

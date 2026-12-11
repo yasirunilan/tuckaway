@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps, type ComponentProps, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { noteDeleted, noteSeen, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
@@ -46,7 +47,7 @@ function item(n: number, change: Partial<ListItem> = {}): ListItem {
 const pageOf = (ns: number[], nextCursor: string | null = null): ItemsPage => ({ items: ns.map((n) => item(n)), nextCursor });
 
 type ListProps = ComponentProps<typeof ItemList>;
-const HOME: ListProps = { owner: OWNER, initial: pageOf([3, 2, 1]), serverNow: LOADED_AT };
+const HOME: ListProps = { owner: OWNER, initial: pageOf([3, 2, 1]), serverNow: LOADED_AT, importBacklog: null };
 
 /** Home as the router holds it. The sheet is drawn after the list, as on the page. */
 function home(mode: "visible" | "hidden", props: Partial<ListProps> = {}) {
@@ -386,6 +387,226 @@ describe("home shown again by a link to it", () => {
     view.rerender(home("visible", { owner: OTHER, initial: pageOf([9]), importBacklog: null }));
     await settle();
     expect(titles()).toEqual(["Item 9"]);
+  });
+});
+
+// An imported image joins the list at the time it was uploaded, once it is
+// read: not at the top, as everything else saved does (QA's round 1).
+describe("home shown again while imported images are read", () => {
+  const STATUS: BudgetStatus = { spentUsd: 0.1, ceilingUsd: 0.3, paused: null, resumesAt: null };
+  /** Items 8, 7, 2 and 1, the last two from Show more; images wait. */
+  const START: Partial<ListProps> = { initial: pageOf([8, 7], "after 7"), importBacklog: BACKLOG };
+  const SHOW_MORE = firstPage(pageOf([2, 1]), { importBacklog: undefined });
+  const ALL = [8, 7, 6, 5, 4, 3, 2, 1].map((n) => `Item ${n}`);
+  async function startDownTheList(...answers: (() => Response)[]) {
+    const network = server(SHOW_MORE, ...answers);
+    const view = render(home("visible", START));
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await network.answer();
+    expect(titles().slice(1)).toEqual(["Item 8", "Item 7", "Item 2", "Item 1"]);
+    await leave(view, START);
+    network.asked.length = 0;
+    return { network, view };
+  }
+
+  it("shows every image read meanwhile on Back, wherever its place is, and keeps the person's place", async () => {
+    const { network, view } = await startDownTheList(
+      firstPage(pageOf([8, 7, 6], "after 6")),
+      firstPage(pageOf([5, 4, 3], "after 3")),
+      firstPage(pageOf([2, 1])),
+      firstPage(pageOf([9, 8], "after 8")),
+    );
+    await back(view, START);
+    const row = [...document.querySelectorAll<HTMLElement>("main li a")].at(-1)!;
+    row.focus();
+    await network.answer();
+    // Not a list with a gap in it.
+    expect(titles().slice(1)).toEqual(["Item 8", "Item 7", "Item 2", "Item 1"]);
+    await network.answer();
+    await network.answer();
+    expect(titles()).toEqual(ALL);
+    expect(network.asked.map(({ url }) => url)).toEqual(["/api/items", "/api/items?cursor=after%206", "/api/items?cursor=after%203"]);
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(row);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+    // No image waits any more: the first page is enough.
+    await leave(view, START);
+    await back(view, START);
+    await network.answer();
+    expect(titles()).toEqual(["Item 9", ...ALL]);
+    expect(network.asked).toHaveLength(4);
+  });
+
+  it("stays as it was left when a page is missing, and reads them all on the next Back", async () => {
+    const { network, view } = await startDownTheList(
+      firstPage(pageOf([8, 7, 6], "after 6")),
+      () => Response.json({ error: "slow_down", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }),
+      firstPage(pageOf([8, 7, 6], "after 6")),
+      firstPage(pageOf([5, 4, 3, 2, 1])),
+    );
+    await back(view, START);
+    const before = document.querySelector("main")?.innerHTML;
+    await network.answer();
+    await network.answer();
+    expect(document.querySelector("main")?.innerHTML).toBe(before);
+    await leave(view, START);
+    await back(view, START);
+    await network.answer();
+    await network.answer();
+    expect(titles()).toEqual(ALL);
+    expect(network.asked).toHaveLength(4);
+  });
+
+  it("asks for no further page once home is left again", async () => {
+    const { network, view } = await startDownTheList(firstPage(pageOf([8, 7, 6], "after 6")));
+    await back(view, START);
+    await leave(view, START);
+    await network.answer();
+    expect(network.asked).toHaveLength(1);
+  });
+
+  it("starts over from the page a link brings, so that none is left out", async () => {
+    const { network, view } = await startDownTheList(firstPage(pageOf([5, 4, 3, 2, 1])));
+    await back(view, { initial: pageOf([8, 7, 6], "after 6"), serverNow: LOADED_AT + 60_000, importBacklog: null });
+    expect(titles()).toEqual(["Item 8", "Item 7", "Item 6"]);
+    expect(network.asked).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await network.answer();
+    expect(titles()).toEqual(ALL);
+  });
+
+  // What home shows besides the rows.
+  describe("the import row, its estimate and the paused notice", () => {
+    const WAITING: ImportBacklog = { waiting: 292, total: 388, latest: "2026-12-05T12:59:00+00:00" };
+    // Two days for 292 images. The pause lasts beyond any day these tests run on.
+    const PAUSED: BudgetStatus = { spentUsd: 0.24, ceilingUsd: 0.3, paused: "imports", resumesAt: "2999-12-06T00:00:00.000Z", importPace: { today: 0, perDay: 150, basis: "typical" } };
+    const start: Partial<ListProps> = { initial: pageOf([3, 2], "after 2"), importBacklog: WAITING, budget: PAUSED };
+    const importRow = () => document.querySelector("main li")?.textContent;
+    const notice = () => document.querySelector("main")?.textContent?.match(/Reading (imported images )?is paused/)?.[0] ?? null;
+
+    it("stay as they were when they could not be read, on Back and with a link alike", async () => {
+      const network = server(firstPage(pageOf([3, 2, 1]), { importBacklog: undefined, budget: null }));
+      const view = render(home("visible", start));
+      await leave(view, start);
+      await back(view, start);
+      await network.answer();
+      for (const rows of [["Item 3", "Item 2", "Item 1"], ["Item 4"]]) {
+        expect(titles()).toEqual(["Reading 292 imported images", ...rows]);
+        expect(importRow()).toContain("The rest may take about 2\u00a0days");
+        expect(notice()).toBe("Reading imported images is paused");
+        await back(view, { initial: pageOf([4]), serverNow: LOADED_AT + 60_000, importBacklog: undefined, budget: null });
+      }
+    });
+
+    it("are as the answer says, when it says", async () => {
+      const slower: BudgetStatus = { ...STATUS, importPace: { today: 0, perDay: 10, basis: "own" } };
+      const network = server(
+        firstPage(pageOf([3, 2, 1]), { importBacklog: { ...WAITING, waiting: 40 }, budget: slower }),
+        firstPage(pageOf([3, 2, 1]), { importBacklog: { ...WAITING, waiting: 30 }, budget: STATUS }),
+      );
+      const view = render(home("visible", start));
+      await leave(view, start);
+      await back(view, start);
+      await network.answer();
+      expect(importRow()).toContain("Reading 40 imported images");
+      expect(importRow()).toContain("The rest may take about 4\u00a0days");
+      expect(notice()).toBeNull();
+      // With no pace there is no estimate, and the earlier one is not kept.
+      await leave(view, start);
+      await back(view, start);
+      await network.answer();
+      expect(importRow()).toContain("Reading 30 imported images");
+      expect(importRow()).not.toContain("may take");
+    });
+
+    it("follow Show more's reply in the notice only, and Back keeps that when it can't tell", async () => {
+      const user: BudgetStatus = { ...PAUSED, paused: "user", importPace: undefined };
+      const network = server(firstPage(pageOf([1]), { importBacklog: undefined, budget: user }), firstPage(pageOf([3, 2, 1]), { importBacklog: undefined, budget: null }));
+      const view = render(home("visible", start));
+      fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+      await network.answer();
+      const check = () => {
+        expect(notice()).toBe("Reading is paused");
+        expect(importRow()).toContain("The rest may take about 2\u00a0days");
+      };
+      check();
+      await leave(view, start);
+      await back(view, start);
+      await network.answer();
+      check();
+    });
+
+    // QA's review: none wait and could not be read were the same.
+    it("the import row is not taken for nothing saved when it could not be read", async () => {
+      const only = { initial: pageOf([]), importBacklog: BACKLOG };
+      const network = server(firstPage(pageOf([]), { importBacklog: undefined }), firstPage(pageOf([]), { importBacklog: null }));
+      const view = render(home("visible", only));
+      await leave(view, only);
+      await back(view, only);
+      await network.answer();
+      expect(titles()).toEqual(["Reading 10 imported images"]);
+      expect(screen.queryByRole("heading", { name: "Nothing saved yet" })).toBeNull();
+      // None: the row goes.
+      await leave(view, only);
+      await back(view, only);
+      await network.answer();
+      expect(titles()).toEqual([]);
+      expect(screen.getByRole("heading", { name: "Nothing saved yet" })).toBeTruthy();
+    });
+  });
+});
+
+// The router keeps 3 routes at a time. Home that it has let go of is made
+// again by Back, from what the server first drew it with.
+describe("home that the router has let go of, made again by Back", () => {
+  const gone = () => createElement(SaveProvider);
+  const READY = { status: "ready", title: "Read now", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false } as const;
+
+  it("asks for what is saved now", async () => {
+    const network = server(firstPage(pageOf([4, 3, 2, 1])), firstPage(pageOf([5, 4, 3, 2, 1])));
+    const view = render(home("visible"));
+    for (const newest of ["Item 4", "Item 5"]) {
+      view.rerender(gone());
+      await back(view);
+      expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+      await network.answer();
+      expect(titles()[0]).toBe(newest);
+    }
+    expect(network.asked).toHaveLength(2);
+  });
+
+  it("never says that nothing is saved before it knows", async () => {
+    const network = server(firstPage(pageOf([1])));
+    const start = { initial: pageOf([]) };
+    const view = render(home("visible", start));
+    view.rerender(gone());
+    await back(view, start);
+    expect(screen.queryByRole("heading", { name: "Nothing saved yet" })).toBeNull();
+    await network.answer();
+    expect(titles()).toEqual(["Item 1"]);
+  });
+
+  it("shows a row as the item page last saw it, and then as the server sends it", async () => {
+    const network = server(firstPage(pageOf([3, 2, 1])));
+    const start = { initial: { items: [item(3, { status: "pending", title: "Not read yet" }), item(2), item(1)], nextCursor: null } };
+    const view = render(home("visible", start));
+    noteSeen(OWNER, item(3).id, READY);
+    view.rerender(gone());
+    await back(view, start);
+    expect(titles()[0]).toBe("Read now");
+    await network.answer();
+    expect(titles()[0]).toBe("Item 3");
+  });
+
+  it("takes what a link brings instead, and asks for nothing", async () => {
+    const network = server();
+    const view = render(home("visible"));
+    noteSeen(OWNER, item(4).id, { ...READY, status: "pending", title: "Not read yet" });
+    view.rerender(gone());
+    await back(view, { initial: pageOf([4, 3, 2, 1]), serverNow: LOADED_AT + 60_000 });
+    expect(titles()[0]).toBe("Item 4");
+    expect(network.asked).toEqual([]);
   });
 });
 

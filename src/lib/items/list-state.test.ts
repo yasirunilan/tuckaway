@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage } from "./list-state";
+import { appendPage, listFor, readsOn, rowsOf, setMore, startList, withFirstPage } from "./list-state";
 import { toListItem, type ItemsPage, type ListItem } from "./summary";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
@@ -15,7 +15,10 @@ const page = (texts: string[], nextCursor: string | null = null): ItemsPage => (
 describe("the list held in the browser", () => {
   it("starts from the first page", () => {
     const first = page(["a", "b"], "c1");
-    expect(startList(ALICE, first)).toEqual({ owner: ALICE, loaded: first.items, nextCursor: "c1", more: "idle" });
+    expect(startList(ALICE, first)).toEqual({ owner: ALICE, loaded: first.items, nextCursor: "c1", more: "idle", settled: false });
+    // Known to be whole only when the server said that no imported image waits.
+    expect(startList(ALICE, { ...first, importBacklog: null }).settled).toBe(true);
+    expect(startList(ALICE, { ...first, importBacklog: { waiting: 1, total: 1, latest: "2026-12-05T11:00:00+00:00" } }).settled).toBe(false);
   });
 
   it("adds a later page below and shows a repeated item once", () => {
@@ -38,7 +41,7 @@ describe("the list held in the browser", () => {
     const bobsFirst = page(["bob one"], "bob-cursor");
 
     const drawn = listFor(alices, BOB, bobsFirst);
-    expect(drawn).toEqual({ owner: BOB, loaded: bobsFirst.items, nextCursor: "bob-cursor", more: "idle" });
+    expect(drawn).toEqual({ owner: BOB, loaded: bobsFirst.items, nextCursor: "bob-cursor", more: "idle", settled: false });
     expect(JSON.stringify(drawn)).not.toContain("alice");
     expect(JSON.stringify(rowsOf(drawn, []))).not.toContain("alice");
   });
@@ -66,7 +69,9 @@ describe("the list held in the browser", () => {
 describe("the first page read again", () => {
   /** A note saved `n` minutes after noon: the higher the number, the newer. */
   const at = (n: number, id: string = crypto.randomUUID()): ListItem => ({ ...note(`note ${n}`), id, createdAt: `2026-12-05T12:${String(n).padStart(2, "0")}:00+00:00` });
-  const pageOf = (items: ListItem[], nextCursor: string | null): ItemsPage => ({ items, nextCursor });
+  /** A page read while no imported image waited. */
+  const pageOf = (items: ListItem[], nextCursor: string | null) => ({ items, nextCursor, importBacklog: null });
+  const BACKLOG = { waiting: 1, total: 2, latest: "2026-12-05T12:00:00+00:00" };
   const titles = (list: { loaded: ListItem[] }) => list.loaded.map((item) => item.title);
   const [n1, n2, n3, n4, n5, n6, n7] = [1, 2, 3, 4, 5, 6, 7].map((n) => at(n));
 
@@ -91,6 +96,44 @@ describe("the first page read again", () => {
     const list = withFirstPage(setMore(held, ALICE, "loading"), ALICE, pageOf([n7, n6], "after 6"));
     expect(titles(list)).toEqual(["note 7", "note 6"]);
     expect(list).toMatchObject({ nextCursor: "after 6", more: "idle" });
+  });
+
+  // An imported image joins the list at the time it was uploaded, once it is
+  // read: not at the top, and perhaps below the page (QA's round 1).
+  it.each([
+    ["waited", { importBacklog: BACKLOG }],
+    ["were not known", { importBacklog: undefined }],
+  ])("starts over where a row may have come in among the rows below the page, as imported images %s when they were read", (_what, read) => {
+    const held = appendPage(startList(ALICE, { ...pageOf([n7, n6], "after 6"), ...read }), ALICE, pageOf([n2, n1], null));
+    const page = pageOf([n7, n6, n5], "after 5");
+    expect(readsOn(held, ALICE, page)).toBe(true);
+    const list = withFirstPage(held, ALICE, page);
+    // 4 and 3 may be missing above 2.
+    expect(titles(list)).toEqual(["note 7", "note 6", "note 5"]);
+    expect(list.nextCursor).toBe("after 5");
+    // None waits now, so the next time nothing can have come in below.
+    expect(readsOn(list, ALICE, pageOf([n7, n6], "after 6"))).toBe(false);
+    expect(titles(withFirstPage(list, ALICE, pageOf([n7, n6], "after 6")))).toEqual(["note 7", "note 6", "note 5"]);
+  });
+
+  it("has nothing to read on for when the page reaches or misses every row held, or the rows are another account's", () => {
+    const held = startList(ALICE, { ...pageOf([n5, n4, n3], null), importBacklog: BACKLOG });
+    expect(readsOn(held, ALICE, pageOf([n5, n4], "after 4"))).toBe(true);
+    expect(readsOn(held, ALICE, pageOf([n5, n4, n3], "after 3"))).toBe(false);
+    expect(readsOn(held, ALICE, pageOf([n5, n4], null))).toBe(false);
+    expect(readsOn(held, ALICE, pageOf([], null))).toBe(false);
+    // So much was saved that the list starts over anyway.
+    expect(readsOn(held, ALICE, pageOf([n7, n6], "after 6"))).toBe(false);
+    expect(readsOn(held, BOB, pageOf([n5, n4], "after 4"))).toBe(false);
+    expect(readsOn({ ...held, settled: true }, ALICE, pageOf([n5, n4], "after 4"))).toBe(false);
+  });
+
+  it("knows from the newest page whether a row may still come in, also after Show more", () => {
+    const held = appendPage(startList(ALICE, pageOf([n5, n4], "after 4")), ALICE, pageOf([n3], null));
+    expect(held.settled).toBe(true);
+    const list = withFirstPage(held, ALICE, { ...pageOf([n6, n5], "after 5"), importBacklog: BACKLOG });
+    expect(titles(list)).toEqual(["note 6", "note 5", "note 4", "note 3"]);
+    expect(list.settled).toBe(false);
   });
 
   it("holds the whole page when nothing is held below it, with where the next one starts", () => {

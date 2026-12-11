@@ -10,9 +10,9 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { estimateDays, pausedNow } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
-import { fetchFirst, fetchMore, type LoadedPage } from "@/lib/items/client";
+import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
-import { clearDeletedNotice, seenBefore, seenFor } from "@/lib/items/opened";
+import { clearDeletedNotice, newToHome, noteDrawn, seenBefore, seenFor } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
@@ -147,7 +147,7 @@ type ItemListProps = {
   owner: string;
   initial: ItemsPage;
   serverNow: number;
-  /** Imported images waiting to be read, drawn as one row first under "Recent" (USE-24). */
+  /** Imported images waiting to be read, drawn as one row first under "Recent" (USE-24). Null when none wait, left out when it could not be read. */
   importBacklog?: ImportBacklog | null;
   /** The daily AI ceiling as the server last saw it (USE-38). Null when it could not be read. */
   budget?: BudgetStatus | null;
@@ -166,42 +166,45 @@ export function ItemList(props: ItemListProps) {
 }
 
 /**
- * Asks the server for the first page again when home is shown again, and
- * hands it to `onPage`. True while it waits for the answer.
+ * Asks the server for what is saved now when home is shown again with
+ * `held`, and hands it to `onPage`. True while it waits for the answer.
  *
  * The router keeps home, hidden, and Back shows it as it was left without
  * asking for anything (USE-154). React runs a layout effect again when it
- * shows a page, so this asks once each time home is shown. A link to home
- * brings a newer page with it (`serverNow`), and then nothing is asked. A
- * home that the browser itself kept, with its whole document, asks too. With
- * no answer, or a refusal, home stays as it is.
+ * shows a page, so this asks once each time home is shown. A home that the
+ * router has let go of is made again on Back, from a page it has drawn
+ * before (`newToHome`), and asks too. A link to home brings a newer page
+ * with it (`serverNow`), and then nothing is asked. A home that the browser
+ * itself kept, with its whole document, asks too. With no answer, or a
+ * refusal, home stays as it is.
  */
-function useFirstPageAgain(owner: string, serverNow: number, onPage: (page: LoadedPage) => void): boolean {
+function useFirstPageAgain(owner: string, serverNow: number, held: ListState, onPage: (page: LoadedPage) => void): boolean {
   const { dispatch } = useSave();
   const [asking, setAsking] = useState(false);
-  const shownWith = useRef<number | null>(null);
-  const give = useRef(onPage);
+  const latest = useRef({ held, onPage });
   useLayoutEffect(() => {
-    give.current = onPage;
+    latest.current = { held, onPage };
   });
 
   useLayoutEffect(() => {
     let current = true;
     async function ask() {
       setAsking(true);
-      const page = await fetchFirst((input, init) => fetch(input, init), owner);
+      // Once home is left, no further page is read.
+      const read = async (input: string, init: RequestInit) => (current ? fetch(input, init) : Promise.reject(new Error("home was left")));
+      const page = await fetchAgain(read, owner, latest.current.held);
       // Home was left meanwhile, or a newer page came: the next showing asks again.
       if (!current) return;
       setAsking(false);
       if (page === "account_changed") dispatch({ type: "account_changed" });
-      else if (page !== null && typeof page === "object" && "items" in page) give.current(page);
+      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page);
     }
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void ask();
     };
 
-    if (shownWith.current !== null && serverNow <= shownWith.current) void ask();
-    else shownWith.current = serverNow;
+    if (newToHome(owner, serverNow)) noteDrawn(owner, serverNow);
+    else void ask();
     window.addEventListener("pageshow", onPageShow);
     return () => {
       current = false;
@@ -214,49 +217,55 @@ function useFirstPageAgain(owner: string, serverNow: number, onPage: (page: Load
 }
 
 /** What home shows besides the rows: the import row, its estimate, and the paused notice. */
-type Around = { importBacklog: ImportBacklog | null; budget: BudgetStatus | null; importPace: BudgetStatus["importPace"] };
+type Around = { owner: string; importBacklog: ImportBacklog | null; budget: BudgetStatus | null; importPace: BudgetStatus["importPace"] };
+
+/** What came with a page for `owner`. What could not be read stays as `known` has it. */
+function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Around {
+  const before = known?.owner === owner ? known : null;
+  return {
+    owner,
+    importBacklog: page.importBacklog === undefined ? (before?.importBacklog ?? null) : page.importBacklog,
+    budget: page.budget ?? before?.budget ?? null,
+    importPace: page.budget ? page.budget.importPace : before?.importPace,
+  };
+}
 
 /** What was saved in this visit, then what the server sent, newest first. */
-function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog = null, budget: firstBudget = null, search }: ItemListProps) {
+function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
-  const [held, setHeld] = useState(() => startList(owner, initial));
+  /** What the server drew home with. */
+  const first: LoadedPage = { ...initial, importBacklog: firstBacklog, budget: firstBudget ?? undefined };
+  const [held, setHeld] = useState(() => startList(owner, first));
   // Not `held` as it is: if it was filled for another account, it is not drawn.
-  const list = listFor(held, owner, initial);
+  const list = listFor(held, owner, first);
   const loaded = rowsOf(list, added);
-  // What the item page saw of a row before the server sent it: the server's is newer.
-  const [older, setOlder] = useState(() => seenBefore(new Map(), seenFor(owner), initial.items));
+  // What the item page saw of a row before the server sent it: the server's
+  // is newer. Not so when home is made again from a page it has drawn before.
+  const [older, setOlder] = useState(() => seenBefore(new Map(), newToHome(owner, serverNow) ? seenFor(owner) : new Map(), initial.items));
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded, older);
   useReturnFocus(owner, loaded);
   useClearDeletedOnLeave();
-  const fromServer: Around = { importBacklog: firstBacklog, budget: firstBudget, importPace: firstBudget?.importPace };
   // "Show more" keeps the budget up to date too: its reply carries it while a row waits.
-  const [heldAround, setAround] = useState({ owner, ...fromServer });
-  const { importBacklog, budget, importPace } = heldAround.owner === owner ? heldAround : fromServer;
+  const [heldAround, setAround] = useState(() => aroundFrom(first, owner, null));
+  const { importBacklog, budget, importPace } = heldAround.owner === owner ? heldAround : aroundFrom(first, owner, null);
 
   /** A newer first page has come: home shows what is saved now (USE-154). */
-  function takeFirstPage(page: ItemsPage, around: Around) {
+  function takeFirstPage(page: LoadedPage) {
     setOlder((before) => seenBefore(before, seenFor(owner), page.items));
     setHeld((before) => withFirstPage(before, owner, page));
-    setAround({ owner, ...around });
+    setAround((before) => aroundFrom(page, owner, before));
   }
   // With home drawn again by the server, as for a link to home.
   const [takenAt, setTakenAt] = useState(serverNow);
   if (serverNow > takenAt) {
     setTakenAt(serverNow);
-    takeFirstPage(initial, fromServer);
+    takeFirstPage(first);
   }
   // Or in answer to this, when home is shown again.
-  const asking = useFirstPageAgain(owner, serverNow, (page) =>
-    takeFirstPage(page, {
-      // What could not be read stays as it was.
-      importBacklog: page.importBacklog === undefined ? importBacklog : page.importBacklog,
-      budget: page.budget ?? budget,
-      importPace: page.budget ? page.budget.importPace : importPace,
-    }),
-  );
+  const asking = useFirstPageAgain(owner, serverNow, list, takeFirstPage);
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -277,7 +286,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog = n
     const cursor = list.nextCursor;
     if (!cursor || list.more === "loading") return;
     clearDeletedNotice();
-    setHeld((current) => setMore(listFor(current, owner, initial), owner, "loading"));
+    setHeld((current) => setMore(listFor(current, owner, first), owner, "loading"));
     const page = await fetchMore((input, init) => fetch(input, init), cursor, owner);
     if (page === "account_changed") {
       // Nothing from the reply is kept, and everything on screen goes.

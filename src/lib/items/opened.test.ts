@@ -14,6 +14,8 @@ import {
   resetOpened,
   seenFor,
   takeReturnFocus,
+  newToHome,
+  noteDrawn,
   seenBefore,
   watchSeen,
   withoutDeleted,
@@ -141,6 +143,24 @@ describe("what the item page saw", () => {
     expect(drawn()[0].title).toBe("Edited since");
     // What was already older stays so when another page comes.
     expect(seenBefore(older, seenFor(ALICE), [row(ID2)]).get(ID)).toEqual(waiting);
+  });
+
+  // What tells Back that home has drawn this page before, also when the
+  // router made home again (USE-154).
+  it("tells a page home has not drawn from one it has, for each account", () => {
+    expect(newToHome(ALICE, 1000)).toBe(true);
+    noteDrawn(ALICE, 1000);
+    expect(newToHome(ALICE, 1000)).toBe(false);
+    expect(newToHome(ALICE, 999)).toBe(false);
+    expect(newToHome(ALICE, 1001)).toBe(true);
+    // An older page drawn again does not make the newer one new.
+    noteDrawn(ALICE, 500);
+    expect(newToHome(ALICE, 1000)).toBe(false);
+    expect(newToHome(BOB, 1)).toBe(true);
+    noteDrawn(BOB, 1);
+    expect(newToHome(BOB, 1)).toBe(false);
+    resetOpened();
+    expect(newToHome(BOB, 1)).toBe(true);
   });
 
   it("does not touch a row that is still uploading", () => {

@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import { RequestCountError } from "@/lib/limits/requests";
 import { allowEveryRequest, recordRequests } from "@/lib/limits/requests-testing";
 
-import { fetchFirst, fetchMore } from "./client";
+import { fetchAgain, fetchFirst, fetchMore } from "./client";
 import { handleList, type ItemsDeps } from "./handlers";
+import { startList } from "./list-state";
+import type { ListItem } from "./summary";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
@@ -108,6 +110,21 @@ describe("GET /api/items", () => {
     deps.importBacklog = async () => null;
     expect((await (await handleList(get(), deps)).json()).importBacklog).toBeNull();
     expect(asked.at(-1)).toMatchObject({ pace: { when: false } });
+  });
+
+  it("leaves the import row out, and logs a fixed line, when it could not be read: that is not none", async () => {
+    const { deps, lines } = fakeDeps([row(1)]);
+    const when: unknown[] = [];
+    deps.importBacklog = async () => undefined;
+    deps.budget = async (_supabase, pace) => (when.push(await pace?.when), null);
+    const response = await handleList(get(), deps);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.items).toHaveLength(1);
+    expect("importBacklog" in body).toBe(false);
+    // The row may be kept, so its estimate is still read.
+    expect(when).toEqual([true]);
+    expect(lines).toEqual(['{"source":"items","event":"list","outcome":"import_backlog_unread"}']);
   });
 
   it("sends no import row with a later page, and does not read it", async () => {
@@ -381,6 +398,65 @@ describe("fetchFirst (USE-154)", () => {
   it("hands on nothing for another account", async () => {
     expect(await fetchFirst(async () => Response.json({ ...body, owner: "22222222-2222-4222-8222-222222222222" }), USER)).toBe("account_changed");
     expect(await fetchFirst(async () => Response.json({ error: "account_changed" }, { status: 409 }), USER)).toBe("account_changed");
+  });
+});
+
+describe("fetchAgain (USE-154)", () => {
+  /** A note saved `n` minutes after nine: the higher the number, the newer. */
+  const at = (n: number): ListItem => ({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", title: `t${n}`, site: null, notAnalyzed: false, createdAt: `2026-12-05T09:${String(n).padStart(2, "0")}:00Z`, thumbUrl: null, unreadable: false });
+  const notes = (...ns: number[]) => ns.map(at);
+  const backlog = { waiting: 3, total: 10, latest: "2026-12-05T09:00:00+00:00" };
+  /** Answers each request with the next of `replies`, and keeps the addresses asked for. */
+  function server(...replies: Record<string, unknown>[]) {
+    const asked: string[] = [];
+    const fetcher = async (url: string) => {
+      asked.push(url);
+      const { status = 200, ...body } = replies.shift() ?? { status: 500 };
+      return Response.json({ owner: USER, ...body }, { status: status as number });
+    };
+    return { asked, fetcher };
+  }
+  const held = (importBacklog: typeof backlog | null | undefined, ...ns: number[]) => startList(USER, { items: notes(...ns), nextCursor: null, importBacklog });
+
+  it("reads on while a row may have come in among the ones held below, and hands on one long page", async () => {
+    const { asked, fetcher } = server(
+      { items: notes(9, 8), nextCursor: "after 8", importBacklog: backlog },
+      { items: notes(7, 6), nextCursor: "after 6" },
+      { items: notes(5, 4), nextCursor: "after 4" },
+    );
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 6, 4))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4", importBacklog: backlog });
+    expect(asked).toEqual(["/api/items", "/api/items?cursor=after%208", "/api/items?cursor=after%206"]);
+  });
+
+  it("stops at the last page", async () => {
+    const { asked, fetcher } = server({ items: notes(9, 8), nextCursor: "after 8", importBacklog: null }, { items: notes(7), nextCursor: null });
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 4))).toEqual({ items: notes(9, 8, 7), nextCursor: null, importBacklog: null });
+    expect(asked).toHaveLength(2);
+  });
+
+  it("reads the first page only when no imported image waited, or nothing is held below it", async () => {
+    for (const list of [held(null, 9, 8, 4), held(backlog, 9, 8), held(backlog)]) {
+      const { asked, fetcher } = server({ items: notes(9, 8), nextCursor: "after 8", importBacklog: null });
+      expect(await fetchAgain(fetcher, USER, list)).toEqual({ items: notes(9, 8), nextCursor: "after 8", importBacklog: null });
+      expect(asked).toEqual(["/api/items"]);
+    }
+  });
+
+  it("never reads more than five pages", async () => {
+    const { asked, fetcher } = server(...[20, 18, 16, 14, 12, 10].map((n) => ({ items: notes(n, n - 1), nextCursor: `after ${n - 1}` })));
+    const read = await fetchAgain(fetcher, USER, held(backlog, 20, 1));
+    expect(read).toMatchObject({ items: notes(20, 19, 18, 17, 16, 15, 14, 13, 12, 11), nextCursor: "after 11" });
+    expect(asked).toHaveLength(5);
+  });
+
+  it.each([
+    ["the session ended", { status: 401 }, "signed_out"],
+    ["the session is another account's", { status: 409, error: "account_changed" }, "account_changed"],
+    ["the server failed", { status: 500 }, null],
+  ])("hands on no page, not even the first, when %s on a later one", async (_what, reply, result) => {
+    const { asked, fetcher } = server({ items: notes(9, 8), nextCursor: "after 8", importBacklog: null }, reply);
+    expect(await fetchAgain(fetcher, USER, held(backlog, 9, 4))).toBe(result);
+    expect(asked).toHaveLength(2);
   });
 });
 
