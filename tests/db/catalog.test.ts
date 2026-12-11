@@ -511,7 +511,8 @@ describe("the rest of the schema", () => {
     ]);
     const checks = await sql`select conname, pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.account_keys'::regclass and contype = 'c' order by 1`;
     expect(checks.map((row) => ({ ...row }))).toEqual([
-      { conname: "account_keys_kek_id_format", definition: "CHECK ((kek_id ~ '^k[0-9]{1,3}$'::text))" },
+      // One written form for a key id since USE-153 (decision 124): k0, or k1 to k999 with no leading zero.
+      { conname: "account_keys_kek_id_format", definition: "CHECK ((kek_id ~ '^k(0|[1-9][0-9]{0,2})$'::text))" },
       { conname: "account_keys_wrapped_shape", definition: "CHECK (((octet_length(wrapped) = 61) AND (SUBSTRING(wrapped FROM 1 FOR 1) = '\\x01'::bytea)))" },
     ]);
   });

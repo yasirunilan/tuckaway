@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { mainKeySettings, withMainKey, wrongMainKeys } from "../content-key-env";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createAccount, deleteAccount, PNG, signInWithCode, type TestUser } from "./helpers";
+import { TEST_ACCOUNTS } from "./stack-lock";
 
 // Each account's own content key (USE-134, threats 209 to 213): the table
 // `account_keys`, its three doors (`create_account_key` for a session,
@@ -47,7 +48,8 @@ type Keyed = Account & { token: string; tokenHash: string };
 const made: string[] = [];
 
 async function account(name: string): Promise<Account> {
-  const email = `keys-${name}-${randomUUID()}@example.com`;
+  // The address the stack lock treats as a test account's (tests/db/stack-lock.ts).
+  const email = `keys-${name}-${randomUUID()}@example.test`;
   const id = await createAccount(email);
   made.push(id);
   return { id, email, client: await signInWithCode(email) };
@@ -204,6 +206,11 @@ describe("an account's own key, through the table (threat 212)", () => {
       ["a key id that is not one", { ...right, p_kek_id: "x1" }, "23514"],
       ["a key id of four digits", { ...right, p_kek_id: "k1234" }, "23514"],
       ["a key id in capitals", { ...right, p_kek_id: "K1" }, "23514"],
+      // One written form for a key id since USE-153 (decision 124).
+      ["zero written twice", { ...right, p_kek_id: "k00" }, "23514"],
+      ["a key id with a leading zero", { ...right, p_kek_id: "k01" }, "23514"],
+      ["a key id with two leading zeros", { ...right, p_kek_id: "k001" }, "23514"],
+      ["ten with a leading zero", { ...right, p_kek_id: "k010" }, "23514"],
       ["no key id", { ...right, p_kek_id: null }, "23502"],
       ["no bytes at all", { ...right, p_wrapped: null }, "23502"],
     ] as const) {
@@ -215,6 +222,24 @@ describe("an account's own key, through the table (threat 212)", () => {
     expect(taken.error).toBeNull();
     expect(firstOf(taken.data)).toEqual(right.p_kek_id === "k0" ? { kek_id: "k0", wrapped: right.p_wrapped } : null);
     expect(asApi(await keyRow(fresh.id))).toEqual({ kek_id: "k0", wrapped: right.p_wrapped });
+  });
+
+  it("refuses a key id in any other form for one account, at its own door and its token's, and leaves another's key as it was (USE-153)", async () => {
+    // A has no key; B, from beforeAll, has one.
+    const holder = await withToken("ids");
+    const theirs = await keyRow(b.id);
+    expect(theirs?.kek_id).toBe("k0");
+    for (const id of ["k00", "k01", "k001"]) {
+      const own = await holder.client.rpc("create_account_key", { ...offer(holder.id), p_kek_id: id });
+      expect(own.error?.code, `${id}, by session`).toBe("23514");
+      const token = await admin.rpc("token_account_key", { p_token_hash: holder.tokenHash, ...offer(holder.id), p_kek_id: id });
+      expect(token.error?.code, `${id}, by token`).toBe("23514");
+    }
+    expect(await keyRow(holder.id)).toBeNull();
+    expect(await keyRow(b.id)).toEqual(theirs);
+    // The same offer with its own id is taken, so the refusals were the id's.
+    const right = offer(holder.id);
+    expect(firstOf((await holder.client.rpc("create_account_key", right)).data)).toEqual({ kek_id: "k0", wrapped: right.p_wrapped });
   });
 
   it("planted by its own account as garbage of the right shape breaks only that account's key", async () => {
@@ -331,6 +356,48 @@ describe("the token's door, token_account_key (threat 14)", () => {
     }
     expect(await keyRow(revoked.id)).toBeNull();
     expect(await keyRow(stopped.id)).toBeNull();
+  });
+
+  // The token code reads first and offers a key only when there is none (USE-153).
+  it("makes A's key at A's first token save, keeps it as it was at the next, and leaves B's key as it was", async () => {
+    const [holderA, holderB] = await Promise.all([withToken("first-token-a"), withToken("first-token-b")]);
+    expect((await holderB.client.rpc("create_account_key", offer(holderB.id))).error).toBeNull();
+    const bBefore = await keyRow(holderB.id);
+    expect(bBefore?.kek_id).toBe("k0");
+    expect(await keyRow(holderA.id)).toBeNull();
+    expect((await saveNote({ token: holderA.token })).status).toBe(201);
+    const aFirst = await keyRow(holderA.id);
+    expect(aFirst?.kek_id).toBe("k0");
+    expect(await keyRow(holderB.id)).toEqual(bBefore);
+    // The second save opens the stored key: the row, its bytes and its time, is unchanged.
+    expect((await saveNote({ token: holderA.token })).status).toBe(201);
+    expect(await keyRow(holderA.id)).toEqual(aFirst);
+    expect(await keyRow(holderB.id)).toEqual(bBefore);
+  });
+
+  // Threat 212's residual, stated: the service role cannot read the table,
+  // but can read every live token's hash, so this function hands it the
+  // wrapped key of any account with a live token. Only the main key opens it,
+  // and only for its own account.
+  it("answers the service key with a live token's owner's wrapped key, which opens for that owner only, and a revoked token with nothing", async () => {
+    const [holderA, holderB] = await Promise.all([withToken("reach-a"), withToken("reach-b")]);
+    expect((await holderB.client.rpc("create_account_key", offer(holderB.id))).error).toBeNull();
+    const read = await admin.rpc("token_account_key", { p_token_hash: holderB.tokenHash, p_kek_id: null, p_wrapped: null });
+    expect(read.error).toBeNull();
+    expect(firstOf(read.data)).toEqual(asApi(await keyRow(holderB.id)));
+    const row = keyRowFromDatabase(firstOf(read.data))!;
+    expect(openAccountKey(holderB.id, row).userId).toBe(holderB.id);
+    const asA = (() => {
+      try {
+        return openAccountKey(holderA.id, row);
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(asA).toMatchObject({ name: "AccountKeyError", code: "unwrap_failed" });
+    const { error } = await admin.from("capture_tokens").update({ revoked_at: new Date().toISOString() }).eq("user_id", holderB.id);
+    expect(error).toBeNull();
+    expect(await admin.rpc("token_account_key", { p_token_hash: holderB.tokenHash, p_kek_id: null, p_wrapped: null })).toMatchObject({ error: null, data: [] });
   });
 });
 
@@ -546,5 +613,16 @@ describe("during a save (threat 209)", () => {
       expect(texts.length, where).toBeGreaterThan(0);
       for (const needle of needles) expect(texts.some((text) => text.includes(needle)), where).toBe(false);
     }
+  });
+});
+
+// Last, so it sees every account the file made. A run that stops before its
+// clean-up leaves these behind, and a file that runs alone sets aside the
+// work of test accounts only (tests/db/stack-lock.ts).
+describe("the accounts this file made", () => {
+  it("all have the address the stack lock treats as a test account's, by its own comparison", async () => {
+    expect(made.length).toBeGreaterThan(10);
+    const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from auth.users where id = any(${made}::uuid[]) and email like ${TEST_ACCOUNTS}`;
+    expect(n).toBe(made.length);
   });
 });

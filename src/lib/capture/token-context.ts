@@ -2,7 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { AccountKeyError, bytesForDatabase, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey } from "@/lib/crypto";
+import { AccountKeyError, bytesForDatabase, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type WrappedKey } from "@/lib/crypto";
 import { requestLimitOrReport, verdictOfWait, type RequestLimit } from "@/lib/limits/requests";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -23,10 +23,19 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, fileSpaceOf, s
 // limits (USE-116), in the same call, for that one user.
 //
 // The owner's content key (USE-134) comes from `token_account_key`, which is
-// given the token's hash and a new wrapped key, and no user id: the database
-// finds the owner from a live token, keeps the first key the owner was ever
-// offered, and returns that one. The service key can reach no other account's
-// key, and cannot read the table at all.
+// given the token's hash and no user id: the database finds the owner from a
+// live token. This module asks first with no offer, and offers a new wrapped
+// key only when the owner has none (USE-153). The database keeps the first key
+// the owner was ever offered and returns it, and that one is opened.
+//
+// The service key is not what keeps this to one account. The service role
+// cannot read `account_keys`, but it can read every live token's hash and every
+// running job's lock, so through `token_account_key` and `job_account_key` it
+// could fetch any account's wrapped key, and plant a first key on an account
+// that has none. A wrapped key opens only with the main key, which the
+// database never sees, and only for the account it was wrapped for (threats
+// 209 and 212). This module passes only the hash of the token its request
+// carried, and opens the answer only for that token's owner.
 //
 // The client never leaves this module, and the context offers these things
 // only: insert one item, store one image, look one file up, ask whether
@@ -153,14 +162,24 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
     async accountKey() {
       // A wrong main key makes nothing, and asks the database nothing.
       requireMainKey();
-      const candidate = newWrappedCandidate(userId);
-      const { data, error } = await client
-        .rpc("token_account_key", { p_token_hash: tokenHash, p_kek_id: candidate.kekId, p_wrapped: bytesForDatabase(candidate.wrapped) })
-        .abortSignal(AbortSignal.timeout(timeoutMs));
-      if (error) throw new CaptureBackendError("key");
-      const found: unknown = Array.isArray(data) ? data[0] : data;
-      // No row: the token was revoked after the request was let in.
-      if (found === undefined || found === null) throw new CaptureRefused("unauthorized");
+      /** The owner's stored row, offering `candidate` first if there is one. Null: no row. */
+      const ask = async (candidate: WrappedKey | null): Promise<unknown> => {
+        const { data, error } = await client
+          .rpc("token_account_key", {
+            p_token_hash: tokenHash,
+            p_kek_id: candidate?.kekId ?? null,
+            p_wrapped: candidate ? bytesForDatabase(candidate.wrapped) : null,
+          })
+          .abortSignal(AbortSignal.timeout(timeoutMs));
+        if (error) throw new CaptureBackendError("key");
+        const found: unknown = Array.isArray(data) ? data[0] : data;
+        return found ?? null;
+      };
+      // Read first: an owner who has a key gets it in one call, and the main
+      // key wraps nothing. Only an owner with no key is offered one.
+      const found = (await ask(null)) ?? (await ask(newWrappedCandidate(userId)));
+      // No row even after the offer: the token was revoked after the request was let in.
+      if (found === null) throw new CaptureRefused("unauthorized");
       const row = keyRowFromDatabase(found);
       if (!row) throw new AccountKeyError("malformed_row");
       // The owner's id binds the wrap, so a key the database found for

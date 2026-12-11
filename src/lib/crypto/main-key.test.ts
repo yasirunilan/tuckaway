@@ -1,6 +1,9 @@
+import { createSecretKey } from "node:crypto";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { madeUpContentKey, makeContentKey } from "../../../scripts/content-key.mjs";
+import { seal } from "./envelope";
 import { ContentKeyError, contentKeyLogLine } from "./errors";
 import { readMainKey } from "./main-key";
 
@@ -9,6 +12,17 @@ import { readMainKey } from "./main-key";
 
 type Env = Record<string, string | undefined>;
 const env = (made: { key: string; check: string }, more: Env = {}): Env => ({ CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, ...more });
+
+/**
+ * A check value for the bytes of `keyText`, under any id. Sealed here from
+ * the documented binding, because the app's own refuses an id that is not in
+ * its form (USE-153).
+ */
+function checkUnder(keyText: string, id: string): string {
+  const bytes = Buffer.from(keyText.split(".")[1], "base64url");
+  const sealed = seal(createSecretKey(bytes), Buffer.from("tuckaway content key check 1", "utf8"), Buffer.from(`tuckaway:1:content-key-check:${id}`, "utf8"));
+  return `${id}.${sealed.toString("base64url")}`;
+}
 
 /** The code readMainKey refuses these settings with, or null when it takes them. */
 function refusal(settings: Env): string | null {
@@ -34,12 +48,18 @@ describe("the main key", () => {
     expect(main.kekId).toBe("k1");
     expect(main.key.type).toBe("secret");
     expect(main.key.symmetricKeySize).toBe(32);
-    // The bytes were wiped after the key object was made, and the object kept its own copy.
+    // The bytes were wiped after the key object was made. Node 26 copies them
+    // into the object, so it still holds the key.
     expect(main.key.export().equals(Buffer.from(made.key.slice(3), "base64url"))).toBe(true);
   });
 
   it("takes any key id from k1 to k999", () => {
     for (const id of ["k1", "k42", "k999"]) expect(readMainKey(env(makeContentKey(id))).kekId).toBe(id);
+  });
+
+  it("takes a check value sealed by this file's own helper, so the refusals below that use it are about the id", () => {
+    const made = makeContentKey("k1");
+    expect(readMainKey({ CONTENT_KEY: made.key, CONTENT_KEY_CHECK: checkUnder(made.key, "k1") }).kekId).toBe("k1");
   });
 
   it("takes a made-up key (k0) anywhere but production", () => {
@@ -85,6 +105,9 @@ describe("the main key", () => {
       ["no id", encoded],
       ["an id of four digits", `k1000.${encoded}`],
       ["an id in capitals", `K1.${encoded}`],
+      ["an id with a leading zero", `k01.${encoded}`],
+      ["zero written twice", `k00.${encoded}`],
+      ["an id of three digits, two of them leading zeros", `k001.${encoded}`],
       ["a character short", `${id}.${encoded.slice(1)}`],
       ["a character over", `${id}.${encoded}A`],
       ["a blank inside", `${id}.${encoded.slice(0, 20)} ${encoded.slice(21)}`],
@@ -94,6 +117,27 @@ describe("the main key", () => {
       ...(twin ? ([["the same bytes written another way", `${id}.${encoded.slice(0, -1)}${twin}`]] as [string, string][]) : []),
     ])("malformed: %s", (_name, key) => {
       expect(refusal({ CONTENT_KEY: key, CONTENT_KEY_CHECK: made.check })).toBe("malformed");
+    });
+
+    // Before USE-153 a k01 key with its own check value was taken, as a key
+    // other than k1 that reads as k1 (decision 124).
+    it.each(["k00", "k01", "k001"])("malformed: a key with the id %s and its own check value, in production too", (id) => {
+      const settings = { CONTENT_KEY: `${id}.${encoded}`, CONTENT_KEY_CHECK: checkUnder(made.key, id) };
+      expect(refusal(settings)).toBe("malformed");
+      expect(refusal({ ...settings, VERCEL_ENV: "production" })).toBe("malformed");
+    });
+
+    it("malformed: a made-up key with zero written another way, so production takes no made-up key", () => {
+      const madeUp = madeUpContentKey();
+      for (const id of ["k00", "k000"]) {
+        const settings = { CONTENT_KEY: `${id}.${madeUp.key.slice(3)}`, CONTENT_KEY_CHECK: checkUnder(madeUp.key, id), VERCEL_ENV: "production" };
+        expect(refusal(settings), id).toBe("malformed");
+      }
+    });
+
+    // The reader stays strict: the owner's tools take the whole line, the app does not.
+    it("malformed: the whole line pasted as the value, as the key file holds it", () => {
+      expect(refusal({ CONTENT_KEY: `CONTENT_KEY=${made.key}`, CONTENT_KEY_CHECK: made.check })).toBe("malformed");
     });
 
     it("check_missing: a key with no check value", () => {
@@ -108,8 +152,20 @@ describe("the main key", () => {
       ["with no id", made.check.slice(3)],
       ["not base64url", `k1.${"!".repeat(40)}`],
       ["the key itself", made.key],
+      // The id in another form is not the check value's form (USE-153). It
+      // was ids_differ before, against a key of id k1.
+      ["whose id has a leading zero, sealed for that id with this key", checkUnder(made.key, "k01")],
     ])("check_failed: a check value %s", (_name, check) => {
       expect(refusal({ CONTENT_KEY: made.key, CONTENT_KEY_CHECK: check })).toBe("check_failed");
+    });
+
+    it("check_failed: a check value with one character over, which decoding would drop", () => {
+      const over = `${made.check}A`;
+      // The extra character decodes to nothing, so the sealed bytes are the
+      // right ones and only the check that they are written the one way
+      // refuses this value.
+      expect(Buffer.from(over.slice(3), "base64url").equals(Buffer.from(made.check.slice(3), "base64url"))).toBe(true);
+      expect(refusal({ CONTENT_KEY: made.key, CONTENT_KEY_CHECK: over })).toBe("check_failed");
     });
 
     it("ids_differ: the check value of a key with another id", () => {
@@ -158,6 +214,17 @@ describe("what the owner's script makes (scripts/content-key.mjs)", () => {
   it("opens here, for every id it accepts, and its made-up key is k0", () => {
     for (const id of ["k1", "k2", "k999"]) expect(refusal(env(makeContentKey(id), { VERCEL_ENV: "production" }))).toBeNull();
     expect(madeUpContentKey().key).toMatch(/^k0\.[A-Za-z0-9_-]{43}$/);
+  });
+
+  // The script writes the formats again, so the two must take the same ids
+  // (USE-153, decision 124).
+  it("takes exactly the ids the reader takes: k0 to k999 are made and opened, and both refuse the others", () => {
+    for (let n = 0; n <= 999; n += 1) expect(readMainKey(env(makeContentKey(`k${n}`))).kekId).toBe(`k${n}`);
+    const made = makeContentKey("k1");
+    for (const id of ["k00", "k01", "k001", "k010", "k1000"]) {
+      expect(() => makeContentKey(id), id).toThrow("no leading zero");
+      expect(refusal({ CONTENT_KEY: `${id}.${made.key.slice(3)}`, CONTENT_KEY_CHECK: checkUnder(made.key, id) }), id).toBe("malformed");
+    }
   });
 
   it("is a new key every time", () => {
