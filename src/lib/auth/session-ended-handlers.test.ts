@@ -123,6 +123,7 @@ describe("search", () => {
       takeRequest: allowEveryRequest,
       meaning: () => ({ state: "off" }),
       log: () => {},
+      writeLine: () => {},
       now: () => 0,
       defer: () => {},
       sessionEnded: async () => ended,

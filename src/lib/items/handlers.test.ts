@@ -230,7 +230,7 @@ describe("GET /api/items: the account a page was drawn for", () => {
 });
 
 describe("fetchMore", () => {
-  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null };
+  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false };
   const reply = (body: unknown, status = 200) => async () => Response.json(body, { status });
   const OTHER = "22222222-2222-4222-8222-222222222222";
 

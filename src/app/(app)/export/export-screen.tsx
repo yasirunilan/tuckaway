@@ -41,6 +41,7 @@ import {
   shortDay,
   size,
   sizeOf,
+  unreadableLine,
 } from "@/lib/export/copy";
 import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/export/limits";
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
@@ -284,7 +285,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         requestAnimationFrame(() => buildButton.current?.focus());
         break;
       case "done":
-        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean));
+        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean, current.sent.unreadable));
         focusHeading();
         break;
       case "limit":
@@ -676,11 +677,17 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
               ...(state.withImages ? [{ label: "Images", value: n(state.sent.images) }] : []),
               { label: "Files", value: n(parts) },
               ...(notIncluded > 0 ? [{ label: "Images not included", value: n(notIncluded), danger: true }] : []),
+              ...(state.sent.unreadable > 0 ? [{ label: "Items that can't be read", value: n(state.sent.unreadable), danger: true }] : []),
             ]}
           />
           {notIncluded > 0 ? (
             <Note icon={<ErrorIcon />} className="mt-3">
               {notIncludedLine(missing, notClean)}
+            </Note>
+          ) : null}
+          {state.sent.unreadable > 0 ? (
+            <Note icon={<ErrorIcon />} className="mt-3">
+              {unreadableLine(state.sent.unreadable)}
             </Note>
           ) : null}
           <NotEncrypted>These files aren&apos;t encrypted. Keep them somewhere only you can open, and delete copies you don&apos;t need.</NotEncrypted>

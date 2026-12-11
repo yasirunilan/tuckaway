@@ -9,7 +9,8 @@ import { ORDERS } from "@/lib/ai/hostile-samples";
 import { CLOSING } from "@/lib/ai/item-message";
 import { normalizeDescription } from "@/lib/ai/schema";
 import { createFakeWeb } from "@/lib/fetcher/testing";
-import { loadItem, readTextOf, toItemDetail } from "@/lib/items/detail";
+import { loadItem, openItem, readTextOf, toItemDetail } from "@/lib/items/detail";
+import { isUnreadable, readKeyOnce } from "@/lib/items/sealed-read";
 import { handleItemText, type ItemDetailDeps } from "@/lib/items/detail-handlers";
 import { processJob } from "@/lib/worker/enrich";
 import { enrichImage } from "@/lib/worker/enrichers/image";
@@ -166,8 +167,11 @@ describe("text read out of a screenshot", () => {
 
     // The item page reads with the owner's own session.
     const row = await loadItem(a.client, a.id, job.itemId);
-    expect(readTextOf(row!)).toBe(terminal);
-    expect(toItemDetail(row!).text).toEqual({ start: terminal, more: false });
+    // Opened as the page opens it (USE-136); nothing here is sealed.
+    const opened = await openItem(row!, readKeyOnce(a.client, a.id), () => {});
+    if (isUnreadable(opened)) throw new Error("the item should open");
+    expect(readTextOf(opened)).toBe(terminal);
+    expect(toItemDetail(opened).text).toEqual({ start: terminal, more: false });
 
     // "Show all" fetches the whole text from this route.
     const deps: ItemDetailDeps = { authenticate: async () => ({ userId: a.id, supabase: a.client }), takeRequest: takeSessionRequest, log: () => {}, now: Date.now };

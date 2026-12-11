@@ -121,7 +121,23 @@ export function partReadyAnnouncement(part: number, parts: number, failed: numbe
   return `${ready}${lost}${unclean}`;
 }
 
-/** What a screen reader hears when the export is finished. `notIncluded`: the "Images not included" total. */
-export function finishedAnnouncement(notIncluded: number): string {
-  return notIncluded > 0 ? `Export finished. ${images(notIncluded)} couldn't be included.` : "Export finished.";
+/**
+ * What a screen reader hears when the export is finished. `notIncluded`: the
+ * "Images not included" total. `unreadable`: items whose saved content can't
+ * be read (USE-136).
+ */
+export function finishedAnnouncement(notIncluded: number, unreadable = 0): string {
+  const lost = notIncluded > 0 ? ` ${images(notIncluded)} couldn't be included.` : "";
+  const unread = unreadable > 0 ? ` ${items(unreadable)} can't be read.` : "";
+  return `Export finished.${lost}${unread}`;
+}
+
+/**
+ * Done's line under "Items that can't be read" (USE-136): the items are in
+ * the export, without what was saved in them. A count only, never which.
+ */
+export function unreadableLine(count: number): string {
+  return count === 1
+    ? "1 item can't be read. It is in the export with its kind and dates, marked as unreadable, without what was saved in it."
+    : `${items(count)} can't be read. They are in the export with their kind and dates, marked as unreadable, without what was saved in them.`;
 }

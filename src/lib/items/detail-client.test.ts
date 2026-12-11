@@ -25,6 +25,7 @@ const sent = (change: Record<string, unknown> = {}) => ({
   text: { start: "x", more: false },
   tokenLabel: null,
   image: null,
+  unreadable: false,
   ...change,
 });
 

@@ -2,7 +2,7 @@ import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
 
-import { loadItem } from "./detail";
+import { loadItemRef } from "./detail";
 import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemEditDeps, type Who } from "./detail-handlers";
 import { BACKEND_TIMEOUT_MS } from "./list";
 import { itemLogLine } from "./log";
@@ -89,7 +89,9 @@ async function deleteItem(request: Request, id: unknown, deps: ItemEditDeps): Pr
     // Null for an id that is not a lower-case UUID (the database is not
     // asked), one that never existed, a deleted item and another account's.
     // Nothing from the request is logged: the id is the caller's own text.
-    const item = await loadItem(who.supabase, who.userId, id);
+    // Its id, kind and file only: deleting opens no content, so an item
+    // that can't be read deletes like any other (USE-136).
+    const item = await loadItemRef(who.supabase, who.userId, id);
     if (!item) {
       log("not_found");
       return refuse(404, "not_found");

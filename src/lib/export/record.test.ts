@@ -24,7 +24,7 @@ function row(change: Partial<StoredExportRow> = {}): StoredExportRow {
 describe("an item as the export writes it", () => {
   it("names exactly these fields, and nothing about the owner, the file, tokens or the worker", () => {
     const record = toExportRecord(toExportRow(row()), null);
-    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "finalUrl", "note", "analyze", "image", "description", "edited"]);
+    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "finalUrl", "note", "analyze", "unreadable", "image", "description", "edited"]);
     expect(Object.keys(record.description!)).toEqual(["title", "summary", "type", "tags", "text", "model", "updatedAt"]);
     expect(record).toEqual({
       id: ID,
@@ -36,6 +36,7 @@ describe("an item as the export writes it", () => {
       finalUrl: null,
       note: "my note",
       analyze: true,
+      unreadable: false,
       image: null,
       description: { title: "A title", summary: "A summary", type: "article", tags: ["one", "two"], text: "The text", model: "fake/describe", updatedAt: "2026-12-05T09:30:00.500000Z" },
       edited: null,

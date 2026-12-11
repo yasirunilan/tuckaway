@@ -23,9 +23,10 @@ import {
   READ_TEXT_LABEL,
   savedAt,
   shortAddress,
+  UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
-import { displayTitle, rowView, toListItem, type ItemSource } from "@/lib/items/summary";
+import { displayTitle, rowView, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
 
 import { PausedNotice, usePauseClock } from "../../budget-notice";
@@ -185,8 +186,10 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   // its new title does not show (USE-50).
   useEffect(() => {
     const source: ItemSource = { id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title };
-    const row = toListItem(source);
-    noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom: displayTitle(source).from, site: row.site, notAnalyzed: row.notAnalyzed });
+    // An item that can't be read shows the same fixed state in its row (USE-136).
+    const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
+    const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;
+    noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable });
   }, [owner, item]);
 
   // An item from a reply after a correction. A reply that carries no address
@@ -209,6 +212,22 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   // The item is not there any more: the same screen as for any other missing item.
   if (gone || (deleted && !leaving)) notFound();
   if (state.stale) return <StaleNotice notDeleted={deleteRefused} notChanged={correctRefused} />;
+
+  const onAccountChangedOnDelete = () => {
+    setDeleteRefused(true);
+    dispatch({ type: "account_changed" });
+  };
+  if (item.unreadable) {
+    // Its saved content can't be read (USE-136, docs/DESIGN.md "This item
+    // can't be read"): the fixed words, its kind and date, and Delete. No
+    // edit, no "Try again" or "Analyze this", no link, note or picture.
+    return (
+      <article className="px-4 pt-6 md:px-0">
+        <UnreadableHeader item={item} />
+        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
+      </article>
+    );
+  }
 
   const waiting = item.status === "pending" || item.status === "failed";
   return (
@@ -279,15 +298,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         </section>
       ) : null}
       {/* Last on the page, in every status. */}
-      <DeleteItem
-        item={item}
-        owner={owner}
-        onDeleted={leaveDeleted}
-        onAccountChanged={() => {
-          setDeleteRefused(true);
-          dispatch({ type: "account_changed" });
-        }}
-      />
+      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
     </article>
   );
 }
@@ -360,6 +371,49 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
       ) : null}
       {/* Which words are the owner's (USE-50). Fixed words. */}
       {edited ? <p className="mt-1 text-meta text-muted">{edited}</p> : null}
+    </header>
+  );
+}
+
+/**
+ * The header of an item whose saved content can't be read (USE-136): the
+ * fixed words as the heading, the kind and when it was saved, and one fixed
+ * paragraph. Nothing saved, not even the token's label or the status.
+ */
+function UnreadableHeader({ item }: { item: ItemDetail }) {
+  const Icon = KIND_ICON[item.kind];
+  // As in Header: the first render repeats the server's, in UTC.
+  const inBrowser = useSyncExternalStore(
+    never,
+    () => true,
+    () => false,
+  );
+  const saved = savedAt(item.createdAt, inBrowser ? undefined : "UTC");
+  return (
+    <header>
+      <h1 className="font-serif text-heading font-medium">
+        <span className="sr-only">{KIND_WORD[item.kind]}: </span>
+        {detailTitle(item)}
+      </h1>
+      <p className="mt-2 overflow-hidden text-meta text-muted">
+        <span className="-ml-4 flex flex-wrap items-center">
+          <MetaPart>
+            <Icon />
+            {KIND_WORD[item.kind]}
+          </MetaPart>
+          {saved ? (
+            <MetaPart>
+              <span>
+                Saved{" "}
+                <time dateTime={item.createdAt}>
+                  {saved.date} at {saved.time}
+                </time>
+              </span>
+            </MetaPart>
+          ) : null}
+        </span>
+      </p>
+      <p className="mt-3 text-body-sm text-muted">{UNREADABLE_PARAGRAPH}</p>
     </header>
   );
 }

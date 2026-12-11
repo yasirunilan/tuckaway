@@ -18,7 +18,7 @@ import {
   withoutDeleted,
   withSeen,
 } from "@/lib/items/opened";
-import { rowView, type ListItem } from "@/lib/items/summary";
+import { rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { relativeTime } from "@/lib/items/time";
 
 import { WaitingIcon } from "./budget-notice";
@@ -223,6 +223,7 @@ type ItemRowProps = {
 const ROW_LINK = "hover:bg-sunken active:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
 
 export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
+  if (item.unreadable) return <UnreadableRow item={item} now={now} timeZone={timeZone} />;
   const view = rowView(item);
   const Icon = KIND_ICON[item.kind];
   const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
@@ -289,6 +290,56 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
         {reason ? <p className="mt-0.5 text-meta text-muted">{reason}</p> : null}
       </div>
       {item.kind === "note" ? null : <Thumbnail item={item} />}
+    </li>
+  );
+}
+
+/**
+ * The row of an item whose saved content can't be read (USE-136,
+ * docs/DESIGN.md "This item can't be read"): the fixed words in place of the
+ * title, then its kind and when it was saved. Fixed words only, and nothing
+ * saved: no site, no picture, no status words, and in search results no
+ * reason line. It stays a link to the item page, where Delete is.
+ */
+function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now" | "timeZone">) {
+  const Icon = KIND_ICON[item.kind];
+  const kindLabel = rowView(item).kindLabel;
+  const time = relativeTime(item.createdAt, now, timeZone);
+  const href = itemPath(item.id);
+  const title = (
+    <>
+      <span className="sr-only">{kindLabel}: </span>
+      {UNREADABLE_TITLE}
+    </>
+  );
+  return (
+    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
+      <div className="min-w-0 flex-1">
+        <p className="line-clamp-2 font-serif text-title font-medium text-muted">
+          {href ? (
+            <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
+              {title}
+            </Link>
+          ) : (
+            title
+          )}
+        </p>
+        <p className="mt-1 overflow-hidden text-meta text-muted">
+          <span className="-ml-4 flex flex-wrap items-center">
+            <MetaPart>
+              <Icon />
+              {kindLabel}
+            </MetaPart>
+            {time ? (
+              <MetaPart>
+                <time dateTime={item.createdAt}>{time}</time>
+              </MetaPart>
+            ) : null}
+          </span>
+        </p>
+      </div>
+      {/* The kind's placeholder, never the picture. */}
+      {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
     </li>
   );
 }

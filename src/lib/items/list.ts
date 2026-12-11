@@ -1,9 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { KeyStoreError } from "@/lib/keys/session";
+
 import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
 import { imageUrlOf } from "./image-url";
-import { toListItem, type ItemsPage } from "./summary";
+import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "./sealed-read";
+import { toListItem, unreadableListItem, type ItemsPage, type ListItem } from "./summary";
 
 export const PAGE_SIZE = 30;
 // The home list is one indexed read. A database that has not answered by now
@@ -35,9 +38,15 @@ export class ItemsCursorError extends Error {
 // message can quote a row.
 const BAD_VALUE_CODES = new Set(["22007", "22008", "22009", "22P02"]);
 
-// The joined title arrives as one object or as a list of at most one,
-// depending on how the database API reads the relationship.
-const content = z.object({ title: z.string().nullable(), owner_title: z.string().nullish() });
+// The joined titles arrive as one object or as a list of at most one,
+// depending on how the database API reads the relationship. Each column has
+// its sealed twin (USE-136), absent only in rows made up by unit tests.
+const content = z.object({
+  title: z.string().nullable(),
+  owner_title: z.string().nullish(),
+  title_sealed: z.string().nullish(),
+  owner_title_sealed: z.string().nullish(),
+});
 
 const rowSchema = z.object({
   id: z.string().refine(isUuid),
@@ -45,6 +54,8 @@ const rowSchema = z.object({
   status: z.enum(["pending", "ready", "failed"]),
   source_url: z.string().nullable(),
   user_note: z.string().nullable(),
+  source_url_sealed: z.string().nullish(),
+  user_note_sealed: z.string().nullish(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
@@ -53,10 +64,42 @@ const rowSchema = z.object({
 
 type Row = z.infer<typeof rowSchema>;
 
-function titleOf(row: Row): string | null {
-  const joined = Array.isArray(row.item_content) ? row.item_content[0] : row.item_content;
-  // The owner's title when they gave one (USE-50).
-  return joined?.owner_title ?? joined?.title ?? null;
+/** Where the content line goes when the caller names no place: the app's log, as every item line. */
+const writeToLog = (line: string) => console.log(line);
+
+/**
+ * One row as the list shows it. The fields a row uses, each in its one form
+ * (src/lib/items/sealed-read.ts): the owner's title and the AI's, a link's
+ * address and a note's text. A row whose fields can't be read becomes the
+ * fixed state. A field the row does not show is not opened.
+ */
+async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line: string) => void): Promise<ListItem> {
+  const joined = (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
+  const opened = await openFields(
+    row.id,
+    {
+      ownerTitle: { field: "item_content.owner_title", readable: joined?.owner_title, sealed: joined?.owner_title_sealed },
+      title: { field: "item_content.title", readable: joined?.title, sealed: joined?.title_sealed },
+      sourceUrl: { field: "items.source_url", readable: row.kind === "link" ? row.source_url : null, sealed: row.kind === "link" ? row.source_url_sealed : null },
+      note: { field: "items.user_note", readable: row.kind === "note" ? row.user_note : null, sealed: row.kind === "note" ? row.user_note_sealed : null },
+    },
+    key,
+    writeLine,
+  );
+  const source = { id: row.id, kind: row.kind, status: row.status, skipAi: row.skip_ai, createdAt: row.created_at };
+  if (isUnreadable(opened)) return unreadableListItem(source);
+  // A picture's address is the app's own image route; storage is not asked
+  // here. The file path itself never leaves the server.
+  return toListItem(
+    {
+      ...source,
+      sourceUrl: opened.sourceUrl,
+      note: opened.note,
+      // The owner's title when they gave one (USE-50).
+      title: opened.ownerTitle ?? opened.title,
+    },
+    imageUrlOf(userId, row),
+  );
 }
 
 /**
@@ -70,10 +113,11 @@ export async function listItems(
   userId: string,
   cursor: Cursor | null,
   pageSize: number = PAGE_SIZE,
+  writeLine: (line: string) => void = writeToLog,
 ): Promise<ItemsPage> {
   let query = supabase
     .from("items")
-    .select("id, kind, status, source_url, user_note, skip_ai, created_at, file_path, item_content(title, owner_title)")
+    .select("id, kind, status, source_url, user_note, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, item_content(title, owner_title, title_sealed, owner_title_sealed)")
     .eq("user_id", userId)
     // Imported images waiting to be read are folded into home's one import
     // row (USE-24), so hundreds of them do not push everything else down.
@@ -100,22 +144,15 @@ export async function listItems(
   const lastTime = last ? toCursorTime(last.created_at) : null;
   const nextCursor = parsed.data.length > pageSize && last && lastTime ? encodeCursor({ createdAt: lastTime, id: last.id }) : null;
 
-  // A picture's address is the app's own image route; storage is not asked
-  // here. The file path itself never leaves the server.
-  const items = rows.map((row) =>
-    toListItem(
-      {
-        id: row.id,
-        kind: row.kind,
-        status: row.status,
-        sourceUrl: row.source_url,
-        note: row.user_note,
-        skipAi: row.skip_ai,
-        createdAt: row.created_at,
-        title: titleOf(row),
-      },
-      imageUrlOf(userId, row),
-    ),
-  );
+  // The account's key is read only if a row holds a sealed value, once for
+  // the page. A key that can't be read at all fails the page like any read.
+  const key = readKeyOnce(supabase, userId);
+  const items: ListItem[] = [];
+  try {
+    for (const row of rows) items.push(await listRow(row, userId, key, writeLine));
+  } catch (error) {
+    if (error instanceof KeyStoreError) throw new ItemsBackendError();
+    throw error;
+  }
   return { items, nextCursor };
 }

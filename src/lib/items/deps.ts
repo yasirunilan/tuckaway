@@ -11,11 +11,12 @@ import { readOwnImage } from "@/lib/storage/read-own-image";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 
-import { loadItem, toItemDetail, type ItemDetail } from "./detail";
+import { loadItem, openItem, toItemDetail, unreadableItemDetail, type ItemDetail } from "./detail";
 import type { ItemDetailDeps } from "./detail-handlers";
 import type { ItemsDeps } from "./handlers";
 import type { ImageDeps } from "./image-handler";
 import { ItemsBackendError, listItems } from "./list";
+import { isUnreadable, readKeyOnce } from "./sealed-read";
 import type { ItemsPage } from "./summary";
 
 /** What the items route runs with in the app. The user's own client, never the service key. */
@@ -141,9 +142,13 @@ export async function loadItemPage(id: unknown): Promise<ItemPage> {
       readOwnBudgetStatus(supabase, Date.now()),
     ]);
     const retryPaused = setting === null ? null : setting.skipAiByDefault;
-    const loadedAt = Date.now();
-    if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, loadedAt };
-    return { owner: user.id, result: toItemDetail(row, user.id), retryPaused, budget, loadedAt };
+    if (!row) return { owner: user.id, result: "not_found", retryPaused, budget: null, loadedAt: Date.now() };
+    // Sealed fields are opened with the account's key, read only when the
+    // item holds one. One that can't be read gives the fixed state, and the
+    // rest of the page loads; a key that can't be read at all is a failed read.
+    const opened = await openItem(row, readKeyOnce(supabase, user.id), itemsDeps.log);
+    const result = isUnreadable(opened) ? unreadableItemDetail(row) : toItemDetail(opened, user.id);
+    return { owner: user.id, result, retryPaused, budget, loadedAt: Date.now() };
   } catch (error) {
     // Only a failed read becomes the error screen. The framework's own
     // signals must pass through.

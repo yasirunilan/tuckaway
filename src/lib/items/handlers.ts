@@ -7,7 +7,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import { refusedRequest, type TakeRequest } from "@/lib/limits/requests";
 
 import { decodeCursor } from "./cursor";
-import { ItemsCursorError, listItems } from "./list";
+import { ItemsCursorError, listItems, PAGE_SIZE } from "./list";
 
 export type ItemsDeps = {
   /** Who is asking, or null. This is the gate: the proxy's check is not relied on. */
@@ -84,7 +84,8 @@ async function list(request: Request, deps: ItemsDeps): Promise<Response> {
     const cursor = given.length === 1 ? decodeCursor(given[0]) : null;
     if (given.length === 1 && !cursor) return refuse(400, "invalid_cursor");
 
-    const page = await listItems(who.supabase, who.userId, cursor);
+    // A row that can't be read is written to the log on a line of its own.
+    const page = await listItems(who.supabase, who.userId, cursor, PAGE_SIZE, deps.log);
     // Whether reading is paused matters only while something waits, so the
     // ceiling is read only then. The caller's own figure and nothing else.
     const budget = page.items.some((item) => item.status === "pending") ? await deps.budget(who.supabase) : null;

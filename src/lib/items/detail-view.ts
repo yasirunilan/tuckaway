@@ -1,5 +1,5 @@
 import type { ItemDetail } from "./detail";
-import type { ItemKind } from "./summary";
+import { UNREADABLE_TITLE, type ItemKind } from "./summary";
 import { safeHttpUrl } from "./url";
 
 // The words and cuts of the item page, from docs/DESIGN.md "Item detail".
@@ -88,8 +88,19 @@ export function writtenAddress(address: string): string {
   return linkTarget(address)?.href ?? address;
 }
 
-/** The page's heading: the enrichment title, or the host of a link, or the kind's own word. Never the note or the address. */
-export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url">): string {
+/**
+ * Under the heading of an item whose saved content can't be read (USE-136):
+ * what is lost and what can still be done, the same for every kind. Never why.
+ */
+export const UNREADABLE_PARAGRAPH = "What was saved in it can't be shown. You can delete it.";
+
+/**
+ * The page's heading: the enrichment title, or the host of a link, or the
+ * kind's own word. Never the note or the address. For an item that can't be
+ * read, the fixed words (USE-136).
+ */
+export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url"> & { unreadable?: boolean }): string {
+  if (item.unreadable) return UNREADABLE_TITLE;
   const title = item.title?.trim();
   if (title) return title;
   if (item.kind === "link") return linkTarget(item.url)?.host ?? KIND_WORD.link;

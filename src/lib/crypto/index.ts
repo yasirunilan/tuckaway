@@ -14,6 +14,18 @@ export {
   WRAPPED_KEY_BYTES,
   type WrappedKey,
 } from "./account-key";
+export {
+  LIST_LIMITS,
+  openList,
+  openText,
+  sealedFromDatabase,
+  sealList,
+  sealText,
+  SealedValueError,
+  type ListField,
+  type SealedHex,
+  type TextField,
+} from "./content";
 export { EnvelopeError } from "./envelope";
 export { AccountKeyError, ContentKeyError, type AccountKeyCode, type ContentKeyCode } from "./errors";
 export { CONTENT_FIELDS, type ContentField } from "./fields";

@@ -4,10 +4,11 @@ import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { parseCorrection, type Correction } from "./corrections";
 import { isUuid } from "./cursor";
-import { loadItem, toItemDetail } from "./detail";
+import { holdsSealedValue, loadItem, openItem, toItemDetail, unreadableItemDetail, type ItemDetail } from "./detail";
 import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemEditDeps, type Who } from "./detail-handlers";
 import { BACKEND_TIMEOUT_MS } from "./list";
 import { itemLogLine } from "./log";
+import { isUnreadable, readKeyOnce } from "./sealed-read";
 
 // `PATCH /api/items/[id]`, body `{ title?, tagsAdded?, tagsRemoved? }`: the
 // signed-in owner corrects one item's title and tags (USE-50). The decision
@@ -110,6 +111,15 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       log(parsed.code, item.id, item.kind);
       return refuse(400, parsed.code);
     }
+    // correct_item writes the owner's values readable. Beside a sealed value
+    // that would leave readable text next to sealed text (threat 217), so an
+    // item holding one is refused, before any key is read or anything is
+    // opened, until USE-137 brings sealed corrections. The page offers no
+    // edit on an item that can't be read.
+    if (holdsSealedValue(item)) {
+      log("sealed", item.id, item.kind);
+      return refuse(500, "server_error");
+    }
 
     const budget = left();
     const answer = budget > 0 ? await askDatabase(who.supabase, item.id, parsed.correction, budget) : null;
@@ -130,15 +140,20 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       return refuse(500, "server_error");
     }
 
-    // The item exactly as the page shows it, so the page draws what is stored.
-    let stored = null;
+    // The item exactly as the page shows it, so the page draws what is
+    // stored, opened as the page opens it.
+    let shown: ItemDetail | null = null;
     try {
       const after = left();
-      stored = after > 0 ? await loadItem(who.supabase, who.userId, item.id, after) : null;
+      const stored = after > 0 ? await loadItem(who.supabase, who.userId, item.id, after) : null;
+      if (stored) {
+        const opened = await openItem(stored, readKeyOnce(who.supabase, who.userId), deps.log);
+        shown = isUnreadable(opened) ? unreadableItemDetail(stored) : toItemDetail(opened, who.userId);
+      }
     } catch {
-      stored = null;
+      shown = null;
     }
-    if (!stored) {
+    if (!shown) {
       // Saved, but not read back. The page reads the item itself and finds the change.
       log("saved_unread", item.id, item.kind);
       return refuse(500, "server_error");
@@ -147,7 +162,7 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
     // The picture's address is its image route, the same as before the change.
     // `owner` lets the page check, once more, that the reply is for the
     // account it is showing. It is the caller's own id and nothing else.
-    return Response.json({ result: "saved", item: toItemDetail(stored, who.userId), owner: who.userId }, { status: 200, headers: NO_STORE });
+    return Response.json({ result: "saved", item: shown, owner: who.userId }, { status: 200, headers: NO_STORE });
   } catch {
     // The error is not logged: a database error can quote a row.
     log("server_error");

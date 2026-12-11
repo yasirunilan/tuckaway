@@ -204,7 +204,9 @@ export function handleItems(request: Request, deps: ExportDeps): Promise<Respons
     if (asOf.length !== 1 || !isCursorTime(asOf[0]) || cursors.length > 1) return { response: refuse(400, "invalid_cursor"), fields: { outcome: "invalid_cursor" } };
     const cursor = cursors.length === 1 ? decodeCursor(cursors[0]) : null;
     if (cursors.length === 1 && !cursor) return { response: refuse(400, "invalid_cursor"), fields: { outcome: "invalid_cursor" } };
-    const page = await readItemsPage(who.supabase, who.userId, asOf[0], cursor);
+    // A record that can't be read gets its own line, with its id: this
+    // endpoint's line stays without one.
+    const page = await readItemsPage(who.supabase, who.userId, asOf[0], cursor, deps.log);
     return { response: ok({ items: page.items, nextCursor: page.nextCursor }, who.userId), fields: { outcome: "ok", items: page.items.length } };
   });
 }
