@@ -37,22 +37,34 @@ export function seal(key: KeyObject, plaintext: Uint8Array, aad: Uint8Array): Bu
 }
 
 /**
- * The plaintext, or `EnvelopeError`. The tag is always 16 bytes: the length is
- * checked before any crypto call, and the decipher is told the tag's length,
- * because Node otherwise accepts a shorter tag, which is easier to forge.
+ * The plaintext, or `EnvelopeError`. The caller owns the buffer returned, and
+ * wipes it when it holds a key.
+ *
+ * The tag is always 16 bytes: the length is checked before any crypto call,
+ * and the decipher is told the tag's length. Node 26 also refuses a shorter
+ * tag on its own, but the format does not rely on that.
  */
 export function open(key: KeyObject, envelope: Uint8Array, aad: Uint8Array): Buffer {
   if (envelope.byteLength < ENVELOPE_OVERHEAD || envelope[0] !== ENVELOPE_VERSION) throw new EnvelopeError();
   const iv = envelope.subarray(1, 1 + IV_BYTES);
   const tag = envelope.subarray(1 + IV_BYTES, ENVELOPE_OVERHEAD);
   const body = envelope.subarray(ENVELOPE_OVERHEAD);
+  // What the decipher hands back, wiped once copied out, or once opening
+  // fails: GCM is counter mode, so on Node 26 update() has already decrypted
+  // with the right key before final() refuses a bad tag, and that output can
+  // hold a real account key.
+  const parts: Buffer[] = [];
   try {
     const decipher = createDecipheriv(CIPHER, key, iv, { authTagLength: TAG_BYTES });
     decipher.setAAD(aad);
     decipher.setAuthTag(tag);
-    return Buffer.concat([decipher.update(body), decipher.final()]);
+    parts.push(decipher.update(body));
+    parts.push(decipher.final());
+    return Buffer.concat(parts);
   } catch {
     // Node's own message is not passed on.
     throw new EnvelopeError();
+  } finally {
+    for (const part of parts) part.fill(0);
   }
 }

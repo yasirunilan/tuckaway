@@ -5,7 +5,7 @@ import { inspect } from "node:util";
 
 import { ENVELOPE_OVERHEAD, ENVELOPE_VERSION, EnvelopeError, open, seal } from "./envelope";
 import { AccountKeyError } from "./errors";
-import { contentAad, isUuid, KEK_ID, wrapAad, type ContentField } from "./fields";
+import { contentAad, KEK_ID, wrapAad, type ContentField } from "./fields";
 import { readMainKey } from "./main-key";
 
 // Each account's own key (USE-134, decision 119): 32 random bytes, made the
@@ -100,11 +100,11 @@ export function newWrappedCandidate(userId: string): WrappedKey {
 /**
  * The account's key from its stored row. Throws `ContentKeyError` when the
  * main key cannot be used, and `AccountKeyError` when the row does not open
- * with it and this account's id.
+ * with it and this account's id. A user id that is not a canonical UUID is a
+ * fault in the caller: `wrapAad` refuses it with `RangeError`.
  */
 export function openAccountKey(userId: string, row: WrappedKey): AccountKey {
   const main = readMainKey();
-  if (!isUuid(userId)) throw new AccountKeyError("malformed_row");
   // Until the main key can change (USE-142), every row names the one key.
   if (row.kekId !== main.kekId) throw new AccountKeyError("other_main_key");
   let bytes: Buffer;
@@ -115,7 +115,10 @@ export function openAccountKey(userId: string, row: WrappedKey): AccountKey {
     throw error;
   }
   try {
+    // A row sealed by the main key always holds 32 bytes; anything else was
+    // not made by newWrappedCandidate, and is never used as a key.
     if (bytes.length !== ACCOUNT_KEY_BYTES) throw new AccountKeyError("unwrap_failed");
+    // Node 26 copies the bytes into the key object, so they can be wiped here.
     return fromOpened(userId, createSecretKey(bytes));
   } finally {
     bytes.fill(0);

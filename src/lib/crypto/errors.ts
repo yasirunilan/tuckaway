@@ -6,7 +6,8 @@ import "server-only";
 
 /**
  * What is wrong with the main key's settings. `missing`: no key. `malformed`:
- * not `k<id>.<43 base64url characters>`, or not 32 bytes written the one way
+ * not `k<id>.<43 base64url characters>` with the id in its one form (`k0`, or
+ * `k1` to `k999` with no leading zero), or not 32 bytes written the one way
  * they can be. `check_missing`: no check value. `check_failed`: the check
  * value is not in its form, or does not open with the key, so the key is not
  * the one it was made with. `ids_differ`: the check value names another key

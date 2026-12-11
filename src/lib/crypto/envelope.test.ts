@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createSecretKey, randomBytes } from "node:crypto";
+import { createDecipheriv, createSecretKey, randomBytes } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
@@ -66,15 +66,9 @@ describe("a sealed value", () => {
     }
   });
 
-  it("does not open with a 12-byte tag, which Node would otherwise accept", () => {
-    // A value made with a short tag, laid out the same way.
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 12 });
-    cipher.setAAD(AAD);
-    const body = Buffer.concat([cipher.update(TEXT), cipher.final()]);
-    const short = Buffer.concat([Buffer.of(1), nonce, cipher.getAuthTag(), body]);
-    expect(() => open(key, short, AAD)).toThrow(EnvelopeError);
-  });
+  // A value with a 12-byte tag is not tested here: Node 26 refuses it even
+  // with both of open's guards gone, so such a test could not fail. The
+  // guards are tested on their own in ./envelope-guards.test.ts.
 
   it("does not open with another first byte, which is reserved", () => {
     const sealed = seal(key, TEXT, AAD);

@@ -8,6 +8,12 @@ import { A as PATH_OWNER, FILE as PATH_FILE, REFUSED_PATHS } from "../../../test
 import { CaptureBackendError, CaptureRefused, type NewItem } from "./context";
 import { DEFAULT_DAILY_CAP, openTokenContext, readDailyCap } from "./token-context";
 
+// The real crypto module, with new wrapped keys counted (USE-153).
+vi.mock("@/lib/crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/crypto")>();
+  return { ...actual, newWrappedCandidate: vi.fn(actual.newWrappedCandidate) };
+});
+
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
 const ID = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
@@ -16,10 +22,12 @@ const SENTINEL = "SENTINEL-5d1e77";
 
 type Call = { name: string; args: Record<string, unknown> };
 type Reply = { data: unknown; error: unknown };
+/** A fixed answer, or one that depends on what the call was given. */
+type Answer = Reply | ((args: Record<string, unknown>) => Reply);
 
 let calls: Call[];
 let storageCalls: string[];
-let replies: Record<string, Reply>;
+let replies: Record<string, Answer>;
 let client: SupabaseClient;
 
 beforeEach(() => {
@@ -34,7 +42,8 @@ beforeEach(() => {
   client = {
     rpc(name: string, args: Record<string, unknown>) {
       calls.push({ name, args });
-      return { abortSignal: async () => replies[name] };
+      const answer = replies[name];
+      return { abortSignal: async () => (typeof answer === "function" ? answer(args) : answer) };
     },
     storage: {
       from: (bucket: string) => ({
@@ -431,43 +440,73 @@ describe("a bad CAPTURE_TOKEN_DAILY_CAP, when a token request arrives", () => {
   });
 });
 
-describe("the owner's content key (USE-134)", () => {
+describe("the owner's content key (USE-134, read first since USE-153)", () => {
+  const candidates = vi.mocked(newWrappedCandidate);
+
   /** A key the database stored for the owner earlier, as it sends it back. */
   const stored = () => {
     const key = newWrappedCandidate(OWNER);
     return { key, row: { kek_id: key.kekId, wrapped: bytesForDatabase(key.wrapped) } };
   };
 
-  it("offers a new wrapped key with the token's hash and no user, and opens the key the database kept", async () => {
-    const earlier = stored();
-    replies.token_account_key = { data: [earlier.row], error: null };
+  const READ = { p_token_hash: HASH, p_kek_id: null, p_wrapped: null };
+  const NONE: Reply = { data: [], error: null };
+  const FAILED: Reply = { data: null, error: { message: SENTINEL, details: SENTINEL } };
+  /** The token's call with no offer, which only reads. */
+  const isRead = (args: Record<string, unknown>) => args.p_kek_id === null && args.p_wrapped === null;
+
+  /** The key from a context opened for the token, with the calls and new keys before it forgotten. */
+  async function askKey() {
     const ctx = await open();
     calls = [];
-    const key = await ctx!.accountKey();
-    expect(calls).toHaveLength(1);
-    expect(calls[0].name).toBe("token_account_key");
-    expect(Object.keys(calls[0].args).sort()).toEqual(["p_kek_id", "p_token_hash", "p_wrapped"]);
-    expect(calls[0].args).toMatchObject({ p_token_hash: HASH, p_kek_id: "k0" });
-    expect(calls[0].args.p_wrapped).toMatch(/^\\x01[0-9a-f]{120}$/);
-    // The offer is a new key, and what is opened is the one the database kept.
-    expect(calls[0].args.p_wrapped).not.toBe(earlier.row.wrapped);
+    candidates.mockClear();
+    return ctx!.accountKey();
+  }
+
+  it("reads a stored key with the token's hash and no offer, in one call, and wraps no new key", async () => {
+    const earlier = stored();
+    replies.token_account_key = (args) => (isRead(args) ? { data: [earlier.row], error: null } : FAILED);
+    const key = await askKey();
+    expect(calls).toEqual([{ name: "token_account_key", args: READ }]);
+    expect(candidates).not.toHaveBeenCalled();
     expect(key.userId).toBe(OWNER);
     const sealed = key.seal("items.user_note", ID, "x");
     expect(openAccountKey(OWNER, earlier.key).open("items.user_note", ID, sealed).toString()).toBe("x");
   });
 
-  it("is refused as a revoked token when the database finds no live token", async () => {
-    replies.token_account_key = { data: [], error: null };
-    const ctx = await open();
-    await expect(ctx!.accountKey()).rejects.toEqual(new CaptureRefused("unauthorized"));
+  it("offers a new wrapped key only when there is none, and opens the key the database kept, not the one offered", async () => {
+    // Another request of the owner's stored this one a moment earlier.
+    const kept = stored();
+    replies.token_account_key = (args) => (isRead(args) ? NONE : { data: [kept.row], error: null });
+    const key = await askKey();
+    expect(calls.map((call) => call.name)).toEqual(["token_account_key", "token_account_key"]);
+    expect(calls[0].args).toEqual(READ);
+    expect(Object.keys(calls[1].args).sort()).toEqual(["p_kek_id", "p_token_hash", "p_wrapped"]);
+    expect(calls[1].args).toMatchObject({ p_token_hash: HASH, p_kek_id: "k0" });
+    expect(calls[1].args.p_wrapped).toMatch(/^\\x01[0-9a-f]{120}$/);
+    expect(calls[1].args.p_wrapped).not.toBe(kept.row.wrapped);
+    expect(candidates).toHaveBeenCalledTimes(1);
+    expect(candidates).toHaveBeenCalledWith(OWNER);
+    expect(key.userId).toBe(OWNER);
+    const sealed = key.seal("items.user_note", ID, "x");
+    expect(openAccountKey(OWNER, kept.key).open("items.user_note", ID, sealed).toString()).toBe("x");
   });
 
-  it("fails with a fixed error, and nothing from the database, when the call fails", async () => {
-    replies.token_account_key = { data: null, error: { message: SENTINEL, details: SENTINEL } };
-    const ctx = await open();
-    const failure = await ctx!.accountKey().catch((error: unknown) => error);
+  it("is refused as a revoked token when no row comes back, to the read or to the offer", async () => {
+    replies.token_account_key = NONE;
+    await expect(askKey()).rejects.toEqual(new CaptureRefused("unauthorized"));
+    expect(calls.map((call) => isRead(call.args))).toEqual([true, false]);
+  });
+
+  it.each([
+    ["the read", (args: Record<string, unknown>) => (isRead(args) ? FAILED : NONE), 1],
+    ["the offer", (args: Record<string, unknown>) => (isRead(args) ? NONE : FAILED), 2],
+  ])("fails with a fixed error, and nothing from the database, when %s fails", async (_name, answer, asked) => {
+    replies.token_account_key = answer;
+    const failure = await askKey().catch((error: unknown) => error);
     expect(failure).toEqual(new CaptureBackendError("key"));
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
+    expect(calls).toHaveLength(asked);
   });
 
   it.each([
@@ -479,10 +518,11 @@ describe("the owner's content key (USE-134)", () => {
     await expect(ctx!.accountKey()).rejects.toEqual(new AccountKeyError(code as "unwrap_failed" | "malformed_row"));
   });
 
-  it("asks the database nothing when the main key is wrong", async () => {
+  it("asks the database nothing, and wraps nothing, when the main key is wrong", async () => {
     replies.token_account_key = { data: [stored().row], error: null };
     const ctx = await open();
     calls = [];
+    candidates.mockClear();
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       await withMainKey({}, async () => {
@@ -492,5 +532,6 @@ describe("the owner's content key (USE-134)", () => {
       quiet.mockRestore();
     }
     expect(calls).toEqual([]);
+    expect(candidates).not.toHaveBeenCalled();
   });
 });
