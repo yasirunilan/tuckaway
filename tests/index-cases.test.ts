@@ -10,6 +10,7 @@ import {
   chineseProse,
   COMMENT_STAND_IN,
   cutStretches,
+  cutStretchesAt,
   cyrillicProse,
   englishProse,
   hyphenatedCjk,
@@ -125,6 +126,16 @@ describe("the stretch rule, written apart from the function", () => {
       const text = prose(20_000);
       expect(cutStretches(text)).toBe(text);
     }
+  });
+
+  it("cuts at another length when given one, as the documented fallback's 128", () => {
+    const x = (count: number) => "x".repeat(count);
+    expect(cutStretchesAt(x(127), 128)).toBe(x(127));
+    expect(cutStretchesAt(x(128), 128)).toBe(`${x(128)} `);
+    expect(cutStretchesAt(x(255), 128)).toBe(`${x(128)} ${x(127)}`);
+    expect(cutStretchesAt(x(257), 128)).toBe(`${x(128)} ${x(128)} x`);
+    expect(cutStretchesAt(`${x(100)} ${x(200)}`, 128)).toBe(`${x(100)} ${x(128)} ${x(72)}`);
+    expect(cutStretchesAt("中".repeat(130), 128)).toBe(`${"中".repeat(128)} 中中`);
   });
 });
 

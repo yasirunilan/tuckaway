@@ -25,6 +25,7 @@ import {
   chineseProse,
   COMMENT_STAND_IN,
   cutStretches,
+  cutStretchesAt,
   cyrillicProse,
   englishProse,
   hyphenatedCjk,
@@ -67,7 +68,7 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // to_tsvector, pins the one difference on purpose and the ordinary text that
 // meets it, reads the rules' classes as the regex engine does, and holds the
 // texts the rules made fast to a share of health check 24's text,
-// "x_x_x_…" since.
+// "x_x_x_…" since, and the documents' fallback, the stretch at 128, too.
 //
 // Each time is one call through the Data API, as the app makes it. The bounds
 // are many times the slowest store measured on a laptop (about 0.25 s since
@@ -663,6 +664,57 @@ describe("README health check 24's text", () => {
       .filter((row) => row.times > row.share)
       .map((row) => ({ ...row, times: Math.round(row.times * 100) / 100 }));
     expect(over).toEqual([]);
+  }, 60_000);
+
+  it("has a fallback of one constant: with the stretch at 128 the function cuts after every 128th character and takes this text in at most 0.75 of its time", async () => {
+    // If the hosted time passes 2.5 s, the documents' next step is the
+    // stretch at 128 characters, one constant (README health check 24,
+    // ARCHITECTURE "On the hosted database", decision 127, threat 214), and
+    // they say what it buys. That function is built here from this one's
+    // source with only c_stretch changed, as a temporary function of this
+    // transaction's session. Its words must be to_tsvector's over the text
+    // cut by the fixture's loop at 128, and this text's host guesses then
+    // read half as far: about 0.6 of the time, timed in turns (0.12 s to
+    // 0.13 s on a laptop, against 0.21 s to 0.23 s).
+    const fallback = 128;
+    const def = await functionDef();
+    const constant = /c_stretch(\s+)constant integer := (\d+);/g;
+    expect([...def.matchAll(constant)].map((match) => Number(match[2]))).toEqual([STRETCH_CHARS]);
+    const source = def
+      .replace(constant, `c_stretch$1constant integer := ${fallback};`)
+      .replace("CREATE OR REPLACE FUNCTION private.search_words(", "CREATE FUNCTION pg_temp.search_words_fallback(");
+    expect(source).toContain("CREATE FUNCTION pg_temp.search_words_fallback(");
+    // Stretches of one and two cuts that start at every place of a block of
+    // 128, in letters of one to four bytes, and each break character.
+    const random = seededRandom(1281);
+    const letters = [..."abcdefghijklmnopqrstuvwxyz0123456789éßж中文𐐨𠀀"];
+    const stretch = (length: number) => Array.from({ length }, () => letters[Math.floor(random() * letters.length)]).join("");
+    const texts: string[] = [];
+    for (const length of [fallback, fallback + 1, 2 * fallback - 1, 2 * fallback]) {
+      for (let offset = 0; offset < fallback; offset++) texts.push(`${offset === 0 ? "" : `${stretch(offset - 1)} `}${stretch(length)} kestrel`);
+    }
+    for (const [low, high] of BREAK_RANGES) {
+      for (let point = low; point <= high; point++) texts.push(`${stretch(fallback + 22)}${String.fromCodePoint(point)}${stretch(fallback + 22)}`);
+    }
+    const cut = texts.map((text) => cutStretchesAt(text, fallback));
+    expect(cut.filter((text, i) => text !== texts[i])).toHaveLength(texts.length);
+    await sql.begin(async (tx) => {
+      await tx.unsafe(source);
+      const differ = await tx`
+        select t.i::int as i
+          from unnest(${texts}::text[], ${cut}::text[]) with ordinality as t(txt, cut, i)
+         where pg_temp.search_words_fallback(array[t.txt]) is distinct from pg_catalog.setweight(pg_catalog.to_tsvector('english', t.cut), 'A')
+         order by t.i`;
+      expect(differ.map((row) => texts[row.i - 1].slice(0, 40))).toEqual([]);
+      let asIs = Infinity;
+      let at128 = Infinity;
+      for (let round = 0; round < 3; round++) {
+        asIs = Math.min(asIs, (await timed(() => tx`select pg_catalog.length(v) from (select private.search_words(array[${PROBE_TEXT}::text]) as v offset 0) s`)).ms);
+        at128 = Math.min(at128, (await timed(() => tx`select pg_catalog.length(v) from (select pg_temp.search_words_fallback(array[${PROBE_TEXT}::text]) as v offset 0) s`)).ms);
+      }
+      await tx`drop function pg_temp.search_words_fallback(text[])`;
+      expect(Math.round((at128 / asIs) * 100) / 100).toBeLessThanOrEqual(0.75);
+    });
   }, 60_000);
 });
 

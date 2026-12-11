@@ -904,7 +904,7 @@ Do these after the first deployment and after any change to the settings. Use on
     ```sql
     select pg_catalog.length(private.search_words(array[pg_catalog.repeat('x_', 100000)])) as lexemes;
     ```
-    It should show `1`. Note the time SQL Editor shows: about 0.25 s on a laptop's local stack, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which brought the slowest text from 0.23 s to 0.18 s on a laptop. Write down both results and tell the team.
+    It should show `1`. Note the time SQL Editor shows: about 0.25 s on a laptop's local stack, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which takes the slowest text about 0.6 times as long: 0.12 s to 0.13 s on a laptop, against 0.21 s to 0.23 s. Write down both results and tell the team.
 
     On the hosted project, USE-145's function took 4.2 s for its text of the time, 200,001 characters of `1e@1e@…` (4,199 ms and 4,217 ms, 11 Dec 2026), about 4.9 times a laptop's time; USE-157 made that text take 0.05 s on a laptop. With USE-157's function: **[USE-157 HOSTED TIMES PENDING: this query's time and the slowest of the other known texts, timed read-only once the owner has applied the migration, written in before the merge]**.
 

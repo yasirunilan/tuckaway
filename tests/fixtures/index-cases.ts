@@ -137,13 +137,22 @@ export function longestStretch(text: string): number {
  * adds the spaces block by block as it reads the text (USE-157).
  */
 export function cutStretches(text: string): string {
+  return cutStretchesAt(text, STRETCH_CHARS);
+}
+
+/**
+ * The stretch rule at another length, such as the documented fallback's 128.
+ * A function of its own, so that cutStretches keeps one argument:
+ * `texts.map(cutStretches)` would pass each index as the length.
+ */
+export function cutStretchesAt(text: string, stretch: number): string {
   let cut = "";
   let run = 0;
   for (const char of text) {
     cut += char;
     if (isBreak(char.codePointAt(0)!)) {
       run = 0;
-    } else if (++run === STRETCH_CHARS) {
+    } else if (++run === stretch) {
       cut += " ";
       run = 0;
     }
