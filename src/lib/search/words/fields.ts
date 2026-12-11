@@ -22,8 +22,9 @@
  * (docs/ARCHITECTURE.md, section 4, "Differences on purpose"). Apart from it,
  * text with no longer stretch and no piece end gets the same words as
  * `to_tsvector('english', …)` over the whole field, which is what toLexemes
- * gives. USE-138 applies the same rules before toLexemes, of USE-157's only
- * that difference; tests/fixtures/index-cases.ts holds their numbers and
+ * gives. pieces.ts applies the same rules before toLexemes (USE-138), of
+ * USE-157's only that difference, and not the budget: terms.ts has limits of
+ * its own. tests/fixtures/index-cases.ts holds the rules' numbers and
  * characters.
  */
 

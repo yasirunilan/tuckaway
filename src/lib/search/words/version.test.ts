@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { chineseProse, cyrillicProse, englishProse, INDEX_UNITS, japaneseProse, RULE_TEXTS } from "../../../../tests/fixtures/index-cases";
+import { corpusItems } from "../../../../tests/fixtures/search-corpus";
 import {
   CHAIN_TEXTS,
   DEEP_TEXT,
@@ -11,27 +13,33 @@ import {
   LIMIT_TEXTS,
   OVER_LIMIT_LEXEME_TEXTS,
   randomSnippets,
+  repeatTo,
   tsvectorBoundaryTexts,
   tsvectorLastPositionText,
   tsvectorLimitTexts,
   WORD_2047_TEXTS,
 } from "../../../../tests/fixtures/word-cases";
+import { searchTerm } from "../../crypto/fields";
 import { toLexemes, TsvectorTooLong } from "./english";
+import { headTerms, ownTerms, textTerms, type Term } from "./terms";
 import { TOKENIZER_VERSION } from "./version";
 
+type Line = { version: number; digest: string; set: string };
+
 /**
- * Each version of the cutter and a SHA-256 of its output on the texts below.
- * Add a line, never change one: a stored row says which version cut it, and
- * USE-138 cuts again the rows of every older version. versions.txt holds the
+ * Each version and a SHA-256 of its output on each set of texts below. Add a
+ * line, never change one: a stored row says which version made its words,
+ * and only rows of an older version are made again. versions.txt holds the
  * same lines, so that changing one here alone fails, and CI's secret scan
  * job fails a change to a line of versions.txt that main already has
  * (scripts/ci-plan.test.ts tests that step, and runs it against origin/main
  * in `pnpm check`).
  */
-const VERSIONS: readonly { version: number; digest: string }[] = [
-  { version: 1, digest: "e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae" },
+const VERSIONS: readonly Line[] = [
+  { version: 1, digest: "e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae", set: "cutter" },
   // The output of version 1 on more texts (USE-152): the cutter did not change.
-  { version: 2, digest: "e4d174ecfca6500d381d3456ef18720f63cb30017b063866c433272dad614d0f" },
+  { version: 2, digest: "e4d174ecfca6500d381d3456ef18720f63cb30017b063866c433272dad614d0f", set: "cutter" },
+  { version: 2, digest: "38ed3b9ad90b8cc48be00e9018b59669d9ca26a0af46c7e5b6a308d242eda3a5", set: "search" },
 ];
 
 /** Snowball's test vocabulary, as it is and with common endings, as texts of 1,000 words. */
@@ -53,7 +61,8 @@ function output(text: string): string {
   }
 }
 
-function outputDigest(): string {
+/** The cutter's output: what toLexemes gives. */
+function cutterDigest(): string {
   const texts = [
     ...EDGE_TEXTS,
     ...WORD_2047_TEXTS.map((t) => t.text),
@@ -75,35 +84,68 @@ function outputDigest(): string {
   return hash.digest("hex");
 }
 
-/** versions.txt: one `version digest` a line, after its comments. */
-function writtenVersions(): { version: number; digest: string }[] {
+/** The terms search keeps (USE-138): what terms.ts gives, with the rules of pieces.ts and its limits. */
+function searchDigest(): string {
+  const lists: Term[][] = corpusItems.flatMap((item) => [
+    ownTerms({ note: item.note ?? null, sourceUrl: item.url ?? null, finalUrl: "https://www.example.org/landed?at=1" }),
+    headTerms(item),
+    textTerms(item.text),
+  ]);
+  const texts = [...RULE_TEXTS, ...INDEX_UNITS.map((unit) => repeatTo(unit, 5_000)), englishProse(5_000), cyrillicProse(5_000), chineseProse(5_000), japaneseProse(5_000)];
+  for (const text of texts) lists.push(ownTerms({ note: text, sourceUrl: text, finalUrl: null }), headTerms({ title: text, summary: null, tags: [] }), textTerms(text));
+  // Past each limit: of terms, then of characters.
+  const long = chineseProse(12_000);
+  lists.push(ownTerms({ note: long, sourceUrl: null, finalUrl: null }), headTerms({ title: null, summary: long, tags: [] }));
+  lists.push(textTerms(cyrillicProse(200_000)), textTerms(englishProse(210_000)));
+  const hash = createHash("sha256");
+  for (const terms of lists) hash.update(JSON.stringify(terms.map(({ field, stem }) => searchTerm(field, stem)))).update("\n");
+  return hash.digest("hex");
+}
+
+/**
+ * The sets of texts, each with its digest. A set's texts are frozen once its
+ * line is on main, those it takes from tests/fixtures/ included: a text
+ * added to one changes its digest. New texts go in a new set, with a new
+ * line for the version there is, which is not raised for them.
+ */
+const SETS: Record<string, () => string> = { cutter: cutterDigest, search: searchDigest };
+
+/** versions.txt: one `version digest [set]` a line, after its comments. No set means `cutter`. */
+function writtenVersions(): Line[] {
   return readFileSync(new URL("./versions.txt", import.meta.url), "utf8")
     .split("\n")
     .filter((line) => line !== "" && !line.startsWith("#"))
     .map((line) => {
-      const [version, digest, ...rest] = line.split(" ");
-      expect(rest, `versions.txt: "${line}" is not "version digest"`).toEqual([]);
-      return { version: Number(version), digest };
+      const [version, digest, set = "cutter", ...rest] = line.split(" ");
+      expect(rest, `versions.txt: "${line}" is not "version digest [set]"`).toEqual([]);
+      return { version: Number(version), digest, set };
     });
 }
 
 describe("TOKENIZER_VERSION", () => {
-  it("names the output the cutter gives now", () => {
-    // When this fails, the cutter's output changed. If that was meant, raise
-    // TOKENIZER_VERSION and add a line with the new digest to VERSIONS and
-    // to versions.txt.
-    expect({ version: TOKENIZER_VERSION, digest: outputDigest() }).toEqual(VERSIONS[VERSIONS.length - 1]);
+  it.each(Object.entries(SETS))("names the output there is now, on the set %s", (set, digest) => {
+    // When this fails, the output changed, or the set's texts did. If the
+    // output was meant to change, raise TOKENIZER_VERSION and add a line for
+    // every set, with the new digests, to VERSIONS and to versions.txt.
+    expect([{ version: TOKENIZER_VERSION, digest: digest(), set }]).toEqual(VERSIONS.filter((line) => line.version === TOKENIZER_VERSION && line.set === set));
   }, 30_000);
 
-  it("is raised with each new output", () => {
-    VERSIONS.forEach((entry, i) => expect(entry.version).toBe(i + 1));
-    expect(new Set(VERSIONS.map((entry) => entry.digest)).size).toBe(VERSIONS.length);
+  it("goes up by one at a time, from 1 to the version there is", () => {
+    const steps = VERSIONS.map((line, i) => line.version - (VERSIONS[i - 1]?.version ?? 0));
+    expect(steps[0]).toBe(1);
+    for (const step of steps) expect([0, 1]).toContain(step);
+    expect(VERSIONS.at(-1)?.version).toBe(TOKENIZER_VERSION);
+  });
+
+  it("has one line for each set of a version, and no line for a set there is not", () => {
+    expect(new Set(VERSIONS.map((line) => `${line.version} ${line.set}`)).size).toBe(VERSIONS.length);
+    for (const line of VERSIONS) expect(Object.keys(SETS)).toContain(line.set);
   });
 
   it("never gives a version a new digest: VERSIONS and versions.txt hold the same lines", () => {
-    // A version's digest changed in VERSIONS alone. Rows cut by that version
-    // may be stored, and USE-138 cuts again only rows of an older version, so
-    // put the old line back and raise TOKENIZER_VERSION instead.
+    // A version's digest changed in VERSIONS alone. Rows made by that version
+    // may be stored, and only rows of an older one are made again, so put the
+    // old line back and raise TOKENIZER_VERSION instead.
     const written = writtenVersions();
     expect(written.length).toBeGreaterThan(0);
     expect(VERSIONS).toEqual(written);

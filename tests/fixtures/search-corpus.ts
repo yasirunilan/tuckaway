@@ -1,7 +1,9 @@
 // A made-up library and the searches a person might run on it, from the
 // USE-132 study (moved here by USE-135). Every address is on example.com or
 // example.org; no real person, page or account. tests/db/words-parity.test.ts
-// cuts every field of every item; USE-138 reuses it for its ranking test.
+// cuts every field of every item, and tests/db/search-fingerprints.test.ts
+// ranks it (USE-138). The items are frozen: they feed the "search" set of
+// src/lib/search/words/version.test.ts.
 
 export type CorpusItem = {
   key: string;

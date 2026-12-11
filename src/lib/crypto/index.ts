@@ -28,4 +28,4 @@ export {
 } from "./content";
 export { EnvelopeError } from "./envelope";
 export { AccountKeyError, ContentKeyError, type AccountKeyCode, type ContentKeyCode } from "./errors";
-export { CONTENT_FIELDS, type ContentField } from "./fields";
+export { CONTENT_FIELDS, type ContentField, type SearchField } from "./fields";

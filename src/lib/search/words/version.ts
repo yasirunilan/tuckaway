@@ -1,11 +1,12 @@
 /**
- * The version of the word cutter's output. Search stores it with each row
- * from USE-138, so rows cut by an older cutter can be found and cut again.
+ * The version of the words search stores for a text. Each row keeps the
+ * version that made its words (`words_version`, USE-138), so rows made by an
+ * older one can be found and made again.
  *
- * Raise it whenever any text's lexemes or positions change: the parser, the
- * character table, the stop words or the stemmer. version.test.ts holds a
- * digest of the output and fails until it is raised with the digest. Adding
- * texts to that digest raises it too, since a version's digest never
- * changes: version 2 cuts as version 1 did (versions.txt).
+ * Raise it whenever any text's words change: the parser, the character
+ * table, the stop words, the stemmer, the rules of pieces.ts, or the fields,
+ * beginnings and limits of terms.ts. version.test.ts holds digests of the
+ * output and fails until it is raised. More test texts alone do not raise
+ * it: they go in a new set, with a line of its own for the same version.
  */
 export const TOKENIZER_VERSION = 2;

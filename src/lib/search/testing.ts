@@ -12,6 +12,8 @@ export type Script = {
   usage?: Answer | (() => Answer);
   /** One answer per call to `search_items`, in order. The last one repeats. */
   search?: (Answer | (() => Answer))[];
+  /** The account's row in `account_keys`, for a search by fingerprints (USE-138). Unset: reading it, or calling `search_sealed_items`, throws. */
+  key?: Answer;
   record?: Answer | (() => Answer);
   /** The answer of `ai_budget_for_me`: the caller's own counts and the credit bit. Unset: nothing spent, credit not run out. */
   budget?: Answer | (() => Answer);
@@ -23,6 +25,8 @@ export const OPEN_BUDGET: Answer = { data: [{ input_tokens: 0, output_tokens: 0,
 export type Calls = {
   usage: { filters: [string, unknown][] }[];
   search: { args: Record<string, unknown>; options: unknown }[];
+  /** The filters of each read of `account_keys`. */
+  key: [string, unknown][][];
   record: { args: Record<string, unknown> }[];
   budget: { args: unknown }[];
   /** Every storage method called. */
@@ -40,9 +44,23 @@ function settle(answer: Answer | (() => Answer) | undefined): Promise<Answer> {
 }
 
 export function stubClient(script: Script = {}): { client: SupabaseClient; calls: Calls } {
-  const calls: Calls = { usage: [], search: [], record: [], budget: [], storage: [] };
+  const calls: Calls = { usage: [], search: [], key: [], record: [], budget: [], storage: [] };
   const client = {
     from(table: string) {
+      if (table === "account_keys" && script.key) {
+        const filters: [string, unknown][] = [];
+        calls.key.push(filters);
+        const read = {
+          select: () => read,
+          eq(column: string, value: unknown) {
+            filters.push([column, value]);
+            return read;
+          },
+          abortSignal: () => read,
+          maybeSingle: () => settle(script.key),
+        };
+        return read;
+      }
       if (table !== "usage") throw new Error(`search read the table ${table}`);
       const call = { filters: [] as [string, unknown][] };
       calls.usage.push(call);
@@ -57,7 +75,7 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
       return query;
     },
     rpc(name: string, args: Record<string, unknown>, options?: unknown) {
-      if (name === "search_items") {
+      if (name === (script.key ? "search_sealed_items" : "search_items")) {
         const answers = script.search ?? [OK];
         const answer = answers[Math.min(calls.search.length, answers.length - 1)];
         calls.search.push({ args, options });
@@ -90,7 +108,8 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
 }
 
 /**
- * A row as `search_items` returns it. `title` is the owner's title over the
+ * A row as `search_items` returns it, and `search_sealed_items` without its
+ * `title`. `title` is the owner's title over the
  * AI's, for the deployment before USE-136; the app picks from `owner_title`
  * and `ai_title` and their sealed twins.
  */

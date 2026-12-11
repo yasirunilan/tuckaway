@@ -49,6 +49,19 @@ export const CONTENT_FIELDS = [
 ] as const;
 export type ContentField = (typeof CONTENT_FIELDS)[number];
 
+/**
+ * The fields a word can be found in (USE-138), each with the letter its words
+ * are fingerprinted under. Closed, as CONTENT_FIELDS is.
+ */
+const SEARCH_LETTERS = { link: "l", note: "n", title: "t", about: "a", text: "x" } as const;
+export type SearchField = keyof typeof SEARCH_LETTERS;
+
+/** What a word fingerprint is made from: the field's letter and the stem, `n:hotel`. */
+export function searchTerm(field: SearchField, stem: string): string {
+  if (!Object.hasOwn(SEARCH_LETTERS, field)) throw new RangeError("A search field is not on the list.");
+  return `${SEARCH_LETTERS[field]}:${stem}`;
+}
+
 /** The fixed text the check value holds (README, "The content key"). */
 export const CHECK_PLAINTEXT = "tuckaway content key check 1";
 

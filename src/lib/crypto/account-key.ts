@@ -1,11 +1,11 @@
 import "server-only";
 
-import { createSecretKey, hkdfSync, randomBytes, type KeyObject } from "node:crypto";
+import { createHmac, createSecretKey, hkdfSync, randomBytes, type KeyObject } from "node:crypto";
 import { inspect } from "node:util";
 
 import { ENVELOPE_OVERHEAD, ENVELOPE_VERSION, EnvelopeError, open, seal } from "./envelope";
 import { AccountKeyError } from "./errors";
-import { contentAad, KEK_ID, wrapAad, type ContentField } from "./fields";
+import { contentAad, KEK_ID, searchTerm, wrapAad, type ContentField, type SearchField } from "./fields";
 import { readMainKey } from "./main-key";
 
 // Each account's own key (USE-134, decision 119): 32 random bytes, made the
@@ -23,8 +23,8 @@ export const ACCOUNT_KEY_BYTES = 32;
 export const WRAPPED_KEY_BYTES = ACCOUNT_KEY_BYTES + ENVELOPE_OVERHEAD;
 
 // Subkeys come from the account key with HKDF-SHA-256, one for each use.
-// Only `content` is used before USE-137; `search` (USE-138) and `vector`
-// (USE-139) are reserved here so no other use can take their names.
+// `content` seals, and `search` makes word fingerprints (USE-138); `vector`
+// (USE-139) is reserved here so no other use can take its name.
 const HKDF_SALT = "tuckaway:1";
 type Purpose = "content" | "search" | "vector";
 const PRINTED = "[account key]";
@@ -45,6 +45,7 @@ let fromOpened: (userId: string, key: KeyObject) => AccountKey;
 
 export class AccountKey {
   readonly #content: KeyObject;
+  readonly #search: KeyObject;
 
   static {
     fromOpened = (userId, key) => new AccountKey(userId, key);
@@ -55,6 +56,7 @@ export class AccountKey {
     key: KeyObject,
   ) {
     this.#content = subkey(key, "content");
+    this.#search = subkey(key, "search");
   }
 
   /** Seal content for this account, bound to its field and item. */
@@ -66,6 +68,16 @@ export class AccountKey {
   /** The plaintext, or `EnvelopeError` for a value sealed for another account, field or item, or changed. */
   open(field: ContentField, itemId: string, sealed: Uint8Array): Buffer {
     return open(this.#content, sealed, contentAad(field, this.userId, itemId));
+  }
+
+  /**
+   * The fingerprint of one word stem in one field (USE-138): the first 4
+   * bytes of a keyed hash, as the signed number an `int4` column holds. The
+   * same stem in the same field always gives this account the same number,
+   * and another account another one.
+   */
+  fingerprint(field: SearchField, stem: string): number {
+    return createHmac("sha256", this.#search).update(searchTerm(field, stem), "utf8").digest().readInt32BE(0);
   }
 
   toJSON(): string {
