@@ -7,10 +7,11 @@ import { useEffect, useRef, useState } from "react";
 import { BUTTON_LINK, Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { sessionVerdict } from "@/lib/auth/session-watch";
 import { estimateDays, pauseAnnouncement, pausedNow, readingEstimate, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { checkImport, type ReadCounts } from "@/lib/import/client";
-import { browserRecordStore, holdsImport } from "@/lib/import/manifest";
+import { browserRecordStore, findImport } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
 import { IMPORT_WAITING_STATUS, IMPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
@@ -36,6 +37,8 @@ const REDRAW_MS = 250;
 const RECORD_MS = 1000;
 /** While the page is open, the server is asked how reading is going this often (and may start reading). */
 const CHECK_MS = 30_000;
+/** A busy button keeps focus: it is marked aria-disabled, never disabled, as "Starting…" on Chosen. */
+const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 
 const n = (value: number) => value.toLocaleString("en-GB");
 const images = (count: number) => `${n(count)} ${count === 1 ? "image" : "images"}`;
@@ -112,6 +115,40 @@ function follow(store: ImportStore, ms: number, act: () => void): () => void {
 
 const IN_PROGRESS: readonly Phase[] = ["running", "paused", "offline"];
 
+/**
+ * An import this page could still carry on: in progress, signed out, or
+ * finished with failures to try again. Shown again, it is checked before
+ * anything else (USE-149). Not one stopped with "Stop import", whose record
+ * was dropped on purpose, nor one finished with nothing to try again, nor
+ * one stopped by a limit or by another account.
+ */
+function resumable(batch: Batch): boolean {
+  if (batch.phase === "finished") return isUnfinished(batch.entries);
+  return IN_PROGRESS.includes(batch.phase) || batch.phase === "signed_out";
+}
+
+/**
+ * Whether the page around `node` was really left: React hid it, as the
+ * router hides a page it keeps (`display: none`), or took it out. Not so for
+ * the extra clean-up that development's Strict Mode runs as a page arrives
+ * or is shown again: the page is still shown, and the effect runs again at
+ * once.
+ */
+function left(node: HTMLElement | null): boolean {
+  if (!node?.isConnected) return true;
+  for (let element: HTMLElement | null = node; element; element = element.parentElement) {
+    if (element.style.display === "none") return true;
+  }
+  return false;
+}
+
+/**
+ * Why a kept import can't be carried on here (USE-149): this device signed
+ * out since the page started it; its record is gone, as when another tab
+ * discarded, finished or stopped it; or its record can't be read.
+ */
+export type GoneWhy = "signed_out" | "ended" | "unreadable";
+
 type Props = {
   owner: string;
   started: Started;
@@ -123,11 +160,11 @@ type Props = {
    */
   onOver(): void;
   /**
-   * Shown again, the import is not carried on: this device no longer holds
-   * its record, so another tab discarded it meanwhile (USE-149). The page
-   * reads the device's record, as on arrival.
+   * The import is not carried on (USE-149): shown again, or at "Resume",
+   * the checks said why. Nothing more is sent or written; the page reads
+   * the device's record, as on arrival, and says why.
    */
-  onGone(): void;
+  onGone(why: GoneWhy): void;
   /** The phase as drawn, each time it changes and each time the page is shown (USE-149). */
   onPhase?(phase: Phase): void;
   /** The daily AI ceiling as the page last heard it (USE-38); each check brings it again. */
@@ -161,55 +198,62 @@ export function BatchView({ owner, started, onImportMore, onOver, onGone, onPhas
   const announcedPause = useRef(false);
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const pausedByLeaving = useRef(false);
   const announcedStart = useRef(false);
+  // The button whose press is being checked (USE-149), which reads "Checking…" meanwhile.
+  const [checking, setChecking] = useState<"first" | "retry" | null>(null);
+  // A check under way: another press does nothing.
+  const busy = useRef(false);
   // Writes the record unless this tab's session was signed out on purpose
   // since the page opened, or the owner is done with the import (threat 106).
   const [writer] = useState(() => createRecordWriter({ records: browserRecordStore(), owner, openedAt: Date.now(), now: Date.now }));
 
   // --- the device's record -------------------------------------------------
+  // Written while the import sends, and once more when it stops sending:
+  // paused, by the person or as the page is hidden, waiting for the
+  // connection, signed out, finished or stopped by a limit. After that,
+  // nothing until the checks for carrying it on have passed (USE-149): not
+  // as uploads under way finish, not when the page is shown, nor on "Leave",
+  // nor when it is hidden again. So a record that another tab discarded
+  // meanwhile is never written back.
+  const mayWrite = useRef(true);
   function writeRecord() {
-    writer.write(store.get());
+    if (mayWrite.current) writer.write(store.get());
   }
 
   function dropRecord(): Promise<void> {
     return writer.drop(store.get().importId);
   }
 
-  /** This device should hold the import's record: this page writes it, and something in it is left to do. */
-  function keepsRecord(): boolean {
-    const current = store.get();
-    return !writer.ended() && current.phase !== "account_changed" && isUnfinished(current.entries);
-  }
-
-  /** Whether this device still holds the import's record. This page's own writes land first. */
-  async function stillHeld(): Promise<boolean> {
+  /**
+   * What this device says of the import now, with no request: `held` while
+   * it may still be carried on here, or why not. This page's own writes land
+   * before its record is read. It is asked only once the import has stopped
+   * sending, so nothing more is written when the page gives way.
+   */
+  async function onDevice(): Promise<"held" | GoneWhy> {
+    if (writer.signedOut()) return "signed_out";
     await writer.settled();
-    return holdsImport(browserRecordStore(), owner, store.get().importId);
+    const found = await findImport(browserRecordStore(), owner, store.get().importId);
+    return found === "held" ? "held" : found === "gone" ? "ended" : "unreadable";
   }
 
   /**
    * The import while the page is shown: the batch is drawn (at most every
-   * 250ms, except when its phase changes), its record written (at most every
-   * second, likewise) and its files sent. Returns what leaving does.
+   * 250ms, except when its phase changes), its record written while that is
+   * allowed (at most every second, likewise), and the connection followed.
+   * Returns what hiding does.
    */
-  function carryOn(): () => void {
-    if (pausedByLeaving.current) {
-      pausedByLeaving.current = false;
-      store.dispatch({ type: "resume" });
-    }
+  function watch(): () => void {
     const stopDrawing = follow(store, REDRAW_MS, () => setBatch(store.get()));
-    const stopWriting = follow(store, RECORD_MS, writeRecord);
-    driver.start();
+    const stopWriting = follow(store, RECORD_MS, () => {
+      writeRecord();
+      if (store.get().phase !== "running") mayWrite.current = false;
+    });
     const offline = () => store.dispatch({ type: "offline" });
+    // Back online: an import whose connection was lost carries on, after the checks.
     const online = () => {
-      store.dispatch({ type: "online" });
-      driver.start();
+      if (store.get().phase === "offline") void afterChecks("first", resume);
     };
-    if (typeof navigator !== "undefined" && navigator.onLine === false) offline();
-    // Back online while the page was hidden, when nothing here listened: it
-    // carries on now, as "Connection lost" says it does (USE-149).
-    else if (store.get().phase === "offline") online();
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
     return () => {
@@ -217,54 +261,136 @@ export function BatchView({ owner, started, onImportMore, onOver, onGone, onPhas
       window.removeEventListener("online", online);
       stopDrawing();
       stopWriting();
-      // Leaving the page stops the import; the record lets it carry on later.
-      // If the page is shown again, the import that was running carries on.
-      if (store.get().phase === "running") {
-        pausedByLeaving.current = true;
-        store.dispatch({ type: "pause" });
-      }
-      writeRecord();
     };
   }
 
-  // --- the import while the page is shown ------------------------------------
+  /** Sends what waits, and follows the connection as it is now. */
+  function send() {
+    driver.start();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) store.dispatch({ type: "offline" });
+  }
+
+  // --- the page shown, hidden and shown again --------------------------------
   // The router keeps a page that is left, hidden, and shows the same one
-  // again (USE-149). Meanwhile nothing here listens: the import is paused and
-  // uploads under way finish, so it is drawn as it is then. It carries on
-  // only while this device still holds its record. Another tab may have
-  // discarded the import ("Discard this import", "Start a new import") and
-  // imported the same images again, which carried on here would be stored
-  // twice. Until the record is read, nothing is drawn, written or sent; if it
-  // is gone, the page reads the device's record, as on arrival. Strict Mode
-  // runs this twice on arrival in development, so it reads the record then.
-  const shownBefore = useRef(false);
+  // again (USE-149). Leaving pauses the import: uploads under way finish, and
+  // nothing more is sent. Shown again, a kept import never carries on by
+  // itself: whatever paused it, it shows paused, with "Resume". Until this
+  // device has said it may still be carried on (no sign-out since the page
+  // started it, and its record still here), nothing is drawn, written or
+  // sent; if not, the page gives way. Arrival is not a return: development's
+  // Strict Mode runs the clean-up and the effect once more as the page
+  // arrives, with the page still shown, and the import goes on.
+  const place = useRef<"arrived" | "left" | "back">("arrived");
+  // Changes each time the page is shown or hidden: a check that a hide cut short is dropped.
+  const showings = useRef(0);
   useEffect(() => {
     // On arrival, and each time the router shows the page again.
-    heading.current?.focus({ preventScroll: true });
+    const node = heading.current;
+    node?.focus({ preventScroll: true });
     if (!announcedStart.current) {
       announcedStart.current = true;
       announce(`Import started: ${images(store.get().entries.length)}.`);
     }
+    showings.current += 1;
     let live = true;
-    let leave: (() => void) | null = null;
-    const again = shownBefore.current;
-    shownBefore.current = true;
-    if (again && keepsRecord()) {
-      void stillHeld().then((held) => {
-        if (!live) return;
-        if (held) leave = carryOn();
-        else onGone();
-      });
+    let hide: (() => void) | null = null;
+    if (place.current === "arrived") {
+      hide = watch();
+      send();
+    } else if (!resumable(store.get())) {
+      place.current = "back";
+      hide = watch();
     } else {
-      leave = carryOn();
+      void onDevice().then((found) => {
+        if (!live) return;
+        if (found !== "held") return onGone(found);
+        place.current = "back";
+        hide = watch();
+      });
     }
     return () => {
       live = false;
-      leave?.();
+      showings.current += 1;
+      busy.current = false;
+      setChecking(null);
+      hide?.();
+      if (!left(node)) return;
+      // The import that was sending, or waiting for the connection, waits
+      // for "Resume" now. Its record is written once more, as it is now.
+      const phase = store.get().phase;
+      if (phase === "running" || phase === "offline") store.dispatch({ type: "pause" });
+      writeRecord();
+      mayWrite.current = false;
+      place.current = "left";
     };
     // Once for this import: the store, the driver and the owner do not change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driver, store]);
+
+  // --- "Resume" and the other ways on, after their checks --------------------
+  /**
+   * "Resume", "Try now", "Try 9 again" and the connection coming back while
+   * the page is shown carry the import on only after these checks, made on
+   * every press in this order, before anything is sent or written (USE-149):
+   * this device hasn't signed out since the page started the import; the
+   * server says this tab is still signed in as this account, as the export's
+   * Save asks it (with no answer, the checks go on: the server still refuses
+   * any upload for another account or none); and this device holds the
+   * import's record, read just then. Hidden meanwhile, or stopped some other
+   * way ("Stop import", a refused upload), the answer is dropped. Once they
+   * pass, carrying on writes the record first, as it is, then sends.
+   */
+  async function afterChecks(button: "first" | "retry", carryOn: () => void) {
+    if (busy.current) return;
+    busy.current = true;
+    setChecking(button);
+    const shownAs = showings.current;
+    const phaseAs = store.get().phase;
+    const still = () => showings.current === shownAs && store.get().phase === phaseAs;
+    const passed = await checks(still);
+    // Hidden meanwhile: the clean-up let the button go, and a press since may be checking.
+    if (showings.current !== shownAs) return;
+    busy.current = false;
+    setChecking(null);
+    if (!passed) return;
+    mayWrite.current = true;
+    carryOn();
+  }
+
+  async function checks(still: () => boolean): Promise<boolean> {
+    if (writer.signedOut()) {
+      onGone("signed_out");
+      return false;
+    }
+    const session = await sessionVerdict(fetcher, owner);
+    if (!still()) return false;
+    // A sign-out on this device while the server answered is told by the next check, whoever is signed in now.
+    if (!writer.signedOut() && (session === "signed_out" || session === "account_changed")) {
+      stopFor(session);
+      return false;
+    }
+    const found = await onDevice();
+    if (!still()) return false;
+    if (found === "held") return true;
+    onGone(found);
+    return false;
+  }
+
+  /**
+   * The server says this tab is signed out, or signed in to another account:
+   * the import stops as a refused upload stops it. A summary's "Try 9 again"
+   * reaches "You've been signed out" the same way, through the retry it asked
+   * for, with nothing sent.
+   */
+  function stopFor(session: "signed_out" | "account_changed") {
+    if (session === "signed_out" && store.get().phase === "finished") store.dispatch({ type: "retry" });
+    store.dispatch({ type: session });
+  }
+
+  function resume() {
+    store.dispatch({ type: "resume" });
+    send();
+  }
 
   // --- what is said, and where focus goes, when the phase changes ----------
   const previous = useRef<Phase>(started.batch.phase);
@@ -329,17 +455,22 @@ export function BatchView({ owner, started, onImportMore, onOver, onGone, onPhas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
+  // Effects run again each time the page is shown. Shown again, the import is
+  // drawn as it was left, sending, until this device has been read, while it
+  // is paused already: nothing is said for that drawing (USE-149).
+  const sending = () => store.get().phase === "running";
+
   // Waiting out a minute of too many requests (USE-116) is said once each time it starts.
   const waiting = phase === "running" && batch.waiting > 0;
   useEffect(() => {
-    if (waiting) announce(IMPORT_WAITING_STATUS);
+    if (waiting && sending()) announce(IMPORT_WAITING_STATUS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
 
   // 25, 50 and 75% saved, at most one every 30 seconds.
   const quarters = useRef<QuarterMemory>({ quarter: 0, at: null });
   useEffect(() => {
-    if (phase !== "running") return;
+    if (phase !== "running" || !sending()) return;
     const said = quarterAnnouncement(countsOf(store.get().entries), quarters.current, Date.now());
     if (!said) return;
     quarters.current = said.memory;
@@ -446,20 +577,22 @@ export function BatchView({ owner, started, onImportMore, onOver, onGone, onPhas
 
   // --- actions --------------------------------------------------------------
   function firstButton() {
-    if (phase === "running") store.dispatch({ type: "pause" });
-    else {
-      store.dispatch({ type: "resume" });
-      driver.start();
-    }
+    // Shown again and not yet checked, the page shows the import as it was left: a press does nothing.
+    if (place.current === "left") return;
+    if (store.get().phase === "running") return store.dispatch({ type: "pause" });
+    void afterChecks("first", resume);
   }
 
   function retry() {
-    const again = countsOf(store.get().entries).retryable;
-    setConfirm(null);
-    store.dispatch({ type: "retry" });
-    announce(`Trying ${n(again)} again.`);
-    heading.current?.focus();
-    driver.start();
+    if (place.current === "left") return;
+    void afterChecks("retry", () => {
+      const again = countsOf(store.get().entries).retryable;
+      setConfirm(null);
+      store.dispatch({ type: "retry" });
+      announce(`Trying ${n(again)} again.`);
+      heading.current?.focus();
+      driver.start();
+    });
   }
 
   function finish(to: "home" | "more") {
@@ -528,9 +661,15 @@ export function BatchView({ owner, started, onImportMore, onOver, onGone, onPhas
       <div className={BUTTONS}>
         {IN_PROGRESS.includes(phase) ? (
           <>
-            {/* One element in every state, so focus stays on it when its label changes. Primary below 768px while paused. */}
-            <Button id="import-first" variant={phase === "running" ? "outlined" : "primary"} onClick={firstButton} className={`${phase === "running" ? "" : "md:border md:border-border-strong md:bg-transparent md:text-body-sm md:text-accent"} ${BUTTON_WIDTH}`}>
-              {phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}
+            {/* One element in every state, so focus stays on it when its label changes. Primary below 768px while paused. Busy while its checks run, keeping focus. */}
+            <Button
+              id="import-first"
+              variant={phase === "running" ? "outlined" : "primary"}
+              onClick={firstButton}
+              aria-disabled={checking === "first" || undefined}
+              className={`${phase === "running" ? "" : `md:border md:border-border-strong md:bg-transparent md:text-body-sm md:text-accent ${BUSY} md:aria-disabled:bg-transparent`} ${BUTTON_WIDTH}`}
+            >
+              {checking === "first" ? "Checking…" : phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}
             </Button>
             <Button variant="outlined" onClick={() => setConfirm({ kind: "cancel" })} className={BUTTON_WIDTH}>
               Cancel import
@@ -575,8 +714,8 @@ export function BatchView({ owner, started, onImportMore, onOver, onGone, onPhas
         {phase === "finished" && counts.failed > 0 ? (
           <>
             {counts.retryable > 0 ? (
-              <Button variant="primary" onClick={retry} className={BUTTON_WIDTH}>
-                Try {n(counts.retryable)} again
+              <Button variant="primary" onClick={retry} aria-disabled={checking === "retry" || undefined} className={`${BUSY} ${BUTTON_WIDTH}`}>
+                {checking === "retry" ? "Checking…" : `Try ${n(counts.retryable)} again`}
               </Button>
             ) : null}
             <Button variant={counts.retryable > 0 ? "outlined" : "primary"} onClick={() => finish("home")} className={BUTTON_WIDTH}>

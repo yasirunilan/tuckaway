@@ -134,7 +134,7 @@ export function ExportScreen({ owner }: { owner: string }) {
   const { dispatch } = useSave();
   const [run] = useState(() => newRun(owner));
   const state = useRunState(run);
-  const [status, announce] = useRegion();
+  const [status, announce, clearStatus] = useRegion();
   const [alert, alarm, clearAlert] = useRegion();
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -155,9 +155,13 @@ export function ExportScreen({ owner }: { owner: string }) {
   // --- counting starts when the page opens; everything held goes with it ----
   useEffect(() => {
     // Counting afresh, the page asks again before the tab closes: a "Leave"
-    // said before was for the build it left (USE-149).
+    // said before was for the build it left (USE-149). What was still to be
+    // said of that build goes with it, such as "Your export is ready to save."
+    // waiting its turn in a page hidden within 1.5 s of "Export started.".
     const afresh = () => {
       leaving.current = false;
+      clearStatus();
+      clearAlert();
       run.count();
     };
     afresh();
@@ -176,7 +180,7 @@ export function ExportScreen({ owner }: { owner: string }) {
       window.removeEventListener("pageshow", shown);
       run.release();
     };
-  }, [run]);
+  }, [run, clearStatus, clearAlert]);
 
   // --- the session: asked again when another tab says it changed, and when
   // this tab comes back to the front. A change drops every part held.

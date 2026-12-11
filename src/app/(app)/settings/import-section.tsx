@@ -33,10 +33,10 @@ export function useUnfinishedImport(owner: string | null): UnfinishedImport | nu
     let live = true;
     const store = browserRecordStore();
     if (!store) return;
-    readUnfinished(store, owner, Date.now())
+    // A record that can't be read is left for the import page, which deletes it and says why it can't be carried on (USE-149).
+    readUnfinished(store, owner, Date.now(), { keepUnreadable: true })
       .then(
         ({ record }) => {
-          // An unreadable record is reported on the import page, which says why it cannot be carried on.
           if (!record) return null;
           const counts = countsOf(entriesOf(record));
           return { saved: counts.saved, total: counts.total };

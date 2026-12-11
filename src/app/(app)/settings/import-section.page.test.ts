@@ -84,4 +84,16 @@ describe("the Import section, left and shown again", () => {
     await leaveAndComeBack(view, () => unfinishedImport(1));
     expect(line()).toBe("Your last import didn't finish: 1 of 3 saved.");
   });
+
+  // Review, round 3 (USE-149): Settings can't say that a record couldn't be
+  // read, so it leaves it for the import page, which deletes it and says so.
+  it("leaves a record that can't be read for the import page, on arrival and each time it is shown", async () => {
+    records.set("unreadable", { importId: "unreadable", account: OWNER, entries: "not a list" });
+    unfinishedImport(1);
+    const view = render(page("visible"));
+    await settle();
+    expect(line()).toBe("Your last import didn't finish: 1 of 3 saved.");
+    await leaveAndComeBack(view, () => {});
+    expect(records.has("unreadable")).toBe(true);
+  });
 });

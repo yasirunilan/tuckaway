@@ -250,6 +250,22 @@ describe("the add sheet, closed by the browser and on a home left and shown agai
     expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
   });
 
+  // The clean-up tells the state once. A browser that sends `close` inside
+  // close(), as happy-dom does, reaches the dialog's listeners before React
+  // has taken them down: told there as well, the save brought back would be
+  // closed again.
+  it("left while a failed save waits its turn, with `close` sent at once, still brings that save back when home is shown again", () => {
+    const view = render(homePage("visible", waiting));
+    expect(field().value).toBe("a newer made-up note");
+    view.rerender(homePage("hidden"));
+    expect(sheet().open).toBe(false);
+
+    view.rerender(homePage("visible"));
+    expect(sheet().open).toBe(true);
+    expect(field().value).toBe("a made-up note that failed");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't save. Try again.");
+  });
+
   it("closed by Escape on a newer draft, brings back a failed save waiting its turn in the same sheet", () => {
     render(homePage("visible", waiting));
     expect(sheet().open).toBe(true);

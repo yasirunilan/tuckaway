@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { accountChanged, handleSessionCheck, PAGE_ACCOUNT_HEADER } from "./page-account";
-import { checkSession, type Fetcher } from "./session-watch";
+import { checkSession, sessionVerdict, type Fetcher } from "./session-watch";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -107,5 +107,34 @@ describe("checkSession", () => {
       throw new TypeError("Failed to fetch");
     };
     expect(await checkSession(offline, USER)).toBe("unknown");
+  });
+});
+
+// The export's Save and an import's "Resume" (USE-149) tell signed out and another account apart.
+describe("sessionVerdict", () => {
+  const answering = (status: number): Fetcher => async () => new Response(status === 204 ? null : "{}", { status });
+
+  it("asks the session endpoint, naming the page's account, and never from a cache", async () => {
+    let asked: { url: string; method: string | undefined; account: string | null; cache: RequestCache | undefined } | null = null;
+    const result = await sessionVerdict(async (url, init) => {
+      asked = { url, method: init.method, account: new Headers(init.headers).get(PAGE_ACCOUNT_HEADER), cache: init.cache };
+      return new Response(null, { status: 204 });
+    }, USER);
+    expect(result).toBe("same");
+    expect(asked).toEqual({ url: "/api/session", method: "GET", account: USER, cache: "no-store" });
+  });
+
+  it.each([
+    [401, "signed_out"],
+    [409, "account_changed"],
+    [500, "unknown"],
+    [403, "unknown"],
+    [200, "unknown"],
+  ] as const)("reads a %i as %s", async (status, expected) => {
+    expect(await sessionVerdict(answering(status), USER)).toBe(expected);
+  });
+
+  it("does not know when no answer arrives", async () => {
+    expect(await sessionVerdict(async () => Promise.reject(new TypeError("Failed to fetch")), USER)).toBe("unknown");
   });
 });

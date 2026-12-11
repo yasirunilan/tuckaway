@@ -100,6 +100,20 @@ describe("the import record across two tabs", () => {
     expect(browser.rows.size).toBe(0);
   });
 
+  // USE-149: a kept import is not carried on after "Sign out" on this device,
+  // whoever is signed in now; the owner's own drop is not a sign-out.
+  it("says whether this device signed out since the page started the import", async () => {
+    const browser = sharedBrowser();
+    const tab = createRecordWriter({ records: browser.records, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
+    markSignedOut(500, browser.markers);
+    expect(tab.signedOut()).toBe(false);
+    await tab.drop(batch().importId);
+    expect(tab.ended()).toBe(true);
+    expect(tab.signedOut()).toBe(false);
+    await signOut(browser, 3000);
+    expect(tab.signedOut()).toBe(true);
+  });
+
   it("writes nothing for a tab now signed in to another account", async () => {
     const browser = sharedBrowser();
     const tab = createRecordWriter({ records: browser.records, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });

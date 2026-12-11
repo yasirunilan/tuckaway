@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clearOtherAccounts, entriesOf, holdsImport, readUnfinished, recordOf, RECORD_MAX_AGE_MS, type ImportRecord, type RecordStore } from "./manifest";
+import { clearOtherAccounts, entriesOf, findImport, readUnfinished, recordOf, RECORD_MAX_AGE_MS, type ImportRecord, type RecordStore } from "./manifest";
 import { batchReducer, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type BatchAction } from "./state";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
@@ -161,36 +161,68 @@ describe("the device's record of an import", () => {
   });
 });
 
-// A page the router kept carries an import on only while the device still
-// holds its record: another tab may have discarded it meanwhile (USE-149).
-describe("whether the device still holds an import's record", () => {
+// A kept import is carried on only while the device holds its record, read
+// just then (USE-149): another tab may have discarded, finished or stopped it
+// meanwhile. What can't be told fails, so nothing is carried on.
+describe("what the device holds of one import", () => {
+  const OTHER_ID = "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
+
   it("holds the account's unfinished import, and not once it is gone", async () => {
     const store = memoryStore();
     const record = recordOf(ALICE, SAVE_FIRST.reduce(batchReducer, batch()), NOW);
     await store.put(record);
-    expect(await holdsImport(store, ALICE, record.importId)).toBe(true);
+    expect(await findImport(store, ALICE, record.importId)).toBe("held");
     await store.delete(record.importId);
-    expect(await holdsImport(store, ALICE, record.importId)).toBe(false);
+    expect(await findImport(store, ALICE, record.importId)).toBe("gone");
   });
 
-  it("does not hold an import with nothing left to do, another account's record, or one that cannot be read", async () => {
+  it("does not hold an import with nothing left to do, nor another account's", async () => {
     const store = memoryStore();
     const done = recordOf(ALICE, saveAll.reduce(batchReducer, batch()), NOW);
     const bobs = recordOf(BOB, batch(), NOW);
     await store.put(done);
     await store.put(bobs);
-    store.rows.set("6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b", { importId: "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b", account: ALICE, entries: "nope" });
-    expect(await holdsImport(store, ALICE, done.importId)).toBe(false);
-    expect(await holdsImport(store, ALICE, bobs.importId)).toBe(false);
-    expect(await holdsImport(store, ALICE, "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b")).toBe(false);
-    // Only read: nothing was deleted on the way.
-    expect(store.rows.size).toBe(3);
+    expect(await findImport(store, ALICE, done.importId)).toBe("gone");
+    expect(await findImport(store, ALICE, bobs.importId)).toBe("gone");
   });
 
-  it("says it holds it when that can't be told: no store, or one that fails", async () => {
+  it("can't tell, and so doesn't hold it, when its record doesn't parse, the read fails or there is no store", async () => {
+    const store = memoryStore();
+    store.rows.set(OTHER_ID, { importId: OTHER_ID, account: ALICE, entries: "nope" });
     const failing: RecordStore = { ...memoryStore(), all: async () => Promise.reject(new Error("blocked")) };
-    expect(await holdsImport(null, ALICE, "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b")).toBe(true);
-    expect(await holdsImport(failing, ALICE, "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b")).toBe(true);
+    expect(await findImport(store, ALICE, OTHER_ID)).toBe("unreadable");
+    expect(await findImport(failing, ALICE, OTHER_ID)).toBe("unreadable");
+    expect(await findImport(null, ALICE, OTHER_ID)).toBe("unreadable");
+  });
+
+  it("only reads, and looks at no other import's record", async () => {
+    const store = memoryStore();
+    const record = recordOf(ALICE, SAVE_FIRST.reduce(batchReducer, batch()), NOW);
+    await store.put(record);
+    // Another import's record that can't be read is left for the import page's next read.
+    store.rows.set(OTHER_ID, { importId: OTHER_ID, account: ALICE, entries: "nope" });
+    expect(await findImport(store, ALICE, record.importId)).toBe("held");
+    expect(store.rows.size).toBe(2);
+    // The account's other unfinished import holds nothing of this one.
+    expect(await findImport(store, ALICE, "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a")).toBe("gone");
+  });
+});
+
+// A summary shown again and Settings' line read the record too, but can't
+// say that one couldn't be read: they leave it for the import page (USE-149).
+describe("a read that keeps a record that can't be read", () => {
+  it("neither deletes nor reports it, and still finds the account's unfinished import", async () => {
+    const store = memoryStore();
+    store.rows.set("junk", { importId: "junk", account: ALICE, entries: "nope" });
+    const record = recordOf(ALICE, batch(), NOW);
+    await store.put(record);
+    const kept = await readUnfinished(store, ALICE, NOW, { keepUnreadable: true });
+    expect(kept.record?.importId).toBe(record.importId);
+    expect(kept.unreadable).toBe(false);
+    expect(store.rows.has("junk")).toBe(true);
+    // The import page's read deletes it, and says so.
+    expect((await readUnfinished(store, ALICE, NOW)).unreadable).toBe(true);
+    expect(store.rows.has("junk")).toBe(false);
   });
 });
 

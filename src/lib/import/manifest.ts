@@ -98,14 +98,20 @@ export type Unfinished = {
  * deletes what must not stay: records that cannot be read (and reports them),
  * records older than 7 days, and this account's records with nothing left to
  * do. Another account's records are not read beyond their account and age.
+ *
+ * `keepUnreadable`: a record that cannot be read is left alone and not
+ * reported, for a read after which the screen could not say so (a summary
+ * shown again, Settings' line). The import page's next read deletes it and
+ * says so (USE-149).
  */
-export async function readUnfinished(store: RecordStore, account: string, now: number): Promise<Unfinished> {
+export async function readUnfinished(store: RecordStore, account: string, now: number, { keepUnreadable = false } = {}): Promise<Unfinished> {
   let found: ImportRecord | null = null;
   let unreadable = false;
   for (const raw of await store.all()) {
     const parsed = recordSchema.safeParse(raw);
     const importId = (raw as { importId?: unknown } | null)?.importId;
     if (!parsed.success) {
+      if (keepUnreadable) continue;
       const owner = (raw as { account?: unknown } | null)?.account;
       if (owner === account || typeof owner !== "string") unreadable = true;
       if (typeof importId === "string") await store.delete(importId);
@@ -131,23 +137,26 @@ export async function readUnfinished(store: RecordStore, account: string, now: n
 }
 
 /**
- * Whether `store` still holds `account`'s record of the import `importId`,
- * with something in it left to do. A page the router kept carries an import
- * on only while it does (USE-149): another tab may have discarded the import
- * meanwhile and imported the same images again. True when that can't be
- * told, with no store or one that fails: the page then carries on, as it did
- * before. Records are only read here.
+ * What `store` holds of `account`'s import `importId`, read now. An import is
+ * carried on only while it is `held`: its record is there, can be read, and
+ * has something left to do (USE-149). `gone`: another tab discarded, finished
+ * or stopped it. `unreadable`: its record doesn't parse, the read fails, or
+ * there is no store; that fails too, since nothing says the import is still
+ * this device's to carry on. Records are only read here: the import page's
+ * next read deletes one that can't be read, and says so.
  */
-export async function holdsImport(store: RecordStore | null, account: string, importId: string): Promise<boolean> {
-  if (!store) return true;
+export async function findImport(store: RecordStore | null, account: string, importId: string): Promise<"held" | "gone" | "unreadable"> {
+  if (!store) return "unreadable";
   try {
     for (const raw of await store.all()) {
+      if ((raw as { importId?: unknown } | null)?.importId !== importId) continue;
       const parsed = recordSchema.safeParse(raw);
-      if (parsed.success && parsed.data.account === account && parsed.data.importId === importId) return isUnfinished(parsed.data.entries);
+      if (!parsed.success) return "unreadable";
+      return parsed.data.account === account && isUnfinished(parsed.data.entries) ? "held" : "gone";
     }
-    return false;
+    return "gone";
   } catch {
-    return true;
+    return "unreadable";
   }
 }
 

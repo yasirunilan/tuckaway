@@ -53,8 +53,14 @@ export type RecordWriter = {
   write(batch: Batch): void;
   /** Delete the record for good: the owner is done with this import. */
   drop(importId: string): Promise<void>;
-  /** Whether this tab may still write (for tests and the screen). */
+  /** Whether this tab may still write (for tests). */
   ended(): boolean;
+  /**
+   * Whether "Sign out" or "Sign out everywhere" happened on this device since
+   * this page started or carried on the import, whoever is signed in now. The
+   * import is then not carried on here (USE-149).
+   */
+  signedOut(): boolean;
   /** Resolves when every write asked for so far is done. */
   settled(): Promise<void>;
 };
@@ -72,7 +78,8 @@ export function createRecordWriter({ records, owner, openedAt, now, markers = br
   let dropped = false;
   // Writes run one after another, so a later state never lands before an earlier one.
   let chain: Promise<unknown> = Promise.resolve();
-  const ended = () => dropped || signedOutSince(openedAt, markers);
+  const signedOut = () => signedOutSince(openedAt, markers);
+  const ended = () => dropped || signedOut();
 
   return {
     write(batch) {
@@ -97,6 +104,7 @@ export function createRecordWriter({ records, owner, openedAt, now, markers = br
       return chain.then(() => {});
     },
     ended,
+    signedOut,
     settled: () => chain.then(() => {}),
   };
 }

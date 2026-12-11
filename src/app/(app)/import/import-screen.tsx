@@ -9,7 +9,7 @@ import { Switch } from "@/components/switch";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { createImport, type CallError } from "@/lib/import/client";
-import { browserRecordStore, clearOtherImportRecords, entriesOf, holdsImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
+import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
 import { classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
 import { getMyLimits } from "@/lib/limits/actions";
 import { importFit, planStop, type Fit, type MyLimits } from "@/lib/limits/limits";
@@ -18,8 +18,9 @@ import { getSkipAiByDefault } from "@/lib/settings/manage";
 import { callServer } from "@/lib/tokens/call";
 
 import { usePauseClock } from "../budget-notice";
+import { useRegion } from "../live-region";
 import { SignedOut } from "../settings/messages";
-import { BatchView, type Started } from "./batch-view";
+import { BatchView, type GoneWhy, type Started } from "./batch-view";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine } from "./parts";
 
 // The import page below the top bar (USE-24). Wording, measurements and the
@@ -124,18 +125,29 @@ type Chosen = { files: File[]; choice: Choice };
 /**
  * This account's unfinished import on this device, if any. A record that
  * cannot be read finds none: the page starts fresh, as with none.
- * `declined`: imports the person chose not to carry on in this visit, whose
- * record another tab may have written back; they are not offered again.
+ * `declined`: imports the person chose not to carry on while the page stays
+ * open, whose record another tab may have written back; they are not offered
+ * again. `keepUnreadable`: for a read after which the page can't say that a
+ * record couldn't be read, which leaves it for the next.
  */
-async function unfinishedOn(owner: string, declined: ReadonlySet<string>): Promise<Unfinished> {
+async function unfinishedOn(owner: string, declined: ReadonlySet<string>, keepUnreadable = false): Promise<Unfinished> {
   try {
     const store = browserRecordStore();
-    const found = store ? await readUnfinished(store, owner, Date.now()) : { record: null, unreadable: false };
+    const found = store ? await readUnfinished(store, owner, Date.now(), { keepUnreadable }) : { record: null, unreadable: false };
     return found.record && declined.has(found.record.importId) ? { ...found, record: null } : found;
   } catch {
     return { record: null, unreadable: false };
   }
 }
+
+/** Why the page gave way from a kept import (USE-149), with the import's total, as in "Importing 400 screenshots". */
+type GaveWay = { why: GoneWhy; total: number };
+/** The ones said with a line of their own; a record that can't be read has its own line already. */
+type GaveWayLine = { why: Exclude<GoneWhy, "unreadable">; total: number };
+
+/** The line under the paragraph that says why a kept import wasn't carried on. Exported for tests. */
+export const gaveWayText = ({ why, total }: GaveWayLine) =>
+  `Your import of ${n(total)} ${total === 1 ? "screenshot" : "screenshots"} ${why === "signed_out" ? "stopped when you signed out" : "ended in another tab"}. Anything it saved stays in Tuckaway.`;
 
 /** The batch shows its summary: finished, or stopped with "Stop import". */
 const ended = (phase: Phase | null) => phase === "finished" || phase === "cancelled";
@@ -164,6 +176,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // An earlier import's record on this device could not be read, and was deleted.
   const [unreadable, setUnreadable] = useState(false);
+  // Why the page gave way from a kept import, under the paragraph until
+  // images are chosen or the page is left, and said once (USE-149).
+  const [gaveWay, setGaveWay] = useState<GaveWayLine | null>(null);
+  const [status, say, unsay] = useRegion();
+  // What the next read as on arrival shows, after the page gave way.
+  const after = useRef<GaveWay | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -178,24 +196,23 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const over = useRef(false);
   // The batch's phase as last drawn, for when the page is shown again.
   const batchPhase = useRef<Phase | null>(null);
-  // Imports the person chose not to carry on in this visit ("Start a new
-  // import", "Discard"). Their record goes, but another tab still running
-  // one writes it back: it is not offered again until the page is left
-  // (below). Shown again, the page offers what the record holds, as Settings
-  // does (QA, fix round 3).
+  // Imports the person chose not to carry on while the page stays open
+  // ("Start a new import", "Discard"). Their record goes, but another tab
+  // still running one writes it back: it is not offered again for Import on
+  // Chosen. Every read as on arrival forgets them (below), so the page then
+  // offers what the record holds, as Settings does (QA, fix round 3).
   const declined = useRef(new Set<string>());
 
   // The router keeps a page that is left, hidden, and shows the same one
   // again on Back, Forward or a link (USE-149). It comes back as it was left
-  // while it holds the person's place: "keep" for an import running, paused
-  // or stopped by the session, which BatchView carries on only while the
-  // device still holds its record; "check" for images chosen, which another
-  // import left unfinished on this device meanwhile takes over, for images
-  // chosen again to carry an import on, which give way if another tab
-  // discarded it, and for an import's summary, which another unfinished
-  // import takes over. Otherwise, null: Start and "Your last import didn't
-  // finish" show what the device's record says, which another tab, or a day
-  // passing, may have changed.
+  // while it holds the person's place: "keep" for an import, which BatchView
+  // checks and shows paused, never carrying it on by itself; "check" for
+  // images chosen, which another import left unfinished on this device
+  // meanwhile takes over, for images chosen again to carry an import on,
+  // which give way if that import can't be carried on, and for an import's
+  // summary, which another unfinished import takes over. Otherwise, null:
+  // Start and "Your last import didn't finish" show what the device's record
+  // says, which another tab, or a day passing, may have changed.
   const shownAgain = useEffectEvent((): "keep" | "check" | null => {
     if (view.kind === "account_changed") return "keep";
     if (view.kind === "rechosen") return "check";
@@ -207,11 +224,15 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // The import that images chosen again would carry on, if any.
   const carrying = useEffectEvent(() => (view.kind === "rechosen" ? view.record.importId : null));
 
+  // A summary shown again: after its read the page can't say that a record couldn't be read.
+  const showsSummary = useEffectEvent(() => view.kind === "batch");
+
   // Another import of this account, left unfinished on this device while the
-  // page was hidden, takes over the kept page: its images are carried on,
-  // never imported twice (USE-149). Images chosen are matched with it, as
-  // when they are chosen on "Your last import didn't finish". A summary of
-  // another import gives way to that screen.
+  // page was hidden, takes over the kept page: its images are carried on
+  // rather than imported again (USE-149). Images chosen are matched with it,
+  // as when they are chosen on "Your last import didn't finish". A summary of
+  // another import gives way to that screen. A record that couldn't be read
+  // was deleted only by a read whose screen says so (not a summary's).
   const takeOver = useEffectEvent((found: Unfinished) => {
     if (found.unreadable) setUnreadable(true);
     const record = found.record;
@@ -228,52 +249,68 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 
   // The device's record: another account's goes (threat 106), and this
   // account's unfinished import, if any, is offered. On arrival, after
-  // "Import more", and each time the page is shown again unless it keeps
-  // the person's place. A read that a hide cut short is made again. Images
-  // chosen again for an import that another tab discarded meanwhile do not
-  // carry it on: the page shows what the record holds, as on arrival.
+  // "Import more", when the page gives way, and each time the page is shown
+  // again unless it keeps the person's place. A read that a hide cut short is
+  // made again. Images chosen again for an import that can't be carried on
+  // any more do not carry it on: the page shows what the record holds, as on
+  // arrival.
   useEffect(() => {
     const kept = readFor.current === owner ? shownAgain() : null;
     // As on arrival. The batch's own heading takes focus in BatchView.
     if (kept) heading.current?.focus({ preventScroll: true });
     if (kept === "keep") return;
     const own = kept === "check" ? carrying() : null;
+    const keepUnreadable = kept === "check" && showsSummary();
     let live = true;
     void (async () => {
       await clearOtherImportRecords(owner);
-      const found = await unfinishedOn(owner, declined.current);
-      const gone = own !== null && !(await holdsImport(browserRecordStore(), owner, own));
+      const found = await unfinishedOn(owner, declined.current, keepUnreadable);
+      const mine = own === null ? "held" : await findImport(browserRecordStore(), owner, own);
       if (!live) return;
-      if (kept === "check" && !gone) return takeOver(found);
+      if (kept === "check" && mine === "held") return takeOver(found);
+      const gave = after.current;
+      after.current = null;
       readFor.current = owner;
       focusNext.current = "heading";
-      setUnreadable(found.unreadable);
+      setUnreadable(found.unreadable || mine === "unreadable" || gave?.why === "unreadable");
+      const line = gave && gave.why !== "unreadable" ? { why: gave.why, total: gave.total } : null;
+      setGaveWay(line);
+      if (line) say(gaveWayText(line));
       setView(found.record ? { kind: "interrupted", record: found.record } : { kind: "start", chosen: null });
     })();
     return () => {
       live = false;
     };
-  }, [owner, arrivals]);
+    // `say` is the same function for the page's life: it never reads the record again by itself.
+  }, [owner, arrivals, say]);
 
   // An import that is over is not shown again: as the router hides the page,
   // it goes back to loading, so it reads the device's record when shown, as on
   // arrival (USE-149). After "Done" that is Start; after a limit, "Your last
   // import didn't finish", whose "Choose the same images" carries it on. In a
   // layout effect's clean-up, so the old end screen is never drawn again.
-  // An import declined in this visit may be offered again in the next.
+  // Declines are forgotten, and the line saying why the page gave way goes.
   useLayoutEffect(
     () => () => {
       declined.current.clear();
+      after.current = null;
+      setGaveWay(null);
+      unsay();
       if (!over.current) return;
       over.current = false;
       setView({ kind: "loading" });
     },
-    [],
+    [unsay],
   );
 
-  /** The page reads the device's record again, as on arrival. */
-  function arriveAgain() {
+  /**
+   * The page reads the device's record again, as on arrival, forgetting the
+   * imports declined here. `gave`: why it gave way from a kept import.
+   */
+  function arriveAgain(gave: GaveWay | null = null) {
     over.current = false;
+    declined.current.clear();
+    after.current = gave;
     setView({ kind: "loading" });
     setArrivals((count) => count + 1);
   }
@@ -295,6 +332,9 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (picker.current) picker.current.value = "";
     if (files.length === 0) return;
     setStartError(null);
+    // Why the page gave way earlier is no longer the news (USE-149).
+    setGaveWay(null);
+    unsay();
     // Read again before Import, so the note counts saves made since the page loaded, on this device or another.
     void refreshLimits();
     if (view.kind === "interrupted" || view.kind === "rechosen") {
@@ -342,14 +382,20 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     setStartError(null);
     // Another tab may have left an import unfinished since the page last read
     // the device's record. These images then carry it on, as when they are
-    // chosen on "Your last import didn't finish", and none is imported twice
-    // (USE-149).
+    // chosen on "Your last import didn't finish", rather than start another
+    // import of them (USE-149).
     const found = await unfinishedOn(owner, declined.current);
+    if (found.unreadable) setUnreadable(true);
     if (found.record) {
       setStarting(false);
       focusNext.current = "heading";
       setWithExtras(false);
       setView({ kind: "rechosen", record: found.record, files: chosen.files, match: matchChosen(entriesOf(found.record), chosen.files) });
+      return;
+    }
+    // A record that couldn't be read was deleted: the page says so, and nothing starts until the next press.
+    if (found.unreadable) {
+      setStarting(false);
       return;
     }
     const importId = crypto.randomUUID();
@@ -371,11 +417,13 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   }
 
   async function continueOld(record: ImportRecord, files: File[], match: Match) {
-    // Another tab may have discarded this import since the page read the
-    // device's record, and imported the same images again. Carried on here,
-    // they would be stored twice: the page shows what the record holds now,
-    // as on arrival (USE-149, QA fix round 3).
-    if (!(await holdsImport(browserRecordStore(), owner, record.importId))) return arriveAgain();
+    // Another tab may have discarded or finished this import since the page
+    // read the device's record, and imported the same images again. Carried
+    // on here, they would be stored twice: the page shows what the record
+    // holds now, as on arrival (USE-149, QA fix round 3). A record that can't
+    // be read fails the same way, and the page says so.
+    const found = await findImport(browserRecordStore(), owner, record.importId);
+    if (found !== "held") return arriveAgain(found === "unreadable" ? { why: "unreadable", total: record.entries.length } : null);
     const entries: Entry[] = [];
     const aligned: (File | null)[] = [];
     entriesOf(record).forEach((entry, index) => {
@@ -433,15 +481,15 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         budget={budget}
         serverNow={serverNow}
         onImportMore={() => {
-          // Ended here, not by leaving: what shows next is this visit's. The
-          // device's record is read first, as on arrival: another tab may
-          // have left an import unfinished meanwhile (USE-149).
+          // Ended here, not by leaving. The device's record is read first, as
+          // on arrival: another tab may have left an import unfinished
+          // meanwhile, even one declined earlier on this page (USE-149).
           arriveAgain();
         }}
         onOver={() => {
           over.current = true;
         }}
-        onGone={arriveAgain}
+        onGone={(why) => arriveAgain({ why, total: view.started.batch.entries.length })}
         onPhase={(phase) => {
           batchPhase.current = phase;
         }}
@@ -450,6 +498,20 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   }
 
   const input = <input ref={picker} type="file" multiple accept={ACCEPT} className="hidden" tabIndex={-1} aria-hidden="true" onChange={(event) => chosenFiles(event.currentTarget.files)} />;
+  // Under the paragraph: why the page gave way from a kept import, and a
+  // record that couldn't be read, never gone without a word. The status
+  // region that says the first belongs to these screens (USE-149).
+  const notes = (
+    <>
+      {gaveWay ? <GaveWayNote line={gaveWay} /> : null}
+      {unreadable ? <UnreadableNote /> : null}
+    </>
+  );
+  const region = (
+    <p role="status" className="sr-only">
+      {status}
+    </p>
+  );
 
   if (view.kind === "account_changed") {
     return (
@@ -479,11 +541,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       <Page>
         {input}
         {view.kind === "interrupted" ? (
-          <Interrupted record={record} headingRef={heading} onChoose={choose} onDiscard={() => setConfirmDiscard(true)} />
+          <Interrupted record={record} headingRef={heading} notes={notes} onChoose={choose} onDiscard={() => setConfirmDiscard(true)} />
         ) : (
           <Rechosen
             view={view}
             headingRef={heading}
+            notes={notes}
             noteFor={noteFor}
             fitFor={(wanted) => fitNow(limits, wanted, clock.now)}
             withExtras={withExtras}
@@ -519,6 +582,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
           onSecondary={() => setConfirmDiscard(false)}
           onDismiss={() => setConfirmDiscard(false)}
         />
+        {region}
       </Page>
     );
   }
@@ -534,12 +598,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         Import screenshots
       </Heading>
       <p className="mt-3 text-body-sm text-muted">Bring in screenshots you already have, hundreds at a time. Each one is made smaller and has its location removed on this device before it is uploaded.</p>
-      {unreadable ? (
-        // Never gone without a word: the record could not be read, so it cannot be carried on.
-        <div role="alert" className="mt-4">
-          <ErrorLine>An earlier import on this device couldn&apos;t be read, so it can&apos;t be carried on. The images it saved stay in Tuckaway.</ErrorLine>
-        </div>
-      ) : null}
+      {notes}
 
       {settingKnown ? (
         <AnalyzeChoice setting={setting} skipAi={skipAi} onChange={setSkipAi} count={chosen ? (chosenFit ? chosenFit.fit.fits || null : importCount(chosen.choice)) : null}>
@@ -592,7 +651,27 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
           <p className="mt-2 text-meta text-muted">JPEG, PNG or WebP. Up to {n(MAX_FILES)} at a time.</p>
         </>
       )}
+      {region}
     </Page>
+  );
+}
+
+/** Why the page gave way from a kept import (USE-149): info icon, `label`, `foreground`, 16px under the paragraph. */
+function GaveWayNote({ line }: { line: GaveWayLine }) {
+  return (
+    <p className="mt-4 flex items-start gap-2 text-label text-foreground">
+      <InfoIcon className="mt-0.5" />
+      <span>{gaveWayText(line)}</span>
+    </p>
+  );
+}
+
+/** A record that could not be read was deleted: it cannot be carried on, and is never gone without a word. */
+function UnreadableNote() {
+  return (
+    <div role="alert" className="mt-4">
+      <ErrorLine>An earlier import on this device couldn&apos;t be read, so it can&apos;t be carried on. The images it saved stay in Tuckaway.</ErrorLine>
+    </div>
   );
 }
 
@@ -607,12 +686,14 @@ export const discardText = ({ total, saved }: { total: number; saved: number }) 
 type InterruptedProps = {
   record: ImportRecord;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** Lines under the paragraph (USE-149). */
+  notes?: ReactNode;
   onChoose(): void;
   onDiscard(): void;
 };
 
 /** "Your last import didn't finish" (docs/DESIGN.md, "Interrupted import found"). Exported for tests. */
-export function Interrupted({ record, headingRef, onChoose, onDiscard }: InterruptedProps) {
+export function Interrupted({ record, headingRef, notes = null, onChoose, onDiscard }: InterruptedProps) {
   const counts = countsOf(entriesOf(record));
   const others = counts.total - counts.saved;
   // An unfinished import of one image has nothing saved (or it would be
@@ -641,6 +722,7 @@ export function Interrupted({ record, headingRef, onChoose, onDiscard }: Interru
           </>
         )}
       </p>
+      {notes}
       <ProgressBar done={counts.saved} total={counts.total} paused />
       <div className="mt-4">
         <AnalyzeNote skipAi={record.skipAi} stopped={record.analysisStopped === true} interrupted count={counts.total} />
@@ -813,6 +895,8 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
 type RechosenProps = {
   view: Extract<View, { kind: "rechosen" }>;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** Lines under the paragraph (USE-149). */
+  notes?: ReactNode;
   /** The note before starting for `chosen` images (USE-56). */
   noteFor(analyzed: boolean, chosen: number): StartNote | null;
   /** What fits now of `wanted` images (USE-102), or null when the limits are not known. */
@@ -826,7 +910,7 @@ type RechosenProps = {
 };
 
 /** After the same images were chosen again (docs/DESIGN.md, "Interrupted import found"). Exported for tests. */
-export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
+export function Rechosen({ view, headingRef, notes = null, noteFor, fitFor = () => null, withExtras, onExtras, onImport, onChooseAgain, onStartNew, onDone }: RechosenProps) {
   const { match, files, record } = view;
   const toImport = match.toImport.size;
   const extras = match.extras.length;
@@ -856,6 +940,7 @@ export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withE
         <p className="mt-3 text-body-sm text-muted">
           Choose {entriesOf(record).length === 1 ? "the same image" : "the same images"} to carry on, or start a new import with {one ? "this one" : "these"}.
         </p>
+        {notes}
         <div className={BUTTONS}>
           <Button variant="primary" onClick={onChooseAgain} className={BUTTON_WIDTH}>
             Choose again
@@ -875,6 +960,7 @@ export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withE
           {one ? "This image is imported already" : "These are all imported already"}
         </Heading>
         <p className="mt-3 text-body-sm text-muted">Nothing is left to import from your last import.</p>
+        {notes}
         <div className={BUTTONS}>
           <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
             Done
@@ -902,6 +988,7 @@ export function Rechosen({ view, headingRef, noteFor, fitFor = () => null, withE
           <>You chose {images(files.length)}. None of them were saved last time.</>
         )}
       </p>
+      {notes}
       <Counts
         rows
         className="mt-4"

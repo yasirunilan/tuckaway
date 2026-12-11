@@ -77,6 +77,53 @@ describe("the export page, left and shown again", () => {
     expect(texts.slice(-2)).toEqual(["", ready]);
   });
 
+  // Design review, round 4: the export counts afresh when shown again, so
+  // what was still to be said of the build it left is no longer true.
+  it("left within 1.5 seconds of 'Export started.', never says what was still to be said of that build", async () => {
+    const note = { id: "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d", kind: "note", status: "ready", createdAt: plan.asOf, updatedAt: plan.asOf, url: null, finalUrl: null, note: "a made-up note", analyze: false, description: null, edited: null };
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json({ ...plan, items: 1 });
+      if (url.startsWith("/api/export/items")) return Response.json({ items: [note], nextCursor: null, owner: OWNER });
+      throw new Error(`unexpected request ${url}`);
+    });
+    const view = render(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    await settle(2000);
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    await until(() => region().textContent === "Export started.");
+    // The part is built at once: its line waits its turn behind "Export started.".
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Building your export" }) === null);
+    expect(region().textContent).toBe("Export started.");
+
+    view.rerender(page("hidden"));
+    await settle();
+    const texts = heard(region());
+    view.rerender(page("visible"));
+    await until(() => texts.at(-1)?.startsWith("Ready to export") === true);
+    await settle(2000);
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(texts.filter(Boolean)).toEqual(["Ready to export: 1 item and 0 images, in one file."]);
+  });
+
+  it("shown again, no longer holds the alert of what went wrong before it counted afresh", async () => {
+    const alert = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+    let failing = true;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/export") return failing ? new Response(null, { status: 500 }) : Response.json(plan);
+      throw new Error(`unexpected request ${String(input)}`);
+    });
+    const view = render(page("visible"));
+    await until(() => alert().textContent !== "");
+
+    view.rerender(page("hidden"));
+    await settle();
+    failing = false;
+    view.rerender(page("visible"));
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    expect(alert().textContent).toBe("");
+  });
+
   // Design review, fix round 2: a state with a heading of its own, such as a
   // build or Done, is replaced by counting when the page is shown again, and
   // focus went with the heading it left.

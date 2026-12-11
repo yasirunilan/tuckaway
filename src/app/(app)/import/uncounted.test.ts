@@ -410,7 +410,7 @@ describe("'Your last import didn't finish' (USE-88, 4)", () => {
   it("the Discard dialog and the interrupted screen are drawn from these", () => {
     const source = readFileSync(fileURLToPath(new URL("./import-screen.tsx", import.meta.url)), "utf8");
     expect(source).toMatch(/heading="Discard this import\?"\n\s+text=\{discardText\(countsOf\(entriesOf\(record\)\)\)\}/);
-    expect(source).toContain('<Interrupted record={record} headingRef={heading} onChoose={choose} onDiscard={() => setConfirmDiscard(true)} />');
+    expect(source).toContain('<Interrupted record={record} headingRef={heading} notes={notes} onChoose={choose} onDiscard={() => setConfirmDiscard(true)} />');
   });
 });
 

@@ -3,18 +3,21 @@ import userEvent from "@testing-library/user-event";
 import { Activity, createElement, StrictMode, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
 import { entryFor, newBatch, type Batch } from "@/lib/import/state";
 import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
-import { BatchView } from "./batch-view";
+import { BatchView, type GoneWhy } from "./batch-view";
 
 // A running import on a page that is left and shown again (USE-149). The
 // router keeps a page that is left hidden in <Activity>; React runs the
 // page's effect clean-ups when it hides it and the effects again when it
-// shows it. What is said keeps being said, the counts are drawn as they are
-// when the page is shown, and a confirmation open as the page is left is
-// closed, so it is not modal over the page shown next.
+// shows it. Shown again, a kept import never carries on by itself: it shows
+// paused, with "Resume", once this device has said it may still be carried
+// on. "Resume" carries it on only after its checks. What is said keeps being
+// said, the counts are drawn as they are when the page is shown, and a
+// confirmation open as the page is left is closed.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, back() {}, replace() {} }) }));
 
@@ -29,65 +32,152 @@ vi.mock("@/lib/save/client", async (original) => ({
   saveImage: () => new Promise<SaveResult>((resolve) => work.saves.push(resolve)),
 }));
 // The device's record, kept in memory as IndexedDB keeps it in a browser.
-const records = vi.hoisted(() => new Map<string, unknown>());
+const device = vi.hoisted(() => ({ records: new Map<string, unknown>(), puts: 0, failing: false, holdReads: false, reads: [] as (() => void)[] }));
 vi.mock("@/lib/import/manifest", async (original) => {
   const real = await original<typeof import("@/lib/import/manifest")>();
   const store = {
-    all: async () => [...records.values()],
-    put: async (record: { importId: string }) => void records.set(record.importId, record),
-    delete: async (importId: string) => void records.delete(importId),
-    clear: async () => records.clear(),
+    all: async () => {
+      // A read the test lets finish later, as IndexedDB may take its time.
+      if (device.holdReads) await new Promise<void>((resolve) => device.reads.push(resolve));
+      if (device.failing) throw new Error("blocked");
+      return [...device.records.values()];
+    },
+    put: async (record: { importId: string }) => {
+      device.puts += 1;
+      device.records.set(record.importId, record);
+    },
+    delete: async (importId: string) => void device.records.delete(importId),
+    clear: async () => device.records.clear(),
   };
   return { ...real, browserRecordStore: () => store };
 });
+const records = device.records;
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IMPORT_ID = "6f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b";
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 const ready: PreparedImage = { ok: true, image: { blob: new Blob([new Uint8Array([1])], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 } };
+const SAVED: SaveResult = { outcome: "saved", skipAi: true };
 
-const files = [1, 2].map((n) => new File([new Uint8Array([n])], `shot-${n}.png`, { type: "image/png", lastModified: n }));
+const shots = (count: number) => Array.from({ length: count }, (_, n) => new File([new Uint8Array([n + 1])], `shot-${n + 1}.png`, { type: "image/png", lastModified: n + 1 }));
 // A "don't analyze" batch: nothing asks the server how reading goes.
-const started = { batch: newBatch(IMPORT_ID, true, NOW, files.map((file, n) => entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`))), files, note: null };
-const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, onGone() {}, budget: null, serverNow: NOW }));
+const begun = (files: File[]) => ({ batch: newBatch(IMPORT_ID, true, NOW, files.map((file, n) => entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`))), files, note: null });
+const two = begun(shots(2));
+const three = begun(shots(3));
 
+type Kept = { started?: ReturnType<typeof begun>; onGone?: (why: GoneWhy) => void; header?: boolean };
+const view = ({ started = three, onGone = () => {} }: Kept) => createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, onGone, budget: null, serverNow: NOW });
+/** The page as the router keeps it, with the app's header, whose links ask before leaving an import. */
+const kept = (mode: "visible" | "hidden", options: Kept = {}) =>
+  createElement(Activity, { mode } as ActivityProps, options.header ? createElement("header", null, createElement("a", { href: "/" }, "Tuckaway")) : null, view(options));
+
+const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
 const status = () => document.querySelector('p[role="status"]')!.textContent;
+const alertText = () => document.querySelector('p[role="alert"]')!.textContent;
+const first = () => document.getElementById("import-first") as HTMLButtonElement;
 const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const saved = (record: unknown) => (record as Pick<Batch, "entries">).entries.filter((entry) => entry.state === "saved").length;
+
+/** Lets time pass, a little at a time, until `check` holds or 5 seconds are up: each text holds its live region 1.5 s. */
+async function until(check: () => boolean) {
+  for (let waited = 0; waited < 5000 && !check(); waited += 25) await settle(25);
+}
+
+/** Every text the status region holds from now on, in order, as a screen reader would meet them. */
+function heard(): string[] {
+  const texts: string[] = [];
+  const region = document.querySelector('p[role="status"]')!;
+  new MutationObserver(() => texts.push(region.textContent ?? "")).observe(region, { childList: true, characterData: true, subtree: true });
+  return texts;
+}
+
+/** What `GET /api/session` answers: a status, no answer at all, or one the test gives later. */
+const server = { session: (): Promise<Response> => Promise.resolve(new Response(null, { status: 204 })) };
+const sessionAsks = () => vi.mocked(fetch).mock.calls.filter(([input]) => String(input) === "/api/session").length;
+function serverSays(answer: number | "nothing") {
+  server.session = () => (answer === "nothing" ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve(new Response(null, { status: answer })));
+}
+/** The session check waits until the test answers it. */
+function serverWaits() {
+  let reply: (status: number) => void = () => {};
+  server.session = () => new Promise<Response>((resolve) => (reply = (code) => resolve(new Response(null, { status: code }))));
+  return { answer: async (code: number) => act(async () => reply(code)) };
+}
+
+/** The browser's connection goes or comes back, and it says so. */
+function connection(online: boolean) {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
+  act(() => void window.dispatchEvent(new Event(online ? "online" : "offline")));
+}
+
+/** Answers every upload waiting, as saved, until none is left. */
+async function saveAll() {
+  while (work.saves.length > 0) {
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await settle();
+  }
+}
+
+/** Shots 1 and 2 upload while shown; the page is hidden; both finish meanwhile. Shot 3 waits. */
+async function leftWithTwoSaved(options: Kept = {}) {
+  work.prepare = async () => ready;
+  const shown = render(kept("visible", options));
+  await settle();
+  expect(work.saves).toHaveLength(2);
+  expect(records.has(IMPORT_ID)).toBe(true);
+  shown.rerender(kept("hidden", options));
+  await settle();
+  for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+  await settle();
+  return shown;
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   work.prepare = () => new Promise<PreparedImage>(() => {});
   work.saves = [];
   records.clear();
+  device.puts = 0;
+  device.failing = false;
+  device.holdReads = false;
+  device.reads = [];
+  localStorage.removeItem(SIGNED_OUT_KEY);
+  serverSays(204);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/session") return server.session();
+      throw new Error(`unexpected request ${String(input)}`);
+    }),
+  );
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
 describe("a running import, left and shown again", () => {
   it("still says what happens after being hidden within 1.5 seconds of saying something", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const view = render(page("visible"));
+    const shown = render(kept("visible", { started: two }));
     await settle(100);
     expect(status()).toBe("Import started: 2 images.");
     // Left while those words still hold the region.
-    view.rerender(page("hidden"));
+    shown.rerender(kept("hidden", { started: two }));
     await settle();
-    view.rerender(page("visible"));
-    await settle();
-    await user.click(screen.getByRole("button", { name: "Pause" }));
-    await settle(100);
+    shown.rerender(kept("visible", { started: two }));
+    await until(() => status() === "Import paused.");
     expect(status()).toBe("Import paused.");
-    await user.click(screen.getByRole("button", { name: "Resume" }));
-    await settle(1600);
+    await user.click(first());
+    await until(() => status() === "Import resumed.");
     expect(status()).toBe("Import resumed.");
   });
 
   it("draws the counts as they are when shown again: an upload that finished while hidden is counted", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     work.prepare = async () => ready;
-    const view = render(page("visible"));
+    const shown = render(kept("visible", { started: two }));
     await settle();
     // Both files are uploading.
     expect(work.saves).toHaveLength(2);
@@ -95,105 +185,157 @@ describe("a running import, left and shown again", () => {
     await settle();
     expect(screen.getByText("0 of 2 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
 
-    view.rerender(page("hidden"));
+    shown.rerender(kept("hidden", { started: two }));
     await settle();
     // The upload under way as the import was paused finishes while the page is hidden.
-    await act(async () => work.saves[0]({ outcome: "saved", skipAi: true }));
-    view.rerender(page("visible"));
+    await act(async () => work.saves[0](SAVED));
+    shown.rerender(kept("visible", { started: two }));
     await settle();
     expect(screen.getByText("1 of 2 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
   });
 
   it("closes a confirmation open as the page is left, and does not open it again when shown", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const view = render(page("visible"));
+    const shown = render(kept("visible", { started: two }));
     await settle();
     await user.click(screen.getByRole("button", { name: "Cancel import" }));
     const confirm = document.querySelector<HTMLDialogElement>('dialog[role="alertdialog"]')!;
     expect(confirm.open).toBe(true);
 
-    view.rerender(page("hidden"));
+    shown.rerender(kept("hidden", { started: two }));
     await settle();
     // Left open, the modal dialog would keep the page shown next from being used.
     expect(confirm.open).toBe(false);
 
-    view.rerender(page("visible"));
+    shown.rerender(kept("visible", { started: two }));
     await settle();
     expect(confirm.open).toBe(false);
     // The import was not stopped, and the confirmation opens again when asked.
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Importing 2 screenshots");
+    expect(heading()).toBe("Import paused");
     await user.click(screen.getByRole("button", { name: "Cancel import" }));
     expect(confirm.open).toBe(true);
     expect(screen.getByRole("heading", { level: 2, name: "Stop this import?" })).toBeTruthy();
   });
 });
 
-// QA, fix round 2. On a phone the connection drops during an import, and the
-// page says it carries on by itself when back online. The person leaves; the
-// connection comes back while the page is hidden, and no one hears `online`.
-describe("an import whose connection was lost, left and shown again", () => {
-  // The app's own header, whose links ask before leaving an import.
-  const withHeader = (mode: "visible" | "hidden") =>
-    createElement(
-      Activity,
-      { mode } as ActivityProps,
-      createElement("header", null, createElement("a", { href: "/" }, "Tuckaway")),
-      createElement(BatchView, { owner: OWNER, started, onImportMore() {}, onOver() {}, onGone() {}, budget: null, serverNow: NOW }),
-    );
-  const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
+// The owner's decision of 11 December 2026: a kept import never carries on by
+// itself when its page is shown again, however it was left. One more tap.
+describe("a kept import, shown again", () => {
+  it("shows paused, with 'Resume', sends nothing, and carries on once Resume's checks pass", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    const shown = await leftWithTwoSaved({ onGone: gone });
+    const texts = heard();
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(heading()).toBe("Import paused");
+    expect(screen.getByText("2 of 3 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
+    expect(first().textContent).toBe("Resume");
+    await until(() => texts.includes("Import paused."));
+    expect(texts.filter(Boolean)).toEqual(["Import started: 3 images.", "Import paused."]);
+    // Shot 3 is not sent, and no one asked the server anything.
+    await settle(5000);
+    expect(work.saves).toHaveLength(0);
+    expect(sessionAsks()).toBe(0);
 
-  /** The browser's connection goes or comes back, and it says so. */
-  function connection(online: boolean) {
-    vi.spyOn(navigator, "onLine", "get").mockReturnValue(online);
-    act(() => void window.dispatchEvent(new Event(online ? "online" : "offline")));
-  }
-
-  afterEach(() => {
-    vi.restoreAllMocks();
+    await user.click(first());
+    await settle();
+    expect(sessionAsks()).toBe(1);
+    expect(gone).not.toHaveBeenCalled();
+    expect(work.saves).toHaveLength(1);
+    expect(heading()).toBe("Importing 3 screenshots");
+    // The same button keeps focus, and its label changes.
+    expect(document.activeElement).toBe(first());
+    expect(first().textContent).toBe("Pause");
+    await saveAll();
+    expect(heading()).toBe("3 screenshots imported");
   });
 
-  it("carries on by itself when shown again, after the connection came back while it was hidden", async () => {
+  it("writes its record once as it is hidden, then nothing when shown, on 'Leave', or hidden again, until Resume passes", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const shown = await leftWithTwoSaved({ header: true });
+    const atHide = device.puts;
+    // The write as it was hidden: shots 1 and 2 were still on their way.
+    expect(saved(records.get(IMPORT_ID))).toBe(0);
+    shown.rerender(kept("visible", { header: true }));
+    await settle(2000);
+    expect(device.puts).toBe(atHide);
+    // "Leave", from the app's own header.
+    await user.click(screen.getByRole("link", { name: "Tuckaway" }));
+    await user.click(screen.getByRole("button", { name: "Leave" }));
+    await settle();
+    shown.rerender(kept("hidden", { header: true }));
+    await settle();
+    expect(device.puts).toBe(atHide);
+
+    shown.rerender(kept("visible", { header: true }));
+    await settle();
+    await user.click(first());
+    await settle();
+    // Caught up first, then on as it goes.
+    expect(device.puts).toBeGreaterThan(atHide);
+    expect(saved(records.get(IMPORT_ID))).toBe(2);
+  });
+
+  it("drawn as it was left until this device has answered, says nothing for that drawing: no quarter saved, no wait", async () => {
     work.prepare = async () => ready;
-    const view = render(withHeader("visible"));
+    const shown = render(kept("visible", { started: begun(shots(4)) }));
+    await settle();
+    // Shot 1 is turned away for a minute of too many requests, and waits it out; shot 2 is uploading.
+    await act(async () => work.saves.shift()!({ outcome: "slow_down", slowDown: { retryAfter: 60, resetsAt: "2026-12-10T12:01:00Z", forTheDay: false, at: NOW } }));
+    await until(() => status() === "Import waiting a minute.");
+    shown.rerender(kept("hidden", { started: begun(shots(4)) }));
+    await settle();
+    // Shot 2 is saved while the page is hidden: a quarter of the import.
+    await act(async () => work.saves.shift()!(SAVED));
+    const texts = heard();
+    shown.rerender(kept("visible", { started: begun(shots(4)) }));
+    await until(() => texts.includes("Import paused."));
+    await settle(2000);
+    expect(texts.filter(Boolean)).toEqual(["Import paused."]);
+  });
+
+  it("left waiting for the connection, shows 'Import paused', not 'Connection lost', and the connection coming back changes nothing", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { started: two }));
     await settle();
     expect(work.saves).toHaveLength(2);
     connection(false);
     await settle();
     expect(heading()).toBe("Connection lost");
-    expect(screen.getByText("0 of 2 saved. The import carries on by itself when you're back online.")).toBeTruthy();
+    await settle(2000);
+    expect(alertText()).toMatch(/^Connection lost\./);
     // Both uploads lose their connection: they wait for it, and nothing is sent.
     for (const upload of work.saves.splice(0)) await act(async () => upload({ outcome: "failed" }));
     await settle();
 
-    view.rerender(withHeader("hidden"));
+    shown.rerender(kept("hidden", { started: two }));
     await settle();
     connection(true);
-    view.rerender(withHeader("visible"));
+    shown.rerender(kept("visible", { started: two }));
+    await settle(100);
+    expect(heading()).toBe("Import paused");
+    expect(first().textContent).toBe("Resume");
+    await until(() => status() === "Import paused.");
+    expect(status()).toBe("Import paused.");
+    // The "Connection lost" alert is no longer true.
+    expect(alertText()).toBe("");
+    connection(true);
+    await settle(5000);
+    expect(heading()).toBe("Import paused");
+    expect(work.saves).toHaveLength(0);
+    expect(sessionAsks()).toBe(0);
+
+    await user.click(first());
     await settle();
     expect(heading()).toBe("Importing 2 screenshots");
-    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
-    // Sent again.
     expect(work.saves).toHaveLength(2);
   });
 
-  it("shown again while still offline, waits for the connection, and carries on once it is back", async () => {
-    const view = render(withHeader("visible"));
-    await settle();
-    connection(false);
-    view.rerender(withHeader("hidden"));
-    await settle();
-    view.rerender(withHeader("visible"));
-    await settle();
-    expect(heading()).toBe("Connection lost");
-
-    connection(true);
-    await settle();
-    expect(heading()).toBe("Importing 2 screenshots");
-  });
-
-  it("left with 'Leave', is paused when shown again, with 'Resume', though the connection came back", async () => {
+  it("left with 'Leave' while the connection was lost, is paused when shown again, with 'Resume', though the connection came back", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const view = render(withHeader("visible"));
+    const shown = render(kept("visible", { started: two, header: true }));
     await settle();
     connection(false);
     await settle();
@@ -201,85 +343,594 @@ describe("an import whose connection was lost, left and shown again", () => {
     await user.click(screen.getByRole("button", { name: "Leave" }));
     await settle();
 
-    view.rerender(withHeader("hidden"));
+    shown.rerender(kept("hidden", { started: two, header: true }));
     await settle();
     connection(true);
-    view.rerender(withHeader("visible"));
+    shown.rerender(kept("visible", { started: two, header: true }));
     await settle();
     expect(heading()).toBe("Import paused");
     expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
   });
-});
 
-// Review, fix round 3. Shown again, an import carries on only while this
-// device still holds its record: another tab may have discarded it meanwhile
-// ("Discard this import" deletes the record) and imported the same images
-// again, which carried on here would be stored twice.
-describe("an import shown again, and the device's record of it", () => {
-  const three = [1, 2, 3].map((n) => new File([new Uint8Array([n])], `shot-${n}.png`, { type: "image/png", lastModified: n }));
-  const begun = { batch: newBatch(IMPORT_ID, true, NOW, three.map((file, n) => entryFor(file, `7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0${n}`))), files: three, note: null };
-  const view = (onGone: () => void) => createElement(BatchView, { owner: OWNER, started: begun, onImportMore() {}, onOver() {}, onGone, budget: null, serverNow: NOW });
-  const kept = (mode: "visible" | "hidden", onGone: () => void) => createElement(Activity, { mode } as ActivityProps, view(onGone));
-  const heading = () => screen.getByRole("heading", { level: 1 }).textContent;
-  const saved = (record: unknown) => (record as Pick<Batch, "entries">).entries.filter((entry) => entry.state === "saved").length;
-
-  /** Answers every upload waiting, as saved, until none is left. */
-  async function saveAll() {
-    while (work.saves.length > 0) {
-      for (const save of work.saves.splice(0)) await act(async () => save({ outcome: "saved", skipAi: true }));
-      await settle();
-    }
-  }
-
-  /** Shots 1 and 2 upload while shown; the page is hidden; both finish meanwhile. */
-  async function leftWithTwoSaved(onGone: () => void) {
-    work.prepare = async () => ready;
-    const shown = render(kept("visible", onGone));
-    await settle();
-    expect(work.saves).toHaveLength(2);
-    expect(records.has(IMPORT_ID)).toBe(true);
-    shown.rerender(kept("hidden", onGone));
-    await settle();
-    for (const save of work.saves.splice(0)) await act(async () => save({ outcome: "saved", skipAi: true }));
-    await settle();
-    return shown;
-  }
-
-  it("carries on while the device still holds its record", async () => {
+  it("after 'Sign out' on this device while it was hidden, gives way, and asks the server nothing", async () => {
     const gone = vi.fn();
-    const shown = await leftWithTwoSaved(gone);
-    shown.rerender(kept("visible", gone));
-    await settle();
-    expect(gone).not.toHaveBeenCalled();
-    // Shot 3 is sent, and the record is written as it is now.
-    expect(work.saves).toHaveLength(1);
-    expect(heading()).toBe("Importing 3 screenshots");
-    expect(saved(records.get(IMPORT_ID))).toBe(2);
-    await saveAll();
-    expect(heading()).toBe("3 screenshots imported");
-  });
-
-  it("after another tab discarded it while hidden, is not carried on: nothing is sent, written or drawn, and the page is told", async () => {
-    const gone = vi.fn();
-    const shown = await leftWithTwoSaved(gone);
-    records.delete(IMPORT_ID);
-    shown.rerender(kept("visible", gone));
+    const shown = await leftWithTwoSaved({ onGone: gone });
+    // Another tab: "Sign out" (its marker, then every record goes), and a sign-in again as the same account.
+    markSignedOut(Date.now());
+    records.clear();
+    shown.rerender(kept("visible", { onGone: gone }));
     await settle(100);
-    expect(gone).toHaveBeenCalledTimes(1);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("signed_out");
     expect(work.saves).toHaveLength(0);
+    expect(sessionAsks()).toBe(0);
     expect(records.size).toBe(0);
     // Left as it was, for the moment before the page moves on: never "Import paused", drawn or said.
     expect(heading()).toBe("Importing 3 screenshots");
     expect(status()).not.toBe("Import paused.");
   });
 
-  it("in development's Strict Mode, which runs its effects twice on arrival, starts and carries on", async () => {
+  it("after another tab discarded it while hidden, gives way: nothing is sent, written or drawn", async () => {
+    const gone = vi.fn();
+    const shown = await leftWithTwoSaved({ onGone: gone });
+    records.delete(IMPORT_ID);
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+    expect(work.saves).toHaveLength(0);
+    expect(records.size).toBe(0);
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(status()).not.toBe("Import paused.");
+  });
+
+  it("whose record can't be read, or can't be read at all, gives way", async () => {
+    const gone = vi.fn();
+    const shown = await leftWithTwoSaved({ onGone: gone });
+    records.set(IMPORT_ID, { importId: IMPORT_ID, account: OWNER, entries: "not a list" });
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("unreadable");
+
+    const again = vi.fn();
+    shown.unmount();
+    const other = await leftWithTwoSaved({ onGone: again });
+    device.failing = true;
+    other.rerender(kept("visible", { onGone: again }));
+    await settle(100);
+    expect(again).toHaveBeenCalledExactlyOnceWith("unreadable");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("hidden again before this device answered, drops that answer and asks afresh when shown", async () => {
+    const gone = vi.fn();
+    const shown = await leftWithTwoSaved({ onGone: gone });
+    // Shown and hidden again at once, before its record was read.
+    shown.rerender(kept("visible", { onGone: gone }));
+    shown.rerender(kept("hidden", { onGone: gone }));
+    records.delete(IMPORT_ID);
+    await settle(100);
+    // The first answer, read after the hide, is not acted on while hidden.
+    expect(gone).not.toHaveBeenCalled();
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+  });
+
+  it("hidden at once as it arrived, reads its record once this page's own write has landed", async () => {
+    const gone = vi.fn();
+    // Hidden and shown again before the first write of its record could land.
+    const shown = render(kept("visible", { onGone: gone }));
+    shown.rerender(kept("hidden", { onGone: gone }));
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("Import paused");
+  });
+
+  it("pressed before this device answered, does nothing: the page shows the import as it was left", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const shown = await leftWithTwoSaved();
+    act(() => shown.rerender(kept("visible")));
+    // Drawn as it was left: the first button still reads "Pause".
+    expect(first().textContent).toBe("Pause");
+    act(() => first().click());
+    await settle(100);
+    expect(sessionAsks()).toBe(0);
+    expect(heading()).toBe("Import paused");
+    expect(first().textContent).toBe("Resume");
+    await user.click(first());
+    await settle();
+    expect(sessionAsks()).toBe(1);
+  });
+
+  it("paused while shown, writes that once, and not the uploads that end after it, so a record discarded meanwhile stays gone", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    render(kept("visible", { onGone: gone }));
+    await settle();
+    await user.click(first());
+    await settle();
+    const atPause = device.puts;
+    // Another tab discards it; the two uploads under way end after Pause.
+    records.delete(IMPORT_ID);
+    await saveAll();
+    await settle(2000);
+    expect(device.puts).toBe(atPause);
+    expect(records.size).toBe(0);
+    await user.click(first());
+    await settle();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("paused with everything saved and shown again, ends with Resume after its checks", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { started: two, onGone: gone }));
+    await settle();
+    await user.click(first());
+    // The last two uploads end after Pause: nothing is left to send.
+    await saveAll();
+    await settle(300);
+    expect(screen.getByText("2 of 2 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
+    shown.rerender(kept("hidden", { started: two, onGone: gone }));
+    await settle();
+    shown.rerender(kept("visible", { started: two, onGone: gone }));
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("Import paused");
+
+    await user.click(first());
+    await settle();
+    expect(sessionAsks()).toBe(1);
+    expect(heading()).toBe("2 screenshots imported");
+    // Caught up: the record says so, and nothing is left in it to carry on.
+    expect(saved(records.get(IMPORT_ID))).toBe(2);
+  });
+
+  it("stopped with 'Stop import', stays its summary when shown again: its record was dropped on purpose", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { onGone: gone }));
+    await settle();
+    // Shots 1 and 2 are uploading when the import is stopped; they finish, shot 3 never goes.
+    await user.click(screen.getByRole("button", { name: "Cancel import" }));
+    await user.click(screen.getByRole("button", { name: "Stop import" }));
+    await saveAll();
+    await settle(300);
+    expect(heading()).toBe("2 of 3 imported");
+    expect(records.size).toBe(0);
+
+    shown.rerender(kept("hidden", { onGone: gone }));
+    await settle();
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("2 of 3 imported");
+  });
+
+  it("writes as it is hidden what was saved in the second before, which no write had caught yet", async () => {
+    work.prepare = async () => ready;
+    const shown = render(kept("visible"));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    expect(saved(records.get(IMPORT_ID))).toBe(0);
+    shown.rerender(kept("hidden"));
+    await settle();
+    expect(saved(records.get(IMPORT_ID))).toBe(1);
+  });
+
+  it("signed out when left, shows 'You've been signed out' while its record is here, and gives way once another tab discarded it", async () => {
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { onGone: gone }));
+    await settle();
+    await act(async () => work.saves.shift()!({ outcome: "signed_out" }));
+    await settle();
+    expect(heading()).toBe("You've been signed out");
+    shown.rerender(kept("hidden", { onGone: gone }));
+    await settle();
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("You've been signed out");
+
+    shown.rerender(kept("hidden", { onGone: gone }));
+    await settle();
+    records.delete(IMPORT_ID);
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+  });
+
+  it("taken out while sending, as when the router lets a kept page go, stops sending", async () => {
+    work.prepare = async () => ready;
+    const shown = render(kept("visible"));
+    await settle();
+    expect(work.saves).toHaveLength(2);
+    shown.unmount();
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await settle(100);
+    // Shot 3 is not sent.
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("stopped because the tab is signed in to another account, keeps 'Import stopped' and 'Reload', and reads no record", async () => {
+    const gone = vi.fn();
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { onGone: gone }));
+    await settle();
+    await act(async () => work.saves[0]({ outcome: "account_changed" }));
+    await settle();
+    expect(heading()).toBe("Import stopped");
+    shown.rerender(kept("hidden", { onGone: gone }));
+    await settle();
+    // The other account's page cleared this account's record meanwhile.
+    records.clear();
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("Import stopped");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
+});
+
+describe("'Resume' and its checks", () => {
+  /** A kept import shown again with shot 3 waiting, paused, and checked on the device. */
+  async function backPaused(options: Kept = {}) {
+    const shown = await leftWithTwoSaved(options);
+    shown.rerender(kept("visible", options));
+    await settle(100);
+    expect(heading()).toBe("Import paused");
+    return shown;
+  }
+
+  it("reads 'Checking…', marked busy and keeping focus, and a second press does nothing", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    const server = serverWaits();
+    await user.click(first());
+    expect(first().textContent).toBe("Checking…");
+    expect(first().getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(first());
+    await user.click(first());
+    expect(sessionAsks()).toBe(1);
+    expect(work.saves).toHaveLength(0);
+    await server.answer(204);
+    await settle();
+    expect(first().textContent).toBe("Pause");
+    expect(work.saves).toHaveLength(1);
+  });
+
+  it("with the server saying another account, stops the import, as a refused upload does", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    serverSays(409);
+    await user.click(first());
+    await until(() => alertText() !== "");
+    expect(heading()).toBe("Import stopped");
+    expect(alertText()).toBe("Import stopped. This tab is signed in to a different account now.");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("with the server saying signed out, shows 'You've been signed out', and keeps the record", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    serverSays(401);
+    await user.click(first());
+    await until(() => alertText() !== "");
+    expect(heading()).toBe("You've been signed out");
+    expect(alertText()).toBe("You've been signed out. 2 of 3 saved.");
+    expect(work.saves).toHaveLength(0);
+    expect(records.has(IMPORT_ID)).toBe(true);
+  });
+
+  it("with no answer from the server, goes on to read the record, and carries on", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    serverSays("nothing");
+    await user.click(first());
+    await settle();
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(work.saves).toHaveLength(1);
+  });
+
+  it("after 'Sign out' on this device, gives way and asks the server nothing", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    await backPaused({ onGone: gone });
+    markSignedOut(Date.now());
+    await user.click(first());
+    await settle();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("signed_out");
+    expect(sessionAsks()).toBe(0);
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("tells a sign-out on this device while the server answered as a sign-out, whoever is signed in now", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    await backPaused({ onGone: gone });
+    const server = serverWaits();
+    await user.click(first());
+    markSignedOut(Date.now());
+    records.clear();
+    await server.answer(401);
+    await settle();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("signed_out");
+    expect(heading()).not.toBe("You've been signed out");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("reads the record on every press: after another tab discarded it, the next press gives way", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    await backPaused({ onGone: gone });
+    await user.click(first());
+    await settle();
+    expect(work.saves).toHaveLength(1);
+    await user.click(first());
+    await settle();
+    expect(heading()).toBe("Import paused");
+    records.delete(IMPORT_ID);
+    await act(async () => work.saves.splice(0)[0](SAVED));
+    await settle();
+    expect(records.size).toBe(0);
+    await user.click(first());
+    await settle();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+  });
+
+  it("with the record unreadable, gives way", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    await backPaused({ onGone: gone });
+    records.set(IMPORT_ID, { importId: IMPORT_ID, account: OWNER, entries: "not a list" });
+    await user.click(first());
+    await settle();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("unreadable");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it.each([
+    ["still signed in", 204],
+    ["signed out", 401],
+  ])("hidden while the checks run, drops their answer (%s): nothing starts, and shown again it is paused and checked afresh", async (_said, answer) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const shown = await backPaused();
+    const server = serverWaits();
+    await user.click(first());
+    shown.rerender(kept("hidden"));
+    await settle();
+    await server.answer(answer);
+    await settle(100);
+    expect(work.saves).toHaveLength(0);
+    serverSays(204);
+    shown.rerender(kept("visible"));
+    await settle(100);
+    expect(heading()).toBe("Import paused");
+    expect(first().textContent).toBe("Resume");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("hidden while the checks run and shown again, a check started since is not let go by the first one's answer", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const shown = await backPaused();
+    const before = serverWaits();
+    await user.click(first());
+    shown.rerender(kept("hidden"));
+    await settle();
+    shown.rerender(kept("visible"));
+    await settle(100);
+    const after = serverWaits();
+    await user.click(first());
+    expect(sessionAsks()).toBe(2);
+    // The first check's answer comes back while the second is still waiting for its own.
+    await before.answer(204);
+    await settle();
+    await user.click(first());
+    expect(sessionAsks()).toBe(2);
+    expect(first().textContent).toBe("Checking…");
+    await after.answer(204);
+    await settle();
+    expect(heading()).toBe("Importing 3 screenshots");
+  });
+
+  it("stopped with 'Stop import' while its record is read, drops that answer and doesn't give way", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    await backPaused({ onGone: gone });
+    device.holdReads = true;
+    await user.click(first());
+    await settle();
+    // The server has answered; the record is being read.
+    expect(device.reads.length).toBeGreaterThan(0);
+    device.holdReads = false;
+    await user.click(screen.getByRole("button", { name: "Cancel import" }));
+    await user.click(screen.getByRole("button", { name: "Stop import" }));
+    await settle();
+    for (const read of device.reads.splice(0)) read();
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("2 of 3 imported");
+  });
+
+  it("passing while the browser is offline, carries on into 'Connection lost' at once", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    serverSays("nothing");
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await user.click(first());
+    await settle();
+    expect(heading()).toBe("Connection lost");
+  });
+
+  it("stopped with 'Stop import' while the checks run, drops their answer, and stays stopped", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const gone = vi.fn();
+    await backPaused({ onGone: gone });
+    const server = serverWaits();
+    await user.click(first());
+    await user.click(screen.getByRole("button", { name: "Cancel import" }));
+    await user.click(screen.getByRole("button", { name: "Stop import" }));
+    await settle();
+    expect(records.size).toBe(0);
+    await server.answer(204);
+    await settle(100);
+    expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("2 of 3 imported");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("after the person's own Pause, makes the same checks", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    work.prepare = async () => ready;
+    render(kept("visible"));
+    await settle();
+    await user.click(first());
+    await saveAll();
+    expect(heading()).toBe("Import paused");
+    serverSays(409);
+    await user.click(first());
+    await settle();
+    expect(sessionAsks()).toBe(1);
+    expect(heading()).toBe("Import stopped");
+  });
+
+  it("'Try now' and the connection coming back while the page is shown make the same checks", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(kept("visible", { started: two }));
+    await settle();
+    connection(false);
+    await settle();
+    expect(first().textContent).toBe("Try now");
+    serverSays(401);
+    await user.click(first());
+    await settle();
+    expect(sessionAsks()).toBe(1);
+    expect(heading()).toBe("You've been signed out");
+  });
+
+  it("the connection coming back while the page is shown carries on after the checks", async () => {
+    work.prepare = async () => ready;
+    render(kept("visible", { started: two }));
+    await settle();
+    connection(false);
+    for (const upload of work.saves.splice(0)) await act(async () => upload({ outcome: "failed" }));
+    await settle();
+    expect(heading()).toBe("Connection lost");
+    const server = serverWaits();
+    connection(true);
+    await settle();
+    expect(first().textContent).toBe("Checking…");
+    expect(work.saves).toHaveLength(0);
+    await server.answer(204);
+    await settle();
+    expect(sessionAsks()).toBe(1);
+    expect(heading()).toBe("Importing 2 screenshots");
+    expect(work.saves).toHaveLength(2);
+  });
+});
+
+describe("'Try 9 again' and its checks", () => {
+  /** Shots 1 and 3 saved; shot 2 failed on our side three times, so it can be tried again. */
+  async function finishedWithOneToTry(options: Kept = {}) {
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", options));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    await act(async () => work.saves.shift()!({ outcome: "server" }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    for (const wait of [2000, 10_000]) {
+      await settle(wait);
+      await act(async () => work.saves.shift()!({ outcome: "server" }));
+      await settle();
+    }
+    expect(screen.getByRole("button", { name: "Try 1 again" })).toBeTruthy();
+    return shown;
+  }
+
+  it("makes the checks first, reading 'Checking…', then tries again; a second press does nothing", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await finishedWithOneToTry();
+    const server = serverWaits();
+    await user.click(screen.getByRole("button", { name: "Try 1 again" }));
+    const busy = screen.getByRole("button", { name: "Checking…" });
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    await user.click(busy);
+    expect(sessionAsks()).toBe(1);
+    expect(work.saves).toHaveLength(0);
+    await server.answer(204);
+    await until(() => status() === "Trying 1 again.");
+    expect(status()).toBe("Trying 1 again.");
+    expect(work.saves).toHaveLength(1);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("with the server saying signed out, shows 'You've been signed out', as a refused upload does", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await finishedWithOneToTry();
+    serverSays(401);
+    await user.click(screen.getByRole("button", { name: "Try 1 again" }));
+    await settle(100);
+    expect(heading()).toBe("You've been signed out");
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("shown again after another tab discarded it, gives way", async () => {
+    const gone = vi.fn();
+    const shown = await finishedWithOneToTry({ onGone: gone });
+    shown.rerender(kept("hidden", { onGone: gone }));
+    await settle();
+    records.delete(IMPORT_ID);
+    shown.rerender(kept("visible", { onGone: gone }));
+    await settle(100);
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+  });
+
+  it("pressed when shown again, before this device answered, does nothing", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const shown = await finishedWithOneToTry();
+    shown.rerender(kept("hidden"));
+    await settle();
+    act(() => shown.rerender(kept("visible")));
+    act(() => screen.getByRole("button", { name: "Try 1 again" }).click());
+    await settle(100);
+    expect(sessionAsks()).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Try 1 again" }));
+    await settle();
+    expect(sessionAsks()).toBe(1);
+  });
+});
+
+describe("in development's Strict Mode, which runs effects twice", () => {
+  it("on arrival, starts and carries on: arrival is not a return", async () => {
     work.prepare = async () => ready;
     const gone = vi.fn();
-    render(createElement(StrictMode, null, view(gone)));
+    render(createElement(StrictMode, null, view({ onGone: gone })));
     await settle();
     expect(gone).not.toHaveBeenCalled();
+    expect(heading()).toBe("Importing 3 screenshots");
     await saveAll();
     expect(heading()).toBe("3 screenshots imported");
+  });
+
+  it("shown again, is still checked, and shows paused with 'Resume'", async () => {
+    work.prepare = async () => ready;
+    const strict = (mode: "visible" | "hidden") => createElement(StrictMode, null, kept(mode));
+    const shown = render(strict("visible"));
+    await settle();
+    expect(work.saves).toHaveLength(2);
+    shown.rerender(strict("hidden"));
+    await settle();
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await settle();
+    shown.rerender(strict("visible"));
+    await settle(100);
+    expect(heading()).toBe("Import paused");
+    expect(work.saves).toHaveLength(0);
   });
 });
