@@ -951,14 +951,19 @@ describe("the line that says why a kept import wasn't carried on", () => {
     expect(status()).toBe("");
   });
 
-  it("goes when the page is left", async () => {
+  it("goes when the page is left, and is not drawn again when it is shown", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const { view, mine } = await keptPaused(user);
     records.delete(mine);
     await user.click(button("Resume"));
     await settle();
     expect(line(ENDED)).toBeTruthy();
-    await leaveAndComeBack(view);
+    view.rerender(page("hidden"));
+    await settle();
+    // Drawn as it was left, for the moment the record is read again: without the line.
+    act(() => view.rerender(page("visible")));
+    expect(line(ENDED)).toBeNull();
+    await settle();
     expect(heading()).toBe("Import screenshots");
     expect(line(ENDED)).toBeNull();
     await settle();
