@@ -51,9 +51,14 @@ const OWN_TEST = "src/lib/supabase/service.test.ts";
 // that needs an architect's plan; it is not a way to quiet a lint error.
 const ALLOWED_FILES = new Set(["src/lib/tokens/manage.ts", "src/lib/capture/token-context.ts"]);
 
-const toPosix = (value) => value.split(path.sep).join("/");
+export const toPosix = (value) => value.split(path.sep).join("/");
 
-function resolveSpecifier(specifier, fileDirectory, root) {
+/**
+ * The repository path a module specifier names, in lower case and without
+ * its extension or a trailing `/index`, or null for a package. Shared with
+ * ./content-key-read.mjs.
+ */
+export function resolveSpecifier(specifier, fileDirectory, root) {
   let target;
   if (specifier.startsWith("@/")) target = path.join(root, "src", specifier.slice(2));
   else if (specifier.startsWith(".")) target = path.resolve(fileDirectory, specifier);
@@ -66,7 +71,8 @@ function resolveSpecifier(specifier, fileDirectory, root) {
     .replace(/\/index$/, "");
 }
 
-const staticString = (node) => {
+/** A string written out whole: a string literal, or a template without holes. */
+export const staticString = (node) => {
   if (!node) return null;
   if (node.type === "Literal" && typeof node.value === "string") return node.value;
   if (node.type === "TemplateLiteral" && node.expressions.length === 0) return node.quasis[0].value.cooked;

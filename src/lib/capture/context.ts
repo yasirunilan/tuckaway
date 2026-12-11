@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import type { AccountKey } from "@/lib/crypto";
+import { sessionAccountKey } from "@/lib/keys/session";
 import { requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
 
 /** The columns a capture may set. The owner and the status are not among them. */
@@ -61,6 +63,14 @@ export type CaptureContext = {
    */
   takeRequest(): Promise<RequestVerdict>;
   /**
+   * The account's own content key (USE-134), made the first time the account
+   * saves. The endpoints ask for it after `takeRequest` and before anything
+   * is stored. Throws `ContentKeyError` when the main key is missing or wrong,
+   * and `AccountKeyError` when the stored key does not open: nothing is then
+   * made or stored. Nothing is encrypted with it yet (USE-137).
+   */
+  accountKey(): Promise<AccountKey>;
+  /**
    * `duplicate`: the caller already has an item with this id. `conflict`: the
    * id is taken and not the caller's. Throws `CaptureRefused` when the caller
    * may not save at all.
@@ -87,7 +97,7 @@ export type CaptureContext = {
 
 /** Thrown when the database or storage answers in a way capture cannot use. Carries nothing from the answer. */
 export class CaptureBackendError extends Error {
-  constructor(readonly step: "insert" | "lookup" | "store" | "file_info") {
+  constructor(readonly step: "insert" | "lookup" | "store" | "file_info" | "key") {
     super(`capture backend failed: ${step}`);
     this.name = "CaptureBackendError";
   }
@@ -226,6 +236,13 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
     // The deployment's limit, read for each request. A wrong setting throws,
     // and the request fails rather than going on uncounted.
     takeRequest: () => takeRequest(supabase, "capture", requestLimitOrReport("capture"), timeoutMs),
+
+    // Read, and made the first time, with the session's own client.
+    async accountKey() {
+      const key = await sessionAccountKey(supabase, userId, { create: true, timeoutMs });
+      if (!key) throw new CaptureBackendError("key");
+      return key;
+    },
 
     async insertItem(row) {
       // Only the stored "don't analyze" comes back, because the database may

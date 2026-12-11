@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134); nothing is encrypted with it yet (USE-137, planned). `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -80,11 +80,12 @@ pnpm exec node -v                   # v26.x: the Node.js every pnpm script runs 
 pnpm exec supabase --version        # 3.5.0
 pnpm db:start                       # starts a local database and applies the migrations
 cp .env.example .env.local          # then fill it in, see below
+pnpm content-key:new --made-up --out .env.local   # a made-up content key for this computer
 pnpm owner:create you@example.com   # makes your account; see "Sign-in setup"
 pnpm dev                            # http://localhost:3000
 ```
 
-Fill in `.env.local` using the values that `pnpm db:start` prints: the project URL, the publishable key and the secret key. The AI settings are described in `.env.example`.
+Fill in `.env.local` using the values that `pnpm db:start` prints: the project URL, the publishable key and the secret key. The AI settings are described in `.env.example`. `pnpm content-key:new --made-up` fills in `CONTENT_KEY` and `CONTENT_KEY_CHECK` with a made-up key whose id is `k0`, which a production deployment refuses; without them every save answers with a server error, and the server's log says which setting to fix (see "The content key").
 
 Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
 
@@ -177,7 +178,7 @@ Apply the migrations to the hosted database too (`pnpm exec supabase db push --r
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
 select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 5 rows: refuse_account_password, second_step_in_time, one_authenticator, removal_needs_code, google_identity_allowed
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
-select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 10 rows: the eight *_guard policies, items_files_guard and items_files_app_names
+select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 12 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names and items_files_no_download_links
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
@@ -346,7 +347,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    pnpm exec supabase migration list --remote             # every migration should now be listed on both sides
    ```
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second five rows, `refuse_account_password`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth ten rows, the eight `*_guard` policies, `items_files_guard` and `items_files_app_names`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second five rows, `refuse_account_password`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth twelve rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names` and `items_files_no_download_links`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026.
@@ -358,7 +359,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
 ### B. The Vercel project
 
 1. **Import the repository.** In Vercel: Add New > Project, and pick your GitHub copy. When Vercel asks for access to GitHub, give it this one repository only. Framework: Next.js. Root directory: the repository root. Do not deploy yet: open "Environment Variables" first.
-2. **Enter the settings.** Use the table below. For every setting marked secret, choose the type Sensitive and tick **Production only**: never Preview or Development (threat 95). Generate `CRON_SECRET` with `openssl rand -hex 32` and paste it with no space or newline at the end.
+2. **Enter the settings.** Use the table below. For every setting marked secret, choose the type Sensitive and tick **Production only**: never Preview or Development (threat 95). Generate `CRON_SECRET` with `openssl rand -hex 32` and paste it with no space or newline at the end. Make the content key first and set it as "The content key" below says: without it every save answers with a server error.
 
    With the Vercel CLI (`vercel link` in your checkout first), the secrets can go in without being shown or typed: `vercel env add` reads the value from its standard input when there is no prompt. For example:
    ```sh
@@ -377,7 +378,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    **The rule counts your own requests too.** Everything from one network shares one IP address, so checks or scripts that `POST` to `/sign-in` from the network you sign in from use up the same 5 a minute, and your own sign-in is answered `429` until the minute is over. At the first deployment this blocked the owner's sign-in while checks ran. Do not run such checks while you sign in from the same network, or wait a minute after them.
 9. **Run the health checks** under "After deploying" below.
 
-The app's own repository holds none of these settings. Supabase holds the sign-in settings and any SMTP password. Vercel holds the settings below. Your shell holds the secret key only for the commands that ask for it, on your own computer: `pnpm owner:create`, `pnpm check:live`, and the optional health check 20 (b), each for that one command.
+The app's own repository holds none of these settings. Supabase holds the sign-in settings and any SMTP password. Vercel holds the settings below. Your two offline copies hold `CONTENT_KEY` too, and nothing else does once the file `pnpm content-key:new` wrote is deleted. Your shell holds the secret key only for the commands that ask for it, on your own computer: `pnpm owner:create`, `pnpm check:live`, and the optional health check 20 (b), each for that one command.
 
 ### Continue with Google (optional)
 
@@ -411,6 +412,39 @@ Supabase stores the name, the picture link and the Google account id that Google
 
 To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn the provider off in Supabase. Accounts keep working with email codes; a linked Google identity stays in `auth.identities` and does nothing while the provider is off.
 
+### The content key
+
+Each account has its own key for its saved content, made the first time it saves (USE-134). The database stores each account's key only wrapped: sealed with one main key that the database never sees. The main key lives in two Vercel settings, `CONTENT_KEY` and its check value `CONTENT_KEY_CHECK`, and in the two offline copies you keep. Nothing is encrypted with the keys yet: links, notes and descriptions are encrypted from USE-137 on, so until then these keys protect nothing, but saving needs them from this version on.
+
+**Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, from the day content is encrypted (USE-137). Nobody can recover it**: not you, not Supabase, not Vercel, not the code. A Sensitive setting on Vercel cannot be read back, so the setting is not a copy.
+
+Make the key on your own computer, never on a server, and set it before you deploy a version that has it. While this version is still a pull request, `main` has no `pnpm content-key:new`: make the key from the pull request's branch, as the upgrade note "USE-134" says.
+
+1. **Make it.** In your checkout, run:
+   ```sh
+   pnpm content-key:new --out ~/tuckaway-content-key.txt
+   ```
+   It writes a new file, readable by you only, outside the repository: it refuses a path inside it, however the path is written (other capitals, a link), and never writes over a file. The file holds `CONTENT_KEY=k1.…`, `CONTENT_KEY_CHECK=k1.…` and the key in blocks of four for paper. The command prints the file's path and the check value, never the key.
+2. **Keep two offline copies.** Copy both lines into your password manager, and onto paper or an offline drive, next to the backup key (USE-47). Check each copy against the file. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included. Nobody can recover it.**
+3. **Set it on Vercel,** for **Production only**, never Preview or Development:
+   - `CONTENT_KEY`: type **Sensitive**, with no space or newline at the end. With the Vercel CLI it goes in without being shown:
+     ```sh
+     grep '^CONTENT_KEY=' ~/tuckaway-content-key.txt | cut -d= -f2- | tr -d '\n' | vercel env add CONTENT_KEY production --sensitive
+     ```
+   - `CONTENT_KEY_CHECK`: a plain setting, not Sensitive, so you can read it back and compare it with your copy. It is not secret.
+4. **Delete the file** and empty the bin: `rm ~/tuckaway-content-key.txt`. Your copies are the key now.
+5. **Check it after deploying.** Save a note in the app, then run in the SQL Editor:
+   ```sql
+   select kek_id, octet_length(wrapped) from account_keys;
+   ```
+   It should show `k1` and `61` for your account, and nothing that could be read as a key.
+
+If a save then answers with a server error, look in Vercel's logs for one line that starts with `content_key refused:`. It names the fault and never a value: `missing` (no `CONTENT_KEY`), `malformed` (not `k<id>.` and 43 characters, as with a space or line break inside, a cut-off paste or the paper form), `check_missing` (no `CONTENT_KEY_CHECK`), `check_failed` (the check value was not made with this key: a typo, another key, or a key changed later), `ids_differ` (the check value belongs to a key with another id) or `made_up_key` (a `k0` key from `pnpm content-key:new --made-up`, which production refuses). While the line says so, nothing is saved and no key is made. Fix the setting from your copy and redeploy. A main key that passes its check but is not the one the accounts' keys were made with (a new key made after losing the old one, together with its own check value) shows instead as the capture log's outcome `account_key` on every save of an account that has a key. Until USE-137 encrypts anything, those keys protect nothing, so the way out is to delete them in the SQL Editor, `delete from account_keys;`, and each account gets a new key at its next save. From USE-137 on, that would make every item unreadable: set the key from your copy instead.
+
+To check a copy later against the check value set on Vercel, run `CONTENT_KEY="$(pbpaste)" CONTENT_KEY_CHECK=<check value> pnpm content-key:check` with the key on the clipboard (macOS), then clear the clipboard. It prints only `match` or `no match`.
+
+Anyone who can deploy code to the Vercel project can read the key (threat 209), so keep two-step sign-in on your Vercel and GitHub accounts. Changing the main key is USE-142, planned; until then, keep the one you made.
+
 ### Settings on Vercel
 
 | Setting | Secret? | Environments | Value |
@@ -419,6 +453,8 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | No: written into the browser's scripts | Production (and Preview) | The publishable key from step A7 |
 | `SUPABASE_SECRET_KEY` | **Yes** | Production only | The secret key made for the deployment in step A7. Never give it a `NEXT_PUBLIC_` name |
 | `CRON_SECRET` | **Yes** | Production only | `openssl rand -hex 32`. The app needs at least 32 characters. Changing it needs a new deployment |
+| `CONTENT_KEY` | **Yes** | Production only | `k1.` and 43 characters, from `pnpm content-key:new`. Sensitive. Keep two offline copies: losing them loses every item. See "The content key" |
+| `CONTENT_KEY_CHECK` | No: a value sealed with the key | Production only | The check value `pnpm content-key:new` made with that key. A plain setting, so you can read it back. See "The content key" |
 | `AI_DESCRIBE_PROVIDER`, `AI_DESCRIBE_MODEL`, `AI_DESCRIBE_BASE_URL` | No | Production | `fake`, or a real provider. See "Which AI setting to start with" |
 | `AI_DESCRIBE_API_KEY` | **Yes** | Production only | Only with a real provider |
 | `AI_EMBED_PROVIDER`, `AI_EMBED_MODEL`, `AI_EMBED_BASE_URL` | No | Production | Blank for keyword search only |
@@ -446,7 +482,7 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. That is on purpose.
+A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). Its pages still show what is saved, until encrypted items arrive with USE-136 and USE-137. That is on purpose.
 
 ### Your own address (optional)
 
@@ -675,7 +711,7 @@ Do these after the first deployment and after any change to the settings. Use on
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
    ```
-   Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
 
    **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
    ```sh
@@ -699,7 +735,7 @@ Do these after the first deployment and after any change to the settings. Use on
    - **The app's own 401**: an empty body (`content-length: 0`), `cache-control: no-store`, and the app's `content-security-policy`. The preview has no `CRON_SECRET`, so it refuses even the real one.
 
    Anything else, above all a `200` with counts in the body, means the preview holds the secret: remove it from Preview in the settings and redeploy.
-10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the ten restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
+10. **The hosted project matches the repository.** Run the five SQL checks from step A3 again: `0`, the five triggers, the pre-request setting, the twelve restrictive policies, and only your own authenticator app, if any. Run `pnpm hosted:auth <project ref>` again, as under "On a hosted Supabase project": it should end with "Every setting the script sent reads back as sent.", with 60, 600, 10, 20 and 60 again (the code-check limit) among the values.
 11. **Sign out everywhere ends other sessions at once** (USE-48, threats 121 and 124). Use two browsers that are still signed in from step 6 if you can. Otherwise sign in on two browsers, one after the other, a minute apart: a code for your address can be asked for once a minute. In the second, open the browser's developer tools, find the `__Host-tuckaway-auth-token` cookie (if it is split into `.0` and `.1`, join their values in order before decoding), and copy the `access_token` from it (it is base64 after `base64-`). Check it works: `curl -s -o /dev/null -w '%{http_code}\n' -H "apikey: <publishable key>" -H "authorization: Bearer <access token>" https://<project>.supabase.co/rest/v1/items?select=id` should print `200`. In the first browser press Settings > Sign out everywhere. The same command should now print `401`, and the second browser should go to the sign-in page at its next click. Sign in again afterwards.
 12. **Stored images are cleaned (USE-58, threats 48 and 134).** In the Supabase dashboard's SQL editor run:
     ```sql
@@ -855,6 +891,11 @@ Do these after the first deployment and after any change to the settings. Use on
      where d.datname = pg_catalog.current_database()
     ```
     The local stack shows `17.12`, `en_US.UTF-8` for both collate and ctype, provider `i`, locale `en-US`, encoding `UTF8`, the fingerprint `a43be80685363e3274ecea289e3302efffa380e6df1b233ee2464a502d9ca8c8` (the same as `CHAR_TABLE_DIGEST` in `src/lib/search/words/char-table.ts`) and `true` for the last column. The hosted project runs Postgres 17.12 too, so expect the same version and `true` in the last column: 17.12 keeps a word of exactly 2,047 bytes (of UTF-8, counted as the word is written: the query's word is 2,047 `a`), and so does the app's cutter, while earlier releases, such as the 17.6 the local stack ran until USE-146, leave it out; the same goes for every other kind of token, such as a number, a link or an address, and both drop longer ones (see "Word cutter in the app" in `docs/ARCHITECTURE.md`). A search can tell the difference, because each query term also finds the words it begins, so if the hosted project shows `false`, the cutter and today's hosted search differ on such words: tell the team before USE-138. The locale settings, the encoding and the fingerprint should match. Write down all eight values and tell the team. If the fingerprint differs, today's hosted search already treats some letters outside ASCII differently from the local one, and the table must be built from the hosted database's answers before USE-138.
+23. **Each account has its own content key, stored only wrapped** (USE-134, threats 209 to 212). After a save, run in the SQL Editor:
+    ```sql
+    select kek_id, octet_length(wrapped), created_at from account_keys;
+    ```
+    Expect one row for each account that has saved since this version, each with `k1` and `61`, and nothing that reads as a key. In Vercel's logs, search for `content_key refused`: there should be no such line. If there is, see "The content key".
 
 ### Phones
 
@@ -873,6 +914,24 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-134: each account gets its own content key
+
+**Only the owner makes the key and applies `20261210100000_account_keys.sql` to the hosted project,** after `20261210090000_images_through_the_app.sql`. The migration adds `account_keys`, one row per account holding its key wrapped, and the three functions that make a key once: for a session, for a capture token's owner and for a running job's user. Nothing is encrypted yet (USE-137). Do these in this order; until the last step, the running app is not affected:
+
+1. **Make the key from the pull request's branch, keep two offline copies, and set both settings on Vercel** for Production only. `main` has no `pnpm content-key:new` until the pull request merges, so make the key from the branch, without changing your own checkout, from the repository's folder on your computer:
+   ```sh
+   git fetch origin && git switch --detach origin/use-134-content-keys && pnpm install && pnpm content-key:new --out ~/tuckaway-content-key.txt && git switch main && pnpm install
+   ```
+   The line writes the key file, prints its path and the check value (never the key), and puts your checkout back on `main`. If the line stops with an error, your checkout may still be on the branch: run `git switch main && pnpm install` before you go on. Then do steps 2 to 4 of "The content key": two offline copies, both settings on Vercel, and deleting the file. The running app does not read the settings yet. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, once content is encrypted. Nobody can recover it.**
+2. **Apply the migration from the pull request's branch before it merges,** without changing your own checkout, from the repository's folder on your computer:
+   ```sh
+   git fetch origin && git switch --detach origin/use-134-content-keys && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210100000_account_keys.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. The running app ignores the new table.
+3. **Tell the team both are done.** The team merges the pull request, and Vercel deploys it within a few minutes. Then save a note and run health check 23.
+
+If the new app goes live without the settings, or with a wrong key, every save, from the app and from capture tokens, answers with a server error and the log names the fault once (see "The content key"); no item is added and no key is made, while reading and editing what is already saved still work. Without the migration, every save answers with a server error until it is applied. From this version on, a preview deployment cannot save (see "Settings on Vercel").
 
 ### USE-146: Node.js 26 and Supabase CLI 3, brought by the repository
 
@@ -982,6 +1041,8 @@ pnpm build && pnpm test:built   # security headers on every reply of the built a
 pnpm db:reset   # rebuild the local database from the migrations
 ```
 
+`pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so.
+
 `pnpm test:live` runs the checks that call a real AI model (`tests/live/`), with the settings in `.env.local`. Nothing else runs them. Without `LIVE_SPEND_CAP_USD` it runs only the free dry run, which makes no AI call; with it, the paid part stops before its spend would pass that many US dollars (at most 0.05). The paid part runs only with `openai/text-embedding-3-small` through Vercel AI Gateway, the model its approval covers, with `AI_EMBED_PRICE_PER_MTOK` blank or at least 0.02, since the cap is worked out from that price; or with the built-in fake model, as a free rehearsal. Run it on a private local stack: it refuses the default port 54321, and it seeds 300 made-up items.
 
 Several test runs can share one local stack. Every database and built-app test file holds a lock on the stack while it runs. Most hold it shared and run beside other runs' files. The files in `tests/db/stack-alone.json` hold it alone: they claim from the job or clean-up queue, take the queue's claim lock, change the AI-credit record or time requests, and `pnpm lint` fails if a test file outside the list claims, takes the claim lock or changes that record. A file that has to wait prints "waiting for another test run on this stack", and `pg_stat_activity` names each file that holds the lock or waits for it, as in `tuckaway-tests-stack-lock exclusive db/queue`. When a file that runs alone starts, it sets aside the queued and running work of test accounts (addresses ending `@example.test`) left by runs that stopped, and it stops if any other account has work running or due within a day; the run's later files that run alone are then skipped, without waiting. In watch mode each re-run starts again without that stop, and `tests/stack-runner.test.ts` checks the skipping and the re-run in a vitest of its own. Every run keeps one object, `tuckaway-tests-keep.png`, at the top of the stack's `items` bucket, and no test deletes it: the local Storage service removes the folders that a delete leaves empty, so without it one run's last delete could remove the bucket's folder while another run uploads. The app's own worker, started by a dev server after a save or by `pnpm worker:run`, does not hold the lock, so running it on the same stack can still fail tests that claim.
@@ -1003,6 +1064,8 @@ Rarely, a test's save, update or database function call gets a 502 from the loca
 | `android` | The example Bubblewrap manifest for the Android app from Google Play, and its test. The real Android project and its key are never in the repository |
 | `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
 | `src/lib/search/words` | The app's word cutter: the same lexemes as today's search makes in Postgres, without the text going to the database (USE-135) |
+| `src/lib/crypto` | The content keys: the one reader of the main key, each account's wrapped key, and the sealed-value format (USE-134) |
+| `src/lib/keys` | A signed-in session's door to its own account key (USE-134) |
 | `supabase/migrations` | The database schema and access rules |
 | `tests/db` | Cross-account isolation tests, sign-in tests and schema checks |
 | `tests/fixtures` | Made-up texts and Snowball's test vocabulary for the word cutter's tests |

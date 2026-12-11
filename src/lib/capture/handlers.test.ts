@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { AccountKeyError, ContentKeyError, newWrappedCandidate, openAccountKey } from "@/lib/crypto";
 import { RequestCountError, type RequestVerdict } from "@/lib/limits/requests";
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
@@ -42,6 +43,8 @@ function fakeBackend() {
   const asked: string[] = [];
   let spaceUnreadable = false;
   let failing = false;
+  /** What asking for the account's key throws (USE-134). Null: the key is given. */
+  let keyFault: Error | null = null;
   // The owners whose "Don't analyze new items" is on. The database fills a
   // missing skip_ai from it; the fake does the same in what it answers.
   const settingOn = new Set<string>();
@@ -55,6 +58,11 @@ function fakeBackend() {
       const verdict = verdicts.get(userId) ?? { outcome: "allowed" };
       if (verdict === "fails") throw new RequestCountError();
       return verdict;
+    },
+    async accountKey() {
+      asked.push(`accountKey ${userId}`);
+      if (keyFault) throw keyFault;
+      return openAccountKey(userId, newWrappedCandidate(userId));
     },
     async insertItem(row) {
       asked.push(`insertItem ${userId}`);
@@ -116,6 +124,7 @@ function fakeBackend() {
     context,
     fail: () => (failing = true),
     spaceUnreadable: () => (spaceUnreadable = true),
+    keyFails: (error: Error) => (keyFault = error),
   };
 }
 
@@ -1209,6 +1218,65 @@ describe("the account's space for images (USE-101)", () => {
   it("still saves links and notes for an account whose space is full", async () => {
     backend.space.set(USER, { used: SPACE_MAX, max: SPACE_MAX });
     expect((await capture({ kind: "note", note: "still fits", id: ID })).status).toBe(201);
+  });
+});
+
+describe("the account's content key (USE-134)", () => {
+  // A file already uploaded for the image's confirm, as the upload leaves it.
+  const uploaded = () => backend.files.set(`${USER}/${ID}.png`, { size: 5, contentType: "image/png" });
+
+  it.each([
+    ["a link", () => capture({ kind: "link", url: "https://example.com/a", id: ID }), "insertItem"],
+    ["a note", () => capture({ kind: "note", note: "x", id: ID }), "insertItem"],
+    ["an image's confirm", () => (uploaded(), capture({ kind: "image", contentType: "image/png", id: ID })), "fileInfo"],
+    ["an upload", () => upload({ contentType: "image/png", size: 5, id: ID }), "idDeleted"],
+  ])("is asked for once by %s, after the request is counted and before anything is looked up or stored", async (_name, send, next) => {
+    expect((await send()).status).toBe(201);
+    expect(backend.asked.slice(0, 3)).toEqual([`takeRequest ${USER}`, `accountKey ${USER}`, `${next} ${USER}`]);
+    expect(backend.asked.filter((call) => call.startsWith("accountKey"))).toHaveLength(1);
+  });
+
+  it("is asked for by a token's save too", async () => {
+    deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
+    expect((await capture({ kind: "note", note: "from a shortcut" }, { headers: { origin: null } })).status).toBe(201);
+    expect(backend.asked.slice(0, 3)).toEqual([`takeRequest ${OTHER}`, `accountKey ${OTHER}`, `insertItem ${OTHER}`]);
+  });
+
+  it("is not asked for when the request is refused first", async () => {
+    await capture({ kind: "note", note: "" });
+    await capture({ kind: "note", note: "x" }, { raw: "{" });
+    await upload({ contentType: "image/gif", size: 5, id: ID });
+    expect(backend.asked.filter((call) => call.startsWith("accountKey"))).toEqual([]);
+  });
+
+  it.each([
+    ["a missing main key", new ContentKeyError("missing"), "content_key"],
+    ["a main key that fails its check", new ContentKeyError("check_failed"), "content_key"],
+    ["an account key that does not open", new AccountKeyError("unwrap_failed"), "account_key"],
+  ])("refuses every save with the plain server error for %s, and stores nothing", async (_name, error, outcome) => {
+    backend.keyFails(error);
+    uploaded();
+    for (const send of [
+      () => capture({ kind: "note", note: "x", id: OTHER_ID }),
+      () => capture({ kind: "image", contentType: "image/png", id: ID }),
+      () => upload({ contentType: "image/png", size: 5, id: OTHER_ID }),
+    ]) {
+      await expectRefused(await send(), 500, "server_error");
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome });
+    }
+    expect(backend.storedPaths).toEqual([]);
+    // Nothing was looked up or stored after the key was refused.
+    expect(backend.asked.filter((call) => !/^(takeRequest|accountKey) /.test(call))).toEqual([]);
+    // The log names the outcome only: nothing of the setting or the error.
+    for (const line of lines) expect(line).not.toMatch(/CONTENT_KEY|missing|check_failed|unwrap_failed/);
+  });
+
+  it("answers a token revoked while its key was asked for as every refused token, on an upload too", async () => {
+    deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
+    backend.keyFails(new CaptureRefused("unauthorized"));
+    await expectRefused(await capture({ kind: "note", note: "x" }, { headers: { origin: null } }), 401, "unauthorized");
+    await expectRefused(await upload({ contentType: "image/png", size: 5 }, { headers: { origin: null } }), 401, "unauthorized");
+    expect(backend.storedPaths).toEqual([]);
   });
 });
 

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { AccountKeyError, bytesForDatabase, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey } from "@/lib/crypto";
 import { requestLimitOrReport, verdictOfWait, type RequestLimit } from "@/lib/limits/requests";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -21,11 +22,17 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, fileSpaceOf, s
 // `verify_capture_token` also counts the request against its owner's capture
 // limits (USE-116), in the same call, for that one user.
 //
+// The owner's content key (USE-134) comes from `token_account_key`, which is
+// given the token's hash and a new wrapped key, and no user id: the database
+// finds the owner from a live token, keeps the first key the owner was ever
+// offered, and returns that one. The service key can reach no other account's
+// key, and cannot read the table at all.
+//
 // The client never leaves this module, and the context offers these things
 // only: insert one item, store one image, look one file up, ask whether
-// an id is one of the owner's deleted items, and read the owner's space used
-// and its limit (two numbers, USE-101). It cannot read item content, list,
-// change or delete anything.
+// an id is one of the owner's deleted items, read the owner's space used
+// and its limit (two numbers, USE-101), and the owner's content key. It
+// cannot read item content, list, change or delete anything.
 
 // The same as the 50 new items a day every account may add however it saves
 // (USE-102), sized for many accounts: the owner's decision of 9 December 2026
@@ -142,6 +149,24 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
 
     // Counted already, when the token was looked up.
     takeRequest: async () => verdict,
+
+    async accountKey() {
+      // A wrong main key makes nothing, and asks the database nothing.
+      requireMainKey();
+      const candidate = newWrappedCandidate(userId);
+      const { data, error } = await client
+        .rpc("token_account_key", { p_token_hash: tokenHash, p_kek_id: candidate.kekId, p_wrapped: bytesForDatabase(candidate.wrapped) })
+        .abortSignal(AbortSignal.timeout(timeoutMs));
+      if (error) throw new CaptureBackendError("key");
+      const found: unknown = Array.isArray(data) ? data[0] : data;
+      // No row: the token was revoked after the request was let in.
+      if (found === undefined || found === null) throw new CaptureRefused("unauthorized");
+      const row = keyRowFromDatabase(found);
+      if (!row) throw new AccountKeyError("malformed_row");
+      // The owner's id binds the wrap, so a key the database found for
+      // anyone else would not open here.
+      return openAccountKey(userId, row);
+    },
 
     async insertItem(row) {
       // The handler refuses a token request that names an import before this

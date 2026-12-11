@@ -1,0 +1,278 @@
+// Makes the content main key (USE-134, README "The content key"). An owner's
+// tool, run by hand on the owner's own computer. Never imported by the app,
+// which only reads the key (src/lib/crypto/main-key.ts).
+//
+//   pnpm content-key:new --out ~/tuckaway-content-key.txt [--id k1]
+//     A new key, written with its check value to a new file outside the
+//     repository, readable by you only. Prints the file's path and the check
+//     value, never the key.
+//
+//   pnpm content-key:new --made-up --out .env.local
+//     A made-up key with the id k0, for `pnpm dev` on this computer. Fills in
+//     the two empty lines that .env.example has, or adds them. Production
+//     refuses a k0 key.
+//
+//   pnpm content-key:check
+//     Reads CONTENT_KEY and CONTENT_KEY_CHECK from the shell and prints only
+//     "match" or "no match", for checking a copy of the key against the check
+//     value set on Vercel.
+//
+// The formats are the app's, written again here because the app's own module
+// runs on the server only. src/lib/crypto/main-key.test.ts opens what this
+// makes with the app's code.
+
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { closeSync, existsSync, fchmodSync, ftruncateSync, openSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const MADE_UP_ID = "k0";
+const ID = /^k[0-9]{1,3}$/;
+const KEY = /^(k[0-9]{1,3})\.([A-Za-z0-9_-]{43})$/;
+const CHECK = /^(k[0-9]{1,3})\.([A-Za-z0-9_-]+)$/;
+const CHECK_TEXT = "tuckaway content key check 1";
+const KEY_NAME = "CONTENT_KEY";
+const CHECK_NAME = "CONTENT_KEY_CHECK";
+const ROOT = path.resolve(import.meta.dirname, "..");
+const USAGE = [
+  "Usage: pnpm content-key:new --out <file outside the repository> [--id k1]",
+  "       pnpm content-key:new --made-up --out .env.local",
+  "       pnpm content-key:check",
+].join("\n");
+
+const checkAad = (id) => Buffer.from(`tuckaway:1:content-key-check:${id}`, "utf8");
+
+function sealCheck(key, id) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+  cipher.setAAD(checkAad(id));
+  const body = Buffer.concat([cipher.update(CHECK_TEXT, "utf8"), cipher.final()]);
+  return Buffer.concat([Buffer.of(1), nonce, cipher.getAuthTag(), body]);
+}
+
+/** A new main key with this id, and its check value, as the two settings' values. */
+export function makeContentKey(id = "k1") {
+  if (!ID.test(id)) throw new Error("A key id is k and one to three digits, such as k1.");
+  const key = randomBytes(32);
+  try {
+    return { key: `${id}.${key.toString("base64url")}`, check: `${id}.${sealCheck(key, id).toString("base64url")}` };
+  } finally {
+    key.fill(0);
+  }
+}
+
+/** A made-up key, for `pnpm dev` and the tests. */
+export function madeUpContentKey() {
+  return makeContentKey(MADE_UP_ID);
+}
+
+/** Whether the check value was made with this key. Anything malformed is no match. */
+export function keyMatchesCheck(keyText, checkText) {
+  const key = KEY.exec((keyText ?? "").trim());
+  const check = CHECK.exec((checkText ?? "").trim());
+  if (!key || !check || key[1] !== check[1]) return false;
+  const bytes = Buffer.from(key[2], "base64url");
+  const sealed = Buffer.from(check[2], "base64url");
+  try {
+    if (bytes.length !== 32 || bytes.toString("base64url") !== key[2] || sealed.toString("base64url") !== check[2]) return false;
+    if (sealed.length < 29 || sealed[0] !== 1) return false;
+    const decipher = createDecipheriv("aes-256-gcm", bytes, sealed.subarray(1, 13), { authTagLength: 16 });
+    decipher.setAAD(checkAad(key[1]));
+    decipher.setAuthTag(sealed.subarray(13, 29));
+    return Buffer.concat([decipher.update(sealed.subarray(29)), decipher.final()]).toString("utf8") === CHECK_TEXT;
+  } catch {
+    return false;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/** The key's text in blocks of four, for copying onto paper. */
+export function paperBlocks(keyText) {
+  const [id, encoded] = keyText.split(".");
+  return `${id}. ${encoded.match(/.{1,4}/g).join(" ")}`;
+}
+
+class Refused extends Error {}
+
+/**
+ * A folder's path as the system gives it: links followed and, on a disk that
+ * ignores case such as macOS's default, each name spelt as stored. The
+ * JavaScript realpathSync keeps the capitals as they were typed.
+ */
+const canonical = (folder) => realpathSync.native(folder);
+
+/** Where a path really is, its folder's links followed. The folder must exist. */
+function realTarget(target) {
+  const absolute = path.resolve(target);
+  let folder;
+  try {
+    folder = canonical(path.dirname(absolute));
+  } catch {
+    throw new Refused(`The folder for ${absolute} does not exist.`);
+  }
+  return path.join(folder, path.basename(absolute));
+}
+
+/** Whether `at` is the same folder on disk. A path that cannot be looked at is not. */
+function isFolder(at, folder) {
+  try {
+    const found = statSync(at, { bigint: true });
+    return found.dev === folder.dev && found.ino === folder.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a path is the repository's folder or inside it. Decided by what the
+ * disk holds, not by how the path is written: the path and each folder above
+ * it are compared with the repository's folder by device and inode, so other
+ * capitals, another Unicode form, a link or a second mount of the folder are
+ * all still inside. A folder that cannot be looked at cannot be written
+ * beneath either.
+ */
+export function insideRepository(resolved, root = ROOT) {
+  const repository = statSync(root, { bigint: true });
+  for (let at = path.resolve(resolved); ; at = path.dirname(at)) {
+    if (isFolder(at, repository)) return true;
+    if (path.dirname(at) === at) return false;
+  }
+}
+
+/** Write a new file that only its owner can read. Never over a file that is there. */
+function writeNew(file, text) {
+  let fd;
+  try {
+    fd = openSync(file, "wx", 0o600);
+  } catch (error) {
+    if (error?.code === "EEXIST") throw new Refused(`${file} is already there. Choose another name; this never writes over a file.`);
+    throw new Refused(`${file} could not be created.`);
+  }
+  try {
+    fchmodSync(fd, 0o600);
+    writeSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** .env.local with the two settings filled in. Only empty or missing lines are filled. */
+export function fillIn(text, values) {
+  const lines = text.split("\n");
+  for (const name of Object.keys(values)) {
+    const found = lines.flatMap((line, index) => (line.startsWith(`${name}=`) ? [index] : []));
+    if (found.length > 1) throw new Refused(`.env.local sets ${name} more than once. Remove all but one, then run this again.`);
+    if (found.length === 1 && lines[found[0]].slice(name.length + 1).trim() !== "") {
+      throw new Refused(`.env.local already holds ${name}. This never replaces a key: empty that line first if you mean to.`);
+    }
+  }
+  for (const [name, value] of Object.entries(values)) {
+    const index = lines.findIndex((line) => line.startsWith(`${name}=`));
+    if (index >= 0) lines[index] = `${name}=${value}`;
+    else {
+      if (lines.at(-1) === "") lines.pop();
+      lines.push(`${name}=${value}`, "");
+    }
+  }
+  return lines.join("\n");
+}
+
+function keyFile(made, date) {
+  return [
+    `# Tuckaway content key, made ${date}. This file holds the main key: keep it secret.`,
+    "# Copy both lines into your password manager, and onto paper or an offline drive,",
+    "# next to the backup key. Losing every copy of CONTENT_KEY loses every saved item",
+    "# for good, backups included: nobody can recover it. Then delete this file",
+    '# (README, "The content key").',
+    `${KEY_NAME}=${made.key}`,
+    `${CHECK_NAME}=${made.check}`,
+    "",
+    "# For paper, the same key in blocks of four. The spaces are not part of it.",
+    "# Capitals and small letters differ, and - and _ are part of the key.",
+    `# ${paperBlocks(made.key)}`,
+    "",
+  ].join("\n");
+}
+
+function parseArgs(argv) {
+  const [command, ...rest] = argv;
+  const options = { command, out: null, id: null, madeUp: false };
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i];
+    if (arg === "--made-up") options.madeUp = true;
+    else if (arg === "--out" && i + 1 < rest.length) options.out = rest[(i += 1)];
+    else if (arg === "--id" && i + 1 < rest.length) options.id = rest[(i += 1)];
+    else throw new Refused(USAGE);
+  }
+  return options;
+}
+
+function makeNew(options, { log, root, now }) {
+  if (!options.out) throw new Refused(USAGE);
+  const target = realTarget(options.out);
+  const date = now().toISOString().slice(0, 10);
+  if (options.madeUp) {
+    if (options.id !== null) throw new Refused("A made-up key always has the id k0.");
+    const made = madeUpContentKey();
+    const envLocal = path.join(canonical(root), ".env.local");
+    if (target === envLocal && existsSync(target)) {
+      rewrite(target, fillIn(readFileSync(target, "utf8"), { [KEY_NAME]: made.key, [CHECK_NAME]: made.check }));
+    } else {
+      if (target !== envLocal && insideRepository(target, root)) throw new Refused("A made-up key goes into .env.local, or a file outside the repository.");
+      writeNew(target, [`# A made-up content key, for this computer only (${date}). Production refuses it.`, `${KEY_NAME}=${made.key}`, `${CHECK_NAME}=${made.check}`, ""].join("\n"));
+    }
+    log(`Wrote a made-up content key (id k0) to ${target}. Production refuses it.`);
+    return;
+  }
+  const id = options.id ?? "k1";
+  if (id === MADE_UP_ID) throw new Refused("k0 is for made-up keys. Leave --id out for k1.");
+  if (!ID.test(id)) throw new Refused("A key id is k and one to three digits, such as k1.");
+  if (insideRepository(target, root)) throw new Refused("The key must not be written inside the repository, where it could be committed. Choose a file in your home folder.");
+  const made = makeContentKey(id);
+  writeNew(target, keyFile(made, date));
+  log(`Wrote ${target}, readable by you only. It holds CONTENT_KEY, which this command never shows.`);
+  log('Next: README, "The content key", step 2. The check value, which is not secret:');
+  log(`${CHECK_NAME}=${made.check}`);
+}
+
+/** Replace a file's text in place, and make it readable by its owner only. */
+function rewrite(file, text) {
+  const fd = openSync(file, "r+");
+  try {
+    fchmodSync(fd, 0o600);
+    ftruncateSync(fd, 0);
+    writeSync(fd, text, 0);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Returns the exit code.
+ * @param {string[]} [argv]
+ * @param {{ log?: (line: string) => void, error?: (line: string) => void, env?: Record<string, string | undefined>, root?: string, now?: () => Date }} [options]
+ */
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, env = process.env, root = ROOT, now = () => new Date() } = {}) {
+  try {
+    const options = parseArgs(argv);
+    if (options.command === "new") {
+      makeNew(options, { log, root, now });
+      return 0;
+    }
+    if (options.command === "check" && !options.out && !options.id && !options.madeUp) {
+      const match = keyMatchesCheck(env[KEY_NAME], env[CHECK_NAME]);
+      log(match ? "match" : "no match");
+      return match ? 0 : 1;
+    }
+    throw new Refused(USAGE);
+  } catch (caught) {
+    if (!(caught instanceof Refused)) throw caught;
+    error(caught.message);
+    return 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = main();
+}
