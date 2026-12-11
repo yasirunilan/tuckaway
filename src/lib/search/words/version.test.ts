@@ -23,7 +23,8 @@ import { TOKENIZER_VERSION } from "./version";
  * USE-138 cuts again the rows of every older version. versions.txt holds the
  * same lines, so that changing one here alone fails, and CI's secret scan
  * job fails a change to a line of versions.txt that main already has
- * (scripts/ci-plan.test.ts tests that step).
+ * (scripts/ci-plan.test.ts tests that step, and runs it against origin/main
+ * in `pnpm check`).
  */
 const VERSIONS: readonly { version: number; digest: string }[] = [
   { version: 1, digest: "e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae" },

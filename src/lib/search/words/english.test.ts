@@ -4,7 +4,7 @@ import { tsvectorBoundaryTexts, tsvectorLimitTexts } from "../../../../tests/fix
 import { lexemeSet, toLexemes, tsvectorBytes, TsvectorTooLong } from "./english";
 
 /** The Kelvin sign, a letter of 3 bytes whose lower case, "k", takes 1. */
-const KELVIN = "K";
+const KELVIN = "\u212a";
 
 // Each of these is what to_tsvector('english', …) gives in Postgres 17.
 describe("toLexemes", () => {

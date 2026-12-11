@@ -22,6 +22,8 @@ pnpm test:db   # cross-account isolation tests; needs `pnpm db:start`
 pnpm build && pnpm test:built   # security headers on every reply of the built app; needs `pnpm db:start`
 ```
 
+`pnpm check` compares the word cutter's `versions.txt` with `origin/main`, as CI does with a pull request's base, so run `git fetch origin main` first (README, "Checks").
+
 About once a week, Supabase CLI 3 suggests switching `supabase/config.toml` to its experimental local stack, and asks coding agents to offer that switch. Don't take it or offer it: CI and the tests rely on the fixed ports in `config.toml`.
 
 **Page tests.** A file named `*.page.test.ts` runs on a simulated page (happy-dom), where a test can mount a component, press and type as a person does, and see where focus is. `docs/ARCHITECTURE.md`, "How behaviour is tested", says what belongs there and what stays a check by hand. `tests/page-setup.ts` prepares each file:
