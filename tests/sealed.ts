@@ -3,8 +3,8 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } f
 // The sealed format and word fingerprints, written again for tests from
 // docs/ARCHITECTURE.md ("Content keys", "Word search on fingerprints")
 // without the app's own module (USE-136), so a test can plant sealed rows
-// the way USE-137 will write them, and a mistake in the
-// app's code is not repeated in the values it is tested with. Every key here
+// the way the app writes them, and a mistake in the app's code is not
+// repeated in the values it is tested with. Every key here
 // is made up, in memory, for one run: the main key is the run's own made-up
 // one (tests/content-key-setup.ts), and each account key is 32 random bytes.
 // tests/sealed.test.ts checks this copy against src/lib/crypto/content.ts.
@@ -56,6 +56,11 @@ export function madeUpAccountKey(userId: string): TestAccountKey {
 export function wrapAccountKey(account: TestAccountKey, main: string | undefined = process.env.CONTENT_KEY): { kekId: string; wrapped: Buffer } {
   const { kekId, key } = mainKey(main);
   return { kekId, wrapped: sealWith(key, account.key, `tuckaway:1:account-key:${kekId}:${account.userId}`) };
+}
+
+/** The account key inside a stored row, opened with the run's main key. Throws for another account's. */
+export function unwrapAccountKey(userId: string, { kekId, wrapped }: { kekId: string; wrapped: Uint8Array }): TestAccountKey {
+  return { userId, key: openWith(mainKey(process.env.CONTENT_KEY).key, wrapped, `tuckaway:1:account-key:${kekId}:${userId}`) };
 }
 
 function contentKey(account: TestAccountKey): Buffer {

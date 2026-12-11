@@ -15,6 +15,7 @@ import { runWorker } from "@/lib/worker/run";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { completeArgs } from "./queue-helpers";
 
 // USE-54: turning "Don't analyze new items" on also stops items still
 // waiting, the rest of an import in progress, and "Try again" (threats 103
@@ -672,11 +673,8 @@ describe("races with a second connection (threat 125)", () => {
     await setSetting(a, true);
     expect(await itemRow(note)).toMatchObject({ status: "ready", skip_ai: true });
     expect((await jobRows(note))[0]).toMatchObject({ status: "running", lock_token: job!.lock_token });
-    const stored = await admin.rpc("complete_enrich_job", {
-      p_job_id: job!.job_id, p_user_id: a.id, p_lock_token: job!.lock_token, p_store_content: true, p_title: "t", p_summary: "s", p_item_type: "note", p_tags: [], p_extracted_text: null,
-      p_model: "test/describe", p_embedding: [0.6, 0.8], p_embedding_model: "test/embed", p_ai_input_tokens: 1, p_ai_output_tokens: 1, p_embedding_tokens: 1,
-    });
-    expect(stored.data).toBe(true);
+    const stored = await admin.rpc("complete_enrich_job", completeArgs(job!));
+    expect(stored.data).toBe("done");
     expect(await itemRow(note)).toMatchObject({ status: "ready", skip_ai: true });
     expect(await contentCount(note)).toEqual({ content: 0, vectors: 0 });
     expect((await jobRows(note))[0]).toMatchObject({ status: "done" });

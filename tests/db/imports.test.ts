@@ -163,7 +163,7 @@ const name = (job: Claimed, notes: string[]) => (notes.includes(job.item_id) ? "
 
 async function finish(jobs: Claimed[]) {
   for (const job of jobs) {
-    const { error } = await admin.rpc("complete_enrich_job", completeArgs(job, { p_embedding: null, p_embedding_model: null, p_item_type: "image" }));
+    const { error } = await admin.rpc("complete_enrich_job", completeArgs(job, { p_embedding: null, p_embedding_model: null }));
     if (error) throw new Error(`complete: ${error.message}`);
   }
 }

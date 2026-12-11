@@ -1,4 +1,5 @@
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { ContentKeyError, requireMainKey } from "@/lib/crypto";
 
 import { isUuid } from "./cursor";
 import { check, MESSAGES as ITEM_MESSAGES, NO_STORE, type ItemEditDeps, type Who } from "./detail-handlers";
@@ -71,6 +72,9 @@ async function analyze(request: Request, id: unknown, deps: ItemEditDeps): Promi
       log("not_found");
       return refuse(404, "not_found");
     }
+    // With the main key refused the item could not be described, so nothing
+    // is queued or counted (USE-137).
+    requireMainKey();
     const answer = await askDatabase(checked.who.supabase, id);
     switch (answer) {
       case "not_found":
@@ -97,9 +101,9 @@ async function analyze(request: Request, id: unknown, deps: ItemEditDeps): Promi
     // `owner` lets the page check, once more, that the reply is for the
     // account it is showing. It is the caller's own id and nothing else.
     return Response.json({ result: answer, owner: checked.who.userId }, { status: 200, headers: NO_STORE });
-  } catch {
+  } catch (error) {
     // The error is not logged: a database error can quote a row.
-    log("server_error");
+    log(error instanceof ContentKeyError ? "content_key" : "server_error");
     return refuse(500, "server_error");
   }
 }

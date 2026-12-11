@@ -4,7 +4,7 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { addNote, claim, completeArgs, deleteNotes, type Claimed } from "./queue-helpers";
+import { addNote, claim, completeArgs, completeIn, deleteNotes, type Claimed } from "./queue-helpers";
 
 // claim_jobs must be fair between users across claims, not only inside one
 // batch. The rule: at the same position in each user's own queue, the user
@@ -57,7 +57,7 @@ async function addNotes(user: TestUser, count: number, secondsAgo: number) {
 async function finish(jobs: Claimed[]) {
   for (const job of jobs) {
     const { data, error } = await admin.rpc("complete_enrich_job", completeArgs(job, { p_embedding: null, p_embedding_model: null }));
-    if (error || data !== true) throw new Error("complete failed");
+    if (error || data !== "done") throw new Error("complete failed");
   }
 }
 
@@ -212,7 +212,7 @@ async function txNote(tx: Tx, user: TestUser, secondsAgo = 0) {
 async function txServe(tx: Tx): Promise<string> {
   const jobs = await tx`select * from public.claim_jobs(1, 1000000, 1000, 300, array['note'])`;
   for (const job of jobs) {
-    await tx`select public.complete_enrich_job(${job.job_id}, ${job.user_id}, ${job.lock_token}, false, null, null, null, null, null, null, null, null, 0, 0, 0)`;
+    await completeIn(tx, completeArgs(job as unknown as Claimed, { p_store_content: false, p_embedding: null, p_embedding_model: null }));
   }
   return jobs.map((job) => name(job.user_id)).join("");
 }

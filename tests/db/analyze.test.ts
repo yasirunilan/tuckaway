@@ -18,6 +18,8 @@ import { runWorker } from "@/lib/worker/run";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { correctAs, openedContent, openedFinalUrl } from "./opened";
+import { completeArgs } from "./queue-helpers";
 
 // USE-61: "Analyze this" on a single item that was not analyzed (threat 188).
 // The database function `analyze_item`, called the way the app calls it (the
@@ -465,11 +467,8 @@ describe("analyze_item and a job the setting stopped while it ran", () => {
     expect(await everything(a)).toBe(before);
 
     // The worker finishes. The item was "don't analyze" when it did, so nothing is stored.
-    const { data: stored } = await admin.rpc("complete_enrich_job", {
-      p_job_id: running.jobId, p_user_id: a.id, p_lock_token: running.lockToken, p_store_content: true, p_title: "t", p_summary: "s", p_item_type: "note", p_tags: [], p_extracted_text: null,
-      p_model: "test/describe", p_embedding: null, p_embedding_model: null, p_ai_input_tokens: 1, p_ai_output_tokens: 1, p_embedding_tokens: 0,
-    });
-    expect(stored).toBe(true);
+    const { data: stored } = await admin.rpc("complete_enrich_job", completeArgs({ job_id: running.jobId, user_id: a.id, lock_token: running.lockToken }, { p_embedding: null, p_embedding_model: null }));
+    expect(stored).toBe("done");
     expect(await itemRow(running.itemId)).toMatchObject({ status: "ready", skip_ai: true });
 
     expect(await analyze(a, running.itemId)).toBe("queued");
@@ -593,8 +592,7 @@ describe("an analyzed item and the worker", () => {
     const id = await markedAtSave(a, "link", { source_url: saved });
     expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: true, final_url: null });
     // The owner corrects the title and tags before analyzing (decision 92: they are kept).
-    const corrected = await a.client.rpc("correct_item", { p_item_id: id, p_title: "Owner's title", p_tags_added: ["owner-tag"], p_tags_removed: null });
-    expect(corrected.data).toBe("saved");
+    expect(await correctAs(a, id, { title: "Owner's title", added: ["owner-tag"] })).toBe("saved");
     const tokensBefore = await usageTokens(a);
 
     expect(await analyze(a, id)).toBe("queued");
@@ -603,8 +601,9 @@ describe("an analyzed item and the worker", () => {
     const result = await runWorker({ queue: createQueue(admin), createAi: FAKE_AI, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger(() => {}), enrichers: { note: enrichNote, link: createLinkEnricher(web.fetchPage) } }, {});
     expect(result).toMatchObject({ claimed: 1, done: 1 });
 
-    expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: false, final_url: landing });
-    const [content] = await sql`select title, summary, tags, extracted_text, owner_title, owner_tags_added from public.item_content where item_id = ${id}`;
+    expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: false, final_url: null });
+    expect(await openedFinalUrl(id)).toBe(landing);
+    const content = (await openedContent(id))!;
     expect(content.summary).toBeTruthy();
     expect(content.title).toBeTruthy();
     expect(content.extracted_text).toContain("Landing body");

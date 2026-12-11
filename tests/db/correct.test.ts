@@ -16,14 +16,15 @@ import { OWNER_TAGS, REFUSED_TAGS } from "../tag-cases";
 import { PLAIN_TITLES, REFUSED_TITLES } from "../title-cases";
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { NOTES_ONLY } from "./queue-helpers";
-import { found, KEYWORD_ONLY } from "./search-helpers";
+import { correctAs, describeAs, foundByWords, openedContent as contentOf, readableColumnsOf, type Change } from "./opened";
+import { NO_CORRECTION, NOTES_ONLY, SEALED_SHAPE } from "./queue-helpers";
 import { totp } from "./totp";
 
-// Correcting an item's title and tags (USE-50): the database function
-// `correct_item`, called the way the app calls it (the owner's own session
-// through the database API), the table's rules, the worker's narrower
-// privileges, and the route in front of it, with real session cookies.
+// Correcting an item's title and tags (USE-50), stored sealed (USE-137): the
+// route, which merges the tags and seals the values, as the owner's own
+// session calls it and with real session cookies; the database function
+// `correct_item` behind it; the table's rules; and the worker's narrower
+// privileges.
 //
 // A is the owner. B is the other account: the attacker in the cross-account
 // tests. Every cross-account test also corrects something of A's for real,
@@ -77,11 +78,15 @@ afterAll(async () => {
 const word = () =>
   `zq${Array.from({ length: 10 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("")}`;
 
-type Change = { title?: string | null; added?: string[] | null; removed?: string[] | null };
+/** A correction as the app makes it, with the account's own client: `saved`, `not_found` or `invalid`, or the reply's other code. */
+async function correct(user: Pick<TestUser, "id" | "client">, itemId: string, change: Change): Promise<string> {
+  const answer = await correctAs(user, itemId, change);
+  return /^(invalid_|no_change)/.test(answer) ? "invalid" : answer;
+}
 
-/** `correct_item` through the database API, as `client`. The answer word, or the error code. */
-async function correct(client: SupabaseClient, itemId: string, change: Change): Promise<string> {
-  const { data, error } = await client.rpc("correct_item", { p_item_id: itemId, p_title: change.title ?? null, p_tags_added: change.added ?? null, p_tags_removed: change.removed ?? null });
+/** `correct_item` itself, through the database API, as `client`: for what a caller who goes round the app can reach. */
+async function direct(client: SupabaseClient, itemId: string, args: Record<string, unknown> = {}): Promise<string> {
+  const { data, error } = await client.rpc("correct_item", { ...NO_CORRECTION, p_item_id: itemId, p_owner_title_sealed: SEALED_SHAPE, ...args });
   return error ? `error:${error.code}` : String(data);
 }
 
@@ -103,14 +108,6 @@ async function note(user: TestUser, options: Note = {}): Promise<string> {
     if (content.error) throw new Error(`note content: ${content.error.message}`);
   }
   return id;
-}
-
-/** The content row of one item, as the database's owner sees it. */
-async function contentOf(itemId: string) {
-  const [row] = await sql`select title, summary, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed, owner_changed_at, updated_at, search_text::text as search_text from public.item_content where item_id = ${itemId}`;
-  return row as
-    | { title: string | null; summary: string | null; tags: string[]; extracted_text: string | null; owner_title: string | null; owner_tags_added: string[] | null; owner_tags_removed: string[] | null; owner_changed_at: Date | null; updated_at: Date; search_text: string }
-    | undefined;
 }
 
 /** Every row of a user's that a correction could touch, as text, to prove that nothing of theirs changed. */
@@ -160,31 +157,9 @@ async function whole(response: Response) {
   return { status: response.status, body: await response.text(), headers: [...response.headers].filter(([name]) => name !== "date").sort() };
 }
 
-/** Store a description for the item the way the worker does: complete_enrich_job, as the service role. */
+/** Store a description for the item, as the worker does. */
 async function describe_(user: TestUser, itemId: string, tags: string[], title = "AI title") {
-  const lockToken = randomUUID();
-  const [job] = await sql`
-    insert into public.jobs (user_id, item_id, kind, status, attempts, locked_at, claimed_at, lock_token, run_after)
-    values (${user.id}, ${itemId}, 'enrich', 'running', 1, now(), now(), ${lockToken}, now() + interval '1 year')
-    returning id`;
-  const { data, error } = await admin.rpc("complete_enrich_job", {
-    p_job_id: job.id,
-    p_user_id: user.id,
-    p_lock_token: lockToken,
-    p_store_content: true,
-    p_title: title,
-    p_summary: "An AI summary",
-    p_item_type: "note",
-    p_tags: tags,
-    p_extracted_text: null,
-    p_model: "fake/describe",
-    p_embedding: null,
-    p_embedding_model: null,
-    p_ai_input_tokens: 0,
-    p_ai_output_tokens: 0,
-    p_embedding_tokens: 0,
-  });
-  if (error || data !== true) throw new Error(`complete_enrich_job: ${error?.code ?? data}`);
+  expect(await describeAs(user, itemId, { title, summary: "An AI summary", tags, model: "fake/describe" })).toBe(true);
 }
 
 // ---------------------------------------------------------------------------
@@ -204,19 +179,21 @@ describe("another account's items", () => {
     const before = await snapshot(b);
     const changes: Change[] = [{ title: "Forged" }, { added: ["forged"] }, { removed: ["private"] }, { title: "Forged", added: ["x"], removed: ["private"] }];
     for (const id of [...Object.values(targets), UNKNOWN]) {
-      for (const change of changes) expect(await correct(a.client, id, change), id).toBe("not_found");
+      for (const change of changes) expect(await correct(a, id, change), id).toBe("not_found");
+      // Nor round the app, whatever it says the row's stamps are.
+      for (const stamp of [null, new Date().toISOString()]) expect(await direct(a.client, id, { p_expected_updated_at: stamp })).toBe("not_found");
     }
     expect(await snapshot(b)).toBe(before);
     // The same call works on A's own item, so the refusals above mean something.
     const own = await note(a);
-    expect(await correct(a.client, own, { title: "Mine" })).toBe("saved");
+    expect(await correct(a, own, { title: "Mine" })).toBe("saved");
     expect((await contentOf(own))?.owner_title).toBe("Mine");
   });
 
   it("refuses extra arguments that would name a user or another field, and changes nothing", async () => {
     const before = await snapshot(b);
     for (const extra of [{ user_id: b.id }, { p_user_id: b.id }, { p_summary: "forged" }]) {
-      const { error } = await a.client.rpc("correct_item", { p_item_id: b.itemId, p_title: "Forged", p_tags_added: null, p_tags_removed: null, ...extra });
+      const { error } = await a.client.rpc("correct_item", { ...NO_CORRECTION, p_item_id: b.itemId, ...extra });
       expect(error).not.toBeNull();
     }
     expect(await snapshot(b)).toBe(before);
@@ -242,10 +219,10 @@ describe("another account's items", () => {
 
   it("is out of reach of a signed-out visitor and of the service key, which may still write the AI's columns only", async () => {
     const before = await snapshot(b);
-    expect((await anon.rpc("correct_item", { p_item_id: b.itemId, p_title: "Forged", p_tags_added: null, p_tags_removed: null })).error).not.toBeNull();
-    expect((await admin.rpc("correct_item", { p_item_id: b.itemId, p_title: "Forged", p_tags_added: null, p_tags_removed: null })).error).not.toBeNull();
-    for (const column of ["owner_title", "owner_tags_added", "owner_tags_removed", "owner_changed_at"]) {
-      const value = column.startsWith("owner_tags") ? ["forged"] : column === "owner_changed_at" ? new Date().toISOString() : "forged";
+    expect(await direct(anon, b.itemId)).toBe("error:42501");
+    expect(await direct(admin, b.itemId)).toBe("error:42501");
+    for (const column of ["owner_title", "owner_tags_added", "owner_tags_removed", "owner_changed_at", "owner_title_sealed", "owner_tags_added_sealed", "owner_tags_removed_sealed"]) {
+      const value = column.endsWith("_sealed") ? SEALED_SHAPE : column.startsWith("owner_tags") ? ["forged"] : column === "owner_changed_at" ? new Date().toISOString() : "forged";
       expect((await admin.from("item_content").update({ [column]: value }).eq("item_id", b.itemId)).error?.code, column).toBe("42501");
       const fresh = await note(b);
       expect((await admin.from("item_content").insert({ item_id: fresh, user_id: b.id, [column]: value })).error?.code, column).toBe("42501");
@@ -290,12 +267,12 @@ describe("another account's items", () => {
     const secretTitle = word();
     const secretTag = word();
     const bItem = await note(b, { content: { title: "B title" } });
-    expect(await correct(b.client, bItem, { title: `B ${secretTitle}`, added: [secretTag] })).toBe("saved");
+    expect(await correct(b, bItem, { title: `B ${secretTitle}`, added: [secretTag] })).toBe("saved");
     // B finds it, so A's empty answers below mean something.
-    expect((await found(b.client, secretTitle)).map((hit) => hit.id)).toEqual([bItem]);
-    expect((await found(b.client, secretTag)).map((hit) => hit.id)).toEqual([bItem]);
-    expect(await found(a.client, secretTitle)).toEqual([]);
-    expect(await found(a.client, secretTag)).toEqual([]);
+    expect((await foundByWords(b, secretTitle)).map((hit) => hit.id)).toEqual([bItem]);
+    expect((await foundByWords(b, secretTag)).map((hit) => hit.id)).toEqual([bItem]);
+    expect(await foundByWords(a, secretTitle)).toEqual([]);
+    expect(await foundByWords(a, secretTag)).toEqual([]);
     const home = await listItems(a.client, a.id, null, 200);
     expect(JSON.stringify(home)).not.toMatch(new RegExp(`${secretTitle}|${secretTag}`));
     expect((await ask("GET", a, bItem)).status).toBe(404);
@@ -359,7 +336,7 @@ describe("another account's items", () => {
     const stale = clientWithToken(token);
     expect((await stale.auth.admin.signOut(token, "local")).error).toBeNull();
     const before = await snapshot(a);
-    expect(await correct(stale, own, { title: "After" })).toBe("error:session_ended");
+    expect(await direct(stale, own)).toBe("error:session_ended");
     expect((await ask("PATCH", a, own, { jar: copy, body: { title: "After" } })).status).toBe(401);
     expect(await snapshot(a)).toBe(before);
   });
@@ -374,17 +351,19 @@ describe("the owner's corrections", () => {
     const ai = { title: "AI title", summary: "AI summary", tags: ["one", "two"], extracted_text: "AI text" };
     const id = await note(a, { content: ai });
     const before = await contentOf(id);
-    expect(await correct(a.client, id, { title: "Mine" })).toBe("saved");
+    expect(await correct(a, id, { title: "Mine" })).toBe("saved");
     let row = await contentOf(id);
     expect(row).toMatchObject({ ...ai, owner_title: "Mine", owner_tags_added: null, owner_tags_removed: null });
-    expect(row?.owner_changed_at).toBeInstanceOf(Date);
+    expect(row?.owner_changed_at).toEqual(expect.any(String));
+    // Nothing the owner wrote is stored readable (threat 217).
+    expect(await readableColumnsOf(id)).toEqual(["title", "summary", "tags", "extracted_text"]);
     // updated_at means "the AI last wrote here": a correction does not move it.
     expect(row?.updated_at).toEqual(before?.updated_at);
-    expect(await correct(a.client, id, { added: ["three"], removed: ["one"] })).toBe("saved");
+    expect(await correct(a, id, { added: ["three"], removed: ["one"] })).toBe("saved");
     row = await contentOf(id);
     expect(row).toMatchObject({ ...ai, owner_title: "Mine", owner_tags_added: ["three"], owner_tags_removed: ["one"] });
     expect(await shown(a, id)).toMatchObject({ title: "Mine", tags: ["two", "three"], titleChanged: true, tagsChanged: true });
-    expect(await correct(a.client, id, { removed: ["two", "three"] })).toBe("saved");
+    expect(await correct(a, id, { removed: ["two", "three"] })).toBe("saved");
     expect(await contentOf(id)).toMatchObject({ owner_tags_added: [], owner_tags_removed: ["two", "three", "one"] });
     expect(await shown(a, id)).toMatchObject({ tags: [], tagsChanged: true });
     expect((await contentOf(id))?.updated_at).toEqual(before?.updated_at);
@@ -392,7 +371,7 @@ describe("the owner's corrections", () => {
 
   it("gives an item that was never described a content row of the owner's columns only", async () => {
     const id = await note(a, { status: "pending" });
-    expect(await correct(a.client, id, { title: "Named", added: ["mine"] })).toBe("saved");
+    expect(await correct(a, id, { title: "Named", added: ["mine"] })).toBe("saved");
     expect(await contentOf(id)).toMatchObject({ title: null, summary: null, tags: [], extracted_text: null, owner_title: "Named", owner_tags_added: ["mine"], owner_tags_removed: [] });
     expect(await shown(a, id)).toMatchObject({ title: "Named", tags: ["mine"] });
   });
@@ -402,10 +381,10 @@ describe("the owner's corrections", () => {
     // The sheet opened on a pending item with no tags; the owner adds one.
     // Meanwhile the item is described.
     await describe_(a, id, ["ai one", "ai two"]);
-    expect(await correct(a.client, id, { added: ["mine"] })).toBe("saved");
+    expect(await correct(a, id, { added: ["mine"] })).toBe("saved");
     expect((await shown(a, id))?.tags).toEqual(["ai one", "ai two", "mine"]);
     // Two tabs: one removes an AI tag, the other adds a tag.
-    const [first, second] = await Promise.all([correct(a.client, id, { removed: ["ai one"] }), correct(a.client, id, { added: ["other tab"] })]);
+    const [first, second] = await Promise.all([correct(a, id, { removed: ["ai one"] }), correct(a, id, { added: ["other tab"] })]);
     expect([first, second]).toEqual(["saved", "saved"]);
     expect((await shown(a, id))?.tags).toEqual(["ai two", "mine", "other tab"]);
   });
@@ -413,24 +392,25 @@ describe("the owner's corrections", () => {
   it("stores the same thing when the same save is sent twice", async () => {
     const id = await note(a, { content: { title: "T", tags: ["x", "y"] } });
     const change = { title: "Twice", added: ["z"], removed: ["x"] };
-    expect(await correct(a.client, id, change)).toBe("saved");
+    expect(await correct(a, id, change)).toBe("saved");
     const once = await contentOf(id);
-    expect(await correct(a.client, id, change)).toBe("saved");
+    expect(await correct(a, id, change)).toBe("saved");
     const twice = await contentOf(id);
     expect({ ...twice, owner_changed_at: null }).toEqual({ ...once, owner_changed_at: null });
   });
 
   it("adds a removed tag back, and removes an added one", async () => {
     const id = await note(a, { content: { title: "T", tags: ["x"] } });
-    expect(await correct(a.client, id, { removed: ["x"], added: ["mine"] })).toBe("saved");
-    expect(await correct(a.client, id, { added: ["x"], removed: ["mine"] })).toBe("saved");
+    expect(await correct(a, id, { removed: ["x"], added: ["mine"] })).toBe("saved");
+    expect(await correct(a, id, { added: ["x"], removed: ["mine"] })).toBe("saved");
     expect(await contentOf(id)).toMatchObject({ owner_tags_added: ["x"], owner_tags_removed: ["mine"] });
     expect((await shown(a, id))?.tags).toEqual(["x"]);
   });
 
   it("keeps the owner's title and tags through a later description: the AI's new tags join, a removed one stays removed", async () => {
-    const id = await note(a, { content: { title: "AI first", tags: ["old", "gone"] } });
-    expect(await correct(a.client, id, { title: "Mine", added: ["kept"], removed: ["gone"] })).toBe("saved");
+    const id = await note(a);
+    await describe_(a, id, ["old", "gone"], "AI first");
+    expect(await correct(a, id, { title: "Mine", added: ["kept"], removed: ["gone"] })).toBe("saved");
     await describe_(a, id, ["gone", "new"], "AI second");
     expect(await contentOf(id)).toMatchObject({ title: "AI second", tags: ["gone", "new"], owner_title: "Mine", owner_tags_added: ["kept"], owner_tags_removed: ["gone"] });
     expect(await shown(a, id)).toMatchObject({ title: "Mine", tags: ["new", "kept"] });
@@ -438,7 +418,7 @@ describe("the owner's corrections", () => {
 
   it("keeps the newest 40 removals and forgets the oldest", async () => {
     const id = await note(a, { content: { title: "T", tags: [] } });
-    for (let at = 0; at < 41; at += 1) expect(await correct(a.client, id, { removed: [`r${at}`] })).toBe("saved");
+    for (let at = 0; at < 41; at += 1) expect(await correct(a, id, { removed: [`r${at}`] })).toBe("saved");
     const removed = (await contentOf(id))?.owner_tags_removed ?? [];
     expect(removed).toHaveLength(40);
     expect(removed[0]).toBe("r40");
@@ -448,24 +428,24 @@ describe("the owner's corrections", () => {
   it("refuses a 21st added tag of the owner's, a tag in both lists and a change of nothing, writing nothing", async () => {
     const id = await note(a, { content: { title: "T", tags: [] } });
     const twenty = Array.from({ length: 20 }, (_, at) => `t${at}`);
-    expect(await correct(a.client, id, { added: twenty })).toBe("saved");
+    expect(await correct(a, id, { added: twenty })).toBe("saved");
     const before = await contentOf(id);
-    expect(await correct(a.client, id, { added: ["one more"] })).toBe("invalid");
-    expect(await correct(a.client, id, { added: ["x"], removed: ["x"] })).toBe("invalid");
-    expect(await correct(a.client, id, {})).toBe("invalid");
-    expect(await correct(a.client, id, { added: [], removed: [] })).toBe("invalid");
+    expect(await correct(a, id, { added: ["one more"] })).toBe("invalid");
+    expect(await correct(a, id, { added: ["x"], removed: ["x"] })).toBe("invalid");
+    expect(await correct(a, id, {})).toBe("invalid");
+    expect(await correct(a, id, { added: [], removed: [] })).toBe("invalid");
     expect(await contentOf(id)).toEqual(before);
     // Removing one makes room again.
-    expect(await correct(a.client, id, { added: ["one more"], removed: ["t0"] })).toBe("saved");
+    expect(await correct(a, id, { added: ["one more"], removed: ["t0"] })).toBe("saved");
   });
 
-  it("refuses a tag with an accent typed as a separate mark when it is sent straight to the database", async () => {
+  it("refuses a tag with an accent typed as a separate mark", async () => {
     const id = await note(a, { content: { title: "T", tags: [] } });
-    expect(await correct(a.client, id, { added: [`cafe${c(0x301)}`] })).toBe("invalid");
-    expect(await correct(a.client, id, { added: [`caf${c(0xe9)}`] })).toBe("saved");
+    expect(await correct(a, id, { added: [`cafe${c(0x301)}`] })).toBe("invalid");
+    expect(await correct(a, id, { added: [`caf${c(0xe9)}`] })).toBe("saved");
   });
 
-  it("refuses malformed lists without raising: two dimensions, nulls, repeats and over-long values", async () => {
+  it("refuses repeats and over-long values, writing nothing", async () => {
     const id = await note(a, { content: { title: "T", tags: [] } });
     const before = await contentOf(id);
     const cases: Change[] = [
@@ -476,19 +456,149 @@ describe("the owner's corrections", () => {
       { title: "x".repeat(201) },
       { title: "" },
     ];
-    for (const change of cases) expect(await correct(a.client, id, change), JSON.stringify(change)).toBe("invalid");
-    // Two dimensions and nulls, through the API as raw JSON.
-    for (const added of [
-      [
-        ["a", "b"],
-        ["c", "d"],
-      ],
-      ["a", null],
-    ]) {
-      const { data, error } = await a.client.rpc("correct_item", { p_item_id: id, p_title: null, p_tags_added: added, p_tags_removed: null });
-      expect(error ? `error:${error.code}` : data, JSON.stringify(added)).toBe("invalid");
-    }
+    for (const change of cases) expect(await correct(a, id, change), JSON.stringify(change)).toBe("invalid");
     expect(await contentOf(id)).toEqual(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// correct_item itself, for a caller who goes round the app
+// ---------------------------------------------------------------------------
+
+describe("correct_item (USE-137)", () => {
+  const stampsOf = async (id: string) => {
+    const { data } = await admin.from("item_content").select("updated_at, owner_changed_at").eq("item_id", id).maybeSingle();
+    return { p_expected_updated_at: data?.updated_at ?? null, p_expected_owner_changed_at: data?.owner_changed_at ?? null };
+  };
+  const bytes = (length: number, first = "01") => `\\x${first}${"ab".repeat(length - 1)}`;
+
+  it("answers invalid, never an error that would quote a value, for readable text, a value of the wrong size and a malformed list", async () => {
+    const id = await note(a);
+    const cases: Record<string, unknown>[] = [
+      { p_owner_title_sealed: "a title that anyone can read" },
+      { p_owner_tags_added_sealed: '["tags that anyone can read"]' },
+      { p_owner_tags_removed_sealed: '["tags that anyone can read"]' },
+      { p_owner_title_sealed: bytes(40, "02") },
+      { p_owner_title_sealed: bytes(28) },
+      { p_owner_title_sealed: bytes(830) },
+      { p_owner_tags_added_sealed: bytes(1691) },
+      { p_owner_tags_removed_sealed: bytes(9751) },
+      { p_head_words: Array(8193).fill(1) },
+      { p_head_words: [1, null] },
+      { p_head_words: [[1, 2], [3, 4]] },
+      { p_words_version: null },
+      { p_head_words: null },
+    ];
+    for (const args of cases) expect(await direct(a.client, id, args), Object.entries(args).map(([name, value]) => `${name} ${String(value).slice(0, 20)}`).join()).toBe("invalid");
+    expect(await contentOf(id)).toBeNull();
+    // The largest of each is taken, so the refusals above are about the size.
+    expect(await direct(a.client, id, { p_owner_title_sealed: bytes(829), p_owner_tags_added_sealed: bytes(1690), p_owner_tags_removed_sealed: bytes(9750), p_head_words: Array(8192).fill(1) })).toBe("saved");
+  });
+
+  it("writes nothing and answers changed when either stamp is not the row's, or there is a row where there was none", async () => {
+    const id = await note(a);
+    await describe_(a, id, ["ai"]);
+    expect(await correct(a, id, { title: "Mine" })).toBe("saved");
+    const now = await stampsOf(id);
+    const before = await snapshot(a);
+    // Off by the smallest step a timestamp has, too.
+    const off = (stamp: string) => stamp.replace(/\.(\d+)/, (_all, digits: string) => `.${String((Number(digits.padEnd(6, "0")) + 1) % 1_000_000).padStart(6, "0")}`);
+    for (const wrong of [{}, { ...now, p_expected_updated_at: null }, { ...now, p_expected_owner_changed_at: null }, { ...now, p_expected_updated_at: off(now.p_expected_updated_at) }, { ...now, p_expected_owner_changed_at: off(now.p_expected_owner_changed_at) }]) {
+      expect(await direct(a.client, id, wrong)).toBe("changed");
+    }
+    expect(await snapshot(a)).toBe(before);
+    expect(await direct(a.client, id, now)).toBe("saved");
+    // And stamps for a row that is not there.
+    const bare = await note(a);
+    expect(await direct(a.client, bare, now)).toBe("changed");
+    expect(await contentOf(bare)).toBeNull();
+  });
+
+  it("stores the whole owner state it is given: null clears what was there", async () => {
+    const id = await note(a);
+    expect(await correct(a, id, { title: "Mine", added: ["mine"] })).toBe("saved");
+    expect(await direct(a.client, id, { ...(await stampsOf(id)), p_owner_title_sealed: null })).toBe("saved");
+    expect(await contentOf(id)).toMatchObject({ owner_title: null, owner_tags_added: null, owner_tags_removed: null });
+  });
+
+  it("keeps the older version of the two lists' words, and leaves the text's words alone", async () => {
+    const id = await note(a);
+    await describe_(a, id, ["ai"]);
+    await sql`update public.item_content set words_version = 1, text_words = '{5,6}' where item_id = ${id}`;
+    expect(await direct(a.client, id, { ...(await stampsOf(id)), p_head_words: [9], p_words_version: 2 })).toBe("saved");
+    const [row] = await sql`select head_words, text_words, words_version from public.item_content where item_id = ${id}`;
+    expect(row).toEqual({ head_words: [9], text_words: [5, 6], words_version: 1 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A correction and a description at the same moment (threat 219)
+// ---------------------------------------------------------------------------
+
+describe("a correction and a description that cross", () => {
+  /** A's client, with `meanwhile` run once, just before the first call of `correct_item`: after the route has read the item. */
+  function interrupted(meanwhile: () => Promise<unknown>) {
+    let pending: (() => Promise<unknown>) | null = meanwhile;
+    const calls: string[] = [];
+    const client = new Proxy(a.client, {
+      get(target, name) {
+        if (name !== "rpc") return Reflect.get(target, name, target);
+        return (fn: string, args: object) => {
+          calls.push(fn);
+          if (fn !== "correct_item" || !pending) return target.rpc(fn, args);
+          const first = pending;
+          pending = null;
+          return { abortSignal: (signal: AbortSignal) => first().then(() => target.rpc(fn, args).abortSignal(signal)) };
+        };
+      },
+    });
+    return { user: { id: a.id, client }, calls };
+  }
+
+  it("a description stored between the correction's read and its write: both survive, and the words are those shown", async () => {
+    const [aiWord, ownWord] = [word(), word()];
+    const id = await note(a, { status: "pending" });
+    const { user, calls } = interrupted(() => describe_(a, id, [aiWord, "gone"], `AI ${aiWord}`));
+    expect(await correct(user, id, { title: `Mine ${ownWord}`, added: ["kept"], removed: ["gone"] })).toBe("saved");
+    expect(calls.filter((name) => name === "correct_item")).toHaveLength(2);
+    expect(await contentOf(id)).toMatchObject({ title: `AI ${aiWord}`, tags: [aiWord, "gone"], owner_title: `Mine ${ownWord}`, owner_tags_added: ["kept"], owner_tags_removed: ["gone"] });
+    expect(await shown(a, id)).toMatchObject({ title: `Mine ${ownWord}`, tags: [aiWord, "kept"] });
+    expect((await foundByWords(a, ownWord)).map((hit) => ({ id: hit.id, in: hit.match.in }))).toEqual([{ id, in: ["title"] }]);
+    // In the tags, and no longer in the title that does not show.
+    expect((await foundByWords(a, aiWord)).map((hit) => ({ id: hit.id, in: hit.match.in }))).toEqual([{ id, in: ["description"] }]);
+  });
+
+  it("another tab's correction stored between the read and the write: both changes are kept", async () => {
+    const id = await note(a);
+    const { user } = interrupted(() => correct(a, id, { title: "From the other tab", added: ["theirs"] }));
+    expect(await correct(user, id, { added: ["mine"] })).toBe("saved");
+    expect(await contentOf(id)).toMatchObject({ owner_title: "From the other tab", owner_tags_added: ["theirs", "mine"] });
+  });
+
+  it("a correction stored between the worker's read and its write: both survive, the words are those shown, and nothing is described again", async () => {
+    const [aiWord, ownWord] = [word(), word()];
+    const id = await note(a, { status: "pending" });
+    let meanwhile: (() => Promise<unknown>) | null = () => correct(a, id, { title: `Mine ${ownWord}`, removed: ["gone"] });
+    let stores = 0;
+    const client = new Proxy(admin, {
+      get(target, name) {
+        if (name !== "rpc") return Reflect.get(target, name, target);
+        return (fn: string, args: object) => {
+          if (fn !== "complete_enrich_job") return target.rpc(fn, args);
+          stores += 1;
+          const first = meanwhile;
+          meanwhile = null;
+          const call = (signal: AbortSignal) => target.rpc(fn, args).abortSignal(signal);
+          return { abortSignal: (signal: AbortSignal) => (first ? first().then(() => call(signal)) : call(signal)) };
+        };
+      },
+    });
+    expect(await describeAs(a, id, { title: `AI ${aiWord}`, tags: ["ai", "gone"] }, client)).toBe(true);
+    expect(stores).toBe(2);
+    expect(await contentOf(id)).toMatchObject({ title: `AI ${aiWord}`, tags: ["ai", "gone"], owner_title: `Mine ${ownWord}`, owner_tags_removed: ["gone"] });
+    expect(await shown(a, id)).toMatchObject({ title: `Mine ${ownWord}`, tags: ["ai"] });
+    expect((await foundByWords(a, ownWord)).map((hit) => hit.id)).toEqual([id]);
+    expect(await foundByWords(a, aiWord)).toEqual([]);
   });
 });
 
@@ -499,25 +609,23 @@ describe("the owner's corrections", () => {
 describe("search after a correction", () => {
   it("finds the item by its new title and added tag, and no longer by a removed AI tag", async () => {
     const [newTitle, newTag, removedTag, oldTitle] = [word(), word(), word(), word()];
-    const id = await note(a, { content: { title: `Old ${oldTitle}`, summary: "Nothing to see", tags: [removedTag, "kept"] } });
-    expect((await found(a.client, removedTag)).map((hit) => hit.id)).toEqual([id]);
-    expect(await correct(a.client, id, { title: `New ${newTitle}`, added: [newTag], removed: [removedTag] })).toBe("saved");
-    const byTitle = await found(a.client, newTitle);
-    expect(byTitle.map((hit) => ({ id: hit.id, title: hit.title, matched: hit.matched }))).toEqual([{ id, title: `New ${newTitle}`, matched: ["title"] }]);
-    expect((await found(a.client, newTag)).map((hit) => ({ id: hit.id, matched: hit.matched }))).toEqual([{ id, matched: ["description"] }]);
-    expect(await found(a.client, removedTag)).toEqual([]);
-    expect(await found(a.client, oldTitle)).toEqual([]);
-    // With a query vector the item can still be similar in meaning, but never found "in the description" by the removed tag.
-    const withVector = await found(a.client, removedTag, { p_embedding: [0.1, 0.2, 0.3], p_embedding_model: "fake/embed", p_min_similarity: 0 });
-    for (const hit of withVector.filter((row) => row.id === id)) expect(hit.matched).not.toContain("description");
-    void KEYWORD_ONLY;
+    const id = await note(a);
+    await describe_(a, id, [removedTag, "kept"], `Old ${oldTitle}`);
+    expect((await foundByWords(a, removedTag)).map((hit) => hit.id)).toEqual([id]);
+    expect((await foundByWords(a, oldTitle)).map((hit) => hit.id)).toEqual([id]);
+    expect(await correct(a, id, { title: `New ${newTitle}`, added: [newTag], removed: [removedTag] })).toBe("saved");
+    const byTitle = await foundByWords(a, newTitle);
+    expect(byTitle.map((hit) => ({ id: hit.id, title: hit.title, matched: hit.match.in }))).toEqual([{ id, title: `New ${newTitle}`, matched: ["title"] }]);
+    expect((await foundByWords(a, newTag)).map((hit) => ({ id: hit.id, matched: hit.match.in }))).toEqual([{ id, matched: ["description"] }]);
+    expect(await foundByWords(a, removedTag)).toEqual([]);
+    expect(await foundByWords(a, oldTitle)).toEqual([]);
   });
 
   it("returns the owner's title on the home list and in search rows", async () => {
     const marker = word();
     const id = await note(a, { content: { title: `AI ${marker}` } });
-    expect(await correct(a.client, id, { title: `Owner ${marker}` })).toBe("saved");
-    expect((await found(a.client, marker)).find((hit) => hit.id === id)?.title).toBe(`Owner ${marker}`);
+    expect(await correct(a, id, { title: `Owner ${marker}` })).toBe("saved");
+    expect((await foundByWords(a, marker)).find((hit) => hit.id === id)?.title).toBe(`Owner ${marker}`);
     const home = await listItems(a.client, a.id, null, 200);
     expect(home.items.find((row) => row.id === id)?.title).toBe(`Owner ${marker}`);
   });
@@ -528,18 +636,18 @@ describe("search after a correction", () => {
 // ---------------------------------------------------------------------------
 
 describe("the title and tag rules agree with the app", () => {
-  it.each(PLAIN_TITLES)("accepts the title %s, in the rule, the table check and correct_item", async (_name, title) => {
+  it.each(PLAIN_TITLES)("accepts the title %s, in the rule, the table check and the route", async (_name, title) => {
     const [{ ok }] = await sql`select private.is_plain_title(${title}) as ok`;
     expect(ok).toBe(true);
     const id = await note(a);
-    expect(await correct(a.client, id, { title })).toBe("saved");
+    expect(await correct(a, id, { title })).toBe("saved");
   });
 
-  it.each(REFUSED_TITLES)("refuses the title %s, in the rule, the table check and correct_item", async (_name, title) => {
+  it.each(REFUSED_TITLES)("refuses the title %s, in the rule, the table check and the route", async (_name, title) => {
     const [{ ok }] = await sql`select coalesce(private.is_plain_title(${title}), false) as ok`;
     expect(ok).toBe(false);
     const id = await note(a, { content: { title: "T" } });
-    expect(await correct(a.client, id, { title })).toBe("invalid");
+    expect(await correct(a, id, { title })).toBe("invalid");
     const code = await sql
       .begin(async (tx) => {
         await tx`update public.item_content set owner_title = ${title} where item_id = ${id}`;
@@ -549,18 +657,18 @@ describe("the title and tag rules agree with the app", () => {
     expect(code).toBe("23514");
   });
 
-  it.each(OWNER_TAGS)("accepts the tag %s, in the rule, the table check and correct_item", async (_name, tag) => {
+  it.each(OWNER_TAGS)("accepts the tag %s, in the rule, the table check and the route", async (_name, tag) => {
     const [{ ok }] = await sql`select private.is_owner_tag(${tag}) as ok`;
     expect(ok).toBe(true);
     const id = await note(a);
-    expect(await correct(a.client, id, { added: [tag] })).toBe("saved");
+    expect(await correct(a, id, { added: [tag] })).toBe("saved");
   });
 
-  it.each(REFUSED_TAGS)("refuses the tag %s, in the rule, the table check and correct_item", async (_name, tag) => {
+  it.each(REFUSED_TAGS)("refuses the tag %s, in the rule, the table check and the route", async (_name, tag) => {
     const [{ ok }] = await sql`select coalesce(private.is_owner_tag(${tag}), false) as ok`;
     expect(ok).toBe(false);
     const id = await note(a, { content: { title: "T" } });
-    expect(await correct(a.client, id, { added: [tag] })).toBe("invalid");
+    expect(await correct(a, id, { added: [tag] })).toBe("invalid");
     const code = await sql
       .begin(async (tx) => {
         await tx`update public.item_content set owner_tags_added = ${[tag]}, owner_tags_removed = '{}' where item_id = ${id}`;
@@ -601,7 +709,7 @@ describe("the worker after a correction", () => {
   it("describes a corrected pending note: the owner's title and tags stay, the AI's tags join, and B's rows are untouched", async () => {
     const saved = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "A note about baking bread at home" }).select("id").single();
     const id = saved.data!.id as string;
-    expect(await correct(a.client, id, { title: "My bread", added: ["mine"] })).toBe("saved");
+    expect(await correct(a, id, { title: "My bread", added: ["mine"] })).toBe("saved");
     const before = await snapshot(b);
     const lines: string[] = [];
     await heldQueue(async () => {
@@ -627,7 +735,7 @@ describe("the worker after a correction", () => {
     expect(row).toMatchObject({ owner_title: "My bread", owner_tags_added: ["mine"] });
     const page = await shown(a, id);
     expect(page?.title).toBe("My bread");
-    expect(page?.tags).toEqual([...(row?.tags ?? []).filter((tag) => tag !== "mine"), "mine"]);
+    expect(page?.tags).toEqual([...(row?.tags ?? []).filter((tag: string) => tag !== "mine"), "mine"]);
     expect(await snapshot(b)).toBe(before);
     // The log holds nothing the owner wrote.
     expect(lines.join("\n")).not.toMatch(/My bread|"mine"/);
@@ -635,7 +743,7 @@ describe("the worker after a correction", () => {
 
   it("keeps a failed item's correction through retry_item and the description that follows", async () => {
     const id = await note(a, { status: "failed" });
-    expect(await correct(a.client, id, { title: "Named while failed", added: ["mine"] })).toBe("saved");
+    expect(await correct(a, id, { title: "Named while failed", added: ["mine"] })).toBe("saved");
     await heldQueue(async () => {
       expect((await a.client.rpc("retry_item", { p_item_id: id })).data).toBe("queued");
       await sql`delete from public.jobs where item_id = ${id} and status = 'queued'`;
@@ -653,8 +761,9 @@ describe("corrections racing other writers", () => {
   it(`never errors against a stored result, with and without a content row, ${ROUNDS} rounds each`, async () => {
     for (let round = 0; round < ROUNDS; round += 1) {
       const withRow = round % 2 === 0;
-      const id = await note(a, { status: "pending", content: withRow ? { title: "AI before", tags: ["before"] } : null });
-      const [answer] = await Promise.all([correct(a.client, id, { title: `Owner ${round}`, added: ["mine"] }), describe_(a, id, ["ai"])]);
+      const id = await note(a, { status: "pending" });
+      if (withRow) await describe_(a, id, ["before"], "AI before");
+      const [answer] = await Promise.all([correct(a, id, { title: `Owner ${round}`, added: ["mine"] }), describe_(a, id, ["ai"])]);
       expect(answer).toBe("saved");
       expect(await contentOf(id)).toMatchObject({ title: "AI title", tags: ["ai"], owner_title: `Owner ${round}`, owner_tags_added: ["mine"] });
     }
@@ -663,7 +772,7 @@ describe("corrections racing other writers", () => {
   it(`never errors against a delete, ${ROUNDS} rounds`, async () => {
     for (let round = 0; round < ROUNDS; round += 1) {
       const id = await note(a, { content: { title: "T" } });
-      const [answer, deleted] = await Promise.all([correct(a.client, id, { title: "Owner" }), a.client.rpc("delete_item", { p_item_id: id })]);
+      const [answer, deleted] = await Promise.all([correct(a, id, { title: "Owner" }), a.client.rpc("delete_item", { p_item_id: id })]);
       expect(["saved", "not_found"]).toContain(answer);
       expect(deleted.data).toBe("deleted");
       const [{ n }] = await sql`select count(*)::int as n from public.item_content where item_id = ${id}`;
@@ -684,7 +793,7 @@ describe("corrections racing other writers", () => {
               .from("user_settings")
               .upsert({ skip_ai_by_default: true }, { onConflict: "user_id" })
               .then(({ error }) => (error ? `error:${error.code}` : "ok"));
-      const [answer, result] = await Promise.all([correct(a.client, id, { added: [`r${round}`] }), other]);
+      const [answer, result] = await Promise.all([correct(a, id, { added: [`r${round}`] }), other]);
       expect(answer).toBe("saved");
       expect(result).toBe("ok");
       expect((await contentOf(id))?.owner_tags_added).toEqual([`r${round}`]);
@@ -706,7 +815,7 @@ describe("corrections racing other writers", () => {
   it(`keeps every change of two corrections at once (a title, an added tag, a removed tag), ${ROUNDS} rounds`, async () => {
     for (let round = 0; round < ROUNDS; round += 1) {
       const id = await note(a, { content: { title: "T", tags: ["x", "y"] } });
-      const answers = await Promise.all([correct(a.client, id, { title: `T${round}` }), correct(a.client, id, { added: ["z"] }), correct(a.client, id, { removed: ["x"] })]);
+      const answers = await Promise.all([correct(a, id, { title: `T${round}` }), correct(a, id, { added: ["z"] }), correct(a, id, { removed: ["x"] })]);
       expect(answers).toEqual(["saved", "saved", "saved"]);
       expect(await contentOf(id)).toMatchObject({ owner_title: `T${round}`, owner_tags_added: ["z"], owner_tags_removed: ["x"] });
     }
@@ -740,7 +849,7 @@ describe("a session that has given only the email code, on an account with an au
     const c1 = await signIn(c);
     const before = await snapshot(c);
     // Through the database API, as the email-code session.
-    expect(await correct(clientWithToken(accessTokenOf(c1.jar)), id, { title: "After", added: ["two"], removed: ["one"] })).toBe("error:second_factor_required");
+    expect(await direct(clientWithToken(accessTokenOf(c1.jar)), id)).toBe("error:second_factor_required");
     const response = await ask("PATCH", c, id, { jar: c1.jar, body: { title: "After" } });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "unauthorized", message: "Sign in first." });

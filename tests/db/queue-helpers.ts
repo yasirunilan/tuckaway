@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { inject } from "vitest";
 
+import { TOKENIZER_VERSION } from "@/lib/search/words";
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
 
@@ -88,17 +89,27 @@ export async function claim(overrides: Partial<Record<"p_limit" | "p_global_max"
   return data as Claimed[];
 }
 
+/** Bytes of a sealed value's shape, which no key opens: for tests of the queue, which never look inside. */
+export const SEALED_SHAPE = `\\x01${"00".repeat(28)}`;
+
+/** What a job hands `complete_enrich_job` for a description, for an item whose owner never corrected it. */
 export const completeArgs = (job: Pick<Claimed, "job_id" | "user_id" | "lock_token">, overrides: Record<string, unknown> = {}) => ({
   p_job_id: job.job_id,
   p_user_id: job.user_id,
   p_lock_token: job.lock_token,
   p_store_content: true,
-  p_title: "A title",
-  p_summary: "A summary",
-  p_item_type: "note",
-  p_tags: ["one", "two"],
-  p_extracted_text: null,
+  p_title_sealed: SEALED_SHAPE,
+  p_summary_sealed: SEALED_SHAPE,
+  p_item_type_sealed: SEALED_SHAPE,
+  p_tags_sealed: SEALED_SHAPE,
+  p_extracted_text_sealed: null,
+  p_final_url_sealed: null,
   p_model: "test/describe",
+  p_own_words: [],
+  p_head_words: [],
+  p_text_words: [],
+  p_words_version: TOKENIZER_VERSION,
+  p_owner_changed_at: null,
   p_embedding: [0.6, 0.8],
   p_embedding_model: "test/embed",
   p_ai_input_tokens: 100,
@@ -106,6 +117,32 @@ export const completeArgs = (job: Pick<Claimed, "job_id" | "user_id" | "lock_tok
   p_embedding_tokens: 7,
   ...overrides,
 });
+
+/** `complete_enrich_job` as SQL, for a test that needs it inside a transaction of its own: its answer. */
+export async function completeIn(tx: postgres.Sql | postgres.TransactionSql, args: ReturnType<typeof completeArgs>): Promise<string> {
+  const bytes = (value: string | null) => (value === null ? null : Buffer.from(value.slice(2), "hex"));
+  const [row] = await tx`
+    select public.complete_enrich_job(
+      p_job_id => ${args.p_job_id}, p_user_id => ${args.p_user_id}, p_lock_token => ${args.p_lock_token}, p_store_content => ${args.p_store_content},
+      p_title_sealed => ${bytes(args.p_title_sealed)}, p_summary_sealed => ${bytes(args.p_summary_sealed)}, p_item_type_sealed => ${bytes(args.p_item_type_sealed)},
+      p_tags_sealed => ${bytes(args.p_tags_sealed)}, p_extracted_text_sealed => null, p_final_url_sealed => null, p_model => ${args.p_model},
+      p_own_words => ${args.p_own_words}::int4[], p_head_words => ${args.p_head_words}::int4[], p_text_words => ${args.p_text_words}::int4[],
+      p_words_version => ${args.p_words_version}::smallint, p_owner_changed_at => null,
+      p_embedding => ${args.p_embedding}::double precision[], p_embedding_model => ${args.p_embedding_model},
+      p_ai_input_tokens => ${args.p_ai_input_tokens}, p_ai_output_tokens => ${args.p_ai_output_tokens}, p_embedding_tokens => ${args.p_embedding_tokens}) as answer`;
+  return row.answer as string;
+}
+
+/** `correct_item`'s arguments, apart from the item's, for an owner who changed nothing of an item with no content row. */
+export const NO_CORRECTION = {
+  p_owner_title_sealed: null,
+  p_owner_tags_added_sealed: null,
+  p_owner_tags_removed_sealed: null,
+  p_head_words: [],
+  p_words_version: TOKENIZER_VERSION,
+  p_expected_updated_at: null,
+  p_expected_owner_changed_at: null,
+};
 
 export const failArgs = (job: Pick<Claimed, "job_id" | "user_id" | "lock_token">, overrides: Record<string, unknown> = {}) => ({
   p_job_id: job.job_id,

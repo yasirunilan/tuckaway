@@ -10,7 +10,8 @@ import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin } from "./helpers";
-import { createSearchUser, deleteSearchUser, searchUsage, seedItems, type SearchUser, type Seed } from "./search-helpers";
+import { seedForApp } from "./search-both";
+import { createSearchUser, deleteSearchUser, searchUsage, type SearchUser, type Seed } from "./search-helpers";
 
 // Search the way the app runs it (USE-20): the real route handler behind the
 // real proxy, with real session cookies, against the local database, and with
@@ -108,7 +109,7 @@ const LIBRARY: Record<string, Seed> = {
 };
 
 async function seedLibrary(user: User): Promise<Record<string, string>> {
-  const ids = await seedItems(user, Object.values(LIBRARY));
+  const ids = await seedForApp(user, Object.values(LIBRARY));
   return Object.fromEntries(Object.keys(LIBRARY).map((name, n) => [name, ids[n]]));
 }
 
@@ -349,8 +350,8 @@ describe("POST /api/search with 1,000 items (line 6)", () => {
     big = await createUser("search-speed-alice");
     other = await createUser("search-speed-bob");
     const library = bigLibrary();
-    await seedItems(big, library);
-    await seedItems(other, library);
+    await seedForApp(big, library);
+    await seedForApp(other, library);
     // Timed against settled tables, as a library saved over weeks would be.
     // Just after the seeding, the full-text indexes hold unmerged entries and
     // the planner's statistics predate the 2,000 items, until autovacuum's

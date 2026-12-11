@@ -13,6 +13,7 @@ export type WorkerErrorCode =
   | "ai_ceiling_user"
   | "ai_ceiling_import"
   | "ai_ceiling_unknown"
+  | "account_key"
   | "timeout"
   | "internal"
   | "item_missing"

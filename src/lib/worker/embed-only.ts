@@ -1,8 +1,9 @@
 import type { AiAdapter, CallOptions } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
 import { AiCallError } from "@/lib/ai/errors";
+import { isUnreadable, type Unreadable } from "@/lib/items/sealed-read";
 
-import { budgetVerdict, EMBED_MAX_MS, EMBED_RESERVE_MS, heldBy, noteCannotPay, spentAny, wrote, type RunState } from "./enrich";
+import { budgetVerdict, EMBED_MAX_MS, EMBED_RESERVE_MS, heldBy, holdUser, noteCannotPay, spentAny, wrote, type RunState } from "./enrich";
 import { EnrichError } from "./errors";
 import type { WorkerLogger } from "./log";
 import { QueueError, type ClaimedJob, type EmbedDecision, type EmbedFinishAnswer, type EmbedQueue, type EmbedSource, type Queue, type TokenUsage } from "./queue";
@@ -70,9 +71,19 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
     spent.embeddingTokens += tokens.embeddingTokens;
   };
 
+  // A description that won't open has no text to make a vector from. A key
+  // that can't be had says nothing about the item: the job is held, as an
+  // enrich job is (USE-137).
+  const unreadable = ({ unreadable: code }: Unreadable): EmbedDecision => {
+    if (code === "unreadable") return done(code);
+    holdUser(deps.run, job.userId);
+    return hold("account_key", 0, !deps.run.ceilingUsers.has(job.userId));
+  };
+
   const source = await deps.embeds.loadEmbedSource(job);
   // Gone: the job went with it, and the end answers `stale`.
   if (!source) return done("item_missing");
+  if (isUnreadable(source)) return unreadable(source);
   if (source.item.skipAi) return done("not_analyzed");
   if (source.item.status !== "ready" || source.content?.model == null) return done("not_described");
   const text = embedOnlyText(source);
@@ -93,6 +104,7 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
   // ceiling was checked. The end checks once more under the item's lock.
   const now = await deps.embeds.loadEmbedSource(job);
   if (!now) return done("item_missing");
+  if (isUnreadable(now)) return unreadable(now);
   if (now.item.skipAi) return done("not_analyzed");
   if (deps.run.embedSetting) return hold("ai_config", 0);
 

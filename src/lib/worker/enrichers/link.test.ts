@@ -9,6 +9,7 @@ import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
 import { EnrichError } from "../errors";
 import type { ClaimedJob, JobFailure, JobResult, Queue, WorkerItem } from "../queue";
 import { runWorker } from "../run";
+import { madeUpKey } from "../testing";
 import { createLinkEnricher } from "./link";
 import { enrichNote } from "./note";
 import type { Enricher } from "./types";
@@ -319,6 +320,7 @@ describe("a link job through the worker", () => {
     const completed: JobResult[] = [];
     const failures: JobFailure[] = [];
     const queue: Queue = {
+      accountKey: madeUpKey,
       claimJobs: async () => pending.splice(0, 1),
       loadItem: async () => link(url),
       completeJob: async (_job, result) => {

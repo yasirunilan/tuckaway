@@ -16,6 +16,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { openedContent } from "./opened";
 import { getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
 
 // Added by QA for USE-16: saved links in the situations the main link tests
@@ -61,7 +62,6 @@ async function addLink(user: TestUser, url: string, note: string | null = null) 
   return { itemId: item.data.id, jobId: job.id, url };
 }
 
-const contentOf = async (itemId: string) => (await admin.from("item_content").select("*").eq("item_id", itemId).maybeSingle()).data;
 
 const description = { title: "A title", summary: "A summary", itemType: "article" as const, tags: ["t"], extractedText: "" };
 
@@ -173,8 +173,8 @@ describe("two users who saved the same link", () => {
 
     // One fetch per item, no reuse of the other user's result.
     expect(web.requested).toEqual([url, url]);
-    expect(await contentOf(mine.itemId)).toMatchObject({ user_id: a.id, extracted_text: "SHARED body" });
-    expect(await contentOf(theirs.itemId)).toMatchObject({ user_id: b.id, extracted_text: "SHARED body" });
+    expect(await openedContent(mine.itemId)).toMatchObject({ user_id: a.id, extracted_text: "SHARED body" });
+    expect(await openedContent(theirs.itemId)).toMatchObject({ user_id: b.id, extracted_text: "SHARED body" });
     // A user's note is not sent to the describe job, and each embed text holds one user's note only.
     expect(JSON.stringify(inputs)).not.toMatch(/alice-only|bob-only/);
     expect(embedded.filter((text) => text.includes("alice-only") && text.includes("bob-only"))).toEqual([]);
@@ -197,7 +197,7 @@ describe("a page that changes between attempts", () => {
 
     const first = run({ [url]: page("FIRSTVERSION") }, ai);
     expect(await first.result).toMatchObject({ claimed: 1, retried: 1 });
-    expect(await contentOf(link.itemId)).toBeNull();
+    expect(await openedContent(link.itemId)).toBeNull();
     // The provider's message, which quoted the page and the address, is reduced to a code.
     const job = await getJob(link.jobId);
     expect(job).toMatchObject({ status: "queued", attempts: 1, last_error: "ai_error" });
@@ -205,7 +205,7 @@ describe("a page that changes between attempts", () => {
 
     await makeDue(link.jobId);
     expect(await run({ [url]: page("SECONDVERSION") }, ai).result).toMatchObject({ claimed: 1, done: 1 });
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content).toMatchObject({ extracted_text: "SECONDVERSION body" });
     expect(JSON.stringify(content)).not.toContain("FIRSTVERSION");
   });
@@ -233,7 +233,7 @@ describe("a link job that runs out of time", () => {
     expect(web.requested).toEqual([url]);
     expect(await getJob(link.jobId)).toMatchObject({ status: "queued", attempts: 1, last_error: "timeout" });
     expect(await itemStatus(link.itemId)).toBe("pending");
-    expect(await contentOf(link.itemId)).toBeNull();
+    expect(await openedContent(link.itemId)).toBeNull();
   });
 });
 
@@ -250,7 +250,7 @@ describe("a link deleted while its page is being fetched", () => {
       },
     });
     expect(await result).toMatchObject({ claimed: 1, done: 0 });
-    expect(await contentOf(link.itemId)).toBeNull();
+    expect(await openedContent(link.itemId)).toBeNull();
     expect((await admin.from("jobs").select("id").eq("id", link.jobId)).data).toEqual([]);
     expect((await admin.from("item_embeddings").select("item_id").eq("item_id", link.itemId)).data).toEqual([]);
     expect(await snapshot(b)).toBe(before);
@@ -267,7 +267,7 @@ describe("a very large page", () => {
     const usageBefore = await usageTotal(a);
     expect(await run({ [url]: { body } }, ai).result).toMatchObject({ claimed: 1, done: 1 });
 
-    const content = await contentOf(link.itemId);
+    const content = await openedContent(link.itemId);
     expect(content!.extracted_text.length).toBeGreaterThan(150_000);
     expect(content!.extracted_text.length).toBeLessThanOrEqual(200_000);
     expect(model.doGenerateCalls).toHaveLength(1);
@@ -294,7 +294,7 @@ describe("a page whose title looks like markup", () => {
     const body = `<html><head><meta property="og:title" content="&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(2)&gt;"><title>ignored</title></head><body><p>Body text.</p></body></html>`;
     const { ai } = realAdapter("not json");
     expect(await run({ [url]: { body } }, ai).result).toMatchObject({ claimed: 1, done: 1 });
-    expect(await contentOf(link.itemId)).toMatchObject({
+    expect(await openedContent(link.itemId)).toMatchObject({
       title: "<script>alert(1)</script><img src=x onerror=alert(2)>",
       item_type: "other",
       summary: null,
