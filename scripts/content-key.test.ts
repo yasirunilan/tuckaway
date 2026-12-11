@@ -1,3 +1,4 @@
+import { createCipheriv, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -85,6 +86,15 @@ describe("pnpm content-key:new", () => {
       expect(run(["new", "--out", path.join(folder, `${id}.txt`), "--id", id])).toBe(1);
       expect(existsSync(path.join(folder, `${id}.txt`))).toBe(false);
     }
+  });
+
+  // One written form for a key id (USE-153, decision 124).
+  it.each(["k01", "k00", "k001"])("refuses the id %s, which has a leading zero, and writes nothing", (id) => {
+    const file = path.join(folder, `${id}.txt`);
+    expect(run(["new", "--out", file, "--id", id])).toBe(1);
+    expect(errors).toEqual(["A key id is k and a number from 1 to 999 with no leading zero, such as k1. k0 is for made-up keys."]);
+    expect(existsSync(file)).toBe(false);
+    expect(out).toEqual([]);
   });
 
   it("never writes over a file that is there", () => {
@@ -226,12 +236,39 @@ describe("pnpm content-key:new --made-up", () => {
   });
 });
 
+/**
+ * A key and its check value under any id, sealed here from the documented
+ * format: the script refuses to make one whose id is in another form.
+ */
+function pairUnder(id: string) {
+  const bytes = randomBytes(32);
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", bytes, nonce, { authTagLength: 16 });
+  cipher.setAAD(Buffer.from(`tuckaway:1:content-key-check:${id}`, "utf8"));
+  const body = Buffer.concat([cipher.update("tuckaway content key check 1", "utf8"), cipher.final()]);
+  const sealed = Buffer.concat([Buffer.of(1), nonce, cipher.getAuthTag(), body]);
+  return { key: `${id}.${bytes.toString("base64url")}`, check: `${id}.${sealed.toString("base64url")}` };
+}
+
 describe("pnpm content-key:check", () => {
   const made = makeContentKey("k1");
 
   it("prints only match for a key and its own check value", () => {
     expect(run(["check"], { env: { CONTENT_KEY: ` ${made.key}\n`, CONTENT_KEY_CHECK: made.check } })).toBe(0);
     expect(out).toEqual(["match"]);
+  });
+
+  it("matches a pair sealed by this file's own helper, so the refusals below that use it are about the id", () => {
+    const pair = pairUnder("k1");
+    expect(keyMatchesCheck(pair.key, pair.check)).toBe(true);
+  });
+
+  // Before USE-153 these matched: k01 was a key id beside k1 (decision 124).
+  it.each(["k01", "k00", "k001"])("says no match for a key with the id %s and its own check value", (id) => {
+    const pair = pairUnder(id);
+    expect(keyMatchesCheck(pair.key, pair.check)).toBe(false);
+    expect(run(["check"], { env: { CONTENT_KEY: pair.key, CONTENT_KEY_CHECK: pair.check } })).toBe(1);
+    expect(out).toEqual(["no match"]);
   });
 
   it.each([

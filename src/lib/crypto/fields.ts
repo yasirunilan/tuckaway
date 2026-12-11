@@ -15,8 +15,16 @@ import "server-only";
 
 const PREFIX = "tuckaway:1";
 
-/** A main key's id: `k` and one to three digits. `k0` is for made-up keys only. */
-export const KEK_ID = /^k[0-9]{1,3}$/;
+/**
+ * A main key's id, as pattern text for the formats built from it
+ * (./main-key.ts): `k0`, or `k1` to `k999` with no leading zero (USE-153,
+ * decision 124). One written form, so `k01` can never name a key that reads
+ * as `k1`, and production refuses every spelling of a made-up key. The
+ * owner's script and the check on `account_keys` hold the same form.
+ */
+export const KEK_ID_PATTERN = "k(?:0|[1-9][0-9]{0,2})";
+/** A main key's id, whole. `k0` is for made-up keys only. */
+export const KEK_ID = new RegExp(`^${KEK_ID_PATTERN}$`);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**

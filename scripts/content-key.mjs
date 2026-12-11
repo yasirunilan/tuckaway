@@ -27,9 +27,13 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const MADE_UP_ID = "k0";
-const ID = /^k[0-9]{1,3}$/;
-const KEY = /^(k[0-9]{1,3})\.([A-Za-z0-9_-]{43})$/;
-const CHECK = /^(k[0-9]{1,3})\.([A-Za-z0-9_-]+)$/;
+// A key id has one written form, as in the app (src/lib/crypto/fields.ts,
+// decision 124): k0 for made-up keys, or k1 to k999 with no leading zero.
+const ID_PATTERN = "k(?:0|[1-9][0-9]{0,2})";
+const ID = new RegExp(`^${ID_PATTERN}$`);
+const KEY = new RegExp(`^(${ID_PATTERN})\\.([A-Za-z0-9_-]{43})$`);
+const CHECK = new RegExp(`^(${ID_PATTERN})\\.([A-Za-z0-9_-]+)$`);
+const ID_FORM = "A key id is k and a number from 1 to 999 with no leading zero, such as k1. k0 is for made-up keys.";
 const CHECK_TEXT = "tuckaway content key check 1";
 const KEY_NAME = "CONTENT_KEY";
 const CHECK_NAME = "CONTENT_KEY_CHECK";
@@ -52,7 +56,7 @@ function sealCheck(key, id) {
 
 /** A new main key with this id, and its check value, as the two settings' values. */
 export function makeContentKey(id = "k1") {
-  if (!ID.test(id)) throw new Error("A key id is k and one to three digits, such as k1.");
+  if (!ID.test(id)) throw new Error(ID_FORM);
   const key = randomBytes(32);
   try {
     return { key: `${id}.${key.toString("base64url")}`, check: `${id}.${sealCheck(key, id).toString("base64url")}` };
@@ -227,7 +231,7 @@ function makeNew(options, { log, root, now }) {
   }
   const id = options.id ?? "k1";
   if (id === MADE_UP_ID) throw new Refused("k0 is for made-up keys. Leave --id out for k1.");
-  if (!ID.test(id)) throw new Refused("A key id is k and one to three digits, such as k1.");
+  if (!ID.test(id)) throw new Refused(ID_FORM);
   if (insideRepository(target, root)) throw new Refused("The key must not be written inside the repository, where it could be committed. Choose a file in your home folder.");
   const made = makeContentKey(id);
   writeNew(target, keyFile(made, date));
