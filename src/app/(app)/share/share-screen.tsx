@@ -19,6 +19,7 @@ import { saveShare, type Saveable } from "@/lib/share/save";
 import { savedRow } from "@/lib/share/saved";
 import { causeOfOutcome, causeOfRefusal, failView, type FailCause } from "@/lib/share/screen";
 
+import { useBlobAddress } from "../blob-address";
 import { ItemRow } from "../item-row";
 
 // The share page: saves what another app shared, then says plainly whether
@@ -27,13 +28,16 @@ import { ItemRow } from "../item-row";
 // src/lib/share/screen.ts. What was shared is drawn as text only, never in
 // an attribute, the title or a live region (threat 17).
 
-/** What the page holds of the share, in memory, for as long as it is shown. */
+/**
+ * What the page holds of the share, in memory, for as long as it is shown.
+ * The file, never an address for it: the preview's `blob:` address is made
+ * while the page is shown and let go when it is hidden (`useBlobAddress`).
+ */
 type Shared = {
   what: Interpretation;
   text: string;
-  /** The phone's own copy, for the preview. Never fetched. */
-  previewUrl: string | null;
   fileCount: number;
+  /** The phone's own copy, for the preview and the save. Never fetched. */
   file: Blob | null;
 };
 
@@ -61,6 +65,9 @@ type ShareScreenProps = {
 export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareScreenProps) {
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
   const [shared, setShared] = useState<Shared | null>(null);
+  // The router keeps this page, hidden, after it is left, and can show it
+  // again: the address is let go on leaving and made again on coming back.
+  const preview = useBlobAddress(shared?.file ?? null);
   const heading = useRef<HTMLHeadingElement>(null);
   const prepared = useRef<PreparedImage | null>(null);
   const started = useRef(false);
@@ -89,7 +96,8 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
     if (result.outcome === "saved") {
       await deleteEntry(storage, shareId);
       const at = Date.now();
-      setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, entry.previewUrl), skipAi: result.skipAi, at });
+      // The row's picture is the preview's address as it is when drawn, not one kept here.
+      setPhase({ name: "saved", item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, null), skipAi: result.skipAi, at });
       return;
     }
     if (isLimitRefusal(result)) {
@@ -125,7 +133,6 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    let previewUrl: string | null = null;
     void (async () => {
       if (missed) return setPhase({ name: "failed", cause: "missed", held: false });
       const storage = browserCaches();
@@ -138,8 +145,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       const { meta, file } = entry;
       const fields = { title: meta.title, text: meta.text, url: meta.url, problem: meta.problem, hasFile: file !== null };
       const what = interpretShare(fields);
-      previewUrl = file ? URL.createObjectURL(file) : null;
-      const held: Shared = { what, text: sharedText(fields, what), previewUrl, fileCount: meta.fileCount, file };
+      const held: Shared = { what, text: sharedText(fields, what), fileCount: meta.fileCount, file };
       setShared(held);
 
       if (what.kind === "refused") {
@@ -157,9 +163,6 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Let go of the preview when the page goes.
-  useEffect(() => () => void (shared?.previewUrl && URL.revokeObjectURL(shared.previewUrl)), [shared]);
-
   // Every new state starts at its heading, for a screen reader too.
   useEffect(() => {
     if (phase.name !== "loading") heading.current?.focus();
@@ -175,7 +178,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
 
   return (
     <>
-      <Body phase={phase} shared={shared} skipAiByDefault={skipAiByDefault} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
+      <Body phase={phase} shared={shared} preview={preview} skipAiByDefault={skipAiByDefault} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
       {/* Polite: "Saving…", then "Saved." or "Nothing was saved." once each. Never anything shared. */}
       <p role="status" className="sr-only">
         {phase.name === "saving" ? (phase.waiting ? SHARE_WAITING_STATUS : "Saving…") : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
@@ -197,6 +200,8 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
 type BodyProps = {
   phase: Phase;
   shared: Shared | null;
+  /** The `blob:` address of the shared file while the page is shown, or null. */
+  preview: string | null;
   skipAiByDefault: boolean | null;
   heading: React.RefObject<HTMLHeadingElement | null>;
   onSave(): void;
@@ -204,7 +209,7 @@ type BodyProps = {
   signInAgain: string;
 };
 
-function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, signInAgain }: BodyProps) {
+function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDiscard, signInAgain }: BodyProps) {
   // Nothing to draw until the share has been read from the device: a moment at most.
   if (phase.name === "loading") return null;
 
@@ -229,7 +234,7 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
           {title("Saving to Tuckaway")}
           {phase.waiting ? <Paragraph>{SHARE_WAITING_TEXT}</Paragraph> : null}
           {shared?.what.kind === "image" ? <Paragraph>Made smaller and location removed before upload.</Paragraph> : null}
-          {shared ? <SharedBlock shared={shared} /> : null}
+          {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
         </>
       );
     case "saved":
@@ -238,7 +243,7 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
           <Status icon={<CheckCircleIcon size={20} />}>Saved</Status>
           {title("Saved to Tuckaway")}
           <ul className="mt-6 -mx-4 border-t border-border md:-mx-3">
-            <ItemRow item={phase.item} now={phase.at} timeZone={undefined} />
+            <ItemRow item={phase.item.kind === "image" ? { ...phase.item, thumbUrl: preview } : phase.item} now={phase.at} timeZone={undefined} />
           </ul>
           <PrivacyAfter skipAi={phase.skipAi} />
           <div className="mt-8">{goHome}</div>
@@ -250,7 +255,7 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
           <Status icon={<ShareIcon size={20} />}>Not saved yet</Status>
           {title("Save this to Tuckaway?")}
           <Paragraph>Check that this is what you meant to save. Nothing is saved until you choose Save.</Paragraph>
-          {shared ? <SharedBlock shared={shared} checking /> : null}
+          {shared ? <SharedBlock shared={shared} preview={preview} checking /> : null}
           <PrivacyBefore skipAiByDefault={skipAiByDefault} />
           <Button variant="primary" className="mt-6" onClick={onSave}>
             Save
@@ -278,7 +283,7 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
           <Status icon={view.icon === "pause" ? <PauseCircleIcon size={20} className="text-pending" /> : <InfoIcon size={20} />}>Not saved</Status>
           {title(view.heading)}
           <Paragraph>{view.paragraph}</Paragraph>
-          {shared ? <SharedBlock shared={shared} /> : null}
+          {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
           <div className="mt-6">{goHome}</div>
         </>
       );
@@ -291,7 +296,7 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
           <Status icon={<PauseCircleIcon size={20} className="text-pending" />}>Not saved</Status>
           {title(view.heading)}
           <Paragraph>{view.paragraph}</Paragraph>
-          {shared ? <SharedBlock shared={shared} /> : null}
+          {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
           <div className="mt-6">{goHome}</div>
         </>
       );
@@ -303,7 +308,7 @@ function Body({ phase, shared, skipAiByDefault, heading, onSave, onDiscard, sign
           {view.icon === "padlock" ? <Status icon={<PadlockIcon size={20} />}>Not saved</Status> : <Status icon={<ErrorIcon size={20} />} danger>Not saved</Status>}
           {title(view.heading)}
           <Paragraph>{view.paragraph}</Paragraph>
-          {view.showShared && shared ? <SharedBlock shared={shared} /> : null}
+          {view.showShared && shared ? <SharedBlock shared={shared} preview={preview} /> : null}
           {view.retry ? (
             <Button variant="primary" className="mt-6" onClick={onSave}>
               Try again
@@ -340,25 +345,33 @@ function Paragraph({ children }: { children: string }) {
   return <p className="mt-3 text-body-sm text-muted">{children}</p>;
 }
 
-/** "What you shared": the plain text, or the phone's own preview of the picture. */
-function SharedBlock({ shared, checking = false }: { shared: Shared; checking?: boolean }) {
+/**
+ * "What you shared": the plain text, or the phone's own preview of the
+ * picture. `preview` is the file's address while the page is shown; it is
+ * made before the page is painted, so the picture is never drawn without one.
+ */
+function SharedBlock({ shared, preview, checking = false }: { shared: Shared; preview: string | null; checking?: boolean }) {
   const link = shared.what.kind === "link" ? safeHttpUrl(shared.what.url) : null;
   let content: ReactNode;
   if (shared.fileCount > 1) {
     content = <p className="text-body-sm">{`${shared.fileCount} images`}</p>;
-  } else if (shared.previewUrl && checking) {
+  } else if (shared.file && checking) {
     content = (
       <div className="flex justify-center rounded-control bg-sunken">
         {/* A local preview of the shared file; nothing is fetched. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={shared.previewUrl} alt="" className="max-h-[240px] w-auto max-w-full object-contain" />
+        {preview ? <img src={preview} alt="" className="max-h-[240px] w-auto max-w-full object-contain" /> : null}
       </div>
     );
-  } else if (shared.previewUrl) {
+  } else if (shared.file) {
     content = (
       <div className="flex items-center gap-3">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={shared.previewUrl} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
+        {preview ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={preview} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
+        ) : (
+          <span className="size-[56px] shrink-0 rounded-control bg-sunken" />
+        )}
         <p className="text-body-sm">1 image</p>
       </div>
     );

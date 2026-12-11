@@ -46,6 +46,12 @@ export type DriverDeps = {
   /** One image save. Never throws. */
   save(input: ImageSave): Promise<SaveResult>;
   sleep(ms: number): Promise<void>;
+  /**
+   * The upload gate (USE-149, `./gate.ts`): asked as each upload starts, the
+   * first try of a file and every try after it. When it says no, the file
+   * waits again and the lane stops; uploads already on their way finish.
+   */
+  mayUpload(): boolean;
 };
 
 export const LANES = 2;
@@ -76,34 +82,45 @@ export function createDriver(store: ImportStore, files: readonly (Blob | null)[]
   const running = () => store.get().phase === "running";
   const next = () => store.get().entries.findIndex((entry, index) => entry.state === "waiting" && files[index]);
 
-  async function send(index: number, image: Extract<PreparedImage, { ok: true }>["image"]): Promise<void> {
+  /** Sends one file, trying again as its answers allow. False when the gate stopped it: the lane stops too. */
+  async function send(index: number, image: Extract<PreparedImage, { ok: true }>["image"]): Promise<boolean> {
     const { itemId } = store.get().entries[index];
     const { importId } = store.get();
+    const end = (action: BatchAction) => {
+      store.dispatch(action);
+      return true;
+    };
     for (let attempt = 0; ; attempt++) {
+      // The upload gate: every upload passes it as it starts, a try after a
+      // wait included, whichever path started the lane.
+      if (!deps.mayUpload()) {
+        store.dispatch({ type: "requeue", index });
+        return false;
+      }
       // Only the smaller copy is sent, never the chosen file.
       const result = await deps.save({ id: itemId, blob: image.blob, contentType: image.contentType, note: "", importId });
-      if (result.outcome === "saved") return store.dispatch({ type: "saved", index });
-      if (result.outcome === "signed_out" || result.outcome === "account_changed") return store.dispatch({ type: result.outcome });
+      if (result.outcome === "saved") return end({ type: "saved", index });
+      if (result.outcome === "signed_out" || result.outcome === "account_changed") return end({ type: result.outcome });
       // One of the account's limits (USE-102, USE-101): never tried again, and nothing more is sent.
-      if (isLimitRefusal(result)) return store.dispatch({ type: "limit", index, stop: result });
+      if (isLimitRefusal(result)) return end({ type: "limit", index, stop: result });
       if (result.outcome === "slow_down") {
         // Too many requests for the day (USE-116): it stops as at the daily limit, to carry on from the time it gives.
-        if (result.slowDown.forTheDay) return store.dispatch({ type: "limit", index, stop: { outcome: "slow_down", resetsAt: result.slowDown.resetsAt } });
+        if (result.slowDown.forTheDay) return end({ type: "limit", index, stop: { outcome: "slow_down", resetsAt: result.slowDown.resetsAt } });
         // For a minute: wait it out and send the same file again. Waiting uses up none of its tries.
         store.dispatch({ type: "wait" });
         await deps.sleep(result.slowDown.retryAfter * 1000);
         store.dispatch({ type: "waited" });
-        if (!running()) return store.dispatch({ type: "requeue", index });
+        if (!running()) return end({ type: "requeue", index });
         attempt -= 1;
         continue;
       }
       const reason: FailReason = result.outcome;
       const wait = RETRY_WAITS_MS[attempt];
-      if (!canRetry(reason) || wait === undefined) return store.dispatch({ type: "failed", index, reason });
-      if (!running()) return store.dispatch({ type: "requeue", index });
+      if (!canRetry(reason) || wait === undefined) return end({ type: "failed", index, reason });
+      if (!running()) return end({ type: "requeue", index });
       await deps.sleep(wait);
       // Paused, offline or stopped meanwhile: the file waits with the rest.
-      if (!running()) return store.dispatch({ type: "requeue", index });
+      if (!running()) return end({ type: "requeue", index });
     }
   }
 
@@ -127,7 +144,7 @@ export function createDriver(store: ImportStore, files: readonly (Blob | null)[]
         return;
       }
       store.dispatch({ type: "uploading", index });
-      await send(index, prepared.image);
+      if (!(await send(index, prepared.image))) return;
     }
   }
 

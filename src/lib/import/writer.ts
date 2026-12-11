@@ -53,8 +53,21 @@ export type RecordWriter = {
   write(batch: Batch): void;
   /** Delete the record for good: the owner is done with this import. */
   drop(importId: string): Promise<void>;
-  /** Whether this tab may still write (for tests and the screen). */
+  /** Whether this tab may still write (for tests). */
   ended(): boolean;
+  /**
+   * Whether "Sign out" or "Sign out everywhere" happened on this device since
+   * this page started or carried on the import, whoever is signed in now. The
+   * import is then not carried on here (USE-149).
+   */
+  signedOut(): boolean;
+  /**
+   * Whether a write of this import's record has landed, from this page.
+   * Until one has, the record can't say whether another tab ended the
+   * import: there is no store, its writes fail, or none was asked for yet
+   * (USE-149).
+   */
+  wrote(): boolean;
   /** Resolves when every write asked for so far is done. */
   settled(): Promise<void>;
 };
@@ -70,9 +83,11 @@ type WriterOptions = {
 
 export function createRecordWriter({ records, owner, openedAt, now, markers = browserMarkers() }: WriterOptions): RecordWriter {
   let dropped = false;
+  let landed = false;
   // Writes run one after another, so a later state never lands before an earlier one.
   let chain: Promise<unknown> = Promise.resolve();
-  const ended = () => dropped || signedOutSince(openedAt, markers);
+  const signedOut = () => signedOutSince(openedAt, markers);
+  const ended = () => dropped || signedOut();
 
   return {
     write(batch) {
@@ -87,6 +102,7 @@ export function createRecordWriter({ records, owner, openedAt, now, markers = br
             return;
           }
           await records.put(recordOf(owner, batch, now()));
+          landed = true;
         })
         .catch(() => {});
     },
@@ -97,6 +113,8 @@ export function createRecordWriter({ records, owner, openedAt, now, markers = br
       return chain.then(() => {});
     },
     ended,
+    signedOut,
+    wrote: () => landed,
     settled: () => chain.then(() => {}),
   };
 }

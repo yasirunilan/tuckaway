@@ -47,6 +47,7 @@ import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/exp
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
 
 import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, ProgressBar, SECTION_LABEL, StatusLine } from "../import/parts";
+import { useRegion } from "../live-region";
 import { SlowDownLine } from "../slow-down-line";
 import { useSave } from "../save-provider";
 
@@ -120,39 +121,6 @@ function useRunState(run: ExportRun): ExportState {
   return shown;
 }
 
-/** One live region, as on the import page: each text stays 1.5 s, and the same words twice are read twice. */
-function useRegion(): [string, (text: string) => void, () => void] {
-  const [text, setText] = useState("");
-  const queue = useRef<string[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const next = () => {
-    const head = queue.current.shift();
-    if (head === undefined) {
-      timer.current = null;
-      return;
-    }
-    setText("");
-    timer.current = setTimeout(() => {
-      setText(head);
-      timer.current = setTimeout(next, 1500);
-    }, 50);
-  };
-  return [
-    text,
-    (value) => {
-      queue.current.push(value);
-      if (!timer.current) next();
-    },
-    () => {
-      queue.current = [];
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = null;
-      setText("");
-    },
-  ];
-}
-
 /** Below 768px, by the same breakpoint as the notes. Not used for the first render. */
 const desktop = () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
 const subscribeNothing = () => () => {};
@@ -167,7 +135,7 @@ export function ExportScreen({ owner }: { owner: string }) {
   const { dispatch } = useSave();
   const [run] = useState(() => newRun(owner));
   const state = useRunState(run);
-  const [status, announce] = useRegion();
+  const [status, announce, clearStatus] = useRegion();
   const [alert, alarm, clearAlert] = useRegion();
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -176,20 +144,35 @@ export function ExportScreen({ owner }: { owner: string }) {
   const anchor = useRef<HTMLAnchorElement>(null);
   // A Save waiting for the session check: a second press does nothing meanwhile.
   const saving = useRef(false);
-  // Set when the owner chose the app's own "Leave".
+  // Set when the owner chose the app's own "Leave", until the page counts afresh.
   const leaving = useRef(false);
+  // Set as the page counts on arrival or when shown again (USE-149): focus
+  // goes to the heading once counting is drawn, since the heading of the
+  // state it left, such as Done or a build, is another element.
+  const focusCounting = useRef(false);
   // Hydration-safe: the server never knows the width.
   const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
 
   // --- counting starts when the page opens; everything held goes with it ----
   useEffect(() => {
-    run.count();
+    // Counting afresh, the page asks again before the tab closes: a "Leave"
+    // said before was for the build it left (USE-149). What was still to be
+    // said of that build goes with it, such as "Your export is ready to save."
+    // waiting its turn in a page hidden within 1.5 s of "Export started.".
+    const afresh = () => {
+      leaving.current = false;
+      clearStatus();
+      clearAlert();
+      run.count();
+    };
+    afresh();
     heading.current?.focus({ preventScroll: true });
+    focusCounting.current = true;
     // The page going drops everything held. If the browser keeps it for a
     // return by Back, it counts afresh when shown again.
     const hidden = () => run.release();
     const shown = (event: PageTransitionEvent) => {
-      if (event.persisted) run.count();
+      if (event.persisted) afresh();
     };
     window.addEventListener("pagehide", hidden);
     window.addEventListener("pageshow", shown);
@@ -198,7 +181,7 @@ export function ExportScreen({ owner }: { owner: string }) {
       window.removeEventListener("pageshow", shown);
       run.release();
     };
-  }, [run]);
+  }, [run, clearStatus, clearAlert]);
 
   // --- the session: asked again when another tab says it changed, and when
   // this tab comes back to the front. A change drops every part held.
@@ -241,7 +224,10 @@ export function ExportScreen({ owner }: { owner: string }) {
   // Waiting out a minute of too many requests (USE-116) is said once each time it starts.
   const waiting = state.phase === "building" && state.waiting === true;
   useEffect(() => {
-    if (waiting) announce(EXPORT_WAITING_STATUS);
+    // Effects run again when the page is shown: by then it counts afresh,
+    // and the build that waited is gone (USE-149).
+    const now = run.get();
+    if (waiting && now.phase === "building" && now.waiting === true) announce(EXPORT_WAITING_STATUS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
   const previous = useRef<{ phase: Phase; offline: boolean }>({ phase: "counting", offline: false });
@@ -249,13 +235,18 @@ export function ExportScreen({ owner }: { owner: string }) {
     const before = previous.current;
     previous.current = { phase, offline };
     if (before.phase === phase && before.offline === offline) return;
+    if (focusCounting.current) {
+      focusCounting.current = false;
+      if (phase === "counting") heading.current?.focus({ preventScroll: true });
+    }
     const current = run.get();
     const parts = partsOf(current);
     const focusHeading = () => requestAnimationFrame(() => heading.current?.focus());
     if (!HOLDING.includes(phase)) requestAnimationFrame(() => setConfirm(null));
     if (before.offline && !offline) {
       clearAlert();
-      announce("Export resumed.");
+      // Only for a build still under way: counting afresh as the page is shown again ends the one that waited (USE-149).
+      if (current.phase === "building") announce("Export resumed.");
     }
     if (offline && !before.offline) alarm("Connection lost. The export carries on when you're back online.");
     if (before.phase === phase) return;

@@ -18,10 +18,12 @@ const n = (value: number) => value.toLocaleString("en-GB");
 export type UnfinishedImport = { saved: number; total: number };
 
 /**
- * This device's unfinished import of `owner`, read once in the browser; null
+ * This device's unfinished import of `owner`, read in the browser; null
  * until then, when there is none, or when the record cannot be read. The
- * settings page reads it once and gives it to the import section and to
- * "Sign out everywhere", which says the import stops.
+ * settings page reads it and gives it to the import section and to "Sign
+ * out everywhere", which says the import stops. It is read again each time
+ * the page is shown: the router keeps a page that is left, hidden, and the
+ * import may have been carried on, finished or discarded meanwhile (USE-149).
  */
 export function useUnfinishedImport(owner: string | null): UnfinishedImport | null {
   const [unfinished, setUnfinished] = useState<UnfinishedImport | null>(null);
@@ -31,14 +33,21 @@ export function useUnfinishedImport(owner: string | null): UnfinishedImport | nu
     let live = true;
     const store = browserRecordStore();
     if (!store) return;
-    readUnfinished(store, owner, Date.now())
-      .then(({ record }) => {
-        // An unreadable record is reported on the import page, which says why it cannot be carried on.
-        if (!live || !record) return;
-        const counts = countsOf(entriesOf(record));
-        setUnfinished({ saved: counts.saved, total: counts.total });
-      })
-      .catch(() => {});
+    // A record that can't be read is left for the import page, which deletes it and says why it can't be carried on (USE-149).
+    readUnfinished(store, owner, Date.now(), { keepUnreadable: true })
+      .then(
+        ({ record }) => {
+          if (!record) return null;
+          const counts = countsOf(entriesOf(record));
+          return { saved: counts.saved, total: counts.total };
+        },
+        () => null,
+      )
+      .then((found) => {
+        if (!live) return;
+        // The same counts keep the object on screen, so nothing is drawn again for them.
+        setUnfinished((before) => (found && before && found.saved === before.saved && found.total === before.total ? before : found));
+      });
     return () => {
       live = false;
     };
