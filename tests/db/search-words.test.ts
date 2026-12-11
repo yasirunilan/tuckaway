@@ -19,9 +19,12 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, type ClaimedJob, type JobResult } from "@/lib/worker/queue";
 
 import {
+  AT_RULE,
   BREAK_RANGES,
   BUDGET_BYTES,
   chineseProse,
+  COMMENT_STAND_IN,
+  cutStretches,
   cyrillicProse,
   englishProse,
   hyphenatedCjk,
@@ -30,9 +33,12 @@ import {
   longestStretch,
   PIECE_CHARS,
   PROBE_TEXT,
+  PROBE_UNIT,
+  STAND_INS,
   STRETCH_CHARS,
   TEXT_CHARS,
   unitName,
+  URL_CHAR_RANGES,
 } from "../fixtures/index-cases";
 import { corpusItems } from "../fixtures/search-corpus";
 import { repeatTo, seededRandom, tsvectorLimitTexts } from "../fixtures/word-cases";
@@ -53,14 +59,25 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // is the slowest of all the units, and a path that starts a piece gets the
 // words Postgres gives it in the whole text.
 //
+// USE-157 took the parser's slowest guesses away: since
+// 20261211100000_search_words_stand_ins.sql the function reads an "@" that
+// ASCII letters and digits and another "@" follow as a stand-in, and the "<"
+// of a "<!--" that nothing closes as "^", and adds the stretch rule's spaces
+// as it reads the text in blocks. This file compares each rule with
+// to_tsvector, pins the one difference on purpose, reads the rules' classes
+// as the regex engine does, and holds the texts the rules made fast to a
+// share of health check 24's text, "x_x_x_…" since.
+//
 // Each time is one call through the Data API, as the app makes it. The bounds
-// are about four times the slowest store measured on a laptop (0.9 s) and
-// several times the slowest note (well under 0.2 s), and the store's stays
-// under the worker's 5-second limit on a call. Before USE-145 the slowest
-// stores ran into the 8-second statement timeout and the slowest notes took
-// 1.5 s. The local stack is shared, so no test here starts a worker run or
-// leaves a job waiting: each item is saved with no job and given one that
-// this file holds already, as in long-items.test.ts. Every text is made up.
+// are many times the slowest store measured on a laptop (about 0.25 s since
+// USE-157, 0.9 s before) and the slowest note (well under 0.2 s), and the
+// store's stays under the worker's 5-second limit on a call; the times
+// against health check 24's text are the tight guards. Before USE-145 the
+// slowest stores ran into the 8-second statement timeout and the slowest
+// notes took 1.5 s. The local stack is shared, so no test here starts a
+// worker run or leaves a job waiting: each item is saved with no job and
+// given one that this file holds already, as in long-items.test.ts. Every
+// text is made up.
 
 const sql = postgres(inject("supabase").dbUrl, { max: 2, onnotice: () => {} });
 
@@ -225,6 +242,67 @@ async function storedWords(itemId: string): Promise<{ lexemes: number; bytes: nu
   return row as { lexemes: number; bytes: number };
 }
 
+/** The function's source, as Postgres holds it. */
+async function functionDef(): Promise<string> {
+  const [fn] = await sql`select pg_catalog.pg_get_functiondef('private.search_words(text[])'::regprocedure) as def`;
+  return fn.def as string;
+}
+
+/**
+ * Every code point the regex engine takes for one of the bracket expression
+ * `cls`, grouped into ranges: the class as Postgres reads it, escapes and all.
+ * Surrogates are not characters, so they are left out.
+ */
+async function classRanges(cls: string): Promise<[number, number][]> {
+  const ranges = await sql`
+    with matched as (
+      select c from pg_catalog.generate_series(1, 1114111) as c
+       where c not between 55296 and 57343 and pg_catalog.chr(c) ~ ${cls}
+    )
+    select pg_catalog.min(c)::int as low, pg_catalog.max(c)::int as high
+      from (select c, c - pg_catalog.row_number() over (order by c) as island from matched) as m
+     group by island order by 1`;
+  return ranges.map((row) => [row.low, row.high]);
+}
+
+/** The fixture's link characters as a JavaScript class. */
+const URL_CLASS_JS = `[${URL_CHAR_RANGES.map(([low, high]) => `\\x${low.toString(16).padStart(2, "0")}${high > low ? `-\\x${high.toString(16).padStart(2, "0")}` : ""}`).join("")}]`;
+
+/** The stand-ins that a link path of `text` holds already: after a "/" and a run of link characters, as the function looks for them. */
+function heldStandIns(text: string): string[] {
+  return STAND_INS.filter((char) => new RegExp(`/${URL_CLASS_JS}*\\${char}`).test(text));
+}
+
+/**
+ * The texts, each one piece (under 2,048 characters, no stretch of 255),
+ * whose words from private.search_words differ from to_tsvector's over the
+ * whole text, at weight A: none should. One evaluation of each.
+ */
+async function differFromWhole(texts: string[]): Promise<string[]> {
+  for (const text of texts) {
+    expect(text.length).toBeLessThan(PIECE_CHARS);
+    expect(longestStretch(text)).toBeLessThan(STRETCH_CHARS);
+  }
+  const rows = await sql`
+    select t.i::int as i
+      from pg_catalog.unnest(${texts}::text[]) with ordinality as t(txt, i)
+     where private.search_words(array[t.txt]) is distinct from pg_catalog.setweight(pg_catalog.to_tsvector('english', t.txt), 'A')
+     order by t.i`;
+  return rows.map((row) => texts[row.i - 1]);
+}
+
+/** `count` made-up texts of 4 to `most` parts, the same on every run, that `keep` accepts. */
+function madeUpTexts(parts: readonly string[], count: number, seed: number, most: number, keep: (text: string) => boolean): string[] {
+  const random = seededRandom(seed);
+  const texts: string[] = [];
+  while (texts.length < count) {
+    let text = "";
+    for (let n = 4 + Math.floor(random() * (most - 3)); n > 0; n--) text += parts[Math.floor(random() * parts.length)];
+    if (text.length < PIECE_CHARS && longestStretch(text) < STRETCH_CHARS && keep(text)) texts.push(text);
+  }
+  return texts;
+}
+
 describe("the break characters", () => {
   it("each end a word, as Postgres's parser reads them", async () => {
     const lows = BREAK_RANGES.map(([low]) => low);
@@ -244,28 +322,37 @@ describe("the break characters", () => {
     expect(rows.filter((row) => JSON.stringify(row.words) !== '["ab","cd"]').map((row) => row.c.toString(16))).toEqual([]);
   });
 
-  it("are exactly the function's, with its four numbers and its rule for '@<'", async () => {
-    const [fn] = await sql`select pg_catalog.pg_get_functiondef('private.search_words(text[])'::regprocedure) as def`;
-    const breaks = (fn.def as string).match(/c_breaks\s+constant text := '([^']*)';/)?.[1];
+  it("are exactly the function's, with its four numbers, its rule for '@<' and USE-157's rules and characters", async () => {
+    const def = await functionDef();
+    const breaks = def.match(/c_breaks\s+constant text := '([^']*)';/)?.[1];
     expect(breaks).toBeDefined();
-    // Every code point the regex engine takes for one of the class, grouped
-    // into ranges: the class as Postgres reads it, escapes and all.
-    const ranges = await sql`
-      with matched as (
-        select c from pg_catalog.generate_series(1, 1114111) as c
-         where c not between 55296 and 57343 and pg_catalog.chr(c) ~ ('[' || ${breaks!} || ']')
-      )
-      select pg_catalog.min(c)::int as low, pg_catalog.max(c)::int as high
-        from (select c, c - pg_catalog.row_number() over (order by c) as island from matched) as m
-       group by island order by 1`;
-    expect(ranges.map((row) => [row.low, row.high])).toEqual([...BREAK_RANGES].map(([low, high]) => [low, high]).sort((x, y) => x[0] - y[0]));
-    expect(fn.def).toContain(`']{${STRETCH_CHARS}}'`);
-    expect(fn.def).toMatch(new RegExp(`c_text\\s+constant integer := ${TEXT_CHARS};`));
-    expect(fn.def).toMatch(new RegExp(`c_piece\\s+constant integer := ${PIECE_CHARS};`));
-    expect(fn.def).toMatch(new RegExp(`c_budget\\s+constant integer := ${BUDGET_BYTES};`));
+    expect(await classRanges(`[${breaks!}]`)).toEqual([...BREAK_RANGES].map(([low, high]) => [low, high]).sort((x, y) => x[0] - y[0]));
+    expect(def).toMatch(new RegExp(`c_text\\s+constant integer := ${TEXT_CHARS};`));
+    expect(def).toMatch(new RegExp(`c_stretch\\s+constant integer := ${STRETCH_CHARS};`));
+    expect(def).toMatch(new RegExp(`c_piece\\s+constant integer := ${PIECE_CHARS};`));
+    expect(def).toMatch(new RegExp(`c_budget\\s+constant integer := ${BUDGET_BYTES};`));
     // Each text is cut to its first 200,000 characters, and a space goes
     // between an '@' and a '<', before the stretches are cut.
-    expect(fn.def).toContain("v_text := pg_catalog.replace(pg_catalog.left(coalesce(p_texts[v_i], ''), c_text), '@<', '@ <');");
+    expect(def).toContain("v_text := pg_catalog.replace(pg_catalog.left(coalesce(p_texts[v_i], ''), c_text), '@<', '@ <');");
+    // The stretch rule: one test for a stretch of 255 with no break, then the
+    // spaces added in the blocks of 255 the text is read in.
+    expect(def).toContain("v_long := v_text ~ ('[^' || c_breaks || ']{' || c_stretch || '}');");
+    expect(def).toContain("pg_catalog.regexp_matches(v_text, '.{1,' || c_stretch || '}', 'g')");
+    // The '@' rule, and its stand-ins in the order they are tried, each looked
+    // for after a '/' and a run of link characters; the first when all are held.
+    expect(def).toContain("v_piece ~ '@[A-Za-z0-9]*@'");
+    expect(def).toContain(`v_piece := pg_catalog.regexp_replace(v_piece, '${AT_RULE}', v_x, 'g');`);
+    const tries = [...def.matchAll(/v_piece !~ '\/(\[[^']*\])\*\\(.)' then '(.)'/g)];
+    expect(tries.map((match) => match[2])).toEqual(STAND_INS);
+    expect(tries.map((match) => match[3])).toEqual(STAND_INS);
+    expect(new Set(tries.map((match) => match[1]))).toEqual(new Set(["[]!#-;=?-[_a-z~]"]));
+    expect(def).toContain(`v_x := coalesce(v_x, '${STAND_INS[0]}');`);
+    expect(def).toContain("pg_catalog.replace(v_part::text, v_x, '@')::tsvector");
+    // The comment rule: the last '-->' of the piece, and every '<!--' that
+    // does not start 4 or more characters before it.
+    expect(def).toContain("v_close := pg_catalog.strpos(pg_catalog.reverse(v_piece), '>--');");
+    expect(def).toContain(`pg_catalog.left(v_piece, greatest(v_close - 4, 0))`);
+    expect(def).toContain(`pg_catalog.replace(pg_catalog.substr(v_piece, greatest(v_close - 4, 0) + 1), '<!--', '${COMMENT_STAND_IN}!--')`);
   }, 60_000);
 
   it("make the prose of every fixture break within a stretch, so its words are the same as before", () => {
@@ -457,7 +544,7 @@ describe("text past its cap", () => {
              private.search_words(array[${start + "zebrafinch"}::text]) @@ pg_catalog.to_tsquery('english', 'zebrafinch') as past_the_cap`;
     expect(row).toEqual({ same: true, past_the_cap: false });
     // 3,000,000 characters of the slowest unit cost what 200,000 do.
-    const ms = await timeWords(repeatTo("1e@", OVER_CAP_CHARS));
+    const ms = await timeWords(repeatTo(PROBE_UNIT, OVER_CAP_CHARS));
     expect(ms).toBeLessThanOrEqual(STORE_BOUND_MS);
   });
 });
@@ -488,10 +575,10 @@ describe("a store onto an item that has its content row already", () => {
     const job = await saveAndClaim(a);
     const corrected = await a.client.rpc("correct_item", { p_item_id: job.itemId, p_title: "Owl pellets", p_tags_added: ["owls"], p_tags_removed: null });
     expect(corrected.data).toBe("saved");
-    const afterCorrection = await store(job, hostileContent("1e@", "barnowl "));
+    const afterCorrection = await store(job, hostileContent(PROBE_UNIT, "barnowl "));
     expect(afterCorrection.value).toBe(true);
     expect(afterCorrection.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
-    const second = await store(await claimAgain(a, job.itemId), hostileContent("1e@", "barnowl "));
+    const second = await store(await claimAgain(a, job.itemId), hostileContent(PROBE_UNIT, "barnowl "));
     expect(second.value).toBe(true);
     expect(second.ms).toBeLessThanOrEqual(STORE_BOUND_MS);
     expect(await statusOf(job.itemId)).toBe("ready");
@@ -501,20 +588,61 @@ describe("a store onto an item that has its content row already", () => {
 });
 
 describe("README health check 24's text", () => {
+  /**
+   * The fastest of three calls over each text and over health check 24's,
+   * timed in turns, in milliseconds. Since USE-157 the slowest texts take
+   * about a quarter of a second, and a laptop's load changes over the minute
+   * these tests take: a text timed in a busy moment beside the probe timed in
+   * a quiet one looks slower than it is. In turns, a change meets both.
+   */
+  async function inTurns(texts: string[]): Promise<{ probe: number; times: number[] }> {
+    let probe = Infinity;
+    const times = texts.map(() => Infinity);
+    for (let round = 0; round < 3; round++) {
+      probe = Math.min(probe, await timeWords(PROBE_TEXT));
+      for (const [i, text] of texts.entries()) times[i] = Math.min(times[i], await timeWords(text));
+    }
+    return { probe, times };
+  }
+
   it("is the slowest of all the units, the review's mixes included: none takes more than a quarter longer", async () => {
     // The health check times this text on the hosted database and sets its
-    // threshold from it, so no known text may be much slower. Each unit is
-    // timed once at 200,000 characters, and twice more when it comes close.
-    const probe = Math.min(await timeWords(PROBE_TEXT), await timeWords(PROBE_TEXT), await timeWords(PROBE_TEXT));
+    // threshold from it, so no known text may be much slower. Since USE-157
+    // it is "x_x_x_…": at each "_" the parser guesses a host to the end of
+    // its stretch. Each unit is timed once at 200,000 characters, and when it
+    // comes close, three times more in turns with the probe, against which
+    // it is then measured.
+    const { probe } = await inTurns([]);
     const slower: { unit: string; times: number }[] = [];
     for (const [name, unit] of NAMED_UNITS) {
       const text = repeatTo(unit, PAGE_CHARS);
-      let ms = await timeWords(text);
-      if (ms > probe * 1.1) ms = Math.min(ms, await timeWords(text), await timeWords(text));
-      if (ms > probe * 1.25) slower.push({ unit: name, times: Math.round((ms / probe) * 100) / 100 });
+      const once = await timeWords(text);
+      if (once <= probe * 1.1) continue;
+      const near = await inTurns([text]);
+      if (near.times[0] > near.probe * 1.25) slower.push({ unit: name, times: Math.round((near.times[0] / near.probe) * 100) / 100 });
     }
     expect(slower).toEqual([]);
   }, 120_000);
+
+  it("leaves the texts USE-157's rules made fast at a share of its time: '@' chains, unclosed comments and long stretches", async () => {
+    // Each is held well below what it took before USE-157, in the same run:
+    // '1e@' took 2.6 times this text (0.25 times since), '<!--' 1.36 times
+    // (0.11) and a stretch of 200,000 'k', cheap to parse, 0.35 times, the
+    // cost of the stretch rule's regexp_replace (0.08). Without the '@' rule,
+    // the comment rule or the stretch rule in the block loop, one of these
+    // passes its share.
+    const shares: [unit: string, share: number][] = [
+      ["1e@", 0.5],
+      ["<!--", 0.5],
+      ["k", 0.2],
+    ];
+    const { probe, times } = await inTurns(shares.map(([unit]) => repeatTo(unit, PAGE_CHARS)));
+    const over = shares
+      .map(([unit, share], i) => ({ unit, share, times: times[i] / probe }))
+      .filter((row) => row.times > row.share)
+      .map((row) => ({ ...row, times: Math.round(row.times * 100) / 100 }));
+    expect(over).toEqual([]);
+  }, 60_000);
 });
 
 describe("a page text whose words pass Postgres's 1 MB limit", () => {
@@ -747,6 +875,113 @@ describe("ordinary text", () => {
   });
 });
 
+describe("USE-157's rules", () => {
+  it("read their classes in the regex engine as the fixture names them: ASCII letters and digits, and the parser's link characters", async () => {
+    // The '@' rule's class, and the class of link characters the stand-ins
+    // are looked for after, as the function holds them. Postgres's regex
+    // ranges go by code point, whatever the database's collation.
+    const def = await functionDef();
+    const letters = def.match(/regexp_replace\(v_piece, '@\(\?=(\[[^\]]*\])\*@\)', v_x, 'g'\)/)?.[1];
+    const link = def.match(/v_piece !~ '\/(\[[^']*\])\*\\\$' then '\$'/)?.[1];
+    expect(letters).toBeDefined();
+    expect(link).toBeDefined();
+    expect(await classRanges(letters!)).toEqual([
+      [0x30, 0x39],
+      [0x41, 0x5a],
+      [0x61, 0x7a],
+    ]);
+    expect(await classRanges(link!)).toEqual(URL_CHAR_RANGES);
+  }, 60_000);
+
+  it("an '@' that letters and digits and another '@' follow changes no word: the stand-in is read like it and put back in links", async () => {
+    // Made-up texts of "@", letters and digits, dots, hyphens, underscores,
+    // links, addresses, Mastodon-style links, tags, quotes, comments and the
+    // stand-ins. A piece whose link paths hold all six stand-ins gets the one
+    // difference on purpose (below), so those are left out here.
+    const parts = [
+      "@", "@", "@", "@@", "a", "b", "e", "E", "x", "Z", "q", "1", "9", "0", "1e", "a1", "x@1", "1e@", "a1@", "@1a", ".", ".", "-", "_", "~", "/",
+      "a.bc/", "x.yz/a", "https://", "http://example.com/", "social.example/", "me@example.org", "x@a.bc", "@alice@example.org", "/@a1@b",
+      "a.bc/@x@y", "<a href='", "'>", "</a>", '<b title="', '">', "'", '"', "<!--", "-->", "<!D ", "&amp;", "&#x", ";", ":", "#", "?", "=", "%",
+      " ", " ", " ", "\n", "kestrel", "é", "中", "$", "*", "(", ")", "[", "]", "+", "!",
+    ];
+    const texts = madeUpTexts(parts, 3_000, 157, 60, (text) => heldStandIns(text).length < STAND_INS.length);
+    expect(texts.filter((text) => new RegExp(AT_RULE).test(text)).length).toBeGreaterThan(1_000);
+    // Texts where an '@' the rule reads as a stand-in is in a link's path, so
+    // the function puts it back: the link's words hold it as written.
+    const [restored] = await sql`
+      select pg_catalog.count(*)::int as texts
+        from pg_catalog.unnest(${texts}::text[]) as t
+       where exists (select 1 from pg_catalog.ts_debug('english', t) as d where d.alias = 'url_path' and d.token ~ '@[A-Za-z0-9]*@')`;
+    expect(restored.texts).toBeGreaterThan(200);
+    expect(await differFromWhole(texts)).toEqual([]);
+  });
+
+  it("a link word comes back as written, whichever stand-in is free", async () => {
+    const links = "Seen at https://social.example/@alice@example.org/1 and a.bc/@a1@b today";
+    const forms = [
+      { text: links, held: [] },
+      { text: `${links}, a.bc/$x`, held: ["$"] },
+      { text: `${links}, a.bc/$*()[x`, held: ["$", "*", "(", ")", "["] },
+    ];
+    for (const form of forms) expect(heldStandIns(form.text)).toEqual(form.held);
+    expect(await differFromWhole(forms.map((form) => form.text))).toEqual([]);
+    // The words that hold the '@'s, as to_tsvector gives them.
+    const [row] = await sql`
+      select pg_catalog.array_agg(u.lexeme order by u.lexeme collate "C") filter (where pg_catalog.strpos(u.lexeme, '@') > 0) as words
+        from pg_catalog.unnest(private.search_words(array[${forms[2].text}::text])) as u`;
+    expect(row.words).toEqual(["/@a1@b", "/@alice@example.org/1", "a.bc/@a1@b", "social.example/@alice@example.org/1"]);
+  });
+
+  it("an unclosed comment changes no word: its '<' is read as a blank, and a closed one keeps it", async () => {
+    // Made-up texts of comments, closed, unclosed and every boundary case,
+    // tags, quotes (some unclosed), <style> and <script>, and words, paths
+    // and dots, which the parser reads differently after a tag and after a
+    // blank.
+    const parts = [
+      "<!--", "<!--", "<!--", "-->", "-->", "--->", "<!-->", "<!---->", "<!--->", "--", "-", "!", ">", "<", "<a ", "<b>", "</b>", "<a href='x'>",
+      '<p class="y">', "'", '"', "=", "<style>", "</style>", "<script>", "</script>", "<!D ", "kestrel", "heron", "plover", "./configure",
+      "~/bin", ".", "~", "a.b", " ", " ", " ", "\n", "é", "中",
+    ];
+    const unclosed = (text: string) => [...text.matchAll(/<!--/g)].some((match) => !text.includes("-->", match.index + 4));
+    const closed = (text: string) => [...text.matchAll(/<!--/g)].some((match) => text.includes("-->", match.index + 4));
+    const texts = madeUpTexts(parts, 2_000, 1571, 50, () => true);
+    expect(texts.filter(unclosed).length).toBeGreaterThan(500);
+    expect(texts.filter((text) => unclosed(text) && closed(text)).length).toBeGreaterThan(200);
+    expect(await differFromWhole(texts)).toEqual([]);
+  });
+
+  it("the stretch rule cuts where it did: after every 255th character of a stretch, in every place of a block", async () => {
+    // Each text is cut by the fixture's own loop and given to to_tsvector
+    // whole; the function adds the same spaces as it reads the text in blocks
+    // of 255. Letters of one to four bytes, ideographs among them, so a cut
+    // one character off changes a word.
+    const random = seededRandom(1572);
+    const letters = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789éßж中文字𐐨𐐩𠀀𠀁"];
+    const stretch = (length: number) => Array.from({ length }, () => letters[Math.floor(random() * letters.length)]).join("");
+    const texts: string[] = [];
+    for (const length of [255, 256, 510, 511, 765]) {
+      // The stretch starts at every offset of a block of 255.
+      for (let offset = 0; offset < STRETCH_CHARS; offset++) {
+        texts.push(`${offset === 0 ? "" : `${stretch(offset - 1)} `}${stretch(length)} kestrel ${stretch(40)}`);
+      }
+    }
+    // Each break character ends a stretch, and a text can end with a stretch of exactly 255.
+    for (const [low, high] of BREAK_RANGES) {
+      for (let point = low; point <= high; point++) texts.push(`${stretch(300)}${String.fromCodePoint(point)}${stretch(300)}`);
+    }
+    texts.push(`start ${stretch(255)}`, stretch(255), `${stretch(254)} ${stretch(255)}`);
+    const cut = texts.map(cutStretches);
+    for (const text of cut) expect(text.length).toBeLessThan(PIECE_CHARS);
+    expect(cut.filter((text, i) => text !== texts[i])).toHaveLength(texts.length);
+    const rows = await sql`
+      select t.i::int as i
+        from unnest(${texts}::text[], ${cut}::text[]) with ordinality as t(txt, cut, i)
+       where private.search_words(array[t.txt]) is distinct from pg_catalog.setweight(pg_catalog.to_tsvector('english', t.cut), 'A')
+       order by t.i`;
+    expect(rows.map((row) => texts[row.i - 1].slice(0, 40))).toEqual([]);
+  });
+});
+
 describe("the differences, on purpose", () => {
   it("a literal <style> no longer hides every word after it: only the rest of its piece", async () => {
     const text = `intro <style> ${englishProse(3_000)} zebrafinch`;
@@ -777,6 +1012,33 @@ describe("the differences, on purpose", () => {
     expect(row).toEqual({ now: [STRETCH_CHARS, STRETCH_CHARS, 600 - 2 * STRETCH_CHARS], before: [600] });
   });
 
+  it("in a piece whose link paths hold all six stand-ins, a link-path '@' that letters or digits and another '@' follow reads '$' in that link's two words", async () => {
+    // USE-157's one difference (its owner question 1). No stand-in is free,
+    // so '$' is used and not put back. Every other word, and every position
+    // and weight, stays as to_tsvector gives it.
+    const text = "Paths a.bc/$*()[] and x.yz/@a1@b here";
+    expect(heldStandIns(text)).toEqual(STAND_INS);
+    const words = async (expression: "mine" | "whole") => {
+      const rows = await sql`
+        select u.lexeme, u.positions::int[] as positions, u.weights::text[] as weights
+          from pg_catalog.unnest(${
+            expression === "mine" ? sql`private.search_words(array[${text}::text])` : sql`pg_catalog.setweight(pg_catalog.to_tsvector('english', ${text}::text), 'A')`
+          }) as u
+         order by u.lexeme collate "C"`;
+      return rows.map((row) => ({ lexeme: row.lexeme as string, positions: row.positions as number[], weights: row.weights as string[] }));
+    };
+    const whole = await words("whole");
+    const mine = await words("mine");
+    const reads = new Map([
+      ["x.yz/@a1@b", "x.yz/$a1@b"],
+      ["/@a1@b", "/$a1@b"],
+    ]);
+    expect(whole.map((word) => word.lexeme)).toEqual(expect.arrayContaining([...reads.keys(), "a.bc/$*()[]", "/$*()[]"]));
+    const expected = whole.map((word) => ({ ...word, lexeme: reads.get(word.lexeme) ?? word.lexeme }));
+    const byLexeme = (x: { lexeme: string }, y: { lexeme: string }) => (x.lexeme < y.lexeme ? -1 : x.lexeme > y.lexeme ? 1 : 0);
+    expect([...mine].sort(byLexeme)).toEqual([...expected].sort(byLexeme));
+  });
+
   it("takes at most four texts, and says so without quoting any", async () => {
     await expect(sql`select private.search_words(array['quince', 'b', 'c', 'd', 'e'])`).rejects.toMatchObject({ code: "22023", message: "search_words takes at most four texts" });
     const [row] = await sql`select private.search_words(array[]::text[])::text as none, private.search_words(null)::text as missing`;
@@ -785,30 +1047,68 @@ describe("the differences, on purpose", () => {
 });
 
 describe("two accounts", () => {
-  it("another account's search and save stay quick while one account's slowest store runs, and the store succeeds", async () => {
-    const job = await saveAndClaim(a);
-    let storeEnded = 0;
-    const pending = createQueue(admin)
-      .completeJob(job, described(hostileContent("1e@", "heronfield ")))
-      .finally(() => (storeEnded = performance.now()));
+  /** Whether the database is running a store (complete_enrich_job) for another session; polled until it is, for at most 5 seconds. */
+  async function storeRunning(): Promise<boolean> {
+    const until = performance.now() + 5_000;
+    while (performance.now() < until) {
+      const [row] = await sql`
+        select pg_catalog.count(*)::int as running from pg_catalog.pg_stat_activity
+         where state = 'active' and pid <> pg_catalog.pg_backend_pid() and query like '%complete_enrich_job%'`;
+      if (row.running > 0) return true;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return false;
+  }
+
+  it("another account's search and save stay quick while one account's slowest stores run, and the stores succeed", async () => {
+    // Since USE-157 one store of the slowest description takes about a
+    // quarter of a second, so A runs three at once, and B starts once the
+    // database runs one of them.
+    const jobs = await Promise.all([saveAndClaim(a), saveAndClaim(a), saveAndClaim(a)]);
+    const ended: number[] = [];
+    const stores = jobs.map((job) =>
+      createQueue(admin)
+        .completeJob(job, described(hostileContent(PROBE_UNIT, "heronfield ")))
+        .finally(() => ended.push(performance.now())),
+    );
     // Awaited below; this only keeps a failure before then from going unhandled.
-    pending.catch(() => {});
-    // Long enough for the store to reach the database, well short of its end.
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    for (const pending of stores) pending.catch(() => {});
+    expect(await storeRunning()).toBe(true);
 
     const search = await timed(() => found(b.client, "heronfield"));
     expect(search.value).toEqual([]);
     expect(search.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
     const noteId = randomUUID();
-    const save = await timed(() => sessionContext(b.id, b.client).insertItem({ id: noteId, kind: "note", user_note: repeatTo("1e@", NOTE_CHARS), skip_ai: true }));
+    const save = await timed(() => sessionContext(b.id, b.client).insertItem({ id: noteId, kind: "note", user_note: repeatTo(PROBE_UNIT, NOTE_CHARS), skip_ai: true }));
     addedItems.push(noteId);
     expect(save.value).toMatchObject({ outcome: "created" });
     expect(save.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
     const bDone = performance.now();
 
-    expect(await pending).toBe(true);
-    // B's two calls ran while A's store was still running.
-    expect(storeEnded).toBeGreaterThan(bDone);
+    expect(await Promise.all(stores)).toEqual([true, true, true]);
+    // B's two calls ran while at least one of A's stores was still running.
+    expect(Math.max(...ended)).toBeGreaterThan(bDone);
+  });
+
+  it("finds a link word put back in one account's item for its owner only", async () => {
+    // The function reads the link's first '@' as a stand-in while it makes
+    // the words, and puts it back in the link's words.
+    const link = "https://social.example/@alice@example.org/1";
+    const job = await saveAndClaim(a);
+    const content: Content = { title: "A profile", summary: "Someone's profile page.", tags: ["people"], text: `Profile ${link} seen from the reeds` };
+    expect((await store(job, content)).value).toBe(true);
+    const [row] = await sql`
+      select pg_catalog.array_agg(u.lexeme order by u.lexeme collate "C") filter (where pg_catalog.strpos(u.lexeme, '/') > 0) as links
+        from public.item_content c, pg_catalog.unnest(c.search_text) as u
+       where c.item_id = ${job.itemId}`;
+    expect(row.links).toEqual(["/@alice@example.org/1", "social.example/@alice@example.org/1"]);
+    expect((await found(a.client, link)).map((hit) => hit.id)).toEqual([job.itemId]);
+    expect(await found(b.client, link)).toEqual([]);
+    // And B's own copy of the link is B's alone.
+    const [mine] = await seedItems(b, [{ url: "https://pages.test/b-profile", content: { title: "Bookmarked profile", text: `See ${link}` } }]);
+    addedItems.push(mine);
+    expect((await found(b.client, link)).map((hit) => hit.id)).toEqual([mine]);
+    expect((await found(a.client, link)).map((hit) => hit.id)).toEqual([job.itemId]);
   });
 
   it("finds a word of one account's hostile page for its owner only", async () => {

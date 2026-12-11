@@ -896,15 +896,17 @@ Do these after the first deployment and after any change to the settings. Use on
     select kek_id, octet_length(wrapped), created_at from account_keys;
     ```
     Expect one row for each account that has saved since this version, each with `k1` and `61`, and nothing that reads as a key. In Vercel's logs, search for `content_key refused`: there should be no such line. If there is, see "The content key".
-24. **The hosted database makes search words in bounded time** (USE-145, threats 214 and 215). Run it once `20261210110000_bounded_search_words.sql` is applied (see "USE-145" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
+24. **The hosted database makes search words in bounded time** (USE-145 and USE-157, threats 214 and 215). Run it once `20261211100000_search_words_stand_ins.sql` is applied (see "USE-157" under "Upgrade notes"). Both queries read only the database's own settings and functions, no saved content, and change nothing. First the statement timeouts of the roles that reach the database through its API:
     ```sql
     select rolname, rolconfig from pg_catalog.pg_roles where rolname in ('anon', 'authenticated', 'service_role', 'authenticator') order by 1;
     ```
-    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,001 characters of `1e@1e@…` (`tests/db/search-words.test.ts` checks that no text it knows, mixes included, takes more than a quarter longer):
+    The local stack shows `anon` with `statement_timeout=3s`, `authenticated` with `statement_timeout=8s`, `authenticator` with `statement_timeout=8s` and `lock_timeout=8s` among its settings, and `service_role` with none: the worker and capture tokens reach the database through `authenticator`, so they have its 8 seconds. Then the time one call takes on the slowest text known, 200,000 characters of `x_x_x_…` (`tests/db/search-words.test.ts` checks that no text it knows, mixes included, takes more than a quarter longer):
     ```sql
-    select pg_catalog.length(private.search_words(array[pg_catalog.repeat('1e@', 66667)])) as lexemes;
+    select pg_catalog.length(private.search_words(array[pg_catalog.repeat('x_', 100000)])) as lexemes;
     ```
-    It should show `1`. Note the time SQL Editor shows: 0.9 s on a laptop's local stack, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which measured about half the time, and the pieces from 2,048 characters to 1,024 if that is not enough. Write down both results and tell the team.
+    It should show `1`. Note the time SQL Editor shows: about 0.25 s on a laptop's local stack, and anything under 2.5 seconds is fine. The worker gives up on a database call after 5 seconds, and its slowest store takes about as long as this one call, so 2.5 seconds leaves it half that limit. If it takes longer, tell the team: the longest stretch without a break then drops from 255 characters to 128, which brought the slowest text from 0.23 s to 0.18 s on a laptop. Write down both results and tell the team.
+
+    On the hosted project, USE-145's function took 4.2 s for its text of the time, 200,001 characters of `1e@1e@…` (4,199 ms and 4,217 ms, 11 Dec 2026), about 4.9 times a laptop's time; USE-157 made that text take 0.05 s on a laptop. With USE-157's function: **[USE-157 HOSTED TIMES PENDING: this query's time and the slowest of the other known texts, timed read-only once the owner has applied the migration, written in before the merge]**.
 
 ### Phones
 
@@ -923,6 +925,23 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-157: the slowest known text's search words take a quarter of the time
+
+**Only the owner applies `20261211100000_search_words_stand_ins.sql` to the hosted project, from the pull request's branch before the merge.** It replaces `private.search_words` with the same signature and grants, and sets both search columns' expressions again, unchanged, which rewrites `items` and `item_content`: text built to be slow gets its search words in about a quarter of the time, with the same words (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes. It goes first so that the team can time it on the hosted project and write the times into the documents before the merge. No Vercel setting is needed.
+
+1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, as USE-145's did, and saves and searches wait until it ends. In SQL Editor run:
+   ```sql
+   select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
+   ```
+   On a busy laptop's local stack, 1,000 items with 20,000 characters of page text each took 3.2 s to 4.5 s in different runs, about what USE-145's migration took in the same runs; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
+2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer:
+   ```sh
+   git fetch origin && git switch --detach origin/use-157-search-words-stand-ins && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261211100000_search_words_stand_ins.sql`. If it lists earlier ones too, such as USE-153's `20261211090000_canonical_key_ids.sql`, answer no and tell the team: those go first. Otherwise answer yes.
+3. **Tell the team it is applied.** The team times health check 24 and the other known texts on the hosted project, read-only (the query is on USE-157), and writes the times into this README, docs/ARCHITECTURE.md and docs/THREAT_MODEL.md.
+4. **The team merges as usual** once the documents hold the hosted times.
 
 ### USE-145: hostile text can't make the database spend minutes on search words
 

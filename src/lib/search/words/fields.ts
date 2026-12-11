@@ -13,9 +13,15 @@
  * character, parses it in pieces of at most 2,048 characters with
  * `to_tsvector('english', …)`, each piece after the first with a space
  * before it, and joins the pieces while they fit a budget of 1,000,000
- * bytes. Text with no longer stretch and no piece end gets the same words as
- * `to_tsvector('english', …)` over the whole field, which is what toLexemes
- * gives. USE-138 applies the same rules before toLexemes;
+ * bytes. Since USE-157 (20261211100000_search_words_stand_ins.sql) it also
+ * reads, in each piece, an "@" that ASCII letters and digits and another "@"
+ * follow as a stand-in that it puts back in link words, and the "<" of a
+ * "<!--" that nothing closes as a blank, which takes the parser's slowest
+ * guesses away and changes no word, apart from one difference in link words
+ * that only text built for it meets. Text with no longer stretch and no piece
+ * end gets the same words as `to_tsvector('english', …)` over the whole
+ * field, which is what toLexemes gives. USE-138 applies the same rules before
+ * toLexemes, of USE-157's only that difference;
  * tests/fixtures/index-cases.ts holds their numbers and characters.
  */
 
