@@ -24,10 +24,11 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, fileSpaceOf, s
 //
 // The owner's content key (USE-134) comes from `token_account_key`, which is
 // given the token's hash and no user id: the database finds the owner from a
-// live token. The link and the note are sealed with it before they get here
-// (USE-137), so they open for that owner only. This module asks first with no offer, and offers a new wrapped
+// live token. This module asks first with no offer, and offers a new wrapped
 // key only when the owner has none (USE-153). The database keeps the first key
-// the owner was ever offered and returns it, and that one is opened.
+// the owner was ever offered and returns it, and that one is opened. The
+// item's link and note are sealed with it before they reach `insertItem`
+// (USE-137), so they open for that owner only.
 //
 // The service key is not what keeps this to one account. The service role
 // cannot read `account_keys`, but it can read every live token's hash and every

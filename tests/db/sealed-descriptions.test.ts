@@ -529,7 +529,7 @@ describe("a sealed link and note", () => {
       expect(await openedContent(id)).toBeNull();
     }
     expect(lines.filter((line) => line.event === "job_finished").map((line) => line.errorCode)).toEqual(["unreadable", "unreadable", "unreadable"]);
-    // The note moved into the third left its own words, which are B's own.
+    // The third kept its own words, which are B's: only its note was moved.
     for (const word of ["quince", "alpha", "damson"]) expect(await foundByWords(b, word), word).toEqual([]);
     expect((await foundByWords(a, "quince")).map((row) => row.id)).toEqual([mine]);
     expect(await everything(a)).toBe(beforeA);
