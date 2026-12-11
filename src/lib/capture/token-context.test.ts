@@ -1,6 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AccountKeyError, bytesForDatabase, ContentKeyError, newWrappedCandidate, openAccountKey } from "@/lib/crypto";
+
+import { withMainKey } from "../../../tests/content-key-env";
 import { A as PATH_OWNER, FILE as PATH_FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
 import { CaptureBackendError, CaptureRefused, type NewItem } from "./context";
 import { DEFAULT_DAILY_CAP, openTokenContext, readDailyCap } from "./token-context";
@@ -159,9 +162,9 @@ describe("openTokenContext", () => {
     expect(String((failure as Error).message)).not.toContain(SENTINEL);
   });
 
-  it("offers the request's verdict, insert, storing one image, file lookup, the deleted-id check and the space read, and nothing else", async () => {
+  it("offers the request's verdict, the owner's content key, insert, storing one image, file lookup, the deleted-id check and the space read, and nothing else", async () => {
     const ctx = await open();
-    expect(Object.keys(ctx!).sort()).toEqual(["auth", "fileInfo", "fileSpace", "idDeleted", "insertItem", "storeFile", "takeRequest", "userId"]);
+    expect(Object.keys(ctx!).sort()).toEqual(["accountKey", "auth", "fileInfo", "fileSpace", "idDeleted", "insertItem", "storeFile", "takeRequest", "userId"]);
   });
 
   it("asks whether an id was deleted with the hash and the id only, never a user (USE-45)", async () => {
@@ -425,5 +428,69 @@ describe("a bad CAPTURE_TOKEN_DAILY_CAP, when a token request arrives", () => {
     await ctx!.insertItem(note);
     expect(calls.at(-1)?.args.p_daily_cap).toBe(70);
     expect(errors).toEqual([]);
+  });
+});
+
+describe("the owner's content key (USE-134)", () => {
+  /** A key the database stored for the owner earlier, as it sends it back. */
+  const stored = () => {
+    const key = newWrappedCandidate(OWNER);
+    return { key, row: { kek_id: key.kekId, wrapped: bytesForDatabase(key.wrapped) } };
+  };
+
+  it("offers a new wrapped key with the token's hash and no user, and opens the key the database kept", async () => {
+    const earlier = stored();
+    replies.token_account_key = { data: [earlier.row], error: null };
+    const ctx = await open();
+    calls = [];
+    const key = await ctx!.accountKey();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].name).toBe("token_account_key");
+    expect(Object.keys(calls[0].args).sort()).toEqual(["p_kek_id", "p_token_hash", "p_wrapped"]);
+    expect(calls[0].args).toMatchObject({ p_token_hash: HASH, p_kek_id: "k0" });
+    expect(calls[0].args.p_wrapped).toMatch(/^\\x01[0-9a-f]{120}$/);
+    // The offer is a new key, and what is opened is the one the database kept.
+    expect(calls[0].args.p_wrapped).not.toBe(earlier.row.wrapped);
+    expect(key.userId).toBe(OWNER);
+    const sealed = key.seal("items.user_note", ID, "x");
+    expect(openAccountKey(OWNER, earlier.key).open("items.user_note", ID, sealed).toString()).toBe("x");
+  });
+
+  it("is refused as a revoked token when the database finds no live token", async () => {
+    replies.token_account_key = { data: [], error: null };
+    const ctx = await open();
+    await expect(ctx!.accountKey()).rejects.toEqual(new CaptureRefused("unauthorized"));
+  });
+
+  it("fails with a fixed error, and nothing from the database, when the call fails", async () => {
+    replies.token_account_key = { data: null, error: { message: SENTINEL, details: SENTINEL } };
+    const ctx = await open();
+    const failure = await ctx!.accountKey().catch((error: unknown) => error);
+    expect(failure).toEqual(new CaptureBackendError("key"));
+    expect(String((failure as Error).message)).not.toContain(SENTINEL);
+  });
+
+  it.each([
+    ["a key of another account", () => ({ kek_id: "k0", wrapped: bytesForDatabase(newWrappedCandidate(OTHER).wrapped) }), "unwrap_failed"],
+    ["something that is not a key", () => ({ kek_id: "k0", wrapped: SENTINEL }), "malformed_row"],
+  ])("does not open %s", async (_name, row, code) => {
+    replies.token_account_key = { data: [row()], error: null };
+    const ctx = await open();
+    await expect(ctx!.accountKey()).rejects.toEqual(new AccountKeyError(code as "unwrap_failed" | "malformed_row"));
+  });
+
+  it("asks the database nothing when the main key is wrong", async () => {
+    replies.token_account_key = { data: [stored().row], error: null };
+    const ctx = await open();
+    calls = [];
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await withMainKey({}, async () => {
+        await expect(ctx!.accountKey()).rejects.toBeInstanceOf(ContentKeyError);
+      });
+    } finally {
+      quiet.mockRestore();
+    }
+    expect(calls).toEqual([]);
   });
 });

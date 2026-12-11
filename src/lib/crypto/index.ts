@@ -1,0 +1,19 @@
+import "server-only";
+
+// What the rest of the app may use of the content keys (USE-134). The main
+// key itself is not here: ./main-key.ts is read only inside this folder, and
+// a lint rule refuses it anywhere else.
+
+export {
+  AccountKey,
+  bytesForDatabase,
+  keyRowFromDatabase,
+  newWrappedCandidate,
+  openAccountKey,
+  requireMainKey,
+  WRAPPED_KEY_BYTES,
+  type WrappedKey,
+} from "./account-key";
+export { EnvelopeError } from "./envelope";
+export { AccountKeyError, ContentKeyError, type AccountKeyCode, type ContentKeyCode } from "./errors";
+export { CONTENT_FIELDS, type ContentField } from "./fields";

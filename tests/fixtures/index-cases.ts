@@ -43,7 +43,7 @@ export const INDEX_UNITS: readonly string[] = [
   "1e@".repeat(82) + "<!--<!-- ",
 ];
 
-/** The text of README health check 23: 200,001 characters of the slowest unit known, "1e@". */
+/** The text of README health check 24: 200,001 characters of the slowest unit known, "1e@". */
 export const PROBE_TEXT = "1e@".repeat(66_667);
 
 /** A unit as a test names it: a long one as its repeated start and the rest, `"1e@"×83 + "<!-- "`. */

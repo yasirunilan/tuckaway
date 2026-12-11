@@ -26,13 +26,24 @@ function clientWith(storage: Storage): { client: SupabaseClient; inserts: unknow
   const selected: string[] = [];
   const client = {
     storage: { from: () => storage },
-    // The request count (USE-116) lets every request in. Nothing else is asked this way here.
-    rpc: (name: string) => ({
-      abortSignal: async () => (name === "take_request" ? { data: { allowed: true, retry_after_seconds: 0 }, error: null } : { data: null, error: { message: "no" } }),
+    // The request count (USE-116) lets every request in, and the account's
+    // first key (USE-134) is stored as offered. Nothing else is asked this way here.
+    rpc: (name: string, args: { p_kek_id?: string; p_wrapped?: string }) => ({
+      abortSignal: async () => {
+        if (name === "take_request") return { data: { allowed: true, retry_after_seconds: 0 }, error: null };
+        if (name === "create_account_key") return { data: [{ kek_id: args.p_kek_id, wrapped: args.p_wrapped }], error: null };
+        return { data: null, error: { message: "no" } };
+      },
     }),
     from: (table: string) => ({
-      // The caller's own tombstones (USE-45): none here.
-      select: () => ({ eq: () => ({ abortSignal: () => ({ maybeSingle: async () => (table === "item_deletions" ? { data: null, error: null } : { data: null, error: { message: "no" } }) }) }) }),
+      // The caller's own tombstones (USE-45) and content key (USE-134): none here.
+      select: () => ({
+        eq: () => ({
+          abortSignal: () => ({
+            maybeSingle: async () => (table === "item_deletions" || table === "account_keys" ? { data: null, error: null } : { data: null, error: { message: "no" } }),
+          }),
+        }),
+      }),
       insert: (row: { skip_ai?: boolean }) => ({
         select: (columns: string) => ({
           abortSignal: () => ({

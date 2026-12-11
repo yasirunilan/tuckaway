@@ -199,7 +199,8 @@ describe("every table, including ones added in future", () => {
       order by c.relname`;
     const reachable = tables.filter((row) => row.reachable).map((row) => row.table);
     // Positive case: the tables a signed-in user reads and writes are here.
-    expect(reachable).toEqual(["capture_tokens", "imports", "item_content", "item_deletions", "item_embeddings", "items", "usage", "user_settings"]);
+    // account_keys (USE-134): its own row, read only.
+    expect(reachable).toEqual(["account_keys", "capture_tokens", "imports", "item_content", "item_deletions", "item_embeddings", "items", "usage", "user_settings"]);
     const rule = "( SELECT guard.request_allowed() AS request_allowed)";
     for (const row of tables) {
       const expected = row.reachable ? [{ name: `${row.table}_guard`, cmd: "ALL", roles: ["authenticated"], qual: rule, with_check: rule }] : [];
@@ -227,6 +228,8 @@ describe("the rest of the schema", () => {
     { name: "analyze_item", arguments: "p_item_id uuid", definer: true },
     { name: "check_import", arguments: "p_import_id uuid", definer: true },
     { name: "correct_item", arguments: "p_item_id uuid, p_title text, p_tags_added text[], p_tags_removed text[]", definer: true },
+    // USE-134: the account's own content key, made once, for auth.uid() only (tests/db/account-keys.test.ts).
+    { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", definer: true },
     { name: "delete_item", arguments: "p_item_id uuid", definer: true },
     { name: "import_backlog", arguments: "", definer: false },
     { name: "my_limits", arguments: "", definer: true },
@@ -313,11 +316,13 @@ describe("the rest of the schema", () => {
     "fail_job",
     "finish_embed_job",
     "finish_image_cleanup",
+    "job_account_key",
     "list_orphan_files",
     "orphan_file_owners",
     "record_ai_credit",
     "record_ai_quota",
     "release_job",
+    "token_account_key",
     "verify_capture_token",
   ];
 
@@ -411,6 +416,51 @@ describe("the rest of the schema", () => {
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
     expect(runners).toHaveLength(12);
+  });
+
+  // USE-134: the three doors to an account's content key. They run with
+  // their owner's rights, because nobody may write account_keys, and each
+  // finds its one account itself: the session's, a live token's owner, or a
+  // running job's user under its lock (tests/db/account-keys.test.ts).
+  it("gives the content key's three functions exactly their reviewed parameters and callers, with their owner's rights", async () => {
+    const functions = await sql`
+      select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, pg_get_function_result(p.oid) as result, p.prosecdef as definer,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname like '%account_key%'
+      order by p.proname`;
+    const result = "TABLE(kek_id text, wrapped bytea)";
+    expect(functions.map((row) => ({ ...row }))).toEqual([
+      { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: true, service_role: false },
+      { name: "job_account_key", arguments: "p_job_id uuid, p_user_id uuid, p_lock_token uuid, p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: false, service_role: true },
+      { name: "token_account_key", arguments: "p_token_hash text, p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: false, service_role: true },
+    ]);
+  });
+
+  it("lets signed-in users only read account_keys, and nobody else reach it, the service role included (USE-134)", async () => {
+    const tables = await sql`
+      select grantee, privilege_type from information_schema.role_table_grants
+      where table_schema = 'public' and table_name = 'account_keys' and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')`;
+    expect(tables).toEqual([]);
+    const columns = await sql`
+      select grantee, privilege_type, array_agg(column_name::text order by column_name) as columns from information_schema.role_column_grants
+      where table_schema = 'public' and table_name = 'account_keys' and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')
+      group by grantee, privilege_type order by 1, 2`;
+    expect(columns.map((row) => ({ ...row }))).toEqual([{ grantee: "authenticated", privilege_type: "SELECT", columns: ["created_at", "kek_id", "user_id", "wrapped"] }]);
+    const policies = await sql`
+      select policyname, permissive, cmd, roles::text[] as roles, qual, with_check from pg_policies
+      where schemaname = 'public' and tablename = 'account_keys' order by policyname`;
+    expect(policies.map((row) => ({ ...row }))).toEqual([
+      { policyname: "account_keys_guard", permissive: "RESTRICTIVE", cmd: "ALL", roles: ["authenticated"], qual: "( SELECT guard.request_allowed() AS request_allowed)", with_check: "( SELECT guard.request_allowed() AS request_allowed)" },
+      { policyname: "account_keys_select_own", permissive: "PERMISSIVE", cmd: "SELECT", roles: ["authenticated"], qual: "(( SELECT auth.uid() AS uid) = user_id)", with_check: null },
+    ]);
+    const checks = await sql`select conname, pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.account_keys'::regclass and contype = 'c' order by 1`;
+    expect(checks.map((row) => ({ ...row }))).toEqual([
+      { conname: "account_keys_kek_id_format", definition: "CHECK ((kek_id ~ '^k[0-9]{1,3}$'::text))" },
+      { conname: "account_keys_wrapped_shape", definition: "CHECK (((octet_length(wrapped) = 61) AND (SUBSTRING(wrapped FROM 1 FOR 1) = '\\x01'::bytea)))" },
+    ]);
   });
 
   it("gives the clean-up's two functions exactly their reviewed parameters, with the caller's rights", async () => {

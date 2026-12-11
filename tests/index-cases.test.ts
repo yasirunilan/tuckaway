@@ -51,7 +51,7 @@ describe("the search words' fixture", () => {
     expect(unitName("@@")).toBe('"@@"');
   });
 
-  it("holds health check 23's text: 200,001 characters of '1e@'", () => {
+  it("holds health check 24's text: 200,001 characters of '1e@'", () => {
     expect(PROBE_TEXT).toHaveLength(200_001);
     expect(PROBE_TEXT).toBe("1e@".repeat(66_667));
   });

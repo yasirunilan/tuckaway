@@ -5,6 +5,7 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { CaptureBackendError, type CaptureContext } from "@/lib/capture/context";
 import { handleCaptureRequest, handleUpload, type CaptureDeps } from "@/lib/capture/handlers";
 import { createCaptureLogger } from "@/lib/capture/log";
+import { newWrappedCandidate, openAccountKey } from "@/lib/crypto";
 import { handleItems, handleLinks, handlePlan, type ExportDeps } from "@/lib/export/handlers";
 import { handleCheckImport, handleCreateImport, type ImportDeps } from "@/lib/import/handlers";
 import { handleAnalyze } from "@/lib/items/analyze";
@@ -193,6 +194,7 @@ describe("the capture endpoints", () => {
       auth,
       userId: USER,
       takeRequest: async () => ({ outcome: "allowed" }),
+      accountKey: async () => openAccountKey(USER, newWrappedCandidate(USER)),
       insertItem: async () => {
         throw new CaptureBackendError("insert");
       },

@@ -49,7 +49,7 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // account's slow store neither slows nor shows another's. It also holds what
 // USE-145's review found: a note or an address past its cap is refused
 // without the words of more than its cap being made, a store onto an
-// existing content row makes its words once, README health check 23's text
+// existing content row makes its words once, README health check 24's text
 // is the slowest of all the units, and a path that starts a piece gets the
 // words Postgres gives it in the whole text.
 //
@@ -500,7 +500,7 @@ describe("a store onto an item that has its content row already", () => {
   });
 });
 
-describe("README health check 23's text", () => {
+describe("README health check 24's text", () => {
   it("is the slowest of all the units, the review's mixes included: none takes more than a quarter longer", async () => {
     // The health check times this text on the hosted database and sets its
     // threshold from it, so no known text may be much slower. Each unit is

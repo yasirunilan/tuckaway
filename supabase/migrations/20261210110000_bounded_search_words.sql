@@ -74,7 +74,7 @@
 -- updates an existing content row and inserts only when there is none.
 --
 -- Measured with this function on the same stack: 200,000 characters of each
--- of 35 hostile units take at most 0.89 s ('1e@'; README health check 23
+-- of 35 hostile units take at most 0.89 s ('1e@'; README health check 24
 -- times the same text). Four mixes found in review, chains of '@' that each
 -- end at '<!--', took up to 1.35 s before rule 1's space and take at most
 -- 0.73 s. A worker store of the largest hostile row (a 500-character title, a
