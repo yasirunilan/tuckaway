@@ -31,7 +31,8 @@
 --
 -- The database cannot tell a value sealed with the right key from one sealed
 -- with another, or moved from another row: the app finds that out when it
--- opens it, and shows "This item can't be read" (docs/DESIGN.md).
+-- opens it, and shows one fixed state in its place (docs/DESIGN.md, "This
+-- item can't be read (USE-136)").
 --
 -- No grant changes. Signed-in users read the new columns of their own rows
 -- through the table-wide select grants and row-level security, as every

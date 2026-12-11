@@ -376,7 +376,7 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
 
   // The account's key is read only if a row holds a sealed value, once for
   // the search. A key that can't be read fails the search, never turns it
-  // into keyword-only or into "can't be read".
+  // into keyword-only or into the fixed state.
   const key = readKeyOnce(supabase, userId);
   const items: SearchItem[] = [];
   try {

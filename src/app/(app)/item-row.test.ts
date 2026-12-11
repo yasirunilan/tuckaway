@@ -98,7 +98,7 @@ describe("a row whose saved content can't be read", () => {
     const item = unreadableListItem({ id: crypto.randomUUID(), kind, status: "ready", skipAi: false, createdAt: "2026-12-05T11:00:00+00:00" });
     // In search results too: no reason line.
     const html = renderToStaticMarkup(createElement(ItemRow, { item, now: NOW, timeZone: "UTC", reason: "Found in your note" }));
-    expect(html).toContain(`<span class="sr-only">${word}: </span>This item can&#x27;t be read`);
+    expect(html).toContain(`<span class="sr-only">${word}: </span>This item can&#x27;t be shown`);
     expect(html).toContain(`</svg>${word}</span>`);
     expect(html).toContain('<time dateTime="2026-12-05T11:00:00+00:00">1 hour ago</time>');
     expect(html).not.toContain("Found in your note");
@@ -113,7 +113,18 @@ describe("a row whose saved content can't be read", () => {
       const html = renderToStaticMarkup(createElement(ItemRow, { item: { ...carried, status, notAnalyzed: true }, now: NOW, timeZone: "UTC" }));
       expect(html).not.toContain("made-up");
       expect(html).not.toMatch(/Couldn|Reading this|Not analyzed|<img/);
-      expect(html).toContain("This item can&#x27;t be read");
+      expect(html).toContain("This item can&#x27;t be shown");
     }
+  });
+
+  // The words are the app's: in its sans at `body-sm`, weight 500, `muted`,
+  // never in the serif of saved titles, and never cut at two lines, so at
+  // 200% text they wrap whole and the row grows (USE-136 design review).
+  it.each(["link", "image", "note"] as const)("draws the words in the app's type, never a saved title's, and never cuts them, for a %s", (kind) => {
+    const item = unreadableListItem({ id: crypto.randomUUID(), kind, status: "ready", skipAi: false, createdAt: "2026-12-05T11:00:00+00:00" });
+    const html = renderToStaticMarkup(createElement(ItemRow, { item, now: NOW, timeZone: "UTC" }));
+    const line = /<p class="([^"]*)"><a [^>]*><span class="sr-only">/.exec(html);
+    expect(line?.[1].split(" ").sort()).toEqual(["font-medium", "text-body-sm", "text-muted"]);
+    expect(html).not.toMatch(/font-serif|text-title|line-clamp/);
   });
 });

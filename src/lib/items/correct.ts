@@ -112,10 +112,10 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       return refuse(400, parsed.code);
     }
     // correct_item writes the owner's values readable. Beside a sealed value
-    // that would leave readable text next to sealed text (threat 217), so an
-    // item holding one is refused, before any key is read or anything is
-    // opened, until USE-137 brings sealed corrections. The page offers no
-    // edit on an item that can't be read.
+    // that would leave readable text next to sealed text (threat 217 in
+    // USE-137's plan), so an item holding one is refused, before any key is
+    // read or anything is opened, until USE-137 brings sealed corrections.
+    // The page offers no edit on an item that can't be read.
     if (holdsSealedValue(item)) {
       log("sealed", item.id, item.kind);
       return refuse(500, "server_error");

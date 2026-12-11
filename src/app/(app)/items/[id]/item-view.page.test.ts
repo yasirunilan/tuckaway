@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, createElement, StrictMode, type ActivityProps } from "react";
+import { Activity, createElement, Fragment, StrictMode, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { ItemDetail } from "@/lib/items/detail";
@@ -579,7 +579,6 @@ describe("a link that led somewhere else", () => {
   });
 });
 
-// USE-61: every answer to a press of "Analyze this".
 // docs/DESIGN.md, "This item can't be read (USE-136)": Delete is the one control.
 describe("an item whose saved content can't be read", () => {
   // Its own id: deleting notes the id for the rest of this document.
@@ -590,10 +589,12 @@ describe("an item whose saved content can't be read", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
     render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail({ id: UNREADABLE_ID, status: "failed", unreadable: true, title: null, note: null }) })));
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: This item can't be read");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: This item can't be shown");
+    // Opened in this state, the page moves no focus.
+    expect(document.activeElement).toBe(document.body);
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Delete item"]);
     await user.click(screen.getByRole("button", { name: "Delete item" }));
-    expect(screen.getByRole("alertdialog").textContent).toContain("This item can't be read");
+    expect(screen.getByRole("alertdialog").textContent).toContain("This item can't be shown");
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(network.stub).toHaveBeenCalledTimes(1);
     expect(network.stub.mock.calls[0][0]).toBe(`/api/items/${UNREADABLE_ID}`);
@@ -602,6 +603,116 @@ describe("an item whose saved content can't be read", () => {
   });
 });
 
+// docs/DESIGN.md, "This item can't be read (USE-136)", section 2: a reply that
+// turns the open item into this state redraws the page, closes an open edit
+// sheet and keeps nothing, and moves focus to the heading, which is read
+// out. Nothing else is said. Only after USE-137 can a reply do this, once
+// content is stored sealed; the page must be ready for it.
+describe("a reply that turns the open item into one that can't be shown", () => {
+  const UNREADABLE = { unreadable: true, title: null, url: null, finalUrl: null, note: null, summary: null, tags: [], text: null, tokenLabel: null, image: null } satisfies Partial<ItemDetail>;
+  const answered = (change: Partial<ItemDetail>) => reply({ owner: OWNER, item: detail({ ...UNREADABLE, ...change }) });
+
+  /** The page as this state draws it, with focus on its heading and nothing said in any status or alert region. */
+  function expectTurned() {
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading.textContent).toBe("Note: This item can't be shown");
+    expect(heading.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Delete item"]);
+    for (const region of document.querySelectorAll('[role="status"], [role="alert"]')) expect(region.textContent).toBe("");
+  }
+
+  /** The edit sheet is gone, and so is what was typed in it. */
+  function expectSheetGone(typed: string) {
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(screen.queryByText("Edit title and tags")).toBeNull();
+    expect(document.body.textContent).not.toContain(typed);
+  }
+
+  it.each(["pending", "ready", "failed"] as const)('after "Check now", with the item %s: focus is on the heading', async (status) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail());
+    const button = screen.getByRole("button", { name: "Check now" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await network.answer(answered({ status }));
+    expect(button.isConnected).toBe(false);
+    expectTurned();
+  });
+
+  it('after "Try again" finds the item already read: focus is on the heading', async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ status: "failed" }));
+    const button = screen.getByRole("button", { name: "Try again to read this note" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await network.answer(reply({ result: "ready", owner: OWNER }));
+    await network.answer(answered({ status: "ready" }));
+    expect(button.isConnected).toBe(false);
+    expectTurned();
+  });
+
+  it.each([
+    ["analyzed", { status: "ready", skipAi: false }],
+    ["still not analyzed", { status: "ready", skipAi: true }],
+  ] as const)('after "Analyze this" reads it again, %s: focus is on the heading', async (_what, change) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ status: "ready", skipAi: true, title: "Owner's own title", tags: ["own tag"] }));
+    const button = screen.getByRole("button", { name: "Analyze this note" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await network.answer(reply({ result: "ready", owner: OWNER }));
+    await network.answer(answered(change));
+    expect(button.isConnected).toBe(false);
+    expectTurned();
+  });
+
+  it("after a save of the title, the sheet closes and focus is on the heading", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ status: "ready" }));
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    const title = screen.getByLabelText("Title");
+    await user.clear(title);
+    await user.type(title, "A made-up new title");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(network.stub.mock.calls[0][1]?.method).toBe("PATCH");
+    await network.answer(reply({ result: "saved", owner: OWNER, item: detail({ ...UNREADABLE, status: "ready" }) }));
+    expectSheetGone("A made-up new title");
+    expectTurned();
+  });
+
+  it("closes an open edit sheet and keeps nothing typed when the page's own check finds the item so", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail());
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    await user.type(screen.getByLabelText("Title"), " typed-but-not-saved");
+    // The tab comes back to the front, and a pending item asks again by itself.
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await network.answer(answered({ status: "pending" }));
+    expectSheetGone("typed-but-not-saved");
+    expectTurned();
+  });
+
+  it("leaves focus where it is when that is still on the page, as Back is", async () => {
+    const network = heldFetch();
+    // A stand-in for the top bar's Back, which is outside the item's own part of the page.
+    render(createElement(Fragment, null, createElement("button", { type: "button" }, "Back"), createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail() }))));
+    const back = screen.getByRole("button", { name: "Back" });
+    back.focus();
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await network.answer(answered({ status: "pending" }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: This item can't be shown");
+    expect(document.activeElement).toBe(back);
+  });
+});
+
+// USE-61: every answer to a press of "Analyze this".
 describe('"Analyze this" on a ready item marked don\'t analyze', () => {
   const answered = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const notAnalyzed = (change: Partial<ItemDetail> = {}) => detail({ status: "ready", skipAi: true, title: "Owner's own title", tags: ["own tag"], ...change });

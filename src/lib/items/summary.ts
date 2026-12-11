@@ -84,8 +84,14 @@ export function toListItem(source: ItemSource, thumbUrl: string | null = null): 
   };
 }
 
-/** What every screen says of an item whose saved content can't be read (docs/DESIGN.md, "This item can't be read"). Never why. */
-export const UNREADABLE_TITLE = "This item can't be read";
+/**
+ * What every screen says of an item whose saved content can't be read: the
+ * row, the item page's heading and the delete sheet's title line
+ * (docs/DESIGN.md, "This item can't be read (USE-136)"). "Shown", not
+ * "read": in the app, "read" is the AI reading an item, and a failed item
+ * already says "This can't be read…". Never why.
+ */
+export const UNREADABLE_TITLE = "This item can't be shown";
 
 /**
  * The row of an item whose saved content can't be read (USE-136). It keeps

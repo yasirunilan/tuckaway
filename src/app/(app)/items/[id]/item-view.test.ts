@@ -942,16 +942,26 @@ describe("an item whose saved content can't be read", () => {
     "Couldn",
   ];
 
+  // The design's words, exact, by kind (docs/DESIGN.md, "This item can't be read (USE-136)", section 2).
+  const PARAGRAPH = {
+    link: "The link and any note, title, summary, tags and page text can&#x27;t be shown. You can still delete it.",
+    image: "The image and any note, title, summary, tags and text read from it can&#x27;t be shown. You can still delete it.",
+    note: "The note and any title, summary and tags can&#x27;t be shown. You can still delete it.",
+  } as const;
+
   it.each([
     ["link", "Link"],
     ["image", "Image"],
     ["note", "Note"],
-  ] as const)("draws a %s as the fixed words, its kind and when it was saved, one fixed paragraph, and Delete", (kind, word) => {
+  ] as const)("draws a %s as the fixed words, its kind and when it was saved, its kind's paragraph, and Delete", (kind, word) => {
     const html = render(unreadable({ kind }));
-    expect(html).toContain(`<h1 class="font-serif text-heading font-medium"><span class="sr-only">${word}: </span>This item can&#x27;t be read</h1>`);
+    // Focusable from script only, with no outline, for a reply that turns the open item into this state.
+    expect(html).toContain(`<h1 tabindex="-1" class="font-serif text-heading font-medium outline-none"><span class="sr-only">${word}: </span>This item can&#x27;t be shown</h1>`);
     expect(html).toContain(`</svg>${word}</span>`);
     expect(html).toContain('<time dateTime="2026-11-12T14:05:09.000000Z">12 Nov 2026 at 14:05</time>');
-    expect(html).toContain("What was saved in it can&#x27;t be shown. You can delete it.");
+    // 20px below the metadata, where a status block would be, then the hairline and Delete.
+    expect(html).toContain(`</header><p class="mt-5 text-body-sm text-muted">${PARAGRAPH[kind]}</p><section class="mt-5 border-t border-border pt-5">`);
+    for (const other of Object.values(PARAGRAPH)) if (other !== PARAGRAPH[kind]) expect(html).not.toContain(other);
     expect(html).toContain("Delete item");
     for (const words of ABSENT) expect(html, words).not.toContain(words);
     expect(anchors(html)).toEqual([]);

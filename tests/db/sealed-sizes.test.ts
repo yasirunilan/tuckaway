@@ -16,8 +16,10 @@ import { createAccount, deleteAccount, type TestUser } from "./helpers";
 // note for a search row. So the worst export items page (51 rows, every
 // column at its cap in four-byte characters) and the worst search (51 notes
 // of 10,000 four-byte characters) are planted and read through the real
-// routes, and timed. The pull request records the times. Values are
-// made-up text sealed with a made-up key.
+// routes, and timed. The export page is timed against the same rows stored
+// readable, read in turns in the same run, not against the clock alone. The
+// pull request records the times. Values are made-up text sealed with a
+// made-up key.
 
 vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
@@ -113,22 +115,31 @@ async function send(user: Account, method: string, path: string, handler: (reque
   return withJar(user.session.jar, () => handler(request), Object.fromEntries(headers));
 }
 
-/** The first export items page, timed: the slowest of three reads, and the reply's size. */
-async function timeFirstPage(user: Account) {
+/** When `user`'s export starts, from its plan. */
+async function exportStart(user: Account): Promise<string> {
   const plan = await send(user, "GET", "/api/export", planRoute);
   expect(plan.status).toBe(200);
-  const { asOf } = await plan.json();
-  const times: number[] = [];
-  let reply = "";
-  for (let round = 0; round < 3; round += 1) {
-    const started = performance.now();
-    const response = await send(user, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute);
-    reply = await response.text();
-    times.push(performance.now() - started);
-    expect(response.status).toBe(200);
-  }
-  return { slowest: Math.max(...times), bytes: Buffer.byteLength(reply), body: JSON.parse(reply) };
+  return (await plan.json()).asOf;
 }
+
+/** One read of `user`'s first export items page: how long it took, and the reply. */
+async function readFirstPage(user: Account, asOf: string): Promise<{ ms: number; reply: string }> {
+  const started = performance.now();
+  const response = await send(user, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute);
+  const reply = await response.text();
+  const ms = performance.now() - started;
+  expect(response.status).toBe(200);
+  return { ms, reply };
+}
+
+// The sealed page may take at most this many times as long as the same page
+// stored readable, read in turns with it in the same run. The plan's bound
+// for the local stack, 2.5 s before ITEMS_PAGE_ROWS comes down, was set when
+// the readable page took about 0.5 s on a quiet machine: five times. Measured
+// so, a busy machine slows both pages alike and fails neither (USE-158),
+// while a sealed read made slow by the code still fails. Measured: about 2 to
+// 3 times, quiet or busy.
+const SEALED_PAGE_FACTOR = 5;
 
 beforeAll(async () => {
   [sealedAccount, readableAccount, notesAccount] = await Promise.all([account("sealed"), account("readable"), account("notes")]);
@@ -153,29 +164,48 @@ describe("the largest reads of sealed content (USE-136)", () => {
   it(
     "an export items page of 51 rows at every column's cap opens in time, and its reply stays under the host's limit",
     async () => {
-      const readable = await timeFirstPage(readableAccount);
-      const sealed = await timeFirstPage(sealedAccount);
+      const starts = { readable: await exportStart(readableAccount), sealed: await exportStart(sealedAccount) };
+      const times = { readable: [] as number[], sealed: [] as number[] };
+      const replies = { readable: "", sealed: "" };
+      // In turns, so that a busy moment falls on both forms alike.
+      for (let round = 0; round < 3; round += 1) {
+        for (const form of ["readable", "sealed"] as const) {
+          const read = await readFirstPage(form === "readable" ? readableAccount : sealedAccount, starts[form]);
+          times[form].push(read.ms);
+          replies[form] = read.reply;
+        }
+      }
+      const measured = (form: "readable" | "sealed") => ({
+        fastest: Math.min(...times[form]),
+        slowest: Math.max(...times[form]),
+        bytes: Buffer.byteLength(replies[form]),
+        body: JSON.parse(replies[form]),
+      });
+      const readable = measured("readable");
+      const sealed = measured("sealed");
       const [{ hex }] = await sql<{ hex: number }[]>`
         select sum(2 * (coalesce(octet_length(i.source_url_sealed), 0) + coalesce(octet_length(i.final_url_sealed), 0) + coalesce(octet_length(i.user_note_sealed), 0)
           + coalesce(octet_length(c.title_sealed), 0) + coalesce(octet_length(c.summary_sealed), 0) + coalesce(octet_length(c.item_type_sealed), 0) + coalesce(octet_length(c.tags_sealed), 0)
           + coalesce(octet_length(c.extracted_text_sealed), 0) + coalesce(octet_length(c.owner_title_sealed), 0) + coalesce(octet_length(c.owner_tags_added_sealed), 0)
           + coalesce(octet_length(c.owner_tags_removed_sealed), 0)))::bigint as hex
         from public.items i join public.item_content c on c.item_id = i.id where i.user_id = ${sealedAccount.id}`;
-      console.info(
-        JSON.stringify({
+      // Straight to the run's output, as search-route.test.ts does, so a passing run records it too.
+      process.stdout.write(
+        `${JSON.stringify({
           measured: "export items page",
           rows: ROWS,
-          readable: { slowestMs: Math.round(readable.slowest), replyBytes: readable.bytes },
-          sealed: { slowestMs: Math.round(sealed.slowest), replyBytes: sealed.bytes, hexReadBytes: Number(hex) },
-        }),
+          readable: { fastestMs: Math.round(readable.fastest), slowestMs: Math.round(readable.slowest), replyBytes: readable.bytes },
+          sealed: { fastestMs: Math.round(sealed.fastest), slowestMs: Math.round(sealed.slowest), replyBytes: sealed.bytes, hexReadBytes: Number(hex) },
+          times: Number((sealed.fastest / readable.fastest).toFixed(2)),
+        })}\n`,
       );
       // Every row opened, and they are the same records whichever form they were stored in.
       expect(sealed.body.items.every((item: { unreadable: boolean }) => item.unreadable === false)).toBe(true);
       expect(sealed.body.items.length).toBe(readable.body.items.length);
       expect(sealed.bytes).toBeLessThan(4_500_000);
       expect(sealed.bytes).toBeGreaterThan(ITEMS_PAGE_BYTES * 0.5);
-      // The plan's bound for the local stack: over it, ITEMS_PAGE_ROWS comes down.
-      expect(sealed.slowest).toBeLessThan(2500);
+      // The plan's bound, against the readable page of this run: over it, ITEMS_PAGE_ROWS comes down.
+      expect(sealed.fastest).toBeLessThan(SEALED_PAGE_FACTOR * readable.fastest);
     },
     120_000,
   );
@@ -196,7 +226,7 @@ describe("the largest reads of sealed content (USE-136)", () => {
           count = body.items.length;
           expect(body.items.every((item: { unreadable: boolean; title: string }) => !item.unreadable && item.title.length > 0)).toBe(true);
         }
-        console.info(JSON.stringify({ measured: "search of sealed notes", rows: count, slowestMs: Math.round(Math.max(...times)) }));
+        process.stdout.write(`${JSON.stringify({ measured: "search of sealed notes", rows: count, slowestMs: Math.round(Math.max(...times)) })}\n`);
         expect(count).toBe(50);
         expect(Math.max(...times)).toBeLessThan(1000);
       } finally {

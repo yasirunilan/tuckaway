@@ -85,11 +85,10 @@ Each item, oldest first:
                yourself may lead somewhere else
   note         your note, or null
   analyze      false when it was saved with "Don't analyze"
-  unreadable   true when what was saved in the item can't be read. It
-               keeps its id, kind, status, dates and analyze, and its
-               image if it has one; url, finalUrl, note, description and
-               edited are null. Added within version 1: an export made
-               before it was added has no such field
+  unreadable   true when the item can't be shown in Tuckaway. Then url,
+               finalUrl, note, description and edited are null, and a
+               link is left out of bookmarks.html. Added within version 1:
+               an export made before it was added has no such field
   image        null for links and notes. For an image:
                  part      the part that holds the file, or null
                  bytes     the stored file's size when the export started,
@@ -132,7 +131,7 @@ them couldn't be removed. Those items are still in items.json.
 bookmarks.html
 --------------
 Your links, in the bookmark format most browsers can import, in one folder
-named Tuckaway. A link that can't be read isn't in it.
+named Tuckaway. A link that can't be shown in Tuckaway isn't in it.
 
 Not included: your account id, capture tokens, deleted items, search data and
 the app's own working data. Items saved after the export started are not in it.

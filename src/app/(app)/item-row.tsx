@@ -296,10 +296,14 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
 
 /**
  * The row of an item whose saved content can't be read (USE-136,
- * docs/DESIGN.md "This item can't be read"): the fixed words in place of the
- * title, then its kind and when it was saved. Fixed words only, and nothing
- * saved: no site, no picture, no status words, and in search results no
- * reason line. It stays a link to the item page, where Delete is.
+ * docs/DESIGN.md "This item can't be read (USE-136)"): the fixed words in
+ * place of the title, then its kind and when it was saved. Fixed words only,
+ * and nothing saved: no site, no picture, no status words, and in search
+ * results no reason line. It stays a link to the item page, where Delete is.
+ *
+ * The words are the app's, so they are in the app's sans and never in the
+ * serif of saved titles, where they could pass for a title someone saved.
+ * They are never cut: at large text sizes they wrap whole and the row grows.
  */
 function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now" | "timeZone">) {
   const Icon = KIND_ICON[item.kind];
@@ -315,7 +319,7 @@ function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now
   return (
     <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
       <div className="min-w-0 flex-1">
-        <p className="line-clamp-2 font-serif text-title font-medium text-muted">
+        <p className="text-body-sm font-medium text-muted">
           {href ? (
             <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
               {title}

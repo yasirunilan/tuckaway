@@ -124,20 +124,23 @@ export function partReadyAnnouncement(part: number, parts: number, failed: numbe
 /**
  * What a screen reader hears when the export is finished. `notIncluded`: the
  * "Images not included" total. `unreadable`: items whose saved content can't
- * be read (USE-136).
+ * be read (USE-136), which are in items.json without it.
  */
 export function finishedAnnouncement(notIncluded: number, unreadable = 0): string {
   const lost = notIncluded > 0 ? ` ${images(notIncluded)} couldn't be included.` : "";
-  const unread = unreadable > 0 ? ` ${items(unreadable)} can't be read.` : "";
-  return `Export finished.${lost}${unread}`;
+  const unshown = unreadable > 0 ? ` ${items(unreadable)} can't be shown, and ${unreadable === 1 ? "is" : "are"} marked as unreadable.` : "";
+  return `Export finished.${lost}${unshown}`;
 }
 
 /**
- * Done's line under "Items that can't be read" (USE-136): the items are in
- * the export, without what was saved in them. A count only, never which.
+ * Done's line for items whose saved content can't be read (USE-136,
+ * docs/DESIGN.md "This item can't be read (USE-136)"): they are in the
+ * export, without what was saved in them. A count only, never which, and
+ * apart from images left out. "Items" already counts them, so they have no
+ * row of their own.
  */
 export function unreadableLine(count: number): string {
   return count === 1
-    ? "1 item can't be read. It is in the export with its kind and dates, marked as unreadable, without what was saved in it."
-    : `${items(count)} can't be read. They are in the export with their kind and dates, marked as unreadable, without what was saved in them.`;
+    ? "1 item can't be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for it. In items.json it's marked as unreadable."
+    : `${items(count)} can't be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for them. In items.json they're marked as unreadable.`;
 }

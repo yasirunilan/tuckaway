@@ -22,7 +22,7 @@ const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 
 const OPENS = "A sealed made-up note that opens";
 const MARKER = "built-marker-never-shown";
-const STATE = "This item can&#x27;t be read";
+const STATE = "This item can&#x27;t be shown";
 
 type Reply = { status: number; body: string };
 

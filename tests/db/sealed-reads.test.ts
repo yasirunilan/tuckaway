@@ -556,7 +556,7 @@ describe("a value copied from account B's row into account A's row (USE-136, cro
       const textReply = await text.text();
       expect(JSON.parse(textReply).text).toBeNull();
       const page = renderToStaticMarkup(createElement(SaveProvider, null, createElement(ItemScreen, { owner: a.id, initial: loaded.result as ItemDetail })));
-      expect(page).toContain("This item can&#x27;t be read");
+      expect(page).toContain("This item can&#x27;t be shown");
       replies.push(JSON.stringify(loaded), detailText, textReply, page);
     }
     const records = await exportRows(a);

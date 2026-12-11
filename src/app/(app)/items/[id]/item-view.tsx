@@ -26,7 +26,7 @@ import {
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
-import { displayTitle, rowView, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
+import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
 
 import { PausedNotice, usePauseClock } from "../../budget-notice";
@@ -192,6 +192,23 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable });
   }, [owner, item]);
 
+  // A reply that turns the open item into one that can't be shown (USE-136),
+  // after "Check now", "Try again", "Analyze this", a save or the page's own
+  // check, redraws the page without the control that had focus, and closes
+  // an open edit sheet with what was typed in it. Focus goes to the heading,
+  // which is read out; nothing else is said. It is never taken from what is
+  // still on the page, such as "Back".
+  const unreadableTitle = useRef<HTMLHeadingElement>(null);
+  const wasUnreadable = useRef(initial.unreadable);
+  useLayoutEffect(() => {
+    const turned = item.unreadable && !wasUnreadable.current;
+    wasUnreadable.current = item.unreadable;
+    if (!turned) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    unreadableTitle.current?.focus();
+  }, [item.unreadable]);
+
   // An item from a reply after a correction. A reply that carries no address
   // for the picture leaves the one on screen.
   const takeItem = (next: ItemDetail) => setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
@@ -219,11 +236,14 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   };
   if (item.unreadable) {
     // Its saved content can't be read (USE-136, docs/DESIGN.md "This item
-    // can't be read"): the fixed words, its kind and date, and Delete. No
-    // edit, no "Try again" or "Analyze this", no link, note or picture.
+    // can't be read (USE-136)"): the header, one paragraph by kind and
+    // Delete. No edit, no "Try again" or "Analyze this", no link, note or
+    // picture: none of them is drawn, not even disabled.
     return (
       <article className="px-4 pt-6 md:px-0">
-        <UnreadableHeader item={item} />
+        <UnreadableHeader ref={unreadableTitle} item={item} />
+        {/* Where a status block would be. */}
+        <p className="mt-5 text-body-sm text-muted">{UNREADABLE_PARAGRAPH[item.kind]}</p>
         <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
       </article>
     );
@@ -377,10 +397,10 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
 
 /**
  * The header of an item whose saved content can't be read (USE-136): the
- * fixed words as the heading, the kind and when it was saved, and one fixed
- * paragraph. Nothing saved, not even the token's label or the status.
+ * fixed words as the heading, then the kind and when it was saved. Nothing
+ * saved, not even the token's label or the status.
  */
-function UnreadableHeader({ item }: { item: ItemDetail }) {
+function UnreadableHeader({ item, ref }: { item: ItemDetail; ref: Ref<HTMLHeadingElement> }) {
   const Icon = KIND_ICON[item.kind];
   // As in Header: the first render repeats the server's, in UTC.
   const inBrowser = useSyncExternalStore(
@@ -391,9 +411,10 @@ function UnreadableHeader({ item }: { item: ItemDetail }) {
   const saved = savedAt(item.createdAt, inBrowser ? undefined : "UTC");
   return (
     <header>
-      <h1 className="font-serif text-heading font-medium">
+      {/* Focusable from script only, for when a reply turns the open item into this state. */}
+      <h1 ref={ref} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
         <span className="sr-only">{KIND_WORD[item.kind]}: </span>
-        {detailTitle(item)}
+        {UNREADABLE_TITLE}
       </h1>
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
@@ -413,7 +434,6 @@ function UnreadableHeader({ item }: { item: ItemDetail }) {
           ) : null}
         </span>
       </p>
-      <p className="mt-3 text-body-sm text-muted">{UNREADABLE_PARAGRAPH}</p>
     </header>
   );
 }

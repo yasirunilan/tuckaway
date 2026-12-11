@@ -24,6 +24,16 @@ export const FAILED_PARAGRAPH: Record<ItemKind, string> = {
   image: "The image is saved, but it couldn't be read. There is no summary, tags or text from it.",
   note: "The note is saved, but it couldn't be read. There is no summary or tags.",
 };
+/**
+ * Under the heading of an item whose saved content can't be read (USE-136,
+ * docs/DESIGN.md "This item can't be read (USE-136)"): what can't be shown,
+ * and what can still be done. Never why, and calm: it does not urge Delete.
+ */
+export const UNREADABLE_PARAGRAPH: Record<ItemKind, string> = {
+  link: "The link and any note, title, summary, tags and page text can't be shown. You can still delete it.",
+  image: "The image and any note, title, summary, tags and text read from it can't be shown. You can still delete it.",
+  note: "The note and any title, summary and tags can't be shown. You can still delete it.",
+};
 // Says what is missing, never why: no reason is stored, and an item may have
 // been marked "don't analyze" when saved or stopped by the setting while it
 // waited (USE-54). Nor does it claim nothing was sent (threat 27).
@@ -87,12 +97,6 @@ export function linkTarget(address: unknown): { host: string; href: string } | n
 export function writtenAddress(address: string): string {
   return linkTarget(address)?.href ?? address;
 }
-
-/**
- * Under the heading of an item whose saved content can't be read (USE-136):
- * what is lost and what can still be done, the same for every kind. Never why.
- */
-export const UNREADABLE_PARAGRAPH = "What was saved in it can't be shown. You can delete it.";
 
 /**
  * The page's heading: the enrichment title, or the host of a link, or the
