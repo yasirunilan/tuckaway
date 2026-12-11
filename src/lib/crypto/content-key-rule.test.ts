@@ -110,19 +110,24 @@ describe("the content main key's settings", () => {
 });
 
 describe("the main key's reader, src/lib/crypto/main-key", () => {
+  // Each source calls what it loads, so the load is the one thing refused.
   it.each([
-    ["the alias", "src/lib/keys/session.ts", `import { readMainKey } from "@/lib/crypto/main-key";\nexport const read = readMainKey;`],
-    ["the alias with an extension", "src/lib/keys/session.ts", `import { readMainKey } from "@/lib/crypto/main-key.ts";\nexport const read = readMainKey;`],
-    ["the alias in another case", "src/lib/keys/session.ts", `import { readMainKey } from "@/lib/crypto/Main-Key";\nexport const read = readMainKey;`],
-    ["a relative path", "src/lib/keys/session.ts", `import { readMainKey } from "../crypto/main-key";\nexport const read = readMainKey;`],
+    ["the alias", "src/lib/keys/session.ts", `import { readMainKey } from "@/lib/crypto/main-key";\nexport const read = () => readMainKey();`],
+    ["the alias with an extension", "src/lib/keys/session.ts", `import { readMainKey } from "@/lib/crypto/main-key.ts";\nexport const read = () => readMainKey();`],
+    ["the alias in another case", "src/lib/keys/session.ts", `import { readMainKey } from "@/lib/crypto/Main-Key";\nexport const read = () => readMainKey();`],
+    ["a relative path", "src/lib/keys/session.ts", `import { readMainKey } from "../crypto/main-key";\nexport const read = () => readMainKey();`],
     ["a type-only import", "src/lib/keys/session.ts", `import type { MainKey } from "@/lib/crypto/main-key";\nexport type Key = MainKey;`],
     ["an import type expression", "src/lib/keys/session.ts", `export type Key = import("@/lib/crypto/main-key").MainKey;`],
     ["import()", "src/app/api/capture/route.ts", `export const load = () => import("@/lib/crypto/main-key");`],
     ["require()", "scripts/some-tool.mjs", `const { readMainKey } = require("../src/lib/crypto/main-key");\nmodule.exports = readMainKey;`],
-    ["a test outside src/lib/crypto", "tests/db/some.test.ts", `import { readMainKey } from "@/lib/crypto/main-key";\nexport const read = readMainKey;`],
-    ["a test under src elsewhere", "src/lib/capture/handlers.test.ts", `import { readMainKey } from "../crypto/main-key";\nexport const read = readMainKey;`],
+    ["a test outside src/lib/crypto", "tests/db/some.test.ts", `import { readMainKey } from "@/lib/crypto/main-key";\nexport const read = () => readMainKey();`],
+    ["a test under src elsewhere", "src/lib/capture/handlers.test.ts", `import { readMainKey } from "../crypto/main-key";\nexport const read = () => readMainKey();`],
   ])("cannot be loaded outside src/lib/crypto/ through %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual(["import"]);
+  });
+
+  it("is followed in every file it is loaded in, so a load outside src/lib/crypto/ that hands it on is refused twice", async () => {
+    expect(await violations("src/lib/keys/session.ts", `import { readMainKey } from "@/lib/crypto/main-key";\nexport const read = readMainKey;`)).toEqual(["import", "passed"]);
   });
 
   it.each([
@@ -143,14 +148,75 @@ describe("the main key's reader, src/lib/crypto/main-key", () => {
 
   // Without these, a rule that refused everything would pass every test above.
   it.each([
-    ["the account-key module", "src/lib/crypto/account-key.ts", `import { readMainKey } from "./main-key";\nexport const read = readMainKey;`],
-    ["the reader's own test", "src/lib/crypto/main-key.test.ts", `import { readMainKey } from "./main-key";\nexport const read = readMainKey;`],
+    ["the account-key module", "src/lib/crypto/account-key.ts", `import { readMainKey } from "./main-key";\nexport const read = () => readMainKey().kekId;`],
+    ["the reader's own test", "src/lib/crypto/main-key.test.ts", `import { readMainKey } from "./main-key";\nexport const read = () => readMainKey().kekId;`],
     ["a computed import inside src/lib/crypto/", "src/lib/crypto/other.ts", `export const load = (name: string) => import(name);`],
     ["the public surface, from the session's door", "src/lib/keys/session.ts", `import { openAccountKey } from "@/lib/crypto";\nexport const open = openAccountKey;`],
     ["the public surface, from a test", "tests/db/some.test.ts", `import { newWrappedCandidate } from "@/lib/crypto";\nexport const make = newWrappedCandidate;`],
     ["a module with a similar name", "src/lib/keys/session.ts", `import { thing } from "@/lib/crypto/main-key-format";\nimport { other } from "@/lib/keys/main-key";\nexport const both = [thing, other];`],
   ])("can be used as intended: %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual([]);
+  });
+});
+
+// What a static import of the reader gives may only be called where it is
+// loaded (USE-153): never exported, stored or passed on. Checked in the two
+// files of src/lib/crypto/ where handing it on would matter most.
+describe("what the reader gives, inside src/lib/crypto/", () => {
+  const FILES = ["src/lib/crypto/account-key.ts", "src/lib/crypto/index.ts"];
+  const named = `import { readMainKey } from "./main-key";\n`;
+  const namespace = `import * as m from "./main-key";\n`;
+
+  const REFUSED: [name: string, source: string, messages: string[]][] = [
+    ["exported by name", `${named}export { readMainKey };`, ["reexport"]],
+    ["exported under another name", `${named}export { readMainKey as read };`, ["reexport"]],
+    ["exported as the default", `${named}export default readMainKey;`, ["reexport"]],
+    ["exported with export =", `import m = require("./main-key");\nexport = m;`, ["reexport"]],
+    ["exported with export import", `export import m = require("./main-key");`, ["reexport"]],
+    ["stored in an exported name", `${named}export const alias = readMainKey;`, ["passed"]],
+    ["stored in an exported object", `${named}export const api = { readMainKey };`, ["passed"]],
+    ["stored, then exported", `${named}const r = readMainKey;\nexport { r };`, ["passed"]],
+    ["returned by an exported function", `${named}export const get = () => readMainKey;`, ["passed"]],
+    ["handed to a function", `${named}declare function register(read: unknown): void;\nregister(readMainKey);`, ["passed"]],
+    ["called through call()", `${named}export const main = () => readMainKey.call(null);`, ["passed"]],
+    ["as a namespace, exported", `${namespace}export { m };`, ["reexport"]],
+    ["as a namespace's member, stored", `${namespace}export const r = m.readMainKey;`, ["passed"]],
+    ["as a namespace, handed to a function", `${namespace}declare function register(read: unknown): void;\nregister(m);`, ["passed"]],
+    ["as a type, exported", `import type { MainKey } from "./main-key";\nexport type { MainKey };`, ["reexport"]],
+  ];
+
+  for (const file of FILES) {
+    it.each(REFUSED)(`cannot be handed on in ${file}: %s`, async (_name, source, messages) => {
+      expect(await violations(file, source)).toEqual(messages);
+    });
+
+    it.each([
+      ["called inside an exported function", `${named}export function kekId(): string {\n  return readMainKey().kekId;\n}`],
+      ["called through a namespace", `${namespace}export const kekId = () => m.readMainKey().kekId;`],
+      ["called through a namespace with a written-out key", `${namespace}export const kekId = () => m["readMainKey"]().kekId;`],
+      ["called through import x = require()", `import m = require("./main-key");\nexport const kekId = () => m.readMainKey().kekId;`],
+      ["a type for a parameter", `import type { MainKey } from "./main-key";\nexport const idOf = (main: MainKey) => main.kekId;`],
+      ["typeof in a type", `${named}export type Read = ReturnType<typeof readMainKey>;`],
+      ["typeof a namespace's member in a type", `${namespace}export type Read = ReturnType<typeof m.readMainKey>;`],
+      ["a namespace's type", `${namespace}export const idOf = (main: m.MainKey) => main.kekId;`],
+    ])(`can be %s in ${file}`, async (_name, source) => {
+      expect(await violations(file, source)).toEqual([]);
+    });
+  }
+
+  it.each([
+    ["import()", `export const load = () => import("./main-key");`],
+    ["require()", `export const load = () => require("./main-key");`],
+    ["import() with another spelling", `export const load = () => import("@/lib/crypto/main-key.ts");`],
+  ])("cannot be loaded with %s, which this rule could not follow, elsewhere in src/lib/crypto/", async (_name, source) => {
+    expect(await violations("src/lib/crypto/other.ts", source)).toEqual(["dynamic"]);
+  });
+
+  it("can be loaded with import() by the reader's own test, which needs a fresh module for each test, and by no look-alike of it", async () => {
+    const source = `export const fresh = async () => (await import("./main-key")).readMainKey;`;
+    expect(await violations("src/lib/crypto/main-key.test.ts", source)).toEqual([]);
+    expect(await violations("src/lib/crypto/main-key.test.tsx", source)).toEqual(["dynamic"]);
+    expect(await violations("src/lib/crypto/account-key.test.ts", source)).toEqual(["dynamic"]);
   });
 });
 
