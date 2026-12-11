@@ -53,6 +53,19 @@ export async function openedContent(itemId: string): Promise<Record<string, any>
   return data ? opened("item_content", itemId, data) : null;
 }
 
+/** An item's row, whichever form its link, note and final link are stored in. Throws when a value does not open. */
+export async function openedItemRow<Item extends { id: string; user_id: string }>(row: Item): Promise<Item> {
+  return (await opened("items", row.id, row)) as Item;
+}
+
+/** The item, its columns under their readable names, or null when it is gone. Throws when a value does not open. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as openedContent
+export async function openedItem(itemId: string): Promise<Record<string, any> | null> {
+  const { data, error } = await admin.from("items").select("*").eq("id", itemId).maybeSingle();
+  if (error) throw new Error(`item: ${error.message}`);
+  return data ? opened("items", itemId, data) : null;
+}
+
 /** The address a link led to, whichever form it is stored in. */
 export async function openedFinalUrl(itemId: string): Promise<string | null> {
   const { data, error } = await admin.from("items").select("user_id, final_url, final_url_sealed").eq("id", itemId).single();
@@ -60,9 +73,9 @@ export async function openedFinalUrl(itemId: string): Promise<string | null> {
   return (await opened("items", itemId, data)).final_url as string | null;
 }
 
-/** The readable columns of a description, a correction or a final address that hold something for the item: none may (threat 217). */
+/** The readable columns of the item, its description and its corrections that hold something: none may, of an item the app saved (threat 217). */
 export async function readableColumnsOf(itemId: string): Promise<string[]> {
-  const [item, content] = await Promise.all([admin.from("items").select("final_url").eq("id", itemId).single(), admin.from("item_content").select("title, summary, item_type, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed").eq("item_id", itemId).maybeSingle()]);
+  const [item, content] = await Promise.all([admin.from("items").select("source_url, user_note, final_url").eq("id", itemId).single(), admin.from("item_content").select("title, summary, item_type, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed").eq("item_id", itemId).maybeSingle()]);
   if (item.error || content.error) throw new Error("readable columns");
   const held = Object.entries({ ...item.data, ...content.data }).filter(([name, value]) => (name === "tags" ? (value as string[]).length > 0 : value !== null));
   return held.map(([name]) => name);

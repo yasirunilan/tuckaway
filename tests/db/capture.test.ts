@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { openedItemRow } from "./opened";
 
 // These tests call the real route handlers, behind the real proxy, with real
 // session cookies, against the local database and storage. The one stand-in is
@@ -44,6 +45,8 @@ const { CaptureBackendError, sessionContext } = await import("@/lib/capture/cont
 const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
 const SENTINEL = "SENTINEL-c4e81b";
+/** An item with no words of its own, as capture stores one. */
+const NO_WORDS = { own_words: [], words_version: 1 };
 const ROUTES = { "/api/capture": captureRoute, "/api/capture/upload": uploadRoute } as const;
 
 type User = TestUser & { jar: Jar };
@@ -124,21 +127,23 @@ type ItemRow = {
   skip_ai: boolean;
 };
 
+const ITEM_COLUMNS = "id, user_id, kind, status, source_url, source_url_sealed, file_path, user_note, user_note_sealed, skip_ai";
+
 async function itemsOf(user: TestUser): Promise<ItemRow[]> {
-  const { data, error } = await admin.from("items").select("id, user_id, kind, status, source_url, file_path, user_note, skip_ai").eq("user_id", user.id).order("created_at");
+  const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("user_id", user.id).order("created_at");
   if (error) throw new Error(`items: ${error.message}`);
   return data as ItemRow[];
 }
 
-/** The items a test added: everything except the two each user starts with. */
+/** The items a test added, opened: everything except the two each user starts with. */
 async function added(user: TestUser): Promise<ItemRow[]> {
-  return (await itemsOf(user)).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId);
+  return Promise.all((await itemsOf(user)).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId).map(openedItemRow));
 }
 
 async function itemById(id: string): Promise<ItemRow | null> {
-  const { data, error } = await admin.from("items").select("id, user_id, kind, status, source_url, file_path, user_note, skip_ai").eq("id", id).maybeSingle();
+  const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(`item: ${error.message}`);
-  return data as ItemRow | null;
+  return data && openedItemRow(data as ItemRow);
 }
 
 async function jobsFor(itemId: string): Promise<{ status: string; kind: string; user_id: string }[]> {
@@ -706,7 +711,7 @@ describe("cross-account", () => {
     const confused = sessionContext(b.id, a.client);
     await expect(storeUpload(confused, { contentType: "image/png", bytes: PNG })).rejects.toBeInstanceOf(CaptureBackendError);
     // B's file is invisible to A's session, so it cannot be confirmed either.
-    expect(await captureItem(confused, { kind: "image", id: b.imageItemId, contentType: "image/png" })).toEqual({ outcome: "upload_missing" });
+    expect(await captureItem(confused, await sessionContext(a.id, a.client).accountKey(), { kind: "image", id: b.imageItemId, contentType: "image/png" })).toEqual({ outcome: "upload_missing" });
     expect(await snapshot(b)).toBe(before);
     expect(await filesOf(b)).toEqual([b.filePath]);
   });
@@ -716,7 +721,7 @@ describe("cross-account", () => {
     const mine = sessionContext(a.id, a.client);
     const id = randomUUID();
     for (const file_path of [b.filePath, `${a.id}/../${b.filePath}`, `/${b.filePath}`, `${b.id}/${id}.png`]) {
-      await expect(mine.insertItem({ id, kind: "image", file_path, skip_ai: false })).rejects.toBeInstanceOf(CaptureBackendError);
+      await expect(mine.insertItem({ ...NO_WORDS, id, kind: "image", file_path, skip_ai: false })).rejects.toBeInstanceOf(CaptureBackendError);
     }
     // And the insert trigger, the grants and row-level security keep the owner and status out of reach.
     const forged = { id, kind: "note", user_note: "x", skip_ai: false, user_id: b.id, status: "ready" } as never;
@@ -725,7 +730,7 @@ describe("cross-account", () => {
     expect(await snapshot(b)).toBe(before);
 
     // Positive case: the same call with A's own path is accepted.
-    expect(await mine.insertItem({ id, kind: "image", file_path: `${a.id}/${id}.png`, skip_ai: false })).toEqual({ outcome: "created", skipAi: false });
+    expect(await mine.insertItem({ ...NO_WORDS, id, kind: "image", file_path: `${a.id}/${id}.png`, skip_ai: false })).toEqual({ outcome: "created", skipAi: false });
   });
 });
 

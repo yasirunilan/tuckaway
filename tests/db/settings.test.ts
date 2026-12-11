@@ -8,6 +8,7 @@ import { microsOf, rankOf } from "@/lib/settings/version";
 
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { tokenSaveArgs } from "./queue-helpers";
 
 // "Don't analyze new items" (USE-25): the owner's setting, the server
 // functions that change it, and the rule the database applies to every save.
@@ -180,9 +181,9 @@ describe("the setting itself", () => {
 
   it("keeps capture_with_token for the service role only, and the insert trigger privileged with a pinned search path", async () => {
     const [fn] = await sql`
-      select has_function_privilege('authenticated', 'public.capture_with_token(text, uuid, text, text, text, text, boolean, integer)', 'execute') as authenticated,
-             has_function_privilege('anon', 'public.capture_with_token(text, uuid, text, text, text, text, boolean, integer)', 'execute') as anon,
-             has_function_privilege('service_role', 'public.capture_with_token(text, uuid, text, text, text, text, boolean, integer)', 'execute') as service_role`;
+      select has_function_privilege('authenticated', 'public.capture_with_token(text, uuid, text, bytea, text, bytea, int4[], smallint, boolean, integer)', 'execute') as authenticated,
+             has_function_privilege('anon', 'public.capture_with_token(text, uuid, text, bytea, text, bytea, int4[], smallint, boolean, integer)', 'execute') as anon,
+             has_function_privilege('service_role', 'public.capture_with_token(text, uuid, text, bytea, text, bytea, int4[], smallint, boolean, integer)', 'execute') as service_role`;
     expect({ ...fn }).toEqual({ authenticated: false, anon: false, service_role: true });
     const [trigger] = await sql`
       select p.prosecdef as definer, p.proconfig::text[] as config,
@@ -324,9 +325,7 @@ describe("saving with a capture token", () => {
   it("setting on: the database itself turns a token's false into the setting, whatever the endpoint sends", async () => {
     await setting(a, true);
     const id = randomUUID();
-    const { data, error } = await admin.rpc("capture_with_token", {
-      p_token_hash: sha256(tokenA), p_id: id, p_kind: "note", p_source_url: null, p_file_path: null, p_user_note: "asks for analysis", p_skip_ai: false, p_daily_cap: 500,
-    });
+    const { data, error } = await admin.rpc("capture_with_token", tokenSaveArgs(sha256(tokenA), { p_id: id, p_skip_ai: false }));
     expect(error).toBeNull();
     expect(data).toBe("created");
     await parkQueuedJobs(a, b);

@@ -356,7 +356,7 @@ describe("the owner's corrections", () => {
     expect(row).toMatchObject({ ...ai, owner_title: "Mine", owner_tags_added: null, owner_tags_removed: null });
     expect(row?.owner_changed_at).toEqual(expect.any(String));
     // Nothing the owner wrote is stored readable (threat 217).
-    expect(await readableColumnsOf(id)).toEqual(["title", "summary", "tags", "extracted_text"]);
+    expect(await readableColumnsOf(id)).toEqual(["user_note", "title", "summary", "tags", "extracted_text"]);
     // updated_at means "the AI last wrote here": a correction does not move it.
     expect(row?.updated_at).toEqual(before?.updated_at);
     expect(await correct(a, id, { added: ["three"], removed: ["one"] })).toBe("saved");

@@ -11,6 +11,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { openedItemRow } from "./opened";
+import { tokenSaveArgs } from "./queue-helpers";
 
 // Saving with a capture token: the real route handlers, behind the real
 // proxy, against the local database and storage. A token request carries an
@@ -125,19 +127,19 @@ type ItemRow = {
   skip_ai: boolean;
   capture_token_id: string | null;
 };
-const ITEM_COLUMNS = "id, user_id, kind, status, source_url, file_path, user_note, skip_ai, capture_token_id";
+const ITEM_COLUMNS = "id, user_id, kind, status, source_url, source_url_sealed, file_path, user_note, user_note_sealed, skip_ai, capture_token_id";
 
-/** The items a test added: everything except the two each user starts with. */
+/** The items a test added, opened: everything except the two each user starts with. */
 async function added(user: TestUser): Promise<ItemRow[]> {
   const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("user_id", user.id).order("created_at");
   if (error) throw new Error(`items: ${error.message}`);
-  return (data as ItemRow[]).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId);
+  return Promise.all((data as ItemRow[]).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId).map(openedItemRow));
 }
 
 async function itemById(id: string): Promise<ItemRow | null> {
   const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(`item: ${error.message}`);
-  return data as ItemRow | null;
+  return data && openedItemRow(data as ItemRow);
 }
 
 async function jobsFor(itemId: string): Promise<{ status: string; kind: string; user_id: string }[]> {
@@ -661,9 +663,7 @@ describe("revoking", () => {
     const mine = await issue(a, "to be lost");
     await revoke(a, mine.id);
     const id = randomUUID();
-    const result = await admin.rpc("capture_with_token", {
-      p_token_hash: sha256(mine.token), p_id: id, p_kind: "note", p_source_url: null, p_file_path: null, p_user_note: "late", p_skip_ai: false, p_daily_cap: 500,
-    });
+    const result = await admin.rpc("capture_with_token", tokenSaveArgs(sha256(mine.token), { p_id: id }));
     expect(result).toMatchObject({ error: null, data: "unauthorized" });
     expect(await itemById(id)).toBeNull();
   });
@@ -783,7 +783,7 @@ describe("the daily ceiling", () => {
       },
     };
     const ctx = await openTokenContext(sha256(tokenA.token), { client: client as never });
-    await ctx!.insertItem({ id: randomUUID(), kind: "note", user_note: "x", skip_ai: false });
+    await ctx!.insertItem({ id: randomUUID(), kind: "note", own_words: [], words_version: 1, skip_ai: false });
     expect(calls).toEqual(["verify_capture_token", 50]);
 
     process.env.CAPTURE_TOKEN_DAILY_CAP = "unlimited";
@@ -827,9 +827,7 @@ describe("a deleted item's id (USE-45)", () => {
     expect(replayed.status).toBe(409);
     expect((await replayed.json()).error).toBe("id_conflict");
     // The database function itself, which the route calls.
-    const answer = await admin.rpc("capture_with_token", {
-      p_token_hash: sha256(tokenA.token), p_id: id, p_kind: "note", p_source_url: null, p_file_path: null, p_user_note: "back", p_skip_ai: false, p_daily_cap: 0,
-    });
+    const answer = await admin.rpc("capture_with_token", tokenSaveArgs(sha256(tokenA.token), { p_id: id, p_daily_cap: 0 }));
     expect(answer).toMatchObject({ data: "conflict", error: null });
     expect(await itemById(id)).toBeNull();
   });
@@ -946,9 +944,7 @@ describe("cross-account", () => {
 
   it("cannot be used by user B through the database function to save as user A, or learn whose it is", async () => {
     const before = await snapshot(a);
-    const viaB = await b.client.rpc("capture_with_token", {
-      p_token_hash: sha256(tokenA.token), p_id: randomUUID(), p_kind: "note", p_source_url: null, p_file_path: null, p_user_note: "planted", p_skip_ai: true, p_daily_cap: 500,
-    });
+    const viaB = await b.client.rpc("capture_with_token", tokenSaveArgs(sha256(tokenA.token), { p_skip_ai: true }));
     expect(viaB.error?.code).toBe("42501");
     const whose = await b.client.rpc("verify_capture_token", { p_token_hash: sha256(tokenA.token), p_per_minute: 60, p_per_day: 300 });
     expect(whose.error?.code).toBe("42501");
@@ -958,9 +954,7 @@ describe("cross-account", () => {
 
   it("keeps an image inside the token owner's folder even when the database function is handed another path", async () => {
     // The service key is not held to the folder rules; the check on items is.
-    const result = await admin.rpc("capture_with_token", {
-      p_token_hash: sha256(tokenA.token), p_id: randomUUID(), p_kind: "image", p_source_url: null, p_file_path: b.filePath, p_user_note: null, p_skip_ai: true, p_daily_cap: 500,
-    });
+    const result = await admin.rpc("capture_with_token", tokenSaveArgs(sha256(tokenA.token), { p_kind: "image", p_file_path: b.filePath, p_user_note_sealed: null, p_skip_ai: true }));
     expect(result.error?.message).toMatch(/items_file_in_own_folder/);
     expect(await added(a)).toEqual([]);
   });

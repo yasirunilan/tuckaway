@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AccountKeyError, bytesForDatabase, ContentKeyError, newWrappedCandidate, openAccountKey } from "@/lib/crypto";
+import { AccountKeyError, bytesForDatabase, ContentKeyError, newWrappedCandidate, openAccountKey, sealText } from "@/lib/crypto";
 
 import { withMainKey } from "../../../tests/content-key-env";
 import { A as PATH_OWNER, FILE as PATH_FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
@@ -63,7 +63,8 @@ beforeEach(() => {
 const LIMIT = { perMinute: 7, perDay: 70 };
 const VERIFY_ARGS = { p_token_hash: HASH, p_per_minute: 7, p_per_day: 70 };
 const open = (hash = HASH) => openTokenContext(hash, { client, dailyCap: 500, requestLimit: LIMIT });
-const note: NewItem = { id: ID, kind: "note", user_note: "x", skip_ai: false };
+const key = openAccountKey(OWNER, newWrappedCandidate(OWNER));
+const note: NewItem = { id: ID, kind: "note", user_note_sealed: sealText(key, "items.user_note", ID, "x"), own_words: [7], words_version: 1, skip_ai: false };
 
 describe("a token's save at one of the account's limits (USE-102)", () => {
   it.each([
@@ -219,22 +220,25 @@ describe("openTokenContext", () => {
 describe("saving with a token", () => {
   it("hands the database the hash and the item, and no user id", async () => {
     const ctx = await open();
-    expect(await ctx!.insertItem({ id: ID, kind: "link", source_url: "https://example.com/", skip_ai: true })).toEqual({ outcome: "created", skipAi: null });
+    const source_url_sealed = sealText(key, "items.source_url", ID, "https://example.com/");
+    expect(await ctx!.insertItem({ id: ID, kind: "link", source_url_sealed, own_words: [-3, 12], words_version: 1, skip_ai: true })).toEqual({ outcome: "created", skipAi: null });
     const call = calls.at(-1)!;
     expect(call.name).toBe("capture_with_token");
     expect(call.args).toEqual({
       p_token_hash: HASH,
       p_id: ID,
       p_kind: "link",
-      p_source_url: "https://example.com/",
+      p_source_url_sealed: source_url_sealed,
       p_file_path: null,
-      p_user_note: null,
+      p_user_note_sealed: null,
+      p_own_words: [-3, 12],
+      p_words_version: 1,
       p_skip_ai: true,
       p_daily_cap: 500,
     });
     // The owner is the database's to find. Nothing here may name one.
     expect(JSON.stringify(call.args)).not.toContain(OWNER);
-    expect(Object.keys(call.args).some((name) => /user/.test(name) && name !== "p_user_note")).toBe(false);
+    expect(Object.keys(call.args).some((name) => /user/.test(name) && name !== "p_user_note_sealed")).toBe(false);
   });
 
   it.each([
@@ -242,7 +246,8 @@ describe("saving with a token", () => {
     [undefined, null],
     [true, true],
   ] as const)("sends skipAi %s as %s: a token can ask for \"don't analyze\", never for analysis", async (skipAi, sent) => {
-    const row: NewItem = { id: ID, kind: "note", user_note: "x" };
+    const row: NewItem = { ...note };
+    delete row.skip_ai;
     if (skipAi !== undefined) row.skip_ai = skipAi;
     await (await open())!.insertItem(row);
     expect(calls.at(-1)!.args.p_skip_ai).toBe(sent);

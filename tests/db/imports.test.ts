@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createAccount, createUserWithData, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
-import { claim, completeArgs, type Claimed } from "./queue-helpers";
+import { claim, completeArgs, tokenSaveArgs, type Claimed } from "./queue-helpers";
 
 // Screenshot import (USE-24, threats 104 to 108): the imports table, an
 // item's import, the background lane in claim_jobs, check_import and
@@ -391,17 +391,11 @@ describe("an import's own rules", () => {
     expect(await usage(a.id)).toMatchObject({ captures: 0, imported: 4 });
 
     const [{ token_hash: tokenHash }] = await sql`select token_hash from public.capture_tokens where user_id = ${a.id} and revoked_at is null limit 1`;
-    const saved = await admin.rpc("capture_with_token", {
-      p_token_hash: tokenHash,
-      p_id: randomUUID(),
-      p_kind: "note",
-      p_source_url: null,
-      p_file_path: null,
-      p_user_note: "from the phone",
+    const saved = await admin.rpc("capture_with_token", tokenSaveArgs(tokenHash, {
       p_skip_ai: true,
       // Lower than the import: it would refuse if imports counted.
       p_daily_cap: 2,
-    });
+    }));
     expect(saved.data).toBe("created");
     expect(await usage(a.id)).toMatchObject({ captures: 1, imported: 4 });
   });

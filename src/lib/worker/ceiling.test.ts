@@ -269,6 +269,35 @@ describe("an account whose content key won't open", () => {
     expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", jobId: uuid(0), outcome: "released", errorCode: "account_key" }));
   });
 
+  it("holds a job of the same round for the key, not for the ceiling, once another met it", async () => {
+    // Alice's two jobs start together; the second reads its item only once
+    // the first is back in the queue, so its first check comes after.
+    const memory = ceilingQueue([ALICE, ALICE], () => "open");
+    refusing(memory, new AccountKeyError("unwrap_failed"));
+    const load = memory.queue.loadItem;
+    let firstBack: () => void = () => {};
+    const back = new Promise<void>((resolve) => (firstBack = resolve));
+    memory.queue.loadItem = async (job) => {
+      if (job.jobId === uuid(1)) await back;
+      return load(job);
+    };
+    const release = memory.queue.releaseJob;
+    memory.queue.releaseJob = async (job, held) => {
+      const answer = await release(job, held);
+      if (job.jobId === uuid(0)) firstBack();
+      return answer;
+    };
+    const { enriched, calls } = await run(memory, { runConcurrency: 2 });
+
+    expect(memory.releases.map(({ job, release: held }) => [job.jobId, held.code])).toEqual([
+      [uuid(0), "account_key"],
+      [uuid(1), "account_key"],
+    ]);
+    // Neither asked the database about the ceiling again, read anything, or paid.
+    expect(memory.checks).toHaveLength(1);
+    expect([enriched, calls]).toEqual([[], { describe: 0, embed: 0 }]);
+  });
+
   it("waits for the next UTC day when the run's list has no room for the account", async () => {
     const crowd = Array.from({ length: MAX_SKIPPED_USERS }, (_, n) => uuid(1000 + n));
     const memory = ceilingQueue([...crowd, ALICE], (user) => (user === ALICE ? "open" : "user"));
