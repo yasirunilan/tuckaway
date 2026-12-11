@@ -16,6 +16,7 @@ function link(change: Partial<ExportRecord> = {}, description: Partial<NonNullab
     finalUrl: null,
     note: null,
     analyze: true,
+    unreadable: false,
     image: null,
     description: description === null ? null : { title: "Title", summary: null, type: null, tags: [], text: null, model: null, updatedAt: "2026-12-05T09:24:52.000000Z", ...description },
     edited: null,

@@ -230,7 +230,7 @@ describe("GET /api/items: the account a page was drawn for", () => {
 });
 
 describe("fetchMore", () => {
-  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null };
+  const item = { id: ID, kind: "link", status: "ready", title: "t", site: "example.com", notAnalyzed: false, createdAt: "2026-12-05T09:00:00Z", thumbUrl: null, unreadable: false };
   const reply = (body: unknown, status = 200) => async () => Response.json(body, { status });
   const OTHER = "22222222-2222-4222-8222-222222222222";
 
@@ -254,6 +254,15 @@ describe("fetchMore", () => {
     expect(asked).toBe("/api/items?cursor=2026-12-05T09%3A00%3A00%2B00%3A00~x");
     expect(named).toBe(USER);
     expect(page).toEqual({ items: [item], nextCursor: "c2" });
+  });
+
+  it("keeps nothing of a row that can't be read, whatever the reply holds (USE-136)", async () => {
+    const carried = { ...item, kind: "image", unreadable: true, title: "made-up title", site: "made-up.example", thumbUrl: `/api/items/${ID}/image` };
+    const page = await fetchMore(async () => Response.json({ items: [carried], nextCursor: null, owner: USER }), "c", USER);
+    expect(page).toEqual({ items: [{ ...carried, title: "", site: null, thumbUrl: null, unreadable: true }], nextCursor: null });
+    // Only `true` is that state.
+    const truthy = await fetchMore(async () => Response.json({ items: [{ ...item, unreadable: "yes" }], nextCursor: null, owner: USER }), "c", USER);
+    expect(truthy).toEqual({ items: [item], nextCursor: null });
   });
 
   it("keeps a picture's address only when it is the row's own image route (USE-130)", async () => {

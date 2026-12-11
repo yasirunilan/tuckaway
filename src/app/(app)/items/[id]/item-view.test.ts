@@ -48,6 +48,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     text: null,
     tokenLabel: null,
     image: null,
+    unreadable: false,
     ...change,
   };
 }
@@ -916,5 +917,85 @@ describe("a waiting item while the whole app's ceiling holds reading back", () =
       ),
     );
     expect(html).not.toContain("Reading is paused for everyone");
+  });
+});
+
+// docs/DESIGN.md, "This item can't be read (USE-136)".
+describe("an item whose saved content can't be read", () => {
+  const unreadable = (change: Partial<ItemDetail> = {}) =>
+    detail({ unreadable: true, title: null, url: null, finalUrl: null, note: null, summary: null, tags: [], text: null, tokenLabel: null, image: null, ...change });
+  const ABSENT = [
+    "Edit title and tags",
+    "Try again",
+    "Analyze this",
+    "Check now",
+    "Open link",
+    "Copy link",
+    "Show all",
+    "View full size",
+    "Not analyzed",
+    "Added with",
+    "You edited",
+    "Your note",
+    "Summary",
+    "Reading this",
+    "Couldn",
+  ];
+
+  // The design's words, exact, by kind (docs/DESIGN.md, "This item can't be read (USE-136)", section 2).
+  const PARAGRAPH = {
+    link: "The link and any note, title, summary, tags and page text can&#x27;t be shown. You can still delete it.",
+    image: "The image and any note, title, summary, tags and text read from it can&#x27;t be shown. You can still delete it.",
+    note: "The note and any title, summary and tags can&#x27;t be shown. You can still delete it.",
+  } as const;
+
+  it.each([
+    ["link", "Link"],
+    ["image", "Image"],
+    ["note", "Note"],
+  ] as const)("draws a %s as the fixed words, its kind and when it was saved, its kind's paragraph, and Delete", (kind, word) => {
+    const html = render(unreadable({ kind }));
+    // Focusable from script only, with no outline, for a reply that turns the open item into this state.
+    expect(html).toContain(`<h1 tabindex="-1" class="font-serif text-heading font-medium outline-none"><span class="sr-only">${word}: </span>This item can&#x27;t be shown</h1>`);
+    expect(html).toContain(`</svg>${word}</span>`);
+    expect(html).toContain('<time dateTime="2026-11-12T14:05:09.000000Z">12 Nov 2026 at 14:05</time>');
+    // 20px below the metadata, where a status block would be, then the hairline and Delete.
+    expect(html).toContain(`</header><p class="mt-5 text-body-sm text-muted">${PARAGRAPH[kind]}</p><section class="mt-5 border-t border-border pt-5">`);
+    for (const other of Object.values(PARAGRAPH)) if (other !== PARAGRAPH[kind]) expect(html).not.toContain(other);
+    expect(html).toContain("Delete item");
+    for (const words of ABSENT) expect(html, words).not.toContain(words);
+    expect(anchors(html)).toEqual([]);
+    expect(tagsOf(html).some((tag) => tag.name === "img")).toBe(false);
+  });
+
+  it.each(["pending", "ready", "failed"] as const)("shows no status words for a %s item, and nothing a reply carried of its content", (status) => {
+    const marker = "made-up-saved-text";
+    const html = render(
+      unreadable({
+        status,
+        skipAi: true,
+        title: marker,
+        titleChanged: true,
+        tagsChanged: true,
+        url: `https://${marker}.example/`,
+        finalUrl: `https://${marker}.example/next`,
+        note: marker,
+        summary: marker,
+        tags: [marker],
+        text: { start: marker, more: true },
+        tokenLabel: marker,
+        image: { url: STORAGE_LINK },
+      }),
+    );
+    expect(html).not.toContain(marker);
+    expect(html).not.toContain(STORAGE_LINK);
+    for (const words of ABSENT) expect(html, words).not.toContain(words);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it.each(HOSTILE)("draws no markup from a reply, even this: %s", (text) => {
+    const html = render({ ...hostileEverywhere(text), unreadable: true });
+    expectOnlyOwnMarkup(html);
+    expectNotInAttributes(html, text);
   });
 });

@@ -24,10 +24,26 @@ const contentSchema = z.object({
   owner_changed_at: z.string().nullable(),
 });
 
-/** The columns the items endpoint reads. Named, so a new column is never exported by accident. */
-export const EXPORT_COLUMNS = "id, kind, status, source_url, final_url, user_note, skip_ai, created_at, updated_at, item_content(title, summary, item_type, tags, extracted_text, model, updated_at, owner_title, owner_tags_added, owner_tags_removed, owner_changed_at)";
+// Each content column's sealed twin (USE-136, decision 125). The server
+// opens them (src/lib/export/read.ts) before a row becomes a record.
+const sealedContentSchema = contentSchema.extend({
+  title_sealed: z.string().nullish(),
+  summary_sealed: z.string().nullish(),
+  item_type_sealed: z.string().nullish(),
+  tags_sealed: z.string().nullish(),
+  extracted_text_sealed: z.string().nullish(),
+  owner_title_sealed: z.string().nullish(),
+  owner_tags_added_sealed: z.string().nullish(),
+  owner_tags_removed_sealed: z.string().nullish(),
+});
 
-export const exportRowSchema = z.object({
+/** The columns the items endpoint reads. Named, so a new column is never exported by accident. */
+export const EXPORT_COLUMNS =
+  "id, kind, status, source_url, final_url, user_note, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, updated_at, " +
+  "item_content(title, summary, item_type, tags, extracted_text, model, updated_at, owner_title, owner_tags_added, owner_tags_removed, owner_changed_at, " +
+  "title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed)";
+
+const readableRowSchema = z.object({
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
@@ -41,7 +57,42 @@ export const exportRowSchema = z.object({
   item_content: z.union([contentSchema, z.array(contentSchema).max(1)]).nullable(),
 });
 
+export const exportRowSchema = readableRowSchema.extend({
+  // Absent only in rows made up by unit tests.
+  source_url_sealed: z.string().nullish(),
+  final_url_sealed: z.string().nullish(),
+  user_note_sealed: z.string().nullish(),
+  item_content: z.union([sealedContentSchema, z.array(sealedContentSchema).max(1)]).nullable(),
+});
+
+/** A row as stored: each content field in the form it is stored in, sealed or readable. */
 export type StoredExportRow = z.infer<typeof exportRowSchema>;
+/** A row with every field the export writes in its one readable form, once its sealed values are opened. */
+export type ReadableExportRow = z.infer<typeof readableRowSchema>;
+
+/** The content row of a stored row, or null. */
+export function storedContentOf(row: StoredExportRow): z.infer<typeof sealedContentSchema> | null {
+  return (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
+}
+
+/**
+ * Whether the content row holds a description, counting each field in
+ * either form. A content row can hold the owner's corrections only, for an
+ * item that was never described: that is no description.
+ */
+export function isDescribed(stored: z.infer<typeof sealedContentSchema> | null): boolean {
+  if (stored === null) return false;
+  const set = (readable: unknown, sealed: unknown) => (readable !== null && readable !== undefined) || (sealed !== null && sealed !== undefined);
+  return (
+    set(stored.title, stored.title_sealed) ||
+    set(stored.summary, stored.summary_sealed) ||
+    set(stored.item_type, stored.item_type_sealed) ||
+    set(stored.extracted_text, stored.extracted_text_sealed) ||
+    stored.model !== null ||
+    (stored.tags ?? []).length > 0 ||
+    (stored.tags_sealed !== null && stored.tags_sealed !== undefined)
+  );
+}
 
 export type Description = {
   title: string | null;
@@ -78,6 +129,13 @@ export type ExportRow = {
   note: string | null;
   /** False when the item was saved with "Don't analyze". */
   analyze: boolean;
+  /**
+   * True when the item's saved content can't be read (USE-136): it is listed
+   * with its id, kind, status, dates and `analyze`, and `url`, `finalUrl`,
+   * `note`, `description` and `edited` are null. An image item's picture is
+   * still in the export.
+   */
+  unreadable: boolean;
   description: Description | null;
   /** Null when the owner never corrected the item. */
   edited: Edited | null;
@@ -102,11 +160,33 @@ function isoTime(value: string): string {
 const filled = (text: string | null | undefined): string | null => (text ? text : null);
 
 /**
- * The row, as the export writes it. An item marked "don't analyze" carries no
- * description, whatever a description left behind (threat 64), as on the
- * item page.
+ * The record of an item whose saved content can't be read (USE-136): what is
+ * not content, and `unreadable`. Never left out: the owner can see from the
+ * export which items it could not hold (threat 222).
  */
-export function toExportRow(row: StoredExportRow): ExportRow {
+export function unreadableExportRow(row: Pick<StoredExportRow, "id" | "kind" | "status" | "created_at" | "updated_at" | "skip_ai">): ExportRow {
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    createdAt: isoTime(row.created_at),
+    updatedAt: isoTime(row.updated_at),
+    url: null,
+    finalUrl: null,
+    note: null,
+    analyze: !row.skip_ai,
+    unreadable: true,
+    description: null,
+    edited: null,
+  };
+}
+
+/**
+ * The row, as the export writes it, once every field it writes is readable.
+ * An item marked "don't analyze" carries no description, whatever a
+ * description left behind (threat 64), as on the item page.
+ */
+export function toExportRow(row: ReadableExportRow): ExportRow {
   const stored = (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
   // A content row can hold the owner's corrections only, for an item that
   // was never described: that is no description.
@@ -123,6 +203,7 @@ export function toExportRow(row: StoredExportRow): ExportRow {
     finalUrl: row.kind === "link" ? finalAddress(row.source_url, row.final_url) : null,
     note: filled(row.user_note),
     analyze: !row.skip_ai,
+    unreadable: false,
     description: content
       ? {
           title: filled(content.title),
@@ -157,6 +238,7 @@ export const exportRowReply = z.strictObject({
   finalUrl: z.string().nullable(),
   note: z.string().nullable(),
   analyze: z.boolean(),
+  unreadable: z.boolean(),
   description: z
     .strictObject({
       title: z.string().nullable(),
@@ -190,6 +272,7 @@ export function toExportRecord(row: ExportRow, image: ImagePlace | null): Export
     finalUrl: row.finalUrl,
     note: row.note,
     analyze: row.analyze,
+    unreadable: row.unreadable,
     image: row.kind === "image" ? image : null,
     description: row.description,
     edited: row.edited,

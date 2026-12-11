@@ -26,8 +26,9 @@ const BOB = "22222222-2222-4222-8222-222222222222";
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const ID2 = "00000000-0000-4000-8000-000000000002";
 
-const ready: SeenRow = { status: "ready", title: "Now it has a title", titleFrom: "title", site: "example.com", notAnalyzed: false };
-const row = (id: string, change: Partial<ListItem> = {}) => ({ id, kind: "link", status: "pending", title: "example.com/x", site: null, notAnalyzed: false, createdAt: "2026-12-05T11:00:00.000000Z", ...change }) as ListItem;
+const ready: SeenRow = { status: "ready", title: "Now it has a title", titleFrom: "title", site: "example.com", notAnalyzed: false, unreadable: false };
+const row = (id: string, change: Partial<ListItem> = {}) =>
+  ({ id, kind: "link", status: "pending", title: "example.com/x", site: null, notAnalyzed: false, createdAt: "2026-12-05T11:00:00.000000Z", unreadable: false, ...change }) as ListItem;
 
 // A window with only what this module asks of it. The module listens to
 // history once for the life of the document, so the listeners are kept
@@ -141,7 +142,7 @@ describe("what the item page saw", () => {
 
   it("holds no picture link, note or address", () => {
     noteSeen(ALICE, ID, ready);
-    expect(Object.keys(seenFor(ALICE).get(ID) ?? {}).sort()).toEqual(["notAnalyzed", "site", "status", "title", "titleFrom"]);
+    expect(Object.keys(seenFor(ALICE).get(ID) ?? {}).sort()).toEqual(["notAnalyzed", "site", "status", "title", "titleFrom", "unreadable"]);
   });
 
   it("carries where the title came from onto a search row, and leaves a home row without it (USE-50)", () => {
@@ -157,6 +158,17 @@ describe("what the item page saw", () => {
     noteSeen(ALICE, ID, ready);
     noteSeen(ALICE, ID, { ...ready, titleFrom: "note" });
     expect(heard).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it("lays the fixed state over a row whose item the page found can't be read, and tells watchers (USE-136)", () => {
+    const heard = vi.fn();
+    const stop = watchSeen(heard);
+    noteSeen(ALICE, ID, ready);
+    noteSeen(ALICE, ID, { ...ready, title: "", site: null, titleFrom: "kind", unreadable: true });
+    expect(heard).toHaveBeenCalledTimes(2);
+    const [shown] = withSeen([row(ID, { title: "made-up title", site: "made-up.example" })], seenFor(ALICE));
+    expect(shown).toMatchObject({ title: "", site: null, unreadable: true });
     stop();
   });
 });

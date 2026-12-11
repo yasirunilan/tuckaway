@@ -4,12 +4,17 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { newWrappedCandidate, openAccountKey, sealList, sealText } from "@/lib/crypto";
+import { KeyStoreError } from "@/lib/keys/session";
+
 import { A as FOLDER_OWNER, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
-import { loadItem, readTextOf, takeCodePoints, TEXT_START_CODE_POINTS, toItemDetail, type StoredItem } from "./detail";
+import { holdsSealedValue, loadItem, loadItemRef, openItem, readTextOf, takeCodePoints, TEXT_START_CODE_POINTS, toItemDetail, unreadableItemDetail, type ReadableItem, type StoredItem } from "./detail";
 import { fakeSupabase, ID, storedRow, USER } from "./detail-testing";
 import { ItemsBackendError } from "./list";
+import type { KeyAnswer } from "./sealed-read";
 
-const stored = (change: Record<string, unknown> = {}) => storedRow(change) as unknown as StoredItem;
+const stored = (change: Record<string, unknown> = {}) => storedRow(change) as unknown as ReadableItem;
+const raw = (change: Record<string, unknown> = {}) => storedRow(change) as unknown as StoredItem;
 
 describe("loadItem", () => {
   it("reads one item with the id and the session's user as filters, by named columns", async () => {
@@ -118,6 +123,7 @@ describe("toItemDetail", () => {
       text: { start: "page text", more: false },
       tokenLabel: null,
       image: null,
+      unreadable: false,
     });
   });
 
@@ -138,7 +144,7 @@ describe("toItemDetail", () => {
     expect(sent).not.toContain("file_path");
     expect(detail.text).toEqual({ start: "x".repeat(1200), more: true });
     expect(detail.image).toEqual({ url: `/api/items/${ID}/image` });
-    expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "url"]);
+    expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "unreadable", "url"]);
   });
 
   it("sends the address a link led to only when it differs from the saved one (USE-57)", () => {
@@ -158,7 +164,9 @@ describe("toItemDetail", () => {
     const { supabase, calls } = fakeSupabase({ rows: [storedRow({ final_url: "https://www.example.com/landing" })] });
     const row = await loadItem(supabase, USER, ID);
     expect(calls.columns[0].split(", ")).toContain("final_url");
-    expect(row && toItemDetail(row).finalUrl).toBe("https://www.example.com/landing");
+    // Nothing is sealed, so opening asks for no key.
+    const opened = row && (await openItem(row, () => Promise.reject(new Error("no key is asked for")), () => {}));
+    expect(opened && "id" in opened && toItemDetail(opened).finalUrl).toBe("https://www.example.com/landing");
   });
 
   it("gives an image item its picture entry even when it has no address, and no other kind one", () => {
@@ -318,5 +326,179 @@ describe("toItemDetail with the owner's corrections (USE-50)", () => {
   it("shows a content row that holds only the owner's columns, for an item not yet described", () => {
     const row = { title: null, summary: null, tags: [], extracted_text: null, owner_title: "Named", owner_tags_added: ["x"], owner_tags_removed: [] };
     expect(toItemDetail(stored({ status: "pending", item_content: row }))).toMatchObject({ title: "Named", tags: ["x"], summary: null, text: null });
+  });
+});
+
+describe("an item with sealed content (USE-136)", () => {
+  const key = openAccountKey(USER, newWrappedCandidate(USER));
+  const keyGives = (answer: KeyAnswer = key) => async () => answer;
+  const noKey = () => Promise.reject(new Error("no key is asked for"));
+  const content = (change: Record<string, unknown> = {}) => ({ title: null, summary: null, tags: [], extracted_text: null, owner_title: null, owner_tags_added: null, owner_tags_removed: null, ...change });
+  const sealedRow = (change: Record<string, unknown> = {}, contentChange: Record<string, unknown> = {}) =>
+    raw({
+      source_url: null,
+      source_url_sealed: sealText(key, "items.source_url", ID, "https://example.com/page"),
+      final_url: null,
+      final_url_sealed: sealText(key, "items.final_url", ID, "https://www.example.com/landing"),
+      user_note: null,
+      user_note_sealed: sealText(key, "items.user_note", ID, "my note"),
+      item_content: content({
+        title_sealed: sealText(key, "item_content.title", ID, "A title"),
+        summary_sealed: sealText(key, "item_content.summary", ID, "A summary"),
+        tags_sealed: sealList(key, "item_content.tags", ID, ["one", "two"]),
+        extracted_text_sealed: sealText(key, "item_content.extracted_text", ID, "page text"),
+        ...contentChange,
+      }),
+      ...change,
+    });
+  const SEALED_COLUMNS = [
+    "source_url_sealed",
+    "final_url_sealed",
+    "user_note_sealed",
+    "title_sealed",
+    "summary_sealed",
+    "item_type_sealed",
+    "tags_sealed",
+    "extracted_text_sealed",
+    "owner_title_sealed",
+    "owner_tags_added_sealed",
+    "owner_tags_removed_sealed",
+  ];
+
+  it("reads every sealed column with the item, by name", async () => {
+    const { supabase, calls } = fakeSupabase();
+    await loadItem(supabase, USER, ID);
+    const named = calls.columns[0].split(/[\s,()]+/);
+    for (const column of SEALED_COLUMNS) expect(named).toContain(column);
+  });
+
+  it("shows exactly what the same item shows stored readable", async () => {
+    const lines: string[] = [];
+    const opened = await openItem(sealedRow(), keyGives(), (line) => lines.push(line));
+    expect(opened).not.toHaveProperty("unreadable");
+    expect(toItemDetail(opened as ReadableItem, USER)).toEqual(toItemDetail(stored({ final_url: "https://www.example.com/landing" }), USER));
+    expect(readTextOf(opened as ReadableItem)).toBe("page text");
+    expect(lines).toEqual([]);
+  });
+
+  it("opens the owner's sealed corrections beside a readable description", async () => {
+    const row = raw({
+      item_content: content({
+        title: "AI title",
+        summary: "S",
+        tags: ["ai one", "ai two"],
+        owner_title_sealed: sealText(key, "item_content.owner_title", ID, "Mine"),
+        owner_tags_added_sealed: sealList(key, "item_content.owner_tags_added", ID, ["mine"]),
+        owner_tags_removed_sealed: sealList(key, "item_content.owner_tags_removed", ID, ["ai one"]),
+      }),
+    });
+    const opened = (await openItem(row, keyGives(), () => {})) as ReadableItem;
+    expect(toItemDetail(opened)).toMatchObject({ title: "Mine", titleChanged: true, tagsChanged: true, tags: ["ai two", "mine"], summary: "S" });
+  });
+
+  it("asks for no key when nothing is sealed", async () => {
+    expect(await openItem(raw(), noKey, () => {})).not.toHaveProperty("unreadable");
+  });
+
+  it.each([
+    ["its address, sealed for the user's id in place of the item's", { source_url_sealed: sealText(key, "items.source_url", USER, "https://example.com/page") }, {}],
+    ["its final address, cut short", { final_url_sealed: "\\x01" }, {}],
+    ["its note, with another first byte", { user_note_sealed: sealText(key, "items.user_note", ID, "x").replace("\\x01", "\\x02") }, {}],
+    ["its title, sealed as a summary", {}, { title_sealed: sealText(key, "item_content.summary", ID, "A title") }],
+    ["its summary, sealed for another item", {}, { summary_sealed: sealText(key, "item_content.summary", "00000000-0000-4000-8000-000000000000", "A summary") }],
+    ["its tags, not a list", {}, { tags_sealed: sealText(key, "item_content.title", ID, "not a list") }],
+    ["its text, readable text in the sealed column", {}, { extracted_text_sealed: "a readable text in the sealed column" }],
+    ["the owner's title, sealed with another key", {}, { owner_title_sealed: sealText(openAccountKey(USER, newWrappedCandidate(USER)), "item_content.owner_title", ID, "x") }],
+    ["the owner's added tags, sealed as removed ones", {}, { owner_tags_added_sealed: sealList(key, "item_content.owner_tags_removed", ID, ["x"]) }],
+    ["the owner's removed tags, zeros", {}, { owner_tags_removed_sealed: "\\x01" + "00".repeat(40) }],
+  ])("is the fixed state when %s, and writes one line", async (_what, change, contentChange) => {
+    const lines: string[] = [];
+    expect(await openItem(sealedRow(change, contentChange), keyGives(), (line) => lines.push(line))).toEqual({ unreadable: "unreadable" });
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "content", event: "unreadable", itemId: ID, code: "unreadable" }]);
+  });
+
+  it("does not open what the page does not show: the type, a note's address, and the AI's fields of an item marked don't analyze", async () => {
+    const lines: string[] = [];
+    const typeOnly = await openItem(sealedRow({}, { item_type_sealed: "\\x01" }), keyGives(), (line) => lines.push(line));
+    expect(typeOnly).not.toHaveProperty("unreadable");
+    const note = await openItem(sealedRow({ kind: "note", source_url_sealed: "\\x01", final_url_sealed: null }), keyGives(), (line) => lines.push(line));
+    expect(note).not.toHaveProperty("unreadable");
+    const notAnalyzed = await openItem(sealedRow({ skip_ai: true }, { title_sealed: "\\x01", summary_sealed: "\\x01", tags_sealed: "\\x01", extracted_text_sealed: "\\x01" }), keyGives(), (line) => lines.push(line));
+    expect(toItemDetail(notAnalyzed as ReadableItem)).toMatchObject({ title: null, summary: null, tags: [], text: null, note: "my note", url: "https://example.com/page" });
+    expect(lines).toEqual([]);
+  });
+
+  it.each(["account_key", "content_key"] as const)("is the fixed state, %s, when the key can't be had", async (code) => {
+    const lines: string[] = [];
+    expect(await openItem(sealedRow(), keyGives(code), (line) => lines.push(line))).toEqual({ unreadable: code });
+    expect(lines).toHaveLength(1);
+  });
+
+  it("fails as a read, never as the fixed state, when the key can't be read", async () => {
+    await expect(openItem(sealedRow(), () => Promise.reject(new KeyStoreError("read")), () => {})).rejects.toBeInstanceOf(ItemsBackendError);
+  });
+
+  it("sends of an item that can't be read only what is not content, and not the label of the token that added it", () => {
+    const row = sealedRow({ kind: "image", status: "failed", skip_ai: true, file_path: `${USER}/${FILE}`, capture_tokens: { label: " Phone " } });
+    const detail = unreadableItemDetail(row);
+    expect(detail).toEqual({
+      id: ID,
+      kind: "image",
+      status: "failed",
+      createdAt: "2026-11-12T14:05:09.500000Z",
+      skipAi: true,
+      title: null,
+      titleChanged: false,
+      tagsChanged: false,
+      url: null,
+      finalUrl: null,
+      note: null,
+      summary: null,
+      tags: [],
+      text: null,
+      tokenLabel: null,
+      image: null,
+      unreadable: true,
+    });
+    expect(JSON.stringify(detail)).not.toContain("Phone");
+  });
+
+  it("tells an item holding a sealed value, in any of its 11 columns, from one holding none", () => {
+    expect(holdsSealedValue(raw())).toBe(false);
+    expect(holdsSealedValue(raw({ item_content: null }))).toBe(false);
+    for (const column of SEALED_COLUMNS.slice(0, 3)) expect(holdsSealedValue(raw({ [column]: "\\x01" })), column).toBe(true);
+    for (const column of SEALED_COLUMNS.slice(3)) {
+      expect(holdsSealedValue(raw({ item_content: content({ [column]: "\\x01" }) })), column).toBe(true);
+      expect(holdsSealedValue(raw({ item_content: [content({ [column]: "\\x01" })] })), column).toBe(true);
+    }
+  });
+});
+
+describe("loadItemRef", () => {
+  it("reads the item's id, kind and file path only, with the id and the session's user as filters", async () => {
+    const { supabase, calls } = fakeSupabase({ rows: [{ id: ID, kind: "image", file_path: `${USER}/${FILE}` }] });
+    expect(await loadItemRef(supabase, USER, ID)).toEqual({ id: ID, kind: "image", file_path: `${USER}/${FILE}` });
+    expect(calls.columns).toEqual(["id, kind, file_path"]);
+    expect(calls.filters).toEqual([`id=${ID}`, `user_id=${USER}`]);
+    expect(calls.limit).toBe(1);
+  });
+
+  it("answers null for no row, and for an id that is not a lower-case UUID without asking", async () => {
+    expect(await loadItemRef(fakeSupabase({ rows: [] }).supabase, USER, ID)).toBeNull();
+    const { supabase, calls } = fakeSupabase();
+    expect(await loadItemRef(supabase, USER, ID.toUpperCase())).toBeNull();
+    expect(calls.reads).toBe(0);
+  });
+
+  it.each([
+    ["a database error", new Error("row holds secret-note-text")],
+    ["a row of the wrong shape", [{ id: ID }]],
+    ["a row with another id", [{ id: "00000000-0000-4000-8000-000000000000", kind: "note", file_path: null }]],
+    ["more than one row", [
+      { id: ID, kind: "note", file_path: null },
+      { id: ID, kind: "note", file_path: null },
+    ]],
+  ])("throws ItemsBackendError for %s, never not-found", async (_what, rows) => {
+    await expect(loadItemRef(fakeSupabase({ rows: rows as unknown[] | Error }).supabase, USER, ID)).rejects.toBeInstanceOf(ItemsBackendError);
   });
 });

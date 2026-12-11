@@ -1,5 +1,5 @@
 import type { ItemDetail } from "./detail";
-import type { ItemKind } from "./summary";
+import { UNREADABLE_TITLE, type ItemKind } from "./summary";
 import { safeHttpUrl } from "./url";
 
 // The words and cuts of the item page, from docs/DESIGN.md "Item detail".
@@ -23,6 +23,16 @@ export const FAILED_PARAGRAPH: Record<ItemKind, string> = {
   link: "The link is saved, but the page couldn't be read. There is no summary, tags or page text.",
   image: "The image is saved, but it couldn't be read. There is no summary, tags or text from it.",
   note: "The note is saved, but it couldn't be read. There is no summary or tags.",
+};
+/**
+ * Under the heading of an item whose saved content can't be read (USE-136,
+ * docs/DESIGN.md "This item can't be read (USE-136)"): what can't be shown,
+ * and what can still be done. Never why, and calm: it does not urge Delete.
+ */
+export const UNREADABLE_PARAGRAPH: Record<ItemKind, string> = {
+  link: "The link and any note, title, summary, tags and page text can't be shown. You can still delete it.",
+  image: "The image and any note, title, summary, tags and text read from it can't be shown. You can still delete it.",
+  note: "The note and any title, summary and tags can't be shown. You can still delete it.",
 };
 // Says what is missing, never why: no reason is stored, and an item may have
 // been marked "don't analyze" when saved or stopped by the setting while it
@@ -88,8 +98,13 @@ export function writtenAddress(address: string): string {
   return linkTarget(address)?.href ?? address;
 }
 
-/** The page's heading: the enrichment title, or the host of a link, or the kind's own word. Never the note or the address. */
-export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url">): string {
+/**
+ * The page's heading: the enrichment title, or the host of a link, or the
+ * kind's own word. Never the note or the address. For an item that can't be
+ * read, the fixed words (USE-136).
+ */
+export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url"> & { unreadable?: boolean }): string {
+  if (item.unreadable) return UNREADABLE_TITLE;
   const title = item.title?.trim();
   if (title) return title;
   if (item.kind === "link") return linkTarget(item.url)?.host ?? KIND_WORD.link;

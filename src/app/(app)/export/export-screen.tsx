@@ -41,6 +41,7 @@ import {
   shortDay,
   size,
   sizeOf,
+  unreadableLine,
 } from "@/lib/export/copy";
 import { EXPORT_PART_BYTES, MAX_EXPORT_FILES, MAX_EXPORT_ITEMS } from "@/lib/export/limits";
 import { createExportRun, shareDone, type ExportRun, type ExportState, type Phase } from "@/lib/export/run";
@@ -275,7 +276,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         requestAnimationFrame(() => buildButton.current?.focus());
         break;
       case "done":
-        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean));
+        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean, current.sent.unreadable));
         focusHeading();
         break;
       case "limit":
@@ -642,10 +643,6 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
         </>
       );
     case "done": {
-      // The plan's missing images and those that couldn't be downloaded; and apart, those that can't be exported.
-      const missing = state.plan.missingIds.length + state.sent.failed;
-      const notClean = state.sent.notClean;
-      const notIncluded = missing + notClean;
       // The first part's name: the export's own, from the date it was started.
       const first = state.file.name.replace(/-part-\d+-of-/, "-part-1-of-");
       return (
@@ -661,19 +658,7 @@ function Body({ state, parts, wide, headingRef, saveRef, buildRef, run, onSave, 
               ? `${items(state.plan.items)} and ${images(state.sent.images)} in ${state.file.name}.`
               : `${items(state.plan.items)} and ${images(state.sent.images)} in ${n(parts)} files, named ${first} and so on.`}
           </p>
-          <Rows
-            rows={[
-              { label: "Items", value: n(state.plan.items) },
-              ...(state.withImages ? [{ label: "Images", value: n(state.sent.images) }] : []),
-              { label: "Files", value: n(parts) },
-              ...(notIncluded > 0 ? [{ label: "Images not included", value: n(notIncluded), danger: true }] : []),
-            ]}
-          />
-          {notIncluded > 0 ? (
-            <Note icon={<ErrorIcon />} className="mt-3">
-              {notIncludedLine(missing, notClean)}
-            </Note>
-          ) : null}
+          <DoneSummary state={state} parts={parts} />
           <NotEncrypted>These files aren&apos;t encrypted. Keep them somewhere only you can open, and delete copies you don&apos;t need.</NotEncrypted>
           <div className={BUTTONS}>
             <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
@@ -852,6 +837,42 @@ export function ExportIntro({ counting = false, headingRef, children }: { counti
 }
 
 type Row = { label: string; value: string; danger?: boolean };
+
+/**
+ * Done's summary rows and the lines under them: images left out, then items
+ * that can't be shown (USE-136, docs/DESIGN.md "This item can't be read
+ * (USE-136)"). Those items have a line and no row of their own: "Items"
+ * already counts them, since each is in items.json, and a red row would make
+ * a finished export read as a failure.
+ */
+export function DoneSummary({ state, parts }: { state: Extract<ExportState, { phase: "done" }>; parts: number }) {
+  // The plan's missing images and those that couldn't be downloaded; and apart, those that can't be exported.
+  const missing = state.plan.missingIds.length + state.sent.failed;
+  const notClean = state.sent.notClean;
+  const notIncluded = missing + notClean;
+  return (
+    <>
+      <Rows
+        rows={[
+          { label: "Items", value: n(state.plan.items) },
+          ...(state.withImages ? [{ label: "Images", value: n(state.sent.images) }] : []),
+          { label: "Files", value: n(parts) },
+          ...(notIncluded > 0 ? [{ label: "Images not included", value: n(notIncluded), danger: true }] : []),
+        ]}
+      />
+      {notIncluded > 0 ? (
+        <Note icon={<ErrorIcon />} className="mt-3">
+          {notIncludedLine(missing, notClean)}
+        </Note>
+      ) : null}
+      {state.sent.unreadable > 0 ? (
+        <Note icon={<ErrorIcon />} className={notIncluded > 0 ? "mt-2" : "mt-3"}>
+          {unreadableLine(state.sent.unreadable)}
+        </Note>
+      ) : null}
+    </>
+  );
+}
 
 /** Summary rows: a `dl`, label left and value right, the value dropping under the label when the two do not fit. */
 function Rows({ rows, className = "mt-4" }: { rows: Row[]; className?: string }) {

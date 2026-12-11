@@ -14,6 +14,8 @@ The logo, chosen by the owner on 9 December 2026, is in the app's icons and favi
 
 "Continue with Google" on the sign-in page and its three notices are designed for USE-119 (9 December 2026), see [Continue with Google (USE-119)](#continue-with-google-use-119). They replace the old rule of no social sign-in button.
 
+The state for an item whose saved text won't open is designed for USE-136 (11 December 2026): it says "This item can't be shown". See [This item can't be read (USE-136)](#this-item-cant-be-read-use-136).
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -5164,6 +5166,137 @@ The stopped account is not a limit state: it uses the error icon in `danger`, as
 * **Search's pace** (fix round 1 of PR #120). A slow typist's search runs after each key, so while search is turned away for a minute the page sends nothing, not by typing, Enter or "Try again" (disabled until then); what is typed shows the same block at once. When `Retry-After` has passed, the text in the box is searched once, after the usual pause. After a refusal for the day nothing is sent until the page is loaded again. A refusal holds even when it answers a search typed over since, and leaving home and coming back while it holds sends nothing either. The default limit is 30 searches a minute, not the owner's 20, recommended on 10 December 2026 and standing, since the owner did not object (USE-116): natural typing measured 16 searches in 49 seconds, and "invoice from the plumber" typed at 600 ms a key sends 20.
 * **Focus.** When a day's refusal takes away the button that was pressed ("Show more", "Check now", "Show all", and the picture's "Try again" or "View full size"), focus moves to the line that replaces it, which takes `tabindex="-1"`. "Check now"'s line then sits 8px under the paragraph.
 * **After Google**, the stopped account's words are the sign-in page's Google notice ("stopped"): first line "This account can't sign in.", second line "If you think this is a mistake, ask whoever runs this Tuckaway.", with the error icon, as "Google sign-in didn't work." has. The code step shows the one sentence in the code field's error slot, with the error icon, but the field keeps its usual border and is not marked invalid; focus goes to "Sign in", as for "Sign-in is busy".
+
+## This item can't be read (USE-136)
+
+Designed on 11 December 2026 for USE-136. Since USE-136 the app reads saved content stored plain or encrypted. When an item's saved text won't open, the item shows one fixed state on home, in search results and on its page, and its export record is marked unreadable. The issue and the plans call the state "This item can't be read". On screen it says "This item can't be shown": see [Decisions (USE-136)](#decisions-use-136). Which fields each screen opens, and so when an item is in this state, is in the architect's plan on USE-136, section 4.
+
+The state never says why, and shows nothing that was saved. No word, name or announcement mentions a key, encryption, damage, tampering or another account.
+
+There is no Stitch render: the spec is complete in words, from the tokens under [Design system](#design-system). Copy in quotes and tables is exact. For an item in this state, this section wins over [Item row](#components), [Item detail (USE-21)](#item-detail-use-21), [Search (USE-20)](#search-use-20), [Delete an item (USE-45)](#delete-an-item-use-45) and [Export (USE-46)](#export-use-46).
+
+### Decisions (USE-136)
+
+- **The words are "This item can't be shown".** In Tuckaway "read" is what the app does to a page, a picture or a note: "Reading this page…", "Couldn't read this page". A failed item that can never be read already says "This can't be read, and trying again won't help. What you saved is still here.", which is the opposite of this state. "Can't" is the house word for a standing fact ("can't be exported", "can't be opened from here"); "Couldn't" is for an attempt that another try may fix.
+- **One look for every kind and status.** A pending, failed, not-analyzed, edited or token-added item in this state looks like any other. Status words, "Not analyzed", the token line and the edited line would each make the state vary, so none of them shows.
+- **The app's words, in the app's type.** On a row the words take the title's place in sans and `muted`, never in the serif of saved titles, so they can't pass for a title someone saved. On the item page they are the `h1`, serif like every heading.
+- **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, which is the only place to delete it.
+- **Calm, not an error.** No `danger`, no error icon, no try button and no "Couldn't". The page has one action, "Delete item", and does not urge it: an item in this state may show again later (the architect's plan on USE-136, question 1).
+- **No picture either.** An image item in this state shows no picture or thumbnail, though its export still holds the file. Part 7 (USE-140) uses this same state for a picture that won't open.
+
+| Words | Verdict |
+|---|---|
+| This item can't be shown | **Taken** |
+| This item can't be read (the study's) | Not taken. "Read" means the app's reading, as above |
+| This item can't be opened | Not taken. Its row still opens its page |
+| This item is unavailable | Not taken. It sounds like a passing fault, so it invites a retry |
+| This item is damaged | Not taken. It names a cause |
+
+| Row | Verdict |
+|---|---|
+| A. The words in the title's place, then the kind and the time | **Taken.** The same words lead the row and the page |
+| B. The kind word as the title, and the words as a status in the metadata line | Not taken. A link titled "Link" reads as a saved title, and the status line holds states that change, such as "Couldn't read this page" |
+| C. Left out of home and search | Not taken. It would look deleted, and its page is the only place to delete it |
+
+### 1. The row, on home and in search results
+
+| Part | Spec |
+|---|---|
+| First line | "This item can't be shown" in `body-sm` (Geist 15px), weight 500, `muted`, where the title would be. It is the row's link, as a title is. Never cut at two lines: the words wrap whole |
+| Metadata line | As on every row, `meta`, `muted`: the kind icon and the kind word ("Link", "Image" or "Note"; for a link, never the site), " · ", the time. Nothing else |
+| Right side | Links and images: the thumbnail placeholder (56px, `sunken`, the kind icon in `muted`), never a picture. Notes: nothing |
+| Search reason line | None, whatever matched |
+| Hover, press, focus | As on every row: the `sunken` fill, and the 2px `accent` outline just inside the row |
+
+- Left out: the title, the site, the picture, the status words ("Reading this page…", "Couldn't read this page" and the others) and "Not analyzed".
+- In search results the row counts as a match ("3 matches") and keeps the server's order. It can be found by meaning, or by a field that still opens.
+- Back from its page, focus is on the row, and the row shows what the page found (`noteSeen`), as it does for status today.
+
+### 2. The item page
+
+Header, paragraph, "Delete item". Nothing else.
+
+| Part | Spec |
+|---|---|
+| Title | The `h1`: "This item can't be shown". `heading` (Newsreader 22px, weight 500), `foreground`, 24px below the top bar, wrapping as needed |
+| Metadata line | 8px below. `meta`, `muted`: the kind icon, the kind word, " · ", "Saved 12 Nov 2026 at 14:05", as today. No "Not analyzed" |
+| Paragraph | 20px below, where a status block would be. `body-sm`, `muted`. No icon and no label. By kind, below |
+| Delete item | After the 1px `border` hairline with 20px above and below: **Button, outlined danger**, as on every item page |
+
+| Kind | Paragraph |
+|---|---|
+| Link | The link and any note, title, summary, tags and page text can't be shown. You can still delete it. |
+| Image | The image and any note, title, summary, tags and text read from it can't be shown. You can still delete it. |
+| Note | The note and any title, summary and tags can't be shown. You can still delete it. |
+
+- **Left out:** the token line, the edited line, "Edit title and tags", the pending and failed blocks ("Check now", "Try again"), the picture ("View full size"), the link block ("Open link", "Copy link", "Show full address", the address it led to), "Your note", "Summary", "Tags", the read text ("Show all"), and the not-analyzed paragraph ("Analyze this"). None is drawn disabled: each is simply not there.
+- **The confirmation** is Delete's, with one change: its title line reads "This item can't be shown", as the `h1` does. Its paragraph, pending line and provider line keep their own rules, and so do its answers and what happens after deleting.
+- **Tab title:** "Saved item · Tuckaway", as for every item.
+- **Unchanged:** loading, "Couldn't load this item", "Page not found", signed out and the out-of-date notice. "Couldn't load this item" is a fault to try again. This state is not, and the two share no words.
+- **A reply that brings the item back in this state** (after "Check now", "Try again", "Analyze this", or the read after a save): the page redraws as above, an open edit sheet closes and keeps nothing, and focus goes to the `h1` (tabindex -1, no visible outline), which is read out. Nothing else is announced.
+
+### 3. Export, the Done screen
+
+Each item in this state is a record in `items.json` with `unreadable: true` (the architect's plan on USE-136, section 5). The Done screen says how many.
+
+| Element | Spec |
+|---|---|
+| Line | Under the summary rows, only when at least one item is in this state: 16px error icon, 8px gap, `meta`, `muted`, like the images line. 12px below the rows, or 8px below the images line when that shows |
+| Rows | No new row. "Items" already counts these items: each is in `items.json` |
+
+| Count | Text |
+|---|---|
+| Several | {n} items can't be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for them. In items.json they're marked as unreadable. |
+| One | 1 item can't be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for it. In items.json it's marked as unreadable. |
+
+- `{n}` has a thousands separator, as everywhere on the page.
+- **The Finished announcement** gains, after the images part, " {n} items can't be shown, and are marked as unreadable." (one: " 1 item can't be shown, and is marked as unreadable."). Example: "Export finished. 4 images couldn't be included. 2 items can't be shown, and are marked as unreadable."
+- The same in an export without images. Nothing changes before Done.
+
+### 4. Accessibility
+
+- **Names.** The row's link: "Link: This item can't be shown" (or "Image: ", "Note: "), with the kind word visually hidden and the words visible, both text nodes; then the metadata, as on every row. The page's `h1` reads the same. Fixed words only.
+- **Focus.** On the page: wordmark, "Back", "Delete item". Back on home or in search, focus is on the row that was opened. Delete's focus rules are unchanged. A reply that turns the item into this state moves focus to the `h1` (section 2).
+- **A fixed state, not an error.** No `danger`, no error icon, no try button, and "can't", not "couldn't". The one action is "Delete item".
+- **Contrast**, light then dark: the row's words, `muted` on `background`, 5.6 and 6.9 to 1, and on the `sunken` hover fill 5.1 and 5.5; the `h1`, `foreground`, 16.0 and 14.8; the paragraph, the metadata and the export line, `muted`, 5.6 and 6.9; "Delete item", `danger`, 6.9 and 9.1.
+- **Targets.** The row is at least 64px tall and all of it is the link. "Delete item" is 48px tall.
+- **Not by colour alone.** The state is said in words.
+
+### 5. Phone, desktop, 320px, 200% text and dark theme
+
+- **390px.** The row's words fit on one line beside the thumbnail. The paragraph runs to two or three lines, and "Delete item" is in the first screen.
+- **320px.** The row's words still fit on one line at the default text size. Nothing scrolls sideways.
+- **200% text.** The row's words wrap to two or three lines and the row grows; the thumbnail stays 56px; the metadata wraps by the row's rule for " · ". The `h1` and the paragraph wrap; "Delete item" grows with its label; icons keep their size.
+- **Desktop.** From 768px, the 640px column, as for home and the item page. Rows have 12px side padding inside it.
+- **Dark theme.** Tokens only: `muted` `#A99F92` and `foreground` `#EFE9E0` on `background` `#1A1714`, the hover fill `sunken` `#2E2924`, `danger` `#F2A69E`.
+
+### 6. Do not approximate
+
+- The same words on the row, the `h1` and the confirmation's title line, and nothing saved anywhere near them.
+- Only the kind and the date show. No title, site, picture, status words, "Not analyzed", token line, edited line, reason line, link, note, summary, tags or read text.
+- "Delete item" is the only control on the page, and no control is drawn disabled.
+- No `danger`, no error icon and no "Couldn't" on the row or the page.
+- The row stays in home's list and in search results, and opens its page.
+- Never a cause, in any word, name or announcement.
+- The export line counts these items apart from images left out, and says how `items.json` marks them.
+
+### 7. For the developer (USE-136)
+
+| Words | Where |
+|---|---|
+| "This item can't be shown" | One constant in `src/lib/items/summary.ts`, which client components import, used by the row, the `h1` and the confirmation's title line |
+| The page's paragraph, by kind | `src/lib/items/detail-view.ts`, beside `FAILED_PARAGRAPH` |
+| The export line and the Finished announcement | `src/lib/export/copy.ts`, beside `notIncludedLine` and `finishedAnnouncement` |
+
+- The row and the page draw the constant, never a title from the reply.
+- Decision 128's row in `docs/ARCHITECTURE.md` quotes "This item can't be shown" (words in docs/DESIGN.md).
+- `README.txt` and the README's format table describe `unreadable` in the page's words: "true when the item can't be shown in Tuckaway. Then url, finalUrl, note, description and edited are null, and a link is left out of bookmarks.html."
+
+### Decisions to confirm (USE-136)
+
+- Designer's decisions, which the owner may change: the words; the row's words in sans `muted`; no reason line in search; "You can still delete it."; the export's line without a summary row.
+- **No picture for an image item in this state**, though its export holds the file. Recommended: keep. It keeps one state for every kind, and part 7 (USE-140) needs it for a picture that won't open.
+- **The architect's question 1** (one state even when the main key is wrong) is the owner's. This design follows its option (a). If (b) is chosen, its notice is designed then.
 
 ## Accessibility checks
 

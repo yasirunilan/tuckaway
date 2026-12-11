@@ -22,16 +22,17 @@ export function toItem(value: unknown): ListItem | null {
   if (typeof item.id !== "string" || typeof item.title !== "string" || typeof item.createdAt !== "string") return null;
   if (typeof item.kind !== "string" || !KINDS.includes(item.kind)) return null;
   if (typeof item.status !== "string" || !STATUSES.includes(item.status)) return null;
+  const row = { id: item.id, kind: item.kind as ListItem["kind"], status: item.status as ListItem["status"], notAnalyzed: item.notAnalyzed === true, createdAt: item.createdAt };
+  // A row whose content can't be read (USE-136) keeps nothing of its
+  // content, whatever else the reply holds: no title, site or picture.
+  if (item.unreadable === true) return { ...row, title: "", site: null, thumbUrl: null, unreadable: true };
   return {
-    id: item.id,
-    kind: item.kind as ListItem["kind"],
-    status: item.status as ListItem["status"],
+    ...row,
     title: item.title,
     site: typeof item.site === "string" ? item.site : null,
-    notAnalyzed: item.notAnalyzed === true,
-    createdAt: item.createdAt,
     // A picture is loaded only from its own item's image route.
     thumbUrl: safeImageRoute(item.thumbUrl, item.id),
+    unreadable: false,
   };
 }
 

@@ -29,6 +29,7 @@ function row(n: number, kind: ExportRow["kind"]): ExportRow {
     finalUrl: null,
     note: kind === "note" ? `note ${n}` : null,
     analyze: true,
+    unreadable: false,
     description: null,
     edited: null,
   };
@@ -164,7 +165,7 @@ describe("an export, part by part", () => {
     run.sent();
     const done = await until(run, "done");
     if (done.phase !== "done") throw new Error();
-    expect(done.sent).toEqual({ parts: 2, images: 3, failed: 0, notClean: 0, bytes: PNG.length * 3 });
+    expect(done.sent).toEqual({ parts: 2, images: 3, failed: 0, notClean: 0, bytes: PNG.length * 3, unreadable: 0 });
     run.release();
     expect(revoked).toEqual([ready.file.url, heldUrl(second)]);
   });
@@ -217,7 +218,7 @@ describe("an export, part by part", () => {
 
     h.run.sent();
     const saved = await until(h.run, "part_saved");
-    expect(saved.phase === "part_saved" && saved.sent).toEqual({ parts: 1, images: 1, failed: 0, notClean: 1, bytes: PNG.length * 2 });
+    expect(saved.phase === "part_saved" && saved.sent).toEqual({ parts: 1, images: 1, failed: 0, notClean: 1, bytes: PNG.length * 2, unreadable: 0 });
   });
 
   it("tries again only the images that couldn't be downloaded, and one that arrives whole but can't be cleaned moves to can't be exported", async () => {
@@ -311,7 +312,7 @@ describe("an export, part by part", () => {
     const ready = await until(h.run, "part_ready");
     h.set.session = () => "signed_out";
     expect(await h.run.save()).toBeNull();
-    expect(h.run.get()).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0 } });
+    expect(h.run.get()).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0, unreadable: 0 } });
     expect(h.revoked).toEqual([heldUrl(ready)]);
   });
 
@@ -369,7 +370,7 @@ describe("an export, part by part", () => {
     h.run.count();
     await until(h.run, "ready");
     h.run.start(true);
-    expect(await until(h.run, "signed_out")).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0 } });
+    expect(await until(h.run, "signed_out")).toEqual({ phase: "signed_out", sent: { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0, unreadable: 0 } });
   });
 
   it("waits while offline, without spending a try, and carries on when back online", async () => {
@@ -410,6 +411,35 @@ describe("an export, part by part", () => {
     expect(json.items[1].image).toEqual({ part: null, bytes: null, missing: false, leftOut: true });
     h.run.sent();
     await until(h.run, "done");
+  });
+
+  it("finishes with items that can't be read in items.json, marked, with an image's place, out of bookmarks.html, and counted (USE-136)", async () => {
+    const h = harness();
+    const unreadable = (n: number, kind: ExportRow["kind"]): ExportRow => ({ ...row(n, kind), url: null, note: null, unreadable: true });
+    h.set.items = (cursor) =>
+      cursor === null
+        ? { ok: true, value: { items: [unreadable(1, "link"), row(2, "image"), unreadable(3, "image")], nextCursor: "page-2" } }
+        : { ok: true, value: { items: [row(4, "image"), row(5, "image")], nextCursor: null } };
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    const zip = await entries(h.blobs.get(heldUrl(ready))!, "unreadable.zip");
+    const items = JSON.parse(zip.read("items.json")).items;
+    expect(items[0]).toMatchObject({ id: id(1), kind: "link", url: null, note: null, unreadable: true, description: null, edited: null });
+    // Its picture is still in the export, in its part.
+    expect(items[2]).toMatchObject({ id: id(3), unreadable: true, image: { part: 1, bytes: PNG.length, missing: false, leftOut: false } });
+    expect(zip.names).toContain(`images/${id(3)}.png`);
+    expect(items.filter((item: { unreadable: boolean }) => item.unreadable)).toHaveLength(2);
+    expect(zip.read("bookmarks.html")).not.toContain("example.com/1");
+    h.run.sent();
+    await until(h.run, "part_saved");
+    h.run.next();
+    await until(h.run, "part_ready");
+    h.run.sent();
+    const done = await until(h.run, "done");
+    // Counted once, from part 1's items.json, however many parts there are.
+    expect(done.phase === "done" && done.sent.unreadable).toBe(2);
   });
 
   it("cancels back to counting, dropping what is held", async () => {

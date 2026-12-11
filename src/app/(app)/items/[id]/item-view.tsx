@@ -23,9 +23,10 @@ import {
   READ_TEXT_LABEL,
   savedAt,
   shortAddress,
+  UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
 import { noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
-import { displayTitle, rowView, toListItem, type ItemSource } from "@/lib/items/summary";
+import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import { itemDataText, pictureText, type SlowDown } from "@/lib/limits/slow-down";
 
 import { useBlobAddress } from "../../blob-address";
@@ -187,9 +188,28 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   // its new title does not show (USE-50).
   useEffect(() => {
     const source: ItemSource = { id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title };
-    const row = toListItem(source);
-    noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom: displayTitle(source).from, site: row.site, notAnalyzed: row.notAnalyzed });
+    // An item that can't be read shows the same fixed state in its row (USE-136).
+    const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
+    const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;
+    noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable });
   }, [owner, item]);
+
+  // A reply that turns the open item into one that can't be shown (USE-136),
+  // after "Check now", "Try again", "Analyze this", a save or the page's own
+  // check, redraws the page without the control that had focus, and closes
+  // an open edit sheet with what was typed in it. Focus goes to the heading,
+  // which is read out; nothing else is said. It is never taken from what is
+  // still on the page, such as "Back".
+  const unreadableTitle = useRef<HTMLHeadingElement>(null);
+  const wasUnreadable = useRef(initial.unreadable);
+  useLayoutEffect(() => {
+    const turned = item.unreadable && !wasUnreadable.current;
+    wasUnreadable.current = item.unreadable;
+    if (!turned) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    unreadableTitle.current?.focus();
+  }, [item.unreadable]);
 
   // An item from a reply after a correction. A reply that carries no address
   // for the picture leaves the one on screen.
@@ -211,6 +231,25 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   // The item is not there any more: the same screen as for any other missing item.
   if (gone || (deleted && !leaving)) notFound();
   if (state.stale) return <StaleNotice notDeleted={deleteRefused} notChanged={correctRefused} />;
+
+  const onAccountChangedOnDelete = () => {
+    setDeleteRefused(true);
+    dispatch({ type: "account_changed" });
+  };
+  if (item.unreadable) {
+    // Its saved content can't be read (USE-136, docs/DESIGN.md "This item
+    // can't be read (USE-136)"): the header, one paragraph by kind and
+    // Delete. No edit, no "Try again" or "Analyze this", no link, note or
+    // picture: none of them is drawn, not even disabled.
+    return (
+      <article className="px-4 pt-6 md:px-0">
+        <UnreadableHeader ref={unreadableTitle} item={item} />
+        {/* Where a status block would be. */}
+        <p className="mt-5 text-body-sm text-muted">{UNREADABLE_PARAGRAPH[item.kind]}</p>
+        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
+      </article>
+    );
+  }
 
   const waiting = item.status === "pending" || item.status === "failed";
   return (
@@ -281,15 +320,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         </section>
       ) : null}
       {/* Last on the page, in every status. */}
-      <DeleteItem
-        item={item}
-        owner={owner}
-        onDeleted={leaveDeleted}
-        onAccountChanged={() => {
-          setDeleteRefused(true);
-          dispatch({ type: "account_changed" });
-        }}
-      />
+      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} />
     </article>
   );
 }
@@ -362,6 +393,49 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
       ) : null}
       {/* Which words are the owner's (USE-50). Fixed words. */}
       {edited ? <p className="mt-1 text-meta text-muted">{edited}</p> : null}
+    </header>
+  );
+}
+
+/**
+ * The header of an item whose saved content can't be read (USE-136): the
+ * fixed words as the heading, then the kind and when it was saved. Nothing
+ * saved, not even the token's label or the status.
+ */
+function UnreadableHeader({ item, ref }: { item: ItemDetail; ref: Ref<HTMLHeadingElement> }) {
+  const Icon = KIND_ICON[item.kind];
+  // As in Header: the first render repeats the server's, in UTC.
+  const inBrowser = useSyncExternalStore(
+    never,
+    () => true,
+    () => false,
+  );
+  const saved = savedAt(item.createdAt, inBrowser ? undefined : "UTC");
+  return (
+    <header>
+      {/* Focusable from script only, for when a reply turns the open item into this state. */}
+      <h1 ref={ref} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
+        <span className="sr-only">{KIND_WORD[item.kind]}: </span>
+        {UNREADABLE_TITLE}
+      </h1>
+      <p className="mt-2 overflow-hidden text-meta text-muted">
+        <span className="-ml-4 flex flex-wrap items-center">
+          <MetaPart>
+            <Icon />
+            {KIND_WORD[item.kind]}
+          </MetaPart>
+          {saved ? (
+            <MetaPart>
+              <span>
+                Saved{" "}
+                <time dateTime={item.createdAt}>
+                  {saved.date} at {saved.time}
+                </time>
+              </span>
+            </MetaPart>
+          ) : null}
+        </span>
+      </p>
     </header>
   );
 }

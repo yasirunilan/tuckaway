@@ -51,9 +51,10 @@ export function takeReturnFocus(): string | null {
 /**
  * What a row shows that can change while its item is open. Not the picture
  * link. `titleFrom` goes with the title, so a search row's reason line keeps
- * saying what its new title does not show (USE-50).
+ * saying what its new title does not show (USE-50). `unreadable`: the item
+ * page found its content can't be read (USE-136), so the row shows the same.
  */
-export type SeenRow = Pick<ListItem, "status" | "title" | "site" | "notAnalyzed"> & { titleFrom: TitleSource };
+export type SeenRow = Pick<ListItem, "status" | "title" | "site" | "notAnalyzed" | "unreadable"> & { titleFrom: TitleSource };
 
 type Seen = { owner: string; rows: ReadonlyMap<string, SeenRow> };
 
@@ -64,7 +65,16 @@ const watchers = new Set<() => void>();
 export function noteSeen(owner: string, id: string, row: SeenRow): void {
   const rows = new Map(seen?.owner === owner ? seen.rows : []);
   const before = rows.get(id);
-  if (before && before.status === row.status && before.title === row.title && before.titleFrom === row.titleFrom && before.site === row.site && before.notAnalyzed === row.notAnalyzed) return;
+  if (
+    before &&
+    before.status === row.status &&
+    before.title === row.title &&
+    before.titleFrom === row.titleFrom &&
+    before.site === row.site &&
+    before.notAnalyzed === row.notAnalyzed &&
+    before.unreadable === row.unreadable
+  )
+    return;
   rows.set(id, row);
   seen = { owner, rows };
   changed();

@@ -39,6 +39,7 @@ function use(script: Script) {
     takeRequest: (supabase, kind) => requests.take(supabase, kind),
     meaning: () => meaning(),
     log: createSearchLogger((line) => lines.push(line)),
+    writeLine: (line) => lines.push(line),
     now: (() => {
       let clock = Date.parse("2026-12-05T10:00:00Z");
       return () => (clock += 5);
@@ -291,7 +292,7 @@ describe("POST /api/search: the reply", () => {
   it("is the rows in the home list's shape, why each matched, and whose they are", async () => {
     const link = row({ kind: "link", source_url: "https://www.example.com/blog/pricing-guide", user_note: null, title: null, matched: ["link"] });
     const pictureId = crypto.randomUUID();
-    const image = row({ id: pictureId, kind: "image", file_path: `${USER}/${pictureId}.webp`, user_note: null, title: "Boarding pass", matched: ["text", "meaning"] });
+    const image = row({ id: pictureId, kind: "image", file_path: `${USER}/${pictureId}.webp`, user_note: null, title: "Boarding pass", ai_title: "Boarding pass", matched: ["text", "meaning"] });
     const note = row({ user_note: "sell the automobile", matched: ["meaning"], skip_ai: true });
     use({ search: [{ data: [link, image, note], error: null }] });
 
@@ -303,9 +304,9 @@ describe("POST /api/search: the reply", () => {
     expect(body.owner).toBe(USER);
     expect(body.more).toBe(false);
     expect(body.items).toEqual([
-      { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, titleFrom: "link", match: { in: ["link"], meaning: false } },
-      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `/api/items/${image.id}/image`, titleFrom: "title", match: { in: ["text"], meaning: true } },
-      { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, titleFrom: "note", match: { in: [], meaning: true } },
+      { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, titleFrom: "link", match: { in: ["link"], meaning: false } },
+      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `/api/items/${image.id}/image`, unreadable: false, titleFrom: "title", match: { in: ["text"], meaning: true } },
+      { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, unreadable: false, titleFrom: "note", match: { in: [], meaning: true } },
     ]);
     // Not the note beyond the title, not the path of the file, not a score,
     // and storage was not asked: a picture is shown through its image route (USE-130).
@@ -360,6 +361,15 @@ describe("POST /api/search: the reply", () => {
     use({ search: [{ data: [{ ...row(), id: "not-a-uuid" }], error: null }] });
     expect((await searchFor({ q: QUERY })).status).toBe(500);
     use({ search: [{ data: { rows: [] }, error: null }] });
+    expect((await searchFor({ q: QUERY })).status).toBe(500);
+  });
+
+  // A database without USE-136's migration answers search_items' old ten
+  // columns: the search fails, rather than showing rows without their titles.
+  it.each(["source_url_sealed", "user_note_sealed", "owner_title", "owner_title_sealed", "ai_title", "title_sealed"])("fails on a row without %s, which an old database's rows lack", async (column) => {
+    const old: Record<string, unknown> = row({ title: "A saved title" });
+    delete old[column];
+    use({ search: [{ data: [old], error: null }] });
     expect((await searchFor({ q: QUERY })).status).toBe(500);
   });
 });

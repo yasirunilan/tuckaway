@@ -114,6 +114,7 @@ describe("the saved row", () => {
       notAnalyzed: false,
       createdAt: at,
       thumbUrl: null,
+      unreadable: false,
     });
     expect(savedRow({ kind: "note", note: "n" }, ID, at, true, null)).toMatchObject({ status: "ready", notAnalyzed: true, title: "n" });
     expect(savedRow({ kind: "image" }, ID, at, false, "blob:x")).toMatchObject({ status: "pending", thumbUrl: "blob:x", title: "Image" });

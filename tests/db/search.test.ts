@@ -119,7 +119,26 @@ describe("a word in any field finds the item (line 1), for its owner only (line 
       const [row] = await found(a.client, "tamarillo");
       expect(row.id).toBe(long[0]);
       expect(row.user_note).toHaveLength(1200);
-      expect(Object.keys(row).sort()).toEqual(["created_at", "file_path", "id", "kind", "matched", "skip_ai", "source_url", "status", "title", "user_note"]);
+      // USE-136 adds the sealed values and the two titles apart. A readable note's row carries no sealed note.
+      expect(Object.keys(row).sort()).toEqual([
+        "ai_title",
+        "created_at",
+        "file_path",
+        "id",
+        "kind",
+        "matched",
+        "owner_title",
+        "owner_title_sealed",
+        "skip_ai",
+        "source_url",
+        "source_url_sealed",
+        "status",
+        "title",
+        "title_sealed",
+        "user_note",
+        "user_note_sealed",
+      ]);
+      expect(row).toMatchObject({ user_note_sealed: null, source_url_sealed: null });
     } finally {
       await deleteItems(long);
     }

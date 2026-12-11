@@ -89,7 +89,11 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
   return { client: client as unknown as SupabaseClient, calls };
 }
 
-/** A row as `search_items` returns it. */
+/**
+ * A row as `search_items` returns it. `title` is the owner's title over the
+ * AI's, for the deployment before USE-136; the app picks from `owner_title`
+ * and `ai_title` and their sealed twins.
+ */
 export function row(change: Record<string, unknown> = {}) {
   return {
     id: crypto.randomUUID(),
@@ -102,6 +106,12 @@ export function row(change: Record<string, unknown> = {}) {
     file_path: null,
     title: null,
     matched: ["note"],
+    source_url_sealed: null,
+    user_note_sealed: null,
+    owner_title: null,
+    owner_title_sealed: null,
+    ai_title: null,
+    title_sealed: null,
     ...change,
   };
 }
