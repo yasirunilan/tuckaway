@@ -4,7 +4,11 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
-import tuckaway from "./eslint-rules/service-client-import.mjs";
+import contentKeyRead from "./eslint-rules/content-key-read.mjs";
+import serviceClientImport from "./eslint-rules/service-client-import.mjs";
+
+// The project's own rules, as one plugin.
+const tuckaway = { rules: { ...serviceClientImport.rules, "content-key-read": contentKeyRead } };
 
 // Modules that can open a connection to an arbitrary address.
 const NETWORK_MODULES = ["http", "https", "http2", "net", "tls", "dns", "dgram"];
@@ -211,7 +215,15 @@ const eslintConfig = defineConfig([
     // import; see eslint-rules/service-client-import.mjs for what it covers.
     files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     plugins: { tuckaway },
-    rules: { "tuckaway/service-client-import": "error" },
+    rules: {
+      "tuckaway/service-client-import": "error",
+      // The content main key is read in src/lib/crypto/main-key.ts alone
+      // (USE-134, threat 209). A rule of its own, not a second
+      // no-restricted-syntax block for src/: a later block replaces an
+      // earlier one for the same rule, which would drop the network rules
+      // above. See eslint-rules/content-key-read.mjs for what it covers.
+      "tuckaway/content-key-read": "error",
+    },
   },
 ]);
 

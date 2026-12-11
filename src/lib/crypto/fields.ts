@@ -1,0 +1,71 @@
+import "server-only";
+
+// What each sealed value is bound to: its "associated data" (USE-134). A value
+// opens only with exactly the associated data it was sealed with, so a value
+// copied into another row, column or account does not open. Every part has a
+// fixed form, and the parts are joined with a colon that no part contains, so
+// two different bindings can never give the same text:
+//
+//   an account key, wrapped:  tuckaway:1:account-key:<key id>:<user id>
+//   the check value:          tuckaway:1:content-key-check:<key id>
+//   content:                  tuckaway:1:<field>:<user id>:<item id>
+//
+// The ids are lowercase canonical UUIDs, as Postgres writes them, checked
+// before use. Nothing is sealed with a content binding before USE-137.
+
+const PREFIX = "tuckaway:1";
+
+/** A main key's id: `k` and one to three digits. `k0` is for made-up keys only. */
+export const KEK_ID = /^k[0-9]{1,3}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Every place content is stored, as `<table>.<column>`, and the stored image
+ * as `storage.items` (its bucket). Closed: a value can be sealed for these
+ * and nothing else. The parts that encrypt content (USE-137 to USE-140) use
+ * these names; adding one is a change to this list.
+ */
+export const CONTENT_FIELDS = [
+  "items.source_url",
+  "items.final_url",
+  "items.user_note",
+  "item_content.title",
+  "item_content.summary",
+  "item_content.item_type",
+  "item_content.tags",
+  "item_content.extracted_text",
+  "item_content.owner_title",
+  "item_content.owner_tags_added",
+  "item_content.owner_tags_removed",
+  "storage.items",
+] as const;
+export type ContentField = (typeof CONTENT_FIELDS)[number];
+
+/** The fixed text the check value holds (README, "The content key"). */
+export const CHECK_PLAINTEXT = "tuckaway content key check 1";
+
+export function isContentField(value: unknown): value is ContentField {
+  return typeof value === "string" && (CONTENT_FIELDS as readonly string[]).includes(value);
+}
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID.test(value);
+}
+
+function parts(...values: [ok: boolean, text: string][]): Buffer {
+  // A wrong part is a fault in the caller. The message names no value.
+  if (!values.every(([ok]) => ok)) throw new RangeError("A key id, field or id is not in its fixed form.");
+  return Buffer.from([PREFIX, ...values.map(([, text]) => text)].join(":"), "utf8");
+}
+
+export function wrapAad(kekId: string, userId: string): Buffer {
+  return parts([true, "account-key"], [KEK_ID.test(kekId), kekId], [isUuid(userId), userId]);
+}
+
+export function checkAad(kekId: string): Buffer {
+  return parts([true, "content-key-check"], [KEK_ID.test(kekId), kekId]);
+}
+
+export function contentAad(field: ContentField, userId: string, itemId: string): Buffer {
+  return parts([isContentField(field), field], [isUuid(userId), userId], [isUuid(itemId), itemId]);
+}

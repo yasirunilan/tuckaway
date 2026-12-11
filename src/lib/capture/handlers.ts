@@ -2,6 +2,7 @@ import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
+import { AccountKeyError, ContentKeyError } from "@/lib/crypto";
 import { nextUtcMidnight, secondsUntil } from "@/lib/limits/limits";
 import { slowDownResponse } from "@/lib/limits/requests";
 
@@ -222,6 +223,18 @@ function failed(auth: CaptureContext["auth"] | undefined, deps: CaptureDeps): Pr
   return signedOutIfEnded(refuse(500, "server_error"), auth === "session" ? deps.sessionEnded : undefined);
 }
 
+/**
+ * The log's outcome for a save that failed (USE-134): the main key cannot be
+ * used (`content_key`; its own fixed line names the fault once), or the
+ * account's stored key does not open (`account_key`). The reply is the same
+ * server error either way.
+ */
+function failureOutcome(error: unknown): "content_key" | "account_key" | "server_error" {
+  if (error instanceof ContentKeyError) return "content_key";
+  if (error instanceof AccountKeyError) return "account_key";
+  return "server_error";
+}
+
 /** `POST /api/capture`: save a link or a note, or confirm an uploaded image. */
 export async function handleCapture(request: Request, deps: CaptureDeps): Promise<Response> {
   return (await handleCaptureRequest(request, deps)).response;
@@ -248,6 +261,9 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
       deps.log({ event: "capture", kind: input.kind, auth: ctx.auth, outcome: "invalid_import", ms: ms() });
       return answer(refuse(400, "invalid_import"));
     }
+    // Before anything is stored: the first save makes the account's key, and
+    // with a wrong main key nothing is made or saved (USE-134).
+    await ctx.accountKey();
     const result = await captureItem(ctx, input);
     const itemId = "id" in result ? result.id : undefined;
     deps.log({ event: "capture", itemId, kind: input.kind, auth: ctx.auth, outcome: result.outcome, ms: ms() });
@@ -283,7 +299,7 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
       return answer(error.reason === "over_limit" ? limitReached({ outcome: "over_limit", limit: error.limit }, deps.now()) : refuse(401, "unauthorized"));
     }
     // The error is not logged: a database error can quote the row it refused.
-    deps.log({ event: "capture", outcome: "server_error", ms: ms() });
+    deps.log({ event: "capture", outcome: failureOutcome(error), ms: ms() });
     return answer(await failed(auth, deps));
   }
 }
@@ -350,6 +366,8 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
       log({ auth, outcome: body.code });
       return refuse(body.code === "file_too_large" ? 413 : 400, body.code);
     }
+    // Before the file is stored, as for a save (USE-134).
+    await ctx.accountKey();
     const result = await storeUpload(ctx, { ...target.value, bytes: body.bytes });
     if (result.outcome === "upload_exists") {
       log({ kind: "image", auth, outcome: result.outcome });
@@ -368,8 +386,14 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
     }
     log({ itemId: result.id, kind: "image", auth, outcome: result.outcome });
     return reply(201, { id: result.id, status: "uploaded" });
-  } catch {
-    log({ outcome: "server_error" });
+  } catch (error) {
+    // A token revoked while its request was on the way, found when its key
+    // was asked for: the reply every other refused token gets.
+    if (error instanceof CaptureRefused && error.reason === "unauthorized") {
+      log({ auth, outcome: error.reason });
+      return refuse(401, "unauthorized");
+    }
+    log({ outcome: failureOutcome(error) });
     return failed(auth, deps);
   }
 }

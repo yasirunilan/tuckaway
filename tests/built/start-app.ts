@@ -4,6 +4,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { madeUpContentKey } from "../../scripts/content-key.mjs";
+
 // Starts the built app (`pnpm build` first) on a free port. global-setup.ts
 // starts the one every file in this folder shares; a file that needs the
 // server started with other settings starts its own here and stops it.
@@ -42,15 +44,20 @@ async function waitFor(url: string, child: ChildProcess) {
   throw new Error("next start did not answer within 60 seconds");
 }
 
-/** `next start` for the build in .next/, with this process's environment and `env` on top. */
+/**
+ * `next start` for the build in .next/, with this process's environment and
+ * `env` on top. The server gets a made-up content main key of its own
+ * (USE-134), which wins over any in .env.local; `env` can set another.
+ */
 export async function startBuiltApp(env: Record<string, string> = {}): Promise<BuiltApp> {
   const port = await freePort();
   const logDir = mkdtempSync(path.join(tmpdir(), "tuckaway-built-"));
   const log = path.join(logDir, "server.log");
   appendFileSync(log, "");
+  const made = madeUpContentKey();
   const child = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, ...env, NODE_ENV: "production" },
+    env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, ...env, NODE_ENV: "production" },
     stdio: ["ignore", "ignore", "pipe"],
   });
   child.stderr?.on("data", (chunk: Buffer) => {
