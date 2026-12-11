@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, createElement, StrictMode, type ActivityProps } from "react";
+import { Activity, createElement, StrictMode, useLayoutEffect, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createUploadGate, type UploadGate } from "@/lib/import/gate";
@@ -517,6 +517,41 @@ describe("a kept import, shown again", () => {
     await user.click(first());
     await settle();
     expect(sessionAsks()).toBe(1);
+  });
+
+  it("pressed as it is drawn, before its effects have run, does nothing: the button doesn't stay on 'Checking…'", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    work.prepare = async () => ready;
+    // Drawn after the import: its layout effect runs as the page is shown, before the import's own effects.
+    let press = () => {};
+    const Early = () => {
+      useLayoutEffect(() => press(), []);
+      return null;
+    };
+    const page = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, view({}), createElement(Early));
+    const shown = render(page("visible"));
+    await settle();
+    shown.rerender(page("hidden"));
+    await settle();
+    await saveAll();
+    const pressedOn: (string | null)[] = [];
+    press = () => {
+      pressedOn.push(first().textContent);
+      first().click();
+    };
+    shown.rerender(page("visible"));
+    await settle(5000);
+    // Drawn as it was left: the first button still read "Pause".
+    expect(pressedOn).toEqual(["Pause"]);
+    expect(first().textContent).toBe("Resume");
+    expect(sessionAsks()).toBe(0);
+    expect(work.saves).toHaveLength(0);
+    // The next press is checked, and carries the import on.
+    await user.click(first());
+    await checked();
+    expect(sessionAsks()).toBe(1);
+    expect(work.saves).toHaveLength(1);
+    expect(first().textContent).toBe("Pause");
   });
 
   it("paused while shown, writes that once, and not the uploads that end after it, so a record discarded meanwhile stays gone", async () => {

@@ -403,6 +403,10 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       // written once more, as it is now. The return, above, sees to the rest.
       store.dispatch({ type: "pause" });
       writeRecord();
+      // Shown again, the page can be pressed before this effect has run: until
+      // it has, a press does nothing. One let through would be dropped as this
+      // runs, and its button would stay on "Checking…".
+      place.current = "left";
     };
     // Once for this import: the store, the driver, the gate and the owner do not change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
