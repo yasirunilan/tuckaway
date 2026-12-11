@@ -6,6 +6,6 @@
  */
 export { lexemeSet, toLexemes, TsvectorTooLong } from "./english";
 export { aboutText, linkWords } from "./fields";
-export { queryTerms } from "./query";
+export { queryForms, queryTerms, type QueryTerm } from "./query";
 export { headTerms, ownTerms, textTerms, type Term } from "./terms";
 export { TOKENIZER_VERSION } from "./version";

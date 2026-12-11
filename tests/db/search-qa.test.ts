@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it, inject } from "vitest";
 import { fakeEmbedding } from "@/lib/ai/fake";
 
 import { admin } from "./helpers";
-import { createSearchUser, deleteSearchUser, found, KEYWORD_ONLY, searchUsage, seedItems, type SearchUser } from "./search-helpers";
+import { SEARCH_FUNCTIONS, searchWith, seedForBoth, wordArgs } from "./search-both";
+import { createSearchUser, deleteSearchUser, KEYWORD_ONLY, searchUsage, type SearchUser } from "./search-helpers";
 
 // Added in QA for USE-20. Cases the first search tests did not try, each sent
 // straight to the database API with A's own session: similarity floors and
@@ -50,8 +51,8 @@ async function usageRows(user: SearchUser) {
 beforeAll(async () => {
   a = await createSearchUser("search-qa-alice");
   b = await createSearchUser("search-qa-bob");
-  aIds = await seedItems(a, library());
-  bIds = await seedItems(b, library());
+  aIds = await seedForBoth(a, library());
+  bIds = await seedForBoth(b, library());
 });
 
 afterAll(async () => {
@@ -59,36 +60,40 @@ afterAll(async () => {
   await deleteSearchUser(b);
 });
 
-describe("search_items with numbers that are not finite", () => {
-  // PostgREST passes these strings on as the double precision values they name.
-  it.each(["NaN", "Infinity", "-Infinity"])("stays inside A's rows with a similarity floor of %s", async (floor) => {
-    const rows = await found(a.client, "kumquat", { p_embedding: fakeEmbedding("car"), p_embedding_model: MODEL, p_min_similarity: floor });
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(aIds).toContain(row.id);
-      expect(bIds).not.toContain(row.id);
-    }
+describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
+  const { found } = searchWith(name);
+
+  describe("numbers that are not finite", () => {
+    // PostgREST passes these strings on as the double precision values they name.
+    it.each(["NaN", "Infinity", "-Infinity"])("stays inside A's rows with a similarity floor of %s", async (floor) => {
+      const rows = await found(a.client, "kumquat", { p_embedding: fakeEmbedding("car"), p_embedding_model: MODEL, p_min_similarity: floor });
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(aIds).toContain(row.id);
+        expect(bIds).not.toContain(row.id);
+      }
+    });
+
+    it.each(["NaN", "Infinity", "-Infinity"])("ignores a vector that holds %s, without an error, and the keyword half still answers", async (value) => {
+      const vector = [...fakeEmbedding("car").slice(0, 63), value];
+      expect(await found(a.client, "car", { p_embedding: vector, p_embedding_model: MODEL, p_min_similarity: 0 })).toEqual([]);
+      const rows = await found(a.client, "kumquat", { p_embedding: vector, p_embedding_model: MODEL, p_min_similarity: 0 });
+      expect(rows.map((row) => row.id)).toEqual([aIds[1]]);
+    });
   });
 
-  it.each(["NaN", "Infinity", "-Infinity"])("ignores a vector that holds %s, without an error, and the keyword half still answers", async (value) => {
-    const vector = [...fakeEmbedding("car").slice(0, 63), value];
-    expect(await found(a.client, "car", { p_embedding: vector, p_embedding_model: MODEL, p_min_similarity: 0 })).toEqual([]);
-    const rows = await found(a.client, "kumquat", { p_embedding: vector, p_embedding_model: MODEL, p_min_similarity: 0 });
-    expect(rows.map((row) => row.id)).toEqual([aIds[1]]);
-  });
-});
-
-describe("request headers that name another account", () => {
-  it("do not move search_items off the session's own user", async () => {
-    const reply = await rawRpc(
-      a,
-      "search_items",
-      { p_query: "kumquat automobile", ...KEYWORD_ONLY },
-      { "x-tuckaway-account": b.id, "x-user-id": b.id, "x-forwarded-user": b.id },
-    );
-    expect(reply.status).toBe(200);
-    const ids = (reply.body as { id: string }[]).map((row) => row.id).sort();
-    expect(ids).toEqual([...aIds].sort());
+  describe("request headers that name another account", () => {
+    it("do not move the search off the session's own user", async () => {
+      const reply = await rawRpc(
+        a,
+        name,
+        { ...wordArgs(name, "kumquat automobile"), ...KEYWORD_ONLY },
+        { "x-tuckaway-account": b.id, "x-user-id": b.id, "x-forwarded-user": b.id },
+      );
+      expect(reply.status).toBe(200);
+      const ids = (reply.body as { id: string }[]).map((row) => row.id).sort();
+      expect(ids).toEqual([...aIds].sort());
+    });
   });
 });
 

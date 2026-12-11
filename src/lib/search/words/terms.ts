@@ -17,14 +17,15 @@ export type Term = { field: SearchField; stem: string };
 /**
  * The most terms each column keeps; the database refuses more
  * (20261211110000_search_fingerprints.sql). They bound what a search of a
- * library of hostile text reads, and leave ordinary text whole.
+ * library of hostile text reads, and leave ordinary prose whole. A note made
+ * of links can pass its limit: about 130 that share little do.
  */
 const OWN_TERMS = 8_192;
 const HEAD_TERMS = 8_192;
 const TEXT_TERMS = 16_384;
 
 /** The shortest beginning of a word that finds it. */
-const SHORTEST_BEGINNING = 3;
+export const SHORTEST_BEGINNING = 3;
 /** The caps of a note and of an address, as `items` holds them to. */
 const NOTE_CHARS = 10_000;
 const ADDRESS_CHARS = 2_048;

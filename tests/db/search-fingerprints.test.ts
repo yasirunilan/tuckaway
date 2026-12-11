@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { createClient } from "@supabase/supabase-js";
 import postgres from "postgres";
@@ -9,14 +10,15 @@ import { openAccountKey, type AccountKey } from "@/lib/crypto";
 import { DEFAULT_SEARCH_SETTINGS } from "@/lib/search/config";
 import { headWords, ownWords, queryWords, textWords, type QueryWords } from "@/lib/search/fingerprints";
 import { SearchBackendError, searchItems, type Meaning } from "@/lib/search/search";
-import { queryTerms, TOKENIZER_VERSION } from "@/lib/search/words";
+import { queryForms, queryTerms, TOKENIZER_VERSION } from "@/lib/search/words";
 
 import { madeUpContentKey } from "../../scripts/content-key.mjs";
 import { withMainKey } from "../content-key-env";
 import { corpusItems, corpusQueries } from "../fixtures/search-corpus";
 import { sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { anon } from "./helpers";
-import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
+import { searchWith, seedForBoth, type SearchFunction } from "./search-both";
+import { createSearchUser, deleteSearchUser, type SearchUser, type Seed } from "./search-helpers";
 
 // Word search on fingerprints (USE-138, decision 129, threats 65 and 223):
 // search_sealed_items, and the app's search as USE-137 will switch it on.
@@ -227,9 +229,85 @@ describe("what a word finds", () => {
     for (const beginning of ["nar", "narw", "narwha"]) expect(await foundIn(beginning), beginning).toBeUndefined();
   });
 
+  it("the beginning of a word finds it when stemming would leave less than 3 characters of what was typed, and so does the whole of a short word", async () => {
+    const short = await plant(c, { kind: "note", note: "renew the insurance", title: "Observer", summary: "Abstract of the answers", tags: ["easels"], text: "ads", url: undefined });
+    const shorter = await plant(c, { kind: "note", note: "the ops", title: "Ads", summary: "", tags: ["abs"], text: "" });
+    try {
+      const reasons = async (query: string) => (await search(c, query)).map((item) => [item.id, item.match.in]);
+      for (const [query, field] of [["ins", "note"], ["obs", "title"], ["ans", "description"], ["eas", "description"]]) expect(await reasons(query), query).toEqual([[short, [field]]]);
+      expect(await reasons("ops")).toEqual([[shorter, ["note"]]]);
+      // A whole word, short as its stem is: in page text, in the title, and as a tag.
+      expect(new Map((await reasons("ads")) as [string, string[]][])).toEqual(new Map([[shorter, ["title"]], [short, ["text"]]]));
+      expect(new Map((await reasons("abs")) as [string, string[]][])).toEqual(new Map([[shorter, ["description"]], [short, ["description"]]]));
+      // The two forms are one term: an item holding either holds the whole query, and so comes before one that only means it.
+      await sql`insert into public.item_embeddings (item_id, user_id, model, dimensions, embedding) values (${shorter}, ${c.id}, ${MODEL}, 3, '[1,0,0]')`;
+      const { data } = await c.client.rpc("search_sealed_items", { ...args(queryWords(c.app, "ins")), ...NO_VECTOR, p_embedding: VECTOR, p_embedding_model: MODEL, p_min_similarity: 0.3 });
+      expect((data as { id: string; matched: string[] }[]).map((row) => [row.id, row.matched])).toEqual([
+        [short, ["note"]],
+        [shorter, ["meaning"]],
+      ]);
+    } finally {
+      await sql`delete from public.items where id in (${short}, ${shorter})`;
+    }
+  });
+
   it("opens what it found with the account's key", async () => {
     expect((await search(c, "walrus")).map((item) => item.title)).toEqual(["Zephyr"]);
   });
+});
+
+describe("word beginnings of three and four letters", () => {
+  // Words of Snowball's vocabulary: one in every 40, and every one whose
+  // first three or four letters stemming leaves less than three of, as "ins".
+  const isShort = (beginning: string) => queryForms(beginning).some(({ stem }) => stem.length < 3);
+  const words = readFileSync(new URL("../fixtures/snowball-voc-en.txt", import.meta.url), "utf8")
+    .split("\n")
+    .filter((word) => /^[a-z]{3,}$/.test(word))
+    .filter((word, n) => n % 40 === 0 || isShort(word.slice(0, 3)) || isShort(word.slice(0, 4)));
+  const beginnings = [...new Set(words.flatMap((word) => [word.slice(0, 3), word.slice(0, 4)]))];
+
+  it("find what today's search finds, in every field but the page's text", async () => {
+    // 48 items, under the 51 a search gives, and each word in one field of one of them.
+    const FIELDS = ["title", "description", "description", "note", "link"];
+    const items = Array.from({ length: 48 }, () => FIELDS.map((): string[] => []));
+    for (const [n, word] of words.entries()) items[n % 48][n % 5].push(word);
+    const seeds = items.map(([title, summary, tag, note, link]): Seed => ({
+      url: `https://example.com/${link.join("-")}`,
+      note: note.join(" "),
+      content: { title: title.join(" "), summary: summary.join(" "), tags: [tag.join(" ")] },
+    }));
+    const user = await createSearchUser("fingerprints-beginnings");
+    try {
+      const ids = await seedForBoth(user, seeds);
+      // Each item found and each field it was found by.
+      const placesOf = async (name: SearchFunction, query: string) =>
+        new Set((await searchWith(name).found(user.client, query)).flatMap((row) => row.matched.map((field) => `${ids.indexOf(row.id)} ${field}`)));
+      const wrong: string[] = [];
+      let short = 0;
+      for (let from = 0; from < beginnings.length; from += 20) {
+        await Promise.all(
+          beginnings.slice(from, from + 20).map(async (beginning) => {
+            const [today, ours] = await Promise.all([placesOf("search_items", beginning), placesOf("search_sealed_items", beginning)]);
+            // Today's search takes "ins" as "in", and so finds "indigo" too.
+            const asked = [...today].filter((place) => {
+              const [item, field] = place.split(" ");
+              return !isShort(beginning) || items[Number(item)].some((held, n) => FIELDS[n] === field && held.some((word) => word.startsWith(beginning.slice(0, 3))));
+            });
+            const missed = asked.filter((place) => !ours.has(place)).length;
+            const more = [...ours].filter((place) => !today.has(place)).length;
+            if (missed > 0 || more > 0) wrong.push(`${beginning}: ${missed} missed, ${more} more`);
+            if (isShort(beginning) && asked.length > 0) short++;
+          }),
+        );
+      }
+      expect(wrong).toEqual([]);
+      // Enough of both kinds that the comparison means something.
+      expect(beginnings.length).toBeGreaterThan(1_000);
+      expect(short).toBeGreaterThan(20);
+    } finally {
+      await deleteSearchUser(user);
+    }
+  }, 120_000);
 });
 
 /** C's session, with each request it sends to the database recorded. */
@@ -270,7 +348,8 @@ describe("what a search sends the database", () => {
     for (const { text } of sent) for (const word of ["walrus", "pangolin", "ocelot", query, ...terms]) expect(text.toLowerCase()).not.toContain(word);
     const body = searches[0].body as Record<string, unknown[]>;
     for (const list of ["p_title", "p_about", "p_text", "p_note", "p_link"]) {
-      expect(body[list]).toHaveLength(3);
+      // Two forms of each term.
+      expect(body[list]).toHaveLength(6);
       for (const number of body[list]) expect(Number.isInteger(number)).toBe(true);
     }
   });
@@ -314,27 +393,73 @@ describe("the account's key", () => {
   });
 });
 
+describe("a search of the largest rows", () => {
+  it("compares each list once for an item, not once for each term and field", async () => {
+    // 40 items whose every list is as long as it may be and holds the whole query.
+    const query = Array.from({ length: 24 }, (_, n) => n + 1);
+    const numbers = (most: number) => sql`array(select k from generate_series(1, 24) as k union all select 1000 + k * 100 from generate_series(1, ${most - 24}::int) as k)`;
+    await sql`
+      with made as (
+        insert into public.items (user_id, kind, user_note, skip_ai, own_words, words_version)
+        select ${c.id}, 'note', 'a large one', true, ${numbers(8_192)}, 2 from generate_series(1, 40)
+        returning id
+      )
+      insert into public.item_content (item_id, user_id, head_words, text_words, words_version)
+      select id, ${c.id}, ${numbers(8_192)}, ${numbers(16_384)}, 2 from made`;
+    try {
+      const [found, once] = await sql.begin(async (tx) => {
+        await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: c.id, role: "authenticated" })}, true)`;
+        // The best of several, so that a busy computer slows neither side.
+        const fastest = async (run: () => PromiseLike<unknown>) => {
+          let best = Infinity;
+          for (let n = 0; n < 7; n++) {
+            const started = performance.now();
+            await run();
+            best = Math.min(best, performance.now() - started);
+          }
+          return best;
+        };
+        const list = sql`${query}::int4[]`;
+        const search = () => tx`select id from public.search_sealed_items(${list}, ${list}, ${list}, ${list}, ${list}, null, null, 1, null, 51)`;
+        expect(await search()).toHaveLength(40);
+        const compared = await fastest(
+          () => tx`
+            select sum(cardinality(i.own_words operator(extensions.&) ${list}) + cardinality(ic.head_words operator(extensions.&) ${list}) + cardinality(ic.text_words operator(extensions.&) ${list}))
+              from public.items i join public.item_content ic on ic.item_id = i.id where i.user_id = ${c.id}`,
+        );
+        return [await fastest(search), compared];
+      });
+      // Once costs about as much; for each of the 12 terms and 5 fields, over 20 times.
+      expect(found / once).toBeLessThan(8);
+    } finally {
+      await sql`delete from public.items where user_id = ${c.id} and id <> ${menagerie}`;
+    }
+  });
+});
+
 describe("the limits", () => {
   const lists = (length: number): Lists => {
     const list = Array.from({ length }, (_, n) => n);
     return { title: list, about: list, text: list, note: list, link: list };
   };
 
-  it("take 12 fingerprints in each list, and none", async () => {
-    for (const length of [0, 12]) expect((await call(c.client, lists(length))).error, `${length}`).toBeNull();
+  it("take two fingerprints of 12 terms in each list, and none", async () => {
+    for (const length of [0, 24]) expect((await call(c.client, lists(length))).error, `${length}`).toBeNull();
   });
 
   it.each<[string, Lists]>([
-    ["13 fingerprints", lists(13)],
+    ["two fingerprints of 13 terms", lists(26)],
+    ["25 fingerprints", lists(25)],
+    ["an odd number of fingerprints", lists(3)],
     ...(["title", "about", "text", "note", "link"] as const).flatMap((list): [string, Lists][] => [
-      [`a shorter ${list} list`, { ...lists(3), [list]: [1, 2] }],
-      [`a longer ${list} list`, { ...lists(3), [list]: lists(13).title }],
-      [`no ${list} list`, { ...lists(3), [list]: null }],
-      [`a null in the ${list} list`, { ...lists(3), [list]: [1, null, 3] }],
+      [`a shorter ${list} list`, { ...lists(4), [list]: [1, 2] }],
+      [`a longer ${list} list`, { ...lists(4), [list]: lists(26).title }],
+      [`no ${list} list`, { ...lists(4), [list]: null }],
+      [`a null in the ${list} list`, { ...lists(4), [list]: [1, null, 3, 4] }],
     ]),
   ])("refuse %s, with one message that quotes nothing", async (_what, words) => {
     const { error } = await call(c.client, words);
-    expect(error).toMatchObject({ code: "22023", message: "a search takes five lists of the same length, at most 12 fingerprints each", details: null, hint: null });
+    expect(error).toMatchObject({ code: "22023", message: "a search takes five lists of the same length, two fingerprints for each of at most 12 terms", details: null, hint: null });
   });
 
   /** The check that refuses this change to C's item, or null when none does. The change is undone. */

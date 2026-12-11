@@ -16,8 +16,9 @@
 --     fingerprints. Until search_items goes (USE-143), a fix to one goes in
 --     both.
 --   * intarray, part of Postgres, for `&`, which keeps the numbers two lists
---     share. 12 ms for a search of 500 typical items, 96 ms without it; 38 ms
---     and 1,830 ms for 500 of the largest rows the checks allow.
+--     share. At most 9 ms for a search of 500 typical items, and 34 ms for 500
+--     of the largest rows the checks allow; plain comparisons took up to
+--     220 ms and 3.8 s (a laptop, docs/ARCHITECTURE.md, section 4).
 --
 -- No index: the overlap operator is not marked leakproof, so under row-level
 -- security Postgres reads the account's rows by user_id instead, and the
@@ -60,8 +61,10 @@ alter table public.item_content
   add constraint item_content_words_have_version check ((head_words is null and text_words is null) = (words_version is null));
 
 create function public.search_sealed_items(
-  -- The query's terms, at most 12: the fingerprint of each in each field, in
-  -- five lists of one length.
+  -- The query's terms, at most 12, in each field: five lists of one length.
+  -- A list holds the fingerprint of each term's stem and then, in the same
+  -- order, of the other form the term is found by, or of its stem again
+  -- (src/lib/search/fingerprints.ts says when there is one).
   p_title int4[],
   p_about int4[],
   p_text  int4[],
@@ -107,8 +110,9 @@ declare
   v_strong  double precision;
   -- What meaning is scaled over. Never 0, even with a floor of 1.
   v_span    double precision;
-  -- How many terms the query has.
-  v_n       integer := coalesce(pg_catalog.cardinality(p_title), -1);
+  -- How many fingerprints each list holds, and how many terms that is.
+  v_len     integer := coalesce(pg_catalog.cardinality(p_title), -1);
+  v_n       integer := v_len / 2;
   v_own     int4[]  := p_note || p_link;
   v_head    int4[]  := p_title || p_about;
   v_vector  extensions.vector;
@@ -118,17 +122,18 @@ begin
     return;
   end if;
 
-  -- The app makes at most 12 terms from a query. One fixed message, which
-  -- quotes no value.
-  if v_n not between 0 and 12
-     or pg_catalog.cardinality(p_about) is distinct from v_n
-     or pg_catalog.cardinality(p_text) is distinct from v_n
-     or pg_catalog.cardinality(p_note) is distinct from v_n
-     or pg_catalog.cardinality(p_link) is distinct from v_n
+  -- The app makes at most 12 terms from a query, two fingerprints for each.
+  -- One fixed message, which quotes no value.
+  if v_len not between 0 and 24
+     or v_len % 2 <> 0
+     or pg_catalog.cardinality(p_about) is distinct from v_len
+     or pg_catalog.cardinality(p_text) is distinct from v_len
+     or pg_catalog.cardinality(p_note) is distinct from v_len
+     or pg_catalog.cardinality(p_link) is distinct from v_len
      or pg_catalog.array_position(v_own || v_head || p_text, null) is not null
   then
     raise exception using errcode = '22023',
-      message = 'a search takes five lists of the same length, at most 12 fingerprints each';
+      message = 'a search takes five lists of the same length, two fingerprints for each of at most 12 terms';
   end if;
 
   v_strong := case
@@ -171,10 +176,14 @@ begin
       left join public.item_content ic on ic.item_id = i.id and ic.user_id = v_uid
       cross join lateral (
         -- The query's fingerprints that the item holds: a handful at most,
-        -- so the terms are looked for among these.
+        -- so the terms are looked for among these. `offset 0` keeps this a
+        -- step of its own: without it Postgres folds the three lists into
+        -- each place below that names one, and makes them again for every
+        -- term and field.
         select i.own_words operator(extensions.&) v_own as own,
                ic.head_words operator(extensions.&) v_head as head,
                ic.text_words operator(extensions.&) p_text as body
+        offset 0
       ) h
       cross join lateral (
         -- Each field's weight is the one ts_rank gives it in search_items.
@@ -186,11 +195,11 @@ begin
                pg_catalog.bool_or(q.note) as in_note,
                pg_catalog.bool_or(q.link) as in_link
           from (
-            select (p_title[k] = any (h.head)) is true as title,
-                   (p_about[k] = any (h.head)) is true as about,
-                   (p_text[k] = any (h.body)) is true as body,
-                   (p_note[k] = any (h.own)) is true as note,
-                   (p_link[k] = any (h.own)) is true as link
+            select (p_title[k] = any (h.head) or p_title[v_n + k] = any (h.head)) is true as title,
+                   (p_about[k] = any (h.head) or p_about[v_n + k] = any (h.head)) is true as about,
+                   (p_text[k] = any (h.body) or p_text[v_n + k] = any (h.body)) is true as body,
+                   (p_note[k] = any (h.own) or p_note[v_n + k] = any (h.own)) is true as note,
+                   (p_link[k] = any (h.own) or p_link[v_n + k] = any (h.own)) is true as link
               from pg_catalog.generate_series(1, v_n) as k
           ) q
       ) t

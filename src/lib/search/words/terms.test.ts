@@ -1,11 +1,15 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
-import { chineseProse, cyrillicProse, englishProse, INDEX_UNITS, RULE_TEXTS, TEXT_CHARS, unitName } from "../../../../tests/fixtures/index-cases";
-import { repeatTo } from "../../../../tests/fixtures/word-cases";
+import { BREAK_RANGES, chineseProse, cyrillicProse, englishProse, INDEX_UNITS, isBreak, RULE_TEXTS, TEXT_CHARS, unitName } from "../../../../tests/fixtures/index-cases";
+import { repeatTo, seededRandom } from "../../../../tests/fixtures/word-cases";
 import { madeUpAccountKey, wrapAccountKey } from "../../../../tests/sealed";
 import { openAccountKey } from "../../crypto";
 import { textWords } from "../fingerprints";
+import { toLexemes } from "./english";
 import { pieceLexemes } from "./pieces";
+import { queryForms } from "./query";
 import { headTerms, ownTerms, textTerms, type Term } from "./terms";
 
 // The terms search keeps for an item (USE-138).
@@ -52,6 +56,31 @@ describe("the terms of an item", () => {
   });
 });
 
+describe("the beginning of a word, of 3 characters or more", () => {
+  it("finds it just when today's search does, for every word of Snowball's vocabulary", () => {
+    // Today a query's term finds the stems that begin with it (search_items).
+    const words = readFileSync(new URL("../../../../tests/fixtures/snowball-voc-en.txt", import.meta.url), "utf8").split("\n").filter((word) => /^[a-z]{3,}$/.test(word));
+    const formsOf = new Map<string, ReturnType<typeof queryForms>>();
+    const different: string[] = [];
+    let found = 0;
+    for (const word of words) {
+      const [stem] = toLexemes(word).keys();
+      if (stem === undefined) continue;
+      const terms = new Set(headTerms({ title: word, summary: null, tags: [] }).map((term) => term.stem));
+      for (let length = 3; length <= word.length; length++) {
+        const beginning = word.slice(0, length);
+        const [form] = formsOf.get(beginning) ?? formsOf.set(beginning, queryForms(beginning)).get(beginning)!;
+        if (form === undefined) continue;
+        const today = stem.startsWith(form.stem);
+        if (today) found++;
+        if (today !== (terms.has(form.stem) || terms.has(form.other))) different.push(`${beginning} for ${word}`);
+      }
+    }
+    expect(different).toEqual([]);
+    expect(found).toBeGreaterThan(100_000);
+  }, 30_000);
+});
+
 describe("past a column's limit", () => {
   it("keeps 8,192 terms of a note, its whole words before any beginning", () => {
     const note = chineseProse(10_000);
@@ -68,6 +97,16 @@ describe("past a column's limit", () => {
     expect(textTerms(text)).toHaveLength(16_384);
   });
 
+  it("is reached by a note of 130 links that share little: every whole word is kept, and some beginnings are not", () => {
+    const random = seededRandom(138);
+    const letters = () => Array.from({ length: 55 }, () => String.fromCharCode(97 + Math.floor(random() * 26))).join("");
+    const note = Array.from({ length: 130 }, () => `https://example.com/${letters()}`).join(" ");
+    expect(note.length).toBeLessThan(10_000);
+    const terms = ownTerms({ note, ...NO_LINK });
+    expect(terms).toHaveLength(8_192);
+    expect(named(terms)).toEqual(expect.arrayContaining(pieceLexemes(note).map((stem) => `note ${stem}`)));
+  });
+
   it("is not reached by ordinary English: the longest note, title, summary, tags and page", () => {
     const tags = Array.from({ length: 30 }, (_, n) => englishProse(40, n));
     expect(ownTerms({ note: englishProse(10_000), sourceUrl: `https://example.com/${englishProse(2_000, 3)}`, finalUrl: `https://example.com/${englishProse(2_000, 4)}` }).length).toBeLessThan(8_192);
@@ -80,6 +119,27 @@ describe("a text's pieces", () => {
   it("cut a long stretch after every 255th character, and read a '<' apart from the '@' before it", () => {
     expect(pieceLexemes("a".repeat(600))).toEqual(["a".repeat(255), "a".repeat(90)]);
     expect(pieceLexemes(RULE_TEXTS[0])).toEqual(["a".repeat(200), "b".repeat(100)]);
+  });
+
+  it("are of at most 2,048 characters, each ending after a break", () => {
+    // A literal <style> hides the words after it, to the end of its piece.
+    const hides = (text: string) => !pieceLexemes(text).includes("near");
+    const upTo = (length: number) => `<style> ${"a ".repeat(length)}`.slice(0, length - " near".length) + " near kept";
+    // The space after "near" is the 2,048th character, then the 2,049th.
+    for (const length of [2_047, 2_048]) expect(pieceLexemes(upTo(length)), `${length}`).toContain("kept");
+    expect(hides(upTo(2_047))).toBe(true);
+    expect(hides(upTo(2_048))).toBe(false);
+  });
+
+  it("end, and stretches with them, at the break characters of private.search_words and at no other", () => {
+    // A stretch begins again after a break, so 200 letters after one are not cut.
+    const breaks = (char: string) => pieceLexemes(`${"a".repeat(200)}${char}${"b".repeat(200)}`).includes("b".repeat(200));
+    // Every break and its neighbours, all of ASCII and Latin-1, and all other spaces and punctuation.
+    const tried = new Set(BREAK_RANGES.flatMap(([low, high]) => Array.from({ length: high - low + 3 }, (_, n) => low - 1 + n)));
+    for (let c = 0; c <= 0xffff; c++) if (c <= 0xff || /[\p{P}\p{Z}\p{Sm}\p{Cf}]/u.test(String.fromCharCode(c))) tried.add(c);
+    const wrong = [...tried].filter((c) => breaks(String.fromCharCode(c)) !== isBreak(c));
+    expect(wrong.map((c) => c.toString(16))).toEqual([]);
+    expect(tried.size).toBeGreaterThan(700);
   });
 
   it("read at most 200,000 characters", () => {

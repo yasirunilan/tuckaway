@@ -40,11 +40,13 @@ describe("the numbers search stores", () => {
     expect(textWords(key, null)).toEqual([]);
   });
 
-  it("are a query's terms in each field, in one order, at most 12", () => {
-    const inField = (letter: string) => ["hotel", "lisbon"].map((stem) => fingerprintOf(account, letter, stem));
-    expect(queryWords(key, QUERY)).toEqual({ title: inField("t"), about: inField("a"), text: inField("x"), note: inField("n"), link: inField("l") });
+  it("are a query's terms in each field, then each one's other form in the same order, at most 12 of each", () => {
+    const inField = (letter: string, ...forms: string[]) => forms.map((form) => fingerprintOf(account, letter, form));
+    const words = (...forms: string[]) => ({ title: inField("t", ...forms), about: inField("a", ...forms), text: inField("x", ...forms), note: inField("n", ...forms), link: inField("l", ...forms) });
+    expect(queryWords(key, QUERY)).toEqual(words("hotel", "lisbon", "hotel", "lisbon"));
+    expect(queryWords(key, "ins Lisbon")).toEqual(words("in", "lisbon", "ins", "lisbon"));
     const many = Array.from({ length: 30 }, (_, n) => `w${n}`).join(" ");
-    for (const list of Object.values(queryWords(key, many))) expect(list).toHaveLength(12);
+    for (const list of Object.values(queryWords(key, many))) expect(list).toHaveLength(24);
   });
 });
 
