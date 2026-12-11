@@ -381,10 +381,13 @@ describe("home shown again by a link to it", () => {
     expect(titles()[0]).toBe("Item 5");
   });
 
-  it("shows nothing of another account's, import row included", async () => {
+  it.each([
+    ["none wait", null],
+    ["it could not be read", undefined],
+  ])("shows nothing of another account's, nor its import row when %s", async (_what, importBacklog) => {
     server();
     const view = render(home("visible", { importBacklog: BACKLOG }));
-    view.rerender(home("visible", { owner: OTHER, initial: pageOf([9]), importBacklog: null }));
+    view.rerender(home("visible", { owner: OTHER, initial: pageOf([9]), importBacklog, serverNow: LOADED_AT + 60_000 }));
     await settle();
     expect(titles()).toEqual(["Item 9"]);
   });
