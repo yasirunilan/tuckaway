@@ -7,6 +7,7 @@ import {
   isOwnerTag,
   isPlainTitle,
   isRemovableTag,
+  mergeOwnerTags,
   normalizeTitle,
   parseCorrection,
   readTag,
@@ -171,6 +172,39 @@ describe("parseCorrection", () => {
     expect(parseCorrection({ tagsRemoved: Array.from({ length: 41 }, (_, at) => `t${at}`) })).toEqual({ code: "invalid_tags" });
     expect(parseCorrection({ tagsAdded: ["a"], tagsRemoved: ["a"] })).toEqual({ code: "invalid_tags" });
     expect(parseCorrection({ tagsRemoved: [`a${String.fromCharCode(0xd800)}`] })).toEqual({ code: "invalid_tags" });
+  });
+});
+
+// What `correct_item` worked out in the database until USE-137 (its SQL is in
+// 20261207070000_owner_corrections.sql), by hand for each case.
+describe("mergeOwnerTags", () => {
+  const unchanged = { added: null, removed: null };
+  const tags = (count: number, letter = "t") => Array.from({ length: count }, (_, at) => `${letter}${at}`);
+
+  it.each<[string, Parameters<typeof mergeOwnerTags>[0], Parameters<typeof mergeOwnerTags>[1], ReturnType<typeof mergeOwnerTags>]>([
+    ["a first added tag", unchanged, { tagsAdded: ["a"] }, { added: ["a"], removed: [] }],
+    ["a first removed tag", unchanged, { tagsRemoved: ["x"] }, { added: [], removed: ["x"] }],
+    ["added tags after the stored ones, oldest first, each once", { added: ["a", "b"], removed: [] }, { tagsAdded: ["c", "a"] }, { added: ["a", "b", "c"], removed: [] }],
+    ["removed tags before the stored ones, newest first, each once", { added: [], removed: ["x", "y"] }, { tagsRemoved: ["z", "y"] }, { added: [], removed: ["z", "y", "x"] }],
+    ["an added tag, taken away again", { added: ["a", "b"], removed: [] }, { tagsRemoved: ["a"] }, { added: ["b"], removed: ["a"] }],
+    ["a removed tag, added back", { added: [], removed: ["x", "y"] }, { tagsAdded: ["x"] }, { added: ["x"], removed: ["y"] }],
+    ["both at once", { added: ["a", "b"], removed: ["x", "y"] }, { tagsAdded: ["y", "c"], tagsRemoved: ["b", "z"] }, { added: ["a", "y", "c"], removed: ["b", "z", "x"] }],
+    ["tags that differ only in case or normal form", { added: ["cafe"], removed: ["Cafe"] }, { tagsAdded: ["caf\u00e9"], tagsRemoved: ["CAFE"] }, { added: ["cafe", "caf\u00e9"], removed: ["CAFE", "Cafe"] }],
+    ["nothing about the tags", { added: ["a"], removed: ["x"] }, {}, { added: ["a"], removed: ["x"] }],
+    ["nothing about tags that the owner never changed", unchanged, { tagsAdded: [], tagsRemoved: [] }, unchanged],
+    ["20 added", { added: tags(19), removed: [] }, { tagsAdded: ["last"] }, { added: [...tags(19), "last"], removed: [] }],
+    ["20 added again, with one gone first", { added: tags(20), removed: [] }, { tagsAdded: ["last"], tagsRemoved: ["t0"] }, { added: [...tags(20).slice(1), "last"], removed: ["t0"] }],
+    ["more than 20 added", { added: tags(20), removed: [] }, { tagsAdded: ["last"] }, null],
+    ["the newest 40 removed", { added: [], removed: tags(40) }, { tagsRemoved: ["new"] }, { added: [], removed: ["new", ...tags(39)] }],
+  ])("keeps %s", (_what, stored, change, wanted) => {
+    expect(mergeOwnerTags(stored, change)).toEqual(wanted);
+  });
+
+  it("stores the same lists when the same save is sent twice", () => {
+    const change = { tagsAdded: ["c", "x"], tagsRemoved: ["a", "z"] };
+    const once = mergeOwnerTags({ added: ["a", "b"], removed: ["x", "y"] }, change)!;
+    expect(once).toEqual({ added: ["b", "c", "x"], removed: ["a", "z", "y"] });
+    expect(mergeOwnerTags(once, change)).toEqual(once);
   });
 });
 

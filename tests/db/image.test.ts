@@ -21,6 +21,7 @@ import { createQueue, QueueError, type ClaimedJob, type Queue } from "@/lib/work
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { foundByWords, openedContent } from "./opened";
 import { addNote, deleteNotes, getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
 
 // Saved images through the whole worker, the local database and the local
@@ -106,7 +107,6 @@ async function addImage(user: TestUser, bytes: Uint8Array, options: { label?: La
   return { itemId, jobId: jobId as string, path, bytes };
 }
 
-const contentOf = async (itemId: string) => (await admin.from("item_content").select("*").eq("item_id", itemId).maybeSingle()).data;
 const vectorsOf = async (itemId: string) => (await admin.from("item_embeddings").select("user_id, model").eq("item_id", itemId)).data;
 const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
@@ -204,7 +204,7 @@ describe("a saved image, with the fake AI setting", () => {
     expect(await run(fakeAi).result).toMatchObject({ status: "ok" });
 
     expect(await itemStatus(image.itemId)).toBe("ready");
-    const content = await contentOf(image.itemId);
+    const content = await openedContent(image.itemId);
     expect(content).toMatchObject({
       user_id: a.id,
       title: "Saved image",
@@ -236,10 +236,8 @@ describe("a saved image, with the fake AI setting", () => {
       description: { title: "Receipt", summary: "A receipt.", itemType: "receipt", tags: ["receipt"], extractedText: `Total 12.50 ${word}` },
     }));
     await run(ai).result;
-    const found = await a.client.from("item_content").select("item_id").textSearch("search_text", word);
-    expect(found.data!.map((row) => row.item_id)).toEqual([image.itemId]);
-    const other = await b.client.from("item_content").select("item_id").textSearch("search_text", word);
-    expect(other.data).toEqual([]);
+    expect((await foundByWords(a, word)).map((row) => row.id)).toEqual([image.itemId]);
+    expect(await foundByWords(b, word)).toEqual([]);
   });
 
   it("goes by the bytes, not the label: a JPEG stored as image/png is described as a JPEG", async () => {
@@ -318,13 +316,13 @@ describe("a saved image, with the fake AI setting", () => {
     }));
     await run(ai).result;
     // Markup is stored as the plain text it is.
-    expect((await contentOf(image.itemId))!.extracted_text).toBe("<script>alert(1)</script> & more");
+    expect((await openedContent(image.itemId))!.extracted_text).toBe("<script>alert(1)</script> & more");
 
     const second = await addImage(a, uniquePng());
     const reply = JSON.stringify({ title: "Ti\u0000tle", summary: "S", itemType: "image", tags: ["a\u0000b"], extractedText: "read\u0000 out \ud83d" });
     await run(adapterReplying(reply).ai).result;
     expect(await itemStatus(second.itemId)).toBe("ready");
-    expect(await contentOf(second.itemId)).toMatchObject({ title: "Title", tags: ["ab"], extracted_text: "read out �" });
+    expect(await openedContent(second.itemId)).toMatchObject({ title: "Title", tags: ["ab"], extracted_text: "read out �" });
   });
 });
 
@@ -352,7 +350,7 @@ describe("a saved image when the AI reply is invalid twice", () => {
 
     expect(model.doGenerateCalls.length).toBeGreaterThanOrEqual(2);
     expect(await itemStatus(image.itemId)).toBe("ready");
-    expect(await contentOf(image.itemId)).toMatchObject({
+    expect(await openedContent(image.itemId)).toMatchObject({
       title: FALLBACK_IMAGE_TITLE,
       summary: null,
       item_type: "image",
@@ -370,7 +368,7 @@ describe("a saved image when the AI reply is invalid twice", () => {
   it("uses the first line of the owner's note as the title when there is one", async () => {
     const image = await addImage(a, uniquePng(), { note: `boarding pass ${"x".repeat(70)}😀\nsecond line` });
     await run(adapterReplying("{}").ai).result;
-    const content = await contentOf(image.itemId);
+    const content = await openedContent(image.itemId);
     // Cut at 80 characters without leaving half of the emoji.
     expect(content!.title).toBe(`boarding pass ${"x".repeat(66)}`);
     expect(await itemStatus(image.itemId)).toBe("ready");
@@ -381,14 +379,14 @@ describe("a saved image when the AI reply is invalid twice", () => {
     const reply = JSON.stringify({ title: "\u0000 \u0000", summary: "S", itemType: "image", tags: ["t"], extractedText: "words" });
     await run(adapterReplying(reply).ai).result;
     expect(await itemStatus(image.itemId)).toBe("ready");
-    expect(await contentOf(image.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, summary: null, tags: [], extracted_text: null });
+    expect(await openedContent(image.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, summary: null, tags: [], extracted_text: null });
   });
 
   it("gets minimal details when the reply names a type outside the fixed list", async () => {
     const image = await addImage(a, uniquePng());
     const reply = JSON.stringify({ title: "Hacked", summary: "x", itemType: "admin", tags: [], extractedText: "x" });
     await run(adapterReplying(reply).ai).result;
-    expect(await contentOf(image.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, item_type: "image", extracted_text: null });
+    expect(await openedContent(image.itemId)).toMatchObject({ title: FALLBACK_IMAGE_TITLE, item_type: "image", extracted_text: null });
   });
 });
 
@@ -405,7 +403,7 @@ describe("a stored image that declares more pixels than is sent to a model", () 
     expect(wasSent(bytes)).toBe(false);
     expect(await getJob(image.jobId)).toMatchObject({ status: "failed", attempts: 1, last_error: "too_many_pixels", lock_token: null });
     expect(await itemStatus(image.itemId)).toBe("failed");
-    expect(await contentOf(image.itemId)).toBeNull();
+    expect(await openedContent(image.itemId)).toBeNull();
     expect(finishedLine(lines, image.jobId)).toMatchObject({ outcome: "failed", errorCode: "too_many_pixels", attempt: 1 });
   });
 });
@@ -439,7 +437,7 @@ describe("a stored file that is not really an image", () => {
     for (const data of sent.keys()) expect(Buffer.from(data, "base64").includes(Buffer.from(bytes.subarray(0, 64)))).toBe(false);
     expect(await getJob(image.jobId)).toMatchObject({ status: "failed", attempts: 1, last_error: "not_an_image", lock_token: null });
     expect(await itemStatus(image.itemId)).toBe("failed");
-    expect(await contentOf(image.itemId)).toBeNull();
+    expect(await openedContent(image.itemId)).toBeNull();
     expect(finishedLine(lines, image.jobId)).toMatchObject({ outcome: "failed", errorCode: "not_an_image", attempt: 1 });
   });
 
@@ -462,9 +460,9 @@ describe("a stored file that is not really an image", () => {
     expect(await itemStatus(theirs.itemId)).toBe("ready");
     expect(await itemStatus(note.itemId)).toBe("ready");
     expect(await itemStatus(link.data!.id)).toBe("ready");
-    expect((await contentOf(note.itemId))!.title).toBe("a note in the same run");
-    expect(await contentOf(link.data!.id)).toMatchObject({ title: "Loaf Bake it.", extracted_text: "Bake it." });
-    expect((await contentOf(good.itemId))!.extracted_text).toMatch(/^Placeholder for the text in this image/);
+    expect((await openedContent(note.itemId))!.title).toBe("a note in the same run");
+    expect(await openedContent(link.data!.id)).toMatchObject({ title: "Loaf Bake it.", extracted_text: "Bake it." });
+    expect((await openedContent(good.itemId))!.extracted_text).toMatch(/^Placeholder for the text in this image/);
   });
 });
 
@@ -574,7 +572,7 @@ describe("an image marked \"don't analyze\"", () => {
     // read and clean it, with no model call: image-cleanup.test.ts, USE-58.)
     expect(reads).not.toContain(image.path);
     expect(wasSent(image.bytes)).toBe(false);
-    expect(await contentOf(image.itemId)).toBeNull();
+    expect(await openedContent(image.itemId)).toBeNull();
   });
 
   it("switched on after the save: the file is not read, no model is called, and the job is finished", async () => {
@@ -591,7 +589,7 @@ describe("an image marked \"don't analyze\"", () => {
 
     expect(reads).not.toContain(image.path);
     expect(wasSent(image.bytes)).toBe(false);
-    expect(await contentOf(image.itemId)).toBeNull();
+    expect(await openedContent(image.itemId)).toBeNull();
     expect(await vectorsOf(image.itemId)).toEqual([]);
     expect(await getJob(image.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null });
     expect(await itemStatus(image.itemId)).toBe("ready");
@@ -623,7 +621,7 @@ describe("an image marked \"don't analyze\"", () => {
     // The file really was read, so the switch came after the first check.
     expect(reads).toContain(image.path);
     expect(wasSent(image.bytes)).toBe(false);
-    expect(await contentOf(image.itemId)).toBeNull();
+    expect(await openedContent(image.itemId)).toBeNull();
     expect(await vectorsOf(image.itemId)).toEqual([]);
     expect(await getJob(image.jobId)).toMatchObject({ status: "done", attempts: 1, last_error: null });
     expect(await itemStatus(image.itemId)).toBe("ready");
@@ -657,7 +655,7 @@ describe("an image marked \"don't analyze\"", () => {
     await run(ai, { queue }).result;
     expect(reads).toContain(image.path);
     expect(wasSent(image.bytes)).toBe(true);
-    expect(await contentOf(image.itemId)).toMatchObject({ title: "A title", extracted_text: "words in the picture" });
+    expect(await openedContent(image.itemId)).toMatchObject({ title: "A title", extracted_text: "words in the picture" });
   });
 });
 
@@ -721,7 +719,7 @@ describe("one user's image job and another user's file", () => {
     expect(wasSent(mine.bytes)).toBe(false);
     expect(await getJob(mine.jobId)).toMatchObject({ status: "failed", attempts: 1, last_error: "file_outside_folder" });
     expect(await itemStatus(mine.itemId)).toBe("failed");
-    expect(await contentOf(mine.itemId)).toBeNull();
+    expect(await openedContent(mine.itemId)).toBeNull();
     expect(finishedLine(lines, mine.jobId)).toMatchObject({ outcome: "failed", errorCode: "file_outside_folder" });
     // Bob really has rows that could have changed, and none did.
     expect(JSON.parse(beforeB).items).toHaveLength(3);
@@ -771,7 +769,7 @@ describe("one user's image job and another user's file", () => {
 
     // Positive side first: Alice's image was really processed.
     expect(await itemStatus(mine.itemId)).toBe("ready");
-    expect(await contentOf(mine.itemId)).toMatchObject({ user_id: a.id });
+    expect(await openedContent(mine.itemId)).toMatchObject({ user_id: a.id });
     expect(await vectorsOf(mine.itemId)).toEqual([{ user_id: a.id, model: "fake/embed-v2" }]);
     expect(reads).toContain(mine.path);
     expect(reads.filter((path) => path.startsWith(`${b.id}/`))).toEqual([]);
@@ -794,8 +792,8 @@ describe("one user's image job and another user's file", () => {
     await run(fakeAi, { runConcurrency: 2 }).result;
     await run(fakeAi, { runConcurrency: 2 }).result;
 
-    expect(await contentOf(mine.itemId)).toMatchObject({ user_id: a.id, extracted_text: text(mine.bytes) });
-    expect(await contentOf(theirs.itemId)).toMatchObject({ user_id: b.id, extracted_text: text(theirs.bytes) });
+    expect(await openedContent(mine.itemId)).toMatchObject({ user_id: a.id, extracted_text: text(mine.bytes) });
+    expect(await openedContent(theirs.itemId)).toMatchObject({ user_id: b.id, extracted_text: text(theirs.bytes) });
 
     // Each sees their own through the API, and not the other's.
     const seenByA = await a.client.from("item_content").select("item_id").in("item_id", [mine.itemId, theirs.itemId]);
@@ -839,7 +837,7 @@ describe("worker logs and stored errors for images", () => {
 
     // The bytes and the text were really in play.
     expect(wasSent(bytes)).toBe(true);
-    expect((await contentOf(image.itemId))!.extracted_text).toBe(`${inText} read out`);
+    expect((await openedContent(image.itemId))!.extracted_text).toBe(`${inText} read out`);
   });
 
   it.each([

@@ -7,6 +7,7 @@ import { AiCallError } from "@/lib/ai/errors";
 import type { Enricher } from "./enrichers/types";
 import type { AdmitVerdict, AppLevel, ClaimedJob, ClaimOptions, EmbedQueue, JobRelease, Queue } from "./queue";
 import { runWorker } from "./run";
+import { madeUpKey } from "./testing";
 
 // USE-100: the whole app's daily AI ceiling, as the worker meets it. The
 // database's side (the sum over accounts, the running jobs counted at R, the
@@ -42,6 +43,7 @@ function appQueue(owners: Owner[], admit: (job: ClaimedJob, nth: number) => Admi
   const appChecks: string[] = [];
   let admissions = 0;
   const queue: Queue = {
+    accountKey: madeUpKey,
     async claimJobs({ limit, skipBackgroundUsers, skipUsers }) {
       claims.push({ skipBackgroundUsers: [...skipBackgroundUsers], skipUsers: [...skipUsers] });
       const taken = pending.filter((job) => !skipUsers.includes(job.userId) && !(job.priority === 1 && skipBackgroundUsers.includes(job.userId))).slice(0, limit);

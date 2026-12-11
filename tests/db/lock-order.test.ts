@@ -4,6 +4,7 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { completeArgs as resultArgs, completeIn } from "./queue-helpers";
 
 // USE-30: the queue functions and the owner's delete never deadlock.
 //
@@ -131,23 +132,9 @@ async function rpcOutcome(call: PromiseLike<{ data: unknown; error: { code?: str
   return error ? `error:${error.code}` : String(data);
 }
 
-const completeArgs = (running: Running) => ({
-  p_job_id: running.jobId,
-  p_user_id: a.id,
-  p_lock_token: running.lockToken,
-  p_store_content: true,
-  p_title: "t",
-  p_summary: "s",
-  p_item_type: "note",
-  p_tags: [],
-  p_extracted_text: null,
-  p_model: "test/describe",
-  p_embedding: null,
-  p_embedding_model: null,
-  p_ai_input_tokens: 1,
-  p_ai_output_tokens: 1,
-  p_embedding_tokens: 0,
-});
+/** A description of the running job's note, with no vector. */
+const completeArgs = (running: Running, change: Record<string, unknown> = {}) =>
+  resultArgs({ job_id: running.jobId, user_id: a.id, lock_token: running.lockToken }, { p_embedding: null, p_embedding_model: null, p_ai_input_tokens: 1, p_ai_output_tokens: 1, p_embedding_tokens: 0, ...change });
 
 const failArgs = (running: Running, retryable: boolean) => ({
   p_job_id: running.jobId,
@@ -219,16 +206,11 @@ describe("a claim never waits for a row lock", () => {
     const running = await expiredItem(5);
     const stored = await heldQueue(async () => {
       // The worker came back just in time: complete_enrich_job has run and not yet committed.
-      const worker = await holdOpen(
-        (tx) => tx`select public.complete_enrich_job(
-          ${running.jobId}, ${a.id}, ${running.lockToken}, true, 't', 's', 'note', '{}'::text[], null, 'test/describe',
-          null, null, 1, 1, 0) as ok`,
-      );
+      const worker = await holdOpen((tx) => completeIn(tx, completeArgs(running)));
       expect(await reclaim("1s")).toBe("claimed:0");
-      const [row] = await worker.commit();
-      return row.ok;
+      return worker.commit();
     });
-    expect(stored).toBe(true);
+    expect(stored).toBe("done");
     expect(await stateOf(running)).toEqual({ item: "ready", jobs: [{ status: "done", lock_token: null }], content: 1 });
     await removeItem(running.itemId);
   });
@@ -242,7 +224,7 @@ type Op = { name: string; maxAttempts: number; configAnswers?: number; call: (ru
 // or with attempts left (the claim puts it back). The results each call may
 // give: its own, or "the lock is no longer mine".
 const OPS: Op[] = [1, 5].flatMap((maxAttempts) => [
-  { name: `complete_enrich_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(r))), results: ["true", "false"] },
+  { name: `complete_enrich_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(r))), results: ["done", "stale"] },
   { name: `final fail_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("fail_job", failArgs(r, false))), results: ["failed", "stale"] },
   { name: `retryable fail_job (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("fail_job", failArgs(r, true))), results: ["retry", "failed", "stale"] },
   { name: `release_job giving the attempt back (max ${maxAttempts})`, maxAttempts, call: (r: Running) => rpcOutcome(admin.rpc("release_job", releaseArgs(r, true))), results: ["released", "stale"] },
@@ -268,18 +250,13 @@ describe("the owner's delete and a worker storing its result, one held open", ()
   it("a delete that waits for complete_enrich_job removes what it stored", async () => {
     const running = await expiredItem(5);
     const result = await heldQueue(async () => {
-      const worker = await holdOpen(
-        (tx) => tx`select public.complete_enrich_job(
-          ${running.jobId}, ${a.id}, ${running.lockToken}, true, 't', 's', 'note', '{}'::text[], null, 'test/describe',
-          '{0.1,0.2,0.3}'::double precision[], 'fake/embed', 1, 1, 0) as ok`,
-      );
+      const worker = await holdOpen((tx) => completeIn(tx, completeArgs(running, { p_embedding: [0.1, 0.2, 0.3], p_embedding_model: "fake/embed" })));
       const deleting = ownerDelete(running.itemId);
       // The delete is waiting on the item now.
       await new Promise((resolve) => setTimeout(resolve, 300));
-      const [row] = await worker.commit();
-      return { stored: row.ok, deleted: await deleting };
+      return { stored: await worker.commit(), deleted: await deleting };
     });
-    expect(result).toEqual({ stored: true, deleted: "deleted:1" });
+    expect(result).toEqual({ stored: "done", deleted: "deleted:1" });
     expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });
     const [vectors] = await sql`select count(*)::int as n from public.item_embeddings where item_id = ${running.itemId}`;
     expect(vectors.n).toBe(0);
@@ -294,7 +271,7 @@ describe("the owner's delete and a worker storing its result, one held open", ()
       await deleting.commit();
       return { deleted: deleting.value, stored: await storing };
     });
-    expect(result).toEqual({ deleted: "deleted", stored: "false" });
+    expect(result).toEqual({ deleted: "deleted", stored: "stale" });
     expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });
   });
 });
@@ -333,8 +310,8 @@ describe("races between a claim, the owner's delete and the worker", () => {
       expect(PAIRS).toContain(pair);
       expect(state.jobs[0].lock_token).toBeNull();
       // A stored result is a ready item, and only a stored result is.
-      expect(worker === "true").toBe(pair === "ready/done");
-      expect(state.content).toBe(worker === "true" ? 1 : 0);
+      expect(worker === "done").toBe(pair === "ready/done");
+      expect(state.content).toBe(worker === "done" ? 1 : 0);
       await removeItem(running.itemId);
     }
     console.info(`[race] claim + ${op.name}: ${JSON.stringify(outcomes)}`);
@@ -401,8 +378,8 @@ describe("finishing a clean-up against every other writer of the same image", ()
     { name: "the owner's delete", call: (image) => ownerDelete(image.itemId), results: ["deleted:1"], ends: ['{"item":null,"jobs":"","cleanup":null}'] },
     {
       name: "complete_enrich_job",
-      call: (image) => rpcOutcome(admin.rpc("complete_enrich_job", { ...completeArgs(image), p_item_type: "image" })),
-      results: ["true"],
+      call: (image) => rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(image))),
+      results: ["done"],
       ends: ['{"item":"ready","jobs":"done","cleanup":"done"}'],
     },
     { name: "a retryable fail_job", call: (image) => rpcOutcome(admin.rpc("fail_job", failArgs(image, true))), results: ["retry"], ends: ['{"item":"pending","jobs":"queued","cleanup":"done"}'] },
@@ -647,7 +624,7 @@ describe('"Analyze this" against every other writer of the same item', () => {
   }, 300_000);
 
   const WORKER: { name: string; call: (running: Running) => Promise<string>; results: string[] }[] = [
-    { name: "complete_enrich_job", call: (r) => rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(r))), results: ["true"] },
+    { name: "complete_enrich_job", call: (r) => rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(r))), results: ["done"] },
     { name: "a final fail_job", call: (r) => rpcOutcome(admin.rpc("fail_job", failArgs(r, false))), results: ["not_analyzed"] },
     { name: "a retryable fail_job", call: (r) => rpcOutcome(admin.rpc("fail_job", failArgs(r, true))), results: ["not_analyzed"] },
   ];
@@ -662,7 +639,7 @@ describe('"Analyze this" against every other writer of the same item', () => {
       tally(outcomes, `${analyzed}/${worker} -> ${JSON.stringify(end)}`);
       expect(op.results).toContain(worker);
       // The worker always closes its job without storing anything: the item was "don't analyze".
-      const [content] = await sql`select count(*)::int as n from public.item_content where item_id = ${running.itemId} and summary is not null`;
+      const [content] = await sql`select count(*)::int as n from public.item_content where item_id = ${running.itemId}`;
       expect(content.n).toBe(0);
       if (analyzed === "queued") expect(end).toEqual({ item: "pending", jobs: "done,queued" });
       else {

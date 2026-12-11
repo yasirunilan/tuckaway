@@ -7,7 +7,7 @@ import { readOwnBudget } from "@/lib/budget/status";
 import { AccountKeyError, ContentKeyError, type AccountKey } from "@/lib/crypto";
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
 import { imageUrlOf } from "@/lib/items/image-url";
-import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "@/lib/items/sealed-read";
+import { isUnreadable, openFields } from "@/lib/items/sealed-read";
 import { displayTitle, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import { KeyStoreError, sessionAccountKey } from "@/lib/keys/session";
 
@@ -16,14 +16,12 @@ import { queryWords, type QueryWords } from "./fingerprints";
 import { MATCH_FIELDS, RESULT_LIMIT, type MatchField, type SearchItem, type SearchPage } from "./types";
 
 // One search: an optional query vector from the embedding model, then one
-// call to the database function `search_items` with the caller's own session.
-// The keyword half is the search; the meaning half is an extra. Whatever goes
-// wrong on the way to a vector (no model, the cap, a slow or failing
-// provider, a vector that cannot be used) the search goes on without one.
-//
-// Word search on fingerprints (USE-138) is built here and not switched on:
-// `SearchOptions.words` asks for it, only tests do, and USE-137 makes it the
-// one way.
+// call to the database function `search_sealed_items` with the caller's own
+// session. The keyword half is the search: the query's words go as
+// fingerprints made with the account's own key (USE-138), so the database
+// never sees them. The meaning half is an extra. Whatever goes wrong on the
+// way to a vector (no model, the cap, a slow or failing provider, a vector
+// that cannot be used) the search goes on without one.
 
 /** The database gets this long for one call. */
 export const SEARCH_DB_TIMEOUT_MS = 5000;
@@ -96,12 +94,8 @@ const rowSchema = z.object({
   file_path: z.string().nullable(),
   matched: z.array(z.string()),
   // USE-136: the sealed values, and the two titles apart, so the title is
-  // picked here once each is open. The function's `title`, the two already
-  // picked, is for the deployment before this one, and is not read. A
-  // sealed note comes whole, and only for a note. Every one must be there,
-  // null or not: a database without USE-136's migration answers its old ten
-  // columns, and the search then fails, as home and the item page do there,
-  // where otherwise every row would quietly lose its title.
+  // picked here once each is open. A sealed note comes whole, and only for a
+  // note. Every one must be there, null or not.
   source_url_sealed: z.string().nullable(),
   user_note_sealed: z.string().nullable(),
   owner_title: z.string().nullable(),
@@ -217,28 +211,21 @@ async function recordEmbedding(supabase: SupabaseClient, tokens: number): Promis
 /** The floor and the strong mark passed to the database. `strong` is null when the meaning half is off. */
 type Similarity = { min: number; strong: number | null };
 
-/** What the words are found by: the query itself, or its fingerprints (USE-138). */
-type Words = { query: string } | { fingerprints: QueryWords };
-
-/** The database function for these words, and its arguments for them. */
-function wordsCall(words: Words): [name: string, args: Record<string, unknown>] {
-  if ("query" in words) return ["search_items", { p_query: words.query }];
-  const { title, about, text, note, link } = words.fingerprints;
-  return ["search_sealed_items", { p_title: title, p_about: about, p_text: text, p_note: note, p_link: link }];
-}
-
 /**
  * The rows for one query, or null when the database did not answer usefully.
- * `supabase.rpc` sends a POST, so the query travels in the request body. It
- * must never be made a GET (`{ get: true }`): the query would then be in an
- * address, and addresses are logged.
+ * `supabase.rpc` sends a POST, so the query's fingerprints and vector travel
+ * in the request body. It must never be made a GET (`{ get: true }`): they
+ * would then be in an address, and addresses are logged.
  */
-async function callSearch(supabase: SupabaseClient, words: Words, vector: EmbedResult | null, similarity: Similarity): Promise<Row[] | null> {
-  const [name, args] = wordsCall(words);
+async function callSearch(supabase: SupabaseClient, words: QueryWords, vector: EmbedResult | null, similarity: Similarity): Promise<Row[] | null> {
   try {
     const { data, error } = await supabase
-      .rpc(name, {
-        ...args,
+      .rpc("search_sealed_items", {
+        p_title: words.title,
+        p_about: words.about,
+        p_text: words.text,
+        p_note: words.note,
+        p_link: words.link,
         p_embedding: vector ? vector.embedding : null,
         p_embedding_model: vector ? vector.model : null,
         p_min_similarity: similarity.min,
@@ -262,7 +249,7 @@ async function callSearch(supabase: SupabaseClient, words: Words, vector: EmbedR
  * note's text. A row whose fields can't be read becomes the fixed state,
  * which still says why it matched for the screen to leave unsaid.
  */
-async function toSearchItem(row: Row, userId: string, key: ReadKey, writeLine: (line: string) => void): Promise<SearchItem> {
+async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine: (line: string) => void): Promise<SearchItem> {
   const match = {
     in: MATCH_FIELDS.filter((field: MatchField) => row.matched.includes(field)),
     meaning: row.matched.includes("meaning"),
@@ -275,7 +262,7 @@ async function toSearchItem(row: Row, userId: string, key: ReadKey, writeLine: (
       sourceUrl: { field: "items.source_url", readable: row.kind === "link" ? row.source_url : null, sealed: row.kind === "link" ? row.source_url_sealed : null },
       note: { field: "items.user_note", readable: row.kind === "note" ? row.user_note : null, sealed: row.kind === "note" ? row.user_note_sealed : null },
     },
-    key,
+    async () => key,
     writeLine,
   );
   if (isUnreadable(opened)) return { ...unreadableListItem({ id: row.id, kind: row.kind, status: row.status, skipAi: row.skip_ai, createdAt: row.created_at }), titleFrom: "kind", match };
@@ -308,16 +295,11 @@ export type SearchOptions = {
   defer(counting: Promise<"ok" | "failed">): void;
   /** Writes the line for a row that can't be read (src/lib/items/unreadable.ts), which is not a search line. */
   writeLine(line: string): void;
-  /**
-   * How words are found: by today's readable stems, or by fingerprints made
-   * with the account's key (USE-138). Set only by tests, until USE-137.
-   */
-  words?: "stems" | "fingerprints";
 };
 
 /**
- * The account's key for a search by fingerprints, or null for an account
- * that has none and so has nothing to find. A key that is refused or cannot
+ * The account's key, which makes the query's fingerprints and opens what is
+ * found, or null for an account that has none and so has nothing to find. A key that is refused or cannot
  * be read fails the search, as a failed database call does.
  */
 async function searchKey(supabase: SupabaseClient, userId: string): Promise<AccountKey | null> {
@@ -353,20 +335,15 @@ export function queriesReachProvider(meaning: Meaning): boolean {
  * client: row-level security then decides which rows exist, and the database
  * function reads the user from the session, not from an argument. Nothing in
  * `query` can widen the search. Throws `SearchBackendError` only when the
- * database fails, or, by fingerprints, when the account's key does; nothing
- * about the embedding model can fail a search.
+ * database fails or the account's key cannot be used; nothing about the
+ * embedding model can fail a search.
  */
 export async function searchItems(supabase: SupabaseClient, userId: string, query: string, options: SearchOptions): Promise<SearchRun> {
   const { meaning } = options;
-  let words: Words = { query };
-  let key = readKeyOnce(supabase, userId);
-  if (options.words === "fingerprints") {
-    // First, before any model is asked: without the key there is no search.
-    const accountKey = await searchKey(supabase, userId);
-    if (!accountKey) return { page: { items: [], more: false }, embed: "off", counted: null };
-    words = { fingerprints: queryWords(accountKey, query) };
-    key = async () => accountKey;
-  }
+  // First, before any model is asked: without the key there is no search.
+  const key = await searchKey(supabase, userId);
+  if (!key) return { page: { items: [], more: false }, embed: "off", counted: null };
+  const words = queryWords(key, query);
 
   let embed: EmbedOutcome = meaning.state === "on" ? "off" : meaning.state;
   let vector: EmbedResult | null = null;
@@ -423,15 +400,7 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
   const counted = counting ? await counting : deferred ? "deferred" : null;
   if (!rows) throw new SearchBackendError();
 
-  // Today the account's key is read only if a row holds a sealed value, once
-  // for the search. A key that can't be read fails the search, never turns it
-  // into keyword-only or into the fixed state.
   const items: SearchItem[] = [];
-  try {
-    for (const row of rows.slice(0, RESULT_LIMIT)) items.push(await toSearchItem(row, userId, key, options.writeLine));
-  } catch (error) {
-    if (error instanceof KeyStoreError) throw new SearchBackendError();
-    throw error;
-  }
+  for (const row of rows.slice(0, RESULT_LIMIT)) items.push(await toSearchItem(row, userId, key, options.writeLine));
   return { page: { items, more: rows.length > RESULT_LIMIT }, embed, counted };
 }

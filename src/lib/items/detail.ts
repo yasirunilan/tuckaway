@@ -33,18 +33,19 @@ const contentSchema = z.object({
   owner_tags_removed: z.array(z.string()).nullish(),
 });
 
-// Each content column's sealed twin (USE-136, decision 125). Every one is
-// read, the type's included though the page does not show it, so that
-// `holdsSealedValue` sees them all. Absent only in rows made up by unit tests.
+// Each shown column's sealed twin (USE-136, decision 125), and when the row
+// was last written (`contentStamps`). Absent only in rows made up by unit
+// tests.
 const sealedContentSchema = contentSchema.extend({
   title_sealed: z.string().nullish(),
   summary_sealed: z.string().nullish(),
-  item_type_sealed: z.string().nullish(),
   tags_sealed: z.string().nullish(),
   extracted_text_sealed: z.string().nullish(),
   owner_title_sealed: z.string().nullish(),
   owner_tags_added_sealed: z.string().nullish(),
   owner_tags_removed_sealed: z.string().nullish(),
+  updated_at: z.string().nullish(),
+  owner_changed_at: z.string().nullish(),
 });
 
 // Named columns only. Of the capture token that added an item, the label and
@@ -55,7 +56,7 @@ const sealedContentSchema = contentSchema.extend({
 const COLUMNS =
   "id, kind, status, source_url, final_url, user_note, source_url_sealed, final_url_sealed, user_note_sealed, skip_ai, created_at, file_path, " +
   "item_content(title, summary, tags, extracted_text, owner_title, owner_tags_added, owner_tags_removed, " +
-  "title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed), " +
+  "title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed, updated_at, owner_changed_at), " +
   "capture_tokens(label)";
 
 const tokenSchema = z.object({ label: z.string().nullable() });
@@ -153,7 +154,8 @@ export function takeCodePoints(text: string, count: number): { start: string; mo
   return { start: text.slice(0, end), more: end < text.length };
 }
 
-function rowContent(row: ReadableItem): z.infer<typeof contentSchema> | null {
+/** The item's opened content, or null when it has none. */
+export function rowContent(row: ReadableItem): z.infer<typeof contentSchema> | null {
   return (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
 }
 
@@ -218,22 +220,14 @@ export async function loadItemRef(supabase: SupabaseClient, userId: string, id: 
   return row ?? null;
 }
 
-/** True when any of the item's 11 content columns holds a sealed value, whether or not it opens. */
-export function holdsSealedValue(row: StoredItem): boolean {
+/**
+ * When an item's content was last written, by the AI and by its owner: both
+ * null when it has none. As the exact text the database sent, for a
+ * correction to send back (USE-137): a Date would drop the microseconds.
+ */
+export function contentStamps(row: StoredItem): { updatedAt: string | null; ownerChangedAt: string | null } {
   const content = storedContent(row);
-  return [
-    row.source_url_sealed,
-    row.final_url_sealed,
-    row.user_note_sealed,
-    content?.title_sealed,
-    content?.summary_sealed,
-    content?.item_type_sealed,
-    content?.tags_sealed,
-    content?.extracted_text_sealed,
-    content?.owner_title_sealed,
-    content?.owner_tags_added_sealed,
-    content?.owner_tags_removed_sealed,
-  ].some((value) => value !== null && value !== undefined);
+  return { updatedAt: content?.updated_at ?? null, ownerChangedAt: content?.owner_changed_at ?? null };
 }
 
 /**
@@ -242,7 +236,7 @@ export function holdsSealedValue(row: StoredItem): boolean {
  * The fields: a link's address and final address, the note, the owner's
  * title and tags, and, unless the item is marked "don't analyze", the AI's
  * title, summary, tags and read text. The type is not shown, and is not
- * opened. A key that can't be read throws `ItemsBackendError`, like any
+ * read. A key that can't be read throws `ItemsBackendError`, like any
  * failed read.
  */
 export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: string) => void): Promise<ReadableItem | Unreadable> {

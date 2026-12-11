@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } fro
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { NO_CORRECTION } from "./queue-helpers";
 
 // Sign out everywhere (USE-48): the real server function, the real proxy and
 // the real database rule, with real code sign-ins and no minted tokens.
@@ -71,7 +72,7 @@ async function reach(client: SupabaseClient, user: TestUser) {
   const sealedSearch = await client.rpc("search_sealed_items", { ...none, p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_strong_similarity: null, p_limit: 5 });
   const retry = await client.rpc("retry_item", { p_item_id: fresh });
   const analyze = await client.rpc("analyze_item", { p_item_id: fresh });
-  const correct = await client.rpc("correct_item", { p_item_id: fresh, p_title: "A title", p_tags_added: null, p_tags_removed: null });
+  const correct = await client.rpc("correct_item", { ...NO_CORRECTION, p_item_id: fresh });
   const remove = await client.rpc("delete_item", { p_item_id: fresh });
   const check = await client.rpc("check_import", { p_import_id: fresh });
   const bucket = client.storage.from("items");

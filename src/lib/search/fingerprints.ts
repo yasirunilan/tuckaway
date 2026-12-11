@@ -7,8 +7,8 @@ import { headTerms, ownTerms, queryForms, textTerms, type Term } from "./words";
 // Word fingerprints (USE-138, decision 129): what word search stores and
 // compares in place of words. Each is a keyed hash of a field and a word
 // stem, made with the account's own key (src/lib/crypto/account-key.ts), so
-// the database sees only numbers. Built and tested, not switched on: USE-137
-// stores them and makes the app's search use them.
+// the database sees only numbers. The worker stores an item's with its
+// description, and a correction stores those of the title and tags (USE-137).
 
 /** Sorted, each number once: the order words come in would tell more about the text. */
 function stored(key: AccountKey, terms: Term[]): number[] {

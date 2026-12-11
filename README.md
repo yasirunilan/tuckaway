@@ -415,9 +415,9 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 
 ### The content key
 
-Each account has its own key for its saved content, made the first time it saves (USE-134). The database stores each account's key only wrapped: sealed with one main key that the database never sees. The main key lives in two Vercel settings, `CONTENT_KEY` and its check value `CONTENT_KEY_CHECK`, and in the two offline copies you keep. Nothing is encrypted with the keys yet: links, notes and descriptions are encrypted from USE-137 on, so until then these keys protect nothing, but saving needs them from this version on.
+Each account has its own key for its saved content, made the first time it saves (USE-134). The database stores each account's key only wrapped: sealed with one main key that the database never sees. The main key lives in two Vercel settings, `CONTENT_KEY` and its check value `CONTENT_KEY_CHECK`, and in the two offline copies you keep. Since USE-137 each item's description, the address its link led to, and your own title and tags for it are stored encrypted with them; links and notes follow in its second part, and images in USE-140. Saving, correcting, describing and searching all need the keys.
 
-**Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, from the day content is encrypted (USE-137). Nobody can recover it**: not you, not Supabase, not Vercel, not the code. A Sensitive setting on Vercel cannot be read back, so the setting is not a copy.
+**Losing both copies of `CONTENT_KEY` loses your saved content for good, backups included: since USE-137, everything listed above. Nobody can recover it**: not you, not Supabase, not Vercel, not the code. A Sensitive setting on Vercel cannot be read back, so the setting is not a copy.
 
 Make the key on your own computer, never on a server, and set it before you deploy a version that has it.
 
@@ -426,7 +426,7 @@ Make the key on your own computer, never on a server, and set it before you depl
    pnpm content-key:new --out ~/tuckaway-content-key.txt
    ```
    It writes a new file, readable by you only, outside the repository: it refuses a path inside the repository, or inside any other checkout of it (the main checkout or a worktree), however the path is written (other capitals, a link), writes nothing if `git worktree list` fails, and never writes over a file. The file holds `CONTENT_KEY=k1.…`, `CONTENT_KEY_CHECK=k1.…` and the key in blocks of four for paper. The command prints the file's path and the check value, never the key.
-2. **Keep two offline copies.** Copy both lines into your password manager, and onto paper or an offline drive, next to the backup key (USE-47). Check each copy against the file. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included. Nobody can recover it.**
+2. **Keep two offline copies.** Copy both lines into your password manager, and onto paper or an offline drive, next to the backup key (USE-47). Check each copy against the file. **Losing both copies of `CONTENT_KEY` loses your saved content for good, backups included. Nobody can recover it.**
 3. **Set it on Vercel,** for **Production only**, never Preview or Development:
    - `CONTENT_KEY`: type **Sensitive**, with no space or newline at the end. With the Vercel CLI it goes in without being shown:
      ```sh
@@ -440,7 +440,7 @@ Make the key on your own computer, never on a server, and set it before you depl
    ```
    It should show `k1` and `61` for your account, and nothing that could be read as a key.
 
-If a save then answers with a server error, look in Vercel's logs for one line that starts with `content_key refused:`. It names the fault and never a value: `missing` (no `CONTENT_KEY`), `malformed` (not `k<id>.` and 43 characters, as with a space or line break inside, a cut-off paste or the paper form, an id with a leading zero, such as `k01`, or the whole line `CONTENT_KEY=…` pasted as the value), `check_missing` (no `CONTENT_KEY_CHECK`), `check_failed` (the check value was not made with this key: a typo, another key, or a key changed later), `ids_differ` (the check value belongs to a key with another id) or `made_up_key` (a `k0` key from `pnpm content-key:new --made-up`, which production refuses). While the line says so, nothing is saved and no key is made. Fix the setting from your copy and redeploy. A main key that passes its check but is not the one the accounts' keys were made with (a new key made after losing the old one, together with its own check value) shows instead as the capture log's outcome `account_key` on every save of an account that has a key. Until USE-137 encrypts anything, those keys protect nothing, so the way out is to delete them in the SQL Editor, `delete from account_keys;`, and each account gets a new key at its next save. Since USE-136 the app can read encrypted values, but nothing is encrypted before USE-137, so that step still loses nothing. From USE-137 on, that would make every item unreadable: set the key from your copy instead.
+If a save then answers with a server error, look in Vercel's logs for one line that starts with `content_key refused:`. It names the fault and never a value: `missing` (no `CONTENT_KEY`), `malformed` (not `k<id>.` and 43 characters, as with a space or line break inside, a cut-off paste or the paper form, an id with a leading zero, such as `k01`, or the whole line `CONTENT_KEY=…` pasted as the value), `check_missing` (no `CONTENT_KEY_CHECK`), `check_failed` (the check value was not made with this key: a typo, another key, or a key changed later), `ids_differ` (the check value belongs to a key with another id) or `made_up_key` (a `k0` key from `pnpm content-key:new --made-up`, which production refuses). While the line says so, nothing is saved, corrected or described, search fails, and no key is made. Fix the setting from your copy and redeploy. A main key that passes its check but is not the one the accounts' keys were made with (a new key made after losing the old one, together with its own check value) shows instead as the capture log's outcome `account_key` on every save of an account that has a key. **Never clear `account_keys`, or delete a row of it: since USE-137 that makes the account's encrypted content unreadable for good.** Set the right key, and its check value, from your copy instead, and redeploy.
 
 To check a copy later against the check value set on Vercel, run `CONTENT_KEY="$(pbpaste)" CONTENT_KEY_CHECK=<check value> pnpm content-key:check` with the key on the clipboard (macOS), then clear the clipboard. It prints only `match` or `no match`. The copy can be the whole line as you stored it, `CONTENT_KEY=k1.…`, or the value alone; the same goes for the check value.
 
@@ -483,7 +483,7 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). Its pages still show what is saved, until encrypted items arrive with USE-136 and USE-137. That is on purpose.
+A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every described or corrected one, and search fails. That is on purpose.
 
 ### Your own address (optional)
 
@@ -848,7 +848,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
     Finally, save an image in the app's add sheet: it should save as before, since the app sends the image's bytes itself.
 21. **Stopping an account works at the hosted sign-in service** (USE-116, threats 94 and 207). It rests on the sign-in service refusing a banned account, which was checked on the local stack only. Use a test account, never your own: make one for a second address you own with `pnpm owner:create`, as in step A8, sign in with it in a private window, and save a note. In SQL Editor run `select * from private.stop_account('<the test address>');`. It should show at least 1 session ended. At its next click the private window should go to the sign-in page, and a new code for the test address should get "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.". Then run `select private.restart_account('<the test address>');` and sign in again with a new code: it should work, with "Don't analyze new items" on in Settings. Delete the test account afterwards (see "Deleting an account"). If the stopped account can still sign in, tell the team: the hosted sign-in service then does not read the ban the way the local one does.
-22. **The hosted database cuts words as the local stack does** (USE-135). It need not run before USE-137 switches search to the app's word cutter, which then cuts saved text and queries alike; it tells whether words may change then. The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing. It took 7.9 seconds on a laptop's local stack; its time on the hosted project is not known. If SQL Editor stops it with a timeout, tell the team and don't run it again. Paste it into SQL Editor and run it:
+22. **The hosted database cuts words as the local stack does** (USE-135). Nothing waits for it: since USE-137 the app's word cutter cuts saved text and queries alike, whatever the hosted database does. The app's cutter copies, from the local stack, which characters outside ASCII the database takes for letters and how it lower-cases them; they come from the database's locale. This query prints the hosted database's Postgres version, its locale, a fingerprint of those tables, and whether it keeps a word of exactly 2,047 bytes. It reads only Postgres's own text-search functions and the database's settings, no saved content, and changes nothing. It took 7.9 seconds on a laptop's local stack; its time on the hosted project is not known. If SQL Editor stops it with a timeout, tell the team and don't run it again. Paste it into SQL Editor and run it:
     ```sql
     with cps as (
       select c, pg_catalog.chr(c) as ch
@@ -891,7 +891,7 @@ Do these after the first deployment and after any change to the settings. Use on
       from pg_catalog.pg_database as d
      where d.datname = pg_catalog.current_database()
     ```
-    The local stack shows `17.12`, `en_US.UTF-8` for both collate and ctype, provider `i`, locale `en-US`, encoding `UTF8`, the fingerprint `a43be80685363e3274ecea289e3302efffa380e6df1b233ee2464a502d9ca8c8` (the same as `CHAR_TABLE_DIGEST` in `src/lib/search/words/char-table.ts`) and `true` for the last column. The hosted project runs Postgres 17.12 too, so expect the same version and `true` in the last column: 17.12 keeps a word of exactly 2,047 bytes (of UTF-8, counted as the word is written: the query's word is 2,047 `a`), and so does the app's cutter, while earlier releases, such as the 17.6 the local stack ran until USE-146, leave it out; the same goes for every other kind of token, such as a number, a link or an address, and both drop longer ones (see "Word cutter in the app" in `docs/ARCHITECTURE.md`). A search can tell the difference, because each query term also finds the words it begins, so if the hosted project shows `false`, the cutter and today's hosted search differ on such words: tell the team. The locale settings, the encoding and the fingerprint should match. Write down all eight values and tell the team. If the fingerprint differs, today's hosted search already treats some letters outside ASCII differently from the local one, and will treat them as the local one does from USE-137.
+    The local stack shows `17.12`, `en_US.UTF-8` for both collate and ctype, provider `i`, locale `en-US`, encoding `UTF8`, the fingerprint `a43be80685363e3274ecea289e3302efffa380e6df1b233ee2464a502d9ca8c8` (the same as `CHAR_TABLE_DIGEST` in `src/lib/search/words/char-table.ts`) and `true` for the last column. The hosted project runs Postgres 17.12 too, so expect the same version and `true` in the last column: 17.12 keeps a word of exactly 2,047 bytes (of UTF-8, counted as the word is written: the query's word is 2,047 `a`), and so does the app's cutter, while earlier releases, such as the 17.6 the local stack ran until USE-146, leave it out; the same goes for every other kind of token, such as a number, a link or an address, and both drop longer ones (see "Word cutter in the app" in `docs/ARCHITECTURE.md`). A search can tell the difference, because each query term also finds the words it begins, so if the hosted project shows `false`, the cutter and today's hosted search differ on such words: tell the team. The locale settings, the encoding and the fingerprint should match. Write down all eight values and tell the team. If the fingerprint differs, the hosted search treated some letters outside ASCII differently from the local one until USE-137, and treats them alike since.
 23. **Each account has its own content key, stored only wrapped** (USE-134, threats 209 to 212). After a save, run in the SQL Editor:
     ```sql
     select kek_id, octet_length(wrapped), created_at from account_keys;
@@ -923,13 +923,51 @@ Do these after the first deployment and after any change to the settings. Use on
 - **The Android app from Google Play** (USE-74, planned): its phone checks are listed in USE-74; see "Android app (Play Store)".
 - **iPhone:** Phase 2 (USE-23).
 
+25. **New descriptions are stored encrypted** (USE-137, threat 217). Save a throwaway note, wait until it is described, and search for a word in it. Then run this, which reads no content:
+    ```sql
+    select i.final_url is null and c.title is null and c.summary is null and c.item_type is null
+           and cardinality(c.tags) = 0 and c.extracted_text is null as nothing_readable,
+           encode(substring(c.title_sealed from 1 for 1), 'hex') as first_byte,
+           cardinality(c.head_words) > 0 as has_words
+      from public.items i join public.item_content c on c.item_id = i.id and c.user_id = i.user_id
+     order by i.created_at desc limit 1;
+    ```
+    It should show `true`, `01` and `true`. The note itself stays readable until USE-137's second part.
+
 ## Upgrade notes
 
 Newest first.
 
-### USE-138: word search on fingerprints, not switched on yet
+### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints
 
-**Nothing to do now.** Its migration, `20261211110000_search_fingerprints.sql`, goes to the hosted project with USE-137's first one, when that pull request asks. The app doesn't use it until then: saving and searching work as before, with the migration or without it. It adds empty columns and a function, and turns on `intarray`, an extension that comes with Postgres and needs no setting.
+**Only the owner applies these two migrations to the hosted project, from the pull request's branch before the merge:** `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql`. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
+
+1. **Check both offline copies of the main key** with `pnpm content-key:check` ("The content key"). Each must print `match`.
+2. **Delete every saved item in the app, then save nothing until step 6.** In SQL Editor, this should show `0`:
+   ```sql
+   select count(*) from public.item_content;
+   ```
+3. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-137-sealed-descriptions && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and should list exactly the two files above. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `item_content is not empty`, an item was described meanwhile. Delete it and run both lines again: it now lists only the second file.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+   - If it stops with anything else, tell the team.
+4. **Until this pull request merges, push nothing from `main`.** The hosted project then holds migrations that `main` lacks, so `db push` from `main` stops with the same message.
+5. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes. Until then corrections fail and items wait to be described.
+6. **After the deploy,** run health check 25.
+
+From here on, fix forward: an older version of the app can't describe or correct items.
+
+Until part 2, a new item is found by its words only once it has been described, and one saved with "Don't analyze" isn't found by them. And from now on a search for two Chinese or Japanese characters finds only a word that is just those two.
+
+### USE-138: word search on fingerprints
+
+Nothing to do on its own: its migration, `20261211110000_search_fingerprints.sql`, goes to the hosted project with USE-137's, above.
 
 ### USE-136: every screen reads encrypted items, and shows "This item can't be shown" when one won't decrypt
 
@@ -1152,7 +1190,7 @@ Rarely, a test's save, update or database function call gets a 502 from the loca
 | `public` | The web app manifest, the share target's service worker, the app icons and Google's G for "Continue with Google" (from Google's own asset bundle) |
 | `android` | The example Bubblewrap manifest for the Android app from Google Play, and its test. The real Android project and its key are never in the repository |
 | `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
-| `src/lib/search/words` | The app's word cutter: the same lexemes as today's search makes in Postgres, without the text going to the database (USE-135) |
+| `src/lib/search/words` | The app's word cutter: the same lexemes as Postgres makes, without the text going to the database (USE-135) |
 | `src/lib/crypto` | The content keys: the one reader of the main key, each account's wrapped key, and the sealed-value format (USE-134) |
 | `src/lib/keys` | A signed-in session's door to its own account key (USE-134) |
 | `supabase/migrations` | The database schema and access rules |

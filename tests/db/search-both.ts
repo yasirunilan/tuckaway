@@ -4,11 +4,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import postgres from "postgres";
 import { inject } from "vitest";
 
-import { openAccountKey } from "@/lib/crypto";
+import { openAccountKey, type AccountKey } from "@/lib/crypto";
 import { headWords, ownWords, queryWords, textWords } from "@/lib/search/fingerprints";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
-import { wrapAccountKey } from "../sealed";
+import { madeUpAccountKey, wrapAccountKey } from "../sealed";
 import { KEYWORD_ONLY, seedItems, type Hit, type SearchUser, type Seed } from "./search-helpers";
 
 // The two search functions, tested as one (USE-138). search_sealed_items is
@@ -30,18 +30,18 @@ const key = (() => {
 })();
 
 /** `seedItems`, with each item's words stored as fingerprints beside its readable text. */
-export async function seedForBoth(user: Pick<SearchUser, "id">, seeds: Seed[]): Promise<string[]> {
+export async function seedForBoth(user: Pick<SearchUser, "id">, seeds: Seed[], words: AccountKey = key): Promise<string[]> {
   const ids = await seedItems(user, seeds);
   // As the database owner: no API role writes the words of item_content.
   const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
   try {
     await sql.begin(async (tx) => {
       for (const [n, { note, url, content }] of seeds.entries()) {
-        const own = ownWords(key, { note: note ?? null, sourceUrl: url ?? null, finalUrl: null });
+        const own = ownWords(words, { note: note ?? null, sourceUrl: url ?? null, finalUrl: null });
         await tx`update public.items set own_words = ${own}::int4[], words_version = ${TOKENIZER_VERSION} where id = ${ids[n]}`;
         if (!content) continue;
-        const head = headWords(key, { title: content.title ?? null, summary: content.summary ?? null, tags: content.tags ?? [] });
-        const text = textWords(key, content.text ?? null);
+        const head = headWords(words, { title: content.title ?? null, summary: content.summary ?? null, tags: content.tags ?? [] });
+        const text = textWords(words, content.text ?? null);
         await tx`update public.item_content set head_words = ${head}::int4[], text_words = ${text}::int4[], words_version = ${TOKENIZER_VERSION} where item_id = ${ids[n]}`;
       }
     });
@@ -49,6 +49,22 @@ export async function seedForBoth(user: Pick<SearchUser, "id">, seeds: Seed[]): 
     await sql.end();
   }
   return ids;
+}
+
+/**
+ * `seedItems` for the app's own search (USE-137): the account gets a made-up
+ * key of its own, as `account_keys` holds one, and each item its words as
+ * fingerprints made with it.
+ */
+export async function seedForApp(user: Pick<SearchUser, "id">, seeds: Seed[]): Promise<string[]> {
+  const made = wrapAccountKey(madeUpAccountKey(user.id));
+  const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
+  try {
+    await sql`insert into public.account_keys (user_id, kek_id, wrapped) values (${user.id}, ${made.kekId}, ${made.wrapped})`;
+  } finally {
+    await sql.end();
+  }
+  return seedForBoth(user, seeds, openAccountKey(user.id, made));
 }
 
 /** What one of the functions takes a query's words as. */

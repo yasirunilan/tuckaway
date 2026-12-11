@@ -10,9 +10,8 @@ import { headWords, ownWords, queryWords, textWords } from "./fingerprints";
 import { SearchBackendError, searchItems, type Meaning } from "./search";
 import { row, stubClient, type Script } from "./testing";
 
-// Word search on fingerprints (USE-138): built, not switched on. Today's
-// route tests (handlers.test.ts) hold the app's own search to `search_items`:
-// their stub throws on any other function.
+// Word search on fingerprints (USE-138), and the account's key that a search
+// needs. handlers.test.ts tests the route.
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -58,13 +57,13 @@ describe("a search by fingerprints", () => {
 
   function run(script: Script) {
     const { client, calls } = stubClient(script);
-    const search = () => searchItems(client, USER, QUERY, { meaning, today: "2026-12-11", defer: () => {}, writeLine: () => {}, words: "fingerprints" });
+    const search = () => searchItems(client, USER, QUERY, { meaning, today: "2026-12-11", defer: () => {}, writeLine: () => {} });
     return { search, calls };
   }
 
   it("reads the caller's key once, sends the query's numbers and never its text, and opens the results with that key", async () => {
     const id = crypto.randomUUID();
-    const sealed = row({ id, kind: "link", title: undefined, matched: ["title"], title_sealed: asBytea(sealContent(account, "item_content.title", id, "A made-up title")) });
+    const sealed = row({ id, kind: "link", matched: ["title"], title_sealed: asBytea(sealContent(account, "item_content.title", id, "A made-up title")) });
     const { search, calls } = run({ key: stored, search: [{ data: [sealed], error: null }] });
     const found = await search();
     expect(found.page.items.map((item) => item.title)).toEqual(["A made-up title"]);
