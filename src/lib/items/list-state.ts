@@ -55,10 +55,29 @@ function below(page: ItemsPage, rows: readonly ListItem[]): ListItem[] {
   return rows.filter((item) => place(item) < end);
 }
 
-/** The ids of `page`, and of the items saved in this visit that belong below it. One still uploading is never left to the server. */
+/** The items of `added` that the server has stored. One still uploading is never left to the server. */
+const stored = (added: readonly ListItem[]) => added.filter((item) => item.status !== "uploading");
+
+/** The ids of `page`, and of the items saved in this visit that belong below it, by their time. */
 function sentBy(page: ItemsPage, added: readonly ListItem[]): Set<string> {
-  const saved = added.filter((item) => item.status !== "uploading");
-  return new Set([...page.items, ...below(page, saved)].map((item) => item.id));
+  return new Set([...page.items, ...below(page, stored(added))].map((item) => item.id));
+}
+
+/**
+ * `page` with the held row of the item that the person opened, `opened`, in
+ * its place, when the page has left it out and its place is within the
+ * page. After "Analyze this" or "Try again" an imported image waits to be
+ * read again, and the server's list then counts it in the import row, not as
+ * a row; nor does a row deleted in another tab come. The row stays where the
+ * person left it, with focus on it, until home is next read without it.
+ */
+function withOpened<Page extends ItemsPage>(page: Page, held: ListState, opened: string | null): Page {
+  const row = opened === null ? undefined : held.loaded.find((item) => item.id === opened);
+  if (!row || page.items.some((item) => item.id === opened)) return page;
+  // Further down, it is among the rows that stay, or the list starts over.
+  if (below(page, [row]).length > 0) return page;
+  const at = page.items.findIndex((item) => place(item) < place(row));
+  return { ...page, items: at === -1 ? [...page.items, row] : [...page.items.slice(0, at), row, ...page.items.slice(at)] };
 }
 
 /**
@@ -83,14 +102,21 @@ export function readsOn(held: ListState, owner: string, page: ItemsPage): boolea
  * held below it, the list starts over for a link to home, which shows it
  * from the top. After Back they stay, and the list is not settled: the
  * person's place comes before a row that far down.
+ *
+ * `added`, for a link: the items saved in this visit, as they are drawn.
+ * After Back: those the server had stored when home asked for the page. The
+ * page answers for each of these, whatever the device's clock said when it
+ * was saved: one it leaves out is further down, or was deleted meanwhile.
+ * `opened`, after Back: the item the person opened (`withOpened`).
  */
-export function withFirstPage(held: ListState, owner: string, first: FirstPage, by: "back" | "link", added: readonly ListItem[] = []): ListState {
-  const fresh = startList(owner, first, added);
-  if (held.owner !== owner) return fresh;
+export function withFirstPage(held: ListState, owner: string, first: FirstPage, by: "back" | "link", added: readonly ListItem[] = [], opened: string | null = null): ListState {
+  if (held.owner !== owner) return startList(owner, first, added);
+  const page = by === "back" ? withOpened(first, held, opened) : first;
+  const fresh = by === "back" ? { ...startList(owner, page), sent: new Set([...page.items, ...stored(added)].map((item) => item.id)) } : startList(owner, page, added);
   const sent = new Set([...held.sent, ...fresh.sent]);
-  const rows = below(first, held.loaded);
+  const rows = below(page, held.loaded);
   const stay = rows.length > 0 && rows.length < held.loaded.length && (held.settled || by === "back");
-  return stay ? { ...held, loaded: [...first.items, ...rows], settled: held.settled && fresh.settled, sent } : { ...fresh, sent };
+  return stay ? { ...held, loaded: [...page.items, ...rows], settled: held.settled && fresh.settled, sent } : { ...fresh, sent };
 }
 
 /** A later page for `owner`, added below. A page that arrives for an account no longer shown is dropped. */

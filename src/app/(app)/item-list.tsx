@@ -12,7 +12,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
 import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
-import { clearDeletedNotice, newToHome, noteDrawn, seenBefore, seenFor } from "@/lib/items/opened";
+import { clearDeletedNotice, newToHome, noteDrawn, openedItem, seenBefore, seenFor } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
@@ -176,20 +176,29 @@ export function ItemList(props: ItemListProps) {
  * before (`newToHome`), and asks too. A link to home brings a newer page
  * with it (`serverNow`), and then nothing is asked. A home that the browser
  * itself kept, with its whole document, asks too. With no answer, or a
- * refusal, home stays as it is.
+ * refusal, home stays as it is. `onPage` is handed the rows saved in this
+ * visit as they were when home asked: the server had those that it had
+ * stored by then.
  */
-function useFirstPageAgain(owner: string, serverNow: number, held: ListState, onPage: (page: LoadedPage) => void): boolean {
+function useFirstPageAgain(
+  owner: string,
+  serverNow: number,
+  held: ListState,
+  added: readonly ListItem[],
+  onPage: (page: LoadedPage, saved: readonly ListItem[]) => void,
+): boolean {
   const { dispatch } = useSave();
   const [asking, setAsking] = useState(false);
-  const latest = useRef({ held, onPage });
+  const latest = useRef({ held, added, onPage });
   useLayoutEffect(() => {
-    latest.current = { held, onPage };
+    latest.current = { held, added, onPage };
   });
 
   useLayoutEffect(() => {
     let current = true;
     async function ask() {
       setAsking(true);
+      const saved = latest.current.added;
       // Once home is left, no further page is read.
       const read = async (input: string, init: RequestInit) => (current ? fetch(input, init) : Promise.reject(new Error("home was left")));
       const page = await fetchAgain(read, owner, latest.current.held);
@@ -197,7 +206,7 @@ function useFirstPageAgain(owner: string, serverNow: number, held: ListState, on
       if (!current) return;
       setAsking(false);
       if (page === "account_changed") dispatch({ type: "account_changed" });
-      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page);
+      else if (page !== null && typeof page === "object" && "items" in page) latest.current.onPage(page, saved);
     }
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void ask();
@@ -252,10 +261,14 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   const [heldAround, setAround] = useState(() => aroundFrom(first, owner, null));
   const { importBacklog, budget, importPace } = heldAround.owner === owner ? heldAround : aroundFrom(first, owner, null);
 
-  /** A newer first page has come: home shows what is saved now (USE-154). */
-  function takeFirstPage(page: LoadedPage, by: "back" | "link") {
+  /**
+   * A newer first page has come: home shows what is saved now (USE-154).
+   * After Back, the row the person opened stays, and `saved` are the rows
+   * saved in this visit as they were when home asked.
+   */
+  function takeFirstPage(page: LoadedPage, by: "back" | "link", saved: readonly ListItem[] = added) {
     setOlder((before) => seenBefore(before, seenFor(owner), page.items));
-    setHeld((before) => withFirstPage(before, owner, page, by, added));
+    setHeld((before) => withFirstPage(before, owner, page, by, saved, by === "back" ? openedItem() : null));
     setAround((before) => aroundFrom(page, owner, before));
   }
   // With home drawn again by the server, as for a link to home.
@@ -265,7 +278,7 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
     takeFirstPage(first, "link");
   }
   // Or in answer to this, when home is shown again.
-  const asking = useFirstPageAgain(owner, serverNow, list, (page) => takeFirstPage(page, "back"));
+  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved) => takeFirstPage(page, "back", saved));
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,

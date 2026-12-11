@@ -221,16 +221,61 @@ describe("the first page read again", () => {
     });
 
     it("keeps one that the server has not sent yet at the top", () => {
-      const list = withFirstPage(startList(ALICE, pageOf([n2, n1], null)), ALICE, pageOf([n4, n3], "after 3"), "back", [saved(n5)]);
+      // After Back, saved once home had asked: the page is not told of it.
+      const list = withFirstPage(startList(ALICE, pageOf([n2, n1], null)), ALICE, pageOf([n4, n3], "after 3"), "back", []);
       expect(drawn(list, [saved(n5)])).toEqual(["saved here", "note 4", "note 3"]);
+      expect(drawn(withFirstPage(startList(ALICE, pageOf([n2, n1], null)), ALICE, pageOf([n4, n3], "after 3"), "link", [saved(n5)]), [saved(n5)])).toEqual([
+        "saved here",
+        "note 4",
+        "note 3",
+      ]);
       // Also one with an earlier time, when there is no further page it could be on.
       expect(drawn(startList(ALICE, pageOf([n4], null), [saved(n3)]), [saved(n3)])).toEqual(["saved here", "note 4"]);
+    });
+
+    // Review, fix round 3: with the device's clock behind, a row saved while
+    // Back's answer was on its way was taken to be further down, and hidden.
+    it("after Back, goes by whether the server had it when home asked, never by the device's clock", () => {
+      const behind: ListItem = { ...saved(n7), createdAt: "2026-12-05T09:00:00.000Z" };
+      const start = startList(ALICE, pageOf([n2, n1], null));
+      const page = pageOf([n4, n3], "after 3");
+      expect(drawn(withFirstPage(start, ALICE, page, "back", []), [behind])).toEqual(["saved here", "note 4", "note 3"]);
+      // Saved before home asked, and not in the page: further down, or deleted in another tab.
+      expect(drawn(withFirstPage(start, ALICE, page, "back", [saved(n7)]), [saved(n7)])).toEqual(["note 4", "note 3"]);
     });
 
     it("keeps an image that is still uploading at the top, wherever its time would put it", () => {
       const uploading: ListItem = { ...saved(n1), kind: "image", status: "uploading" };
       const list = withFirstPage(startList(ALICE, pageOf([n2], null)), ALICE, pageOf([n4, n3], "after 3"), "back", [uploading]);
       expect(drawn(list, [uploading])).toEqual(["saved here", "note 4", "note 3"]);
+    });
+  });
+
+  // Review, fix round 3: after "Analyze this" on an imported image, the
+  // server counts it in the import row, and the opened row went from under
+  // the person's focus.
+  describe("with the row the person opened", () => {
+    const image: ListItem = { ...n3, kind: "image", title: "Image" };
+
+    it("keeps it in its place after Back when the page leaves it out", () => {
+      const held = startList(ALICE, pageOf([n4, image, n2], null));
+      expect(titles(withFirstPage(held, ALICE, pageOf([n4, n2], null), "back", [], image.id))).toEqual(["note 4", "Image", "note 2"]);
+      expect(titles(withFirstPage(held, ALICE, pageOf([n5, n4], null), "back", [], image.id))).toEqual(["note 5", "note 4", "Image"]);
+      expect(titles(withFirstPage(held, ALICE, pageOf([], null), "back", [], image.id))).toEqual(["Image"]);
+      // Kept among the rows from Show more, as any of those.
+      const more = appendPage(startList(ALICE, pageOf([n5, n4], "after 4")), ALICE, pageOf([image, n2], null));
+      expect(titles(withFirstPage(more, ALICE, pageOf([n6, n5], "after 5"), "back", [], image.id))).toEqual(["note 6", "note 5", "note 4", "Image", "note 2"]);
+    });
+
+    it("lets it go with a link, when another row was opened, or when its place is past the page", () => {
+      const held = startList(ALICE, pageOf([n4, image, n2], null));
+      expect(titles(withFirstPage(held, ALICE, pageOf([n4, n2], null), "link", [], image.id))).toEqual(["note 4", "note 2"]);
+      expect(titles(withFirstPage(held, ALICE, pageOf([n4, n2], null), "back", [], n4.id))).toEqual(["note 4", "note 2"]);
+      expect(titles(withFirstPage(held, ALICE, pageOf([n4, n2], null), "back"))).toEqual(["note 4", "note 2"]);
+      // The list starts over from the newest: the rows between are not known.
+      expect(titles(withFirstPage(held, ALICE, pageOf([n7, n6], "after 6"), "back", [], image.id))).toEqual(["note 7", "note 6"]);
+      // Not another account's.
+      expect(titles(withFirstPage(held, BOB, pageOf([n4, n2], null), "back", [], image.id))).toEqual(["note 4", "note 2"]);
     });
   });
 

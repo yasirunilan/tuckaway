@@ -6,7 +6,8 @@ import type { ListItem, TitleSource } from "./summary";
 // sign-in or a sign-out loads a new document and starts it empty.
 //
 // It holds four things. Which row was opened, so that "Back" can go one step
-// back in history and the list can put focus back on that row. What the item
+// back in history and the list can put focus back on that row, and keep the
+// row when home reads its list again (USE-154). What the item
 // page last saw of an item, so that a row whose item became ready while it
 // was open says so on return. Which items the item page deleted (USE-45). And
 // when the newest page home has drawn was read (USE-154). The last three are
@@ -38,6 +39,11 @@ export function noteOpened(id: string): void {
 /** True when the page at `pathname` was opened from the list in this visit, so the list is one step back. */
 export function openedFromList(pathname: string): boolean {
   return opened !== null && opened.path === pathname;
+}
+
+/** The item last opened from the list in this visit, or null. */
+export function openedItem(): string | null {
+  return opened?.id ?? null;
 }
 
 /** Once: the path of the item that was opened and has now been returned from through history. Otherwise null. */

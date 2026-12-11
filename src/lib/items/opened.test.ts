@@ -10,6 +10,7 @@ import {
   noteSeen,
   noticeShown,
   openedFromList,
+  openedItem,
   replacementPath,
   resetOpened,
   seenFor,
@@ -98,6 +99,19 @@ describe("the row that was opened", () => {
     go(`/items/${ID}`, true);
     expect(openedFromList(`/items/${ID}`)).toBe(true);
     expect(takeReturnFocus()).toBeNull();
+  });
+
+  it("names the item last opened, also once focus has gone back to it (USE-154)", () => {
+    expect(openedItem()).toBeNull();
+    noteOpened(ID);
+    go(`/items/${ID}`, false);
+    go("/", true);
+    takeReturnFocus();
+    expect(openedItem()).toBe(ID);
+    noteOpened(ID2);
+    expect(openedItem()).toBe(ID2);
+    noteOpened("../x");
+    expect(openedItem()).toBe(ID2);
   });
 
   it("listens to history once, however many rows are opened", () => {

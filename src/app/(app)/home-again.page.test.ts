@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
-import { noteDeleted, noteSeen, resetOpened } from "@/lib/items/opened";
+import { noteDeleted, noteOpened, noteSeen, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { startSearch } from "@/lib/search/state";
@@ -13,7 +13,7 @@ import type { SearchItem } from "@/lib/search/types";
 
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
-import { SaveProvider } from "./save-provider";
+import { SaveProvider, useSave } from "./save-provider";
 
 // Home left and shown again (USE-154). The router keeps a page that is left,
 // hidden in <Activity>, and Back shows it without asking the server for
@@ -260,6 +260,44 @@ describe("home shown again by Back", () => {
     noteSeen(OWNER, item(3).id, { status: "pending", title: "Not read yet", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false });
     render(home("visible"));
     expect(titles()[0]).toBe("Item 3");
+  });
+
+  // Review, fix round 3: Back the moment Save was pressed on a correction.
+  it("lays over what the item page sees once the answer has come", async () => {
+    const network = server(firstPage(pageOf([3, 2, 1])));
+    const view = render(home("visible"));
+    noteSeen(OWNER, item(3).id, { status: "ready", title: "Item 3", titleFrom: "note", site: null, notAnalyzed: false, unreadable: false });
+    await leave(view);
+    await back(view);
+    await network.answer();
+    expect(titles()[0]).toBe("Item 3");
+    // The correction's reply lands on the hidden item page.
+    await act(async () => noteSeen(OWNER, item(3).id, { status: "ready", title: "Corrected", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false }));
+    expect(titles()[0]).toBe("Corrected");
+  });
+
+  // Review, fix round 3: after "Analyze this" or "Try again" on an imported
+  // image, the server counts it in the import row and leaves its row out.
+  it("keeps the row that was opened, with focus on it, when the answer leaves it out", async () => {
+    const image = item(2, { kind: "image", title: "Image" });
+    const start = { initial: { items: [item(3), image, item(1)], nextCursor: null } };
+    const network = server(firstPage(pageOf([3, 1]), { importBacklog: { waiting: 1, total: 1, latest: image.createdAt } }));
+    const view = render(home("visible", start));
+    noteOpened(image.id);
+    await leave(view, start);
+    noteSeen(OWNER, image.id, { status: "pending", title: "Image", titleFrom: "kind", site: null, notAnalyzed: false, unreadable: false });
+    // The browser's history step back to home.
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await back(view, start);
+    const row = document.querySelector<HTMLElement>(`main li a[href="/items/${image.id}"]`);
+    expect(row).not.toBeNull();
+    expect(document.activeElement).toBe(row);
+    await network.answer();
+    expect(titles()).toEqual(["Reading 1 imported image", "Item 3", "Image: Image", "Item 1"]);
+    expect(row?.isConnected).toBe(true);
+    expect(document.activeElement).toBe(row);
+    // As the item page saw it last: waiting to be read again.
+    expect(row?.closest("li")?.textContent).toMatch(/Reading/);
   });
 
   it("keeps the open add sheet and what is typed in it", async () => {
@@ -684,6 +722,32 @@ describe("home shown again with an item saved in this visit", () => {
     await settle();
     for (let page = 0; page < 5; page++) await network.answer();
     expect(titles()).toEqual([20, 19, 18, 17, 16, 15, 14, 13, 12, 11].map((n) => `Item ${n}`));
+  });
+
+  // Review, fix round 3: with the device's clock behind, a row saved while
+  // Back's answer was on its way was taken to be further down, and hidden.
+  it("shows first one saved while Back's answer is on its way, whatever the device's clock says", async () => {
+    let save = (_row: ListItem) => {};
+    function Saver() {
+      const { dispatch } = useSave();
+      save = (row) => dispatch({ type: "add", key: 0, item: row, announce: "Saved." });
+      return null;
+    }
+    const initial = { ...INITIAL_SAVE_STATE, owner: OWNER };
+    const drawn = (mode: "visible" | "hidden") =>
+      createElement(SaveProvider, { initial }, createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(ItemList, { ...HOME, ...OLD }))), createElement(Saver));
+    // Reaches the rows held, so it is the only page asked for.
+    const network = server(firstPage({ items: [item(9), item(8), item(2)], nextCursor: "after 2" }));
+    const view = render(drawn("visible"));
+    view.rerender(drawn("hidden"));
+    await settle();
+    view.rerender(drawn("visible"));
+    await settle();
+    // An hour behind the server's clock.
+    await act(async () => save(item(30, { status: "pending", title: "Saved just now", createdAt: "2026-12-05T11:30:00+00:00" })));
+    await network.answer();
+    expect(titles()).toEqual(["Saved just now", "Item 9", "Item 8", "Item 2", "Item 1"]);
+    expect(network.asked).toHaveLength(1);
   });
 
   it("still shows first one that the server has not sent yet, and an image still uploading", async () => {
