@@ -10,7 +10,9 @@ import { describe, expect, it } from "vitest";
 // with "Remote migration versions not found in local migrations directory"
 // and suggested a repair that would mark that migration reverted there, and
 // the command that put the owner's checkout back on main ran only after a
-// push that worked. These hold the note to QA's fix.
+// push that worked. These hold the note to QA's fix. USE-136's migration goes
+// the same way, and its note was found with the same faults, so it is held to
+// the same rules.
 
 const root = process.cwd();
 const readme = readFileSync(path.join(root, "README.md"), "utf8").split("\n");
@@ -52,8 +54,17 @@ function shellBlocks(lines: string[]): string[][] {
   return blocks;
 }
 
-describe("the README's upgrade note for USE-157, the push before the merge", () => {
-  const note = section("### USE-157: the slowest known text's search words take a quarter of the time");
+const NOTES = [
+  { issue: "USE-157", heading: "### USE-157: the slowest known text's search words take a quarter of the time", migration: "20261211100000_search_words_stand_ins.sql" },
+  {
+    issue: "USE-136",
+    heading: "### USE-136: every screen reads encrypted items, and shows \"This item can't be shown\" when one won't decrypt",
+    migration: "20261211105000_sealed_content_columns.sql",
+  },
+];
+
+describe.each(NOTES)("the README's upgrade note for $issue, the push before the merge", ({ heading, migration }) => {
+  const note = section(heading);
   const text = note.join("\n");
 
   it("names only migrations this checkout holds, its own among them", () => {
@@ -61,7 +72,7 @@ describe("the README's upgrade note for USE-157, the push before the merge", () 
     // owner pushes, so the branch must hold it, or db push refuses.
     const migrations = new Set(readdirSync(path.join(root, "supabase", "migrations")));
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toContain("20261211100000_search_words_stand_ins.sql");
+    expect(named).toContain(migration);
     expect(named.filter((file) => !migrations.has(file))).toEqual([]);
   });
 
@@ -78,5 +89,31 @@ describe("the README's upgrade note for USE-157, the push before the merge", () 
     expect(text).toContain("Remote migration versions not found in local migrations directory");
     expect(text).toContain("Run none of the commands it suggests");
     expect(text).toContain("supabase migration repair");
+  });
+});
+
+// Only USE-136's: its push from the branch is still the owner's to do.
+// USE-157's is done, and its note now says how to push from main.
+describe("the README's upgrade note for USE-136, the owner's push still to come", () => {
+  const { heading, migration } = NOTES.find((note) => note.issue === "USE-136")!;
+  const text = section(heading).join("\n");
+
+  it("has the push list exactly its own migration, with the ones before it applied already", () => {
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])].sort();
+    // db push refuses a migration that sorts before the last one applied.
+    expect(named.at(-1)).toBe(migration);
+    for (const before of named.slice(0, -1)) expect(text.slice(0, text.indexOf("were applied there on 11 Dec 2026"))).toContain(before);
+    // Every migration between those and its own would be listed by the push
+    // too, or refused, so there is none.
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.slice(migrations.indexOf(named[0]), migrations.indexOf(migration) + 1)).toEqual(named);
+  });
+
+  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
+    expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/use-136-sealed-reads &&");
+    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`.");
+    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
   });
 });

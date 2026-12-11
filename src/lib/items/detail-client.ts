@@ -69,6 +69,30 @@ export function toDetail(value: unknown): ItemDetail | null {
     // A picture is loaded only from its own item's image route.
     image = { url: safeImageRoute((item.image as { url?: unknown }).url, item.id) };
   }
+  if (item.unreadable === true) {
+    // An item whose content can't be read (USE-136) keeps nothing of its
+    // content, nor the token's label, whatever else the reply holds: the page
+    // shows the fixed state.
+    return {
+      id: item.id,
+      kind: item.kind as ItemDetail["kind"],
+      status: item.status as ItemDetail["status"],
+      createdAt: item.createdAt,
+      skipAi: item.skipAi,
+      title: null,
+      titleChanged: false,
+      tagsChanged: false,
+      url: null,
+      finalUrl: null,
+      note: null,
+      summary: null,
+      tags: [],
+      text: null,
+      tokenLabel: null,
+      image: null,
+      unreadable: true,
+    };
+  }
   return {
     id: item.id,
     kind: item.kind as ItemDetail["kind"],
@@ -86,6 +110,7 @@ export function toDetail(value: unknown): ItemDetail | null {
     text,
     tokenLabel: item.tokenLabel,
     image,
+    unreadable: false,
   };
 }
 

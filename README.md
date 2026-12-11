@@ -309,6 +309,7 @@ Each item, oldest first:
 | `finalUrl` | For a link, the address it led to when the app last read it, after following redirects, when that differs from `url`; otherwise null (USE-57). Chosen by the page, not by you: opening the link yourself may lead somewhere else. Added within version 1 |
 | `note` | The owner's note, or null |
 | `analyze` | False when the item was saved with "Don't analyze" |
+| `unreadable` | True when the item can't be shown in Tuckaway (USE-136). Then `url`, `finalUrl`, `note`, `description` and `edited` are null, and a link is left out of `bookmarks.html`. Added within version 1: an export made before has no such field |
 | `image` | Null for links and notes. For an image: `part` and `bytes` (null when not in the export; `bytes` is the stored file's size when the export started; the exported file's size can differ, and is in `images.json`), `missing` (true when storage had no file when the export was planned) and `leftOut` (true in an export without images). The file and its exported size are in that part's `images.json` |
 | `description` | What the app read from the page or picture, written by an AI model, or null. Untrusted text. `title`, `summary`, `type`, `tags` (a list), `text` (the whole read text, up to 200,000 characters), `model`, `updatedAt`. Always null for an item marked "Don't analyze" |
 | `edited` | What you changed of the title and tags (USE-50), or null when you changed nothing. `title` (your title, shown in place of the AI's), `tagsAdded`, `tagsRemoved` (the AI's tags you removed; null for an item marked "Don't analyze") and `updatedAt`; each is null when you never changed it. `description` stays as the AI wrote it |
@@ -316,7 +317,7 @@ Each item, oldest first:
 - `images/<item id>.<ext>`: each image as it was stored, without location, time or device details, comments or thumbnails (USE-58). The picture itself is not recompressed: the browser cleans each image with the worker's own code before writing it, so even an image the worker has not reached yet is exported clean. The extension comes from the file's own bytes: `jpg`, `png` or `webp`.
 - `images.json`, in each part with images: `{ "part": n, "images": [{ "id", "file", "type", "bytes" }] }`, with each file's exported size.
 - `missing.json`, in a part where images were left out: `{ "part": n, "missing": [item ids] }`: images planned for that part that are not in it, because their files didn't download completely after three tries, or are damaged or not in JPEG, PNG or WebP format, so any location, time or device details in them couldn't be removed. Such a file is never exported as it is. Their items are still in `items.json`.
-- `bookmarks.html`: the links in the Netscape bookmark format that Chrome, Firefox, Safari and Edge import, in one folder named Tuckaway, each at its saved address. The title is your title when you gave one, else the description's title, or the address; the tags are those the item page shows.
+- `bookmarks.html`: the links in the Netscape bookmark format that Chrome, Firefox, Safari and Edge import, in one folder named Tuckaway, each at its saved address. The title is your title when you gave one, else the description's title, or the address; the tags are those the item page shows. It leaves out a link that can't be shown in Tuckaway.
 
 Not in the export: the account id, capture tokens and their hashes or labels, file paths, imports, search text and embeddings, the job queue and worker state, usage counters, settings, and deleted items. Items saved after the export started are not in it, and an image deleted during an export ends up in `missing.json`.
 
@@ -439,7 +440,7 @@ Make the key on your own computer, never on a server, and set it before you depl
    ```
    It should show `k1` and `61` for your account, and nothing that could be read as a key.
 
-If a save then answers with a server error, look in Vercel's logs for one line that starts with `content_key refused:`. It names the fault and never a value: `missing` (no `CONTENT_KEY`), `malformed` (not `k<id>.` and 43 characters, as with a space or line break inside, a cut-off paste or the paper form, an id with a leading zero, such as `k01`, or the whole line `CONTENT_KEY=…` pasted as the value), `check_missing` (no `CONTENT_KEY_CHECK`), `check_failed` (the check value was not made with this key: a typo, another key, or a key changed later), `ids_differ` (the check value belongs to a key with another id) or `made_up_key` (a `k0` key from `pnpm content-key:new --made-up`, which production refuses). While the line says so, nothing is saved and no key is made. Fix the setting from your copy and redeploy. A main key that passes its check but is not the one the accounts' keys were made with (a new key made after losing the old one, together with its own check value) shows instead as the capture log's outcome `account_key` on every save of an account that has a key. Until USE-137 encrypts anything, those keys protect nothing, so the way out is to delete them in the SQL Editor, `delete from account_keys;`, and each account gets a new key at its next save. From USE-137 on, that would make every item unreadable: set the key from your copy instead.
+If a save then answers with a server error, look in Vercel's logs for one line that starts with `content_key refused:`. It names the fault and never a value: `missing` (no `CONTENT_KEY`), `malformed` (not `k<id>.` and 43 characters, as with a space or line break inside, a cut-off paste or the paper form, an id with a leading zero, such as `k01`, or the whole line `CONTENT_KEY=…` pasted as the value), `check_missing` (no `CONTENT_KEY_CHECK`), `check_failed` (the check value was not made with this key: a typo, another key, or a key changed later), `ids_differ` (the check value belongs to a key with another id) or `made_up_key` (a `k0` key from `pnpm content-key:new --made-up`, which production refuses). While the line says so, nothing is saved and no key is made. Fix the setting from your copy and redeploy. A main key that passes its check but is not the one the accounts' keys were made with (a new key made after losing the old one, together with its own check value) shows instead as the capture log's outcome `account_key` on every save of an account that has a key. Until USE-137 encrypts anything, those keys protect nothing, so the way out is to delete them in the SQL Editor, `delete from account_keys;`, and each account gets a new key at its next save. Since USE-136 the app can read encrypted values, but nothing is encrypted before USE-137, so that step still loses nothing. From USE-137 on, that would make every item unreadable: set the key from your copy instead.
 
 To check a copy later against the check value set on Vercel, run `CONTENT_KEY="$(pbpaste)" CONTENT_KEY_CHECK=<check value> pnpm content-key:check` with the key on the clipboard (macOS), then clear the clipboard. It prints only `match` or `no match`. The copy can be the whole line as you stored it, `CONTENT_KEY=k1.…`, or the value alone; the same goes for the check value.
 
@@ -925,6 +926,28 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-136: every screen reads encrypted items, and shows "This item can't be shown" when one won't decrypt
+
+**Only the owner applies `20261211105000_sealed_content_columns.sql` to the hosted project, from the pull request's branch before the merge.** The two migrations before it, `20261211090000_canonical_key_ids.sql` (USE-153, below) and `20261211100000_search_words_stand_ins.sql` (USE-157, below), were applied there on 11 Dec 2026, so this is the only one the push should list. It adds an empty encrypted twin beside each column of saved content, with checks on its shape, and rebuilds `search_items` to return them (see "Reading sealed content" in docs/ARCHITECTURE.md, section 6). Nothing is encrypted yet (USE-137). The new app reads columns the old schema doesn't have, so a merge before the push would make home, search and items answer errors until the push: push first. No Vercel setting is needed.
+
+1. **Push only when the pull request says its branch is up to date with `main`.** The branch must hold every migration the hosted project has, so the team merges `main` into it before asking you.
+2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-136-sealed-reads && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and should list exactly one migration to apply, `20261211105000_sealed_content_columns.sql`. Then answer yes. The running app is not affected: the migration adds empty columns and checks, and `search_items` keeps what that app reads. Each new check reads its table once under a lock: milliseconds at today's size.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+3. **Check it** in SQL Editor. It should show `11`:
+   ```sql
+   select count(*) as sealed_columns from information_schema.columns
+    where table_schema = 'public' and table_name in ('items', 'item_content') and column_name like '%\_sealed';
+   ```
+4. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message. If another note asks you to push in that time, tell the team.
+5. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes.
+6. **After the deploy,** open home and one item, search for a word you know is saved, and start an export and cancel it. Everything shows as before, since nothing is encrypted yet. If a tab was already on the export page, reload it first: a page loaded before the deploy refuses the new records, and its export stops with an error.
 
 ### USE-157: the slowest known text's search words take a quarter of the time
 

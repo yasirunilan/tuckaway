@@ -8,7 +8,7 @@ import { isOwnImagePath } from "@/lib/storage-path";
 import type { OwnImage } from "@/lib/storage/read-own-image";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
-import { loadItem } from "./detail";
+import { loadItemRef } from "./detail";
 import type { Who } from "./detail-handlers";
 import type { ItemsDeps } from "./handlers";
 import { itemLogLine, type ItemLogFields } from "./log";
@@ -171,7 +171,8 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
       return turnedAway;
     }
 
-    const item = await loadItem(who.supabase, who.userId, id);
+    // Its id, kind and file only: a picture opens no content (USE-136).
+    const item = await loadItemRef(who.supabase, who.userId, id);
     if (!item) return refused(404, "not_found");
     const found = { id: item.id, kind: item.kind };
     if (item.kind !== "image") return refused(404, "not_found", "not_an_image_item", found);

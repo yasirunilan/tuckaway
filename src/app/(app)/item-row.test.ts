@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { toListItem, type ItemSource } from "@/lib/items/summary";
+import { toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 
 import { ItemRow, SectionLabel } from "./item-row";
 
@@ -81,5 +81,50 @@ describe("desktop side padding", () => {
     const classes = classesOf(renderToStaticMarkup(createElement(SectionLabel)), "h2");
     expect(classes).toContain("md:px-3");
     expect(classes).not.toContain("md:px-0");
+  });
+});
+
+// docs/DESIGN.md, "This item can't be read (USE-136)".
+describe("a row whose saved content can't be read", () => {
+  beforeEach(() => {
+    links.length = 0;
+  });
+
+  it.each([
+    ["link", "Link"],
+    ["image", "Image"],
+    ["note", "Note"],
+  ] as const)("is the fixed words, its kind and when it was saved, as a link to its page, for a %s", (kind, word) => {
+    const item = unreadableListItem({ id: crypto.randomUUID(), kind, status: "ready", skipAi: false, createdAt: "2026-12-05T11:00:00+00:00" });
+    // In search results too: no reason line.
+    const html = renderToStaticMarkup(createElement(ItemRow, { item, now: NOW, timeZone: "UTC", reason: "Found in your note" }));
+    expect(html).toContain(`<span class="sr-only">${word}: </span>This item can&#x27;t be shown`);
+    expect(html).toContain(`</svg>${word}</span>`);
+    expect(html).toContain('<time dateTime="2026-12-05T11:00:00+00:00">1 hour ago</time>');
+    expect(html).not.toContain("Found in your note");
+    expect(html).not.toContain("<img");
+    expect(links).toEqual([{ href: `/items/${item.id}`, prefetch: false }]);
+  });
+
+  it("draws nothing of the row's content, no status words and no picture, whatever the row carries", () => {
+    const id = crypto.randomUUID();
+    const carried = { ...toListItem(source({ id, title: "made-up title", sourceUrl: "https://made-up.example/", status: "failed", skipAi: true })), unreadable: true, thumbUrl: `/api/items/${id}/image` };
+    for (const status of ["failed", "pending", "ready"] as const) {
+      const html = renderToStaticMarkup(createElement(ItemRow, { item: { ...carried, status, notAnalyzed: true }, now: NOW, timeZone: "UTC" }));
+      expect(html).not.toContain("made-up");
+      expect(html).not.toMatch(/Couldn|Reading this|Not analyzed|<img/);
+      expect(html).toContain("This item can&#x27;t be shown");
+    }
+  });
+
+  // The words are the app's: in its sans at `body-sm`, weight 500, `muted`,
+  // never in the serif of saved titles, and never cut at two lines, so at
+  // 200% text they wrap whole and the row grows (USE-136 design review).
+  it.each(["link", "image", "note"] as const)("draws the words in the app's type, never a saved title's, and never cuts them, for a %s", (kind) => {
+    const item = unreadableListItem({ id: crypto.randomUUID(), kind, status: "ready", skipAi: false, createdAt: "2026-12-05T11:00:00+00:00" });
+    const html = renderToStaticMarkup(createElement(ItemRow, { item, now: NOW, timeZone: "UTC" }));
+    const line = /<p class="([^"]*)"><a [^>]*><span class="sr-only">/.exec(html);
+    expect(line?.[1].split(" ").sort()).toEqual(["font-medium", "text-body-sm", "text-muted"]);
+    expect(html).not.toMatch(/font-serif|text-title|line-clamp/);
   });
 });

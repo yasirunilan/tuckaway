@@ -14,6 +14,7 @@ import {
   shortDay,
   size,
   sizeOf,
+  unreadableLine,
 } from "./copy";
 import { README_TEXT } from "./format";
 import { itemsJson, partFileName } from "./format";
@@ -86,7 +87,7 @@ describe("the export's own words and names", () => {
   });
 
   it("writes items.json as one valid document, a piece per item", () => {
-    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, finalUrl: null, note: "a \"quoted\"\nnote", analyze: true, image: null, description: null, edited: null } as const;
+    const record = { id: ITEM, kind: "note", status: "ready", createdAt: "x", updatedAt: "x", url: null, finalUrl: null, note: "a \"quoted\"\nnote", analyze: true, unreadable: false, image: null, description: null, edited: null } as const;
     const pieces = itemsJson({ exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true }, [record, record]);
     expect(pieces).toHaveLength(4);
     expect(JSON.parse(pieces.join(""))).toEqual({ format: "tuckaway-export", version: 1, exportedAt: "2026-12-06T12:00:00.000Z", parts: 1, imagesIncluded: true, items: [record, record] });
@@ -137,6 +138,33 @@ describe("the words for images left out of an export (USE-58)", () => {
     expect(finishedAnnouncement(0)).toBe("Export finished.");
     expect(finishedAnnouncement(1)).toBe("Export finished. 1 image couldn't be included.");
     expect(finishedAnnouncement(5)).toBe("Export finished. 5 images couldn't be included.");
+  });
+
+  // docs/DESIGN.md, "This item can't be read (USE-136)", section 3: the words are exact.
+  it("announces, then says at Done, how many items can't be shown, never which (USE-136)", () => {
+    expect(finishedAnnouncement(0, 0)).toBe("Export finished.");
+    expect(finishedAnnouncement(0, 1)).toBe("Export finished. 1 item can't be shown, and is marked as unreadable.");
+    expect(finishedAnnouncement(0, 5)).toBe("Export finished. 5 items can't be shown, and are marked as unreadable.");
+    expect(finishedAnnouncement(4, 2)).toBe("Export finished. 4 images couldn't be included. 2 items can't be shown, and are marked as unreadable.");
+    expect(finishedAnnouncement(0, 1200)).toBe("Export finished. 1,200 items can't be shown, and are marked as unreadable.");
+    expect(unreadableLine(1)).toBe("1 item can't be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for it. In items.json it's marked as unreadable.");
+    expect(unreadableLine(2)).toBe("2 items can't be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for them. In items.json they're marked as unreadable.");
+    expect(unreadableLine(1200)).toBe("1,200 items can't be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for them. In items.json they're marked as unreadable.");
+  });
+
+  it("tells a reader of README.txt what an item that can't be shown holds, and that bookmarks.html leaves it out (USE-136)", () => {
+    expect(README_TEXT).toContain(
+      [
+        '  analyze      false when it was saved with "Don\'t analyze"',
+        "  unreadable   true when the item can't be shown in Tuckaway. Then url,",
+        "               finalUrl, note, description and edited are null, and a",
+        "               link is left out of bookmarks.html. Added within version 1:",
+        "               an export made before it was added has no such field",
+        "  image        null for links and notes.",
+      ].join("\n"),
+    );
+    expect(README_TEXT).toContain("named Tuckaway. A link that can't be shown in Tuckaway isn't in it.");
+    expect(README_TEXT).not.toContain("can't be read");
   });
 
   it("tells a reader of README.txt what the images are, and why one may be left out", () => {

@@ -28,6 +28,7 @@ function browser(session: string | null, script: Script = { search: [{ data: [ro
     takeRequest: allowEveryRequest,
     meaning: () => ({ state: "off" }),
     log: createSearchLogger(() => {}),
+    writeLine: () => {},
     now: Date.now,
     defer: () => {},
   };
@@ -79,7 +80,7 @@ describe("fetchSearch", () => {
     const result = await fetchSearch(fetcher, QUERY, ALICE, never);
     expect(result).toEqual({
       more: false,
-      items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, titleFrom: "link", match: { in: ["link"], meaning: true } }],
+      items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, titleFrom: "link", match: { in: ["link"], meaning: true } }],
     });
   });
 

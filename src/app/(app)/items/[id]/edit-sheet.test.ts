@@ -46,6 +46,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     text: null,
     tokenLabel: null,
     image: null,
+    unreadable: false,
     ...change,
   };
 }

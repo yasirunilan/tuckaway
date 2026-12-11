@@ -21,6 +21,7 @@ export const searchDeps: SearchDeps = {
   takeRequest: takeSessionRequest,
   meaning: () => meaningFromEnv(),
   log: createSearchLogger(),
+  writeLine: (line) => console.log(line),
   now: Date.now,
   // A request that failed because the session ended answers "signed out", not 500.
   sessionEnded: cookieSessionEnded,

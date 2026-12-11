@@ -6,7 +6,9 @@ import type { BudgetSettings } from "@/lib/ai/budget";
 import { readOwnBudget } from "@/lib/budget/status";
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
 import { imageUrlOf } from "@/lib/items/image-url";
-import { displayTitle, toListItem, type ItemSource } from "@/lib/items/summary";
+import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "@/lib/items/sealed-read";
+import { displayTitle, toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
+import { KeyStoreError } from "@/lib/keys/session";
 
 import type { SearchSettings } from "./config";
 import { MATCH_FIELDS, RESULT_LIMIT, type MatchField, type SearchItem, type SearchPage } from "./types";
@@ -81,12 +83,25 @@ const rowSchema = z.object({
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
   source_url: z.string().nullable(),
+  // As much of a readable note as a row can show: its first 1,200 characters.
   user_note: z.string().nullable(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
-  title: z.string().nullable(),
   matched: z.array(z.string()),
+  // USE-136: the sealed values, and the two titles apart, so the title is
+  // picked here once each is open. The function's `title`, the two already
+  // picked, is for the deployment before this one, and is not read. A
+  // sealed note comes whole, and only for a note. Every one must be there,
+  // null or not: a database without USE-136's migration answers its old ten
+  // columns, and the search then fails, as home and the item page do there,
+  // where otherwise every row would quietly lose its title.
+  source_url_sealed: z.string().nullable(),
+  user_note_sealed: z.string().nullable(),
+  owner_title: z.string().nullable(),
+  owner_title_sealed: z.string().nullable(),
+  ai_title: z.string().nullable(),
+  title_sealed: z.string().nullable(),
 });
 
 type Row = z.infer<typeof rowSchema>;
@@ -224,25 +239,42 @@ async function callSearch(supabase: SupabaseClient, query: string, vector: Embed
   }
 }
 
-function toSearchItem(row: Row, thumbUrl: string | null): SearchItem {
+/**
+ * One result as the list shows it, its fields each in their one form, as on
+ * home (src/lib/items/list.ts): the two titles, a link's address and a
+ * note's text. A row whose fields can't be read becomes the fixed state,
+ * which still says why it matched for the screen to leave unsaid.
+ */
+async function toSearchItem(row: Row, userId: string, key: ReadKey, writeLine: (line: string) => void): Promise<SearchItem> {
+  const match = {
+    in: MATCH_FIELDS.filter((field: MatchField) => row.matched.includes(field)),
+    meaning: row.matched.includes("meaning"),
+  };
+  const opened = await openFields(
+    row.id,
+    {
+      ownerTitle: { field: "item_content.owner_title", readable: row.owner_title, sealed: row.owner_title_sealed },
+      title: { field: "item_content.title", readable: row.ai_title, sealed: row.title_sealed },
+      sourceUrl: { field: "items.source_url", readable: row.kind === "link" ? row.source_url : null, sealed: row.kind === "link" ? row.source_url_sealed : null },
+      note: { field: "items.user_note", readable: row.kind === "note" ? row.user_note : null, sealed: row.kind === "note" ? row.user_note_sealed : null },
+    },
+    key,
+    writeLine,
+  );
+  if (isUnreadable(opened)) return { ...unreadableListItem({ id: row.id, kind: row.kind, status: row.status, skipAi: row.skip_ai, createdAt: row.created_at }), titleFrom: "kind", match };
   const source: ItemSource = {
     id: row.id,
     kind: row.kind,
     status: row.status,
-    sourceUrl: row.source_url,
-    note: row.user_note,
+    sourceUrl: opened.sourceUrl,
+    note: opened.note,
     skipAi: row.skip_ai,
     createdAt: row.created_at,
-    title: row.title,
+    // The owner's title when they gave one (USE-50).
+    title: opened.ownerTitle ?? opened.title,
   };
-  return {
-    ...toListItem(source, thumbUrl),
-    titleFrom: displayTitle(source).from,
-    match: {
-      in: MATCH_FIELDS.filter((field: MatchField) => row.matched.includes(field)),
-      meaning: row.matched.includes("meaning"),
-    },
-  };
+  // A picture is shown through the app's own image route; storage is not asked.
+  return { ...toListItem(source, imageUrlOf(userId, row)), titleFrom: displayTitle(source).from, match };
 }
 
 export type SearchOptions = {
@@ -257,6 +289,8 @@ export type SearchOptions = {
    * once per search; the promise never rejects.
    */
   defer(counting: Promise<"ok" | "failed">): void;
+  /** Writes the line for a row that can't be read (src/lib/items/unreadable.ts), which is not a search line. */
+  writeLine(line: string): void;
 };
 
 /** The meaning half is on and the daily embed cap is above 0: only then does a search read the counter and the ceiling. */
@@ -342,8 +376,16 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
   const counted = counting ? await counting : deferred ? "deferred" : null;
   if (!rows) throw new SearchBackendError();
 
-  const shown = rows.slice(0, RESULT_LIMIT);
-  // A picture is shown through the app's own image route; storage is not asked.
-  const items = shown.map((row) => toSearchItem(row, imageUrlOf(userId, row)));
+  // The account's key is read only if a row holds a sealed value, once for
+  // the search. A key that can't be read fails the search, never turns it
+  // into keyword-only or into the fixed state.
+  const key = readKeyOnce(supabase, userId);
+  const items: SearchItem[] = [];
+  try {
+    for (const row of rows.slice(0, RESULT_LIMIT)) items.push(await toSearchItem(row, userId, key, options.writeLine));
+  } catch (error) {
+    if (error instanceof KeyStoreError) throw new SearchBackendError();
+    throw error;
+  }
   return { page: { items, more: rows.length > RESULT_LIMIT }, embed, counted };
 }

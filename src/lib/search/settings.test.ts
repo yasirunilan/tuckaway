@@ -155,7 +155,7 @@ describe("the meaning half, from settings", () => {
           }
         : meaning;
     const { client } = stubClient({ usage: { data: [], error: null } });
-    await searchItems(client, "11111111-1111-4111-8111-111111111111", "car", { meaning: counted, today: "2026-12-06", defer() {} });
+    await searchItems(client, "11111111-1111-4111-8111-111111111111", "car", { meaning: counted, today: "2026-12-06", defer() {}, writeLine() {} });
     expect(asked > 0).toBe(searchSendsQueries(env));
   });
 });

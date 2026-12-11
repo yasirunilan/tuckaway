@@ -4,9 +4,10 @@ import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { refusedRequest } from "@/lib/limits/requests";
 
-import { loadItem, readTextOf, toItemDetail, type StoredItem } from "./detail";
+import { loadItem, openItem, readTextOf, toItemDetail, unreadableItemDetail, type StoredItem } from "./detail";
 import type { ItemsDeps } from "./handlers";
 import { itemLogLine, type ItemLogFields } from "./log";
+import { isUnreadable, readKeyOnce } from "./sealed-read";
 
 // The two data endpoints behind the item page. Each reads with the caller's own
 // session, so row-level security decides whether the item exists for them.
@@ -144,7 +145,8 @@ export async function check(
 }
 
 type Found = { who: Who; item: StoredItem };
-type Answer = { body: Record<string, unknown> } | Refused;
+/** `outcome`: what the log says of a reply that is not plainly `ok`. */
+type Answer = { body: Record<string, unknown>; outcome?: string } | Refused;
 
 /** The shared shape of the two handlers: check, count, read the one item, answer, and write one log line. */
 async function handle(
@@ -196,7 +198,7 @@ async function handleOnce(
       log({ itemId: item.id, kind: item.kind, outcome: result.outcome ?? result.code });
       return refuse(result.status, result.code);
     }
-    log({ itemId: item.id, kind: item.kind, outcome: "ok" });
+    log({ itemId: item.id, kind: item.kind, outcome: result.outcome ?? "ok" });
     // `owner` lets the page check, once more, that the reply is for the
     // account it is showing. It is the caller's own id and nothing else.
     return Response.json({ ...result.body, owner: checked.who.userId }, { status: 200, headers: NO_STORE });
@@ -207,12 +209,28 @@ async function handleOnce(
   }
 }
 
-/** `GET /api/items/[id]`: one item of the signed-in user's, as the item page shows it. */
+/**
+ * `GET /api/items/[id]`: one item of the signed-in user's, as the item page
+ * shows it. An item whose content can't be read is answered as the fixed
+ * state (USE-136), and logged `unreadable` beside its own content line.
+ */
 export function handleItemDetail(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
-  return handle(request, id, deps, "GET", "detail", ({ who, item }) => ({ body: { item: toItemDetail(item, who.userId) } }));
+  return handle(request, id, deps, "GET", "detail", async ({ who, item }) => {
+    const opened = await openItem(item, readKeyOnce(who.supabase, who.userId), deps.log);
+    if (isUnreadable(opened)) return { body: { item: unreadableItemDetail(item) }, outcome: "unreadable" };
+    return { body: { item: toItemDetail(opened, who.userId) } };
+  });
 }
 
-/** `GET /api/items/[id]/text`: the whole read text of one item, for "Show all". Null when it has none. */
+/**
+ * `GET /api/items/[id]/text`: the whole read text of one item, for "Show
+ * all". Null when it has none, and for an item that can't be read: the page
+ * never asks for that one's.
+ */
 export function handleItemText(request: Request, id: unknown, deps: ItemDetailDeps): Promise<Response> {
-  return handle(request, id, deps, "GET", "text", ({ item }) => ({ body: { text: readTextOf(item) } }));
+  return handle(request, id, deps, "GET", "text", async ({ who, item }) => {
+    const opened = await openItem(item, readKeyOnce(who.supabase, who.userId), deps.log);
+    if (isUnreadable(opened)) return { body: { text: null }, outcome: "unreadable" };
+    return { body: { text: readTextOf(opened) } };
+  });
 }

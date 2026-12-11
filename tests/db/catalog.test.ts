@@ -111,9 +111,62 @@ describe("every table, including ones added in future", () => {
     expect({ ...mark }).toEqual({ update: false, insert: true });
   });
 
-  it("keeps the owner's title and tag rules as table checks, run by functions only the service role may call (USE-50)", async () => {
+  // USE-136, decision 125: written from USE-137. No grant names them: the
+  // column grants pinned above are unchanged, so no API role writes them.
+  it("gives every content column a sealed bytea twin with no default, held to its shape and to one form at a time (USE-136)", async () => {
+    const SIZES: Record<string, Record<string, number>> = {
+      item_content: { extracted_text: 800029, item_type: 229, owner_tags_added: 1690, owner_tags_removed: 9750, owner_title: 829, summary: 16029, tags: 4890, title: 2029 },
+      items: { final_url: 2077, source_url: 8221, user_note: 40029 },
+    };
+    const columns = await sql`
+      select table_name, column_name, data_type, is_nullable, column_default from information_schema.columns
+      where table_schema = 'public' and table_name in ('items', 'item_content') and column_name like '%\\_sealed' order by 1, 2`;
+    expect(columns.map((row) => ({ ...row }))).toEqual(
+      Object.entries(SIZES).flatMap(([table, sizes]) =>
+        Object.keys(sizes).map((column) => ({ table_name: table, column_name: `${column}_sealed`, data_type: "bytea", is_nullable: "YES", column_default: null })),
+      ),
+    );
+    const shape = (column: string, most: number) =>
+      column === "final_url"
+        ? `CHECK (((${column}_sealed IS NULL) OR ((kind = 'link'::text) AND ((octet_length(${column}_sealed) >= 29) AND (octet_length(${column}_sealed) <= ${most})) AND (SUBSTRING(${column}_sealed FROM 1 FOR 1) = '\\x01'::bytea))))`
+        : `CHECK (((${column}_sealed IS NULL) OR (((octet_length(${column}_sealed) >= 29) AND (octet_length(${column}_sealed) <= ${most})) AND (SUBSTRING(${column}_sealed FROM 1 FOR 1) = '\\x01'::bytea))))`;
+    const oneForm = (column: string) => (column === "tags" ? "CHECK (((cardinality(tags) = 0) OR (tags_sealed IS NULL)))" : `CHECK ((num_nonnulls(${column}, ${column}_sealed) <= 1))`);
     const checks = await sql`
-      select conname from pg_constraint where conrelid = 'public.item_content'::regclass and conname like 'item_content_owner_%' order by 1`;
+      select conrelid::regclass::text as table_name, conname, pg_get_constraintdef(oid) as definition from pg_constraint
+      where contype = 'c' and conrelid in ('public.items'::regclass, 'public.item_content'::regclass) and (conname like '%\\_sealed\\_shape' or conname like '%\\_one\\_form')
+      order by 1, 2`;
+    expect(checks.map((row) => ({ ...row }))).toEqual(
+      Object.entries(SIZES).flatMap(([table, sizes]) =>
+        Object.entries(sizes)
+          .flatMap(([column, most]) => [
+            { table_name: table, conname: `${table}_${column}_one_form`, definition: oneForm(column) },
+            { table_name: table, conname: `${table}_${column}_sealed_shape`, definition: shape(column, most) },
+          ])
+          .sort((one, two) => (one.conname < two.conname ? -1 : 1)),
+      ),
+    );
+    expect(checks).toHaveLength(22);
+    const [payload] = await sql`select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.items'::regclass and conname = 'items_kind_has_payload'`;
+    expect(payload.definition).toBe(
+      "CHECK ((((kind = 'link'::text) AND (num_nonnulls(source_url, source_url_sealed) = 1)) OR ((kind = 'image'::text) AND (file_path IS NOT NULL)) OR ((kind = 'note'::text) AND (num_nonnulls(user_note, user_note_sealed) = 1))))",
+    );
+  });
+
+  it("has search_items return the sealed values and the two titles after its ten earlier columns (USE-136)", async () => {
+    const [row] = await sql`
+      select pg_get_function_result(p.oid) as result from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'search_items'`;
+    expect(row.result).toBe(
+      "TABLE(id uuid, kind text, status text, source_url text, user_note text, skip_ai boolean, created_at timestamp with time zone, file_path text, title text, matched text[], " +
+        "source_url_sealed bytea, user_note_sealed bytea, owner_title text, owner_title_sealed bytea, ai_title text, title_sealed bytea)",
+    );
+  });
+
+  it("keeps the owner's title and tag rules as table checks, run by functions only the service role may call (USE-50)", async () => {
+    // The sealed twins' shape and one-form checks (USE-136) are pinned on their own above.
+    const checks = await sql`
+      select conname from pg_constraint where conrelid = 'public.item_content'::regclass and conname like 'item_content_owner_%'
+        and conname not like '%\\_sealed\\_shape' and conname not like '%\\_one\\_form' order by 1`;
     expect(checks.map((row) => row.conname)).toEqual(["item_content_owner_tags_added_are_plain", "item_content_owner_tags_apart", "item_content_owner_tags_removed_bounded", "item_content_owner_title_is_plain"]);
     const rules = await sql`
       select p.proname as name, p.provolatile = 'i' as immutable, p.prosecdef as definer,

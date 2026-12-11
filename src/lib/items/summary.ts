@@ -18,6 +18,11 @@ export type ListItem = {
   notAnalyzed: boolean;
   createdAt: string;
   thumbUrl: string | null;
+  /**
+   * Its saved content can't be read (USE-136): the row shows one fixed state
+   * and its kind and date, and `title`, `site` and `thumbUrl` are empty.
+   */
+  unreadable: boolean;
 };
 
 /** One page of the list. `nextCursor` is null on the last page. */
@@ -75,6 +80,35 @@ export function toListItem(source: ItemSource, thumbUrl: string | null = null): 
     notAnalyzed: source.skipAi && source.status === "ready",
     createdAt: source.createdAt,
     thumbUrl: source.kind === "note" ? null : thumbUrl,
+    unreadable: false,
+  };
+}
+
+/**
+ * What every screen says of an item whose saved content can't be read: the
+ * row, the item page's heading and the delete sheet's title line
+ * (docs/DESIGN.md, "This item can't be read (USE-136)"). "Shown", not
+ * "read": in the app, "read" is the AI reading an item, and a failed item
+ * already says "This can't be read…". Never why.
+ */
+export const UNREADABLE_TITLE = "This item can't be shown";
+
+/**
+ * The row of an item whose saved content can't be read (USE-136). It keeps
+ * what is not content: the id, the kind, the status and when it was saved.
+ * Nothing saved, no address and no picture.
+ */
+export function unreadableListItem(source: Pick<ItemSource, "id" | "kind" | "status" | "skipAi" | "createdAt">): ListItem {
+  return {
+    id: source.id,
+    kind: source.kind,
+    status: source.status,
+    title: "",
+    site: null,
+    notAnalyzed: source.skipAi && source.status === "ready",
+    createdAt: source.createdAt,
+    thumbUrl: null,
+    unreadable: true,
   };
 }
 

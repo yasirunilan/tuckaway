@@ -50,9 +50,10 @@ export type RunDeps = {
 /**
  * What has been handed to the browser's downloads so far. `failed`: images
  * that could not be downloaded. `notClean`: images whose files cannot be
- * cleaned, so are not exported (USE-58).
+ * cleaned, so are not exported (USE-58). `unreadable`: items in items.json
+ * whose saved content can't be read, so they are there without it (USE-136).
  */
-export type Sent = { parts: number; images: number; failed: number; notClean: number; bytes: number };
+export type Sent = { parts: number; images: number; failed: number; notClean: number; bytes: number; unreadable: number };
 /** This part, while it is built. Images and bytes are counted at their planned sizes. */
 export type PartCounts = { images: number; imagesTotal: number; bytes: number; bytesTotal: number; failed: number };
 /** A built part, held until it is let go. `name` is the export's own file name, nothing more. */
@@ -98,7 +99,7 @@ class Stop extends Error {
   }
 }
 
-const NO_SENT: Sent = { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0 };
+const NO_SENT: Sent = { parts: 0, images: 0, failed: 0, notClean: 0, bytes: 0, unreadable: 0 };
 
 export type ExportRun = {
   get(): ExportState;
@@ -517,6 +518,8 @@ export function createExportRun(deps: RunDeps): ExportRun {
         failed: run.sent.failed + failedIds.length,
         notClean: run.sent.notClean + notCleanIds.length,
         bytes: run.sent.bytes + built.bytesTotal,
+        // items.json travels in part 1 only.
+        unreadable: run.sent.unreadable + (run.part === 1 && records ? records.filter((row) => row.unreadable).length : 0),
       };
       if (run.part === 1) records = null;
       const last = !run.withImages || run.part >= run.plan.parts.length;

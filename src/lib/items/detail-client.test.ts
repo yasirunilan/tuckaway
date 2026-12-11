@@ -25,6 +25,7 @@ const sent = (change: Record<string, unknown> = {}) => ({
   text: { start: "x", more: false },
   tokenLabel: null,
   image: null,
+  unreadable: false,
   ...change,
 });
 
@@ -88,6 +89,13 @@ describe.each(CALLS)("%s", (_name, method, path, call, good) => {
 describe("fetchItem", () => {
   it("refuses an item other than the one asked for", async () => {
     expect(await fetchItem(reply({ item: sent({ id: OTHER }), owner: USER }), ID, USER)).toBe("failed");
+  });
+
+  it("keeps nothing of an item that can't be read, whatever the reply holds (USE-136)", async () => {
+    const carried = sent({ unreadable: true, title: "made-up", titleChanged: true, tagsChanged: true, note: "made-up", summary: "made-up", tags: ["made-up"], text: { start: "made-up", more: true }, finalUrl: "https://made-up.example/", tokenLabel: "made-up", image: { url: ROUTE } });
+    const item = await fetchItem(reply({ item: carried, owner: USER }), ID, USER);
+    expect(item).toEqual({ ...sent(), title: null, url: null, tags: [], text: null, unreadable: true });
+    expect(JSON.stringify(item)).not.toContain("made-up");
   });
 
   it("returns the item field by field, dropping anything else in the reply", async () => {
