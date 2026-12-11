@@ -8,7 +8,8 @@ import { safeImageRoute } from "./image-url";
 import type { ItemsPage, ListItem } from "./summary";
 
 // "Show more", and home shown again (USE-154), from the browser. The reply is
-// checked field by field before it reaches the list, so the list only ever holds the shapes it draws.
+// checked field by field before it reaches the list, so the list only ever
+// holds the shapes it draws.
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
