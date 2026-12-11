@@ -94,12 +94,12 @@ export async function deleteItems(ids: string[]) {
   }
 }
 
-export type Hit = { id: string; kind: string; status: string; source_url: string | null; user_note: string | null; title: string | null; matched: string[] };
+export type Hit = { id: string; kind: string; status: string; source_url: string | null; user_note: string | null; title: string | null; ai_title: string | null; matched: string[] };
 
 /** What the app passes when no embedding model is set. */
 export const KEYWORD_ONLY = { p_embedding: null, p_embedding_model: null, p_min_similarity: 0.35, p_limit: 51, p_strong_similarity: null };
 
-/** Call the search function through the database API, as `client`. */
+/** Call today's search function through the database API, as `client`. */
 export async function search(client: SupabaseClient, query: unknown, args: Record<string, unknown> = {}) {
   const result = await client.rpc("search_items", { p_query: query, ...KEYWORD_ONLY, ...args });
   return { rows: (result.data ?? []) as Hit[], error: result.error };

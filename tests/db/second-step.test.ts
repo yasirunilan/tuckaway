@@ -168,6 +168,8 @@ async function reach(client: SupabaseClient, token: string, own: TestUser, other
   }
   const fresh = randomUUID();
   met.search_items = code(await client.rpc("search_items", { p_query: "title", p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_limit: 5 }), "ok");
+  const none = { p_title: [], p_about: [], p_text: [], p_note: [], p_link: [] };
+  met.search_sealed_items = code(await client.rpc("search_sealed_items", { ...none, p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_strong_similarity: null, p_limit: 5 }), "ok");
   met.retry_item = code(await client.rpc("retry_item", { p_item_id: fresh }), "ok");
   met.analyze_item = code(await client.rpc("analyze_item", { p_item_id: fresh }), "ok");
   met.correct_item = code(await client.rpc("correct_item", { p_item_id: fresh, p_title: "A title", p_tags_added: null, p_tags_removed: null }), "ok");

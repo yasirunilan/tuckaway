@@ -67,6 +67,8 @@ async function reach(client: SupabaseClient, user: TestUser) {
   const fresh = randomUUID();
   const items = await client.from("items").select("id").eq("user_id", user.id);
   const search = await client.rpc("search_items", { p_query: "title", p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_limit: 5 });
+  const none = { p_title: [], p_about: [], p_text: [], p_note: [], p_link: [] };
+  const sealedSearch = await client.rpc("search_sealed_items", { ...none, p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_strong_similarity: null, p_limit: 5 });
   const retry = await client.rpc("retry_item", { p_item_id: fresh });
   const analyze = await client.rpc("analyze_item", { p_item_id: fresh });
   const correct = await client.rpc("correct_item", { p_item_id: fresh, p_title: "A title", p_tags_added: null, p_tags_removed: null });
@@ -85,6 +87,7 @@ async function reach(client: SupabaseClient, user: TestUser) {
   return {
     items: items.error?.code ?? `rows ${items.data?.length}`,
     search: search.error?.code ?? "ok",
+    sealedSearch: sealedSearch.error?.code ?? "ok",
     retry: retry.error?.code ?? "ok",
     analyze: analyze.error?.code ?? "ok",
     correct: correct.error?.code ?? "ok",
@@ -97,8 +100,8 @@ async function reach(client: SupabaseClient, user: TestUser) {
   };
 }
 
-const REFUSED = { items: "session_ended", search: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", info: "error", upload: "error" };
-const SERVED = { items: "rows 2", search: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", info: "ok", upload: "ok" };
+const REFUSED = { items: "session_ended", search: "session_ended", sealedSearch: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", info: "error", upload: "error" };
+const SERVED = { items: "rows 2", search: "ok", sealedSearch: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", info: "ok", upload: "ok" };
 
 function pageRequest(path: string, jar: Jar): NextRequest {
   return new NextRequest(`${SITE}${path}`, { headers: { cookie: cookieHeader(jar) } });

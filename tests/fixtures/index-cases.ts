@@ -2,8 +2,10 @@
 // Postgres's parser slow, made-up prose in several scripts, and the rules'
 // numbers and characters. tests/db/search-words.test.ts stores them through
 // the app's own paths and compares private.search_words with to_tsvector.
-// USE-138 reuses them to compare the app's twin of the rules with the
-// function. Every text is made up.
+// tests/db/words-parity.test.ts compares the app's twin of the rules
+// (src/lib/search/words/pieces.ts) with the function on them. Every text is
+// made up. The units, RULE_TEXTS and the prose are frozen: they feed the "search" set of
+// src/lib/search/words/version.test.ts, so new ones go in a list of their own.
 
 import { readFileSync } from "node:fs";
 
@@ -57,6 +59,20 @@ export const INDEX_UNITS: readonly string[] = [
   "a1@".repeat(83) + "<!-- ",
   "e1@".repeat(83) + "<!-- ",
   "1e@".repeat(82) + "<!--<!-- ",
+];
+
+/** Texts whose words change when one of the rules below is left out. */
+export const RULE_TEXTS: readonly string[] = [
+  // The space between "@" and "<": without it, the stretch is cut elsewhere.
+  "a".repeat(200) + "@<" + "b".repeat(100),
+  // The stretches.
+  "a".repeat(600),
+  // The pieces' length: a literal <style> hides the words after it, to the end of its piece.
+  "<style> " + "word ".repeat(300) + "hidden " + "word ".repeat(150) + "kept",
+  // The space before a later piece: this one starts at "./configure", which Postgres reads as "/configure".
+  "word ".repeat(409) + "./configure",
+  // USE-157's one difference: all six stand-ins come after a "/", so each "@" of the link but the last reads "$".
+  "app/[slug]/page.tsx app/(shop)/cart routes/$id.tsx src/**/*.ts https://social.example/@kim@example.org",
 ];
 
 /**
