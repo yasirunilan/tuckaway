@@ -4,7 +4,8 @@ import { openAccountKey, sealedFromDatabase } from "@/lib/crypto";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
 import { asBytea, fingerprintOf, madeUpAccountKey, openContent, sealContent, sealTags, wrapAccountKey } from "../../../tests/sealed";
-import { openOwnerValues, sealDescription, shownWords } from "./sealed";
+import { EnrichError } from "./errors";
+import { openItem, openOwnerValues, sealDescription, shownWords } from "./sealed";
 
 // What a description is stored as (USE-137), checked against the tests' own
 // copy of the sealed format and the fingerprints (tests/sealed.ts).
@@ -59,6 +60,33 @@ describe("sealDescription", () => {
     expect(sealed.p_own_words).not.toContain(word("n", "lantern", other));
     // An image with no note and no address has words of its own all the same: none.
     expect(sealDescription(ITEM, content({ item: { userNote: null, sourceUrl: null }, finalUrl: null })).p_own_words).toEqual([]);
+  });
+});
+
+describe("openItem", () => {
+  const item = { id: ITEM, userId: USER, kind: "link" as const, sourceUrl: null, filePath: null, userNote: null, skipAi: false };
+  const sealed = (field: string, value: string, owner = account, id = ITEM) => asBytea(sealContent(owner, field, id, value));
+
+  it("opens a sealed link and note, each for its own field and the item", async () => {
+    const opened = await openItem(key, { ...item, sourceUrlSealed: sealed("items.source_url", "https://saved.example/"), userNoteSealed: sealed("items.user_note", "lantern") });
+    expect(opened).toMatchObject({ sourceUrl: "https://saved.example/", userNote: "lantern" });
+  });
+
+  it("passes on an item saved readable, and one with neither, as it is", async () => {
+    expect(await openItem(key, { ...item, sourceUrl: "https://saved.example/", userNote: "lantern" })).toMatchObject({ sourceUrl: "https://saved.example/", userNote: "lantern" });
+    expect(await openItem(key, { ...item, kind: "image", filePath: `${USER}/${ITEM}.png` })).toMatchObject({ sourceUrl: null, userNote: null, filePath: `${USER}/${ITEM}.png` });
+  });
+
+  it.each([
+    ["another account's key", { userNoteSealed: sealed("items.user_note", "x", other) }],
+    ["another item's", { sourceUrlSealed: sealed("items.source_url", "https://saved.example/", account, "44444444-4444-4444-8444-444444444444") }],
+    ["a note sealed as the link", { sourceUrlSealed: sealed("items.user_note", "https://saved.example/") }],
+    ["bytes that are not the database's form", { userNoteSealed: "lantern" }],
+  ])("fails the job for good, as unreadable, for %s", async (_name, change) => {
+    const failure = await openItem(key, { ...item, ...change }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(EnrichError);
+    expect(failure).toMatchObject({ code: "unreadable", retryable: false });
+    expect((failure as EnrichError).release).toBeUndefined();
   });
 });
 

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import postgres from "postgres";
 import { inject } from "vitest";
 
@@ -91,6 +93,21 @@ export async function claim(overrides: Partial<Record<"p_limit" | "p_global_max"
 
 /** Bytes of a sealed value's shape, which no key opens: for tests of the queue, which never look inside. */
 export const SEALED_SHAPE = `\\x01${"00".repeat(28)}`;
+
+/** `capture_with_token`'s arguments: a note in the shape it is stored in, unless `change` says otherwise. */
+export const tokenSaveArgs = (tokenHash: string, change: Record<string, unknown> = {}) => ({
+  p_token_hash: tokenHash,
+  p_id: randomUUID() as string,
+  p_kind: "note",
+  p_source_url_sealed: null,
+  p_file_path: null,
+  p_user_note_sealed: SEALED_SHAPE,
+  p_own_words: [],
+  p_words_version: TOKENIZER_VERSION,
+  p_skip_ai: false,
+  p_daily_cap: 500,
+  ...change,
+});
 
 /** What a job hands `complete_enrich_job` for a description, for an item whose owner never corrected it. */
 export const completeArgs = (job: Pick<Claimed, "job_id" | "user_id" | "lock_token">, overrides: Record<string, unknown> = {}) => ({

@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { AccountKeyError, ContentKeyError, newWrappedCandidate, openAccountKey } from "@/lib/crypto";
+import { AccountKeyError, ContentKeyError, newWrappedCandidate, openAccountKey, openText, sealedFromDatabase, sealText, type AccountKey } from "@/lib/crypto";
 import { RequestCountError, type RequestVerdict } from "@/lib/limits/requests";
+import { ownWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
 import { generateToken, hashToken } from "@/lib/tokens/format";
 
 import { authenticate } from "./authenticate";
@@ -49,6 +51,32 @@ function fakeBackend() {
   // missing skip_ai from it; the fake does the same in what it answers.
   const settingOn = new Set<string>();
   const stored = (item: NewItem & { owner: string }) => item.skip_ai ?? settingOn.has(item.owner);
+  /** Each account's own made-up key. */
+  const keys = new Map<string, AccountKey>();
+  const keyOf = (userId: string): AccountKey => {
+    const key = keys.get(userId) ?? openAccountKey(userId, newWrappedCandidate(userId));
+    keys.set(userId, key);
+    return key;
+  };
+  /**
+   * A saved item, without its words, and with its link and note opened with
+   * its owner's key under the names of their readable columns. Throws when
+   * one was sealed with another key, or for another item or field.
+   */
+  const saved = (id: string) => {
+    const item = items.get(id);
+    if (!item) return undefined;
+    const row: Record<string, unknown> = { ...item };
+    for (const field of ["items.source_url", "items.user_note"] as const) {
+      const name = field.slice("items.".length);
+      const bytes = sealedFromDatabase(row[`${name}_sealed`]);
+      delete row[`${name}_sealed`];
+      if (bytes) row[name] = openText(keyOf(item.owner), field, id, bytes);
+    }
+    delete row.own_words;
+    delete row.words_version;
+    return row;
+  };
 
   const context = (userId: string): CaptureContext => ({
     auth: "session",
@@ -62,7 +90,7 @@ function fakeBackend() {
     async accountKey() {
       asked.push(`accountKey ${userId}`);
       if (keyFault) throw keyFault;
-      return openAccountKey(userId, newWrappedCandidate(userId));
+      return keyOf(userId);
     },
     async insertItem(row) {
       asked.push(`insertItem ${userId}`);
@@ -110,6 +138,8 @@ function fakeBackend() {
 
   return {
     items,
+    saved,
+    keyOf,
     files,
     storedPaths,
     imports,
@@ -194,7 +224,7 @@ describe("handleCapture: saving", () => {
     expect(await response.json()).toEqual({ id: ID, status: "saved", skipAi: false });
     expect(response.headers.get("cache-control")).toBe("no-store");
     // No skip_ai is sent: the database fills it from the owner's setting.
-    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "link", source_url: "https://example.com/article", owner: USER });
+    expect(backend.saved(ID)).toEqual({ id: ID, kind: "link", source_url: "https://example.com/article", owner: USER });
   });
 
   it("saves a note and picks an id when none is sent", async () => {
@@ -202,7 +232,7 @@ describe("handleCapture: saving", () => {
     expect(response.status).toBe(201);
     const { id } = await response.json();
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(backend.items.get(id)).toMatchObject({ kind: "note", user_note: "remember this" });
+    expect(backend.saved(id)).toMatchObject({ kind: "note", user_note: "remember this" });
     expect(backend.items.get(id)).not.toHaveProperty("skip_ai");
   });
 
@@ -227,7 +257,7 @@ describe("handleCapture: saving", () => {
     // What the first save stored, not what the repeat asked for.
     expect(await again.json()).toEqual({ id: ID, status: "saved", skipAi: false });
     expect(backend.items.size).toBe(1);
-    expect(backend.items.get(ID)?.user_note).toBe("first");
+    expect(backend.saved(ID)?.user_note).toBe("first");
   });
 
   it("answers 409 when the id belongs to someone else, with nothing of theirs in the reply", async () => {
@@ -241,13 +271,34 @@ describe("handleCapture: saving", () => {
     expect(text).not.toContain(SENTINEL);
     expect(text).not.toContain(OTHER);
     expect(text).not.toContain(ID);
-    expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: `${SENTINEL} theirs` });
+    expect(backend.saved(ID)).toMatchObject({ owner: OTHER, user_note: `${SENTINEL} theirs` });
   });
 
   it("sends only the columns a capture may set", async () => {
     await capture({ kind: "link", url: "https://example.com/", note: "n", skipAi: false, id: ID });
     // "owner" is the fake backend's own bookkeeping, not a column capture sent.
-    expect(Object.keys(backend.items.get(ID)!).sort()).toEqual(["id", "kind", "owner", "skip_ai", "source_url", "user_note"]);
+    expect(Object.keys(backend.items.get(ID)!).sort()).toEqual(["id", "kind", "own_words", "owner", "skip_ai", "source_url_sealed", "user_note_sealed", "words_version"]);
+  });
+
+  it("sends the link and the note sealed only, and the words that find them", async () => {
+    await capture({ kind: "link", url: "https://example.com/orchard", note: "Pangolin", id: ID });
+    const row = backend.items.get(ID)!;
+    expect(row.source_url_sealed).toMatch(/^\\x01[0-9a-f]{56,}$/);
+    expect(row.user_note_sealed).toMatch(/^\\x01[0-9a-f]{56,}$/);
+    expect(JSON.stringify(row)).not.toMatch(/orchard|pangolin/i);
+    expect(row).toMatchObject({ own_words: ownWords(backend.keyOf(USER), { note: "Pangolin", sourceUrl: "https://example.com/orchard", finalUrl: null }), words_version: TOKENIZER_VERSION });
+    expect(row.own_words.length).toBeGreaterThan(0);
+    // Another account's key makes other numbers.
+    expect(row.own_words).not.toEqual(ownWords(backend.keyOf(OTHER), { note: "Pangolin", sourceUrl: "https://example.com/orchard", finalUrl: null }));
+  });
+
+  it("sends an image with no note with a list of no words", async () => {
+    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: "image/png" });
+    expect((await capture({ kind: "image", id: ID, contentType: "image/png", note: "  " })).status).toBe(201);
+    const row = backend.items.get(ID)!;
+    expect(row).toMatchObject({ own_words: [], words_version: TOKENIZER_VERSION });
+    expect(row).not.toHaveProperty("user_note_sealed");
+    expect(row).not.toHaveProperty("source_url_sealed");
   });
 });
 
@@ -335,7 +386,7 @@ describe("handleCapture: the body", () => {
 
     const response = await capture(null, { raw });
     expect(response.status).toBe(201);
-    expect(backend.items.get(ID)).toMatchObject({ source_url: url, user_note: "😀".repeat(10_000) });
+    expect(backend.saved(ID)).toMatchObject({ source_url: url, user_note: "😀".repeat(10_000) });
   });
 
   it("accepts a body of exactly the cap and refuses one byte more", async () => {
@@ -496,7 +547,7 @@ describe("images", () => {
     backend.files.set(path, { size: 70, contentType: "image/png" });
     const response = await capture({ kind: "image", id: ID, contentType: "image/png", note: "receipt" });
     expect(response.status).toBe(201);
-    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "image", file_path: path, user_note: "receipt", owner: USER });
+    expect(backend.saved(ID)).toEqual({ id: ID, kind: "image", file_path: path, user_note: "receipt", owner: USER });
   });
 
   it("refuses to confirm when nothing was uploaded", async () => {
@@ -545,7 +596,7 @@ describe("imported images (USE-24)", () => {
     const { response, startsRun } = await captureRequest(confirm());
     expect(response.status).toBe(201);
     expect(startsRun).toBe(false);
-    expect(backend.items.get(ID)).toEqual({ id: ID, kind: "image", file_path: path, import_id: IMPORT, owner: USER });
+    expect(backend.saved(ID)).toEqual({ id: ID, kind: "image", file_path: path, import_id: IMPORT, owner: USER });
   });
 
   it("names the import in lower case, as the database stores it", async () => {
@@ -653,7 +704,7 @@ describe("a request with a capture token", () => {
     expect(response.status).toBe(201);
     // Exactly the keys a token reply has always had: never what was stored (threat 101).
     expect(await response.json()).toEqual({ id: ID, status: "saved" });
-    expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: "from the phone" });
+    expect(backend.saved(ID)).toMatchObject({ owner: OTHER, user_note: "from the phone" });
     expect(JSON.parse(lines[0])).toMatchObject({ auth: "token", outcome: "created" });
   });
 
@@ -722,7 +773,7 @@ describe("a request with a capture token", () => {
     signedInAs = USER;
     const response = await capture({ kind: "note", note: "by hand", id: ID }, { headers: { authorization: value } });
     expect(response.status).toBe(201);
-    expect(backend.items.get(ID)).toMatchObject({ owner: USER, user_note: "by hand" });
+    expect(backend.saved(ID)).toMatchObject({ owner: USER, user_note: "by hand" });
     expect(JSON.parse(lines[0])).toMatchObject({ auth: "session", outcome: "created" });
   });
 
@@ -929,7 +980,7 @@ describe("the account a page was drawn for", () => {
   });
 
   it("gives nothing of the named account: the header is not a way in", async () => {
-    backend.items.set(ID, { id: ID, kind: "note", user_note: SENTINEL, skip_ai: false, owner: OTHER });
+    backend.items.set(ID, { id: ID, kind: "note", user_note_sealed: sealText(backend.keyOf(OTHER), "items.user_note", ID, SENTINEL), own_words: [], words_version: TOKENIZER_VERSION, skip_ai: false, owner: OTHER });
     const response = await capture({ kind: "note", id: ID, note: "x" }, { headers: { [ACCOUNT]: OTHER } });
     expect(response.status).toBe(409);
     const text = await response.text();
@@ -971,7 +1022,7 @@ describe("the account a page was drawn for", () => {
     ])("saves for the token's owner with %s, the same every time", async (_what, named) => {
       const saved = await capture(note, { headers: bearer(TOKEN, named) });
       expect(`${saved.status} ${await saved.text()}`).toBe(`201 ${JSON.stringify({ id: ID, status: "saved" })}`);
-      expect(backend.items.get(ID)).toMatchObject({ owner: OTHER, user_note: "from a stale tab" });
+      expect(backend.saved(ID)).toMatchObject({ owner: OTHER, user_note: "from a stale tab" });
       const link = await upload({ ...reserve, id: OTHER_ID }, { headers: bearer(TOKEN, named) });
       expect(link.status).toBe(201);
       expect(backend.storedPaths).toEqual([`${OTHER}/${OTHER_ID}.png`]);

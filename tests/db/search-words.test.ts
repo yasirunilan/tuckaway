@@ -7,7 +7,7 @@ import { createAiAdapter } from "@/lib/ai/adapter";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { createFakeLanguageModel } from "@/lib/ai/fake";
 import { sampleText } from "@/lib/ai/samples";
-import { sessionContext } from "@/lib/capture/context";
+import { captureItem } from "@/lib/capture/capture";
 import { openTokenContext } from "@/lib/capture/token-context";
 import { createFakeWeb } from "@/lib/fetcher/testing";
 import { aboutText } from "@/lib/search/words";
@@ -389,21 +389,22 @@ describe("the worker's store of the largest hostile description", () => {
 });
 
 describe("a note of 10,000 characters", () => {
-  it.each(NAMED_UNITS)("of %s is saved by session and by capture token, and set again by its owner, each in under a second", async (_name, unit) => {
+  it.each(NAMED_UNITS)("of %s is saved by the app, and written and set again by its owner through the Data API, each in under a second", async (_name, unit) => {
     const note = repeatTo(unit, NOTE_CHARS);
 
-    // Saved from the app: the user's own client inserts, as sessionContext does.
+    // Written by the user straight through the Data API, readable, which
+    // the database cuts into words (until USE-143).
     const bySession = randomUUID();
-    const session = await timed(() => sessionContext(s.id, s.client).insertItem({ id: bySession, kind: "note", user_note: note, skip_ai: true }));
+    const session = await timed(async () => s.client.from("items").insert({ id: bySession, kind: "note", user_note: note, skip_ai: true }));
     addedItems.push(bySession);
-    expect(session.value).toMatchObject({ outcome: "created" });
+    expect(session.value.error).toBeNull();
     expect(session.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
 
-    // Saved with a capture token: capture_with_token, as token-context.ts calls it.
+    // Saved by the app, here with a capture token: sealed, and cut into words by the app.
     const byToken = randomUUID();
     const context = await openTokenContext(tokenHash, { client: admin, dailyCap: 50, requestLimit: { perMinute: 9_999_999, perDay: 9_999_999 } });
     expect(context?.userId).toBe(t.id);
-    const token = await timed(() => context!.insertItem({ id: byToken, kind: "note", user_note: note, skip_ai: true }));
+    const token = await timed(async () => captureItem(context!, await context!.accountKey(), { id: byToken, kind: "note", note, skipAi: true }));
     addedItems.push(byToken);
     expect(token.value).toMatchObject({ outcome: "created" });
     expect(token.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
@@ -1100,9 +1101,9 @@ describe("two accounts", () => {
     expect(search.value).toEqual([]);
     expect(search.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
     const noteId = randomUUID();
-    const save = await timed(() => sessionContext(b.id, b.client).insertItem({ id: noteId, kind: "note", user_note: repeatTo(PROBE_UNIT, NOTE_CHARS), skip_ai: true }));
+    const save = await timed(async () => b.client.from("items").insert({ id: noteId, kind: "note", user_note: repeatTo(PROBE_UNIT, NOTE_CHARS), skip_ai: true }));
     addedItems.push(noteId);
-    expect(save.value).toMatchObject({ outcome: "created" });
+    expect(save.value.error).toBeNull();
     expect(save.ms).toBeLessThanOrEqual(NOTE_BOUND_MS);
 
     expect((await Promise.all(stores)).map((stored) => stored.value)).toEqual([true, true, true]);

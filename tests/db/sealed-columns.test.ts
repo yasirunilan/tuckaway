@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { asBytea } from "../sealed";
 import { admin, createAccount, deleteAccount, signInWithCode } from "./helpers";
+import { tokenSaveArgs } from "./queue-helpers";
 import { SEARCH_FUNCTIONS, wordArgs } from "./search-both";
 
 // The sealed twins of the content columns (USE-136, decision 125): each
@@ -142,16 +143,40 @@ describe("each sealed column on item_content holds only a sealed value of its si
 });
 
 describe("who may write a sealed column", () => {
-  it("not a signed-in user, even into their own item, while they can still save one readable", async () => {
+  // USE-137: what the app's own saves send, with the session's own client.
+  it("a signed-in user only the sealed link and note of a new item of their own, with its words, and nothing after", async () => {
     const email = `sealed-columns-user-${randomUUID()}@example.com`;
     const owner = await createAccount(email);
     try {
       const client = await signInWithCode(email);
-      expect((await client.from("items").insert({ id: randomUUID(), kind: "note", user_note: "readable", skip_ai: true })).error).toBeNull();
-      for (const column of ["source_url_sealed", "final_url_sealed", "user_note_sealed"]) {
-        const { error } = await client.from("items").insert({ id: randomUUID(), kind: "note", user_note: "n", skip_ai: true, [column]: asBytea(shaped(40)) });
-        expect(error?.code, column).toBe("42501");
+      const words = { own_words: [5, -7], words_version: 1 };
+      const insert = (columns: Record<string, unknown>) => client.from("items").insert({ id: randomUUID(), skip_ai: true, ...columns }).then(({ error }) => error?.code ?? null);
+      // Without these, the refusals below would also pass if nothing could be saved.
+      expect(await insert({ kind: "note", user_note_sealed: asBytea(shaped(40)), ...words })).toBeNull();
+      expect(await insert({ kind: "link", source_url_sealed: asBytea(shaped(40)), user_note_sealed: asBytea(shaped(40)), ...words })).toBeNull();
+      expect(await insert({ kind: "note", user_note: "readable until USE-143" })).toBeNull();
+
+      const refused: [string, Record<string, unknown>, string][] = [
+        ["readable text as a sealed note", { kind: "note", user_note_sealed: "a note that anyone can read", ...words }, CHECK_VIOLATION],
+        ["readable text as a sealed link", { kind: "link", source_url_sealed: "https://example.com/", ...words }, CHECK_VIOLATION],
+        ["a sealed note too large", { kind: "note", user_note_sealed: asBytea(shaped(40030)), ...words }, CHECK_VIOLATION],
+        ["too many words", { kind: "note", user_note_sealed: asBytea(shaped(40)), own_words: Array.from({ length: 8193 }, (_, n) => n), words_version: 1 }, CHECK_VIOLATION],
+        ["a null among the words", { kind: "note", user_note_sealed: asBytea(shaped(40)), own_words: [1, null], words_version: 1 }, CHECK_VIOLATION],
+        ["words with no version", { kind: "note", user_note_sealed: asBytea(shaped(40)), own_words: [1] }, CHECK_VIOLATION],
+        ["a version with no words", { kind: "note", user_note_sealed: asBytea(shaped(40)), words_version: 1 }, CHECK_VIOLATION],
+        ["a final link, the worker's", { kind: "link", source_url_sealed: asBytea(shaped(40)), final_url_sealed: asBytea(shaped(40)), ...words }, "42501"],
+        ["another account as the owner", { kind: "note", user_note_sealed: asBytea(shaped(40)), ...words, user_id: userId }, "42501"],
+      ];
+      for (const [name, columns, code] of refused) expect(await insert(columns), name).toBe(code);
+
+      const { data: own } = await client.from("items").select("id").not("user_note_sealed", "is", null);
+      expect(own).toHaveLength(2);
+      for (const change of [{ user_note_sealed: asBytea(shaped(40)) }, { source_url_sealed: asBytea(shaped(40)) }, { own_words: [9] }, { words_version: 2 }]) {
+        const { error } = await client.from("items").update(change).eq("id", own![0].id);
+        expect(error?.code, Object.keys(change)[0]).toBe("42501");
       }
+      // Saving with a token is the service role's alone (tests/db/tokens.test.ts).
+      expect((await client.rpc("capture_with_token", tokenSaveArgs("a".repeat(64)))).error?.code).toBe("42501");
     } finally {
       await deleteAccount(owner);
     }

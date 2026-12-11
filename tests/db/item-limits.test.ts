@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { tokenSaveArgs } from "./queue-helpers";
 
 // The item limits (USE-102, threat 205): 500 items held and 50 new items a
 // UTC day per account, for every way of saving, enforced by the items insert
@@ -98,16 +99,7 @@ const sessionInsert = (user: TestUser, extra: Record<string, unknown> = {}) => {
 /** A save with the account's capture token, as the token path makes it. */
 const tokenSave = async (user: TestUser, options: { id?: string; cap?: number } = {}) => {
   const id = options.id ?? randomUUID();
-  const { data, error } = await admin.rpc("capture_with_token", {
-    p_token_hash: tokens.get(user.id)!.hash,
-    p_id: id,
-    p_kind: "note",
-    p_source_url: null,
-    p_file_path: null,
-    p_user_note: "from a token",
-    p_skip_ai: true,
-    p_daily_cap: options.cap ?? 1000,
-  });
+  const { data, error } = await admin.rpc("capture_with_token", tokenSaveArgs(tokens.get(user.id)!.hash, { p_id: id, p_skip_ai: true, p_daily_cap: options.cap ?? 1000 }));
   if (error) throw new Error(`capture_with_token: ${error.message}`);
   return { id, answer: data as string };
 };
@@ -303,16 +295,7 @@ describe("today: new items a UTC day", () => {
       fetch(`${local.url}/rest/v1/rpc/capture_with_token`, {
         method: "POST",
         headers: { apikey: local.serviceRoleKey, authorization: `Bearer ${local.serviceRoleKey}`, "content-type": "application/json", prefer: `timezone=${zone}` },
-        body: JSON.stringify({
-          p_token_hash: tokens.get(a.id)!.hash,
-          p_id: randomUUID(),
-          p_kind: "note",
-          p_source_url: null,
-          p_file_path: null,
-          p_user_note: "far away",
-          p_skip_ai: true,
-          p_daily_cap: cap,
-        }),
+        body: JSON.stringify(tokenSaveArgs(tokens.get(a.id)!.hash, { p_skip_ai: true, p_daily_cap: cap })),
       }).then((response) => response.json());
     expect(await farToken(limits.perDay)).toBe("daily_limit");
     await standAt(a, 0, 10);

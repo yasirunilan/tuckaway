@@ -11,6 +11,7 @@ import type { EnricherRegistry } from "./enrichers/types";
 import { EnrichError } from "./errors";
 import type { WorkerLogger } from "./log";
 import { MAX_SKIPPED_BACKGROUND_USERS, MAX_SKIPPED_USERS, QueueError, type AdmitVerdict, type ClaimedJob, type ItemKind, type JobResult, type Queue, type TokenUsage } from "./queue";
+import { openItem } from "./sealed";
 
 /**
  * One enricher per kind of item. The worker claims only jobs whose item kind
@@ -88,6 +89,11 @@ export type RunState = {
    */
   ceilingUsers: Set<string>;
   /**
+   * Accounts whose content key won't open (USE-137): their jobs still to be
+   * checked are held for that, and never recorded as at a ceiling.
+   */
+  refusedKeys: Set<string>;
+  /**
    * Users whose spend today is at 80% of their ceiling or more (USE-56): their
    * imported images are held, keeping their place, and later claims of the
    * run leave those users' imports out. At most
@@ -141,6 +147,7 @@ export const createRunState = (): RunState => ({
   busy: false,
   embedBusy: false,
   ceilingUsers: new Set(),
+  refusedKeys: new Set(),
   heldImports: new Set(),
   appHeld: false,
   appBackground: false,
@@ -226,6 +233,7 @@ const appHeldError = (busy: boolean) => new EnrichError(busy ? "ai_ceiling_app_b
  * job is held exactly as at its user's whole ceiling.
  */
 function keyRefused(run: RunState, userId: string) {
+  run.refusedKeys.add(userId);
   holdUser(run, userId);
   return new EnrichError("account_key", true, { giveBackAttempt: true, notBeforeSeconds: 0, ...(run.ceilingUsers.has(userId) ? {} : { nextUtcDay: true }) });
 }
@@ -264,7 +272,7 @@ export function noteCannotPay(run: RunState, job: ClaimedJob, setting: AiSetting
 const unpaid = (setting: AiSetting): setting is "account" | "quota" => setting === "account" || setting === "quota";
 
 /** What a check allows. Anything but `open` holds the job (`heldBy`). */
-export type Verdict = BudgetVerdict | "imports" | "app_imports" | "app" | "app_busy" | "stale" | "unknown";
+export type Verdict = BudgetVerdict | "imports" | "app_imports" | "app" | "app_busy" | "stale" | "unknown" | "account_key";
 
 /**
  * Whether a paid call may be made for this job now. An imported image
@@ -283,7 +291,8 @@ export type Verdict = BudgetVerdict | "imports" | "app_imports" | "app" | "app_b
  * by admitted jobs in flight, told as the ceiling reached), or `stale` (the
  * job's lock was lost). Without, it is a
  * plain read of the user's own line. What the run already knows of the
- * app's ceiling comes before both.
+ * app's ceiling comes before both. `account_key`: the run already asked for
+ * the account's content key, and it won't open (USE-137).
  */
 export async function budgetVerdict(
   job: ClaimedJob,
@@ -293,6 +302,9 @@ export async function budgetVerdict(
 ): Promise<Verdict> {
   const background = job.priority === 1;
   if (deps.run.appHeld) return "app";
+  // Before the ceiling's own lists: the account is on one of those too, so
+  // that later claims leave it out.
+  if (deps.run.refusedKeys.has(job.userId)) return "account_key";
   // Held imports keep their place, even when the whole ceiling is reached too.
   if (background && deps.run.heldImports.has(job.userId)) return "imports";
   if (deps.run.ceilingUsers.has(job.userId)) return background ? "imports" : "user";
@@ -351,6 +363,8 @@ export function heldBy(verdict: Exclude<Verdict, "open">, run: RunState, job: Cl
       return importHeld(run, job.userId);
     case "user":
       return atCeiling(run, job.userId);
+    case "account_key":
+      return keyRefused(run, job.userId);
   }
 }
 
@@ -406,9 +420,9 @@ async function buildResult(
   // since said no. The database checks the switch once more when the result
   // is stored, which is the check that cannot be raced.
   const withoutAi = (): JobResult => ({ content: null, embedding: null, ...spent });
-  const item = await loadCurrent();
-  if (item.skipAi) return withoutAi();
-  const type = INPUT_TYPES[item.kind];
+  const stored = await loadCurrent();
+  if (stored.skipAi) return withoutAi();
+  const type = INPUT_TYPES[stored.kind];
   // Another job of this run already found the settings, or this type of
   // input, wrong: nothing is fetched or read for a description that cannot
   // be asked for.
@@ -430,6 +444,9 @@ async function buildResult(
     if (error instanceof AccountKeyError || error instanceof ContentKeyError) throw keyRefused(deps.run, job.userId);
     throw error;
   });
+  // The link and the note, opened once. Every read after this one looks only
+  // at "don't analyze".
+  const item = await openItem(key, stored);
 
   const enricher = (deps.enrichers ?? enrichers)[item.kind];
   if (!enricher) throw new EnrichError("unsupported_kind", true);

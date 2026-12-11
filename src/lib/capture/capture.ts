@@ -1,4 +1,7 @@
+import { sealText, type AccountKey } from "@/lib/crypto";
 import { fitsInSpace } from "@/lib/limits/limits";
+import { ownWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
 
 import { CaptureBackendError, type CaptureContext, type LimitReached, type NewItem } from "./context";
 import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type UploadInput } from "./schema";
@@ -31,22 +34,35 @@ export function imagePath(userId: string, id: string, contentType: ImageType): s
  * Save one item. This is a single insert: the database chooses the status,
  * queues the job and counts the capture in the same transaction. Nothing here
  * fetches the link or calls a model.
+ *
+ * The link and the note are stored sealed with the account's own key, bound
+ * to this item, and the words that find them as fingerprints (USE-137), so
+ * every way of saving stores them so. `parseCapture` is the only check on
+ * what they say: the database can't read them.
  */
 export async function captureItem(
   ctx: CaptureContext,
+  key: AccountKey,
   input: CaptureInput,
   newId: () => string = () => crypto.randomUUID(),
 ): Promise<CaptureResult> {
   const id = input.id ?? newId();
-  const row: NewItem = { id, kind: input.kind };
+  const note = input.note ?? null;
+  const sourceUrl = input.kind === "link" ? input.url : null;
+  const row: NewItem = {
+    id,
+    kind: input.kind,
+    // An image with no note has no words of its own, which is a list of none.
+    own_words: ownWords(key, { note, sourceUrl, finalUrl: null }),
+    words_version: TOKENIZER_VERSION,
+  };
   // Left out when the request leaves it out, so that the database follows the
   // owner's "Don't analyze new items" setting. Never defaulted here.
   if (input.skipAi !== undefined) row.skip_ai = input.skipAi;
-  if (input.note !== undefined) row.user_note = input.note;
+  if (note !== null) row.user_note_sealed = sealText(key, "items.user_note", id, note);
+  if (sourceUrl !== null) row.source_url_sealed = sealText(key, "items.source_url", id, sourceUrl);
 
-  if (input.kind === "link") {
-    row.source_url = input.url;
-  } else if (input.kind === "image") {
+  if (input.kind === "image") {
     // The file must already be in storage, at the one path this caller and
     // this id can have, and be what the request says it is.
     const path = imagePath(ctx.userId, id, input.contentType);

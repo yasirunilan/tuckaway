@@ -8,6 +8,7 @@ import { isPlainLabel } from "@/lib/tokens/label";
 
 import { PLAIN_LABELS, REFUSED_LABELS } from "../label-cases";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs } from "./helpers";
+import { tokenSaveArgs } from "./queue-helpers";
 
 // Issuing, listing and revoking capture tokens: the real server functions of
 // `src/lib/tokens/manage.ts`, with real session cookies, against the local
@@ -487,16 +488,7 @@ describe("the database functions", () => {
   const args = {
     create_capture_token: (userId: string) => ({ p_user_id: userId, p_token_hash: hash(), p_label: "forged" }),
     verify_capture_token: (_userId: string, tokenHash: string) => ({ p_token_hash: tokenHash, p_per_minute: 9_999_999, p_per_day: 9_999_999 }),
-    capture_with_token: (_userId: string, tokenHash: string) => ({
-      p_token_hash: tokenHash,
-      p_id: randomUUID(),
-      p_kind: "note",
-      p_source_url: null,
-      p_file_path: null,
-      p_user_note: "planted",
-      p_skip_ai: true,
-      p_daily_cap: 1_000_000,
-    }),
+    capture_with_token: (_userId: string, tokenHash: string) => tokenSaveArgs(tokenHash, { p_skip_ai: true, p_daily_cap: 1_000_000 }),
   };
 
   // Without this, the refusals below would also pass if the functions did not exist.

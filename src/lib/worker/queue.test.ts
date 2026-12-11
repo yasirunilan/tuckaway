@@ -338,11 +338,11 @@ describe("the address a link led to (USE-57)", () => {
   }
   it("is never read back for a job: the item the worker loads carries the saved address only", async () => {
     const { queue, asked } = recordingDatabase([
-      { id: job.itemId, user_id: job.userId, kind: "link", source_url: "https://short.test/x", file_path: null, user_note: null, skip_ai: false, final_url: "https://example.com/landing" },
+      { id: job.itemId, user_id: job.userId, kind: "link", source_url: "https://short.test/x", source_url_sealed: null, file_path: null, user_note: null, user_note_sealed: null, skip_ai: false, final_url: "https://example.com/landing" },
     ]);
     const item = await queue.loadItem(job);
     const select = new URL(asked[0].url).searchParams.get("select") ?? "";
-    expect(select.split(",").map((column) => column.trim())).toEqual(["id", "user_id", "kind", "source_url", "file_path", "user_note", "skip_ai"]);
+    expect(select.split(",").map((column) => column.trim())).toEqual(["id", "user_id", "kind", "source_url", "source_url_sealed", "file_path", "user_note", "user_note_sealed", "skip_ai"]);
     expect(item).toMatchObject({ sourceUrl: "https://short.test/x" });
     expect(JSON.stringify(item)).not.toContain("example.com/landing");
   });

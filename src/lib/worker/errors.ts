@@ -17,6 +17,7 @@ export type WorkerErrorCode =
   | "timeout"
   | "internal"
   | "item_missing"
+  | "unreadable"
   | "empty_note"
   | "missing_url"
   | "missing_file"

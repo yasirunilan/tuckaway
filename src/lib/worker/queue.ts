@@ -54,8 +54,10 @@ const itemSchema = z.object({
   user_id: z.uuid(),
   kind: z.enum(ITEM_KINDS),
   source_url: z.string().nullable(),
+  source_url_sealed: z.string().nullable(),
   file_path: z.string().nullable(),
   user_note: z.string().nullable(),
+  user_note_sealed: z.string().nullable(),
   skip_ai: z.boolean(),
 });
 
@@ -69,6 +71,7 @@ const embedItemSchema = z.object({
   status: z.enum(["pending", "ready", "failed"]),
   skip_ai: z.boolean(),
   user_note: z.string().nullable(),
+  user_note_sealed: z.string().nullable(),
 });
 
 const embedContentSchema = z.object({
@@ -121,6 +124,12 @@ export type WorkerItem = {
   filePath: string | null;
   userNote: string | null;
   skipAi: boolean;
+  /**
+   * The link and the note as they are stored sealed (USE-137); the readable
+   * one above is then null. `openItem` (sealed.ts) opens them.
+   */
+  sourceUrlSealed?: string | null;
+  userNoteSealed?: string | null;
 };
 
 export type ClaimOptions = {
@@ -431,8 +440,9 @@ export type EmbedQueue = {
   claimEmbedJobs(options: EmbedClaimOptions): Promise<ClaimedJob[]>;
   /**
    * The job's item and its stored description, read with the job's user and
-   * opened with its account's key, or null when the item is gone.
-   * `unreadable`: the description can't be read, and why. Throws `QueueError`.
+   * opened with its account's key, or null when the item is gone. The note is
+   * null when there is no description. `unreadable`: the note or the
+   * description can't be read, and why. Throws `QueueError`.
    */
   loadEmbedSource(job: ClaimedJob): Promise<EmbedSource | Unreadable | null>;
   /** End the job. Throws `QueueError` when there is no answer. */
@@ -594,7 +604,7 @@ export function createQueue(
       const { data, error } = await bounded("load", timeoutMs, (signal) =>
         client
           .from("items")
-          .select("id, user_id, kind, source_url, file_path, user_note, skip_ai")
+          .select("id, user_id, kind, source_url, source_url_sealed, file_path, user_note, user_note_sealed, skip_ai")
           .eq("id", owner.itemId)
           .eq("user_id", owner.userId)
           .abortSignal(signal)
@@ -612,6 +622,8 @@ export function createQueue(
         filePath: row.data.file_path,
         userNote: row.data.user_note,
         skipAi: row.data.skip_ai,
+        sourceUrlSealed: row.data.source_url_sealed,
+        userNoteSealed: row.data.user_note_sealed,
       };
     },
 
@@ -779,7 +791,7 @@ export function createQueue(
       // together finds nothing.
       const [item, content] = await Promise.all([
         bounded("load_embed", timeoutMs, (signal) =>
-          client.from("items").select("id, user_id, kind, status, skip_ai, user_note").eq("id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
+          client.from("items").select("id, user_id, kind, status, skip_ai, user_note, user_note_sealed").eq("id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
         ),
         bounded("load_embed", timeoutMs, (signal) =>
           client.from("item_content").select("title, summary, tags, extracted_text, title_sealed, summary_sealed, tags_sealed, extracted_text_sealed, model").eq("item_id", job.itemId).eq("user_id", job.userId).abortSignal(signal).maybeSingle(),
@@ -790,8 +802,9 @@ export function createQueue(
       const row = embedItemSchema.safeParse(item.data);
       const stored = content.data === null ? null : embedContentSchema.safeParse(content.data);
       if (!row.success || (stored !== null && !stored.success)) throw new QueueError("load_embed");
-      const found = { id: row.data.id, userId: row.data.user_id, kind: row.data.kind, status: row.data.status, skipAi: row.data.skip_ai, userNote: row.data.user_note };
-      if (!stored?.data) return { item: found, content: null };
+      const found = { id: row.data.id, userId: row.data.user_id, kind: row.data.kind, status: row.data.status, skipAi: row.data.skip_ai };
+      // No description: no vector is made, so the note is not opened.
+      if (!stored?.data) return { item: { ...found, userNote: null }, content: null };
       const columns = stored.data;
       const key = async (): Promise<KeyAnswer> => {
         try {
@@ -807,6 +820,7 @@ export function createQueue(
       const opened = await openFields(
         job.itemId,
         {
+          note: { field: "items.user_note", readable: row.data.user_note, sealed: row.data.user_note_sealed },
           title: { field: "item_content.title", readable: columns.title, sealed: columns.title_sealed },
           summary: { field: "item_content.summary", readable: columns.summary, sealed: columns.summary_sealed },
           tags: { field: "item_content.tags", readable: columns.tags, sealed: columns.tags_sealed },
@@ -816,7 +830,7 @@ export function createQueue(
         () => {},
       );
       if (isUnreadable(opened)) return opened;
-      return { item: found, content: { title: opened.title, summary: opened.summary, tags: opened.tags ?? [], extractedText: opened.text, model: columns.model } };
+      return { item: { ...found, userNote: opened.note }, content: { title: opened.title, summary: opened.summary, tags: opened.tags ?? [], extractedText: opened.text, model: columns.model } };
     },
 
     async finishEmbedJob(job, finish) {

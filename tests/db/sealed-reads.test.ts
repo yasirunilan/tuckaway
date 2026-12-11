@@ -685,13 +685,15 @@ describe("the sealed columns through the Data API (USE-136)", () => {
     expect(await a.client.from("item_content").select(CONTENT_SEALED.join(", ")).eq("item_id", bItem)).toMatchObject({ error: null, data: [] });
   });
 
-  it("are written by no signed-in user, not even into their own rows", async () => {
+  // Since USE-137, part 2, a new item's sealed link and note are the app's
+  // own saves, made with the session (tests/db/sealed-columns.test.ts).
+  it("are changed by no signed-in user, not even in their own rows, and a final link not even inserted", async () => {
     const before = await stored(ids.plainNote);
     const value = asBytea(sealContent(a.key, "items.user_note", ids.plainNote, "x"));
     for (const column of ITEMS_SEALED) {
       expect((await a.client.from("items").update({ [column]: value }).eq("id", ids.plainNote)).error?.code, `update ${column}`).toBe("42501");
-      expect((await a.client.from("items").insert({ id: randomUUID(), kind: "note", user_note: "x", skip_ai: true, [column]: value })).error?.code, `insert ${column}`).toBe("42501");
     }
+    expect((await a.client.from("items").insert({ id: randomUUID(), kind: "link", source_url: "https://example.com/", skip_ai: true, final_url_sealed: value })).error?.code).toBe("42501");
     for (const column of CONTENT_SEALED) {
       expect((await a.client.from("item_content").update({ [column]: value }).eq("item_id", ids.plainNote)).error?.code, `update ${column}`).toBe("42501");
     }

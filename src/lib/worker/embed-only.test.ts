@@ -215,6 +215,15 @@ describe("processEmbedJob", () => {
       expect([...h.run.ceilingUsers]).toEqual([USER]);
     });
 
+    it("holds the account's next job of the run for the key too, never as at its ceiling, with no check", async () => {
+      const first = harness({ sources: [{ unreadable: "account_key" }] });
+      await processEmbedJob(JOB, first.deps, EMBED_JOB_TIMEOUT_MS);
+      const next = harness({ run: first.run });
+      expect(await processEmbedJob({ ...JOB, jobId: uuid(11), itemId: uuid(21) }, next.deps, EMBED_JOB_TIMEOUT_MS)).toBe("held");
+      expect(next.finishes).toEqual([{ outcome: "hold", code: "account_key", waitSeconds: 0, nextUtcDay: false, embeddingTokens: 0 }]);
+      expect([next.budgetChecks, next.embedCalls()]).toEqual([[], 0]);
+    });
+
     it("holds it to the next UTC day when the run's list has no room for the account", async () => {
       const run = createRunState();
       for (let n = 0; n < MAX_SKIPPED_USERS; n += 1) run.ceilingUsers.add(uuid(1000 + n));

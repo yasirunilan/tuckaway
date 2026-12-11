@@ -121,7 +121,8 @@ describe("a link that redirects", () => {
     const item = await admin.from("items").select("source_url, status").eq("id", link.itemId).single();
     expect(item.data).toEqual({ source_url: saved, status: "ready" });
     expect(await finalOf(link.itemId)).toBe(`https://www.landing${tag}.test/article?utm=${tag}`);
-    expect(await readableColumnsOf(link.itemId)).toEqual([]);
+    // Only the link, which this file stores as one saved before USE-137.
+    expect(await readableColumnsOf(link.itemId)).toEqual(["source_url"]);
     // Not in the logs, the job or the stored error.
     const logged = lines.join("\n");
     for (const sentinel of [tag, "landing", "hop.test", "short.test"]) expect(logged).not.toContain(sentinel);

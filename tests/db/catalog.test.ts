@@ -101,7 +101,7 @@ describe("every table, including ones added in future", () => {
       where table_schema = 'public' and table_name = 'items' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE')
       group by privilege_type order by 1`;
     expect(columns.map((row) => ({ ...row }))).toEqual([
-      { privilege_type: "INSERT", columns: ["file_path", "id", "import_id", "kind", "skip_ai", "source_url", "user_note"] },
+      { privilege_type: "INSERT", columns: ["file_path", "id", "import_id", "kind", "own_words", "skip_ai", "source_url", "source_url_sealed", "user_note", "user_note_sealed", "words_version"] },
       { privilege_type: "UPDATE", columns: ["user_note"] },
     ]);
     const tables = await sql`
@@ -343,16 +343,16 @@ describe("the rest of the schema", () => {
     expect(functions.map((row) => ({ ...row }))).toEqual(API_FUNCTIONS);
   });
 
-  it("names no readable content column in the two functions that store content, so neither can write one (USE-137, threat 217)", async () => {
+  it("names no readable content column in the three functions that store content, so none can write one (USE-137, threat 217)", async () => {
     const functions = await sql`
       select p.proname, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as source from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'public' and p.proname in ('complete_enrich_job', 'correct_item') order by 1`;
-    expect(functions.map((row) => row.proname)).toEqual(["complete_enrich_job", "correct_item"]);
+       where n.nspname = 'public' and p.proname in ('capture_with_token', 'complete_enrich_job', 'correct_item') order by 1`;
+    expect(functions.map((row) => row.proname)).toEqual(["capture_with_token", "complete_enrich_job", "correct_item"]);
     for (const { proname, source } of functions) {
       for (const column of ["source_url", "final_url", "user_note", "title", "summary", "item_type", "tags", "extracted_text", "owner_title", "owner_tags_added", "owner_tags_removed"]) {
         expect(source, `${proname} and ${column}`).not.toMatch(new RegExp(`\\b${column}\\b`));
       }
-      expect(source, proname).toMatch(/\b(tags|owner_title)_sealed\b/);
+      expect(source, proname).toMatch(/\b(tags|owner_title|user_note)_sealed\b/);
     }
   });
 

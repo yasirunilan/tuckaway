@@ -10,6 +10,9 @@ import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter } fr
 import { normalizeDescription, type Description } from "@/lib/ai/schema";
 import { readItemsPage } from "@/lib/export/read";
 import { createFakeWeb, type FakePage } from "@/lib/fetcher/testing";
+import { captureItem } from "@/lib/capture/capture";
+import { sessionContext } from "@/lib/capture/context";
+import { parseCapture } from "@/lib/capture/schema";
 import { handleAnalyze } from "@/lib/items/analyze";
 import { loadItem, openItem, toItemDetail, type ItemDetail } from "@/lib/items/detail";
 import { listItems } from "@/lib/items/list";
@@ -78,16 +81,27 @@ beforeAll(async () => {
 
 type Saved = { note?: string; url?: string; image?: Uint8Array };
 
-/** Save an item as the app's own session would; its job is queued. */
+/** Save an item as the app's own session does, its link and note sealed (USE-137); its job is queued. */
 async function save(user: SearchUser, { note, url, image }: Saved): Promise<string> {
   const id = randomUUID();
-  const file_path = image ? `${user.id}/${id}.png` : null;
-  if (file_path) {
-    const uploaded = await admin.storage.from("items").upload(file_path, Buffer.from(image!), { contentType: "image/png" });
+  if (image) {
+    const file_path = `${user.id}/${id}.png`;
+    const uploaded = await admin.storage.from("items").upload(file_path, Buffer.from(image), { contentType: "image/png" });
     if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
     files.push(file_path);
   }
-  const { error } = await user.client.from("items").insert({ id, kind: image ? "image" : url ? "link" : "note", user_note: note ?? null, source_url: url ?? null, file_path });
+  const input = parseCapture(image ? { kind: "image", id, contentType: "image/png", note } : url ? { kind: "link", id, url, note } : { kind: "note", id, note });
+  if (!input.ok) throw new Error(`save: ${input.code}`);
+  const ctx = sessionContext(user.id, user.client);
+  const saved = await captureItem(ctx, await ctx.accountKey(), input.value);
+  if (saved.outcome !== "created") throw new Error(`save: ${saved.outcome}`);
+  return id;
+}
+
+/** Save an item as the Data API lets its owner, with its link and note readable: as one saved before USE-137. */
+async function saveReadable(user: SearchUser, { note, url }: Omit<Saved, "image">): Promise<string> {
+  const id = randomUUID();
+  const { error } = await user.client.from("items").insert({ id, kind: url ? "link" : "note", user_note: note ?? null, source_url: url ?? null });
   if (error) throw new Error(`save: ${error.message}`);
   return id;
 }
@@ -135,7 +149,7 @@ async function run(ai: AiAdapter, pages: Record<string, FakePage> = {}) {
     log: (fields) => void lines.push({ ...fields }),
     enrichers: { note: enrichNote, link: createLinkEnricher(web.fetchPage), image: enrichImage },
   });
-  return { result, lines, calls, claimed };
+  return { result, lines, calls, claimed, web };
 }
 
 /** Everything stored of an account, as text: to compare before and after, byte for byte. */
@@ -195,9 +209,9 @@ describe("after the worker describes an item", () => {
       expect(await readableColumnsOf(id)).toEqual([]);
     }
     const described = ["item_type", "summary", "tags", "title"];
-    expect(await sealedColumnsOf(ids.note)).toEqual(described);
-    expect(await sealedColumnsOf(ids.link)).toEqual([...described, "extracted_text", "final_url"].sort());
-    expect(await sealedColumnsOf(ids.image)).toEqual([...described, "extracted_text"].sort());
+    expect(await sealedColumnsOf(ids.note)).toEqual([...described, "user_note"].sort());
+    expect(await sealedColumnsOf(ids.link)).toEqual([...described, "extracted_text", "final_url", "source_url", "user_note"].sort());
+    expect(await sealedColumnsOf(ids.image)).toEqual([...described, "extracted_text", "user_note"].sort());
 
     // Opened, they are what the model gave.
     expect(await openedContent(ids.note)).toMatchObject({ user_id: a.id, title: "Zanzibar lantern festival", item_type: "note", tags: ["fake", "placeholder"], extracted_text: null, model: "fake/describe-v1", words_version: TOKENIZER_VERSION });
@@ -227,6 +241,7 @@ describe("after the worker describes an item", () => {
     // None of it is in any row as it stands, nor in the log.
     const rows = JSON.parse(await everything(a));
     expect(JSON.stringify(rows.content)).not.toMatch(/zanzibar|quokka|persimmon|kumquat|tamarind|placeholder/i);
+    expect(JSON.stringify(await sql`select row_to_json(i)::text from public.items i where user_id = ${a.id}`)).not.toMatch(/zanzibar|ocelot|pangolin|short\.test|tamarind/i);
     expect(JSON.stringify(lines)).not.toMatch(/zanzibar|quokka|persimmon|kumquat|tamarind|short\.test/i);
   });
 
@@ -361,13 +376,14 @@ describe("two accounts in one worker run", () => {
   });
 
   it("a key planted for one account holds that account's jobs, with their attempt and before any AI call; the other's finish", async () => {
-    // B's wrapped key in A's row.
     const other = await save(b, { note: "Bob's first note" });
     expect((await run(fakeAi().ai)).result).toMatchObject({ done: 1 });
-    await sql`insert into public.account_keys (user_id, kek_id, wrapped) select ${a.id}, kek_id, wrapped from public.account_keys where user_id = ${b.id}`;
+    const ids = { first: await save(a, { note: "Alice's note" }), second: await save(a, { note: "Alice's other note" }), b: await save(b, { note: "Bob's note" }) };
+    // B's wrapped key in A's row, once A's notes are saved with A's own.
+    const own = await sql<{ wrapped: Buffer }[]>`select wrapped from public.account_keys where user_id = ${a.id}`;
+    await sql`update public.account_keys set wrapped = (select wrapped from public.account_keys where user_id = ${b.id}) where user_id = ${a.id}`;
     const planted = await keyRow(a);
 
-    const ids = { first: await save(a, { note: "Alice's note" }), second: await save(a, { note: "Alice's other note" }), b: await save(b, { note: "Bob's note" }) };
     const { ai, meter } = fakeAi();
     const { result, lines } = await run(ai);
     expect(result.status).toBe("ok");
@@ -380,12 +396,16 @@ describe("two accounts in one worker run", () => {
     }
     const held = [...(await jobsOf(ids.first)), ...(await jobsOf(ids.second))];
     expect(held.map((job) => [job.status, job.attempts])).toEqual([["queued", 0], ["queued", 0]]);
-    expect(held.map((job) => job.last_error)).toContain("account_key");
+    // Each one the run took, held for the key: never as at the AI ceiling.
+    // Which round takes which job is the claim's; ceiling.test.ts pins the order.
+    const met = held.map((job) => job.last_error).filter((code) => code !== null);
+    expect(met.length).toBeGreaterThan(0);
+    expect(met.every((code) => code === "account_key")).toBe(true);
     expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", outcome: "released", errorCode: "account_key" }));
     expect(await keyRow(a)).toEqual(planted);
 
-    // With the planted row gone, the next run makes A a key and describes both.
-    await sql`delete from public.account_keys where user_id = ${a.id}`;
+    // With A's own key back, the next run describes both.
+    await sql`update public.account_keys set wrapped = ${own[0].wrapped} where user_id = ${a.id}`;
     expect((await run(fakeAi().ai)).result).toMatchObject({ status: "ok", claimed: 2, done: 2 });
     expect(await openedContent(ids.first)).toMatchObject({ user_id: a.id, title: "Alice's note" });
     expect(await openedContent(other)).toMatchObject({ user_id: b.id, title: "Bob's first note" });
@@ -427,6 +447,103 @@ describe("two accounts in one worker run", () => {
     // A's own is as it was, and A finds it.
     expect((await foundByWords(a, "heron")).map((row) => row.id)).toEqual([ids.a]);
     expect(await pageOf(a, ids.a)).toMatchObject({ title: "Alice's heron" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sealed links and notes in the worker (USE-137, part 2)
+// ---------------------------------------------------------------------------
+
+describe("a sealed link and note", () => {
+  const pages = { "https://a-site.test/alpha": page("Alpha", "Apricot groves."), "https://b-site.test/beta": page("Beta", "Bramble hedges."), "https://a-site.test/gamma": page("Gamma", "Gooseberry rows.") };
+
+  /** The fake models, with what each describe and embed call was sent. */
+  function recordingAi() {
+    const { ai, meter } = fakeAi({ imageText: "words in a picture" });
+    const described: { kind: string; text?: string; url?: string }[] = [];
+    const embedded: string[] = [];
+    const recording: AiAdapter = {
+      ...ai,
+      describe: (input, options) => (described.push({ kind: input.kind, ...(input.kind === "text" ? { text: input.text, url: "url" in input ? input.url : undefined } : {}) }), ai.describe(input, options)),
+      embed: (text, options) => (embedded.push(text), ai.embed(text, options)),
+    };
+    return { ai: recording, meter, described, embedded };
+  }
+
+  it("of both accounts in one run are each opened with their own account's key, and the fetcher and the AI get exactly what was saved", async () => {
+    const notes = { aLink: "Alice's quince", aImage: "Alice's medlar", bLink: "Bob's sorrel", bNote: "Bob's damson" };
+    const ids = {
+      aLink: await save(a, { url: "https://a-site.test/alpha", note: notes.aLink }),
+      aImage: await save(a, { image: makePng({ seed: randomBytes(24) }), note: notes.aImage }),
+      bLink: await save(b, { url: "https://b-site.test/beta", note: notes.bLink }),
+      bNote: await save(b, { note: notes.bNote }),
+    };
+    const { ai, described, embedded } = recordingAi();
+    const { result, web, calls } = await run(ai, pages);
+    expect(result).toMatchObject({ status: "ok", claimed: 4, done: 4 });
+
+    // The saved addresses, each once, and never another.
+    expect([...web.requested].sort()).toEqual(["https://a-site.test/alpha", "https://b-site.test/beta"]);
+    expect(described.filter((call) => call.kind === "text").map((call) => call.url ?? call.text).sort()).toEqual(["https://a-site.test/alpha", "https://b-site.test/beta", notes.bNote].sort());
+    expect(described.map((call) => call.kind).sort()).toEqual(["image", "text", "text", "text"]);
+    // Each note in the text its own item is embedded from, and in no other.
+    for (const note of Object.values(notes)) expect(embedded.filter((text) => text.includes(note)), note).toHaveLength(1);
+    expect(embedded.filter((text) => Object.values(notes).filter((note) => text.includes(note)).length > 1)).toEqual([]);
+
+    // Each job's key was its own account's, asked for with the job's own user.
+    const asked = calls.filter((call) => call.fn === "job_account_key").map(({ args }) => args.p_user_id);
+    expect(asked.sort()).toEqual([a.id, a.id, b.id, b.id].sort());
+    for (const [name, id] of Object.entries(ids)) {
+      expect(await readableColumnsOf(id), name).toEqual([]);
+      expect(await statusOf(id), name).toBe("ready");
+    }
+    // The words of a link follow its saved address and its note, and the address it led to.
+    expect(await reasonsFor(a, "quince")).toEqual([{ id: ids.aLink, in: ["note"] }]);
+    expect(await reasonsFor(a, "medlar")).toEqual([{ id: ids.aImage, in: ["note"] }]);
+    expect((await reasonsFor(b, "damson")).map((row) => row.id)).toEqual([ids.bNote]);
+    for (const word of ["quince", "medlar", "alpha"]) expect(await foundByWords(b, word), word).toEqual([]);
+    for (const word of ["sorrel", "damson", "beta"]) expect(await foundByWords(a, word), word).toEqual([]);
+  });
+
+  it("copied from A's item into B's rows: B sees the fixed state, B's jobs fail for good with no fetch or AI call, and B finds nothing of A's", async () => {
+    const mine = await save(a, { url: "https://a-site.test/alpha", note: "Alice's quince" });
+    await sql`delete from public.jobs where item_id = ${mine}`;
+    const theirs = { link: await save(b, { url: "https://b-site.test/beta" }), note: await save(b, { note: "Bob's damson" }), linkNote: await save(b, { url: "https://a-site.test/gamma", note: "Bob's sorrel" }) };
+    await sql`update public.items t set source_url_sealed = s.source_url_sealed, own_words = s.own_words from public.items s where s.id = ${mine} and t.id = ${theirs.link}`;
+    await sql`update public.items t set user_note_sealed = s.user_note_sealed, own_words = s.own_words from public.items s where s.id = ${mine} and t.id = ${theirs.note}`;
+    await sql`update public.items t set user_note_sealed = s.user_note_sealed from public.items s where s.id = ${mine} and t.id = ${theirs.linkNote}`;
+    const beforeA = await everything(a);
+
+    // The home list shows a link by its address, so a link's note does not change its row.
+    const home = await listItems(b.client, b.id, null, 50);
+    expect(home.items.map((row) => [row.id, row.unreadable, row.title, row.site])).toEqual(expect.arrayContaining([theirs.link, theirs.note].map((id) => [id, true, "", null])));
+    for (const id of Object.values(theirs)) expect(await pageOf(b, id)).toBe("unreadable");
+
+    const { ai, meter, described } = recordingAi();
+    const { result, web, lines } = await run(ai, pages);
+    expect(result).toMatchObject({ claimed: 3, failed: 3 });
+    expect([web.requested, described, meter.embed]).toEqual([[], [], []]);
+    for (const id of Object.values(theirs)) {
+      expect(await jobsOf(id)).toEqual([{ kind: "enrich", status: "failed", attempts: 1, last_error: "unreadable" }]);
+      expect(await statusOf(id)).toBe("failed");
+      expect(await openedContent(id)).toBeNull();
+    }
+    expect(lines.filter((line) => line.event === "job_finished").map((line) => line.errorCode)).toEqual(["unreadable", "unreadable", "unreadable"]);
+    // The third kept its own words, which are B's: only its note was moved.
+    for (const word of ["quince", "alpha", "damson"]) expect(await foundByWords(b, word), word).toEqual([]);
+    expect((await foundByWords(a, "quince")).map((row) => row.id)).toEqual([mine]);
+    expect(await everything(a)).toBe(beforeA);
+  });
+
+  it("saved readable, as in the minutes before the deploy, is still described and found by its words", async () => {
+    const id = await saveReadable(a, { url: "https://a-site.test/alpha", note: "Alice's quince" });
+    const { ai, described } = recordingAi();
+    expect((await run(ai, pages)).result).toMatchObject({ claimed: 1, done: 1 });
+    expect(described).toEqual([{ kind: "text", text: expect.stringContaining("Apricot groves"), url: "https://a-site.test/alpha" }]);
+    expect(await readableColumnsOf(id)).toEqual(["source_url", "user_note"]);
+    expect(await openedContent(id)).toMatchObject({ title: expect.stringContaining("Alpha") });
+    expect(await reasonsFor(a, "quince")).toEqual([{ id, in: ["note"] }]);
+    expect(await pageOf(a, id)).toMatchObject({ url: "https://a-site.test/alpha", note: "Alice's quince", unreadable: false });
   });
 });
 

@@ -263,8 +263,8 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
     }
     // Before anything is stored: the first save makes the account's key, and
     // with a wrong main key nothing is made or saved (USE-134).
-    await ctx.accountKey();
-    const result = await captureItem(ctx, input);
+    const key = await ctx.accountKey();
+    const result = await captureItem(ctx, key, input);
     const itemId = "id" in result ? result.id : undefined;
     deps.log({ event: "capture", itemId, kind: input.kind, auth: ctx.auth, outcome: result.outcome, ms: ms() });
 

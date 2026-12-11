@@ -6,7 +6,7 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134); nothing is encrypted with it yet (USE-137, planned). `docs/ARCHITECTURE.md` has the exact state.
+Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling per user (Phase 2); a ceiling for the whole deployment is planned (USE-100). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved; images follow in USE-140. `docs/ARCHITECTURE.md` has the exact state.
 
 ## Principles
 
@@ -415,7 +415,7 @@ To turn it off again: remove `GOOGLE_SIGN_IN` in Vercel and redeploy, then turn 
 
 ### The content key
 
-Each account has its own key for its saved content, made the first time it saves (USE-134). The database stores each account's key only wrapped: sealed with one main key that the database never sees. The main key lives in two Vercel settings, `CONTENT_KEY` and its check value `CONTENT_KEY_CHECK`, and in the two offline copies you keep. Since USE-137 each item's description, the address its link led to, and your own title and tags for it are stored encrypted with them; links and notes follow in its second part, and images in USE-140. Saving, correcting, describing and searching all need the keys.
+Each account has its own key for its saved content, made the first time it saves (USE-134). The database stores each account's key only wrapped: sealed with one main key that the database never sees. The main key lives in two Vercel settings, `CONTENT_KEY` and its check value `CONTENT_KEY_CHECK`, and in the two offline copies you keep. Since USE-137 each new item's link and note, its description, the address its link led to, and your own title and tags for it are stored encrypted with them, whichever way the item was saved; images follow in USE-140. Saving, correcting, describing and searching all need the keys.
 
 **Losing both copies of `CONTENT_KEY` loses your saved content for good, backups included: since USE-137, everything listed above. Nobody can recover it**: not you, not Supabase, not Vercel, not the code. A Sensitive setting on Vercel cannot be read back, so the setting is not a copy.
 
@@ -483,7 +483,7 @@ Leave these settings blank on Vercel, or set them to the values above. A value s
 
 `WORKER_URL` is for `pnpm worker:run` on your own computer and does not go on Vercel.
 
-A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every described or corrected one, and search fails. That is on purpose.
+A preview deployment (every branch other than `main`) gets none of the secrets. It still talks to the same hosted database with the signed-in visitor's own session, but its worker refuses to run and saving with a capture token fails. Since USE-134 saving from a preview's own pages fails too, with a server error: `CONTENT_KEY` is set for Production only, so a preview makes no account key and saves nothing (the owner's decision of 10 December 2026). It can't read an encrypted item either, so since USE-137 its pages show "This item can't be shown" for every item saved since, and search fails. That is on purpose.
 
 ### Your own address (optional)
 
@@ -909,6 +909,19 @@ Do these after the first deployment and after any change to the settings. Use on
 
     On the hosted project (11 Dec 2026, two read-only runs), the timeouts were as above, this query's text took 861 ms and 828 ms, and the slowest of the 44 known texts, 200,000 characters of `1.a_1_1.a_1_…`, took 940 ms and 938 ms: about 4 times a laptop's time, and well under 2.5 seconds. USE-145's slowest text, `1e@1e@…`, took 232 ms, where USE-145's function took 4.2 s (4,199 ms and 4,217 ms).
 
+25. **New items are stored encrypted, and found by their words** (USE-137, threat 217). Save two throwaway notes, one with "Don't analyze" on, and search at once for a word from each: both are found. If you use a capture token, save one with it too. When the first note is described, run this, which reads no content:
+    ```sql
+    select i.source_url is null and i.user_note is null and i.final_url is null
+           and c.title is null and c.summary is null and c.item_type is null
+           and cardinality(c.tags) = 0 and c.extracted_text is null as nothing_readable,
+           encode(substring(i.user_note_sealed from 1 for 1), 'hex') as note_byte,
+           encode(substring(c.title_sealed from 1 for 1), 'hex') as title_byte,
+           cardinality(i.own_words) > 0 and cardinality(c.head_words) > 0 as has_words
+      from public.items i join public.item_content c on c.item_id = i.id and c.user_id = i.user_id
+     where i.kind = 'note' order by i.created_at desc limit 1;
+    ```
+    It should show `true`, `01`, `01` and `true`.
+
 ### Phones
 
 - **Android** (USE-22, checked so far in desktop Chrome only). On the deployed address in Chrome, then record each result in USE-22:
@@ -923,24 +936,32 @@ Do these after the first deployment and after any change to the settings. Use on
 - **The Android app from Google Play** (USE-74, planned): its phone checks are listed in USE-74; see "Android app (Play Store)".
 - **iPhone:** Phase 2 (USE-23).
 
-25. **New descriptions are stored encrypted** (USE-137, threat 217). Save a throwaway note, wait until it is described, and search for a word in it. Then run this, which reads no content:
-    ```sql
-    select i.final_url is null and c.title is null and c.summary is null and c.item_type is null
-           and cardinality(c.tags) = 0 and c.extracted_text is null as nothing_readable,
-           encode(substring(c.title_sealed from 1 for 1), 'hex') as first_byte,
-           cardinality(c.head_words) > 0 as has_words
-      from public.items i join public.item_content c on c.item_id = i.id and c.user_id = i.user_id
-     order by i.created_at desc limit 1;
-    ```
-    It should show `true`, `01` and `true`. The note itself stays readable until USE-137's second part.
-
 ## Upgrade notes
 
 Newest first.
 
+### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved
+
+**Only the owner applies `20261212090000_sealed_notes_and_links.sql` to the hosted project, from the pull request's branch before the merge.** There is nothing to delete first, and no Vercel setting to change.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-137-sealed-notes-and-links && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261212090000_sealed_notes_and_links.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes. Until then saving with a capture token fails; saving in the app works.
+4. **Two minutes after the deploy,** run health check 25. Save nothing in those two minutes: the last run of the old version could fail to describe it.
+
+From here on, fix forward: an older version of the app can't describe the items saved since. A note saved before this with "Don't analyze" on is still not found by its words.
+
 ### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints
 
-**Only the owner applies these two migrations to the hosted project, from the pull request's branch before the merge:** `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql`. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
+**Done: the owner applied both on 12 Dec 2026.** Kept for the record. **Only the owner applies these two migrations to the hosted project, from the pull request's branch before the merge:** `20261211110000_search_fingerprints.sql` (USE-138) and `20261211120000_sealed_descriptions.sql`. The first turns on `intarray`, which comes with Postgres and needs no setting. **From this version on, losing both copies of the main key loses saved content for good.**
 
 1. **Check both offline copies of the main key** with `pnpm content-key:check` ("The content key"). Each must print `match`.
 2. **Delete every saved item in the app, then save nothing until step 6.** In SQL Editor, this should show `0`:
@@ -959,11 +980,11 @@ Newest first.
    - If it stops with anything else, tell the team.
 4. **Until this pull request merges, push nothing from `main`.** The hosted project then holds migrations that `main` lacks, so `db push` from `main` stops with the same message.
 5. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes. Until then corrections fail and items wait to be described.
-6. **After the deploy,** run health check 25.
+6. **After the deploy,** run health check 25 (since part 2, it also checks the note itself).
 
 From here on, fix forward: an older version of the app can't describe or correct items.
 
-Until part 2, a new item is found by its words only once it has been described, and one saved with "Don't analyze" isn't found by them. And from now on a search for two Chinese or Japanese characters finds only a word that is just those two.
+Until part 2 was live, a new item was found by its words only once it had been described, and one saved with "Don't analyze" isn't found by them. And from now on a search for two Chinese or Japanese characters finds only a word that is just those two.
 
 ### USE-138: word search on fingerprints
 
