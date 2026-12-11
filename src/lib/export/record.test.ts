@@ -142,7 +142,8 @@ describe("an item whose saved content can't be read (USE-136)", () => {
   });
 
   it("is a field every record carries: the browser refuses a record without it, or with anything but true or false", () => {
-    const { unreadable: _left, ...without } = toExportRow(row());
+    const without: Record<string, unknown> = { ...toExportRow(row()) };
+    delete without.unreadable;
     expect(exportRowReply.safeParse(without).success).toBe(false);
     expect(exportRowReply.safeParse({ ...toExportRow(row()), unreadable: "yes" }).success).toBe(false);
   });

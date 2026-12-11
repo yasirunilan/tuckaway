@@ -14,6 +14,8 @@ The logo, chosen by the owner on 9 December 2026, is in the app's icons and favi
 
 "Continue with Google" on the sign-in page and its three notices are designed for USE-119 (9 December 2026), see [Continue with Google (USE-119)](#continue-with-google-use-119). They replace the old rule of no social sign-in button.
 
+Built in USE-136 and awaiting the designer's review: the one fixed state of an item whose saved content can't be read, on the list card and the item page, and its count on the export's done screen, see [This item can't be read (USE-136)](#this-item-cant-be-read-use-136). The developer wrote that section from the architect's brief.
+
 ## How to use this file
 
 - Designs are made in Google Stitch. Stitch output is a reference for layout and style only.
@@ -5152,6 +5154,84 @@ The stopped account is not a limit state: it uses the error icon in `danger`, as
 * **Search's pace** (fix round 1 of PR #120). A slow typist's search runs after each key, so while search is turned away for a minute the page sends nothing, not by typing, Enter or "Try again" (disabled until then); what is typed shows the same block at once. When `Retry-After` has passed, the text in the box is searched once, after the usual pause. After a refusal for the day nothing is sent until the page is loaded again. A refusal holds even when it answers a search typed over since, and leaving home and coming back while it holds sends nothing either. The default limit is 30 searches a minute, not the owner's 20, recommended on 10 December 2026 and standing, since the owner did not object (USE-116): natural typing measured 16 searches in 49 seconds, and "invoice from the plumber" typed at 600 ms a key sends 20.
 * **Focus.** When a day's refusal takes away the button that was pressed ("Show more", "Check now", "Show all", and the picture's "Try again" or "View full size"), focus moves to the line that replaces it, which takes `tabindex="-1"`. "Check now"'s line then sits 8px under the paragraph.
 * **After Google**, the stopped account's words are the sign-in page's Google notice ("stopped"): first line "This account can't sign in.", second line "If you think this is a mistake, ask whoever runs this Tuckaway.", with the error icon, as "Google sign-in didn't work." has. The code step shows the one sentence in the code field's error slot, with the error icon, but the field keeps its usual border and is not marked invalid; focus goes to "Sign in", as for "Sign-in is busy".
+
+## This item can't be read (USE-136)
+
+Written by the developer of USE-136 from the architect's brief (the USE-136 plan, section 6), because no designer's section had arrived when the screens were built. Built in USE-136; **awaiting the designer's review**, which may change the words or the layout. There is no Stitch render: the spec is complete in words, and copy in quotes and tables is exact.
+
+From USE-137 on, saved content is stored sealed with the account's own key. A sealed value that won't open (a wrong key, changed bytes, a value moved from another row or account) must never break a page or show anything else. The item shows one fixed state instead, wherever it is drawn. Which fields each screen reads, and so when it shows the state, is in docs/ARCHITECTURE.md, "Reading sealed content".
+
+### Decisions
+
+- **One state, the same words everywhere:** on the list card (home and search results) and on the item page. The words are the study's, "This item can't be read". Nothing says why (no key, encryption, damage, tampering), and nothing saved is drawn.
+- **What still shows:** the kind, as its icon and word, and when it was saved. Not shown: the title, the host, the address, the note, the summary, tags and text, the picture, status words (waiting, couldn't read), "Not analyzed", the token's label, the edited line, and in search results the reason line.
+- **Actions.** Delete stays, last on the page, with its one confirmation: it is the way out. The row stays a link to the item's page, so Delete can be reached. Nothing else is offered: no "Edit title and tags", "Try again", "Analyze this", "Check now", "Open link", "Copy link", "Show all" or "View full size".
+- **Export.** Such an item is still in the export, with its id, kind and dates, marked as unreadable. When any are, the done screen says how many, as it does for images that couldn't be included.
+
+### The list card, on home and in search results
+
+| Part | Spec |
+|---|---|
+| Title line | "This item can't be read" in the title's place: Newsreader `title`, weight 500, `muted`, as a waiting row's title. Before it, visually hidden, the kind word and ": ", as on every row |
+| Metadata line | The kind's icon and word ("Link", "Image", "Note"), " · ", the relative time, as on a ready row. No site, no status words, no "Not analyzed" |
+| Reason line | Not shown in search results, whatever matched |
+| Thumbnail | A link or image row keeps the 56px `sunken` placeholder with its kind's icon. The picture is never loaded. A note has none, as always |
+| Link | The row is a link to the item's page, like every row, and is not prefetched |
+
+The row keeps every other row's height, padding, hover and focus.
+
+### The item page
+
+In order:
+
+1. **Heading.** An `h1` in `heading`, `foreground`: "This item can't be read". Before it, visually hidden, the kind word and ": ".
+2. **Metadata line.** 8px below, `meta`, `muted`: the kind's icon and word, " · ", "Saved 12 Nov 2026 at 14:05", as on every item page. Nothing else on the line.
+3. **Paragraph.** 12px below, `body-sm`, `muted`: "What was saved in it can't be shown. You can delete it."
+4. **"Delete item"**, after the usual hairline, as on every item page.
+
+Not drawn: "Edit title and tags" and the edited line, the token line, the status block, the picture, the link block, the note, the summary, tags and text, the not-analyzed paragraph and "Analyze this". The tab title stays "Saved item".
+
+The delete confirmation is as built (USE-45). Its title line names the item with the same words, "This item can't be read". Its paragraph and lines are unchanged.
+
+### The export's done screen
+
+| Element | Spec |
+|---|---|
+| Summary row | "Items that can't be read" and the count, only above zero, `danger` with the error icon, after "Images not included" |
+| Line under the rows | 12px below the rows, or below the images' line when there is one: the 16px error icon, `meta`, `muted`: the line below |
+| Announcement | "Export finished.", then the images' count when above zero, then " 2 items can't be read." (one: " 1 item can't be read.") |
+
+### Copy
+
+| Element | Text |
+|---|---|
+| Row title and page heading | This item can't be read |
+| Page paragraph | What was saved in it can't be shown. You can delete it. |
+| Export summary row | Items that can't be read |
+| Export line, one | 1 item can't be read. It is in the export with its kind and dates, marked as unreadable, without what was saved in it. |
+| Export line, several | 3 items can't be read. They are in the export with their kind and dates, marked as unreadable, without what was saved in them. |
+
+Not used, anywhere: "encrypted", "decrypt", "key", "damaged", "corrupt", "tampered", "error".
+
+### Screen readers and focus
+
+- The row's link and the page's heading are read with the kind first: "Note: This item can't be read".
+- Nothing about the state is said by colour alone: the words carry it.
+- No focus moves. The page has one control, "Delete item", reached after "Back".
+- No name, attribute or status message holds anything saved: there is nothing saved on the page.
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- The words wrap. At 320px and at 200% text the row and the heading grow taller, and nothing scrolls sideways.
+- Desktop, from 768px: the same, in the column.
+- Dark theme: the same tokens. `muted` on `background` is at least 4.5 to 1, as everywhere.
+
+### Do not approximate
+
+- One fixed state, with the same words everywhere. Never a cause, and never a partial item: no field is shown because it opened while another did not.
+- Nothing saved on the card or the page, including the token's label and the picture.
+- "Delete item" stays and works; no other action is offered.
+- A row in this state stays a link to its page.
 
 ## Accessibility checks
 

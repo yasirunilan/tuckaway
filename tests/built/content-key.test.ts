@@ -134,8 +134,9 @@ describe("the content key on the built app", () => {
 
   it("keeps the key's code out of every script a browser downloads", () => {
     // Strings only src/lib/crypto/ holds. The server's code has them, so
-    // their absence from the browser's is not a matter of the build dropping them.
-    const MARKERS = ["content-key-check", "tuckaway content key check 1", "content_key refused", "[account key]"];
+    // their absence from the browser's is not a matter of the build dropping
+    // them. The last is the codec's for sealed content (USE-136).
+    const MARKERS = ["content-key-check", "tuckaway content key check 1", "content_key refused", "[account key]", "sealed content can't be read"];
     const browser = filesUnder(path.join(BUILD, "static"), (name) => name.endsWith(".js"));
     const server = filesUnder(path.join(BUILD, "server"), (name) => name.endsWith(".js"));
     expect(browser.length).toBeGreaterThan(0);

@@ -67,7 +67,6 @@ const HOST = "tuckaway.example";
 const SITE = `https://${HOST}`;
 const ACCOUNT = "x-tuckaway-account";
 const MODEL = "fake/embed-v2";
-const STATE = "This item can't be read";
 
 // ---------------------------------------------------------------------------
 // Accounts, keys and planted rows
@@ -589,6 +588,62 @@ describe("a value copied from account B's row into account A's row (USE-136, cro
 });
 
 // ---------------------------------------------------------------------------
+// The log
+// ---------------------------------------------------------------------------
+
+describe("the log of reads that meet sealed values (USE-136)", () => {
+  it("holds no saved text, no sealed bytes and no key in any line, through every read and every way a value fails", async () => {
+    process.env.AI_EMBED_PROVIDER = "fake";
+    await homeRows(a);
+    await listRows(a);
+    for (const query of ["velvet hinge", "copied marker", "quokka lantern"]) await search(a, query);
+    for (const name of [...UNREADABLE_NOTES, "sealedLink", "sealedNote", "sealedOwned", ...COPIED]) {
+      await pageItem(a, ids[name]);
+      await detailOf(a, ids[name]);
+      await textOf(a, ids[name]);
+    }
+    await exportRows(a);
+    await withMainKey({}, () => homeRows(a));
+    const lines = contentLines();
+    expect(new Set(lines.map((line) => line.code))).toEqual(new Set(["unreadable", "content_key"]));
+    for (const line of lines) expect(Object.keys(line)).toEqual(["source", "event", "itemId", "code"]);
+
+    // What must never be written: every sealed value of A's and B's, the
+    // account keys and the main key, each in every form it could take, and
+    // the saved texts themselves.
+    const items = await sql<{ value: Buffer }[]>`
+      select unnest(array[source_url_sealed, final_url_sealed, user_note_sealed]) as value from public.items where user_id in (${a.id}, ${b.id})`;
+    const content = await sql<{ value: Buffer }[]>`
+      select unnest(array[title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed]) as value
+        from public.item_content where user_id in (${a.id}, ${b.id})`;
+    const sealed = [...items, ...content].map((row) => row.value).filter((value): value is Buffer => value !== null);
+    expect(sealed.length).toBeGreaterThan(40);
+    const forms = (bytes: Buffer) => [bytes.toString("hex"), bytes.toString("base64"), bytes.toString("base64url")];
+    const mainKey = process.env.CONTENT_KEY!.trim();
+    const needles = [
+      ...sealed.flatMap((value) => forms(value).map((form) => form.slice(0, 40))),
+      ...forms(a.key.key),
+      ...forms(b.key.key),
+      mainKey,
+      ...forms(Buffer.from(mainKey.slice(3), "base64url")),
+      LINK.url,
+      LINK.note,
+      LINK.title,
+      LINK.summary,
+      LINK.text,
+      NOTE.note,
+      NOTE.title,
+      OWNED.ownerTitle,
+      "marker-b",
+    ];
+    expect(logged.length).toBeGreaterThan(lines.length);
+    for (const line of logged) {
+      for (const needle of needles) expect(line.includes(needle), `a line holds ${needle.slice(0, 8)}…`).toBe(false);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The Data API
 // ---------------------------------------------------------------------------
 
@@ -640,8 +695,10 @@ describe("an account key that can't be had shows the state on sealed items only 
     });
     const codes = new Set(contentLines().map((line) => line.code));
     expect([...codes]).toEqual(["content_key"]);
-    // The operator's own line names the fault, once for the process.
-    expect(logged.filter((line) => line.startsWith("content_key refused: missing.")).length).toBe(1);
+    // The operator's own line, written once for the process (src/lib/crypto/errors.test.ts), names the fault and nothing else.
+    for (const line of logged.filter((written) => written.includes("content_key refused"))) {
+      expect(line).toBe('content_key refused: missing. Saving is refused until CONTENT_KEY and CONTENT_KEY_CHECK are corrected (README, "The content key").');
+    }
   });
 
   it("with no key row: the state, code account_key, and plain items show; nothing makes a key", async () => {

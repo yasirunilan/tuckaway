@@ -1,0 +1,208 @@
+import { randomUUID } from "node:crypto";
+
+import { NextRequest } from "next/server";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+
+import { fakeEmbedding } from "@/lib/ai/fake";
+import { ITEMS_PAGE_BYTES, ITEMS_PAGE_ROWS } from "@/lib/export/limits";
+
+import { madeUpAccountKey, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
+import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
+import { createAccount, deleteAccount, type TestUser } from "./helpers";
+
+// How large the reads of sealed content get (USE-136). The Data API sends a
+// bytea as hex, twice its bytes, and the database can no longer cut a sealed
+// note for a search row. So the worst export items page (51 rows, every
+// column at its cap in four-byte characters) and the worst search (51 notes
+// of 10,000 four-byte characters) are planted and read through the real
+// routes, and timed. The pull request records the times. Values are
+// made-up text sealed with a made-up key.
+
+vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
+vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
+
+const local = inject("supabase");
+process.env.NEXT_PUBLIC_SUPABASE_URL = local.url;
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = local.anonKey;
+delete process.env.SUPABASE_SECRET_KEY;
+
+const sql = postgres(local.dbUrl, { max: 2, onnotice: () => {} });
+
+const { proxy } = await import("@/proxy");
+const { GET: planRoute } = await import("@/app/api/export/route");
+const { GET: exportItemsRoute } = await import("@/app/api/export/items/route");
+const { POST: searchRoute } = await import("@/app/api/search/route");
+
+const HOST = "tuckaway.example";
+const SITE = `https://${HOST}`;
+const ROWS = ITEMS_PAGE_ROWS + 1;
+// A four-byte character (U+1F600), and one JSON writes as a six-byte escape.
+const WIDE = "\u{1F600}";
+const ESCAPED = "\u0001";
+
+type Account = { id: string; session: SessionUser; key: TestAccountKey };
+let sealedAccount: Account;
+let readableAccount: Account;
+let notesAccount: Account;
+
+async function account(name: string): Promise<Account> {
+  const id = await createAccount(`sealed-sizes-${name}-${randomUUID()}@example.com`);
+  const key = madeUpAccountKey(id);
+  const wrapped = wrapAccountKey(key);
+  await sql`insert into public.account_keys (user_id, kek_id, wrapped) values (${id}, ${wrapped.kekId}, ${wrapped.wrapped})`;
+  return { id, session: await signIn({ id } as TestUser), key };
+}
+
+/** Every content field of a link at its cap: the most each column holds. */
+function biggest() {
+  return {
+    url: `https://example.com/${WIDE.repeat(2048 - 20)}`,
+    finalUrl: `https://example.com/${"x".repeat(2048 - 20)}`,
+    note: WIDE.repeat(10_000),
+    title: WIDE.repeat(500),
+    summary: WIDE.repeat(4000),
+    type: WIDE.repeat(50),
+    tags: Array.from({ length: 20 }, () => ESCAPED.repeat(40)),
+    text: WIDE.repeat(200_000),
+    ownerTitle: WIDE.repeat(200),
+    added: Array.from({ length: 20 }, (_, n) => `${"ß".repeat(38)}${String(n).padStart(2, "0")}`),
+    removed: Array.from({ length: 40 }, () => ESCAPED.repeat(40)),
+  };
+}
+
+/** One link of `owner`'s with every field at its cap, sealed or readable, described and corrected; no job queued. */
+async function plantBiggest(owner: Account, sealed: boolean) {
+  const id = randomUUID();
+  const value = biggest();
+  const text = (field: string, plain: string) => (sealed ? { [`${field.split(".")[1]}_sealed`]: sealContent(owner.key, field, id, plain) } : { [field.split(".")[1]]: plain });
+  const list = (field: string, plain: string[]) => (sealed ? { [`${field.split(".")[1]}_sealed`]: sealTags(owner.key, field, id, plain) } : { [field.split(".")[1]]: plain });
+  const items = { id, user_id: owner.id, kind: "link", skip_ai: true, ...text("items.source_url", value.url), ...text("items.final_url", value.finalUrl), ...text("items.user_note", value.note) };
+  const content = {
+    item_id: id,
+    user_id: owner.id,
+    tags: [] as string[],
+    model: "fake/describe-v1",
+    owner_changed_at: new Date(),
+    ...text("item_content.title", value.title),
+    ...text("item_content.summary", value.summary),
+    ...text("item_content.item_type", value.type),
+    ...list("item_content.tags", value.tags),
+    ...text("item_content.extracted_text", value.text),
+  };
+  // The readable owner columns have rules of their own: a plain title and tags from the tag list.
+  const owner_ = sealed
+    ? { ...text("item_content.owner_title", value.ownerTitle), ...list("item_content.owner_tags_added", value.added), ...list("item_content.owner_tags_removed", value.removed) }
+    : { owner_title: "x".repeat(200), owner_tags_added: value.added, owner_tags_removed: Array.from({ length: 40 }, (_, n) => `t${n}`.padEnd(40, "z")) };
+  await sql.begin(async (tx) => {
+    await tx`insert into public.items ${tx(items)}`;
+    await tx`update public.items set skip_ai = false, status = 'ready' where id = ${id}`;
+    await tx`insert into public.item_content ${tx({ ...content, ...owner_ })}`;
+  });
+}
+
+async function send(user: Account, method: string, path: string, handler: (request: NextRequest) => Promise<Response>, body?: string): Promise<Response> {
+  const headers = new Headers({ host: HOST, "sec-fetch-site": "same-origin", "x-tuckaway-account": user.id, cookie: cookieHeader(user.session.jar) });
+  if (method !== "GET") {
+    headers.set("origin", SITE);
+    headers.set("content-type", "application/json");
+  }
+  const request = new NextRequest(`${SITE}${path}`, { method, headers, body });
+  const gate = await proxy(request);
+  if (gate.headers.get("x-middleware-next") !== "1") return gate;
+  return withJar(user.session.jar, () => handler(request), Object.fromEntries(headers));
+}
+
+/** The first export items page, timed: the slowest of three reads, and the reply's size. */
+async function timeFirstPage(user: Account) {
+  const plan = await send(user, "GET", "/api/export", planRoute);
+  expect(plan.status).toBe(200);
+  const { asOf } = await plan.json();
+  const times: number[] = [];
+  let reply = "";
+  for (let round = 0; round < 3; round += 1) {
+    const started = performance.now();
+    const response = await send(user, "GET", `/api/export/items?asOf=${encodeURIComponent(asOf)}`, exportItemsRoute);
+    reply = await response.text();
+    times.push(performance.now() - started);
+    expect(response.status).toBe(200);
+  }
+  return { slowest: Math.max(...times), bytes: Buffer.byteLength(reply), body: JSON.parse(reply) };
+}
+
+beforeAll(async () => {
+  [sealedAccount, readableAccount, notesAccount] = await Promise.all([account("sealed"), account("readable"), account("notes")]);
+  for (let n = 0; n < ROWS; n += 1) await plantBiggest(sealedAccount, true);
+  for (let n = 0; n < ROWS; n += 1) await plantBiggest(readableAccount, false);
+  for (let n = 0; n < ROWS; n += 1) {
+    const id = randomUUID();
+    await sql.begin(async (tx) => {
+      await tx`insert into public.items (id, user_id, kind, skip_ai, user_note_sealed) values (${id}, ${notesAccount.id}, 'note', true, ${sealContent(notesAccount.key, "items.user_note", id, WIDE.repeat(10_000))})`;
+      await tx`insert into public.item_embeddings (item_id, user_id, model, dimensions, embedding)
+               values (${id}, ${notesAccount.id}, 'fake/embed-v2', 64, ${`[${fakeEmbedding("lighthouse keeper").join(",")}]`}::extensions.vector)`;
+    });
+  }
+}, 300_000);
+
+afterAll(async () => {
+  for (const user of [sealedAccount, readableAccount, notesAccount]) if (user) await deleteAccount(user.id);
+  await sql.end();
+});
+
+describe("the largest reads of sealed content (USE-136)", () => {
+  it(
+    "an export items page of 51 rows at every column's cap opens in time, and its reply stays under the host's limit",
+    async () => {
+      const readable = await timeFirstPage(readableAccount);
+      const sealed = await timeFirstPage(sealedAccount);
+      const [{ hex }] = await sql<{ hex: number }[]>`
+        select sum(2 * (coalesce(octet_length(i.source_url_sealed), 0) + coalesce(octet_length(i.final_url_sealed), 0) + coalesce(octet_length(i.user_note_sealed), 0)
+          + coalesce(octet_length(c.title_sealed), 0) + coalesce(octet_length(c.summary_sealed), 0) + coalesce(octet_length(c.item_type_sealed), 0) + coalesce(octet_length(c.tags_sealed), 0)
+          + coalesce(octet_length(c.extracted_text_sealed), 0) + coalesce(octet_length(c.owner_title_sealed), 0) + coalesce(octet_length(c.owner_tags_added_sealed), 0)
+          + coalesce(octet_length(c.owner_tags_removed_sealed), 0)))::bigint as hex
+        from public.items i join public.item_content c on c.item_id = i.id where i.user_id = ${sealedAccount.id}`;
+      console.info(
+        JSON.stringify({
+          measured: "export items page",
+          rows: ROWS,
+          readable: { slowestMs: Math.round(readable.slowest), replyBytes: readable.bytes },
+          sealed: { slowestMs: Math.round(sealed.slowest), replyBytes: sealed.bytes, hexReadBytes: Number(hex) },
+        }),
+      );
+      // Every row opened, and they are the same records whichever form they were stored in.
+      expect(sealed.body.items.every((item: { unreadable: boolean }) => item.unreadable === false)).toBe(true);
+      expect(sealed.body.items.length).toBe(readable.body.items.length);
+      expect(sealed.bytes).toBeLessThan(4_500_000);
+      expect(sealed.bytes).toBeGreaterThan(ITEMS_PAGE_BYTES * 0.5);
+      // The plan's bound for the local stack: over it, ITEMS_PAGE_ROWS comes down.
+      expect(sealed.slowest).toBeLessThan(2500);
+    },
+    120_000,
+  );
+
+  it(
+    "a search of 51 notes of 10,000 four-byte characters, each sent whole, answers within the search's bound",
+    async () => {
+      process.env.AI_EMBED_PROVIDER = "fake";
+      try {
+        const times: number[] = [];
+        let count = 0;
+        for (let round = 0; round < 3; round += 1) {
+          const started = performance.now();
+          const response = await send(notesAccount, "POST", "/api/search", searchRoute, JSON.stringify({ q: "lighthouse keeper" }));
+          const body = await response.json();
+          times.push(performance.now() - started);
+          expect(response.status).toBe(200);
+          count = body.items.length;
+          expect(body.items.every((item: { unreadable: boolean; title: string }) => !item.unreadable && item.title.length > 0)).toBe(true);
+        }
+        console.info(JSON.stringify({ measured: "search of sealed notes", rows: count, slowestMs: Math.round(Math.max(...times)) }));
+        expect(count).toBe(50);
+        expect(Math.max(...times)).toBeLessThan(1000);
+      } finally {
+        delete process.env.AI_EMBED_PROVIDER;
+      }
+    },
+    60_000,
+  );
+});
