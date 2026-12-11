@@ -418,13 +418,13 @@ Each account has its own key for its saved content, made the first time it saves
 
 **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, from the day content is encrypted (USE-137). Nobody can recover it**: not you, not Supabase, not Vercel, not the code. A Sensitive setting on Vercel cannot be read back, so the setting is not a copy.
 
-Make the key on your own computer, never on a server, and set it before you deploy a version that has it. While this version is still a pull request, `main` has no `pnpm content-key:new`: make the key from the pull request's branch, as the upgrade note "USE-134" says.
+Make the key on your own computer, never on a server, and set it before you deploy a version that has it.
 
 1. **Make it.** In your checkout, run:
    ```sh
    pnpm content-key:new --out ~/tuckaway-content-key.txt
    ```
-   It writes a new file, readable by you only, outside the repository: it refuses a path inside it, however the path is written (other capitals, a link), and never writes over a file. The file holds `CONTENT_KEY=k1.…`, `CONTENT_KEY_CHECK=k1.…` and the key in blocks of four for paper. The command prints the file's path and the check value, never the key.
+   It writes a new file, readable by you only, outside the repository: it refuses a path inside the repository, or inside any other checkout of it (the main checkout or a worktree), however the path is written (other capitals, a link), writes nothing if `git worktree list` fails, and never writes over a file. The file holds `CONTENT_KEY=k1.…`, `CONTENT_KEY_CHECK=k1.…` and the key in blocks of four for paper. The command prints the file's path and the check value, never the key.
 2. **Keep two offline copies.** Copy both lines into your password manager, and onto paper or an offline drive, next to the backup key (USE-47). Check each copy against the file. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included. Nobody can recover it.**
 3. **Set it on Vercel,** for **Production only**, never Preview or Development:
    - `CONTENT_KEY`: type **Sensitive**, with no space or newline at the end. With the Vercel CLI it goes in without being shown:
@@ -439,9 +439,9 @@ Make the key on your own computer, never on a server, and set it before you depl
    ```
    It should show `k1` and `61` for your account, and nothing that could be read as a key.
 
-If a save then answers with a server error, look in Vercel's logs for one line that starts with `content_key refused:`. It names the fault and never a value: `missing` (no `CONTENT_KEY`), `malformed` (not `k<id>.` and 43 characters, as with a space or line break inside, a cut-off paste or the paper form), `check_missing` (no `CONTENT_KEY_CHECK`), `check_failed` (the check value was not made with this key: a typo, another key, or a key changed later), `ids_differ` (the check value belongs to a key with another id) or `made_up_key` (a `k0` key from `pnpm content-key:new --made-up`, which production refuses). While the line says so, nothing is saved and no key is made. Fix the setting from your copy and redeploy. A main key that passes its check but is not the one the accounts' keys were made with (a new key made after losing the old one, together with its own check value) shows instead as the capture log's outcome `account_key` on every save of an account that has a key. Until USE-137 encrypts anything, those keys protect nothing, so the way out is to delete them in the SQL Editor, `delete from account_keys;`, and each account gets a new key at its next save. From USE-137 on, that would make every item unreadable: set the key from your copy instead.
+If a save then answers with a server error, look in Vercel's logs for one line that starts with `content_key refused:`. It names the fault and never a value: `missing` (no `CONTENT_KEY`), `malformed` (not `k<id>.` and 43 characters, as with a space or line break inside, a cut-off paste or the paper form, an id with a leading zero, such as `k01`, or the whole line `CONTENT_KEY=…` pasted as the value), `check_missing` (no `CONTENT_KEY_CHECK`), `check_failed` (the check value was not made with this key: a typo, another key, or a key changed later), `ids_differ` (the check value belongs to a key with another id) or `made_up_key` (a `k0` key from `pnpm content-key:new --made-up`, which production refuses). While the line says so, nothing is saved and no key is made. Fix the setting from your copy and redeploy. A main key that passes its check but is not the one the accounts' keys were made with (a new key made after losing the old one, together with its own check value) shows instead as the capture log's outcome `account_key` on every save of an account that has a key. Until USE-137 encrypts anything, those keys protect nothing, so the way out is to delete them in the SQL Editor, `delete from account_keys;`, and each account gets a new key at its next save. From USE-137 on, that would make every item unreadable: set the key from your copy instead.
 
-To check a copy later against the check value set on Vercel, run `CONTENT_KEY="$(pbpaste)" CONTENT_KEY_CHECK=<check value> pnpm content-key:check` with the key on the clipboard (macOS), then clear the clipboard. It prints only `match` or `no match`.
+To check a copy later against the check value set on Vercel, run `CONTENT_KEY="$(pbpaste)" CONTENT_KEY_CHECK=<check value> pnpm content-key:check` with the key on the clipboard (macOS), then clear the clipboard. It prints only `match` or `no match`. The copy can be the whole line as you stored it, `CONTENT_KEY=k1.…`, or the value alone; the same goes for the check value.
 
 Anyone who can deploy code to the Vercel project can read the key (threat 209), so keep two-step sign-in on your Vercel and GitHub accounts. Changing the main key is USE-142, planned; until then, keep the one you made.
 
@@ -711,7 +711,7 @@ Do these after the first deployment and after any change to the settings. Use on
    ```sh
    SUPABASE_SECRET_KEY=<secret key> CRON_SECRET=<cron secret> pnpm check:live https://<app>
    ```
-   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
+   Add `CONTENT_KEY="$(pbpaste)"` with the content key copied from your password manager (macOS; clear the clipboard afterwards) to search for it too. Each secret can be given as the whole line you stored, such as `CONTENT_KEY=k1.…`, or as the value alone. Every line should read "not found", and the last line "Nothing secret was found". It prints names only, never a value. It also fails if the sign-in page has no content security policy or no `strict-transport-security`.
 
    **This covers only what a signed-out visitor downloads**: the sign-in page and its scripts. The scripts of the pages behind sign-in are not reached. To check those, build the app on your computer with the same public settings as the deployment, then scan the build:
    ```sh
@@ -943,6 +943,22 @@ Newest first.
 3. **Tell the team it is applied.** The team times health check 24 and the other known texts on the hosted project, read-only (the query is on USE-157), and writes the times into this README, docs/ARCHITECTURE.md and docs/THREAT_MODEL.md.
 4. **The team merges as usual** once the documents hold the hosted times.
 
+### USE-153: content-key follow-ups, before anything is encrypted
+
+**Only the owner applies `20261211090000_canonical_key_ids.sql` to the hosted project,** after `20261210110000_bounded_search_words.sql` (USE-145, below). It changes one check on `account_keys`: a main key's id has one written form, `k0` for made-up keys and `k1` to `k999` with no leading zero (decision 124). Nothing changes on Vercel: a key made by `pnpm content-key:new`, such as your `k1`, is already in that form. Nothing in the app depends on the check, so the order with the merge does not matter.
+
+1. **Look at the key ids stored.** In SQL Editor run:
+   ```sql
+   select kek_id, count(*) from account_keys group by kek_id;
+   ```
+   Expect only `k1`. If anything else shows, stop and tell the team: the migration would refuse it and change nothing.
+2. **Apply it after the merge, from `main`,** from the repository's folder on your computer, with your checkout on `main`:
+   ```sh
+   git pull && pnpm install && pnpm exec supabase db push --remote
+   ```
+   `pnpm exec supabase db push --remote` asks for the database password and should list one migration, `20261211090000_canonical_key_ids.sql`, or none if it was applied already. If it lists others, stop and tell the team. Answer yes, then tell the team it is applied.
+3. **Optional: check each offline copy of the key** with `pnpm content-key:check`, as "The content key" describes. It now takes the whole line as you stored it, `CONTENT_KEY=k1.…`, as well as the value alone.
+
 ### USE-145: hostile text can't make the database spend minutes on search words
 
 **Only the owner applies `20261210110000_bounded_search_words.sql` to the hosted project,** after `20261210100000_account_keys.sql` (USE-134, below). It adds one function, `private.search_words`, gives both search columns new expressions that call it, and replaces `complete_enrich_job` with the same signature so that a store makes the search words once, so text built for Postgres's word parser can no longer make a save, a stored description or a correction cost the database minutes, or fail (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes, so the order with the merge does not matter: push it, then the team merges as usual. No Vercel setting is needed.
@@ -964,17 +980,13 @@ Newest first.
 
 **Only the owner makes the key and applies `20261210100000_account_keys.sql` to the hosted project,** after `20261210090000_images_through_the_app.sql`. The migration adds `account_keys`, one row per account holding its key wrapped, and the three functions that make a key once: for a session, for a capture token's owner and for a running job's user. Nothing is encrypted yet (USE-137). Do these in this order; until the last step, the running app is not affected:
 
-1. **Make the key from the pull request's branch, keep two offline copies, and set both settings on Vercel** for Production only. `main` has no `pnpm content-key:new` until the pull request merges, so make the key from the branch, without changing your own checkout, from the repository's folder on your computer:
+1. **Make the key, keep two offline copies, and set both settings on Vercel** for Production only: steps 1 to 4 of "The content key", from your checkout of `main`. A running app from before this version does not read the settings. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, once content is encrypted. Nobody can recover it.**
+2. **Apply the migration,** from the repository's folder on your computer, with your checkout on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-134-content-keys && pnpm install && pnpm content-key:new --out ~/tuckaway-content-key.txt && git switch main && pnpm install
+   pnpm exec supabase db push --remote
    ```
-   The line writes the key file, prints its path and the check value (never the key), and puts your checkout back on `main`. If the line stops with an error, your checkout may still be on the branch: run `git switch main && pnpm install` before you go on. Then do steps 2 to 4 of "The content key": two offline copies, both settings on Vercel, and deleting the file. The running app does not read the settings yet. **Losing both copies of `CONTENT_KEY` loses every saved item for good, backups included, once content is encrypted. Nobody can recover it.**
-2. **Apply the migration from the pull request's branch before it merges,** without changing your own checkout, from the repository's folder on your computer:
-   ```sh
-   git fetch origin && git switch --detach origin/use-134-content-keys && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
-   ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261210100000_account_keys.sql` (if it lists earlier ones too, they were never applied: stop and tell the team); answer yes. The running app ignores the new table.
-3. **Tell the team both are done.** The team merges the pull request, and Vercel deploys it within a few minutes. Then save a note and run health check 23.
+   It asks for the database password and lists `20261210100000_account_keys.sql`, plus any later migration not yet applied; the notes above for those later ones come first. If it lists an earlier one, stop and tell the team. Answer yes. A running app from before this version ignores the new table.
+3. **Then deploy this version.** Save a note and run health check 23.
 
 If the new app goes live without the settings, or with a wrong key, every save, from the app and from capture tokens, answers with a server error and the log names the fault once (see "The content key"); no item is added and no key is made, while reading and editing what is already saved still work. Without the migration, every save answers with a server error until it is applied. From this version on, a preview deployment cannot save (see "Settings on Vercel").
 
@@ -1088,7 +1100,7 @@ pnpm db:reset   # rebuild the local database from the migrations
 
 `pnpm check` also runs the check from CI's secret scan job that no version line of the word cutter's `src/lib/search/words/versions.txt` changes (USE-135, USE-152), on your checkout against `origin/main`, so that a pull request merged on local checks while CI cannot run is held to it too. Run `git fetch origin main` first: without an `origin/main` that test fails and says so, and against an old one it checks only the lines that one has. If main has a version line your branch lacks, merge main into the branch.
 
-`pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so.
+`pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so. It also fails when an env file holds anything but a made-up key (USE-153): it names the file and the key's id, and never shows the key.
 
 `pnpm test:live` runs the checks that call a real AI model (`tests/live/`), with the settings in `.env.local`. Nothing else runs them. Without `LIVE_SPEND_CAP_USD` it runs only the free dry run, which makes no AI call; with it, the paid part stops before its spend would pass that many US dollars (at most 0.05). The paid part runs only with `openai/text-embedding-3-small` through Vercel AI Gateway, the model its approval covers, with `AI_EMBED_PRICE_PER_MTOK` blank or at least 0.02, since the cap is worked out from that price; or with the built-in fake model, as a free rehearsal. Run it on a private local stack: it refuses the default port 54321, and it seeds 300 made-up items.
 

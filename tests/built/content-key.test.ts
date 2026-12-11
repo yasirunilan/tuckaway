@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
-import { parseEnv } from "node:util";
 
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
@@ -12,6 +11,7 @@ import { generateToken, hashToken } from "@/lib/tokens/format";
 import { makeContentKey } from "../../scripts/content-key.mjs";
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpers";
+import { describeBuildKey, findBuildKey } from "./build-key";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // The content main key on the real server (USE-134, threats 209 and 211).
@@ -49,22 +49,6 @@ const filesUnder = (folder: string, keep: (name: string) => boolean = () => true
     .map((entry) => path.join(entry.parentPath, entry.name));
 
 const BUILD = path.join(process.cwd(), ".next");
-
-/**
- * CONTENT_KEY as `next build` read it from the env files: the first of these
- * that sets it, as Next.js looks them up for a production build
- * (node_modules/next/dist/docs/app/guides/environment-variables.md). A key
- * exported in the build's shell comes first and is not seen here; the search
- * below still finds it by its shape.
- */
-function keyTheBuildRead(): string | undefined {
-  for (const name of [".env.production.local", ".env.local", ".env.production", ".env"]) {
-    const file = path.join(process.cwd(), name);
-    const value = existsSync(file) ? parseEnv(readFileSync(file, "utf8")).CONTENT_KEY : undefined;
-    if (value !== undefined) return value.trim();
-  }
-  return undefined;
-}
 
 const asPage = (base: string, user: SessionUser) => ({ cookie: cookieHeader(user.jar), origin: base, "sec-fetch-site": "same-origin" });
 const note = () => JSON.stringify({ id: randomUUID(), kind: "note", note: "a made-up note" });
@@ -149,9 +133,13 @@ describe("the content key on the built app", () => {
   // the build wrote into a script, such as one handed on by next.config.ts's
   // env, would reach every visitor (threat 209).
   it("writes no main key into the build: neither the made-up key it read nor anything shaped like a key", () => {
-    const key = keyTheBuildRead() ?? "";
-    // A build without a key would let this pass whatever the code does.
-    expect(key, "Build with a made-up content key: `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`").toMatch(/^k0\.[A-Za-z0-9_-]{43}$/);
+    // A build without a key would let this pass whatever the code does. Any
+    // key but a made-up one stops the test with a message that names the
+    // file and the key's id, and never the key (USE-153).
+    const found = describeBuildKey(findBuildKey(process.cwd()));
+    expect(found.ok, found.ok ? undefined : found.message).toBe(true);
+    if (!found.ok) return;
+    const key = found.key;
     const bytes = Buffer.from(key.slice(3), "base64url");
     const forms = [key.slice(3), bytes.toString("hex"), bytes.toString("base64")];
     // Any main key, whatever its id: k, one to three digits, a dot and 32

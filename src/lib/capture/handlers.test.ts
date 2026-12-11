@@ -1249,6 +1249,30 @@ describe("the account's content key (USE-134)", () => {
     expect(backend.asked.filter((call) => call.startsWith("accountKey"))).toEqual([]);
   });
 
+  // A token cannot name an import (threat 107), and is refused before its
+  // owner's key is asked for (USE-153).
+  describe("for a token's image confirm", () => {
+    const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
+    const confirm = (extra: Record<string, unknown> = {}) => capture({ kind: "image", contentType: "image/png", id: ID, ...extra }, { headers: { origin: null } });
+
+    beforeEach(() => {
+      deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
+      backend.files.set(`${OTHER}/${ID}.png`, { size: 5, contentType: "image/png" });
+      // The token's owner owns the import, so only the rule for tokens refuses it.
+      backend.imports.set(IMPORT, OTHER);
+    });
+
+    it("is not asked for when the confirm names an import, which is refused with 400 invalid_import", async () => {
+      await expectRefused(await confirm({ importId: IMPORT }), 400, "invalid_import");
+      expect(backend.asked.filter((call) => call.startsWith("accountKey"))).toEqual([]);
+    });
+
+    it("is asked for once by the same confirm without the import, so the case above is the rule's", async () => {
+      expect((await confirm()).status).toBe(201);
+      expect(backend.asked.filter((call) => call.startsWith("accountKey"))).toEqual([`accountKey ${OTHER}`]);
+    });
+  });
+
   it.each([
     ["a missing main key", new ContentKeyError("missing"), "content_key"],
     ["a main key that fails its check", new ContentKeyError("check_failed"), "content_key"],

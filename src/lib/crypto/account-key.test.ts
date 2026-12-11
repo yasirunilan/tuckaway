@@ -1,12 +1,14 @@
+import { createSecretKey, randomBytes } from "node:crypto";
 import { inspect } from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { madeUpContentKey } from "../../../scripts/content-key.mjs";
 import { mainKeySettings, withMainKey } from "../../../tests/content-key-env";
-import { AccountKey, bytesForDatabase, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey } from "./account-key";
-import { EnvelopeError } from "./envelope";
+import { AccountKey, bytesForDatabase, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type WrappedKey } from "./account-key";
+import { EnvelopeError, seal } from "./envelope";
 import { AccountKeyError, ContentKeyError } from "./errors";
+import { wrapAad } from "./fields";
 
 // Each account's own key (USE-134), under the run's made-up main key
 // (tests/content-key-setup.ts).
@@ -17,6 +19,16 @@ const ITEM = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
 const OTHER_ITEM = "4a3d2b65-0c2f-4d8b-9e3a-7b6c5d4e3f2a";
 
 const keyOf = (user: string) => openAccountKey(user, newWrappedCandidate(user));
+
+/**
+ * A row that opens under the run's made-up main key, as a wrapped key does,
+ * but holds `length` random bytes. Sealed here from the settings, so this
+ * file does not load the main key's reader.
+ */
+function sealedRow(userId: string, length: number): WrappedKey {
+  const main = createSecretKey(Buffer.from(mainKeySettings().key!.slice(3), "base64url"));
+  return { kekId: "k0", wrapped: seal(main, randomBytes(length), wrapAad("k0", userId)) };
+}
 
 let quiet: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -86,6 +98,27 @@ describe("opening a stored key", () => {
     await withMainKey({ ...mainKeySettings(), key: madeUpContentKey().key }, () => {
       expect(() => openAccountKey(A, stored)).toThrow(new ContentKeyError("check_failed"));
     });
+  });
+
+  // Rows that open with the main key and the account's id, so only the
+  // length of what they hold is wrong.
+  it.each([31, 33])("fails for a row that opens to %i bytes: only a 32-byte key is used", (length) => {
+    expect(() => openAccountKey(A, sealedRow(A, length))).toThrow(new AccountKeyError("unwrap_failed"));
+  });
+
+  it("opens a row made the same way with 32 bytes, so the two above fail on their length", () => {
+    expect(openAccountKey(A, sealedRow(A, 32)).userId).toBe(A);
+  });
+
+  // A fault in the caller, not a row that does not open: the binding refuses
+  // the id before anything is opened.
+  it.each([
+    ["a word", "me"],
+    // ITEM stands in for an account here: an id with letters in it.
+    ["a user id in capitals", ITEM.toUpperCase()],
+    ["an empty id", ""],
+  ])("throws RangeError for %s as the user id", (_name, userId) => {
+    expect(() => openAccountKey(userId, newWrappedCandidate(ITEM))).toThrow(new RangeError("A key id, field or id is not in its fixed form."));
   });
 });
 
@@ -163,5 +196,14 @@ describe("a key row from the database", () => {
     ["bytes as numbers", { kek_id: "k0", wrapped: [...stored.wrapped] }],
   ])("is refused as %s", (_name, row) => {
     expect(keyRowFromDatabase(row)).toBeNull();
+  });
+
+  // The key id's one written form (USE-153, decision 124), as the table's check holds it.
+  it.each(["k0", "k1", "k9", "k10", "k999"])("is read with the key id %s", (id) => {
+    expect(keyRowFromDatabase({ kek_id: id, wrapped: hex })).toEqual({ kekId: id, wrapped: stored.wrapped });
+  });
+
+  it.each(["k", "k00", "k01", "k001", "k010", "k1000", "K1"])("is refused with the key id %s", (id) => {
+    expect(keyRowFromDatabase({ kek_id: id, wrapped: hex })).toBeNull();
   });
 });

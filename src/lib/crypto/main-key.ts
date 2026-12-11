@@ -4,7 +4,7 @@ import { createSecretKey, type KeyObject } from "node:crypto";
 
 import { open } from "./envelope";
 import { ContentKeyError, reportContentKeyRefused } from "./errors";
-import { CHECK_PLAINTEXT, checkAad } from "./fields";
+import { CHECK_PLAINTEXT, checkAad, KEK_ID_PATTERN } from "./fields";
 
 // The one reader of the main key (USE-134, decisions 119 and 120). Two
 // settings, set for Production only on Vercel (README, "The content key"):
@@ -13,6 +13,9 @@ import { CHECK_PLAINTEXT, checkAad } from "./fields";
 //                      32 random bytes. Sensitive. The database never sees it.
 //   CONTENT_KEY_CHECK  k<id>.<a sealed value>: a fixed text sealed with that
 //                      key when it was made. Not secret.
+//
+// The id has one written form (./fields.ts): k0, or k1 to k999 with no
+// leading zero. Any other spelling, k01 or k00 among them, is malformed.
 //
 // Before any account key is made or opened, the check value is opened with the
 // key. A key that is missing, mistyped, cut short, a local one, or changed
@@ -30,8 +33,8 @@ export type MainKey = { readonly kekId: string; readonly key: KeyObject };
 /** The id of a made-up key: for `next dev` and tests. Refused in production. */
 export const MADE_UP_KEK_ID = "k0";
 
-const KEY_FORMAT = /^(k[0-9]{1,3})\.([A-Za-z0-9_-]{43})$/;
-const CHECK_FORMAT = /^(k[0-9]{1,3})\.([A-Za-z0-9_-]+)$/;
+const KEY_FORMAT = new RegExp(`^(${KEK_ID_PATTERN})\\.([A-Za-z0-9_-]{43})$`);
+const CHECK_FORMAT = new RegExp(`^(${KEK_ID_PATTERN})\\.([A-Za-z0-9_-]+)$`);
 
 type Settings = { key: string | undefined; check: string | undefined; vercelEnv: string | undefined };
 

@@ -53,5 +53,11 @@ export function wrongMainKeys(): { name: string; code: string; settings: MainKey
     { name: "no check value", code: "check_missing", settings: { key: right.key } },
     { name: "the check value of another key id", code: "ids_differ", settings: { key: right.key, check: otherId.check } },
     { name: "a made-up key in production", code: "made_up_key", settings: { key: madeUp.key, check: madeUp.check, vercelEnv: "production" } },
+    // Zero written another way is not an id at all (USE-153), so no spelling of a made-up key passes in production.
+    {
+      name: "a made-up key written k00, in production",
+      code: "malformed",
+      settings: { key: `k00.${madeUp.key.slice(3)}`, check: `k00.${madeUp.check.slice(3)}`, vercelEnv: "production" },
+    },
   ];
 }
