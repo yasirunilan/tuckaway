@@ -7,6 +7,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import { noteDeleted, noteSeen, resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
+import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 import { startSearch } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
 
@@ -160,17 +161,36 @@ describe("home shown again by Back", () => {
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
-  // "Show more" is pressed, and home left and shown again before it answers;
-  // meanwhile more than a page was saved, so the list starts over.
+  // QA's round 2: after an import, the row the person had opened was gone.
+  it("keeps the person's place when more than a page was saved meanwhile, and shows all of it", async () => {
+    const network = server(firstPage(pageOf([9, 8], "after 8")), firstPage(pageOf([7, 6], "after 6")), firstPage(pageOf([5, 4], "after 4")));
+    const start = { initial: pageOf([5, 4, 3, 2, 1], "after 1") };
+    const view = render(home("visible", start));
+    await leave(view, start);
+    await back(view, start);
+    const row = [...document.querySelectorAll<HTMLElement>("main li a")][3];
+    expect(row.textContent).toContain("Item 2");
+    row.focus();
+    await network.answer();
+    await network.answer();
+    // Not the new rows with a gap below them.
+    expect(titles()).toHaveLength(5);
+    await network.answer();
+    expect(titles()).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `Item ${n}`));
+    expect(network.asked.map(({ url }) => url)).toEqual(["/api/items", "/api/items?cursor=after%208", "/api/items?cursor=after%206"]);
+    expect(row.isConnected).toBe(true);
+    expect(document.activeElement).toBe(row);
+  });
+
+  // "Show more" is pressed, and home left and shown again by a link before
+  // it answers; meanwhile more than a page was saved, so the list starts over.
   it("leaves out a page of Show more that no longer follows the list", async () => {
-    const network = server(firstPage(pageOf([1])), firstPage(pageOf([9, 8], "after 8")), firstPage(pageOf([7, 6])));
+    const network = server(firstPage(pageOf([1])), firstPage(pageOf([7, 6])));
     const start = { initial: pageOf([3, 2], "after 2") };
     const view = render(home("visible", start));
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await leave(view, start);
-    await back(view, start);
-    expect(network.asked).toHaveLength(2);
-    await network.answer(1);
+    await back(view, { initial: pageOf([9, 8], "after 8"), serverNow: LOADED_AT + 60_000 });
     expect(titles()).toEqual(["Item 9", "Item 8"]);
     // Item 1 comes now: 7 to 2 would be missing above it.
     await network.answer();
@@ -391,6 +411,15 @@ describe("home shown again by a link to it", () => {
     await settle();
     expect(titles()).toEqual(["Item 9"]);
   });
+
+  it("nor another account's import row when both pages were read at once", async () => {
+    server();
+    const view = render(home("visible", { importBacklog: BACKLOG }));
+    view.rerender(home("visible", { owner: OTHER, initial: pageOf([9]), importBacklog: null }));
+    expect(titles()).toEqual(["Item 9"]);
+    await settle();
+    expect(titles()).toEqual(["Item 9"]);
+  });
 });
 
 // An imported image joins the list at the time it was uploaded, once it is
@@ -459,6 +488,43 @@ describe("home shown again while imported images are read", () => {
     await network.answer();
     expect(titles()).toEqual(ALL);
     expect(network.asked).toHaveLength(4);
+  });
+
+  // QA's round 2: a list longer than Back reads again was cut off there.
+  it("keeps every row further down than five pages go, with the person's place, on each Back", async () => {
+    const pages = () => [20, 18, 16, 14, 12].map((n) => firstPage(pageOf([n, n - 1], `after ${n - 1}`), { importBacklog: BACKLOG }));
+    const network = server(firstPage(pageOf([18, 16, 14, 12, 10, 8, 6, 4, 3], "after 3")), ...pages(), ...pages());
+    const start: Partial<ListProps> = { initial: pageOf([20, 19], "after 19"), importBacklog: BACKLOG };
+    const view = render(home("visible", start));
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await network.answer();
+    for (const times of [1, 2]) {
+      await leave(view, start);
+      await back(view, start);
+      const row = [...document.querySelectorAll<HTMLElement>("main li a")].find((link) => link.textContent?.includes("Item 4"))!;
+      row.focus();
+      for (let page = 0; page < 5; page++) await network.answer();
+      expect(titles().slice(1)).toEqual([20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 8, 6, 4, 3].map((n) => `Item ${n}`));
+      expect(row.isConnected).toBe(true);
+      expect(document.activeElement).toBe(row);
+      expect(network.asked).toHaveLength(1 + 5 * times);
+    }
+    // "Show more" goes on from the last row.
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(network.asked.at(-1)?.url).toBe("/api/items?cursor=after%203");
+  });
+
+  it("keeps the rows of Show more pressed on Back before home's answer", async () => {
+    const network = server(firstPage(pageOf([8, 7], "after 7"), { importBacklog: BACKLOG }), firstPage(pageOf([2, 1]), { importBacklog: undefined }));
+    const view = render(home("visible", START));
+    await leave(view, START);
+    await back(view, START);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await network.answer(1);
+    expect(titles().slice(1)).toEqual(["Item 8", "Item 7", "Item 2", "Item 1"]);
+    await network.answer();
+    expect(titles().slice(1)).toEqual(["Item 8", "Item 7", "Item 2", "Item 1"]);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("asks for no further page once home is left again", async () => {
@@ -560,6 +626,80 @@ describe("home shown again while imported images are read", () => {
   });
 });
 
+// QA's round 2: once newer items were saved, home showed what was saved in
+// this visit first, as it was when it was saved.
+describe("home shown again with an item saved in this visit", () => {
+  const SAVED = item(3, { status: "pending", title: "Saved here" });
+  /** Home, and a page without home, in a visit in which `added` was saved. */
+  const visit = (added: ListItem[]) => {
+    const initial = { ...INITIAL_SAVE_STATE, owner: OWNER, added };
+    const drawn = (mode: "visible" | "hidden", props: Partial<ListProps>) => createElement(SaveProvider, { initial }, createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(ItemList, { ...HOME, ...props }))));
+    return { drawn, gone: () => createElement(SaveProvider, { initial }) };
+  };
+  const OLD: Partial<ListProps> = { initial: pageOf([2, 1]) };
+  const NEW: Partial<ListProps> = { initial: pageOf([9, 8], "after 8"), serverNow: LOADED_AT + 60_000 };
+  const REST = [firstPage(pageOf([7, 6, 5, 4, 3, 2, 1]))];
+  const ALL = [9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => `Item ${n}`);
+
+  it("shows it in its place, as it is now, after Back", async () => {
+    const { drawn } = visit([SAVED]);
+    const network = server(firstPage(pageOf([9, 8], "after 8")), ...REST);
+    const view = render(drawn("visible", OLD));
+    expect(titles()).toEqual(["Saved here", "Item 2", "Item 1"]);
+    view.rerender(drawn("hidden", OLD));
+    await settle();
+    view.rerender(drawn("visible", OLD));
+    await settle();
+    expect(titles()).toEqual(["Saved here", "Item 2", "Item 1"]);
+    await network.answer();
+    await network.answer();
+    expect(titles()).toEqual(ALL);
+    expect(screen.queryByText(/Reading this/)).toBeNull();
+  });
+
+  it.each([
+    ["after a link", false],
+    ["after a link, when the router has let home go", true],
+  ])("leaves it to Show more, when it is further down, %s", async (_what, letGo) => {
+    const { drawn, gone } = visit([SAVED]);
+    const network = server(...REST);
+    const view = render(drawn("visible", OLD));
+    view.rerender(letGo ? gone() : drawn("hidden", OLD));
+    await settle();
+    view.rerender(drawn("visible", NEW));
+    await settle();
+    expect(titles()).toEqual(["Item 9", "Item 8"]);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await network.answer();
+    expect(titles()).toEqual(ALL);
+  });
+
+  it("leaves it to Show more when not even five pages reach it", async () => {
+    const { drawn } = visit([SAVED]);
+    const network = server(...[20, 18, 16, 14, 12].map((n) => firstPage(pageOf([n, n - 1], `after ${n - 1}`))));
+    const view = render(drawn("visible", OLD));
+    view.rerender(drawn("hidden", OLD));
+    await settle();
+    view.rerender(drawn("visible", OLD));
+    await settle();
+    for (let page = 0; page < 5; page++) await network.answer();
+    expect(titles()).toEqual([20, 19, 18, 17, 16, 15, 14, 13, 12, 11].map((n) => `Item ${n}`));
+  });
+
+  it("still shows first one that the server has not sent yet, and an image still uploading", async () => {
+    const newest = item(30, { status: "pending", title: "Saved just now" });
+    const uploading = item(3, { kind: "image", status: "uploading", title: "Image" });
+    const { drawn } = visit([newest, uploading]);
+    server();
+    const view = render(drawn("visible", OLD));
+    view.rerender(drawn("visible", NEW));
+    await settle();
+    expect(titles().map((title) => title?.replace(/ ?(Uploading…|·).*/, ""))).toEqual(["Saved just now", "Item 9", "Item 8"]);
+    expect(document.querySelectorAll("main li")).toHaveLength(4);
+    expect(screen.getByText("Uploading…")).toBeTruthy();
+  });
+});
+
 // The router keeps 3 routes at a time. Home that it has let go of is made
 // again by Back, from what the server first drew it with.
 describe("home that the router has let go of, made again by Back", () => {
@@ -634,5 +774,17 @@ describe("home kept by the browser itself, with its whole document", () => {
     await leave(view);
     await show(true);
     expect(network.asked).toHaveLength(1);
+  });
+
+  it("is not left waiting for an answer by a document that came back while home was hidden", async () => {
+    const empty = { initial: pageOf([]) };
+    server();
+    const view = render(home("visible", empty));
+    await leave(view, empty);
+    await show(true);
+    // A link shows it, still empty: nothing is asked, so nothing is waited for.
+    await back(view, { ...empty, serverNow: LOADED_AT + 60_000 });
+    expect(screen.queryByText("Loading your items…")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Nothing saved yet" })).toBeTruthy();
   });
 });

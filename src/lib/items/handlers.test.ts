@@ -442,6 +442,16 @@ describe("fetchAgain (USE-154)", () => {
     }
   });
 
+  it("reads on until it meets the rows held, when more than a page was saved meanwhile", async () => {
+    const { asked, fetcher } = server(
+      { items: notes(9, 8), nextCursor: "after 8", importBacklog: null },
+      { items: notes(7, 6), nextCursor: "after 6" },
+      { items: notes(5, 4), nextCursor: "after 4" },
+    );
+    expect(await fetchAgain(fetcher, USER, held(null, 5, 4, 3))).toEqual({ items: notes(9, 8, 7, 6, 5, 4), nextCursor: "after 4", importBacklog: null });
+    expect(asked).toHaveLength(3);
+  });
+
   it("never reads more than five pages", async () => {
     const { asked, fetcher } = server(...[20, 18, 16, 14, 12, 10].map((n) => ({ items: notes(n, n - 1), nextCursor: `after ${n - 1}` })));
     const read = await fetchAgain(fetcher, USER, held(backlog, 20, 1));

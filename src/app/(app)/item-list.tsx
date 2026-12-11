@@ -230,14 +230,14 @@ function aroundFrom(page: LoadedPage, owner: string, known: Around | null): Arou
   };
 }
 
-/** What was saved in this visit, then what the server sent, newest first. */
+/** What was saved in this visit and the server has not sent yet, then what it sent, newest first. */
 function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, budget: firstBudget, search }: ItemListProps) {
   const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
   /** What the server drew home with. */
   const first: LoadedPage = { ...initial, importBacklog: firstBacklog, budget: firstBudget ?? undefined };
-  const [held, setHeld] = useState(() => startList(owner, first));
+  const [held, setHeld] = useState(() => startList(owner, first, added));
   // Not `held` as it is: if it was filled for another account, it is not drawn.
   const list = listFor(held, owner, first);
   const loaded = rowsOf(list, added);
@@ -253,19 +253,19 @@ function LoadedList({ owner, initial, serverNow, importBacklog: firstBacklog, bu
   const { importBacklog, budget, importPace } = heldAround.owner === owner ? heldAround : aroundFrom(first, owner, null);
 
   /** A newer first page has come: home shows what is saved now (USE-154). */
-  function takeFirstPage(page: LoadedPage) {
+  function takeFirstPage(page: LoadedPage, by: "back" | "link") {
     setOlder((before) => seenBefore(before, seenFor(owner), page.items));
-    setHeld((before) => withFirstPage(before, owner, page));
+    setHeld((before) => withFirstPage(before, owner, page, by, added));
     setAround((before) => aroundFrom(page, owner, before));
   }
   // With home drawn again by the server, as for a link to home.
   const [takenAt, setTakenAt] = useState(serverNow);
   if (serverNow > takenAt) {
     setTakenAt(serverNow);
-    takeFirstPage(first);
+    takeFirstPage(first, "link");
   }
   // Or in answer to this, when home is shown again.
-  const asking = useFirstPageAgain(owner, serverNow, list, takeFirstPage);
+  const asking = useFirstPageAgain(owner, serverNow, list, (page) => takeFirstPage(page, "back"));
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,

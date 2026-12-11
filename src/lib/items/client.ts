@@ -75,14 +75,18 @@ export function fetchFirst(fetcher: Fetcher, owner: string): Promise<MoreResult>
 
 const isPage = (result: MoreResult): result is LoadedPage => result !== null && typeof result === "object" && "items" in result;
 
-/** The most pages home reads each time it is shown again, so that coming back to a long list does not use up the account's request limits. */
+/**
+ * The most pages home reads each time it is shown again, so that coming back
+ * to a long list does not use up the account's request limits. The rows held
+ * further down stay as they are (`withFirstPage`).
+ */
 const MOST_PAGES = 5;
 
 /**
  * What is saved now, for home shown again with `held` (USE-154): the first
- * page, and those after it only while a row may have come in among the ones
- * held further down (`readsOn`), one after the other, as one long page. All
- * of it or none: with one missing, home stays as it was left.
+ * page, and those after it only as far as they are needed to join it to the
+ * rows held (`readsOn`), one after the other, as one long page. All of it or
+ * none: with one missing, home stays as it was left.
  */
 export async function fetchAgain(fetcher: Fetcher, owner: string, held: ListState): Promise<MoreResult> {
   let read = await fetchFirst(fetcher, owner);
