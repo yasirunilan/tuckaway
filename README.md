@@ -928,20 +928,27 @@ Newest first.
 
 ### USE-157: the slowest known text's search words take a quarter of the time
 
-**Only the owner applies `20261211100000_search_words_stand_ins.sql` to the hosted project, from the pull request's branch before the merge.** It replaces `private.search_words` with the same signature and grants, and sets both search columns' expressions again, unchanged, which rewrites `items` and `item_content`: text built to be slow gets its search words in about a quarter of the time, with the same words (see "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes. It goes first so that the team can time it on the hosted project and write the times into the documents before the merge. No Vercel setting is needed.
+**Only the owner applies `20261211100000_search_words_stand_ins.sql` to the hosted project, from the pull request's branch before the merge, after USE-153's migration (below) and once you have answered USE-157's owner question 1.** It replaces `private.search_words` with the same signature and grants, and sets both search columns' expressions again, unchanged, which rewrites `items` and `item_content`: text built to be slow gets its search words in about a quarter of the time, with the same words but for one difference on purpose, which question 1 asks you about: in a page or note that names certain paths and a link such as `https://social.example/@kim@example.org` close together, that link's words get `$` in place of its first `@` (see "Differences on purpose" under "How saved text becomes search words" in docs/ARCHITECTURE.md, section 4). Nothing in the app changes. It goes first so that the team can time it on the hosted project and write the times into the documents before the merge. No Vercel setting is needed.
 
 1. **Before applying, look at the size of what it rewrites.** The migration rewrites `items` and `item_content` under a lock, as USE-145's did, and saves and searches wait until it ends. In SQL Editor run:
    ```sql
    select count(*) as items, coalesce(sum(char_length(extracted_text)), 0) as text_characters from public.item_content;
    ```
    On a busy laptop's local stack, 1,000 items with 20,000 characters of page text each took 3.2 s to 4.5 s in different runs, about what USE-145's migration took in the same runs; expect perhaps two to three times that on the hosted project. Apply it at a quiet moment.
-2. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer:
+2. **Apply USE-153's migration first, if you have not yet.** USE-153 has merged, and its `20261211090000_canonical_key_ids.sql` is applied from `main`, as its note below says. Do that note, then come back here.
+3. **Push only when the pull request says its branch is up to date with `main`.** The branch must hold every migration the hosted project has, so the team merges `main` into it before asking you.
+4. **Apply it** from the pull request's branch, without changing your own checkout, from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
    ```sh
-   git fetch origin && git switch --detach origin/use-157-search-words-stand-ins && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
+   git fetch origin && git switch --detach origin/use-157-search-words-stand-ins && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261211100000_search_words_stand_ins.sql`. If it lists earlier ones too, such as USE-153's `20261211090000_canonical_key_ids.sql`, answer no and tell the team: those go first. Otherwise answer yes. If USE-153's migration is not applied to the hosted project yet, apply it first, from its own pull request's branch as its steps say, even while that pull request is open: it sorts before this one, and once this one is applied, `db push` refuses a migration that sorts before the last one applied.
-3. **Tell the team it is applied.** The team times health check 24 and the other known texts on the hosted project, read-only (the query is on USE-157), and writes the times into this README, docs/ARCHITECTURE.md and docs/THREAT_MODEL.md.
-4. **The team merges as usual** once the documents hold the hosted times.
+   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261211100000_search_words_stand_ins.sql`. Then answer yes.
+   - If it also lists `20261211090000_canonical_key_ids.sql`, answer no: do step 2, then this step again.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+5. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message. If another note asks you to push in that time, tell the team.
+6. **Tell the team it is applied.** The team times health check 24 and the other known texts on the hosted project, read-only (the query is on USE-157), and writes the times into this README, docs/ARCHITECTURE.md and docs/THREAT_MODEL.md, and your answer to question 1 into the last two.
+7. **The team merges as usual** once the documents hold them.
 
 ### USE-153: content-key follow-ups, before anything is encrypted
 
