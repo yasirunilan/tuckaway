@@ -9,6 +9,7 @@ import {
   EDGE_TEXTS,
   GUESS_TEXTS,
   LIMIT_TEXTS,
+  OVER_LIMIT_LEXEME_TEXTS,
   randomSnippets,
   tsvectorBoundaryTexts,
   tsvectorLastPositionText,
@@ -30,18 +31,8 @@ import { TOKENIZER_VERSION } from "./version";
 const VERSIONS: readonly { version: number; digest: string }[] = [
   { version: 1, digest: "e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae" },
   // The output of version 1 on more texts (USE-152): the cutter did not change.
-  { version: 2, digest: "c5bc9fac03cf3fda50ed3dc869ac53f0eaacd633aa08cc97dbb8524be7d8660e" },
+  { version: 2, digest: "e4d174ecfca6500d381d3456ef18720f63cb30017b063866c433272dad614d0f" },
 ];
-
-/**
- * Words whose lexemes pass 2,047 bytes, because "Ⱥ" (2 bytes) lower-cases to
- * "ⱥ" (3): the cutter leaves the lexeme out and keeps its position, as
- * Postgres 17.11 and later do. Earlier releases crash on them (seen on
- * 17.6), so the parity test, which runs on any Postgres 17, never sends them
- * to a stack; english.test.ts checks them against the source, and the digest
- * holds them so that a change to this rule is seen too.
- */
-const OVER_LIMIT_LEXEME_TEXTS = ["Ⱥ".repeat(683) + " later", "Ⱥ".repeat(1023) + "a later", "x " + "Ⱥ".repeat(700) + " hotels"];
 
 /** Snowball's test vocabulary, as it is and with common endings, as texts of 1,000 words. */
 function vocabularyTexts(): string[] {

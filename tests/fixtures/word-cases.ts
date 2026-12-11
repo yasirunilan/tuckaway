@@ -101,6 +101,13 @@ export const EDGE_TEXTS: readonly string[] = [
   // stem both.
   KELVIN.repeat(332) + "ations",
   "x " + "İ".repeat(500) + "running y",
+  // A word of 1,000 bytes as written whose lower case takes more: 497 "Ⱥ"
+  // (994 bytes), lower-cased to 497 "ⱥ" (1,491), then an English ending.
+  // dict_snowball.c tests the length as written, so it is stemmed; a count
+  // after lower-casing, or of the longer of the two, would not stem it. Its
+  // lexeme takes 1,496 bytes, under the 2,047 a lexeme may take, so it is
+  // safe on 17.6 too.
+  "Ⱥ".repeat(497) + "ations",
   // Words of more than 2,047 bytes made of letters of 2, 3 and 4 bytes, each
   // before a word that is not a stop word, and the longest of each letter
   // under the limit. A word over the limit is dropped with no position, so
@@ -214,9 +221,30 @@ export const DEEP_TEXT = "a1@".repeat(3500);
  * 3, so these words of 1,364 and 1,365 bytes make lexemes of 2,046 and
  * 2,047 bytes, the longest a tsvector holds. One more "Ⱥ" makes a lexeme
  * Postgres 17.11 and later leave out, and on which 17.6 crashes, so that
- * case is only in english.test.ts.
+ * case is in OVER_LIMIT_LEXEME_TEXTS below.
  */
 export const LIMIT_TEXTS: readonly string[] = ["Ⱥ".repeat(682), "Ⱥ".repeat(682) + "a later"];
+
+/**
+ * Texts whose lexemes pass 2,047 bytes, because "Ⱥ" (2 bytes) lower-cases to
+ * "ⱥ" (3): words, which are stemmed, and a number-word and a hyphenated
+ * number-word with its part with digits, which are only lower-cased. Each
+ * token is at most 2,047 bytes as written, so it takes a position, and
+ * Postgres 17.11 and later leave its lexeme out whatever the dictionary
+ * (ts_parse.c tests `lexeme_len > MAXSTRLEN` on what each one gives), as the
+ * cutter does. Earlier releases crash on them (seen on 17.6), so the parity
+ * test sends them only to a release that keeps a token of exactly 2,047
+ * bytes (keeps2047ByteWord), as the second text needs: ts_parse.c leaves
+ * such a lexeme out from REL_17_11 and REL_18_6, before the first releases
+ * that keep that token, 17.12 and 18.7.
+ */
+export const OVER_LIMIT_LEXEME_TEXTS: readonly string[] = [
+  "Ⱥ".repeat(683) + " later",
+  "Ⱥ".repeat(1023) + "a later",
+  "x " + "Ⱥ".repeat(700) + " hotels",
+  "1" + "Ⱥ".repeat(700) + " hotels",
+  "x-1" + "Ⱥ".repeat(700) + " hotels",
+];
 
 /**
  * Texts with a token of exactly 2,047 bytes, whose lower case is no longer:

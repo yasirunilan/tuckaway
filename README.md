@@ -1067,7 +1067,7 @@ pnpm build && pnpm test:built   # security headers on every reply of the built a
 pnpm db:reset   # rebuild the local database from the migrations
 ```
 
-`pnpm check` also runs CI's check that no version line of the word cutter's `src/lib/search/words/versions.txt` changes (USE-135, USE-152), on your checkout against `origin/main`, so that a pull request merged on local checks while CI cannot run is held to it too. Run `git fetch origin main` first: without an `origin/main` that test fails and says so, and against an old one it checks only the lines that one has. If main has a version line your branch lacks, merge main into the branch.
+`pnpm check` also runs the check from CI's secret scan job that no version line of the word cutter's `src/lib/search/words/versions.txt` changes (USE-135, USE-152), on your checkout against `origin/main`, so that a pull request merged on local checks while CI cannot run is held to it too. Run `git fetch origin main` first: without an `origin/main` that test fails and says so, and against an old one it checks only the lines that one has. If main has a version line your branch lacks, merge main into the branch.
 
 `pnpm test:built` also searches the build for the content key it was built with (USE-134), so build with the made-up key in `.env.local`, as in "Running locally": `pnpm content-key:new --made-up --out .env.local`, then `pnpm build`. Without one it fails and says so.
 

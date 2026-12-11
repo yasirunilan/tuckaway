@@ -49,8 +49,8 @@ describe("toLexemes", () => {
   it("counts those 1,000 bytes as the word is written, before it is lower-cased", () => {
     // dict_snowball.c lower-cases the word, then tests `len > 1000` on the
     // length it was given. The Kelvin sign is 3 bytes and "İ" 2; their lower
-    // cases, "k" and "i", take 1 each, so these words are over 1,000 bytes
-    // only as written.
+    // cases, "k" and "i", take 1 each, so the first words are over 1,000
+    // bytes only as written.
     expect([...lexemeSet(KELVIN.repeat(331) + "ations")]).toEqual(["k".repeat(331) + "ation"]);
     expect([...lexemeSet(KELVIN.repeat(332) + "ations")]).toEqual(["k".repeat(332) + "ations"]);
     expect([...toLexemes("x " + "İ".repeat(496) + "running y")]).toEqual([
@@ -63,6 +63,10 @@ describe("toLexemes", () => {
       ["i".repeat(500) + "running", [2]],
       ["y", [3]],
     ]);
+    // "Ⱥ" is 2 bytes and its lower case "ⱥ" 3, so this word of 1,000 bytes
+    // takes 1,497 once lower-cased and is still stemmed; 498 "Ⱥ" make 1,002.
+    expect([...lexemeSet("Ⱥ".repeat(497) + "ations")]).toEqual(["ⱥ".repeat(497) + "ation"]);
+    expect([...lexemeSet("Ⱥ".repeat(498) + "ations")]).toEqual(["ⱥ".repeat(498) + "ations"]);
   });
 
   it("keeps a word of exactly 2,047 bytes and drops a longer one with no position, as Postgres 17.12 does", () => {
@@ -181,12 +185,28 @@ describe("toLexemes", () => {
   it("leaves out a lexeme that lower-casing made longer than 2,047 bytes, but keeps its position", () => {
     // "Ⱥ" is 2 bytes and "ⱥ" 3. Postgres 17.11 and later do this
     // (ts_parse.c); earlier releases, such as 17.6, crash on such a word, so
-    // the parity test checks only the lexemes of 2,046 and 2,047 bytes.
+    // the parity test sends such words (OVER_LIMIT_LEXEME_TEXTS) only to a
+    // release it knows leaves the lexeme out.
     expect([...toLexemes("Ⱥ".repeat(683) + " later")]).toEqual([["later", [2]]]);
     expect([...toLexemes("Ⱥ".repeat(682) + "a later")]).toEqual([
       ["ⱥ".repeat(682) + "a", [1]],
       ["later", [2]],
     ]);
+  });
+
+  it("leaves out such a lexeme of a number-word too, though it is only lower-cased", () => {
+    // ts_parse.c tests `lexeme_len > MAXSTRLEN` on what every dictionary
+    // gives, `simple` too. "1" and 682 "Ⱥ" (1,365 bytes) make a lexeme of
+    // 2,047 bytes, and 683 one of 2,050.
+    const cut = (token: string) => [...toLexemes(token + " hotels")];
+    expect(cut("1" + "Ⱥ".repeat(682))).toEqual([["1" + "ⱥ".repeat(682), [1]], ["hotel", [2]]]);
+    expect(cut("1" + "Ⱥ".repeat(683))).toEqual([["hotel", [2]]]);
+    expect(cut("1" + "Ⱥ".repeat(700))).toEqual([["hotel", [2]]]);
+    // A hyphenated number-word (numhword) of 2,103 bytes once lower-cased,
+    // then its parts: "x" (hword_asciipart), and one with digits
+    // (hword_numpart) of 2,101 bytes. Only "x" keeps a lexeme, and each of
+    // the four tokens keeps its position.
+    expect(cut("x-1" + "Ⱥ".repeat(700))).toEqual([["x", [2]], ["hotel", [4]]]);
   });
 
   it("keeps at most 255 positions of a lexeme, and none past 16,383", () => {

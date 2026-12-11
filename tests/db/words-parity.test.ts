@@ -7,7 +7,9 @@
 // tsvector Postgres refuses must be refused by the cutter too. A token of
 // exactly 2,047 bytes, which the cutter keeps as Postgres 17.12 does, is
 // compared only on a stack that keeps it; on an older one, such as 17.6 to
-// 17.11, that test fails and says so.
+// 17.11, that test fails and says so. So are lexemes of more than 2,047
+// bytes, on which releases before 17.11 crash: that test checks the release
+// before it sends one.
 //
 // Nothing here is stored: the texts go to Postgres's functions and back.
 
@@ -33,6 +35,7 @@ import {
   GUESS_TEXTS,
   keeps2047ByteWord,
   LIMIT_TEXTS,
+  OVER_LIMIT_LEXEME_TEXTS,
   randomSnippets,
   seededRandom,
   serverVersionNum,
@@ -267,6 +270,22 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     expect(await mismatches(WORD_2047_TEXTS.map((t) => t.text), 1)).toEqual([]);
   });
 
+  it("leaves out a lexeme of more than 2,047 bytes and keeps its word's position, as Postgres 17.12 does", async () => {
+    // Lower-casing makes these words longer, words that are stemmed and
+    // number-words that are only lower-cased alike. Postgres before 17.11
+    // crashes on such a word (seen on 17.6), so the release is checked
+    // before any text is sent: ts_parse.c leaves such a lexeme out from
+    // REL_17_11 and REL_18_6, before the first releases that keep a token of
+    // exactly 2,047 bytes (17.12 and 18.7), which one of the texts holds.
+    const { name, version } = await serverVersion();
+    expect(
+      keeps2047ByteWord(version),
+      `Postgres ${name} leaves out a token of exactly 2,047 bytes, which the cutter keeps, and releases before 17.11 crash on a ` +
+        "lexeme of more than 2,047 bytes, so these texts were not sent. Run the parity test on a stack of 17.12 or a later 17.x.",
+    ).toBe(true);
+    expect(await mismatches(OVER_LIMIT_LEXEME_TEXTS, 1)).toEqual([]);
+  });
+
   it("counts each tsvector's bytes as Postgres does, which is what its limit of 1,048,575 bytes counts", async () => {
     // A tsvector made here is CALCDATASIZE (ts_type.h) bytes: an 8-byte
     // header, 4 bytes for each lexeme, then the lexemes and positions that
@@ -452,6 +471,7 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       ...CHAIN_TEXTS,
       ...LIMIT_TEXTS,
       ...WORD_2047_TEXTS.map((t) => t.text),
+      ...OVER_LIMIT_LEXEME_TEXTS,
       ...tsvectorLimitTexts().map(({ text }) => text),
       ...tsvectorBoundaryTexts().map(({ text }) => text),
       tsvectorLastPositionText().text,
