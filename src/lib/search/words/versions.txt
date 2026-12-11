@@ -8,7 +8,13 @@
 # here and to VERSIONS in version.test.ts; the test fails when the two lists
 # differ, so a line changed in one file alone is caught. CI's secret scan job,
 # which has the history, fails a change to a line that was here before, so a
-# line changed in both files is caught too.
+# line changed in both files is caught too; `pnpm check` runs the same check
+# against origin/main.
 #
 # Version 1 (USE-135) was last changed before anything was stored.
+# Version 2 (USE-152) cuts every text as version 1 does. Its digest differs
+# because the digest covers more texts, near the 2,047-byte, 1,000-byte and
+# 1,048,575-byte limits and past the last position, 16,383, and version 1's
+# line was already on main.
 1 e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae
+2 e4d174ecfca6500d381d3456ef18720f63cb30017b063866c433272dad614d0f
