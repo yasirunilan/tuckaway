@@ -401,10 +401,12 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     // expressions again) the function also reads an "@" that ASCII letters
     // and digits and another "@" follow as a stand-in, and the "<" of a
     // "<!--" that nothing closes as "^"; neither changes a word, apart from
-    // one difference in link words that only text built for it meets. Text
-    // with no longer stretch and no piece end gets the same words as
-    // to_tsvector whole, which is what toLexemes is compared with above;
-    // tests/db/search-words.test.ts holds that. USE-138's twin of the rules
+    // one difference in link words that ordinary text can meet, though
+    // rarely (docs/ARCHITECTURE.md, section 4, "Differences on purpose").
+    // Apart from it, text with no longer stretch and no piece end gets the
+    // same words as to_tsvector whole, which is what toLexemes is compared
+    // with above; tests/db/search-words.test.ts holds that, and the
+    // difference. USE-138's twin of the rules
     // is compared with the function there, on tests/fixtures/index-cases.ts.
     const rows = await sql`
       select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr

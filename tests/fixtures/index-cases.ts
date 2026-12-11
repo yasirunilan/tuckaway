@@ -162,11 +162,14 @@ export const AT_RULE = "@(?=[A-Za-z0-9]*@)";
 
 /**
  * The stand-ins for the "@" rule, in the order the function tries them: it
- * takes the first that no link path of the piece holds already (a "/" and a
- * run of link characters before it), and when every one is held, the first,
- * without putting it back. None is named in the parser's tables, none is a
- * letter, a digit, a joiner or a space, and each is a link character, as "@"
- * is. Only a link's path can hold one inside a word.
+ * takes the first that nowhere in the piece comes after a "/" and a run of
+ * link characters, the only place a link's path could hold it already, and
+ * when all six do, the first, without putting it back. Paths, routes and
+ * globs count as well as links, so ordinary text can get there:
+ * "app/[slug]/page.tsx", "app/(shop)/cart", "routes/$id.tsx" and
+ * "src/*.ts" hold all six. None is named in the parser's tables, none is
+ * a letter, a digit, a joiner or a space, and each is a link character, as
+ * "@" is. Only a link's path can hold one inside a word.
  */
 export const STAND_INS: readonly string[] = ["$", "*", "(", ")", "[", "]"];
 

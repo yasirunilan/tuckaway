@@ -1,9 +1,10 @@
 -- The database makes the search words of text built to be slow in about a
--- quarter of the time, with the same words (USE-157, decisions 122 and 127,
--- threat 214).
+-- quarter of the time, with the same words but for one difference on
+-- purpose in some link words (USE-157, decisions 122 and 127, threat 214).
 --
---   * private.search_words: two rules that change no word take away the
---     parser's slowest guesses, and the stretch rule runs in the block loop;
+--   * private.search_words: two rules that change no word, apart from that
+--     difference (below), take away the parser's slowest guesses, and the
+--     stretch rule runs in the block loop;
 --     the same signature, the same numbers (200,000, 255, 2,048, 1,000,000)
 --     and the same grants
 --   * item_content.search_text and items.search_text: their expressions set
@@ -40,9 +41,10 @@
 --      parser does with it exactly what it does with that '@', and it never
 --      starts the second parser. Only a link's path can hold it inside a
 --      word (the url and url_path words), so the piece's words get it back
---      as '@'. The first stand-in that no link path of the piece holds
---      already is used, so putting it back is exact. When a piece's link
---      paths hold all six, '$' is used and not put back: the one difference
+--      as '@'. The stand-in used is the first that nowhere in the piece
+--      comes after a '/' and a run of URL characters, the only place a
+--      link's path could hold it already, so putting it back is exact. When
+--      all six do, '$' is used and not put back: the one difference
 --      (below). After the rule no second parser starts a third: a parser
 --      reaches a later '@' along its number-word path only through ASCII
 --      letters and digits, and the rule made the '@' before them a stand-in.
@@ -78,12 +80,22 @@
 --
 -- Every text gets the same tsvector as before, as long as each piece that
 -- holds an '@', letters or digits, and another '@' has a free stand-in. The
--- one difference: in a piece of up to 2,048 characters whose link paths hold
--- all six of '$', '*', '(', ')', '[' and ']', a link-path '@' that letters or
--- digits and then another '@' follow reads '$' in that link's two words,
--- such as '/$alice@example.org/1'. Positions, weights and every other word
--- stay the same. Only text built for it gets there (USE-157's owner question
--- 1, taken on the recommendation; docs/ARCHITECTURE.md, section 4).
+-- one difference: in a piece of up to 2,048 characters where each of '$',
+-- '*', '(', ')', '[' and ']' comes after a '/' and a run of URL characters,
+-- an '@' in a link's path that ASCII letters or digits and then another '@'
+-- follow reads '$' in that link's two words (url and url_path). Positions,
+-- weights and every other word, the link's host included, stay the same.
+-- The six need not be in links: paths, routes and globs count too, so
+-- ordinary text can get there. 'app/[slug]/page.tsx', 'app/(shop)/cart',
+-- 'routes/$id.tsx' and 'src/**/*.ts' hold all six, though Postgres reads
+-- none of them as a link, and a page or note that names them and links to
+-- a Mastodon-style profile, 'https://social.example/@kim@example.org', in
+-- the same piece gets 'social.example/$kim@example.org' and
+-- '/$kim@example.org' for that link's words. A row stored before gets it
+-- when this migration rewrites the tables. It changes only the words of the
+-- item that holds the text. This is USE-157's owner question 1, and the
+-- owner's answer is recorded on USE-157 (docs/ARCHITECTURE.md, section 4,
+-- "Differences on purpose").
 --
 -- This rewrites items and item_content under an exclusive lock, as
 -- 20261210110000 did, and in the same time, since ordinary text costs what it
@@ -198,8 +210,9 @@ begin
         -- a stand-in, which the parser treats as it treats that '@' in every
         -- state but the address one. Only a link's path can hold the stand-in
         -- in a word, so it is put back as '@' in the piece's words; the first
-        -- stand-in that no link path of the piece holds already is used, so
-        -- putting it back is exact. When every one is held, '$' is used and
+        -- stand-in that nowhere in the piece comes after a '/' and a run of
+        -- URL characters is used, so putting it back is exact. When all six
+        -- do, in paths, routes and globs as well as links, '$' is used and
         -- not put back.
         v_x := null;
         v_exact := false;

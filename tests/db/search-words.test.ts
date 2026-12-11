@@ -64,9 +64,10 @@ import { createSearchUser, deleteSearchUser, found, seedItems, type SearchUser }
 // ASCII letters and digits and another "@" follow as a stand-in, and the "<"
 // of a "<!--" that nothing closes as "^", and adds the stretch rule's spaces
 // as it reads the text in blocks. This file compares each rule with
-// to_tsvector, pins the one difference on purpose, reads the rules' classes
-// as the regex engine does, and holds the texts the rules made fast to a
-// share of health check 24's text, "x_x_x_…" since.
+// to_tsvector, pins the one difference on purpose and the ordinary text that
+// meets it, reads the rules' classes as the regex engine does, and holds the
+// texts the rules made fast to a share of health check 24's text,
+// "x_x_x_…" since.
 //
 // Each time is one call through the Data API, as the app makes it. The bounds
 // are many times the slowest store measured on a laptop (about 0.25 s since
@@ -289,6 +290,26 @@ async function differFromWhole(texts: string[]): Promise<string[]> {
      where private.search_words(array[t.txt]) is distinct from pg_catalog.setweight(pg_catalog.to_tsvector('english', t.txt), 'A')
      order by t.i`;
   return rows.map((row) => texts[row.i - 1]);
+}
+
+type Word = { lexeme: string; positions: number[]; weights: string[] };
+
+const byLexeme = (x: Word, y: Word) => (x.lexeme < y.lexeme ? -1 : x.lexeme > y.lexeme ? 1 : 0);
+
+/** The words of `text`, each with its positions and weights, sorted: from private.search_words, or from to_tsvector over the whole text at weight A. */
+async function wordsOf(text: string, from: "mine" | "whole"): Promise<Word[]> {
+  const rows = await sql`
+    select u.lexeme, u.positions::int[] as positions, u.weights::text[] as weights
+      from pg_catalog.unnest(${
+        from === "mine" ? sql`private.search_words(array[${text}::text])` : sql`pg_catalog.setweight(pg_catalog.to_tsvector('english', ${text}::text), 'A')`
+      }) as u`;
+  return rows.map((row) => ({ lexeme: row.lexeme as string, positions: row.positions as number[], weights: row.weights as string[] })).sort(byLexeme);
+}
+
+/** `words` with each lexeme that `reads` names read as its value, keeping its positions and weights, sorted. Each must be among them. */
+function readAs(words: Word[], reads: ReadonlyMap<string, string>): Word[] {
+  expect(words.map((word) => word.lexeme)).toEqual(expect.arrayContaining([...reads.keys()]));
+  return words.map((word) => ({ ...word, lexeme: reads.get(word.lexeme) ?? word.lexeme })).sort(byLexeme);
 }
 
 /** `count` made-up texts of 4 to `most` parts, the same on every run, that `keep` accepts. */
@@ -896,8 +917,9 @@ describe("USE-157's rules", () => {
   it("an '@' that letters and digits and another '@' follow changes no word: the stand-in is read like it and put back in links", async () => {
     // Made-up texts of "@", letters and digits, dots, hyphens, underscores,
     // links, addresses, Mastodon-style links, tags, quotes, comments and the
-    // stand-ins. A piece whose link paths hold all six stand-ins gets the one
-    // difference on purpose (below), so those are left out here.
+    // stand-ins. A piece where all six stand-ins come after a "/" and a run
+    // of link characters gets the one difference on purpose (below), so those
+    // are left out here.
     const parts = [
       "@", "@", "@", "@@", "a", "b", "e", "E", "x", "Z", "q", "1", "9", "0", "1e", "a1", "x@1", "1e@", "a1@", "@1a", ".", ".", "-", "_", "~", "/",
       "a.bc/", "x.yz/a", "https://", "http://example.com/", "social.example/", "me@example.org", "x@a.bc", "@alice@example.org", "/@a1@b",
@@ -1012,31 +1034,53 @@ describe("the differences, on purpose", () => {
     expect(row).toEqual({ now: [STRETCH_CHARS, STRETCH_CHARS, 600 - 2 * STRETCH_CHARS], before: [600] });
   });
 
-  it("in a piece whose link paths hold all six stand-ins, a link-path '@' that letters or digits and another '@' follow reads '$' in that link's two words", async () => {
+  it("in a piece where all six stand-ins come after a '/' and a run of link characters, a link-path '@' that letters or digits and another '@' follow reads '$' in that link's two words", async () => {
     // USE-157's one difference (its owner question 1). No stand-in is free,
     // so '$' is used and not put back. Every other word, and every position
     // and weight, stays as to_tsvector gives it.
     const text = "Paths a.bc/$*()[] and x.yz/@a1@b here";
     expect(heldStandIns(text)).toEqual(STAND_INS);
-    const words = async (expression: "mine" | "whole") => {
-      const rows = await sql`
-        select u.lexeme, u.positions::int[] as positions, u.weights::text[] as weights
-          from pg_catalog.unnest(${
-            expression === "mine" ? sql`private.search_words(array[${text}::text])` : sql`pg_catalog.setweight(pg_catalog.to_tsvector('english', ${text}::text), 'A')`
-          }) as u
-         order by u.lexeme collate "C"`;
-      return rows.map((row) => ({ lexeme: row.lexeme as string, positions: row.positions as number[], weights: row.weights as string[] }));
-    };
-    const whole = await words("whole");
-    const mine = await words("mine");
+    const whole = await wordsOf(text, "whole");
+    expect(whole.map((word) => word.lexeme)).toEqual(expect.arrayContaining(["a.bc/$*()[]", "/$*()[]"]));
+    expect(await wordsOf(text, "mine")).toEqual(
+      readAs(
+        whole,
+        new Map([
+          ["x.yz/@a1@b", "x.yz/$a1@b"],
+          ["/@a1@b", "/$a1@b"],
+        ]),
+      ),
+    );
+  });
+
+  it("ordinary text can meet it: paths, routes and globs that are no links hold all six, so a link in the same note reads '$', and its owner still finds it", async () => {
+    // Found by USE-157's QA. Postgres reads none of these paths as a link,
+    // but the function looks for the stand-ins after any '/' and run of link
+    // characters, so each path holds one. Only that link's two words change.
+    const link = "https://social.example/@kim@example.org";
+    const text = `Routes live in app/[slug]/page.tsx and app/(shop)/cart/page.tsx. Remix uses routes/$id.tsx. Globs such as src/**/*.ts match them all. Follow me at ${link} for updates.`;
+    expect(heldStandIns(text)).toEqual(STAND_INS);
+    const [links] = await sql`
+      select pg_catalog.array_agg(d.token order by d.token collate "C") as tokens
+        from pg_catalog.ts_debug('english', ${text}::text) as d
+       where d.alias in ('url', 'url_path')`;
+    expect(links.tokens).toEqual(["/@kim@example.org", "social.example/@kim@example.org"]);
     const reads = new Map([
-      ["x.yz/@a1@b", "x.yz/$a1@b"],
-      ["/@a1@b", "/$a1@b"],
+      ["social.example/@kim@example.org", "social.example/$kim@example.org"],
+      ["/@kim@example.org", "/$kim@example.org"],
     ]);
-    expect(whole.map((word) => word.lexeme)).toEqual(expect.arrayContaining([...reads.keys(), "a.bc/$*()[]", "/$*()[]"]));
-    const expected = whole.map((word) => ({ ...word, lexeme: reads.get(word.lexeme) ?? word.lexeme }));
-    const byLexeme = (x: { lexeme: string }, y: { lexeme: string }) => (x.lexeme < y.lexeme ? -1 : x.lexeme > y.lexeme ? 1 : 0);
-    expect([...mine].sort(byLexeme)).toEqual([...expected].sort(byLexeme));
+    expect(await wordsOf(text, "mine")).toEqual(readAs(await wordsOf(text, "whole"), reads));
+    // Saved as a note, the item's words hold it too; it is still found by the
+    // link, through its host, by its owner and by nobody else.
+    const [id] = await seedItems(a, [{ note: text }]);
+    addedItems.push(id);
+    const [row] = await sql`
+      select pg_catalog.array_agg(u.lexeme order by u.lexeme collate "C") filter (where pg_catalog.strpos(u.lexeme, 'kim') > 0) as words
+        from public.items i, pg_catalog.unnest(i.search_text) as u
+       where i.id = ${id}`;
+    expect(row.words).toEqual([...reads.values()].sort());
+    expect((await found(a.client, link)).map((hit) => hit.id)).toEqual([id]);
+    expect(await found(b.client, link)).toEqual([]);
   });
 
   it("takes at most four texts, and says so without quoting any", async () => {

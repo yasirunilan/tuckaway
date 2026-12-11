@@ -18,10 +18,11 @@
  * follow as a stand-in that it puts back in link words, and the "<" of a
  * "<!--" that nothing closes as a blank, which takes the parser's slowest
  * guesses away and changes no word, apart from one difference in link words
- * that only text built for it meets. Text with no longer stretch and no piece
- * end gets the same words as `to_tsvector('english', …)` over the whole
- * field, which is what toLexemes gives. USE-138 applies the same rules before
- * toLexemes, of USE-157's only that difference;
+ * that ordinary text can meet, though rarely (docs/ARCHITECTURE.md, section
+ * 4, "Differences on purpose"). Apart from it, text with no longer stretch
+ * and no piece end gets the same words as `to_tsvector('english', …)` over
+ * the whole field, which is what toLexemes gives. USE-138 applies the same
+ * rules before toLexemes, of USE-157's only that difference;
  * tests/fixtures/index-cases.ts holds their numbers and characters.
  */
 
