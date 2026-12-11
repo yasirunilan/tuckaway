@@ -413,6 +413,35 @@ describe("an export, part by part", () => {
     await until(h.run, "done");
   });
 
+  it("finishes with items that can't be read in items.json, marked, with an image's place, out of bookmarks.html, and counted (USE-136)", async () => {
+    const h = harness();
+    const unreadable = (n: number, kind: ExportRow["kind"]): ExportRow => ({ ...row(n, kind), url: null, note: null, unreadable: true });
+    h.set.items = (cursor) =>
+      cursor === null
+        ? { ok: true, value: { items: [unreadable(1, "link"), row(2, "image"), unreadable(3, "image")], nextCursor: "page-2" } }
+        : { ok: true, value: { items: [row(4, "image"), row(5, "image")], nextCursor: null } };
+    h.run.count();
+    await until(h.run, "ready");
+    h.run.start(true);
+    const ready = await until(h.run, "part_ready");
+    const zip = await entries(h.blobs.get(heldUrl(ready))!, "unreadable.zip");
+    const items = JSON.parse(zip.read("items.json")).items;
+    expect(items[0]).toMatchObject({ id: id(1), kind: "link", url: null, note: null, unreadable: true, description: null, edited: null });
+    // Its picture is still in the export, in its part.
+    expect(items[2]).toMatchObject({ id: id(3), unreadable: true, image: { part: 1, bytes: PNG.length, missing: false, leftOut: false } });
+    expect(zip.names).toContain(`images/${id(3)}.png`);
+    expect(items.filter((item: { unreadable: boolean }) => item.unreadable)).toHaveLength(2);
+    expect(zip.read("bookmarks.html")).not.toContain("example.com/1");
+    h.run.sent();
+    await until(h.run, "part_saved");
+    h.run.next();
+    await until(h.run, "part_ready");
+    h.run.sent();
+    const done = await until(h.run, "done");
+    // Counted once, from part 1's items.json, however many parts there are.
+    expect(done.phase === "done" && done.sent.unreadable).toBe(2);
+  });
+
   it("cancels back to counting, dropping what is held", async () => {
     const h = harness();
     h.run.count();

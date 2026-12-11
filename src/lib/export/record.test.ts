@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { EXPORT_COLUMNS, exportRowReply, exportRowSchema, toExportRecord, toExportRow, type StoredExportRow } from "./record";
+import { EXPORT_COLUMNS, exportRowReply, exportRowSchema, isDescribed, toExportRecord, toExportRow, unreadableExportRow, type StoredExportRow } from "./record";
 
 const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const OWNER_NONE = { owner_title: null, owner_tags_added: null, owner_tags_removed: null, owner_changed_at: null };
@@ -115,5 +115,52 @@ describe("the owner's corrections in the export (USE-50, decision 93)", () => {
     const exported = toExportRow(row({ item_content: { ...content, ...corrected } }));
     expect(exportRowReply.safeParse(exported).success).toBe(true);
     expect(exportRowReply.safeParse({ ...exported, edited: { ...exported.edited, owner_tags_removed: [] } }).success).toBe(false);
+  });
+});
+
+describe("an item whose saved content can't be read (USE-136)", () => {
+  it("is written with its id, kind, status, dates and analyze, marked, and nothing of its content", () => {
+    const exported = unreadableExportRow(row({ skip_ai: true }));
+    expect(exported).toEqual({
+      id: ID,
+      kind: "link",
+      status: "ready",
+      createdAt: "2026-12-05T09:24:52.464123Z",
+      updatedAt: "2026-12-05T10:00:00.000000Z",
+      url: null,
+      finalUrl: null,
+      note: null,
+      analyze: false,
+      unreadable: true,
+      description: null,
+      edited: null,
+    });
+    expect(exportRowReply.safeParse(exported).success).toBe(true);
+    // An image keeps its place among the parts.
+    const place = { part: 2, bytes: 10, missing: false, leftOut: false };
+    expect(toExportRecord(unreadableExportRow(row({ kind: "image" })), place)).toMatchObject({ unreadable: true, image: place });
+  });
+
+  it("is a field every record carries: the browser refuses a record without it, or with anything but true or false", () => {
+    const { unreadable: _left, ...without } = toExportRow(row());
+    expect(exportRowReply.safeParse(without).success).toBe(false);
+    expect(exportRowReply.safeParse({ ...toExportRow(row()), unreadable: "yes" }).success).toBe(false);
+  });
+
+  it("reads every content column's sealed twin, by name", () => {
+    const named = EXPORT_COLUMNS.split(/[\s,()]+/);
+    for (const column of ["source_url_sealed", "final_url_sealed", "user_note_sealed", "title_sealed", "summary_sealed", "item_type_sealed", "tags_sealed", "extracted_text_sealed", "owner_title_sealed", "owner_tags_added_sealed", "owner_tags_removed_sealed"]) {
+      expect(named).toContain(column);
+    }
+  });
+
+  it("counts a description held in either form", () => {
+    const none = { title: null, summary: null, item_type: null, tags: [], extracted_text: null, model: null, updated_at: "2026-12-07T08:00:00+00:00", ...OWNER_NONE };
+    expect(isDescribed(null)).toBe(false);
+    expect(isDescribed(none)).toBe(false);
+    for (const sealed of ["title_sealed", "summary_sealed", "item_type_sealed", "tags_sealed", "extracted_text_sealed"]) expect(isDescribed({ ...none, [sealed]: "\\x01" }), sealed).toBe(true);
+    for (const readable of [{ title: "t" }, { summary: "s" }, { item_type: "x" }, { extracted_text: "x" }, { model: "m" }, { tags: ["a"] }]) expect(isDescribed({ ...none, ...readable })).toBe(true);
+    // The owner's own values are no description.
+    expect(isDescribed({ ...none, owner_title: "Mine", owner_title_sealed: "\\x01", owner_changed_at: "2026-12-07T08:00:00+00:00" })).toBe(false);
   });
 });

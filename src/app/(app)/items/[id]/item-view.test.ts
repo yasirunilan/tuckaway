@@ -919,3 +919,73 @@ describe("a waiting item while the whole app's ceiling holds reading back", () =
     expect(html).not.toContain("Reading is paused for everyone");
   });
 });
+
+// docs/DESIGN.md, "This item can't be read (USE-136)".
+describe("an item whose saved content can't be read", () => {
+  const unreadable = (change: Partial<ItemDetail> = {}) =>
+    detail({ unreadable: true, title: null, url: null, finalUrl: null, note: null, summary: null, tags: [], text: null, tokenLabel: null, image: null, ...change });
+  const ABSENT = [
+    "Edit title and tags",
+    "Try again",
+    "Analyze this",
+    "Check now",
+    "Open link",
+    "Copy link",
+    "Show all",
+    "View full size",
+    "Not analyzed",
+    "Added with",
+    "You edited",
+    "Your note",
+    "Summary",
+    "Reading this",
+    "Couldn",
+  ];
+
+  it.each([
+    ["link", "Link"],
+    ["image", "Image"],
+    ["note", "Note"],
+  ] as const)("draws a %s as the fixed words, its kind and when it was saved, one fixed paragraph, and Delete", (kind, word) => {
+    const html = render(unreadable({ kind }));
+    expect(html).toContain(`<h1 class="font-serif text-heading font-medium"><span class="sr-only">${word}: </span>This item can&#x27;t be read</h1>`);
+    expect(html).toContain(`</svg>${word}</span>`);
+    expect(html).toContain('<time dateTime="2026-11-12T14:05:09.000000Z">12 Nov 2026 at 14:05</time>');
+    expect(html).toContain("What was saved in it can&#x27;t be shown. You can delete it.");
+    expect(html).toContain("Delete item");
+    for (const words of ABSENT) expect(html, words).not.toContain(words);
+    expect(anchors(html)).toEqual([]);
+    expect(tagsOf(html).some((tag) => tag.name === "img")).toBe(false);
+  });
+
+  it.each(["pending", "ready", "failed"] as const)("shows no status words for a %s item, and nothing a reply carried of its content", (status) => {
+    const marker = "made-up-saved-text";
+    const html = render(
+      unreadable({
+        status,
+        skipAi: true,
+        title: marker,
+        titleChanged: true,
+        tagsChanged: true,
+        url: `https://${marker}.example/`,
+        finalUrl: `https://${marker}.example/next`,
+        note: marker,
+        summary: marker,
+        tags: [marker],
+        text: { start: marker, more: true },
+        tokenLabel: marker,
+        image: { url: STORAGE_LINK },
+      }),
+    );
+    expect(html).not.toContain(marker);
+    expect(html).not.toContain(STORAGE_LINK);
+    for (const words of ABSENT) expect(html, words).not.toContain(words);
+    expectOnlyOwnMarkup(html);
+  });
+
+  it.each(HOSTILE)("draws no markup from a reply, even this: %s", (text) => {
+    const html = render({ ...hostileEverywhere(text), unreadable: true });
+    expectOnlyOwnMarkup(html);
+    expectNotInAttributes(html, text);
+  });
+});

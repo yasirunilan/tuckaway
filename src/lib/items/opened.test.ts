@@ -160,6 +160,17 @@ describe("what the item page saw", () => {
     expect(heard).toHaveBeenCalledTimes(2);
     stop();
   });
+
+  it("lays the fixed state over a row whose item the page found can't be read, and tells watchers (USE-136)", () => {
+    const heard = vi.fn();
+    const stop = watchSeen(heard);
+    noteSeen(ALICE, ID, ready);
+    noteSeen(ALICE, ID, { ...ready, title: "", site: null, titleFrom: "kind", unreadable: true });
+    expect(heard).toHaveBeenCalledTimes(2);
+    const [shown] = withSeen([row(ID, { title: "made-up title", site: "made-up.example" })], seenFor(ALICE));
+    expect(shown).toMatchObject({ title: "", site: null, unreadable: true });
+    stop();
+  });
 });
 
 describe("items deleted in this visit (USE-45)", () => {

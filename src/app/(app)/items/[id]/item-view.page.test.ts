@@ -4,6 +4,7 @@ import { Activity, createElement, StrictMode, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { ItemDetail } from "@/lib/items/detail";
+import { resetOpened } from "@/lib/items/opened";
 
 import { SaveProvider } from "../../save-provider";
 import { ItemScreen } from "./item-view";
@@ -579,6 +580,28 @@ describe("a link that led somewhere else", () => {
 });
 
 // USE-61: every answer to a press of "Analyze this".
+// docs/DESIGN.md, "This item can't be read (USE-136)": Delete is the one control.
+describe("an item whose saved content can't be read", () => {
+  // Its own id: deleting notes the id for the rest of this document.
+  const UNREADABLE_ID = "6d1e2f3a-4b5c-4d6e-8f7a-8b9c0d1e2f3a";
+  afterEach(() => resetOpened());
+
+  it("offers Delete and nothing else, names the item in the sheet with the fixed words, and deletes it", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: detail({ id: UNREADABLE_ID, status: "failed", unreadable: true, title: null, note: null }) })));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: This item can't be read");
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Delete item"]);
+    await user.click(screen.getByRole("button", { name: "Delete item" }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("This item can't be read");
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    expect(network.stub.mock.calls[0][0]).toBe(`/api/items/${UNREADABLE_ID}`);
+    expect(network.stub.mock.calls[0][1]?.method).toBe("DELETE");
+    await network.answer(reply({ result: "deleted", owner: OWNER }));
+  });
+});
+
 describe('"Analyze this" on a ready item marked don\'t analyze', () => {
   const answered = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const notAnalyzed = (change: Partial<ItemDetail> = {}) => detail({ status: "ready", skipAi: true, title: "Owner's own title", tags: ["own tag"], ...change });

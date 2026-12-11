@@ -256,6 +256,15 @@ describe("fetchMore", () => {
     expect(page).toEqual({ items: [item], nextCursor: "c2" });
   });
 
+  it("keeps nothing of a row that can't be read, whatever the reply holds (USE-136)", async () => {
+    const carried = { ...item, kind: "image", unreadable: true, title: "made-up title", site: "made-up.example", thumbUrl: `/api/items/${ID}/image` };
+    const page = await fetchMore(async () => Response.json({ items: [carried], nextCursor: null, owner: USER }), "c", USER);
+    expect(page).toEqual({ items: [{ ...carried, title: "", site: null, thumbUrl: null, unreadable: true }], nextCursor: null });
+    // Only `true` is that state.
+    const truthy = await fetchMore(async () => Response.json({ items: [{ ...item, unreadable: "yes" }], nextCursor: null, owner: USER }), "c", USER);
+    expect(truthy).toEqual({ items: [item], nextCursor: null });
+  });
+
   it("keeps a picture's address only when it is the row's own image route (USE-130)", async () => {
     const own = `/api/items/${ID}/image`;
     for (const [thumbUrl, kept] of [

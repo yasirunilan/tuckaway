@@ -14,6 +14,7 @@ import {
   shortDay,
   size,
   sizeOf,
+  unreadableLine,
 } from "./copy";
 import { README_TEXT } from "./format";
 import { itemsJson, partFileName } from "./format";
@@ -137,6 +138,20 @@ describe("the words for images left out of an export (USE-58)", () => {
     expect(finishedAnnouncement(0)).toBe("Export finished.");
     expect(finishedAnnouncement(1)).toBe("Export finished. 1 image couldn't be included.");
     expect(finishedAnnouncement(5)).toBe("Export finished. 5 images couldn't be included.");
+  });
+
+  it("announces, then says at Done, how many items can't be read, never which (USE-136)", () => {
+    expect(finishedAnnouncement(0, 0)).toBe("Export finished.");
+    expect(finishedAnnouncement(0, 1)).toBe("Export finished. 1 item can't be read.");
+    expect(finishedAnnouncement(5, 2)).toBe("Export finished. 5 images couldn't be included. 2 items can't be read.");
+    expect(unreadableLine(1)).toBe("1 item can't be read. It is in the export with its kind and dates, marked as unreadable, without what was saved in it.");
+    expect(unreadableLine(1200)).toBe("1,200 items can't be read. They are in the export with their kind and dates, marked as unreadable, without what was saved in them.");
+  });
+
+  it("tells a reader of README.txt what an item that can't be read holds, and that bookmarks.html leaves it out (USE-136)", () => {
+    expect(README_TEXT).toMatch(/\n {2}analyze {6}false when it was saved with "Don't analyze"\n {2}unreadable {3}true when what was saved in the item can't be read\./);
+    expect(README_TEXT).toContain("url, finalUrl, note, description and\n               edited are null");
+    expect(README_TEXT).toContain("A link that can't be read isn't in it.");
   });
 
   it("tells a reader of README.txt what the images are, and why one may be left out", () => {
