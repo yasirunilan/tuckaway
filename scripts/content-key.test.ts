@@ -1,11 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { fillIn, insideRepository, keyMatchesCheck, main, makeContentKey, paperBlocks } from "./content-key.mjs";
+import { checkouts, fillIn, insideRepository, keyMatchesCheck, main, makeContentKey, paperBlocks } from "./content-key.mjs";
 
 // The owner's tool that makes the content main key (USE-134). Every key here
 // is made up, in a temporary folder, and removed afterwards. The app's own
@@ -130,11 +131,15 @@ describe("pnpm content-key:new", () => {
   });
 
   // The real repository, found as the owner's run finds it, from where the
-  // script is. Each path is a folder that is there, so nothing can be written
-  // even with the check gone: the test then fails on the message alone.
-  it("refuses the real repository, which it finds from where it is", () => {
-    for (const file of [repository, path.join(repository, "scripts")]) expect(run(["new", "--out", file])).toBe(1);
-    expect(errors).toHaveLength(2);
+  // script is, and every other checkout of it that git lists and that is
+  // there: in CI that is this one alone, on an agent's computer also the
+  // main checkout and the other worktrees. Each path is a folder that is
+  // there, so nothing can be written even with the check gone: the test then
+  // fails on the message alone.
+  it("refuses the real repository and each of its checkouts, which it finds from where it is", () => {
+    const targets = [repository, path.join(repository, "scripts"), ...checkouts().filter((checkout) => existsSync(checkout))];
+    for (const file of targets) expect(run(["new", "--out", file]), file).toBe(1);
+    expect(errors).toHaveLength(targets.length);
     for (const line of errors) expect(line).toContain("must not be written inside the repository");
     expect(out).toEqual([]);
   });
@@ -161,7 +166,8 @@ describe("pnpm content-key:new", () => {
     expect(insideRepository(spelt)).toBe(true);
     expect(insideRepository(path.join(spelt, "content-key.txt"))).toBe(true);
     expect(insideRepository(path.join(spelt, "scripts", "content-key.txt"))).toBe(true);
-    expect(insideRepository(`${spelt}-copy/content-key.txt`)).toBe(false);
+    // A temporary folder is outside every checkout, wherever this one is.
+    expect(insideRepository(path.join(otherCase(folder), "content-key.txt"))).toBe(false);
   });
 
   it("refuses a folder that does not exist, and a command it does not know", () => {
@@ -174,11 +180,124 @@ describe("pnpm content-key:new", () => {
     expect(out).toEqual([]);
   });
 
+  // Beside a worktree under the main checkout's .claude/ is inside the main
+  // checkout (USE-153), so the paths beside a repository are judged for the
+  // made-up one, which has no other checkout wherever this one is.
   it("knows a path inside the repository from one beside it with a similar name", () => {
+    expect(insideRepository(path.join(fakeRepository, "x"), fakeRepository)).toBe(true);
+    expect(insideRepository(fakeRepository, fakeRepository)).toBe(true);
+    expect(insideRepository(`${fakeRepository}-copy/x`, fakeRepository)).toBe(false);
+    expect(insideRepository(path.join(fakeRepository, "..", "x"), fakeRepository)).toBe(false);
     expect(insideRepository(path.join(realpathSync(repository), "x"))).toBe(true);
     expect(insideRepository(realpathSync(repository))).toBe(true);
-    expect(insideRepository(`${realpathSync(repository)}-copy/x`)).toBe(false);
-    expect(insideRepository(path.join(realpathSync(repository), "..", "x"))).toBe(false);
+  });
+});
+
+// Every checkout of the repository counts as inside it (USE-153): the main
+// checkout and each linked worktree, as `git worktree list` gives them. Each
+// test runs in a repository made in a temporary folder, with its own
+// worktrees, and git runs without hooks, signing or the developer's own
+// settings, so those cannot break the set-up.
+describe("pnpm content-key:new, in a repository with other checkouts", () => {
+  let place: string;
+  let mainCheckout: string;
+  let one: string;
+  let two: string;
+  let elsewhere: string;
+
+  const gitEnv = () => {
+    const env: Record<string, string | undefined> = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    for (const name of Object.keys(env)) if (["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"].includes(name)) delete env[name];
+    return env;
+  };
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Tuckaway test", "-c", "user.email=test@example.test", ...args], {
+      cwd,
+      env: gitEnv(),
+      stdio: "pipe",
+    });
+
+  /** What each checkout holds, every file and folder, .git included. */
+  const listings = () =>
+    Object.fromEntries([mainCheckout, one, two, elsewhere].map((checkout) => [checkout, readdirSync(checkout, { recursive: true }).map(String).sort()]));
+
+  beforeAll(() => {
+    place = realpathSync(mkdtempSync(path.join(tmpdir(), "tuckaway-checkouts-")));
+    mainCheckout = path.join(place, "main");
+    mkdirSync(mainCheckout);
+    git(mainCheckout, "init", "-q");
+    git(mainCheckout, "commit", "-q", "--allow-empty", "-m", "start");
+    git(mainCheckout, "worktree", "add", "-q", path.join(".claude", "worktrees", "one"));
+    git(mainCheckout, "worktree", "add", "-q", path.join(".claude", "worktrees", "two"));
+    git(mainCheckout, "worktree", "add", "-q", path.join("..", "elsewhere"));
+    mkdirSync(path.join(mainCheckout, "scripts"));
+    one = path.join(mainCheckout, ".claude", "worktrees", "one");
+    two = path.join(mainCheckout, ".claude", "worktrees", "two");
+    elsewhere = path.join(place, "elsewhere");
+  });
+
+  afterAll(() => rmSync(place, { recursive: true, force: true }));
+
+  it("lists the checkout it runs from, the main checkout and every worktree", () => {
+    const found = new Set(checkouts(one).map((checkout) => realpathSync(checkout)));
+    expect(found).toEqual(new Set([mainCheckout, one, two, elsewhere]));
+  });
+
+  it.each([
+    ["the main checkout", () => path.join(mainCheckout, "content-key.txt")],
+    ["a folder inside the main checkout", () => path.join(mainCheckout, "scripts", "content-key.txt")],
+    ["another worktree beside it", () => path.join(two, "content-key.txt")],
+    ["a worktree outside the main checkout's folder", () => path.join(elsewhere, "content-key.txt")],
+  ])("refuses a real key, from one worktree, in %s", (_name, target) => {
+    const before = listings();
+    expect(run(["new", "--out", target()], { root: one })).toBe(1);
+    expect(errors).toEqual(["The key must not be written inside the repository, or inside any other checkout of it, where it could be committed. Choose a file in your home folder."]);
+    expect(listings()).toEqual(before);
+    expect(out).toEqual([]);
+  });
+
+  it("refuses, from the main checkout, a worktree outside its folder, and writes to a folder outside every checkout", () => {
+    const before = listings();
+    expect(run(["new", "--out", path.join(elsewhere, "content-key.txt")], { root: mainCheckout })).toBe(1);
+    expect(listings()).toEqual(before);
+    const outside = path.join(folder, "content-key.txt");
+    expect(run(["new", "--out", outside], { root: mainCheckout })).toBe(0);
+    const settings = settingsIn(outside);
+    expect(keyMatchesCheck(settings.CONTENT_KEY, settings.CONTENT_KEY_CHECK)).toBe(true);
+    expect(listings()).toEqual(before);
+  });
+
+  it("puts a made-up key into the running checkout's .env.local, never another checkout's", () => {
+    const before = listings();
+    expect(run(["new", "--made-up", "--out", path.join(mainCheckout, ".env.local")], { root: one })).toBe(1);
+    expect(errors.join("\n")).toContain("A made-up key goes into .env.local");
+    expect(listings()).toEqual(before);
+    const own = path.join(one, ".env.local");
+    try {
+      expect(run(["new", "--made-up", "--out", own], { root: one })).toBe(0);
+      expect(settingsIn(own).CONTENT_KEY).toMatch(/^k0\./);
+    } finally {
+      rmSync(own, { force: true });
+    }
+  });
+
+  it("refuses everything, with a fixed message and nothing written, when git cannot list the checkouts", () => {
+    const broken = path.join(folder, "broken");
+    mkdirSync(broken);
+    writeFileSync(path.join(broken, ".git"), "gitdir: /nonexistent/tuckaway-test-repository\n");
+    const target = path.join(folder, "content-key.txt");
+    expect(run(["new", "--out", target], { root: broken })).toBe(1);
+    expect(run(["new", "--made-up", "--out", path.join(folder, "made-up.env")], { root: broken })).toBe(1);
+    expect(errors).toEqual(Array(2).fill("git could not list this repository's checkouts, so nothing was written. Run this where `git worktree list` works."));
+    expect(existsSync(target)).toBe(false);
+    expect(existsSync(path.join(folder, "made-up.env"))).toBe(false);
+    expect(out).toEqual([]);
+  });
+
+  it("takes a folder with no .git as the only checkout", () => {
+    expect(checkouts(fakeRepository)).toEqual([fakeRepository]);
+    expect(run(["new", "--out", path.join(fakeRepository, "content-key.txt")], { root: fakeRepository })).toBe(1);
+    expect(run(["new", "--out", path.join(folder, "content-key.txt")], { root: fakeRepository })).toBe(0);
   });
 });
 
@@ -256,6 +375,23 @@ describe("pnpm content-key:check", () => {
   it("prints only match for a key and its own check value", () => {
     expect(run(["check"], { env: { CONTENT_KEY: ` ${made.key}\n`, CONTENT_KEY_CHECK: made.check } })).toBe(0);
     expect(out).toEqual(["match"]);
+  });
+
+  // The README tells the owner to keep the whole lines (USE-153).
+  it.each([
+    ["both whole lines, as the key file holds them", { CONTENT_KEY: `CONTENT_KEY=${made.key}\n`, CONTENT_KEY_CHECK: `CONTENT_KEY_CHECK=${made.check}` }],
+    ["the key's whole line and the check value alone", { CONTENT_KEY: ` CONTENT_KEY=${made.key}`, CONTENT_KEY_CHECK: made.check }],
+    ["the key alone and the check value's whole line", { CONTENT_KEY: made.key, CONTENT_KEY_CHECK: `CONTENT_KEY_CHECK=${made.check}\r\n` }],
+  ])("prints match for %s", (_name, env) => {
+    expect(run(["check"], { env })).toBe(0);
+    expect(out).toEqual(["match"]);
+  });
+
+  it("prints no match for each setting's line given under the other's name", () => {
+    expect(run(["check"], { env: { CONTENT_KEY: `CONTENT_KEY_CHECK=${made.check}`, CONTENT_KEY_CHECK: `CONTENT_KEY=${made.key}` } })).toBe(1);
+    expect(run(["check"], { env: { CONTENT_KEY: `CONTENT_KEY_CHECK=${made.key}`, CONTENT_KEY_CHECK: made.check } })).toBe(1);
+    expect(out).toEqual(["no match", "no match"]);
+    expect(errors).toEqual([]);
   });
 
   it("matches a pair sealed by this file's own helper, so the refusals below that use it are about the id", () => {
