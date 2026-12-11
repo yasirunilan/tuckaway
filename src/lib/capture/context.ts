@@ -1,16 +1,22 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { AccountKey } from "@/lib/crypto";
+import type { AccountKey, SealedHex } from "@/lib/crypto";
 import { sessionAccountKey } from "@/lib/keys/session";
 import { requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
 
-/** The columns a capture may set. The owner and the status are not among them. */
+/**
+ * The columns a capture may set. The owner and the status are not among
+ * them, and neither is a readable link or note (USE-137).
+ */
 export type NewItem = {
   id: string;
   kind: "link" | "note" | "image";
-  source_url?: string;
+  source_url_sealed?: SealedHex<"items.source_url">;
   file_path?: string;
-  user_note?: string;
+  user_note_sealed?: SealedHex<"items.user_note">;
+  /** The words of the link and the note, as fingerprints, and the version of the cutter that cut them. */
+  own_words: number[];
+  words_version: number;
   /**
    * Left out, the database follows the owner's "Don't analyze new items"
    * setting (the items insert trigger). Only a session may send false.
@@ -67,7 +73,7 @@ export type CaptureContext = {
    * saves. The endpoints ask for it after `takeRequest` and before anything
    * is stored. Throws `ContentKeyError` when the main key is missing or wrong,
    * and `AccountKeyError` when the stored key does not open: nothing is then
-   * made or stored. Nothing is encrypted with it yet (USE-137).
+   * made or stored. The link and the note are sealed with it (USE-137).
    */
   accountKey(): Promise<AccountKey>;
   /**

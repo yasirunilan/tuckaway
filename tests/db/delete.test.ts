@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { admin, anon, createAccount, createUserWithData, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
+import { tokenSaveArgs } from "./queue-helpers";
 
 // Deleting an item (USE-45): the database function `delete_item`, called the
 // way the app calls it (the owner's own session through the database API),
@@ -436,7 +437,7 @@ describe("a deleted id cannot be saved again", () => {
     await sql`delete from public.imports where id = ${importId}`;
 
     const hash = await tokenFor(a);
-    const viaToken = await admin.rpc("capture_with_token", { p_token_hash: hash, p_id: id, p_kind: "note", p_source_url: null, p_file_path: null, p_user_note: "back", p_skip_ai: false, p_daily_cap: 500 });
+    const viaToken = await admin.rpc("capture_with_token", tokenSaveArgs(hash, { p_id: id }));
     expect(viaToken).toMatchObject({ data: "conflict", error: null });
     await sql`delete from public.capture_tokens where token_hash = ${hash}`;
 

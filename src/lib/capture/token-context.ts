@@ -24,7 +24,8 @@ import { BACKEND_TIMEOUT_MS, CaptureBackendError, CaptureRefused, fileSpaceOf, s
 //
 // The owner's content key (USE-134) comes from `token_account_key`, which is
 // given the token's hash and no user id: the database finds the owner from a
-// live token. This module asks first with no offer, and offers a new wrapped
+// live token. The link and the note are sealed with it before they get here
+// (USE-137), so they open for that owner only. This module asks first with no offer, and offers a new wrapped
 // key only when the owner has none (USE-153). The database keeps the first key
 // the owner was ever offered and returns it, and that one is opened.
 //
@@ -196,9 +197,11 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
           p_token_hash: tokenHash,
           p_id: row.id,
           p_kind: row.kind,
-          p_source_url: row.source_url ?? null,
+          p_source_url_sealed: row.source_url_sealed ?? null,
           p_file_path: row.file_path ?? null,
-          p_user_note: row.user_note ?? null,
+          p_user_note_sealed: row.user_note_sealed ?? null,
+          p_own_words: row.own_words,
+          p_words_version: row.words_version,
           // "Don't analyze" or nothing: a token cannot ask for analysis, so
           // the owner's setting decides. The database applies the same rule.
           p_skip_ai: row.skip_ai === true ? true : null,

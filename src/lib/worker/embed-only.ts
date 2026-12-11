@@ -71,11 +71,12 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
     spent.embeddingTokens += tokens.embeddingTokens;
   };
 
-  // A description that won't open has no text to make a vector from. A key
+  // A note or a description that won't open has no text to make a vector from. A key
   // that can't be had says nothing about the item: the job is held, as an
   // enrich job is (USE-137).
   const unreadable = ({ unreadable: code }: Unreadable): EmbedDecision => {
     if (code === "unreadable") return done(code);
+    deps.run.refusedKeys.add(job.userId);
     holdUser(deps.run, job.userId);
     return hold("account_key", 0, !deps.run.ceilingUsers.has(job.userId));
   };

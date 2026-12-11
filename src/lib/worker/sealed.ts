@@ -1,17 +1,41 @@
 import "server-only";
 
-import { openList, openText, sealedFromDatabase, SealedValueError, sealList, sealText, type ListField, type SealedHex, type TextField } from "@/lib/crypto";
+import { openList, openText, sealedFromDatabase, SealedValueError, sealList, sealText, type AccountKey, type ListField, type SealedHex, type TextField } from "@/lib/crypto";
 import { headWords, ownWords, textWords } from "@/lib/search/fingerprints";
 import { effectiveTags } from "@/lib/items/corrections";
+import { isUnreadable, openFields } from "@/lib/items/sealed-read";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
-import type { JobResult } from "./queue";
+import { EnrichError } from "./errors";
+import type { JobResult, WorkerItem } from "./queue";
 
-// What an enrich job stores of its item, in the only form it is stored in
-// (USE-137): the description and the final link sealed with the account's
-// own key, each bound to its field and the job's own item, and the words
-// that find the item, as fingerprints made with that key. Only `completeJob`
-// in queue.ts calls this.
+// What an enrich job reads and stores of its item (USE-137). It reads the
+// link and the note, opened with the account's own key. It stores the
+// description and the final link sealed with that key, each bound to its
+// field and the job's own item, and the words that find the item, as
+// fingerprints made with it. Only `completeJob` in queue.ts stores.
+
+/**
+ * The item with its link and note opened, whichever form they are stored in:
+ * one saved before USE-137 holds them readable. Throws `unreadable`, for
+ * good, when one won't open: the same bytes won't open next time either, and
+ * there is nothing to fetch or describe.
+ */
+export async function openItem(key: AccountKey, item: WorkerItem): Promise<WorkerItem> {
+  // Nothing is written here for one that can't be read: the job's own line
+  // in the log says it.
+  const opened = await openFields(
+    item.id,
+    {
+      sourceUrl: { field: "items.source_url", readable: item.sourceUrl, sealed: item.sourceUrlSealed },
+      userNote: { field: "items.user_note", readable: item.userNote, sealed: item.userNoteSealed },
+    },
+    async () => key,
+    () => {},
+  );
+  if (isUnreadable(opened)) throw new EnrichError("unreadable", false);
+  return { ...item, sourceUrl: opened.sourceUrl, userNote: opened.userNote };
+}
 
 type Content = NonNullable<JobResult["content"]>;
 
@@ -41,7 +65,8 @@ export function sealDescription(itemId: string, content: Content): SealedDescrip
     p_extracted_text_sealed: content.extractedText === null ? null : sealText(key, "item_content.extracted_text", itemId, content.extractedText),
     p_final_url_sealed: content.finalUrl === null ? null : sealText(key, "items.final_url", itemId, content.finalUrl),
     p_model: content.model,
-    // For every kind: until USE-137's second part, saving stores no words.
+    // Made again for every kind: a link's follow the address it led to, and
+    // an item saved before USE-137 has none yet.
     p_own_words: ownWords(key, { note: item.userNote, sourceUrl: item.sourceUrl, finalUrl: content.finalUrl }),
     p_text_words: textWords(key, content.extractedText),
     p_words_version: TOKENIZER_VERSION,

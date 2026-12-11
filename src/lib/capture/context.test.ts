@@ -1,12 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
-import { BACKEND_TIMEOUT_MS, CaptureBackendError, sessionContext, STORE_TIMEOUT_MS } from "./context";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
+
+import { BACKEND_TIMEOUT_MS, CaptureBackendError, sessionContext, STORE_TIMEOUT_MS, type NewItem } from "./context";
 import { handleCapture, handleUpload, type CaptureDeps } from "./handlers";
 import { createCaptureLogger } from "./log";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const ID = "3f2c1a54-9b1e-4c7a-8d2f-6a5b4c3d2e1f";
+const ROW: NewItem = { id: ID, kind: "note", own_words: [], words_version: TOKENIZER_VERSION };
 const HOST = "tuckaway.example";
 const ORIGIN = `https://${HOST}`;
 // Short, so the tests do not wait the real five seconds.
@@ -149,7 +152,7 @@ describe("storage that answers", () => {
     expect(saved.status).toBe(201);
     expect(await saved.json()).toEqual({ id: ID, status: "saved", skipAi: false });
     // No skip_ai sent, so the database follows the owner's setting; only that flag comes back, no content.
-    expect(inserts).toEqual([{ id: ID, kind: "image", file_path: `${USER}/${ID}.png` }]);
+    expect(inserts).toEqual([{ ...ROW, kind: "image", file_path: `${USER}/${ID}.png` }]);
     expect(selected).toEqual(["skip_ai"]);
   });
 
@@ -206,29 +209,29 @@ describe("the confirm deadline (USE-28)", () => {
     ["TI004", "item_limit", "500", 500],
   ] as const)("answers the trigger's %s as %s, with the number from DETAIL (USE-102)", async (code, outcome, details, limit) => {
     const ctx = sessionContext(USER, refusing(code, details), TEST_TIMEOUT_MS);
-    expect(await ctx.insertItem({ id: ID, kind: "note", user_note: "x" })).toEqual({ outcome, limit });
+    expect(await ctx.insertItem(ROW)).toEqual({ outcome, limit });
   });
 
   it.each(["Failing row contains (receipt SENTINEL)", "", "-1", "1e3", "50 ", "12345678901"])("takes no number from a DETAIL that is not a plain whole number: %j", async (details) => {
     const ctx = sessionContext(USER, refusing("TI003", details), TEST_TIMEOUT_MS);
-    const inserted = await ctx.insertItem({ id: ID, kind: "note", user_note: "receipt SENTINEL" });
+    const inserted = await ctx.insertItem(ROW);
     expect(inserted).toEqual({ outcome: "daily_limit", limit: null });
     expect(JSON.stringify(inserted)).not.toContain("SENTINEL");
   });
 
   it("refuses an image at a limit the same way as a note", async () => {
     const ctx = sessionContext(USER, refusing("TI004", "500"), TEST_TIMEOUT_MS);
-    expect(await ctx.insertItem({ id: ID, kind: "image", file_path: `${USER}/${ID}.png` })).toEqual({ outcome: "item_limit", limit: 500 });
+    expect(await ctx.insertItem({ ...ROW, kind: "image", file_path: `${USER}/${ID}.png` })).toEqual({ outcome: "item_limit", limit: 500 });
   });
 
   it("answers the trigger's TI002 for an image as upload_expired, with nothing from the error", async () => {
     const ctx = sessionContext(USER, refusing("TI002"), TEST_TIMEOUT_MS);
-    const inserted = await ctx.insertItem({ id: ID, kind: "image", file_path: `${USER}/${ID}.png`, user_note: "receipt SENTINEL" });
+    const inserted = await ctx.insertItem({ ...ROW, kind: "image", file_path: `${USER}/${ID}.png` });
     expect(inserted).toEqual({ outcome: "upload_expired" });
   });
 
   it("treats TI002 without a file as a fault, not as an expired upload", async () => {
     const ctx = sessionContext(USER, refusing("TI002"), TEST_TIMEOUT_MS);
-    await expect(ctx.insertItem({ id: ID, kind: "note", user_note: "x" })).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx.insertItem(ROW)).rejects.toBeInstanceOf(CaptureBackendError);
   });
 });
