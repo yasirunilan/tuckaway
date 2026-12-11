@@ -109,9 +109,9 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
 
 /**
  * A row as `search_items` returns it, and `search_sealed_items` without its
- * `title`. `title` is the owner's title over the
- * AI's, for the deployment before USE-136; the app picks from `owner_title`
- * and `ai_title` and their sealed twins.
+ * `title`. `title` is the owner's title over the AI's, for the deployment
+ * before USE-136; the app picks from `owner_title` and `ai_title` and their
+ * sealed twins.
  */
 export function row(change: Record<string, unknown> = {}) {
   return {
