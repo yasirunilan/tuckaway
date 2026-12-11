@@ -939,7 +939,7 @@ Newest first.
    ```sh
    git fetch origin && git switch --detach origin/use-157-search-words-stand-ins && pnpm install && pnpm exec supabase db push --remote && git switch main && pnpm install
    ```
-   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261211100000_search_words_stand_ins.sql`. If it lists earlier ones too, such as USE-153's `20261211090000_canonical_key_ids.sql`, answer no and tell the team: those go first. Otherwise answer yes.
+   `pnpm exec supabase db push --remote` asks for the database password and should list one migration to apply, `20261211100000_search_words_stand_ins.sql`. If it lists earlier ones too, such as USE-153's `20261211090000_canonical_key_ids.sql`, answer no and tell the team: those go first. Otherwise answer yes. If USE-153's migration is not applied to the hosted project yet, apply it first, from its own pull request's branch as its steps say, even while that pull request is open: it sorts before this one, and once this one is applied, `db push` refuses a migration that sorts before the last one applied.
 3. **Tell the team it is applied.** The team times health check 24 and the other known texts on the hosted project, read-only (the query is on USE-157), and writes the times into this README, docs/ARCHITECTURE.md and docs/THREAT_MODEL.md.
 4. **The team merges as usual** once the documents hold the hosted times.
 
