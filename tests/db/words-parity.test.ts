@@ -25,8 +25,10 @@ import { CHAR_TABLE_DIGEST } from "../../src/lib/search/words/char-table";
 import { charTableRows, lowerWord } from "../../src/lib/search/words/chars";
 import { MAX_TSVECTOR_BYTES, tsvectorBytes } from "../../src/lib/search/words/english";
 import { parseTokens } from "../../src/lib/search/words/parser";
+import { pieceLexemes } from "../../src/lib/search/words/pieces";
 import { stemEnglish } from "../../src/lib/search/words/porter2";
 import { STOP_WORDS } from "../../src/lib/search/words/stopwords";
+import { chineseProse, cyrillicProse, englishProse, INDEX_UNITS, japaneseProse, RULE_TEXTS } from "../fixtures/index-cases";
 import { corpusItems, corpusQueries } from "../fixtures/search-corpus";
 import {
   CHAIN_TEXTS,
@@ -37,6 +39,7 @@ import {
   LIMIT_TEXTS,
   OVER_LIMIT_LEXEME_TEXTS,
   randomSnippets,
+  repeatTo,
   seededRandom,
   serverVersionNum,
   tsvectorBoundaryTexts,
@@ -406,8 +409,8 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
     // purpose"). Apart from it, text with no longer stretch and no piece end
     // gets the same words as to_tsvector whole, which is what toLexemes is
     // compared with above; tests/db/search-words.test.ts holds that, and the
-    // difference. USE-138's twin of the rules is compared with the function
-    // there, on tests/fixtures/index-cases.ts.
+    // difference. USE-138's twin of the rules, pieces.ts, is compared with
+    // the function below.
     const rows = await sql`
       select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) as expr
         from pg_catalog.pg_attrdef d
@@ -431,6 +434,28 @@ describe("the app's word cutter against to_tsvector('english', …)", () => {
       expect(fn.def).toContain(part);
     }
   });
+
+  it("cuts a text in pieces as private.search_words does: hostile text, prose in four scripts, and a text for each rule (USE-138)", async () => {
+    // The words only: search keeps no positions. Short of the function's
+    // budget of 1,000,000 bytes, which pieces.ts doesn't have.
+    const texts = [
+      ...RULE_TEXTS,
+      ...INDEX_UNITS.map((unit) => repeatTo(unit, 10_000)),
+      ...[englishProse, cyrillicProse, chineseProse, japaneseProse].map((prose) => prose(50_000)),
+      ...randomSnippets(200, 6_000, 138),
+      ...CORPUS_FIELDS,
+    ];
+    const rows = await sql`
+      select pg_catalog.tsvector_to_array(private.search_words(array[t.txt])) as words
+        from unnest(${texts}::text[]) with ordinality as t(txt, i)
+       order by t.i`;
+    const different = rows
+      .map((row, i) => ({ text: texts[i], app: pieceLexemes(texts[i]).sort(), theirs: (row.words as string[]).sort() }))
+      .filter(({ app, theirs }) => JSON.stringify(app) !== JSON.stringify(theirs))
+      .map(({ text, app, theirs }) => `${JSON.stringify(shorten(text))}: ${difference(app.map((w) => `'${w}'`).join(" "), theirs.map((w) => `'${w}'`).join(" "))}`);
+    expect(different).toEqual([]);
+    expect(rows.filter((row) => row.words.length > 0).length).toBeGreaterThan(200);
+  }, 60_000);
 
   it("makes the same query terms as search_items, for the study's 60 queries and 2,000 random ones", async () => {
     const queries = queryList();

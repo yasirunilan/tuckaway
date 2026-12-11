@@ -1,8 +1,9 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 
-// The sealed format, written again for tests from docs/ARCHITECTURE.md
-// ("Content keys") without the app's own module (USE-136), so a test can
-// plant sealed rows the way USE-137 will write them, and a mistake in the
+// The sealed format and word fingerprints, written again for tests from
+// docs/ARCHITECTURE.md ("Content keys", "Word search on fingerprints")
+// without the app's own module (USE-136), so a test can plant sealed rows
+// the way USE-137 will write them, and a mistake in the
 // app's code is not repeated in the values it is tested with. Every key here
 // is made up, in memory, for one run: the main key is the run's own made-up
 // one (tests/content-key-setup.ts), and each account key is 32 random bytes.
@@ -12,6 +13,8 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 //   account key:   sealed with the main key, bound to tuckaway:1:account-key:<key id>:<user id>
 //   content:       sealed with HKDF-SHA-256(account key, salt "tuckaway:1", info "content"),
 //                  bound to tuckaway:1:<table>.<column>:<user id>:<item id>
+//   fingerprint:   the first 4 bytes, signed, of HMAC-SHA-256 of <field letter>:<stem>
+//                  under HKDF-SHA-256(account key, salt "tuckaway:1", info "search")
 
 /** A made-up account key, for one account. */
 export type TestAccountKey = { userId: string; key: Buffer };
@@ -73,6 +76,12 @@ export function sealTags(account: TestAccountKey, field: string, itemId: string,
 /** The plaintext of a value sealed for `field` of item `itemId`. Throws when it does not open. */
 export function openContent(account: TestAccountKey, field: string, itemId: string, sealed: Uint8Array): Buffer {
   return openWith(contentKey(account), sealed, `tuckaway:1:${field}:${account.userId}:${itemId}`);
+}
+
+/** A word stem's fingerprint in the field with this letter (USE-138). */
+export function fingerprintOf(account: TestAccountKey, letter: string, stem: string): number {
+  const key = Buffer.from(hkdfSync("sha256", account.key, "tuckaway:1", "search", 32));
+  return createHmac("sha256", key).update(`${letter}:${stem}`, "utf8").digest().readInt32BE(0);
 }
 
 /** Bytes as the database API takes a bytea: `\x` and lower-case hex. */

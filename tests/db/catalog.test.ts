@@ -162,6 +162,34 @@ describe("every table, including ones added in future", () => {
     );
   });
 
+  it("keeps word fingerprints as bounded lists of numbers with the version that made them, and compares them with intarray (USE-138)", async () => {
+    const columns = await sql`
+      select table_name, column_name, udt_name, is_nullable, column_default from information_schema.columns
+      where table_schema = 'public' and table_name in ('items', 'item_content') and column_name like '%words%' order by 1, 2`;
+    const column = (table: string, name: string, type: string) => ({ table_name: table, column_name: name, udt_name: type, is_nullable: "YES", column_default: null });
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      column("item_content", "head_words", "_int4"),
+      column("item_content", "text_words", "_int4"),
+      column("item_content", "words_version", "int2"),
+      column("items", "own_words", "_int4"),
+      column("items", "words_version", "int2"),
+    ]);
+    const bounded = (name: string, most: number) => `CHECK (((${name} IS NULL) OR ((cardinality(${name}) <= ${most}) AND (array_position(${name}, NULL::integer) IS NULL))))`;
+    const checks = await sql`
+      select conname, pg_get_constraintdef(oid) as definition from pg_constraint
+      where contype = 'c' and conrelid in ('public.items'::regclass, 'public.item_content'::regclass) and conname like '%\_words\_%' order by 1`;
+    expect(checks.map((row) => [row.conname, row.definition])).toEqual([
+      ["item_content_head_words_bounded", bounded("head_words", 8192)],
+      ["item_content_text_words_bounded", bounded("text_words", 16384)],
+      ["item_content_words_have_version", "CHECK ((((head_words IS NULL) AND (text_words IS NULL)) = (words_version IS NULL)))"],
+      ["items_own_words_bounded", bounded("own_words", 8192)],
+      ["items_words_have_version", "CHECK (((own_words IS NULL) = (words_version IS NULL)))"],
+    ]);
+    const [extension] = await sql`
+      select n.nspname as schema from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'intarray'`;
+    expect(extension?.schema).toBe("extensions");
+  });
+
   it("keeps the owner's title and tag rules as table checks, run by functions only the service role may call (USE-50)", async () => {
     // The sealed twins' shape and one-form checks (USE-136) are pinned on their own above.
     const checks = await sql`
@@ -290,6 +318,8 @@ describe("the rest of the schema", () => {
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
     { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer, p_strong_similarity double precision", definer: false },
+    // USE-138: search by word fingerprints, the caller's own rows only (tests/db/search-fingerprints.test.ts).
+    { name: "search_sealed_items", arguments: "p_title integer[], p_about integer[], p_text integer[], p_note integer[], p_link integer[], p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_strong_similarity double precision, p_limit integer", definer: false },
     { name: "session_state", arguments: "", definer: false },
     // USE-130: the image route's count, in units, for auth.uid() only (tests/db/image-route.test.ts).
     { name: "take_image_request", arguments: "p_units integer, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },

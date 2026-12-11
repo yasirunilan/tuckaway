@@ -1,20 +1,25 @@
-# Each version of the app's word cutter and the SHA-256 of its output, as
-# src/lib/search/words/version.test.ts computes it, one "version digest" a line.
+# Each version of the words search stores and the SHA-256 of its output on a
+# set of texts, as src/lib/search/words/version.test.ts computes it, one
+# "version digest set" a line. A line with no set is for the set "cutter".
 #
-# Lines are only ever added. Search stores with each row the version that cut
-# it (USE-138) and cuts again only the rows of older versions, so a version
-# whose output changed in place would leave rows that no longer match their
-# version. A change to the output raises TOKENIZER_VERSION and adds a line
-# here and to VERSIONS in version.test.ts; the test fails when the two lists
-# differ, so a line changed in one file alone is caught. CI's secret scan job,
-# which has the history, fails a change to a line that was here before, so a
-# line changed in both files is caught too; `pnpm check` runs the same check
-# against origin/main.
+# Lines are only ever added. Search stores with each row the version that made
+# its words (USE-138), and only the rows of older versions are made again, so
+# a version whose output changed in place would leave rows that no longer
+# match their version. A change to the output raises TOKENIZER_VERSION and
+# adds a line for every set. New texts alone do not raise it: a set's texts
+# never change once its line is on main, so they go in a new set, with a line
+# for the version there is. Lines go here and to VERSIONS in version.test.ts;
+# the test fails when the two lists differ, so a line changed in one file
+# alone is caught. CI's secret scan job, which has the history, fails a change
+# to a line that was here before, so a line changed in both files is caught
+# too; `pnpm check` runs the same check against origin/main.
 #
 # Version 1 (USE-135) was last changed before anything was stored.
 # Version 2 (USE-152) cuts every text as version 1 does. Its digest differs
 # because the digest covers more texts, near the 2,047-byte, 1,000-byte and
 # 1,048,575-byte limits and past the last position, 16,383, and version 1's
-# line was already on main.
+# line was already on main. Until USE-138 a line's texts could only change with
+# the version. "search" is USE-138's: the terms search keeps for an item.
 1 e8696b75dc55c71db3410eea8dc8406e4e22190ae2f517699fd43c58523957ae
 2 e4d174ecfca6500d381d3456ef18720f63cb30017b063866c433272dad614d0f
+2 38ed3b9ad90b8cc48be00e9018b59669d9ca26a0af46c7e5b6a308d242eda3a5 search

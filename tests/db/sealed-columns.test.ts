@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { asBytea } from "../sealed";
 import { admin, createAccount, deleteAccount, signInWithCode } from "./helpers";
+import { SEARCH_FUNCTIONS, wordArgs } from "./search-both";
 
 // The sealed twins of the content columns (USE-136, decision 125): each
 // refuses anything not shaped like a sealed value of its size, each pair
@@ -205,7 +206,7 @@ describe("search_items during the migration window (USE-136)", () => {
     }
   });
 
-  it("sends a note's sealed note whole, a link's sealed note never, and nothing of another account's", async () => {
+  it.each(SEARCH_FUNCTIONS)("sends a note's sealed note whole, a link's sealed note never, and nothing of another account's: %s", async (name) => {
     const email = `sealed-columns-sealed-${randomUUID()}@example.com`;
     const owner = await createAccount(email);
     const other = await createAccount(`sealed-columns-other-${randomUUID()}@example.com`);
@@ -227,14 +228,14 @@ describe("search_items during the migration window (USE-136)", () => {
       ]) {
         await embed(itemId, userId);
       }
-      const { data, error } = await client.rpc("search_items", { p_query: "", p_embedding: vector, p_embedding_model: "test/embed", p_min_similarity: 0.3, p_limit: 51 });
+      const { data, error } = await client.rpc(name, { ...wordArgs(name, ""), p_embedding: vector, p_embedding_model: "test/embed", p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
       expect(error).toBeNull();
       expect(data.map((row: { id: string }) => row.id).sort()).toEqual([note.id, link.id].sort());
       const byId = Object.fromEntries(data.map((row: { id: string }) => [row.id, row]));
       expect(byId[note.id]).toMatchObject({ user_note: null, user_note_sealed: asBytea(big), title_sealed: asBytea(shaped(60)), matched: ["meaning"] });
       expect(byId[link.id]).toMatchObject({ source_url: null, source_url_sealed: asBytea(shaped(50)), user_note_sealed: null });
       // A sealed value has no words to be found by: nothing readable to match.
-      const words = await client.rpc("search_items", { p_query: "ab", p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_limit: 51 });
+      const words = await client.rpc(name, { ...wordArgs(name, "ab"), p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
       expect(words).toMatchObject({ error: null, data: [] });
     } finally {
       await deleteAccount(owner);

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { openAccountKey, openList, openText, sealedFromDatabase, sealList, sealText, SealedValueError, type ListField, type TextField } from "@/lib/crypto";
+import { openAccountKey, openList, openText, sealedFromDatabase, sealList, sealText, SealedValueError, type ListField, type SearchField, type TextField } from "@/lib/crypto";
 
-import { asBytea, madeUpAccountKey, openContent, sealContent, sealTags, wrapAccountKey } from "./sealed";
+import { asBytea, fingerprintOf, madeUpAccountKey, openContent, sealContent, sealTags, wrapAccountKey } from "./sealed";
 
 // The tests' own copy of the sealed format (tests/sealed.ts) against the
 // app's codec (src/lib/crypto/content.ts), both ways, under the run's
@@ -65,6 +65,26 @@ describe("the tests' copy of the sealed format", () => {
     expect(() => openText(app, "items.user_note", OTHER_ITEM, sealed)).toThrow(SealedValueError);
     const other = pair(OTHER_USER);
     expect(() => openText(other.app, "items.user_note", ITEM, sealContent(made, "items.user_note", ITEM, "bound"))).toThrow(SealedValueError);
+  });
+
+  it.each<[SearchField, string]>([
+    ["link", "l"],
+    ["note", "n"],
+    ["title", "t"],
+    ["about", "a"],
+    ["text", "x"],
+  ])("makes a word's fingerprint in the field %s as the app does, from the letter %s", (field, letter) => {
+    const { made, app } = pair();
+    for (const stem of ["hotel", "කිරිබත්", "ẞ😀", "a:b", ""]) expect(app.fingerprint(field, stem), stem).toBe(fingerprintOf(made, letter, stem));
+  });
+
+  it("makes fingerprints that fit an int4, differ by field and by account, and refuse any other field", () => {
+    const { app } = pair();
+    const fields: SearchField[] = ["link", "note", "title", "about", "text"];
+    const all = [app, pair(OTHER_USER).app, pair().app].flatMap((key) => fields.map((field) => key.fingerprint(field, "hotel")));
+    expect(new Set(all).size).toBe(15);
+    for (const number of all) expect(number).toBe(number | 0);
+    for (const field of ["", "l", "body", "constructor"]) expect(() => app.fingerprint(field as SearchField, "hotel")).toThrow(RangeError);
   });
 
   it("writes bytes in the form the database API takes", () => {
