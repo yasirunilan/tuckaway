@@ -4,8 +4,11 @@ import { createAiAdapter, SHORT_EMBED_BYTES, type AiAdapter, type CallOptions } 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { AiCallError, type AiFailure } from "@/lib/ai/errors";
 import { createFakeEmbeddingModel, createFakeLanguageModel, createFakeMeter, fakeBilled, fakeEmbedding } from "@/lib/ai/fake";
+import { AccountKeyError, ContentKeyError, openAccountKey, type AccountKey } from "@/lib/crypto";
 import type { Unreadable } from "@/lib/items/sealed-read";
 import { cutToBytes, utf8Length } from "@/lib/text";
+
+import { madeUpAccountKey, wrapAccountKey } from "../../../tests/sealed";
 
 import { EMBED_JOB_TIMEOUT_MS, embedOnlyText, processEmbedJob, type EmbedDeps } from "./embed-only";
 import { createRunState, type RunState } from "./enrich";
@@ -13,6 +16,9 @@ import { MAX_SKIPPED_BACKGROUND_USERS, MAX_SKIPPED_USERS, QueueError, type Claim
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(1);
+
+/** The job's account's made-up key: every vector is stored scrambled with it (USE-139). */
+const KEY = openAccountKey(USER, wrapAccountKey(madeUpAccountKey(USER)));
 
 const JOB: ClaimedJob = { jobId: uuid(10), userId: USER, itemId: uuid(20), kind: "reindex", attempts: 1, maxAttempts: 5, lockToken: uuid(30), priority: 1 };
 
@@ -57,6 +63,7 @@ type Harness = {
   budgetChecks: string[];
   lines: Record<string, unknown>[];
   embedCalls: () => number;
+  keyReads: () => number;
   run: RunState;
 };
 
@@ -71,10 +78,12 @@ function harness(
     checkBudget?: Queue["checkBudget"];
     finish?: EmbedQueue["finishEmbedJob"];
     run?: RunState;
+    accountKey?: () => Promise<AccountKey>;
   } = {},
 ): Harness {
   const sources = options.sources ?? [source()];
   let loadCount = 0;
+  let keyReads = 0;
   const finishes: EmbedFinish[] = [];
   const budgetChecks: string[] = [];
   const lines: Record<string, unknown>[] = [];
@@ -102,6 +111,11 @@ function harness(
       async admitJob(job, pending, budget, line) {
         return this.checkBudget(job, pending, budget, line);
       },
+      async accountKey(job) {
+        keyReads++;
+        expect(job).toBe(JOB);
+        return options.accountKey ? options.accountKey() : KEY;
+      },
     },
     embeds: {
       async claimEmbedJobs() {
@@ -124,7 +138,7 @@ function harness(
     now: Date.now,
     run,
   };
-  return { deps, finishes, loads: () => loadCount, budgetChecks, lines, embedCalls: () => embedCount, run };
+  return { deps, finishes, loads: () => loadCount, budgetChecks, lines, embedCalls: () => embedCount, keyReads: () => keyReads, run };
 }
 
 const failing = (failure: AiFailure, tokensFirst = 0): Partial<AiAdapter> => ({
@@ -139,7 +153,7 @@ describe("processEmbedJob", () => {
     const h = harness();
     expect(await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS)).toBe("stored");
     expect(h.embedCalls()).toBe(1);
-    expect(h.finishes).toEqual([{ outcome: "store", vector: [0.6, 0.8], model: "test/embed", embeddingTokens: 7 }]);
+    expect(h.finishes).toEqual([{ outcome: "store", vector: KEY.scramble([0.6, 0.8]), model: "test/embed", embeddingTokens: 7 }]);
     // Background work: the 80% line, as an import.
     expect(h.budgetChecks).toEqual(["imports"]);
     expect(h.lines).toEqual([expect.objectContaining({ event: "job_finished", jobId: JOB.jobId, itemId: JOB.itemId, kind: "reindex", outcome: "stored", vector: "stored", attempt: 1 })]);
@@ -230,6 +244,59 @@ describe("processEmbedJob", () => {
       const h = harness({ run, sources: [{ unreadable: "account_key" }] });
       await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS);
       expect(h.finishes).toEqual([{ outcome: "hold", code: "account_key", waitSeconds: 0, nextUtcDay: true, embeddingTokens: 0 }]);
+    });
+  });
+
+  // USE-139: the vector is stored scrambled with the account's key.
+  describe("the vector", () => {
+    it("is stored scrambled with the job's own account's key, never as the AI returned it", async () => {
+      const h = harness();
+      expect(await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS)).toBe("stored");
+      const stored = h.finishes[0].outcome === "store" ? h.finishes[0].vector : null;
+      expect(stored).toEqual(KEY.scramble([0.6, 0.8]));
+      expect(stored).not.toEqual([0.6, 0.8]);
+      expect(h.keyReads()).toBe(1);
+    });
+
+    it("is scrambled with the key even for a description stored readable, which opened without it", async () => {
+      // The stand-in source never asks for a key: as a readable description.
+      const h = harness({ sources: [source()] });
+      await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS);
+      expect(h.keyReads()).toBe(1);
+      expect(h.finishes).toEqual([expect.objectContaining({ outcome: "store", vector: KEY.scramble([0.6, 0.8]) })]);
+    });
+
+    it.each([
+      ["account_key", () => new AccountKeyError("unwrap_failed")],
+      ["content_key", () => new ContentKeyError("missing")],
+    ] as const)("is not paid for when the key can't be had (%s): the job is held in its place, the account left out of the run", async (_code, error) => {
+      const h = harness({
+        accountKey: async () => {
+          throw error();
+        },
+      });
+      expect(await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS)).toBe("held");
+      expect(h.embedCalls()).toBe(0);
+      expect(h.finishes).toEqual([{ outcome: "hold", code: "account_key", waitSeconds: 0, nextUtcDay: false, embeddingTokens: 0 }]);
+      expect([...h.run.refusedKeys]).toEqual([USER]);
+      expect([...h.run.ceilingUsers]).toEqual([USER]);
+    });
+
+    it("asks for no key for a job held at the ceiling", async () => {
+      const h = harness({ checkBudget: async () => "user" });
+      expect(await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS)).toBe("held");
+      expect(h.keyReads()).toBe(0);
+    });
+
+    it.each([
+      ["no numbers", []],
+      ["a number that isn't one", [0.6, Number.NaN]],
+      ["too many numbers", new Array(4097).fill(0.01)],
+    ])("is not stored when the reply holds %s: the job is tried again later", async (_name, embedding) => {
+      const h = harness({ ai: { embed: async () => ({ embedding, dimensions: embedding.length, model: "test/embed", tokens: 7 }) } });
+      expect(await processEmbedJob(JOB, h.deps, EMBED_JOB_TIMEOUT_MS)).toBe("retry");
+      expect(h.finishes).toEqual([{ outcome: "retry", code: "ai_error", embeddingTokens: 0 }]);
+      expect(h.lines).toEqual([expect.objectContaining({ outcome: "retry", errorCode: "ai_error", vector: "failed" })]);
     });
   });
 
@@ -402,7 +469,7 @@ describe("processEmbedJob", () => {
       expect(meter.embed.map((call) => call.refused)).toEqual([true, false]);
       expect(meter.embed[1].bytes).toBeLessThanOrEqual(SHORT_EMBED_BYTES);
       const sent = embedOnlyText(source({ content: { extractedText: long } }));
-      expect(h.finishes).toEqual([{ outcome: "store", vector: fakeEmbedding(cutToBytes(sent, SHORT_EMBED_BYTES).trimEnd()), model: "fake/embed-v2", embeddingTokens: fakeBilled(meter).embedding }]);
+      expect(h.finishes).toEqual([{ outcome: "store", vector: KEY.scramble(fakeEmbedding(cutToBytes(sent, SHORT_EMBED_BYTES).trimEnd())), model: "fake/embed-v2", embeddingTokens: fakeBilled(meter).embedding }]);
       expect(utf8Length(sent)).toBeGreaterThan(SHORT_EMBED_BYTES);
     });
 

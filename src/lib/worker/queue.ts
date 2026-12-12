@@ -4,7 +4,7 @@ import { z } from "zod";
 import { budgetArgs, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
 import { JOB_TOKEN_BOUND } from "@/lib/ai/job-bound";
 import { appArgs, priceArgs, type Line } from "@/lib/budget/lines";
-import { AccountKeyError, bytesForDatabase, ContentKeyError, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type AccountKey, type WrappedKey } from "@/lib/crypto";
+import { AccountKeyError, bytesForDatabase, ContentKeyError, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type AccountKey, type ScrambledVector, type WrappedKey } from "@/lib/crypto";
 import { isUnreadable, openFields, type KeyAnswer, type Unreadable } from "@/lib/items/sealed-read";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
@@ -185,7 +185,7 @@ export type EmbedSource = {
  * failed for good.
  */
 export type EmbedDecision =
-  | { outcome: "store"; vector: number[]; model: string }
+  | { outcome: "store"; vector: ScrambledVector; model: string }
   | { outcome: "done" | "retry" | "fail"; code: string }
   | { outcome: "hold"; code: string; waitSeconds: number; nextUtcDay: boolean };
 
@@ -222,7 +222,8 @@ export type JobResult = TokenUsage & {
      */
     finalUrl: string | null;
   } | null;
-  embedding: { vector: number[]; model: string } | null;
+  /** The item's meaning vector, scrambled with the same key (USE-139). */
+  embedding: { vector: ScrambledVector; model: string } | null;
 };
 
 export type JobFailure = TokenUsage & { code: string; retryable: boolean };

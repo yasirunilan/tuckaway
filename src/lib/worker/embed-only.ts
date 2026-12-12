@@ -1,6 +1,7 @@
 import type { AiAdapter, CallOptions } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
 import { AiCallError } from "@/lib/ai/errors";
+import { AccountKeyError, ContentKeyError, isScramblable, type AccountKey } from "@/lib/crypto";
 import { isUnreadable, type Unreadable } from "@/lib/items/sealed-read";
 
 import { budgetVerdict, EMBED_MAX_MS, EMBED_RESERVE_MS, heldBy, holdUser, noteCannotPay, spentAny, wrote, type RunState } from "./enrich";
@@ -42,8 +43,8 @@ export function embedOnlyText(source: EmbedSource): string {
 }
 
 export type EmbedDeps = {
-  /** For the daily ceilings, checked for the job's own user. */
-  queue: Pick<Queue, "checkBudget" | "admitJob">;
+  /** For the daily ceilings, checked for the job's own user, and the key its vector is scrambled with. */
+  queue: Pick<Queue, "checkBudget" | "admitJob" | "accountKey">;
   embeds: EmbedQueue;
   ai: AiAdapter;
   budget: BudgetSettings;
@@ -110,6 +111,18 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
   if (now.item.skipAi) return done("not_analyzed");
   if (deps.run.embedSetting) return hold("ai_config", 0);
 
+  // The vector is stored scrambled with the account's key (USE-139), so the
+  // key is read before anything is paid for, even for a description stored
+  // readable, which opened without it. One that can't be had holds the job.
+  let key: AccountKey;
+  try {
+    key = await deps.queue.accountKey(job);
+  } catch (error) {
+    if (error instanceof ContentKeyError) return unreadable({ unreadable: "content_key" });
+    if (error instanceof AccountKeyError) return unreadable({ unreadable: "account_key" });
+    throw error;
+  }
+
   const timeLeft = Math.floor(Math.min(EMBED_MAX_MS, embedBy - deps.now()));
   if (timeLeft < 1) return retry("timeout");
   const callSignal = AbortSignal.any([signal, AbortSignal.timeout(timeLeft)]);
@@ -140,7 +153,12 @@ async function decide(job: ClaimedJob, deps: EmbedDeps, spent: TokenUsage, signa
     }
   }
   if (!made) return done("embeddings_off");
-  return { outcome: "store", vector: made.embedding, model: made.model };
+  // A reply that is no usable vector is a failed call, tried again later.
+  if (!isScramblable(made.embedding)) {
+    callFailed();
+    return retry("ai_error");
+  }
+  return { outcome: "store", vector: key.scramble(made.embedding), model: made.model };
 }
 
 /**

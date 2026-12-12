@@ -7,6 +7,7 @@ import { ENVELOPE_OVERHEAD, ENVELOPE_VERSION, EnvelopeError, open, seal } from "
 import { AccountKeyError } from "./errors";
 import { contentAad, KEK_ID, searchTerm, wrapAad, type ContentField, type SearchField } from "./fields";
 import { readMainKey } from "./main-key";
+import { isScramblable, paddedLength, Rotation, type ScrambledVector } from "./vector";
 
 // Each account's own key (USE-134, decision 119): 32 random bytes, made the
 // first time the account saves, and stored only wrapped (sealed with the main
@@ -23,8 +24,8 @@ export const ACCOUNT_KEY_BYTES = 32;
 export const WRAPPED_KEY_BYTES = ACCOUNT_KEY_BYTES + ENVELOPE_OVERHEAD;
 
 // Subkeys come from the account key with HKDF-SHA-256, one for each use.
-// `content` seals, and `search` makes word fingerprints (USE-138); `vector`
-// (USE-139) is reserved here so no other use can take its name.
+// `content` seals, `search` makes word fingerprints (USE-138), and `vector`
+// makes the rotation that scrambles meaning vectors (USE-139).
 const HKDF_SALT = "tuckaway:1";
 type Purpose = "content" | "search" | "vector";
 const PRINTED = "[account key]";
@@ -46,6 +47,11 @@ let fromOpened: (userId: string, key: KeyObject) => AccountKey;
 export class AccountKey {
   readonly #content: KeyObject;
   readonly #search: KeyObject;
+  readonly #vector: KeyObject;
+  // Made on first use and kept for this key's life, one request or one job:
+  // a job or a search turns one vector, so a longer-lived copy would only
+  // keep key material in memory for nothing (decision 132).
+  readonly #rotations = new Map<number, Rotation>();
 
   static {
     fromOpened = (userId, key) => new AccountKey(userId, key);
@@ -57,6 +63,7 @@ export class AccountKey {
   ) {
     this.#content = subkey(key, "content");
     this.#search = subkey(key, "search");
+    this.#vector = subkey(key, "vector");
   }
 
   /** Seal content for this account, bound to its field and item. */
@@ -78,6 +85,25 @@ export class AccountKey {
    */
   fingerprint(field: SearchField, stem: string): number {
     return createHmac("sha256", this.#search).update(searchTerm(field, stem), "utf8").digest().readInt32BE(0);
+  }
+
+  /**
+   * A meaning vector scrambled with this account's rotation (USE-139):
+   * padded with zeros to the next power of two (1,536 numbers become 2,048),
+   * then turned, so every distance between this account's vectors stays as
+   * it was. The same vector always gives this account the same numbers, and
+   * another account other ones. Throws `RangeError` for a vector that
+   * `isScramblable` refuses.
+   */
+  scramble(vector: readonly number[]): ScrambledVector {
+    if (!isScramblable(vector)) throw new RangeError("a vector to scramble is 1 to 4096 finite numbers");
+    const size = paddedLength(vector.length);
+    let rotation = this.#rotations.get(size);
+    if (!rotation) {
+      rotation = new Rotation(this.#vector, size);
+      this.#rotations.set(size, rotation);
+    }
+    return rotation.apply(vector) as ScrambledVector;
   }
 
   toJSON(): string {

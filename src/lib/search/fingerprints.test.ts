@@ -4,7 +4,7 @@ import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { bytesForDatabase, openAccountKey } from "@/lib/crypto";
 
 import { withMainKey } from "../../../tests/content-key-env";
-import { asBytea, fingerprintOf, madeUpAccountKey, sealContent, wrapAccountKey } from "../../../tests/sealed";
+import { asBytea, fingerprintOf, madeUpAccountKey, scrambleVector, sealContent, wrapAccountKey } from "../../../tests/sealed";
 import { DEFAULT_SEARCH_SETTINGS } from "./config";
 import { headWords, ownWords, queryWords, textWords } from "./fingerprints";
 import { SearchBackendError, searchItems, type Meaning } from "./search";
@@ -78,7 +78,8 @@ describe("a search by fingerprints", () => {
           p_text: text,
           p_note: note,
           p_link: link,
-          p_embedding: [0.6, 0.8],
+          // Scrambled with the same key (USE-139), as the tests' own copy makes it.
+          p_embedding: expect.any(Array),
           p_embedding_model: "test/embed",
           p_min_similarity: DEFAULT_SEARCH_SETTINGS.minSimilarity,
           p_strong_similarity: DEFAULT_SEARCH_SETTINGS.strongSimilarity,
@@ -87,12 +88,16 @@ describe("a search by fingerprints", () => {
         options: undefined,
       },
     ]);
+    const sent = calls.search[0].args.p_embedding as number[];
+    expect(sent).toEqual(key.scramble([0.6, 0.8]));
+    scrambleVector(account, [0.6, 0.8]).forEach((value, k) => expect(sent[k]).toBeCloseTo(value, 12));
+    expect(sent).not.toEqual([0.6, 0.8]);
   });
 
   it("searches once more, by words alone, when the search with a vector fails", async () => {
     const { search, calls } = run({ key: stored, search: [{ data: null, error: { code: "XX000", message: "" } }, { data: [], error: null }] });
     expect((await search()).embed).toBe("failed");
-    expect(calls.search.map((call) => call.args.p_embedding)).toEqual([[0.6, 0.8], null]);
+    expect(calls.search.map((call) => call.args.p_embedding)).toEqual([key.scramble([0.6, 0.8]), null]);
   });
 
   it("finds nothing for an account with no key, and asks no model", async () => {

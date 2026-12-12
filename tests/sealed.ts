@@ -15,6 +15,10 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } f
 //                  bound to tuckaway:1:<table>.<column>:<user id>:<item id>
 //   fingerprint:   the first 4 bytes, signed, of HMAC-SHA-256 of <field letter>:<stem>
 //                  under HKDF-SHA-256(account key, salt "tuckaway:1", info "search")
+//   vector:        padded with zeros to the next power of two n, then three rounds of
+//                  signs, order and a Hadamard transform over 1/sqrt(n), drawn from
+//                  AES-256-CTR (zero IV) under HKDF-SHA-256(vector key, "tuckaway:1",
+//                  "rotation:<n>"), the vector key HKDF-SHA-256(account key, "tuckaway:1", "vector")
 
 /** A made-up account key, for one account. */
 export type TestAccountKey = { userId: string; key: Buffer };
@@ -87,6 +91,51 @@ export function openContent(account: TestAccountKey, field: string, itemId: stri
 export function fingerprintOf(account: TestAccountKey, letter: string, stem: string): number {
   const key = Buffer.from(hkdfSync("sha256", account.key, "tuckaway:1", "search", 32));
   return createHmac("sha256", key).update(`${letter}:${stem}`, "utf8").digest().readInt32BE(0);
+}
+
+/**
+ * The Hadamard transform of `values` (a power of two long), written as its
+ * halves' transforms joined, not as the app's loop.
+ */
+function hadamardOf(values: number[]): number[] {
+  if (values.length === 1) return values;
+  const half = values.length / 2;
+  const left = hadamardOf(values.slice(0, half));
+  const right = hadamardOf(values.slice(half));
+  return [...left.map((value, k) => value + right[k]), ...left.map((value, k) => value - right[k])];
+}
+
+/** `vector` scrambled with the account's rotation (USE-139), as the app stores it and searches with it. */
+export function scrambleVector(account: TestAccountKey, vector: readonly number[]): number[] {
+  let size = 1;
+  while (size < vector.length) size *= 2;
+  const vectorKey = Buffer.from(hkdfSync("sha256", account.key, "tuckaway:1", "vector", 32));
+  const streamKey = Buffer.from(hkdfSync("sha256", vectorKey, "tuckaway:1", `rotation:${size}`, 32));
+  // Enough of the keystream for three rounds even if every draw were skipped
+  // a few times; the rest is never read.
+  const stream = createCipheriv("aes-256-ctr", streamKey, Buffer.alloc(16)).update(Buffer.alloc(3 * size * 16 + 64));
+  let at = 0;
+  let current = [...vector, ...new Array<number>(size - vector.length).fill(0)];
+  for (let round = 0; round < 3; round += 1) {
+    const signs = [...stream.subarray(at, at + size)].map((byte) => (byte % 2 === 1 ? -1 : 1));
+    at += size;
+    const order = Array.from({ length: size }, (_, k) => k);
+    for (let i = size - 1; i >= 1; i -= 1) {
+      const bound = i + 1;
+      const skipFrom = 2 ** 32 - (2 ** 32 % bound);
+      let draw = stream.readUInt32BE(at);
+      at += 4;
+      while (draw >= skipFrom) {
+        draw = stream.readUInt32BE(at);
+        at += 4;
+      }
+      const j = draw % bound;
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    const before = current;
+    current = hadamardOf(order.map((from, k) => signs[k] * before[from])).map((value) => value / Math.sqrt(size));
+  }
+  return current;
 }
 
 /** Bytes as the database API takes a bytea: `\x` and lower-case hex. */

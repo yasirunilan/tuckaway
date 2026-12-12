@@ -9,7 +9,7 @@ import { searchItems } from "@/lib/search/search";
 import type { SearchItem } from "@/lib/search/types";
 import { createQueue, type JobResult } from "@/lib/worker/queue";
 
-import { openContent, unwrapAccountKey, type TestAccountKey } from "../sealed";
+import { openContent, scrambleVector, unwrapAccountKey, type TestAccountKey } from "../sealed";
 import { admin, type TestUser } from "./helpers";
 
 // What the app stored sealed (USE-137), read back by the tests: opened with
@@ -24,6 +24,17 @@ const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {}, unr
 export async function accountKeyOf(userId: string): Promise<TestAccountKey | null> {
   const [row] = await sql<{ kek_id: string; wrapped: Buffer }[]>`select kek_id, wrapped from public.account_keys where user_id = ${userId}`;
   return row ? unwrapAccountKey(userId, { kekId: row.kek_id, wrapped: row.wrapped }) : null;
+}
+
+/**
+ * `vector` scrambled with the account's own key (USE-139), with the tests'
+ * own copy of the rotation: what the app stores for the account, and what
+ * its search sends. Throws when the account has no key.
+ */
+export async function scrambledFor(userId: string, vector: readonly number[]): Promise<number[]> {
+  const key = await accountKeyOf(userId);
+  if (!key) throw new Error("the account has no key");
+  return scrambleVector(key, vector);
 }
 
 type Row = Record<string, unknown>;

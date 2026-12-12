@@ -15,7 +15,7 @@ import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { correctAs, openedContent } from "./opened";
+import { correctAs, openedContent, scrambledFor } from "./opened";
 import { addNote, ageLock, claim, failArgs, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
 
 // USE-51: an item that has a description and no vector gets one at a later
@@ -238,7 +238,8 @@ describe("a ready item with a description and no vector", () => {
     expect(await vectorsOf(note.itemId)).toEqual([]);
     expect(await reindexJobs(a)).toEqual([]);
 
-    const query = fakeEmbedding("car");
+    // The query as A's search sends it: scrambled with A's key (USE-139).
+    const query = await scrambledFor(a.id, fakeEmbedding("car"));
     const byMeaning = (floor: number) =>
       a.client.rpc("search_items", { p_query: "car", p_embedding: query, p_embedding_model: EMBED_MODEL, p_min_similarity: floor, p_limit: 51 });
     expect((await byMeaning(0.01)).data).toEqual([]);
@@ -266,7 +267,9 @@ describe("a ready item with a description and no vector", () => {
 
     const vectors = await vectorsOf(note.itemId);
     expect(vectors.map(({ user_id, model, dimensions }) => ({ user_id, model, dimensions }))).toEqual([{ user_id: a.id, model: EMBED_MODEL, dimensions: FAKE_EMBEDDING_DIMENSIONS }]);
-    expect(parseVector(vectors[0].embedding)).toEqual(fakeEmbedding(text).map((value) => expect.closeTo(value, 5)));
+    // Stored scrambled with A's key (USE-139), never as the model made it.
+    expect(parseVector(vectors[0].embedding)).toEqual((await scrambledFor(a.id, fakeEmbedding(text))).map((value) => expect.closeTo(value, 5)));
+    expect(parseVector(vectors[0].embedding)).not.toEqual(fakeEmbedding(text).map((value) => expect.closeTo(value, 5)));
     // The description and the item are as they were, field by field.
     expect(await contentRow(note.itemId)).toEqual(contentBefore);
     expect(await itemRow(note.itemId)).toEqual(itemBefore);
@@ -285,8 +288,11 @@ describe("a ready item with a description and no vector", () => {
     const hits = (await byMeaning(similarity - 1e-6)).data as { id: string }[];
     expect(hits.map((hit) => hit.id)).toEqual([note.itemId]);
     // And never by B.
-    const byB = await b.client.rpc("search_items", { p_query: "car", p_embedding: query, p_embedding_model: EMBED_MODEL, p_min_similarity: 0.01, p_limit: 51 });
-    expect((byB.data as { id: string }[]).map((hit) => hit.id)).not.toContain(note.itemId);
+    // Not with A's query copied, nor with the model's own vector.
+    for (const vector of [query, fakeEmbedding("car")]) {
+      const byB = await b.client.rpc("search_items", { p_query: "car", p_embedding: vector, p_embedding_model: EMBED_MODEL, p_min_similarity: 0.01, p_limit: 51 });
+      expect((byB.data as { id: string }[]).map((hit) => hit.id)).not.toContain(note.itemId);
+    }
   });
 
   it("whose embed call failed when it was described, gets its vector at a later run", async () => {
@@ -321,7 +327,7 @@ describe("a ready item with a description and no vector", () => {
     expect(await run(ai).result).toMatchObject({ claimed: 1, done: 1 });
     expect(meter.embed).toHaveLength(1);
     const [vector] = await vectorsOf(link);
-    expect(parseVector(vector.embedding)).toEqual(fakeEmbedding("Page title\nPage summary\nweb\nthe page's own words").map((value) => expect.closeTo(value, 5)));
+    expect(parseVector(vector.embedding)).toEqual((await scrambledFor(a.id, fakeEmbedding("Page title\nPage summary\nweb\nthe page's own words"))).map((value) => expect.closeTo(value, 5)));
     expect(await itemRow(link)).toEqual(itemBefore);
     expect(await contentRow(link)).toEqual(contentBefore);
   });
