@@ -246,7 +246,7 @@ A capture token (Settings > Save from other apps) lets a script, a shortcut or a
   1. `POST /api/capture/upload?id=<uuid>` with the image itself as the body and its type as `Content-Type`: `image/jpeg`, `image/png` or `image/webp`, at most 4 MB (4,194,304 bytes). The app stores it and answers `201 {"id": "…", "status": "uploaded"}`. Leave out `?id=` and the app chooses one. `409 upload_exists` means an earlier try already stored it: go on to step 2.
   2. `POST /api/capture` with JSON `{"kind": "image", "id": "<the same id>", "contentType": "<the same type>"}`, optionally with `"note"`.
 
-  `413 file_too_large`, `415 unsupported_file_type` and `429 storage_full` (with `limitBytes`, see "Item limits for each account") are not worth trying again as they are.
+  `413 file_too_large`, `415 unsupported_file_type` and `429 storage_full` (with `limitBytes`, see "Item limits for each account") are not worth trying again as they are. `415` is also the answer when the bytes are not the type in `Content-Type`, for example a PNG sent as `image/jpeg` (since USE-140).
 
 Each request, both steps of an image included, counts against the account's capture requests: 60 a minute and 300 a UTC day by default, shared with the account's own pages (see "Request limits for each account"). Past either, the app answers `429 slow_down` with `Retry-After` in seconds; wait that long before sending again.
 
@@ -934,9 +934,10 @@ Do these after the first deployment and after any change to the settings. Use on
 27. **New images are stored encrypted, and still show** (USE-140, threats 6 and 217). Add a made-up picture with the add button, such as a screenshot of a blank page. It shows on home and on its own page. In the dashboard, Storage > `items` > your account's id, download its file: it doesn't open as a picture. Then run this in the SQL Editor, which reads no content:
     ```sql
     select metadata->>'mimetype' as type, (metadata->>'size')::int as size
-      from storage.objects where bucket_id = 'items' order by created_at desc limit 1;
+      from storage.objects where bucket_id = 'items' and name like '<your account id>/%'
+     order by created_at desc limit 1;
     ```
-    It should show `application/octet-stream` and the size of the file you downloaded. A picture's own type, such as `image/webp`, means the file was stored as it came: tell the team. Then delete the picture in the app.
+    Put your account's id in place of `<your account id>`: it is the folder name you opened in Storage, or the answer to `select id from auth.users where email = '<your address>';`. The folder keeps the query to your own files, so another account's newer upload can't answer for yours. It should show `application/octet-stream` and the size of the file you downloaded. A picture's own type, such as `image/webp`, means the file was stored as it came: tell the team. Then delete the picture in the app.
 
 ### Phones
 

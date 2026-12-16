@@ -15,12 +15,19 @@
 do $$
 declare
   v_status text;
+  v_rows bigint;
 begin
   if exists (
     select 1 from information_schema.columns
      where table_schema = 'storage' and table_name = 'buckets' and column_name = 'versioning_status'
   ) then
     execute 'select versioning_status::text from storage.buckets where id = $1' into v_status using 'items';
+    -- A missing row also leaves v_status NULL; say what is actually wrong.
+    -- EXECUTE does not set FOUND, so the row count is read instead.
+    get diagnostics v_rows = row_count;
+    if v_rows = 0 then
+      raise exception 'the items bucket is missing; see USE-140';
+    end if;
     if v_status is distinct from 'DISABLED' then
       raise exception 'the items bucket keeps earlier versions of files; see USE-140';
     end if;

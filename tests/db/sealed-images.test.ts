@@ -403,4 +403,22 @@ describe("the USE-140 migration", () => {
     const [after] = await sql`select versioning_status::text as versioning from storage.buckets where id = 'items'`;
     expect(after.versioning).toBe("DISABLED");
   });
+
+  it("names a missing items bucket as missing, not as one that keeps earlier versions", async () => {
+    // Rolled back like the cases above: the bucket and its files come back as they were.
+    const refused = await sql
+      .begin(async (tx) => {
+        await tx`select set_config('storage.allow_delete_query', 'true', true)`;
+        await tx`delete from storage.objects where bucket_id = 'items'`;
+        const gone = await tx`delete from storage.buckets where id = 'items' returning id`;
+        expect(gone).toHaveLength(1);
+        await tx.unsafe(guard!);
+        throw new Error("the guard let it through");
+      })
+      .catch((error: unknown) => error as Error);
+    expect(refused.message).toContain("the items bucket is missing; see USE-140");
+    expect(refused.message).not.toContain("keeps earlier versions");
+    const [bucket] = await sql`select versioning_status::text as versioning from storage.buckets where id = 'items'`;
+    expect(bucket.versioning).toBe("DISABLED");
+  });
 });
