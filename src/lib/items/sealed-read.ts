@@ -8,12 +8,12 @@ import { sessionAccountKey } from "@/lib/keys/session";
 import { unreadableLine, type UnreadableCode } from "./unreadable";
 
 // The one rule every read of saved content follows (USE-136, decision 128).
-// Each content column has a sealed twin, and at most one of the two is set
-// (decision 125). For each field a read uses:
+// Saved content is stored only sealed (USE-143, decision 143). For each field
+// a read uses:
 //
-//   * its form is decided by whether the sealed column is null, never by
-//     whether it opens. A sealed value that is set and won't open makes the
-//     item unreadable; the readable twin beside it is never used instead;
+//   * a null sealed column means the field is absent. A readable value is
+//     never read: no column holds one, and a row that still carries one, as
+//     the database sent search results before USE-143's push, has it ignored;
 //   * a sealed value is opened with the session's own account key, bound to
 //     the field, the row's own item id and the key's own account;
 //   * one field that won't open, decode or parse makes the whole item
@@ -54,23 +54,23 @@ export function readKeyOnce(supabase: SupabaseClient, userId: string): ReadKey {
 }
 
 type Sealed = string | null | undefined;
-type TextRead = { field: TextField; readable: string | null | undefined; sealed: Sealed };
-type ListRead = { field: ListField; readable: string[] | null | undefined; sealed: Sealed };
-/** One field a read uses: its readable column and its sealed one, as the database sent them. */
+type TextRead = { field: TextField; sealed: Sealed };
+type ListRead = { field: ListField; sealed: Sealed };
+/** One field a read uses: its sealed column, as the database sent it. */
 export type FieldRead = TextRead | ListRead;
 
 type ValueOf<Read extends FieldRead> = Read extends ListRead ? string[] | null : string | null;
-/** Each field in its one form: opened when sealed, as stored when readable. */
+/** Each field opened, or null when its sealed column is. */
 export type Opened<Reads extends Record<string, FieldRead>> = { [Name in keyof Reads]: ValueOf<Reads[Name]> };
 export type Unreadable = { unreadable: UnreadableCode };
 
 const LIST_FIELDS: readonly string[] = ["item_content.tags", "item_content.owner_tags_added", "item_content.owner_tags_removed"];
 const isList = (read: FieldRead): read is ListRead => LIST_FIELDS.includes(read.field);
-// SQL null, and a column a unit test's row leaves out, are "not sealed".
+// SQL null, and a column a unit test's row leaves out, are "absent".
 const isSealed = (read: FieldRead) => read.sealed !== null && read.sealed !== undefined;
 
 /**
- * The fields of item `itemId` that a read uses, each in its one form, or
+ * The fields of item `itemId` that a read uses, each opened or null, or
  * `{ unreadable }` when any of them can't be read, after its log line is
  * written with `writeLine`. With no sealed value among them the key is never
  * asked for. Errors from opening are dropped: they say nothing about the
@@ -85,7 +85,7 @@ export async function openFields<Reads extends Record<string, FieldRead>>(
   const names = Object.keys(fields) as (keyof Reads & string)[];
   const opened: Record<string, string | string[] | null> = {};
   if (!names.some((name) => isSealed(fields[name]))) {
-    for (const name of names) opened[name] = fields[name].readable ?? null;
+    for (const name of names) opened[name] = null;
     return opened as Opened<Reads>;
   }
   const answer = await key();
@@ -97,7 +97,7 @@ export async function openFields<Reads extends Record<string, FieldRead>>(
     for (const name of names) {
       const read = fields[name];
       if (!isSealed(read)) {
-        opened[name] = read.readable ?? null;
+        opened[name] = null;
         continue;
       }
       const bytes = sealedFromDatabase(read.sealed);

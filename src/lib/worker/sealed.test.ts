@@ -72,8 +72,8 @@ describe("openItem", () => {
     expect(opened).toMatchObject({ sourceUrl: "https://saved.example/", userNote: "lantern" });
   });
 
-  it("passes on an item saved readable, and one with neither, as it is", async () => {
-    expect(await openItem(key, { ...item, sourceUrl: "https://saved.example/", userNote: "lantern" })).toMatchObject({ sourceUrl: "https://saved.example/", userNote: "lantern" });
+  it("never passes on a readable link or note, and passes on one with neither as it is (USE-143)", async () => {
+    expect(await openItem(key, { ...item, sourceUrl: "https://saved.example/", userNote: "lantern" })).toMatchObject({ sourceUrl: null, userNote: null });
     expect(await openItem(key, { ...item, kind: "image", filePath: `${USER}/${ITEM}.png` })).toMatchObject({ sourceUrl: null, userNote: null, filePath: `${USER}/${ITEM}.png` });
   });
 

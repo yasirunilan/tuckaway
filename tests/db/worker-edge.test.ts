@@ -9,6 +9,7 @@ import { createQueue, QueueError, type ClaimedJob, type Queue } from "@/lib/work
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { openedItemRow } from "./opened";
 import { addNote, deleteNotes, getJob, itemStatus, makeDue, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
 
 // Added by QA for USE-14: the worker against the local database in the
@@ -55,7 +56,7 @@ function run(ai: AiAdapter, options: Partial<WorkerOptions> = {}, queue: Queue =
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const contentFor = async (itemId: string) => (await admin.from("item_content").select("title, model").eq("item_id", itemId)).data;
+const contentFor = async (itemId: string) => (await admin.from("item_content").select("title_sealed, model").eq("item_id", itemId)).data;
 const vectorsFor = async (itemId: string) => (await admin.from("item_embeddings").select("model").eq("item_id", itemId)).data;
 
 async function spentSince(user: TestUser, before: Awaited<ReturnType<typeof usageTotal>>) {
@@ -79,7 +80,11 @@ describe("the worker's own read of an item", () => {
     const queue = createQueue(admin);
 
     // Positive side first: the rightful owner's job does load it.
-    expect(await queue.loadItem(job)).toMatchObject({ id: note.itemId, userId: a.id, userNote: "alice's private note" });
+    // It comes sealed (USE-143); opened with the account's key it is the note.
+    const loaded = await queue.loadItem(job);
+    expect(loaded).toMatchObject({ id: note.itemId, userId: a.id, userNote: null, userNoteSealed: expect.any(String) });
+    const opened: Record<string, unknown> = await openedItemRow({ id: note.itemId, user_id: a.id, user_note_sealed: loaded!.userNoteSealed });
+    expect(opened.user_note).toBe("alice's private note");
     // The same item under Bob's id: the service key could read it, the filter must not.
     expect(await queue.loadItem({ ...job, userId: b.id })).toBeNull();
   });

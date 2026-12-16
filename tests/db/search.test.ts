@@ -3,11 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fakeEmbedding } from "@/lib/ai/fake";
 
 import { admin, anon } from "./helpers";
-import { SEARCH_FUNCTIONS, searchWith, seedForBoth } from "./search-both";
-import { createSearchUser, deleteItems, deleteSearchUser, searchUsage, type Hit, type SearchUser, type Seed } from "./search-helpers";
+import { createSearchUser, deleteItems, deleteSearchUser, found, openHit, search, searchUsage, seedItems, type Hit, type SearchUser, type Seed } from "./search-helpers";
 
-// The database functions of search that a signed-in user can call (USE-20,
-// and USE-138's by fingerprints), tried the way an attacker would: straight
+// The database functions of search that a signed-in user can call (USE-20;
+// by fingerprints since USE-138, and the only search since USE-143 dropped
+// search_items), tried the way an attacker would: straight
 // through the database API with a valid session, with any arguments. User A
 // is the attacker and user B the victim. B owns a copy of everything A owns,
 // word for word, so every query that finds something of A's would find the
@@ -47,7 +47,7 @@ function library(): Record<string, Seed> {
 async function seedLibrary(user: SearchUser): Promise<Record<string, string>> {
   const seeds = library();
   const names = Object.keys(seeds);
-  const ids = await seedForBoth(user, Object.values(seeds));
+  const ids = await seedItems(user, Object.values(seeds));
   return Object.fromEntries(names.map((name, n) => [name, ids[n]]));
 }
 
@@ -81,9 +81,7 @@ afterAll(async () => {
   await deleteSearchUser(b);
 });
 
-describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
-  const { search, found } = searchWith(name);
-
+describe("search_sealed_items", () => {
   describe("a word in any field finds the item (line 1), for its owner only (line 5)", () => {
     it.each([
       ["the title", "zebrafish", "enriched", "title"],
@@ -118,33 +116,33 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
       expect(idsOf(rows).slice(0, 2)).toEqual([aIds.note, aIds.pending]);
     });
 
-    it("returns the row a list needs and no more of the note than a row shows", async () => {
-      const long = await seedForBoth(a, [{ note: `tamarillo ${"x".repeat(5000)}` }]);
+    it("returns the row a list needs, sealed, and a note whole, for notes only", async () => {
+      const long = await seedItems(a, [{ note: `tamarillo ${"x".repeat(5000)}` }]);
       try {
         const [row] = await found(a.client, "tamarillo");
         expect(row.id).toBe(long[0]);
-        expect(row.user_note).toHaveLength(1200);
-        // USE-136 adds the sealed values and the two titles apart. A readable note's row carries no sealed note.
+        // No readable column since USE-143: the sealed values and the two titles apart.
         expect(Object.keys(row).sort()).toEqual([
-          "ai_title",
           "created_at",
           "file_path",
           "id",
           "kind",
           "matched",
-          "owner_title",
           "owner_title_sealed",
           "skip_ai",
-          "source_url",
           "source_url_sealed",
           "status",
-          // The deployment before USE-136's read it, from search_items.
-          ...(name === "search_items" ? ["title"] : []),
           "title_sealed",
-          "user_note",
           "user_note_sealed",
         ]);
-        expect(row).toMatchObject({ user_note_sealed: null, source_url_sealed: null });
+        // The database cannot cut a sealed note, so it is sent whole.
+        expect((await openHit(a.id, row)).note).toBe(`tamarillo ${"x".repeat(5000)}`);
+        // A link's note is no row's title, so it is not sent.
+        const [link] = await found(a.client, "narwhal");
+        expect(link.id).toBe(aIds.pending);
+        expect(link.kind).toBe("link");
+        expect(link.user_note_sealed).toBeNull();
+        expect((await openHit(a.id, link)).url).toBe("https://example.net/aardvark-page");
       } finally {
         await deleteItems(long);
       }
@@ -204,7 +202,7 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
     });
 
     it("merges keyword and meaning matches into one list, an item on both lists first", async () => {
-      const both = await seedForBoth(a, [{ note: "car hire receipt", vector: { model: MODEL, values: fakeEmbedding("car hire receipt") } }]);
+      const both = await seedItems(a, [{ note: "car hire receipt", vector: { model: MODEL, values: fakeEmbedding("car hire receipt") } }]);
       try {
         const rows = await found(a.client, "car", car());
         expect(idsOf(rows)).toEqual([both[0], aIds.meaning]);
@@ -248,7 +246,7 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
       const args = { ...car(), p_min_similarity: 0 };
       const queries = ["kumquat recipe narwhal", "car", "words", "example"];
       const before = await Promise.all(queries.map((query) => found(a.client, query, args)));
-      const flood = await seedForBoth(
+      const flood = await seedItems(
         b,
         Array.from({ length: 200 }, () => ({ note: "kumquat recipe narwhal car words example", url: "https://example.com/kumquat", vector: { model: MODEL, values: fakeEmbedding("car") } })),
       );
@@ -298,7 +296,7 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
     });
 
     it("never returns more than 51 rows, however many match", async () => {
-      const many = await seedForBoth(a, Array.from({ length: 60 }, (_unused, n) => ({ note: `persimmon ${n}` })));
+      const many = await seedItems(a, Array.from({ length: 60 }, (_unused, n) => ({ note: `persimmon ${n}` })));
       try {
         expect(await found(a.client, "persimmon", { p_limit: 1_000_000 })).toHaveLength(51);
         expect(await found(a.client, "persimmon", { p_limit: 10 })).toHaveLength(10);
@@ -309,13 +307,13 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
 
     it("says why a row matched from the caller's own content, never from B's", async () => {
       // B's copy carries the word in its title; A's has it in the note only.
-      const mine = await seedForBoth(a, [{ note: "dragonfruit smoothie", url: "https://example.org/drinks", content: { title: "A drink", summary: "Something cold" } }]);
-      const theirs = await seedForBoth(b, [{ note: "nothing", url: "https://example.org/dragonfruit", content: { title: "Dragonfruit", summary: "dragonfruit", text: "dragonfruit" } }]);
+      const mine = await seedItems(a, [{ note: "dragonfruit smoothie", url: "https://example.org/drinks", content: { title: "A drink", summary: "Something cold" } }]);
+      const theirs = await seedItems(b, [{ note: "nothing", url: "https://example.org/dragonfruit", content: { title: "Dragonfruit", summary: "dragonfruit", text: "dragonfruit" } }]);
       try {
         const rows = await found(a.client, "dragonfruit");
         expect(idsOf(rows)).toEqual(mine);
         expect(rows[0].matched).toEqual(["note"]);
-        expect(rows[0].ai_title).toBe("A drink");
+        expect((await openHit(a.id, rows[0])).title).toBe("A drink");
       } finally {
         await deleteItems([...mine, ...theirs]);
       }
@@ -397,20 +395,6 @@ describe.each(SEARCH_FUNCTIONS)("%s", (name) => {
       expect(await found(a.client, `${"zq ".repeat(67)} kumquat`)).toEqual([]);
     });
 
-    // The other takes no text: the app makes its numbers.
-    if (name === "search_items") {
-      it("is refused by the database API, before the function runs, when it is not text the database can hold", async () => {
-        // The app refuses these itself (see the handler tests). Sent straight to
-        // the database API they are an error, with no rows.
-        for (const text of ["kumquat\u0000", "kumquat\ud800"]) {
-          const { rows, error } = await search(a.client, text);
-          expect(error).not.toBeNull();
-          expect(rows).toEqual([]);
-        }
-        expect((await search(a.client, null)).rows).toEqual([]);
-        expect((await search(a.client, 12345)).error).toBeNull();
-      });
-    }
   });
 
   describe("who may call the functions", () => {

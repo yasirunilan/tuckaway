@@ -84,21 +84,18 @@ const rowSchema = z.object({
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
-  source_url: z.string().nullable(),
-  // As much of a readable note as a row can show: its first 1,200 characters.
-  user_note: z.string().nullable(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
   matched: z.array(z.string()),
   // USE-136: the sealed values, and the two titles apart, so the title is
   // picked here once each is open. A sealed note comes whole, and only for a
-  // note. Every one must be there, null or not.
+  // note. Every one must be there, null or not. No readable column is named
+  // (USE-143): until its push the database still sends them, and zod drops
+  // keys it does not know.
   source_url_sealed: z.string().nullable(),
   user_note_sealed: z.string().nullable(),
-  owner_title: z.string().nullable(),
   owner_title_sealed: z.string().nullable(),
-  ai_title: z.string().nullable(),
   title_sealed: z.string().nullable(),
 });
 
@@ -242,7 +239,7 @@ async function callSearch(supabase: SupabaseClient, words: QueryWords, vector: Q
 }
 
 /**
- * One result as the list shows it, its fields each in their one form, as on
+ * One result as the list shows it, its fields each opened, as on
  * home (src/lib/items/list.ts): the two titles, a link's address and a
  * note's text. A row whose fields can't be read becomes the fixed state,
  * which still says why it matched for the screen to leave unsaid.
@@ -255,10 +252,10 @@ async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine
   const opened = await openFields(
     row.id,
     {
-      ownerTitle: { field: "item_content.owner_title", readable: row.owner_title, sealed: row.owner_title_sealed },
-      title: { field: "item_content.title", readable: row.ai_title, sealed: row.title_sealed },
-      sourceUrl: { field: "items.source_url", readable: row.kind === "link" ? row.source_url : null, sealed: row.kind === "link" ? row.source_url_sealed : null },
-      note: { field: "items.user_note", readable: row.kind === "note" ? row.user_note : null, sealed: row.kind === "note" ? row.user_note_sealed : null },
+      ownerTitle: { field: "item_content.owner_title", sealed: row.owner_title_sealed },
+      title: { field: "item_content.title", sealed: row.title_sealed },
+      sourceUrl: { field: "items.source_url", sealed: row.kind === "link" ? row.source_url_sealed : null },
+      note: { field: "items.user_note", sealed: row.kind === "note" ? row.user_note_sealed : null },
     },
     async () => key,
     writeLine,

@@ -2,7 +2,7 @@ import { lowerWord } from "./chars";
 import { MAX_POSITION, toLexemes } from "./english";
 import { SHORTEST_BEGINNING } from "./terms";
 
-/** `search_items` reads this many characters of a query. */
+/** The word search read this many characters of a query (USE-135), and the app still does. */
 const QUERY_CHARS = 200;
 /** And keeps this many terms. */
 const MAX_TERMS = 12;
@@ -15,8 +15,8 @@ const WORD = /[\p{L}\p{N}]+/gu;
 const queryText = (query: string): string => Array.from(query.toWellFormed()).slice(0, QUERY_CHARS).join("");
 
 /**
- * The terms of a search query, the same as `search_items` makes them
- * (20261208070000_search_ranking.sql): the first 200 characters, cut as
+ * The terms of a search query, the same as `search_items` made them
+ * (20261208070000_search_ranking.sql) until USE-143 dropped it: the first 200 characters, cut as
  * typed and again with ASCII punctuation turned into spaces (so
  * "example.com/guide" also gives "exampl" and "guid"), each lexeme placed at
  * its first position in the two joined as `||` joins them, in that order,

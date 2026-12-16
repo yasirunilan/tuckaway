@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { openAccountKey } from "@/lib/crypto";
+import { ownWords, queryWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
+
+import { sealContent, wrapAccountKey } from "../sealed";
+import { admin, anon, createUserWithData, deleteUser, keyOf, parkQueuedJobs, PNG, sealedFor, type TestUser } from "./helpers";
+import { SEALED_SHAPE } from "./queue-helpers";
 
 // User A is the attacker in these tests. User B is the victim.
 let a: TestUser;
@@ -46,18 +52,28 @@ describe("a signed-in user", () => {
     expect(content.data).toEqual([]);
   });
 
-  it("cannot find another user's content through full-text search", async () => {
-    const own = await a.client.from("item_content").select("item_id").textSearch("search_text", "alice");
-    expect(own.data).toHaveLength(1);
-    const other = await a.client.from("item_content").select("item_id").textSearch("search_text", "bob");
-    expect(other.data).toEqual([]);
+  it("cannot find another user's content through search, even with that user's own fingerprints (USE-143)", async () => {
+    // B's note gets its words, made with B's key, as the app stores them.
+    const bKey = openAccountKey(b.id, wrapAccountKey(await keyOf(b.id)));
+    const words = ownWords(bKey, { note: "bob secret note", sourceUrl: null, finalUrl: null });
+    expect((await admin.from("items").update({ own_words: words, words_version: TOKENIZER_VERSION }).eq("id", b.itemId)).error).toBeNull();
+    const { title, about, text, note, link } = queryWords(bKey, "secret");
+    const args = { p_title: title, p_about: about, p_text: text, p_note: note, p_link: link, p_embedding: null, p_embedding_model: null, p_min_similarity: 1, p_strong_similarity: null, p_limit: 51 };
+    // Without this, the refusal below would pass if nothing could be found.
+    const own = await b.client.rpc("search_sealed_items", args);
+    expect(own.error).toBeNull();
+    expect(own.data.map((row: { id: string }) => row.id)).toEqual([b.itemId]);
+    const other = await a.client.rpc("search_sealed_items", args);
+    expect(other).toMatchObject({ error: null, data: [] });
   });
 
   it("cannot change another user's item", async () => {
-    const { data } = await a.client.from("items").update({ user_note: "hacked" }).eq("id", b.itemId).select("id");
+    const before = await admin.from("items").select("user_note_sealed").eq("id", b.itemId).single();
+    expect(before.data?.user_note_sealed).toMatch(/^\\x01/);
+    const { data } = await a.client.from("items").update({ user_note_sealed: SEALED_SHAPE }).eq("id", b.itemId).select("id");
     expect(data ?? []).toEqual([]);
-    const check = await admin.from("items").select("user_note").eq("id", b.itemId).single();
-    expect(check.data?.user_note).toBe("bob secret note");
+    const check = await admin.from("items").select("user_note_sealed").eq("id", b.itemId).single();
+    expect(check.data?.user_note_sealed).toBe(before.data?.user_note_sealed);
   });
 
   it("cannot delete another user's item", async () => {
@@ -67,9 +83,10 @@ describe("a signed-in user", () => {
   });
 
   it("cannot create an item owned by another user", async () => {
-    const { error } = await a.client.from("items").insert({ user_id: b.id, kind: "note", user_note: "planted" });
+    const id = randomUUID();
+    const { error } = await a.client.from("items").insert({ id, user_id: b.id, kind: "note", user_note_sealed: await sealedFor(b.id, "items.user_note", id, "planted") });
     expect(error).not.toBeNull();
-    const check = await admin.from("items").select("id").eq("user_id", b.id).eq("user_note", "planted");
+    const check = await admin.from("items").select("id").eq("id", id);
     expect(check.data).toEqual([]);
   });
 
@@ -100,11 +117,11 @@ describe("a signed-in user", () => {
 
   it("cannot write enrichment results, embeddings, tokens or usage, even for themselves", async () => {
     const attempts = await Promise.all([
-      a.client.from("item_content").update({ title: "forged" }).eq("item_id", a.itemId),
+      a.client.from("item_content").update({ title_sealed: SEALED_SHAPE }).eq("item_id", a.itemId),
       a.client.from("item_content").delete().eq("item_id", a.itemId),
       // The owner's own corrections go through correct_item alone (USE-50).
-      a.client.from("item_content").update({ owner_title: "forged" }).eq("item_id", a.itemId),
-      a.client.from("item_content").update({ owner_tags_added: ["forged"], owner_tags_removed: [] }).eq("item_id", a.itemId),
+      a.client.from("item_content").update({ owner_title_sealed: SEALED_SHAPE }).eq("item_id", a.itemId),
+      a.client.from("item_content").update({ owner_tags_added_sealed: SEALED_SHAPE, owner_tags_removed_sealed: SEALED_SHAPE }).eq("item_id", a.itemId),
       a.client.from("item_content").update({ owner_changed_at: new Date().toISOString() }).eq("item_id", a.itemId),
       a.client.from("item_embeddings").insert({ item_id: a.imageItemId, user_id: a.id, model: "m", dimensions: 1, embedding: "[1]" }),
       // A hash of the right shape, so it is the missing privilege that refuses this and not the format check.
@@ -115,7 +132,7 @@ describe("a signed-in user", () => {
   });
 
   it("cannot set the status or owner of their own item", async () => {
-    const insert = await a.client.from("items").insert({ kind: "note", user_note: "n", status: "ready" });
+    const insert = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE, status: "ready" });
     expect(insert.error).not.toBeNull();
     const status = await a.client.from("items").update({ status: "ready" }).eq("id", a.itemId);
     expect(status.error).not.toBeNull();
@@ -134,7 +151,7 @@ describe("a signed-out visitor", () => {
   );
 
   it("cannot create an item", async () => {
-    const { error } = await anon.from("items").insert({ kind: "note", user_note: "anonymous" });
+    const { error } = await anon.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE });
     expect(error).not.toBeNull();
   });
 
@@ -155,7 +172,8 @@ describe("files", () => {
   it("can be read by their owner", async () => {
     const { data, error } = await a.client.storage.from("items").download(a.filePath);
     expect(error).toBeNull();
-    expect(data?.size).toBe(PNG.length);
+    // Sealed with the account's key (USE-140): the picture and 29 bytes.
+    expect(data?.size).toBe(PNG.length + 29);
   });
 
   it("cannot be read, listed or signed by another user", async () => {
@@ -164,10 +182,15 @@ describe("files", () => {
     expect((await a.client.storage.from("items").createSignedUrl(b.filePath, 60)).error).not.toBeNull();
   });
 
-  it("cannot be written into another user's folder", async () => {
-    const path = `${b.id}/${randomUUID()}.png`;
-    const { error } = await a.client.storage.from("items").upload(path, PNG, { contentType: "image/png" });
-    expect(error).not.toBeNull();
+  it("cannot be written into another user's folder, with the sealed label or any other", async () => {
+    const id = randomUUID();
+    const path = `${b.id}/${id}.png`;
+    // Sealed for B's item with B's key, so only the folder can refuse it.
+    const sealed = sealContent(await keyOf(b.id), "storage.items", id, PNG);
+    for (const contentType of ["application/octet-stream", "image/png"]) {
+      const { error } = await a.client.storage.from("items").upload(path, sealed, { contentType });
+      expect(error, contentType).not.toBeNull();
+    }
     expect((await admin.storage.from("items").list(b.id)).data).toHaveLength(1);
   });
 
@@ -177,11 +200,11 @@ describe("files", () => {
   });
 
   it("cannot be overwritten, even by their owner", async () => {
-    const { error } = await a.client.storage.from("items").upload(a.filePath, PNG, { contentType: "image/png", upsert: true });
+    const { error } = await a.client.storage.from("items").upload(a.filePath, sealContent(await keyOf(a.id), "storage.items", a.imageItemId, PNG), { contentType: "application/octet-stream", upsert: true });
     expect(error).not.toBeNull();
   });
 
-  it("must be an allowed image type", async () => {
+  it("must carry the sealed label (USE-143)", async () => {
     const { error } = await a.client.storage.from("items").upload(`${a.id}/${randomUUID()}.html`, "<script>1</script>", { contentType: "text/html" });
     expect(error).not.toBeNull();
   });
@@ -196,7 +219,8 @@ describe("the data model", () => {
 
   it("queues exactly one job and counts the capture when an item is saved", async () => {
     const before = await admin.from("usage").select("captures").eq("user_id", a.id).single();
-    const { data, error } = await a.client.from("items").insert({ kind: "note", user_note: "queued" }).select("id, status").single();
+    const id = randomUUID();
+    const { data, error } = await a.client.from("items").insert({ id, kind: "note", user_note_sealed: await sealedFor(a.id, "items.user_note", id, "queued") }).select("id, status").single();
     expect(error).toBeNull();
     expect(data?.status).toBe("pending");
     const jobs = await admin.from("jobs").select("kind, status, user_id").eq("item_id", data!.id);
@@ -207,15 +231,15 @@ describe("the data model", () => {
   });
 
   it("does not queue AI work for an item marked don't analyze", async () => {
-    const { data } = await a.client.from("items").insert({ kind: "note", user_note: "private", skip_ai: true }).select("id, status").single();
+    const { data } = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true }).select("id, status").single();
     expect(data?.status).toBe("ready");
     expect((await admin.from("jobs").select("id").eq("item_id", data!.id)).data).toEqual([]);
     await admin.from("items").delete().eq("id", data!.id);
   });
 
   it("removes content, vectors and jobs when an item is deleted", async () => {
-    const { data: item } = await a.client.from("items").insert({ kind: "note", user_note: "temporary" }).select("id").single();
-    await admin.from("item_content").insert({ item_id: item!.id, user_id: a.id, title: "t" });
+    const { data: item } = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE }).select("id").single();
+    await admin.from("item_content").insert({ item_id: item!.id, user_id: a.id, title_sealed: SEALED_SHAPE });
     await admin.from("item_embeddings").insert({ item_id: item!.id, user_id: a.id, model: "m", dimensions: 1, embedding: "[1]" });
     // Through delete_item, the only way a signed-in user deletes an item (USE-45).
     expect(await a.client.rpc("delete_item", { p_item_id: item!.id })).toMatchObject({ data: "deleted", error: null });
@@ -246,22 +270,23 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
 
   /** What a refused update must leave exactly as it was. */
   const state = async (itemId: string) => ({
-    item: (await admin.from("items").select("skip_ai, status, user_note, updated_at").eq("id", itemId).single()).data,
+    item: (await admin.from("items").select("skip_ai, status, user_note_sealed, updated_at").eq("id", itemId).single()).data,
     jobs: (await admin.from("jobs").select("id, status, run_after, updated_at").eq("item_id", itemId).order("id")).data,
-    content: (await admin.from("item_content").select("title, summary").eq("item_id", itemId)).data,
+    content: (await admin.from("item_content").select("title_sealed, summary_sealed").eq("item_id", itemId)).data,
   });
 
   beforeAll(async () => {
-    const marked = await a.client.from("items").insert({ kind: "note", user_note: "kept from the AI", skip_ai: true }).select("id, status, skip_ai").single();
+    // Sealed with a shape no key opens: no worker reads these (parkQueuedJobs below).
+    const marked = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true }).select("id, status, skip_ai").single();
     expect(marked.data).toMatchObject({ status: "ready", skip_ai: true });
     quiet = marked.data!.id;
-    const pending = await a.client.from("items").insert({ kind: "note", user_note: "waiting to be read" }).select("id, status, skip_ai").single();
+    const pending = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE }).select("id, status, skip_ai").single();
     expect(pending.data).toMatchObject({ status: "pending", skip_ai: false });
     waiting = pending.data!.id;
     // Ready with a description, as the worker leaves an item it has analyzed.
-    const read = await a.client.from("items").insert({ kind: "note", user_note: "already read" }).select("id").single();
+    const read = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE }).select("id").single();
     analyzed = read.data!.id;
-    expect((await admin.from("item_content").insert({ item_id: analyzed, user_id: a.id, title: "analyzed title", summary: "analyzed summary" })).error).toBeNull();
+    expect((await admin.from("item_content").insert({ item_id: analyzed, user_id: a.id, title_sealed: SEALED_SHAPE, summary_sealed: SEALED_SHAPE })).error).toBeNull();
     expect((await admin.from("jobs").update({ status: "done" }).eq("item_id", analyzed)).error).toBeNull();
     expect((await admin.from("items").update({ status: "ready" }).eq("id", analyzed)).error).toBeNull();
     // No worker on a shared stack may read these while the tests compare them.
@@ -287,7 +312,7 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
     expect(before).toMatchObject({
       item: { skip_ai: false, status: "ready" },
       jobs: [{ status: "done" }],
-      content: [{ title: "analyzed title", summary: "analyzed summary" }],
+      content: [{ title_sealed: SEALED_SHAPE, summary_sealed: SEALED_SHAPE }],
     });
     const set = await a.client.from("items").update({ skip_ai: true }).eq("id", analyzed).select("id");
     expect(set.error?.code).toBe(NO_PRIVILEGE);
@@ -302,15 +327,17 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
     expect(await state(waiting)).toEqual(before);
   });
 
-  it("refuses it together with the note, and still lets the owner change the note alone", async () => {
+  it("refuses it together with the note, and the sealed note alone too (USE-143)", async () => {
+    // The readable note was the one column a session could change after
+    // saving; it went with USE-143, so no column of an item is the session's
+    // to change. The positive control is that the item is there to be read.
     const before = await state(quiet);
-    const both = await a.client.from("items").update({ user_note: "changed", skip_ai: false }).eq("id", quiet).select("id");
+    expect(before.item).toMatchObject({ skip_ai: true });
+    const both = await a.client.from("items").update({ user_note_sealed: SEALED_SHAPE, skip_ai: false }).eq("id", quiet).select("id");
     expect(both.error?.code).toBe(NO_PRIVILEGE);
+    const note = await a.client.from("items").update({ user_note_sealed: SEALED_SHAPE }).eq("id", quiet).select("id");
+    expect(note.error?.code).toBe(NO_PRIVILEGE);
     expect(await state(quiet)).toEqual(before);
-    // The positive control: the same session and item, without the mark.
-    const note = await a.client.from("items").update({ user_note: "kept from the AI, edited" }).eq("id", quiet).select("id, user_note, skip_ai");
-    expect(note.error).toBeNull();
-    expect(note.data).toEqual([{ id: quiet, user_note: "kept from the AI, edited", skip_ai: true }]);
   });
 
   it("refuses an update with no id filter", async () => {
@@ -337,9 +364,9 @@ describe("the \"don't analyze\" mark after saving (USE-85)", () => {
   it("still changes through its two writers: analyze_item clears it, and the setting's trigger sets it", async () => {
     const own = await createUserWithData("writers");
     try {
-      const marked = await own.client.from("items").insert({ kind: "note", user_note: "kept from the AI", skip_ai: true }).select("id, status").single();
+      const marked = await own.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true }).select("id, status").single();
       expect(marked.data?.status).toBe("ready");
-      const pending = await own.client.from("items").insert({ kind: "note", user_note: "waiting to be read" }).select("id, status").single();
+      const pending = await own.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE }).select("id, status").single();
       expect(pending.data?.status).toBe("pending");
       const [ownQuiet, ownWaiting] = [marked.data!.id, pending.data!.id];
       await parkQueuedJobs(own);

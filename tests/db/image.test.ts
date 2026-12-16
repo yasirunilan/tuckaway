@@ -20,7 +20,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, QueueError, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
-import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { admin, createUserWithData, deleteUser, sealedItem, type TestUser } from "./helpers";
 import { foundByWords, openedContent } from "./opened";
 import { addNote, deleteNotes, getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
 import { SEALED_LABEL, sealImage } from "./sealed-files";
@@ -94,17 +94,19 @@ function cleanedOf(bytes: Uint8Array): Uint8Array {
  * account's key for the item and labelled as every sealed file is (USE-140),
  * at the path `label` names, then the item that points at it. The insert
  * trigger queues the job. `bytes` can be anything. `plain` stores them as
- * they are, as before USE-140. `stored`: the bytes storage holds.
+ * they are under the sealed label, the one way left round the app since
+ * USE-143 (threat 217). A note is sealed, as the app saves it. `stored`: the
+ * bytes storage holds.
  */
 async function addImage(user: TestUser, bytes: Uint8Array, options: { label?: Label; note?: string; skipAi?: boolean; plain?: boolean } = {}) {
   const label = options.label ?? "image/png";
   const itemId = randomUUID();
   const path = `${user.id}/${itemId}.${EXTENSION[label]}`;
   const stored = options.plain ? Buffer.from(bytes) : await sealImage(user.id, itemId, bytes);
-  const uploaded = await admin.storage.from("items").upload(path, stored, { contentType: options.plain ? label : SEALED_LABEL });
+  const uploaded = await admin.storage.from("items").upload(path, stored, { contentType: SEALED_LABEL });
   if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
   addedFiles.push(path);
-  const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "image", file_path: path, user_note: options.note ?? null, skip_ai: options.skipAi ?? false });
+  const item = await admin.from("items").insert(await sealedItem({ id: itemId, user_id: user.id, kind: "image", file_path: path, user_note: options.note ?? null, skip_ai: options.skipAi ?? false }));
   if (item.error) throw new Error(`add image: ${item.error.message}`);
   addedItems.push(itemId);
   const jobId = options.skipAi ? null : (await getJobForItem(itemId)).id;
@@ -450,7 +452,7 @@ describe("a stored file that is not really an image", () => {
     const good = await addImage(a, uniquePng());
     const theirs = await addImage(b, uniquePng());
     const note = await addNote(a, "a note in the same run");
-    const link = await admin.from("items").insert({ user_id: a.id, kind: "link", source_url: "https://bread.test/loaf" }).select("id").single();
+    const link = await admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "link", source_url: "https://bread.test/loaf" })).select("id").single();
     addedItems.push(link.data!.id);
     const web = createFakeWeb({ "https://bread.test/loaf": { body: "<html><head><title>Loaf</title></head><body><p>Bake it.</p></body></html>" } });
 
@@ -472,7 +474,7 @@ describe("a stored file that is not really an image", () => {
 
 describe("a stored file that won't open with the account's key (USE-140)", () => {
   it.each([
-    ["stored plain, as before USE-140", async () => addImage(a, uniquePng(), { plain: true })],
+    ["plain bytes stored under the sealed label, round the app (threat 217)", async () => addImage(a, uniquePng(), { plain: true })],
     [
       "copied from another of the account's items",
       async () => {

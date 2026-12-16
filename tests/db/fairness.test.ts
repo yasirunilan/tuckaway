@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
-import { addNote, claim, completeArgs, completeIn, deleteNotes, type Claimed } from "./queue-helpers";
+import { admin, createUserWithData, deleteUser, sealedItem, type TestUser } from "./helpers";
+import { addNote, claim, completeArgs, completeIn, deleteNotes, SEALED_SHAPE, type Claimed } from "./queue-helpers";
 
 // claim_jobs must be fair between users across claims, not only inside one
 // batch. The rule: at the same position in each user's own queue, the user
@@ -204,7 +204,8 @@ async function rolledBack(run: (tx: Tx) => Promise<void>) {
 }
 
 async function txNote(tx: Tx, user: TestUser, secondsAgo = 0) {
-  const [item] = await tx`insert into public.items (user_id, kind, user_note) values (${user.id}, 'note', 'fair note') returning id`;
+  // Only claimed, never opened: a value of the sealed shape is enough.
+  const [item] = await tx`insert into public.items (user_id, kind, user_note_sealed) values (${user.id}, 'note', ${SEALED_SHAPE}) returning id`;
   await tx`update public.jobs set run_after = now() - make_interval(secs => ${secondsAgo}) where item_id = ${item.id}`;
 }
 
@@ -284,7 +285,7 @@ describe("an account that deletes its items keeps its place", () => {
     expect(before).toBeTruthy();
 
     // A running job, as a claim leaves it, that the worker hands back.
-    const item = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "fair note", skip_ai: true }).select("id").single();
+    const item = await admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "note", user_note: "fair note", skip_ai: true })).select("id").single();
     if (item.error) throw new Error(`item: ${item.error.message}`);
     await admin.from("items").update({ skip_ai: false, status: "pending" }).eq("id", item.data.id);
     const lockToken = randomUUID();

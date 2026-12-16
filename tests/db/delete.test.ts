@@ -3,9 +3,15 @@ import { createHash, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
-import { admin, anon, createAccount, createUserWithData, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
+import { openAccountKey, type AccountKey } from "@/lib/crypto";
+import { headWords, ownWords, textWords } from "@/lib/search/fingerprints";
+import { TOKENIZER_VERSION } from "@/lib/search/words";
+
+import { admin, anon, createAccount, createUserWithData, deleteUser, keyOf, parkQueuedJobs, PNG, sealedContent, sealedItem, signInWithCode, type TestUser } from "./helpers";
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { tokenSaveArgs } from "./queue-helpers";
+import { foundByWords } from "./opened";
+import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
+import { storeSealedImage } from "./sealed-files";
 
 // Deleting an item (USE-45): the database function `delete_item`, called the
 // way the app calls it (the owner's own session through the database API),
@@ -117,11 +123,24 @@ async function traces(itemId: string, filePath?: string | null) {
 
 const GONE = { items: 0, content: 0, vectors: 0, jobs: 0, cleanups: 0, files: 0, tombstones: 1 };
 
-/** A note of `user`'s, saved "don't analyze" (no job is queued), then set as a test needs. */
+/** The account's key as the app opens it: the one it has, or a made-up one stored for it. */
+async function appKeyOf(userId: string): Promise<AccountKey> {
+  await keyOf(userId);
+  const [row] = await sql<{ kek_id: string; wrapped: Buffer }[]>`select kek_id, wrapped from public.account_keys where user_id = ${userId}`;
+  return openAccountKey(userId, { kekId: row.kek_id, wrapped: row.wrapped });
+}
+
+/**
+ * A note of `user`'s, saved "don't analyze" (no job is queued), then set as
+ * a test needs. Sealed, with its words as fingerprints, as the app saves it
+ * (USE-143).
+ */
 async function note(user: TestUser, change: Record<string, unknown> = {}, words = `note ${randomUUID()}`): Promise<string> {
   const id = randomUUID();
-  const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note: words, skip_ai: true });
+  const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind: "note", user_note: words, skip_ai: true }));
   if (inserted.error) throw new Error(`note: ${inserted.error.message}`);
+  // As the database's owner: no API role writes an item's words.
+  await sql`update public.items set own_words = ${ownWords(await appKeyOf(user.id), { note: words, sourceUrl: null, finalUrl: null })}::int4[], words_version = ${TOKENIZER_VERSION} where id = ${id}`;
   if (Object.keys(change).length > 0) {
     const changed = await admin.from("items").update(change).eq("id", id).eq("user_id", user.id);
     if (changed.error) throw new Error(`note: ${changed.error.message}`);
@@ -129,10 +148,13 @@ async function note(user: TestUser, change: Record<string, unknown> = {}, words 
   return id;
 }
 
-/** Description, search text and vector, as a worker leaves them. */
+/** Description, its words and vector, as a worker leaves them: sealed, the words as fingerprints. */
 async function describe_(user: TestUser, itemId: string, title: string) {
-  const content = await admin.from("item_content").insert({ item_id: itemId, user_id: user.id, title, summary: "s", tags: ["t"], extracted_text: `${title} text` });
+  const key = await appKeyOf(user.id);
+  const text = `${title} text`;
+  const content = await admin.from("item_content").insert(await sealedContent({ item_id: itemId, user_id: user.id, title, summary: "s", tags: ["t"], extracted_text: text }));
   if (content.error) throw new Error(`content: ${content.error.message}`);
+  await sql`update public.item_content set head_words = ${headWords(key, { title, summary: "s", tags: ["t"] })}::int4[], text_words = ${textWords(key, text)}::int4[], words_version = ${TOKENIZER_VERSION} where item_id = ${itemId}`;
   const vector = await admin.from("item_embeddings").insert({ item_id: itemId, user_id: user.id, model: "fake/embed", dimensions: 3, embedding: "[0.1,0.2,0.3]" });
   if (vector.error) throw new Error(`vector: ${vector.error.message}`);
 }
@@ -141,17 +163,15 @@ async function describe_(user: TestUser, itemId: string, title: string) {
 async function image(user: TestUser): Promise<{ id: string; path: string }> {
   const id = randomUUID();
   const path = `${user.id}/${id}.png`;
-  const uploaded = await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" });
-  if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
+  await storeSealedImage(admin, path, user.id, id, PNG);
   const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "image", file_path: path, skip_ai: true });
   if (inserted.error) throw new Error(`image: ${inserted.error.message}`);
   return { id, path };
 }
 
+/** What the app's search finds for `user` by these words. */
 async function searchFor(user: TestUser, words: string): Promise<string[]> {
-  const { data, error } = await user.client.rpc("search_items", { p_query: words, p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_limit: 50 });
-  if (error) throw new Error(`search: ${error.code}`);
-  return (data as { id: string }[]).map((row) => row.id);
+  return (await foundByWords(user, words)).map((item) => item.id);
 }
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -468,7 +488,7 @@ describe("a deleted id cannot be saved again", () => {
         return row.answer;
       });
       await ready;
-      const inserting = second`insert into public.items (id, user_id, kind, user_note) values (${id}, ${a.id}, 'note', 'race')`.then(
+      const inserting = second`insert into public.items (id, user_id, kind, user_note_sealed) values (${id}, ${a.id}, 'note', ${SEALED_SHAPE})`.then(
         () => "inserted",
         (error: { code?: string }) => `error:${error.code}`,
       );
@@ -490,7 +510,7 @@ describe("deleting an account", () => {
     const userId = await createAccount(email);
     const client = await signInWithCode(email);
     const id = randomUUID();
-    expect((await client.from("items").insert({ id, kind: "note", user_note: "x", skip_ai: true })).error).toBeNull();
+    expect((await client.from("items").insert({ id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true })).error).toBeNull();
     expect((await client.rpc("delete_item", { p_item_id: id })).data).toBe("deleted");
     const [{ n: before }] = await sql`select count(*)::int as n from public.item_deletions where user_id = ${userId}`;
     expect(before).toBe(1);

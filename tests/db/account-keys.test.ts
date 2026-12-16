@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { mainKeySettings, withMainKey, wrongMainKeys } from "../content-key-env";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createAccount, deleteAccount, PNG, signInWithCode, type TestUser } from "./helpers";
+import { SEALED_SHAPE } from "./queue-helpers";
 import { TEST_ACCOUNTS } from "./stack-lock";
 
 // Each account's own content key (USE-134, threats 209 to 213): the table
@@ -407,7 +408,8 @@ describe("the worker's door, job_account_key", () => {
   /** A job being read right now for `user`, held by `lockToken`. */
   async function running(user: Account): Promise<Running> {
     const itemId = randomUUID();
-    const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "note", user_note: "being read", skip_ai: true });
+    // A note of the sealed shape: sealing a real one would make the account's key, which these tests make themselves.
+    const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true });
     if (item.error) throw new Error(`item: ${item.error.message}`);
     const lockToken = randomUUID();
     const now = new Date().toISOString();

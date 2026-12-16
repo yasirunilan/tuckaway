@@ -338,12 +338,23 @@ describe("the address a link led to (USE-57)", () => {
   }
   it("is never read back for a job: the item the worker loads carries the saved address only", async () => {
     const { queue, asked } = recordingDatabase([
-      { id: job.itemId, user_id: job.userId, kind: "link", source_url: "https://short.test/x", source_url_sealed: null, file_path: null, user_note: null, user_note_sealed: null, skip_ai: false, final_url: "https://example.com/landing" },
+      { id: job.itemId, user_id: job.userId, kind: "link", source_url_sealed: "\\x01aa", file_path: null, user_note_sealed: null, skip_ai: false, final_url_sealed: "\\x01bb" },
     ]);
     const item = await queue.loadItem(job);
     const select = new URL(asked[0].url).searchParams.get("select") ?? "";
-    expect(select.split(",").map((column) => column.trim())).toEqual(["id", "user_id", "kind", "source_url", "source_url_sealed", "file_path", "user_note", "user_note_sealed", "skip_ai"]);
-    expect(item).toMatchObject({ sourceUrl: "https://short.test/x" });
-    expect(JSON.stringify(item)).not.toContain("example.com/landing");
+    expect(select.split(",").map((column) => column.trim())).toEqual(["id", "user_id", "kind", "source_url_sealed", "file_path", "user_note_sealed", "skip_ai"]);
+    expect(item).toMatchObject({ sourceUrl: null, sourceUrlSealed: "\\x01aa" });
+    expect(JSON.stringify(item)).not.toContain("x01bb");
+  });
+
+  it("reads no readable column, and drops one a row still carries (USE-143)", async () => {
+    const { queue, asked } = recordingDatabase([
+      { id: job.itemId, user_id: job.userId, kind: "note", source_url: "https://readable.test/", source_url_sealed: null, file_path: null, user_note: "readable note", user_note_sealed: "\\x01aa", skip_ai: false },
+    ]);
+    const item = await queue.loadItem(job);
+    const select = new URL(asked[0].url).searchParams.get("select") ?? "";
+    for (const column of ["source_url", "final_url", "user_note"]) expect(select.split(",").map((c) => c.trim())).not.toContain(column);
+    expect(item).toMatchObject({ sourceUrl: null, userNote: null, userNoteSealed: "\\x01aa" });
+    expect(JSON.stringify(item)).not.toMatch(/readable/);
   });
 });

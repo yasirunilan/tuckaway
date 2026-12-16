@@ -12,8 +12,8 @@ import { createQueue, type ClaimedJob, type ClaimOptions, type Queue } from "@/l
 import { runWorker } from "@/lib/worker/run";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { completeArgs, type Claimed } from "./queue-helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
+import { completeArgs, SEALED_SHAPE, type Claimed } from "./queue-helpers";
 
 // USE-56: a big screenshot import leaves room in the day for new saves.
 // Imported images (jobs.priority 1) are read only while their owner's spend
@@ -124,16 +124,27 @@ async function addImported(user: TestUser, importId: string, count: number): Pro
   return ids;
 }
 
+/**
+ * A row for the owner's own session to insert, sealed as `sealedItem` seals
+ * it: without `user_id`, which a session may not name (its default is the
+ * session's own account).
+ */
+async function sessionRow(userId: string, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const sealed: Record<string, unknown> = await sealedItem({ user_id: userId, ...row });
+  delete sealed.user_id;
+  return sealed;
+}
+
 /** A note saved with the owner's own session, as the add box saves it. */
 async function sessionNote(user: TestUser): Promise<string> {
-  const { data, error } = await user.client.from("items").insert({ kind: "note", user_note: "saved during the import" }).select("id").single();
+  const { data, error } = await user.client.from("items").insert(await sessionRow(user.id, { kind: "note", user_note: "saved during the import" })).select("id").single();
   if (error) throw new Error(`note: ${error.message}`);
   return data.id;
 }
 
 /** A note saved by the server for its owner, as a capture token's save is made. */
 async function serverNote(user: TestUser): Promise<string> {
-  const { data, error } = await admin.from("items").insert({ user_id: user.id, kind: "note", user_note: "shared from the phone" }).select("id").single();
+  const { data, error } = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "note", user_note: "shared from the phone" })).select("id").single();
   if (error) throw new Error(`note: ${error.message}`);
   return data.id;
 }
@@ -533,7 +544,7 @@ describe("each account's screens", () => {
     // 25 of A's described in the window: enough for A's own basis, and none of it B's.
     const described = await sql`select id from public.items where user_id = ${a.id} and import_id = ${more}`;
     for (const { id } of described) {
-      await sql`insert into public.item_content (item_id, user_id, title, item_type, tags) values (${id}, ${a.id}, 'x', 'image', '{}')`;
+      await sql`insert into public.item_content (item_id, user_id, title_sealed, item_type_sealed) values (${id}, ${a.id}, ${SEALED_SHAPE}, ${SEALED_SHAPE})`;
     }
 
     const again = await (await checkImport(b, theirs)).json();

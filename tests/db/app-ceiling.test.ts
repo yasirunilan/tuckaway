@@ -9,7 +9,7 @@ import { createRunState, processJob } from "@/lib/worker/enrich";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
 import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./queue-helpers";
 
 // USE-100: the whole app's daily AI ceiling, in the database.
@@ -52,6 +52,17 @@ afterAll(async () => {
   await sql.end();
 });
 
+/**
+ * A row for the owner's own session to insert, sealed as `sealedItem` seals
+ * it: without `user_id`, which a session may not name (its default is the
+ * session's own account).
+ */
+async function sessionRow(userId: string, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const sealed: Record<string, unknown> = await sealedItem({ user_id: userId, ...row });
+  delete sealed.user_id;
+  return sealed;
+}
+
 /** What these tests wrote of the whole app: nothing of theirs is left for another file to read. */
 async function clearMarks() {
   await sql`update private.ai_credit_events set app_level = null, app_checked_at = null, app_held_at = null, quota_at = null where user_id in (${a.id}, ${b.id})`;
@@ -72,7 +83,7 @@ async function setSpend(user: TestUser, tokens: number) {
 
 /** A note saved by its owner, and its job claimed as claim_jobs would: running, with a lock of its own. */
 async function claimedNote(user: TestUser, priority: 0 | 1 = 0): Promise<ClaimedJob & { itemId: string }> {
-  const item = await user.client.from("items").insert({ kind: "note", user_note: "app ceiling note about a green kite" }).select("id").single();
+  const item = await user.client.from("items").insert(await sessionRow(user.id, { kind: "note", user_note: "app ceiling note about a green kite" })).select("id").single();
   if (item.error) throw new Error(`save: ${item.error.message}`);
   const job = await getJobForItem(item.data.id);
   const lockToken = randomUUID();
@@ -463,7 +474,7 @@ describe("QA's repro: $0.98 of $1.00, three accounts each with one note, four ru
   async function notes() {
     const ids: string[] = [];
     for (const owner of [a, b, c]) {
-      const item = await owner.client.from("items").insert({ kind: "note", user_note: "app ceiling note about a yellow boat" }).select("id").single();
+      const item = await owner.client.from("items").insert(await sessionRow(owner.id, { kind: "note", user_note: "app ceiling note about a yellow boat" })).select("id").single();
       if (item.error) throw new Error(`save: ${item.error.message}`);
       ids.push(item.data.id);
     }

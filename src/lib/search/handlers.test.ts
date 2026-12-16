@@ -12,7 +12,7 @@ import { queryWords } from "./fingerprints";
 import { handleSearch, MAX_BODY_BYTES, type SearchDeps } from "./handlers";
 import { createSearchLogger } from "./log";
 import { LATE_EMBED_LIMIT_MS, type Meaning } from "./search";
-import { row, stubClient, stubKey, type Calls, type Script } from "./testing";
+import { row, rowBeforePush, stubClient, stubKey, type Calls, type Script } from "./testing";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -380,11 +380,30 @@ describe("POST /api/search: the reply", () => {
   });
 
   // The search fails, rather than showing rows without their titles.
-  it.each(["source_url_sealed", "user_note_sealed", "owner_title", "owner_title_sealed", "ai_title", "title_sealed"])("fails on a row without %s", async (column) => {
+  it.each(["source_url_sealed", "user_note_sealed", "owner_title_sealed", "title_sealed"])("fails on a row without %s", async (column) => {
     const short: Record<string, unknown> = row();
     delete short[column];
     use({ search: [{ data: [short], error: null }] });
     expect((await searchFor({ q: QUERY })).status).toBe(500);
+  });
+});
+
+describe("POST /api/search: a row as the database sent it before USE-143's push", () => {
+  it("is read as its sealed columns only: the readable ones are never shown", async () => {
+    const note = rowBeforePush();
+    const link = rowBeforePush({ kind: "link", matched: ["link"] });
+    use({ search: [{ data: [note, link], error: null }] });
+    const response = await searchFor({ q: QUERY });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).not.toMatch(/readable (note|owner|title)|readable\.example|before the push/);
+    const items = JSON.parse(text).items;
+    expect(items.map((item: { id: string; unreadable: boolean }) => [item.id, item.unreadable])).toEqual([
+      [note.id, false],
+      [link.id, false],
+    ]);
+    // Each falls back to its kind, as an item with no title, address or note does.
+    expect(items.map((item: { title: string }) => item.title)).toEqual(["Note", "Link"]);
   });
 });
 

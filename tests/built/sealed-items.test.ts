@@ -123,14 +123,14 @@ describe("sealed content on the built app", () => {
     expect(saves.map((reply) => reply.status)).toEqual([201, 201, 201, 201]);
     const ids = saves.map((reply) => JSON.parse(reply.body).id as string);
     const rows = await sql`
-      select kind, source_url, user_note, encode(substring(coalesce(user_note_sealed, source_url_sealed) from 1 for 1), 'hex') as first_byte,
+      select kind, encode(substring(coalesce(user_note_sealed, source_url_sealed) from 1 for 1), 'hex') as first_byte,
              cardinality(own_words) > 0 as has_words, capture_token_id is not null as by_token
         from public.items where id in ${sql(ids)} order by capture_token_id nulls first, kind`;
     expect(rows.map((row) => ({ ...row }))).toEqual([
-      { kind: "link", source_url: null, user_note: null, first_byte: "01", has_words: true, by_token: false },
-      { kind: "note", source_url: null, user_note: null, first_byte: "01", has_words: true, by_token: false },
-      { kind: "link", source_url: null, user_note: null, first_byte: "01", has_words: true, by_token: true },
-      { kind: "note", source_url: null, user_note: null, first_byte: "01", has_words: true, by_token: true },
+      { kind: "link", first_byte: "01", has_words: true, by_token: false },
+      { kind: "note", first_byte: "01", has_words: true, by_token: false },
+      { kind: "link", first_byte: "01", has_words: true, by_token: true },
+      { kind: "note", first_byte: "01", has_words: true, by_token: true },
     ]);
     const home = await get(app.base, "/", cookieHeader(user.jar));
     expect(home.body).toContain(SAVED_NOTE);

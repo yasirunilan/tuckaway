@@ -189,7 +189,7 @@ async function usageOf(user: TestUser) {
 
 /** One account's rows a sweep must never change, field by field. */
 async function snapshot(user: TestUser) {
-  const items = await sql`select id, kind, status, file_path, user_note, skip_ai, updated_at from public.items where user_id = ${user.id} order by id`;
+  const items = await sql`select id, kind, status, file_path, user_note_sealed, skip_ai, updated_at from public.items where user_id = ${user.id} order by id`;
   return { items: items.map((row) => ({ ...row })), files: await namesIn(user.id) };
 }
 
@@ -499,7 +499,7 @@ describe("the folders of deleted accounts", () => {
     const paths: string[] = [];
     for (const interval of ages) {
       const path = `${id}/${randomUUID()}.png`;
-      const { error } = await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+      const { error } = await admin.storage.from("items").upload(path, PNG, { contentType: SEALED_LABEL });
       if (error) throw new Error(`upload: ${error.message}`);
       await age(path, interval);
       paths.push(path);
@@ -673,7 +673,7 @@ describe("the folders of deleted accounts", () => {
     others.push(id);
     deleted.push(id);
     const path = `${id}/${randomUUID()}.png`;
-    expect((await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" })).error).toBeNull();
+    expect((await admin.storage.from("items").upload(path, PNG, { contentType: SEALED_LABEL })).error).toBeNull();
     await age(path, "1000 days");
     const other = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
     class RolledBack {}
@@ -989,7 +989,7 @@ describe("names in the bucket", () => {
     ["two extensions", (id: string) => `${id}/${randomUUID()}.png.png`],
   ])("refuses %s from a signed-in user, by upload and by upload link", async (_name, nameFor) => {
     const path = nameFor(a.id);
-    const uploaded = await a.client.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+    const uploaded = await a.client.storage.from("items").upload(path, PNG, { contentType: SEALED_LABEL });
     const signed = await a.client.storage.from("items").createSignedUploadUrl(path);
     expect(uploaded.error).not.toBeNull();
     expect(signed.error).not.toBeNull();
@@ -999,7 +999,7 @@ describe("names in the bucket", () => {
   it("accepts the app's own name for each of its three types", async () => {
     for (const extension of ["png", "jpg", "webp"]) {
       const path = `${a.id}/${randomUUID()}.${extension}`;
-      expect((await a.client.storage.from("items").upload(path, PNG, { contentType: "image/png" })).error).toBeNull();
+      expect((await a.client.storage.from("items").upload(path, PNG, { contentType: SEALED_LABEL })).error).toBeNull();
       expect(await stored(path)).toBe(true);
     }
   });

@@ -9,6 +9,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } fro
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 import { NO_CORRECTION } from "./queue-helpers";
+import { SEALED_LABEL } from "./sealed-files";
+
+/** Bytes of a sealed file's shape, which no key opens: what the bucket takes since USE-143, for probes that never read a file. */
+const SEALED_BYTES = Buffer.concat([Buffer.from([1]), Buffer.alloc(28)]);
 
 // Sign out everywhere (USE-48): the real server function, the real proxy and
 // the real database rule, with real code sign-ins and no minted tokens.
@@ -67,7 +71,6 @@ async function counts(userId: string): Promise<{ sessions: number; refreshTokens
 async function reach(client: SupabaseClient, user: TestUser) {
   const fresh = randomUUID();
   const items = await client.from("items").select("id").eq("user_id", user.id);
-  const search = await client.rpc("search_items", { p_query: "title", p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_limit: 5 });
   const none = { p_title: [], p_about: [], p_text: [], p_note: [], p_link: [] };
   const sealedSearch = await client.rpc("search_sealed_items", { ...none, p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_strong_similarity: null, p_limit: 5 });
   const retry = await client.rpc("retry_item", { p_item_id: fresh });
@@ -83,11 +86,11 @@ async function reach(client: SupabaseClient, user: TestUser) {
   const info = await bucket.info(user.filePath);
   // An upload straight to storage with the session. Upload links are refused
   // for every caller since USE-101, so signing one says nothing about the session.
-  const upload = await bucket.upload(`${user.id}/${fresh}.png`, PNG, { contentType: "image/png" });
+  // Of a sealed file's shape and label: the only one the bucket takes (USE-143).
+  const upload = await bucket.upload(`${user.id}/${fresh}.png`, SEALED_BYTES, { contentType: SEALED_LABEL });
   if (!upload.error) await admin.storage.from("items").remove([`${user.id}/${fresh}.png`]);
   return {
     items: items.error?.code ?? `rows ${items.data?.length}`,
-    search: search.error?.code ?? "ok",
     sealedSearch: sealedSearch.error?.code ?? "ok",
     retry: retry.error?.code ?? "ok",
     analyze: analyze.error?.code ?? "ok",
@@ -101,8 +104,8 @@ async function reach(client: SupabaseClient, user: TestUser) {
   };
 }
 
-const REFUSED = { items: "session_ended", search: "session_ended", sealedSearch: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", info: "error", upload: "error" };
-const SERVED = { items: "rows 2", search: "ok", sealedSearch: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", info: "ok", upload: "ok" };
+const REFUSED = { items: "session_ended", sealedSearch: "session_ended", retry: "session_ended", analyze: "session_ended", correct: "session_ended", remove: "session_ended", check: "session_ended", list: "files 0", download: "error", info: "error", upload: "error" };
+const SERVED = { items: "rows 2", sealedSearch: "ok", retry: "ok", analyze: "ok", correct: "ok", remove: "ok", check: "ok", list: "files 1", download: "ok", info: "ok", upload: "ok" };
 
 function pageRequest(path: string, jar: Jar): NextRequest {
   return new NextRequest(`${SITE}${path}`, { headers: { cookie: cookieHeader(jar) } });

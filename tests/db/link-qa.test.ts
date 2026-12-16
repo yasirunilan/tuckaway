@@ -15,7 +15,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
-import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { admin, createUserWithData, deleteUser, sealedItem, type TestUser } from "./helpers";
 import { openedContent } from "./opened";
 import { getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
 
@@ -55,7 +55,8 @@ afterAll(async () => {
 });
 
 async function addLink(user: TestUser, url: string, note: string | null = null) {
-  const item = await admin.from("items").insert({ user_id: user.id, kind: "link", source_url: url, user_note: note }).select("id").single();
+  // Sealed with the account's own key, as the app saves it (USE-143).
+  const item = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "link", source_url: url, user_note: note })).select("id").single();
   if (item.error) throw new Error(`add link: ${item.error.message}`);
   added.push(item.data.id);
   const job = await getJobForItem(item.data.id);

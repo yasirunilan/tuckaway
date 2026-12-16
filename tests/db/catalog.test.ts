@@ -83,16 +83,16 @@ describe("every table, including ones added in future", () => {
       select privilege_type, array_agg(column_name::text order by column_name) as columns from information_schema.role_column_grants
       where table_schema = 'public' and table_name = 'item_content' and grantee = 'service_role' and privilege_type in ('INSERT', 'UPDATE')
       group by privilege_type order by 1`;
-    // USE-137: the AI's sealed columns and the item's words, beside the
-    // readable ones until USE-143 drops those.
-    const AI_COLUMNS = ["extracted_text", "extracted_text_sealed", "head_words", "item_type", "item_type_sealed", "model", "summary", "summary_sealed", "tags", "tags_sealed", "text_words", "title", "title_sealed", "words_version"];
+    // USE-137: the AI's sealed columns and the item's words. No readable
+    // column is left to grant (USE-143).
+    const AI_COLUMNS = ["extracted_text_sealed", "head_words", "item_type_sealed", "model", "summary_sealed", "tags_sealed", "text_words", "title_sealed", "words_version"];
     expect(columns.map((row) => ({ ...row, columns: [...row.columns].sort() }))).toEqual([
       { privilege_type: "INSERT", columns: [...AI_COLUMNS, "item_id", "user_id"].sort() },
       { privilege_type: "UPDATE", columns: AI_COLUMNS },
     ]);
   });
 
-  it("lets signed-in users choose an item's columns when saving it, and change only its note afterwards (USE-85)", async () => {
+  it("lets signed-in users choose an item's sealed columns when saving it, and change none of them afterwards (USE-85, USE-143)", async () => {
     // The "don't analyze" mark changes after saving only through analyze_item
     // and the setting's trigger (threat 188). Table-level SELECT can show up
     // per column, so only INSERT and UPDATE are pinned here.
@@ -100,10 +100,9 @@ describe("every table, including ones added in future", () => {
       select privilege_type, array_agg(column_name::text order by column_name) as columns from information_schema.role_column_grants
       where table_schema = 'public' and table_name = 'items' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE')
       group by privilege_type order by 1`;
-    expect(columns.map((row) => ({ ...row }))).toEqual([
-      { privilege_type: "INSERT", columns: ["file_path", "id", "import_id", "kind", "own_words", "skip_ai", "source_url", "source_url_sealed", "user_note", "user_note_sealed", "words_version"] },
-      { privilege_type: "UPDATE", columns: ["user_note"] },
-    ]);
+    // The readable note was the one column a user could change; it went with
+    // USE-143, and its grant with it.
+    expect(columns.map((row) => ({ ...row }))).toEqual([{ privilege_type: "INSERT", columns: ["file_path", "id", "import_id", "kind", "own_words", "skip_ai", "source_url_sealed", "user_note_sealed", "words_version"] }]);
     const tables = await sql`
       select privilege_type from information_schema.role_table_grants
       where table_schema = 'public' and table_name = 'items' and grantee = 'authenticated' order by 1`;
@@ -114,9 +113,10 @@ describe("every table, including ones added in future", () => {
     expect({ ...mark }).toEqual({ update: false, insert: true });
   });
 
-  // USE-136, decision 125. The column grants pinned above say who writes
-  // which: the worker's key the AI's, and no API role the others (USE-137).
-  it("gives every content column a sealed bytea twin with no default, held to its shape and to one form at a time (USE-136)", async () => {
+  // USE-136, decision 125; USE-143. The column grants pinned above say who
+  // writes which: the worker's key the AI's, and no API role the others
+  // (USE-137).
+  it("keeps every content value in a sealed bytea column with no default, held to its shape, and no readable twin (USE-143)", async () => {
     const SIZES: Record<string, Record<string, number>> = {
       item_content: { extracted_text: 800029, item_type: 229, owner_tags_added: 1690, owner_tags_removed: 9750, owner_title: 829, summary: 16029, tags: 4890, title: 2029 },
       items: { final_url: 2077, source_url: 8221, user_note: 40029 },
@@ -133,35 +133,84 @@ describe("every table, including ones added in future", () => {
       column === "final_url"
         ? `CHECK (((${column}_sealed IS NULL) OR ((kind = 'link'::text) AND ((octet_length(${column}_sealed) >= 29) AND (octet_length(${column}_sealed) <= ${most})) AND (SUBSTRING(${column}_sealed FROM 1 FOR 1) = '\\x01'::bytea))))`
         : `CHECK (((${column}_sealed IS NULL) OR (((octet_length(${column}_sealed) >= 29) AND (octet_length(${column}_sealed) <= ${most})) AND (SUBSTRING(${column}_sealed FROM 1 FOR 1) = '\\x01'::bytea))))`;
-    const oneForm = (column: string) => (column === "tags" ? "CHECK (((cardinality(tags) = 0) OR (tags_sealed IS NULL)))" : `CHECK ((num_nonnulls(${column}, ${column}_sealed) <= 1))`);
     const checks = await sql`
       select conrelid::regclass::text as table_name, conname, pg_get_constraintdef(oid) as definition from pg_constraint
       where contype = 'c' and conrelid in ('public.items'::regclass, 'public.item_content'::regclass) and (conname like '%\\_sealed\\_shape' or conname like '%\\_one\\_form')
       order by 1, 2`;
+    // The one-form checks went with the readable columns.
     expect(checks.map((row) => ({ ...row }))).toEqual(
       Object.entries(SIZES).flatMap(([table, sizes]) =>
         Object.entries(sizes)
-          .flatMap(([column, most]) => [
-            { table_name: table, conname: `${table}_${column}_one_form`, definition: oneForm(column) },
-            { table_name: table, conname: `${table}_${column}_sealed_shape`, definition: shape(column, most) },
-          ])
+          .map(([column, most]) => ({ table_name: table, conname: `${table}_${column}_sealed_shape`, definition: shape(column, most) }))
           .sort((one, two) => (one.conname < two.conname ? -1 : 1)),
       ),
     );
-    expect(checks).toHaveLength(22);
+    expect(checks).toHaveLength(11);
+    // Made again on the sealed columns: dropping a readable one would have
+    // dropped it without a word, and a link or a note could hold nothing.
     const [payload] = await sql`select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.items'::regclass and conname = 'items_kind_has_payload'`;
     expect(payload.definition).toBe(
-      "CHECK ((((kind = 'link'::text) AND (num_nonnulls(source_url, source_url_sealed) = 1)) OR ((kind = 'image'::text) AND (file_path IS NOT NULL)) OR ((kind = 'note'::text) AND (num_nonnulls(user_note, user_note_sealed) = 1))))",
+      "CHECK ((((kind = 'link'::text) AND (source_url_sealed IS NOT NULL)) OR ((kind = 'image'::text) AND (file_path IS NOT NULL)) OR ((kind = 'note'::text) AND (user_note_sealed IS NOT NULL))))",
     );
   });
 
-  it("has search_items return the sealed values and the two titles after its ten earlier columns (USE-136)", async () => {
+  it("has no text, text list or tsvector column on items, item_content or item_embeddings but kind, status, file_path and model (USE-143)", async () => {
+    const columns = await sql`
+      select table_name || '.' || column_name as name from information_schema.columns
+       where table_schema = 'public' and table_name in ('items', 'item_content', 'item_embeddings')
+         and (data_type in ('text', 'character varying', 'character', 'tsvector', 'json', 'jsonb') or (data_type = 'ARRAY' and udt_name not in ('_int4')))
+       order by 1`;
+    expect(columns.map((row) => row.name)).toEqual(["item_content.model", "item_embeddings.model", "items.file_path", "items.kind", "items.status"]);
+    // The positive side: the sealed columns are there to be found by the same read.
+    const [{ count }] = await sql`
+      select count(*)::int as count from information_schema.columns
+       where table_schema = 'public' and table_name in ('items', 'item_content') and data_type = 'bytea'`;
+    expect(count).toBe(11);
+  });
+
+  it("moves item_content's updated_at on a new description, the model included, and on nothing the owner changes (decision 126, USE-143)", async () => {
+    const [trigger] = await sql`
+      select pg_get_triggerdef(t.oid) as definition from pg_trigger t
+       where t.tgrelid = 'public.item_content'::regclass and t.tgname = 'item_content_touch_updated_at'`;
+    expect(trigger.definition).toBe(
+      "CREATE TRIGGER item_content_touch_updated_at BEFORE UPDATE OF title_sealed, summary_sealed, item_type_sealed, tags_sealed, extracted_text_sealed, model ON public.item_content FOR EACH ROW EXECUTE FUNCTION private.touch_updated_at()",
+    );
+  });
+
+  it("lets the items bucket take only the sealed label (USE-143, threat 217)", async () => {
+    const [bucket] = await sql`select allowed_mime_types from storage.buckets where id = 'items'`;
+    expect(bucket.allowed_mime_types).toEqual(["application/octet-stream"]);
+  });
+
+  it("names no dropped column, word index or search function in any function of public or private (USE-143)", async () => {
+    // Postgres does not track what a function's body names, so a function
+    // that still read a dropped column would fail only when called.
+    const functions = await sql`
+      select n.nspname || '.' || p.proname as name, pg_get_function_result(p.oid) as result,
+             regexp_replace(p.prosrc, '--[^\n]*', '', 'g') as source
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname in ('public', 'private') and p.prokind = 'f'
+       order by 1`;
+    expect(functions.length).toBeGreaterThan(40);
+    const DROPPED = ["source_url", "final_url", "user_note", "owner_title", "owner_tags_added", "owner_tags_removed", "extracted_text", "item_type", "ai_title", "search_text", "search_items", "search_words", "tags_to_text", "effective_tags", "is_plain_title", "are_owner_tags", "are_removed_tags", "is_owner_tag"];
+    const named = new RegExp(`(?<![\\w])(${DROPPED.join("|")})(?!\\w)`);
+    // Generic names are looked for where a column is named: after a table's
+    // alias, or set in an update. `q.title` in search_sealed_items is the
+    // name of one of its own terms' fields, not a column.
+    const column = /(?<![\w])(?!q\.)\w+\.(title|summary|tags)(?!\w)|\bset\s+(title|summary|tags)\s*=/;
+    const offending = functions.filter(({ source, result }) => named.test(source) || named.test(result ?? "") || column.test(source)).map(({ name }) => name);
+    expect(offending).toEqual([]);
+    // The check reads the bodies it says it reads: one function that names a sealed column.
+    expect(functions.some(({ source }) => /\buser_note_sealed\b/.test(source))).toBe(true);
+  });
+
+  it("has search_sealed_items return the sealed values only (USE-143)", async () => {
     const [row] = await sql`
       select pg_get_function_result(p.oid) as result from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname = 'search_items'`;
+      where n.nspname = 'public' and p.proname = 'search_sealed_items'`;
     expect(row.result).toBe(
-      "TABLE(id uuid, kind text, status text, source_url text, user_note text, skip_ai boolean, created_at timestamp with time zone, file_path text, title text, matched text[], " +
-        "source_url_sealed bytea, user_note_sealed bytea, owner_title text, owner_title_sealed bytea, ai_title text, title_sealed bytea)",
+      "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, matched text[], " +
+        "source_url_sealed bytea, user_note_sealed bytea, owner_title_sealed bytea, title_sealed bytea)",
     );
   });
 
@@ -191,66 +240,6 @@ describe("every table, including ones added in future", () => {
     const [extension] = await sql`
       select n.nspname as schema from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'intarray'`;
     expect(extension?.schema).toBe("extensions");
-  });
-
-  it("keeps the owner's title and tag rules as table checks, run by functions only the service role may call (USE-50)", async () => {
-    // The sealed twins' shape and one-form checks (USE-136) are pinned on their own above.
-    const checks = await sql`
-      select conname from pg_constraint where conrelid = 'public.item_content'::regclass and conname like 'item_content_owner_%'
-        and conname not like '%\\_sealed\\_shape' and conname not like '%\\_one\\_form' order by 1`;
-    expect(checks.map((row) => row.conname)).toEqual(["item_content_owner_tags_added_are_plain", "item_content_owner_tags_apart", "item_content_owner_tags_removed_bounded", "item_content_owner_title_is_plain"]);
-    const rules = await sql`
-      select p.proname as name, p.provolatile = 'i' as immutable, p.prosecdef as definer,
-             has_function_privilege('service_role', p.oid, 'execute') as service_role,
-             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
-             has_function_privilege('anon', p.oid, 'execute') as anon
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'private' and p.proname in ('is_plain_title', 'is_owner_tag', 'are_owner_tags', 'are_removed_tags', 'effective_tags')
-      order by 1`;
-    expect(rules.map((row) => ({ ...row }))).toEqual(
-      ["are_owner_tags", "are_removed_tags", "effective_tags", "is_owner_tag", "is_plain_title"].map((name) => ({ name, immutable: true, definer: false, service_role: true, authenticated: false, anon: false })),
-    );
-  });
-
-  it("makes search words with one pure function, run with the writer's rights by both search columns (USE-145)", async () => {
-    // Signed-in users save items and change their notes, so the generated
-    // column runs it as them; the worker and capture tokens write as the
-    // service role. Nobody else may run it, and nobody reaches it through
-    // the Data API: `private` is not exposed and API roles have no usage on it.
-    const [fn] = await sql`
-      select p.provolatile = 'i' as immutable, p.proparallel = 's' as parallel_safe, p.prosecdef as definer,
-             coalesce(p.proconfig, '{}') as config,
-             has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
-             has_function_privilege('service_role', p.oid, 'execute') as service_role,
-             has_function_privilege('anon', p.oid, 'execute') as anon,
-             exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE') as everyone,
-             has_schema_privilege('authenticated', 'private', 'usage') as authenticated_schema,
-             has_schema_privilege('anon', 'private', 'usage') as anon_schema
-        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'private' and p.proname = 'search_words'`;
-    expect({ ...fn }).toEqual({
-      immutable: true,
-      parallel_safe: true,
-      definer: false,
-      config: ['search_path=""'],
-      authenticated: true,
-      service_role: true,
-      anon: false,
-      everyone: false,
-      authenticated_schema: false,
-      anon_schema: false,
-    });
-    const columns = await sql`
-      select c.relname as tbl, pg_catalog.pg_get_expr(d.adbin, d.adrelid) ~ '^\\(?private\\.search_words\\(' as uses_it
-        from pg_catalog.pg_attrdef d
-        join pg_catalog.pg_attribute a on a.attrelid = d.adrelid and a.attnum = d.adnum
-        join pg_catalog.pg_class c on c.oid = d.adrelid
-       where a.attname = 'search_text' and a.attgenerated = 's'
-       order by 1`;
-    expect(columns.map((row) => ({ ...row }))).toEqual([
-      { tbl: "item_content", uses_it: true },
-      { tbl: "items", uses_it: true },
-    ]);
   });
 
   it("only has permissive policies that compare user_id with the signed-in user", async () => {
@@ -320,7 +309,6 @@ describe("the rest of the schema", () => {
     { name: "record_export_images", arguments: "p_count integer, p_cap integer", definer: true },
     { name: "record_search_embedding", arguments: "p_tokens integer", definer: true },
     { name: "retry_item", arguments: "p_item_id uuid", definer: true },
-    { name: "search_items", arguments: "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer, p_strong_similarity double precision", definer: false },
     // USE-138: search by word fingerprints, the caller's own rows only (tests/db/search-fingerprints.test.ts).
     { name: "search_sealed_items", arguments: "p_title integer[], p_about integer[], p_text integer[], p_note integer[], p_link integer[], p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_strong_similarity double precision, p_limit integer", definer: false },
     { name: "session_state", arguments: "", definer: false },
@@ -354,16 +342,6 @@ describe("the rest of the schema", () => {
       }
       expect(source, proname).toMatch(/\b(tags|owner_title|user_note)_sealed\b/);
     }
-  });
-
-  it("gives search_items' strong mark a default, so a call with the five earlier arguments still resolves", async () => {
-    const [row] = await sql`
-      select pg_get_function_arguments(p.oid) as arguments
-      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'public' and p.proname = 'search_items'`;
-    expect(row.arguments).toBe(
-      "p_query text, p_embedding double precision[], p_embedding_model text, p_min_similarity double precision, p_limit integer, p_strong_similarity double precision DEFAULT NULL::double precision",
-    );
   });
 
   // USE-106: sign_up_state, the one function a signed-out visitor may call.

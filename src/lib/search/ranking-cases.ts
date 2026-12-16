@@ -71,7 +71,7 @@ export const FILM_HOME: RankingCase = {
 export const RANKING_CASES: readonly RankingCase[] = [PURCHASE_CAR_SATURDAY, FILM_HOME];
 
 /**
- * The score `search_items` gives an item: the share of the query's terms it
+ * The score `search_sealed_items` gives an item: the share of the query's terms it
  * holds, plus its similarity scaled from 0 at the floor to 1 at the strong
  * mark. An item under the floor is not on the meaning list and gets no
  * meaning part.

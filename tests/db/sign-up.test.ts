@@ -8,7 +8,7 @@ import { makeSignUpAccount, SIGN_UP_MARKER, TERMS_RECORD } from "@/lib/auth/sign
 import { readSignUpSettings, type SignUpSettings } from "@/lib/auth/sign-up-settings";
 import { SIGN_UP_HOLD_MS } from "@/lib/auth/sign-up-state";
 
-import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
 import { mailAfter, waitForMail } from "./mail";
 import { totp } from "./totp";
 
@@ -219,14 +219,14 @@ describe("an account made by the create-account step", () => {
     expect((await owner.client.storage.from("items").download(owner.filePath)).error).toBeNull();
     expect((await client.storage.from("items").download(owner.filePath)).error).not.toBeNull();
     expect((await client.storage.from("items").list(owner.id)).data ?? []).toEqual([]);
-    const written = await client.storage.from("items").upload(`${owner.id}/${randomUUID()}.png`, new Uint8Array([1]), { contentType: "image/png" });
+    const written = await client.storage.from("items").upload(`${owner.id}/${randomUUID()}.png`, new Uint8Array([1]), { contentType: "application/octet-stream" });
     expect(written.error).not.toBeNull();
     expect((await client.storage.from("items").remove([owner.filePath])).data ?? []).toEqual([]);
     expect((await owner.client.storage.from("items").download(owner.filePath)).error).toBeNull();
   });
 
   it("and is seen by no other account", async () => {
-    const saved = await admin.from("items").insert({ user_id: id, kind: "note", user_note: "new account's note" }).select("id").single();
+    const saved = await admin.from("items").insert(await sealedItem({ user_id: id, kind: "note", user_note: "new account's note" })).select("id").single();
     expect(saved.error).toBeNull();
     // Without this, the check below would pass with nothing to find.
     expect((await client.from("items").select("id")).data).toEqual([{ id: saved.data!.id }]);
@@ -555,7 +555,7 @@ describe("sign-ups nobody claimed", () => {
       ids[name] = (await idOf(email))!;
       if (name === "claimed") await signInWithCode(email);
       if (name === "with_item") {
-        const { error } = await admin.from("items").insert({ user_id: ids[name], kind: "note", user_note: "kept" });
+        const { error } = await admin.from("items").insert(await sealedItem({ user_id: ids[name], kind: "note", user_note: "kept" }));
         expect(error).toBeNull();
       }
       await age(ids[name], name === "young" ? 59 : 61);

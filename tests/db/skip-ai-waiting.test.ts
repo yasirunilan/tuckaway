@@ -14,7 +14,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, sealedFor, sealedItem, type TestUser } from "./helpers";
 import { completeArgs } from "./queue-helpers";
 import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
@@ -108,11 +108,23 @@ async function park(user: TestUser) {
 
 type Kind = "note" | "link" | "image";
 
+/**
+ * A row for the owner's own session to insert, sealed as `sealedItem` seals
+ * it: without `user_id`, which a session may not name (its default is the
+ * session's own account).
+ */
+async function sessionRow(userId: string, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const sealed: Record<string, unknown> = await sealedItem({ user_id: userId, ...row });
+  delete sealed.user_id;
+  return sealed;
+}
+
 /** A pending item of `user`'s with its queued job, saved as the owner's session saves it. */
 async function pendingItem(user: TestUser, kind: Kind = "note", extra: Record<string, unknown> = {}): Promise<string> {
   const id = randomUUID();
   const payload = kind === "note" ? { user_note: "waiting note" } : kind === "link" ? { source_url: "https://example.com/waiting" } : { file_path: `${user.id}/${id}.png` };
-  const { error } = await user.client.from("items").insert({ id, kind, ...payload, ...extra });
+  // The link or note sealed with the account's own key, as the app saves it (USE-143).
+  const { error } = await user.client.from("items").insert(await sessionRow(user.id, { id, kind, ...payload, ...extra }));
   if (error) throw new Error(`pending item: ${error.code} ${error.message}`);
   await park(user);
   return id;
@@ -121,7 +133,7 @@ async function pendingItem(user: TestUser, kind: Kind = "note", extra: Record<st
 /** A failed item with one failed job, written directly so no job is ever due. */
 async function failedItem(user: TestUser, lastError = "ai_error"): Promise<string> {
   const id = randomUUID();
-  const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note: "failed note", skip_ai: true });
+  const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind: "note", user_note: "failed note", skip_ai: true }));
   if (inserted.error) throw new Error(`failed item: ${inserted.error.message}`);
   const failed = await admin.from("items").update({ status: "failed", skip_ai: false }).eq("id", id).eq("user_id", user.id);
   if (failed.error) throw new Error(`failed item: ${failed.error.message}`);
@@ -135,7 +147,7 @@ type Running = { itemId: string; jobId: string; lockToken: string };
 /** An item being read right now: pending, with a running job that holds `lockToken`. */
 async function runningItem(user: TestUser, options: { attempts?: number; maxAttempts?: number; lockedSecondsAgo?: number } = {}): Promise<Running> {
   const id = randomUUID();
-  const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note: "being read", skip_ai: true });
+  const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind: "note", user_note: "being read", skip_ai: true }));
   if (inserted.error) throw new Error(`running item: ${inserted.error.message}`);
   const pending = await admin.from("items").update({ status: "pending", skip_ai: false }).eq("id", id).eq("user_id", user.id);
   if (pending.error) throw new Error(`running item: ${pending.error.message}`);
@@ -583,10 +595,12 @@ describe("retry_item while the setting is on (the owner's decision of 6 December
 describe("races with a second connection (threat 125)", () => {
   it("a save open first: turning the setting on waits for it, then stops it", async () => {
     const id = randomUUID();
+    // Sealed before the race, so the save holds nothing but its own insert.
+    const note = await sealedFor(a.id, "items.user_note", id, "racing save");
     const save = await holdOpen(async (tx) => {
       await asSession(tx, a);
       await tx`set local role authenticated`;
-      await tx`insert into public.items (id, kind, user_note) values (${id}, 'note', 'racing save')`;
+      await tx`insert into public.items (id, kind, user_note_sealed) values (${id}, 'note', ${note})`;
     });
     const turning = setSetting(a, true);
     expect(await settlesWithin(turning, 500)).toBe(false);
@@ -600,8 +614,9 @@ describe("races with a second connection (threat 125)", () => {
       await tx`insert into public.user_settings (user_id, skip_ai_by_default) values (${a.id}, true) on conflict (user_id) do update set skip_ai_by_default = true`;
     });
     const id = randomUUID();
+    const row = await sessionRow(a.id, { id, kind: "note", user_note: "saved during the change" });
     // Sent once: each `then` of a query builder sends it again.
-    const saving = Promise.resolve(a.client.from("items").insert({ id, kind: "note", user_note: "saved during the change" }));
+    const saving = Promise.resolve(a.client.from("items").insert(row));
     expect(await settlesWithin(saving, 500)).toBe(false);
     await change.commit();
     expect((await saving).error).toBeNull();
@@ -752,17 +767,20 @@ describe("cross-account (threat 126)", () => {
     const [keys] = await sql`select private.skip_ai_lock_key(${a.id}) as a, private.skip_ai_lock_key(${b.id}) as b`;
     expect(keys.a).not.toBe(keys.b);
     const failed = await failedItem(b);
+    // Sealed before A's change is held, so neither save waits on anything but the change.
+    const theirs = await sessionRow(b.id, { kind: "note", user_note: "B saves during A's change" });
+    const ours = await sessionRow(a.id, { kind: "note", user_note: "A saves during A's change" });
     const change = await holdOpen(async (tx) => {
       await tx`insert into public.user_settings (user_id, skip_ai_by_default) values (${a.id}, true) on conflict (user_id) do update set skip_ai_by_default = true`;
     });
     try {
-      const saving = Promise.resolve(b.client.from("items").insert({ kind: "note", user_note: "B saves during A's change" }));
+      const saving = Promise.resolve(b.client.from("items").insert(theirs));
       const retrying = Promise.resolve(b.client.rpc("retry_item", { p_item_id: failed }));
       expect(await settlesWithin(Promise.all([saving, retrying]), 3000)).toBe(true);
       expect((await saving).error).toBeNull();
       expect((await retrying).data).toBe("queued");
       // Positive case: A's own save does wait.
-      const mine = Promise.resolve(a.client.from("items").insert({ kind: "note", user_note: "A saves during A's change" }));
+      const mine = Promise.resolve(a.client.from("items").insert(ours));
       expect(await settlesWithin(mine, 500)).toBe(false);
       await change.commit();
       expect((await mine).error).toBeNull();

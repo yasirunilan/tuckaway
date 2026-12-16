@@ -28,7 +28,7 @@ import { runWorker } from "@/lib/worker/run";
 
 import { withMainKey, wrongMainKeys } from "../content-key-env";
 import { openContent } from "../sealed";
-import { admin } from "./helpers";
+import { admin, sealedFor } from "./helpers";
 import { accountKeyOf, correctAs, describeAs, foundByWords, openedContent, openedFinalUrl, readableColumnsOf } from "./opened";
 import { SEALED_LABEL, sealImage } from "./sealed-files";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
@@ -97,14 +97,6 @@ async function save(user: SearchUser, { note, url, image }: Saved): Promise<stri
   const ctx = sessionContext(user.id, user.client);
   const saved = await captureItem(ctx, await ctx.accountKey(), input.value);
   if (saved.outcome !== "created") throw new Error(`save: ${saved.outcome}`);
-  return id;
-}
-
-/** Save an item as the Data API lets its owner, with its link and note readable: as one saved before USE-137. */
-async function saveReadable(user: SearchUser, { note, url }: Omit<Saved, "image">): Promise<string> {
-  const id = randomUUID();
-  const { error } = await user.client.from("items").insert({ id, kind: url ? "link" : "note", user_note: note ?? null, source_url: url ?? null });
-  if (error) throw new Error(`save: ${error.message}`);
   return id;
 }
 
@@ -537,16 +529,6 @@ describe("a sealed link and note", () => {
     expect(await everything(a)).toBe(beforeA);
   });
 
-  it("saved readable, as in the minutes before the deploy, is still described and found by its words", async () => {
-    const id = await saveReadable(a, { url: "https://a-site.test/alpha", note: "Alice's quince" });
-    const { ai, described } = recordingAi();
-    expect((await run(ai, pages)).result).toMatchObject({ claimed: 1, done: 1 });
-    expect(described).toEqual([{ kind: "text", text: expect.stringContaining("Apricot groves"), url: "https://a-site.test/alpha" }]);
-    expect(await readableColumnsOf(id)).toEqual(["source_url", "user_note"]);
-    expect(await openedContent(id)).toMatchObject({ title: expect.stringContaining("Alpha") });
-    expect(await reasonsFor(a, "quince")).toEqual([{ id, in: ["note"] }]);
-    expect(await pageOf(a, id)).toMatchObject({ url: "https://a-site.test/alpha", note: "Alice's quince", unreadable: false });
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -577,7 +559,8 @@ describe("with the main key refused", () => {
     const failed = await save(a, { note: "Failed" });
     await sql`update public.jobs set status = 'failed', last_error = 'ai_error' where item_id = ${failed}`;
     await sql`update public.items set status = 'failed' where id = ${failed}`;
-    const { data: marked, error } = await a.client.from("items").insert({ id: randomUUID(), kind: "note", user_note: "Not analyzed", skip_ai: true }).select("id").single();
+    const markedId = randomUUID();
+    const { data: marked, error } = await a.client.from("items").insert({ id: markedId, kind: "note", user_note_sealed: await sealedFor(a.id, "items.user_note", markedId, "Not analyzed"), skip_ai: true }).select("id").single();
     if (error) throw new Error(error.message);
 
     const lines: string[] = [];

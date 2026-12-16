@@ -11,7 +11,7 @@ import type { Enricher, EnricherRegistry } from "@/lib/worker/enrichers/types";
 import { createQueue, type ClaimedJob, type ClaimOptions, type Queue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
 import { completeArgs, type Claimed } from "./queue-helpers";
 
 // USE-69: a job held at its user's whole daily AI ceiling keeps its place in
@@ -72,9 +72,20 @@ async function setSpend(user: TestUser, tokens: number) {
             on conflict (user_id, day) do update set ai_input_tokens = ${tokens}`;
 }
 
+/**
+ * A row for the owner's own session to insert, sealed as `sealedItem` seals
+ * it: without `user_id`, which a session may not name (its default is the
+ * session's own account).
+ */
+async function sessionRow(userId: string, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const sealed: Record<string, unknown> = await sealedItem({ user_id: userId, ...row });
+  delete sealed.user_id;
+  return sealed;
+}
+
 /** A note saved with the owner's own session, due `secondsAgo` seconds ago, so the order in line is known. */
 async function noteDue(user: TestUser, secondsAgo: number): Promise<string> {
-  const { data, error } = await user.client.from("items").insert({ kind: "note", user_note: "saved at the ceiling" }).select("id").single();
+  const { data, error } = await user.client.from("items").insert(await sessionRow(user.id, { kind: "note", user_note: "saved at the ceiling" })).select("id").single();
   if (error) throw new Error(`note: ${error.message}`);
   await sql`update public.jobs set run_after = now() - make_interval(secs => ${secondsAgo}) where item_id = ${data.id} and status = 'queued'`;
   return data.id;

@@ -2,11 +2,9 @@ import { BLANK, codePoints, isPlainText, JOINERS, REFUSED, within } from "@/lib/
 
 // The rules for the title and tags an owner gives an item (USE-50), for the
 // item page and for `PATCH /api/items/[id]`. Since USE-137 the database
-// stores both sealed and cannot check them, so these are the only rules. It
-// keeps the same ones (`private.is_plain_title`, `private.is_owner_tag`,
-// `private.are_owner_tags`, `private.are_removed_tags`) for its readable
-// columns until USE-143 drops those, and `tests/title-cases.ts` and
-// `tests/tag-cases.ts` run through both. Change them together.
+// stores both sealed and cannot check them, so these are the only rules. The
+// database's twins of them went with its readable columns (USE-143);
+// `tests/title-cases.ts` and `tests/tag-cases.ts` hold the cases.
 //
 // The page normalises what the owner typed; the route and the database only
 // check. Every text the page's normalising can produce from the tag list's

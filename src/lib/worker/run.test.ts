@@ -30,7 +30,7 @@ import {
   type WorkerItem,
 } from "./queue";
 import { DEFAULT_DB_TIMEOUT_MS, DEFAULT_WORKER_OPTIONS, MAX_EMBED_ONLY_PER_RUN, MAX_RUN_CONCURRENCY, readWorkerOptions, runWorker, WORKER_LIMITS, WorkerConfigError } from "./run";
-import { madeUpKey } from "./testing";
+import { madeUpKey, storedItem } from "./testing";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const USER = uuid(999);
@@ -60,7 +60,7 @@ function memoryQueue(notes: (string | null)[], overrides: Partial<Queue> = {}) {
     async loadItem(job): Promise<WorkerItem | null> {
       const note = notes[Number(job.jobId.slice(-12))];
       if (note === null) return null;
-      return { id: job.itemId, userId: job.userId, kind: "note", sourceUrl: null, filePath: null, userNote: note, skipAi: false };
+      return storedItem({ id: job.itemId, userId: job.userId, kind: "note", sourceUrl: null, filePath: null, userNote: note, skipAi: false });
     },
     async completeJob(job, result) {
       completed.push({ job, result });

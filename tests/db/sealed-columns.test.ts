@@ -3,18 +3,21 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { asBytea } from "../sealed";
+import { openAccountKey } from "@/lib/crypto";
+import { queryWords } from "@/lib/search/fingerprints";
+
+import { asBytea, madeUpAccountKey, wrapAccountKey } from "../sealed";
 import { admin, createAccount, deleteAccount, signInWithCode } from "./helpers";
 import { tokenSaveArgs } from "./queue-helpers";
-import { SEARCH_FUNCTIONS, wordArgs } from "./search-both";
 
-// The sealed twins of the content columns (USE-136, decision 125): each
-// refuses anything not shaped like a sealed value of its size, each pair
-// refuses both forms at once, and a link's address and a note's text may be
-// in either form. Values are bytes of the right shape only: what they hold is
-// never opened here. Through the service role on items, which has table-level
-// insert, and as the database owner on item_content, which no API role may
-// write these columns of. Accounts are made up.
+// The sealed content columns (USE-136, decision 125), the only form since
+// USE-143: each refuses anything not shaped like a sealed value of its size,
+// and a link's address and a note's text must be there sealed. Values are
+// bytes of the right shape only: what they hold is never opened here.
+// Through the service role on items, which has table-level insert, and as the
+// database owner on item_content, which no API role may write these columns
+// of. Accounts are made up. tests/db/readable-gone.test.ts covers the
+// dropped readable columns.
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
@@ -48,22 +51,22 @@ async function insertItem(columns: Record<string, unknown>): Promise<string | nu
 /** A content row for a new note of the user's, written as the database owner. */
 async function insertContent(columns: Record<string, unknown>): Promise<string | null> {
   const id = randomUUID();
-  await sql`insert into public.items (id, user_id, kind, user_note, skip_ai) values (${id}, ${userId}, 'note', 'n', true)`;
+  await sql`insert into public.items (id, user_id, kind, user_note_sealed, skip_ai) values (${id}, ${userId}, 'note', ${shaped(40)}, true)`;
   try {
-    await sql`insert into public.item_content ${sql({ item_id: id, user_id: userId, tags: [], ...columns })}`;
+    await sql`insert into public.item_content ${sql({ item_id: id, user_id: userId, ...columns })}`;
     return null;
   } catch (error) {
     return (error as { code?: string }).code ?? "unknown";
   }
 }
 
-const NOTE = { kind: "note", user_note: "n" };
-const LINK = { kind: "link", source_url: "https://example.com/" };
+const NOTE = { kind: "note", user_note_sealed: asBytea(shaped(40)) };
+const LINK = { kind: "link", source_url_sealed: asBytea(shaped(40)) };
 
 describe("each sealed column on items holds only a sealed value of its size", () => {
   for (const [column, most] of Object.entries(ITEM_COLUMNS)) {
-    // A final address is a link's alone; the others go on a note's twin, or a link's address.
-    const base = column === "user_note" ? LINK : column === "final_url" ? LINK : NOTE;
+    // A final address is a link's alone; a link's address goes on a link, and a note on a note.
+    const base = column === "source_url" || column === "final_url" ? LINK : NOTE;
     const sealed = `${column}_sealed`;
 
     it(`takes a value of 29 bytes and of ${most} bytes: ${sealed}`, async () => {
@@ -82,13 +85,7 @@ describe("each sealed column on items holds only a sealed value of its size", ()
     });
   }
 
-  it.each(Object.keys(ITEM_COLUMNS))("refuses both forms of %s at once", async (column) => {
-    const base = column === "source_url" ? NOTE : LINK;
-    const readable = column === "user_note" ? "a note" : "https://example.com/both";
-    expect(await insertItem({ ...base, [column]: readable, [`${column}_sealed`]: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
-  });
-
-  it("refuses a sealed final address on a note, as it refuses a readable one", async () => {
+  it("refuses a sealed final address on a note", async () => {
     expect(await insertItem({ ...NOTE, final_url_sealed: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
   });
 
@@ -97,10 +94,12 @@ describe("each sealed column on items holds only a sealed value of its size", ()
     expect(await insertItem({ kind: "link", source_url_sealed: asBytea(shaped(40)) })).toBeNull();
   });
 
-  it("refuses a link or a note with its payload in neither form", async () => {
+  it("refuses a link or a note with no sealed payload (USE-143: the check names the sealed columns only)", async () => {
     expect(await insertItem({ kind: "note" })).toBe(CHECK_VIOLATION);
-    expect(await insertItem({ kind: "link", user_note: "a note is not a link's payload" })).toBe(CHECK_VIOLATION);
+    expect(await insertItem({ kind: "link" })).toBe(CHECK_VIOLATION);
+    expect(await insertItem({ kind: "link", user_note_sealed: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
     expect(await insertItem({ kind: "link", final_url_sealed: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
+    expect(await insertItem({ kind: "note", source_url_sealed: asBytea(shaped(40)) })).toBe(CHECK_VIOLATION);
   });
 });
 
@@ -124,22 +123,6 @@ describe("each sealed column on item_content holds only a sealed value of its si
     });
   }
 
-  it.each([
-    ["title", "a title"],
-    ["summary", "a summary"],
-    ["item_type", "article"],
-    ["extracted_text", "a text"],
-    ["owner_title", "my title"],
-    ["owner_tags_added", ["mine"]],
-    ["owner_tags_removed", ["theirs"]],
-    ["tags", ["one"]],
-  ] as const)("refuses both forms of %s at once", async (column, readable) => {
-    expect(await insertContent({ [column]: readable, [`${column}_sealed`]: shaped(40) })).toBe(CHECK_VIOLATION);
-  });
-
-  it("takes sealed tags beside no readable tags, the column's default", async () => {
-    expect(await insertContent({ tags_sealed: shaped(40) })).toBeNull();
-  });
 });
 
 describe("who may write a sealed column", () => {
@@ -154,7 +137,8 @@ describe("who may write a sealed column", () => {
       // Without these, the refusals below would also pass if nothing could be saved.
       expect(await insert({ kind: "note", user_note_sealed: asBytea(shaped(40)), ...words })).toBeNull();
       expect(await insert({ kind: "link", source_url_sealed: asBytea(shaped(40)), user_note_sealed: asBytea(shaped(40)), ...words })).toBeNull();
-      expect(await insert({ kind: "note", user_note: "readable until USE-143" })).toBeNull();
+      // No readable column is left to name (USE-143, tests/db/readable-gone.test.ts).
+      expect(await insert({ kind: "note", user_note: "readable", ...words })).toBe("PGRST204");
 
       const refused: [string, Record<string, unknown>, string][] = [
         ["readable text as a sealed note", { kind: "note", user_note_sealed: "a note that anyone can read", ...words }, CHECK_VIOLATION],
@@ -184,7 +168,7 @@ describe("who may write a sealed column", () => {
 
   it("the service role the AI's five on item_content, sealed, and none of the owner's", async () => {
     const id = randomUUID();
-    await sql`insert into public.items (id, user_id, kind, user_note, skip_ai) values (${id}, ${userId}, 'note', 'n', true)`;
+    await sql`insert into public.items (id, user_id, kind, user_note_sealed, skip_ai) values (${id}, ${userId}, 'note', ${shaped(40)}, true)`;
     for (const column of Object.keys(CONTENT_COLUMNS)) {
       const ai = !column.startsWith("owner_");
       const insert = (value: string) => admin.from("item_content").insert({ item_id: id, user_id: userId, [`${column}_sealed`]: value });
@@ -197,46 +181,14 @@ describe("who may write a sealed column", () => {
   });
 });
 
-describe("search_items during the migration window (USE-136)", () => {
-  it("keeps its ten earlier columns with their meaning for a readable row, and adds the six new ones", async () => {
-    const email = `sealed-columns-search-${randomUUID()}@example.com`;
-    const owner = await createAccount(email);
-    try {
-      const client = await signInWithCode(email);
-      const note = "zanzibar ".repeat(200);
-      const [{ id }] = await sql<{ id: string }[]>`insert into public.items (user_id, kind, user_note, skip_ai) values (${owner}, 'note', ${note}, true) returning id`;
-      await sql`insert into public.item_content (item_id, user_id, title, owner_title, tags) values (${id}, ${owner}, 'The AI title', 'My title', '{}')`;
-      const { data, error } = await client.rpc("search_items", { p_query: "zanzibar", p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_limit: 51 });
-      expect(error).toBeNull();
-      expect(data).toHaveLength(1);
-      const row = data[0];
-      expect(Object.keys(row)).toEqual([
-        "id",
-        "kind",
-        "status",
-        "source_url",
-        "user_note",
-        "skip_ai",
-        "created_at",
-        "file_path",
-        "title",
-        "matched",
-        "source_url_sealed",
-        "user_note_sealed",
-        "owner_title",
-        "owner_title_sealed",
-        "ai_title",
-        "title_sealed",
-      ]);
-      // As the deployment before USE-136 reads them: the note cut to 1,200 characters, the owner's title over the AI's.
-      expect(row).toMatchObject({ id, kind: "note", user_note: note.slice(0, 1200), title: "My title", matched: ["note"] });
-      expect(row).toMatchObject({ source_url_sealed: null, user_note_sealed: null, owner_title: "My title", owner_title_sealed: null, ai_title: "The AI title", title_sealed: null });
-    } finally {
-      await deleteAccount(owner);
-    }
-  });
+describe("search_sealed_items (USE-136, USE-143)", () => {
+  /** Query fingerprints made with a made-up key: nothing stored here has words, so whose key it is does not matter. */
+  const wordArgs = (userId: string, query: string) => {
+    const { title, about, text, note, link } = queryWords(openAccountKey(userId, wrapAccountKey(madeUpAccountKey(userId))), query);
+    return { p_title: title, p_about: about, p_text: text, p_note: note, p_link: link };
+  };
 
-  it.each(SEARCH_FUNCTIONS)("sends a note's sealed note whole, a link's sealed note never, and nothing of another account's: %s", async (name) => {
+  it("sends a note's sealed note whole, a link's sealed note never, no readable column, and nothing of another account's", async () => {
     const email = `sealed-columns-sealed-${randomUUID()}@example.com`;
     const owner = await createAccount(email);
     const other = await createAccount(`sealed-columns-other-${randomUUID()}@example.com`);
@@ -247,7 +199,7 @@ describe("search_items during the migration window (USE-136)", () => {
       const embed = (itemId: string, userId: string) =>
         sql`insert into public.item_embeddings (item_id, user_id, model, dimensions, embedding) values (${itemId}, ${userId}, 'test/embed', 3, ${`[${vector.join(",")}]`}::extensions.vector)`;
       const [note] = await sql<{ id: string }[]>`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${owner}, 'note', ${big}, true) returning id`;
-      await sql`insert into public.item_content (item_id, user_id, title_sealed, tags) values (${note.id}, ${owner}, ${shaped(60)}, '{}')`;
+      await sql`insert into public.item_content (item_id, user_id, title_sealed) values (${note.id}, ${owner}, ${shaped(60)})`;
       const [link] = await sql<{ id: string }[]>`insert into public.items (user_id, kind, source_url_sealed, user_note_sealed, skip_ai) values (${owner}, 'link', ${shaped(50)}, ${shaped(40)}, true) returning id`;
       // The other account's note: as close in meaning, and sealed too.
       const [theirs] = await sql<{ id: string }[]>`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${other}, 'note', ${shaped(45)}, true) returning id`;
@@ -258,14 +210,15 @@ describe("search_items during the migration window (USE-136)", () => {
       ]) {
         await embed(itemId, userId);
       }
-      const { data, error } = await client.rpc(name, { ...wordArgs(name, ""), p_embedding: vector, p_embedding_model: "test/embed", p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
+      const { data, error } = await client.rpc("search_sealed_items", { ...wordArgs(owner, ""), p_embedding: vector, p_embedding_model: "test/embed", p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
       expect(error).toBeNull();
       expect(data.map((row: { id: string }) => row.id).sort()).toEqual([note.id, link.id].sort());
       const byId = Object.fromEntries(data.map((row: { id: string }) => [row.id, row]));
-      expect(byId[note.id]).toMatchObject({ user_note: null, user_note_sealed: asBytea(big), title_sealed: asBytea(shaped(60)), matched: ["meaning"] });
-      expect(byId[link.id]).toMatchObject({ source_url: null, source_url_sealed: asBytea(shaped(50)), user_note_sealed: null });
+      expect(byId[note.id]).toMatchObject({ user_note_sealed: asBytea(big), title_sealed: asBytea(shaped(60)), matched: ["meaning"] });
+      expect(byId[link.id]).toMatchObject({ source_url_sealed: asBytea(shaped(50)), user_note_sealed: null });
+      expect(Object.keys(byId[note.id])).toEqual(["id", "kind", "status", "skip_ai", "created_at", "file_path", "matched", "source_url_sealed", "user_note_sealed", "owner_title_sealed", "title_sealed"]);
       // A sealed value has no words to be found by: nothing readable to match.
-      const words = await client.rpc(name, { ...wordArgs(name, "ab"), p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
+      const words = await client.rpc("search_sealed_items", { ...wordArgs(owner, "ab"), p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
       expect(words).toMatchObject({ error: null, data: [] });
     } finally {
       await deleteAccount(owner);

@@ -16,8 +16,7 @@ import type { JobResult, WorkerItem } from "./queue";
 // fingerprints made with it. Only `completeJob` in queue.ts stores.
 
 /**
- * The item with its link and note opened, whichever form they are stored in:
- * one saved before USE-137 holds them readable. Throws `unreadable`, for
+ * The item with its link and note opened. Throws `unreadable`, for
  * good, when one won't open: the same bytes won't open next time either, and
  * there is nothing to fetch or describe.
  */
@@ -27,8 +26,8 @@ export async function openItem(key: AccountKey, item: WorkerItem): Promise<Worke
   const opened = await openFields(
     item.id,
     {
-      sourceUrl: { field: "items.source_url", readable: item.sourceUrl, sealed: item.sourceUrlSealed },
-      userNote: { field: "items.user_note", readable: item.userNote, sealed: item.userNoteSealed },
+      sourceUrl: { field: "items.source_url", sealed: item.sourceUrlSealed },
+      userNote: { field: "items.user_note", sealed: item.userNoteSealed },
     },
     async () => key,
     () => {},

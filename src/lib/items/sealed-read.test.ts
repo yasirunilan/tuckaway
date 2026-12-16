@@ -38,45 +38,58 @@ beforeEach(() => {
 afterEach(() => quiet.mockRestore());
 
 describe("openFields", () => {
-  it("never asks for the key when no field is sealed, and gives the readable values", async () => {
+  it("never asks for the key when no field is sealed, and gives every field as absent", async () => {
     const { read, calls } = counted();
     const lines: string[] = [];
     const opened = await openFields(
       ITEM,
       {
-        note: { field: "items.user_note", readable: "a note", sealed: null },
-        title: { field: "item_content.title", readable: null, sealed: undefined },
-        tags: { field: "item_content.tags", readable: ["a"], sealed: null },
-        added: { field: "item_content.owner_tags_added", readable: undefined, sealed: undefined },
+        note: { field: "items.user_note", sealed: null },
+        title: { field: "item_content.title", sealed: undefined },
+        tags: { field: "item_content.tags", sealed: null },
+        added: { field: "item_content.owner_tags_added", sealed: undefined },
       },
       read,
       (line) => lines.push(line),
     );
-    expect(opened).toEqual({ note: "a note", title: null, tags: ["a"], added: null });
+    expect(opened).toEqual({ note: null, title: null, tags: null, added: null });
     expect(calls()).toBe(0);
     expect(lines).toEqual([]);
   });
 
-  it("opens each sealed field with its own field name, the row's item id and the key's account, beside readable ones", async () => {
+  it("opens each sealed field with its own field name, the row's item id and the key's account, beside absent ones", async () => {
     const { read, calls } = counted();
     const lines: string[] = [];
     const opened = await openFields(
       ITEM,
       {
-        note: { field: "items.user_note", readable: null, sealed: sealText(key, "items.user_note", ITEM, "sealed note") },
-        title: { field: "item_content.title", readable: "readable title", sealed: null },
-        tags: { field: "item_content.tags", readable: [], sealed: sealList(key, "item_content.tags", ITEM, ["x", "y"]) },
+        note: { field: "items.user_note", sealed: sealText(key, "items.user_note", ITEM, "sealed note") },
+        title: { field: "item_content.title", sealed: null },
+        tags: { field: "item_content.tags", sealed: sealList(key, "item_content.tags", ITEM, ["x", "y"]) },
       },
       read,
       (line) => lines.push(line),
     );
-    expect(opened).toEqual({ note: "sealed note", title: "readable title", tags: ["x", "y"] });
+    expect(opened).toEqual({ note: "sealed note", title: null, tags: ["x", "y"] });
     expect(calls()).toBe(1);
     expect(lines).toEqual([]);
   });
 
-  it("takes the sealed value whenever it is set, and never falls back to the readable twin when it won't open", async () => {
-    // The database never holds both; a row made up here does.
+  it("ignores a readable value a caller still passes beside a field, sealed or not (USE-143)", async () => {
+    // As a row of search_sealed_items carried them before USE-143's push. The
+    // type no longer has the key, so it is passed the way a stray one would be.
+    const stray = (sealed: string | null) => ({ field: "items.user_note" as const, readable: "readable value", sealed }) as unknown as { field: "items.user_note"; sealed: string | null };
+    const { read, calls } = counted();
+    const alone = await openFields(ITEM, { note: stray(null) }, read, () => {});
+    expect(alone).toEqual({ note: null });
+    expect(calls()).toBe(0);
+    const beside = await openFields(ITEM, { note: stray(null), title: { field: "item_content.title", sealed: sealText(key, "item_content.title", ITEM, "sealed title") } }, read, () => {});
+    expect(beside).toEqual({ note: null, title: "sealed title" });
+    expect(JSON.stringify([alone, beside])).not.toContain("readable value");
+  });
+
+  it("takes the sealed value whenever it is set, and never falls back to a readable value when it won't open", async () => {
+    // The database holds no readable value; a row made up here does.
     const both = (sealed: string) => ({ note: { field: "items.user_note" as const, readable: "readable twin", sealed } });
     expect(await openFields(ITEM, both(sealText(key, "items.user_note", ITEM, "sealed")), counted().read, () => {})).toEqual({ note: "sealed" });
     const lines: string[] = [];

@@ -14,7 +14,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, sealedItem, type TestUser } from "./helpers";
 import { openedContent } from "./opened";
 import { completeArgs, NOTES_ONLY } from "./queue-helpers";
 
@@ -160,7 +160,8 @@ async function failedItem(user: TestUser, options: FailedOptions = {}): Promise<
   const kind = options.kind ?? "note";
   const id = randomUUID();
   const payload = kind === "note" ? { user_note: "a note to read" } : kind === "link" ? { source_url: "https://example.com/retry" } : { file_path: `${user.id}/${id}.png` };
-  const inserted = await admin.from("items").insert({ id, user_id: user.id, kind, skip_ai: true, ...payload });
+  // Sealed with the account's own key, as the app saves it (USE-143).
+  const inserted = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind, skip_ai: true, ...payload }));
   if (inserted.error) throw new Error(`failed item: ${inserted.error.message}`);
   const failed = await admin.from("items").update({ status: "failed", skip_ai: options.skipAi ?? false }).eq("id", id).eq("user_id", user.id);
   if (failed.error) throw new Error(`failed item: ${failed.error.message}`);

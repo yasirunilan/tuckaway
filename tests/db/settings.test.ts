@@ -8,7 +8,7 @@ import { microsOf, rankOf } from "@/lib/settings/version";
 
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { tokenSaveArgs } from "./queue-helpers";
+import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
 
 // "Don't analyze new items" (USE-25): the owner's setting, the server
 // functions that change it, and the rule the database applies to every save.
@@ -302,7 +302,7 @@ describe("saving with a session", () => {
 
   it("an explicit null from the database API is filled from the setting, and the client still cannot choose the status", async () => {
     await setting(a, true);
-    const inserted = await a.client.from("items").insert({ kind: "note", user_note: "null skip", skip_ai: null }).select("id, skip_ai, status").single();
+    const inserted = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: null }).select("id, skip_ai, status").single();
     expect(inserted.data).toMatchObject({ skip_ai: true, status: "ready" });
     expect((await item(inserted.data!.id)).jobs).toBe(0);
     // A session cannot update the mark at all since USE-85, so an update to

@@ -8,7 +8,7 @@ import { cameraJpeg } from "@/lib/worker/enrichers/image-samples";
 
 import { clientWithJar, cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
-import { SEALED_LABEL, sealImage } from "./sealed-files";
+import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 import { totp } from "./totp";
 
 // Pictures through the app (USE-130, decision 118, threats 206 and 208). A
@@ -27,8 +27,9 @@ import { totp } from "./totp";
 //
 // Since USE-140 a stored picture is sealed with its account's key, bound to
 // its item, and the route opens it before it looks at it. The pictures served
-// here are stored that way; the seed's own picture (tests/db/helpers.ts) is a
-// plain one, as stored before USE-140, and is shown as unreadable.
+// here are stored that way, and so is the seed's own picture
+// (tests/db/helpers.ts) since USE-143. Plain bytes stored round the app under
+// the sealed label (threat 217) are shown as unreadable.
 
 vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
@@ -104,7 +105,7 @@ async function standAt(user: TestUser, total: number) {
   const now = await used(user);
   if (total > now) {
     const name = `${user.id}/${randomUUID()}.png`;
-    await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size: total - now, mimetype: "image/png" })})`;
+    await sql`insert into storage.objects (bucket_id, name, metadata) values ('items', ${name}, ${sql.json({ size: total - now, mimetype: SEALED_LABEL })})`;
     ballast.push(name);
   }
   expect(await used(user)).toBe(total);
@@ -113,13 +114,14 @@ async function standAt(user: TestUser, total: number) {
 /**
  * An image item of `user`'s whose file holds `bytes` sealed with the
  * account's key for the item, as the app stores it (USE-140), written with
- * the service key; or `bytes` as they are with `plain`, as stored before.
+ * the service key; or `bytes` as they are with `plain`, under the same label:
+ * the one way left round the app since USE-143 (threat 217).
  */
 async function storedImage(user: TestUser, bytes: Uint8Array, extension = "png", { plain = false }: { plain?: boolean } = {}) {
   const itemId = randomUUID();
   const path = `${user.id}/${itemId}.${extension}`;
   const stored = plain ? bytes : await sealImage(user.id, itemId, bytes);
-  const upload = await admin.storage.from("items").upload(path, stored, { contentType: plain ? "image/png" : SEALED_LABEL });
+  const upload = await admin.storage.from("items").upload(path, stored, { contentType: SEALED_LABEL });
   if (upload.error) throw new Error(`store: ${upload.error.message}`);
   const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "image", status: "ready", file_path: path, skip_ai: true });
   if (item.error) throw new Error(`store: ${item.error.message}`);
@@ -154,7 +156,7 @@ async function openResumable(token: string, path: string, length: number) {
       "x-signature": token,
       "tus-resumable": "1.0.0",
       "upload-length": String(length),
-      "upload-metadata": `bucketName ${b64("items")},objectName ${b64(path)},contentType ${b64("image/png")}`,
+      "upload-metadata": `bucketName ${b64("items")},objectName ${b64(path)},contentType ${b64(SEALED_LABEL)}`,
     },
   });
   await response.arrayBuffer();
@@ -167,7 +169,7 @@ const counted = async (user: TestUser) =>
 describe("QA's probe10: no session can sign a download link for the items bucket (threat 206)", () => {
   it("refuses A's own session a link to A's own file, one or many, so the signed resumable route never opens", async () => {
     const own = `${a.id}/${randomUUID()}.png`;
-    expect((await a.client.storage.from("items").upload(own, PNG, { contentType: "image/png" })).error).toBeNull();
+    expect((await a.client.storage.from("items").upload(own, PNG, { contentType: SEALED_LABEL })).error).toBeNull();
     added.push({ user: a, itemId: randomUUID(), path: own });
 
     const one = await a.client.storage.from("items").createSignedUrl(own, 600);
@@ -208,7 +210,7 @@ describe("QA's probe10: no session can sign a download link for the items bucket
     expect((await bucket.info(a.filePath)).error).toBeNull();
     expect(((await bucket.list(a.id)).data ?? []).map((file) => file.name)).toContain(a.filePath.split("/")[1]);
     const extra = `${a.id}/${randomUUID()}.png`;
-    expect((await bucket.upload(extra, PNG, { contentType: "image/png" })).error).toBeNull();
+    expect((await bucket.upload(extra, PNG, { contentType: SEALED_LABEL })).error).toBeNull();
     expect((await bucket.remove([extra])).data).toHaveLength(1);
     // The raw read the image route makes, with a conditional request.
     const raw = await fetch(`${local.url}/storage/v1/object/authenticated/items/${a.filePath}`, { headers: { apikey: local.anonKey, authorization: `Bearer ${(await a.client.auth.getSession()).data.session!.access_token}` } });
@@ -220,7 +222,8 @@ describe("QA's probe10: no session can sign a download link for the items bucket
 
   it("does not hold back the service key, which the worker reads with", async () => {
     const read = await admin.storage.from("items").download(a.filePath);
-    expect(Buffer.from(await read.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    // The seed's file is sealed (USE-143): what it holds is the seed's picture.
+    expect((await openStoredImage(a.id, a.imageItemId, Buffer.from(await read.data!.arrayBuffer()))).equals(PNG)).toBe(true);
     expect((await admin.storage.from("items").info(a.filePath)).error).toBeNull();
   });
 
@@ -358,7 +361,7 @@ describe("what the route sends: the opened bytes decide, never storage's label (
     expect(await whole(await picture(a, pngAsJpeg.itemId))).toEqual(reference);
   });
 
-  it("answers a picture stored plain, as before USE-140, 404 unreadable with none of its bytes, while a sealed one is served", async () => {
+  it("answers a picture stored plain under the sealed label, round the app, 404 unreadable with none of its bytes, while a sealed one is served", async () => {
     const plain = await storedImage(a, PNG, "png", { plain: true });
     const response = await picture(a, plain.itemId);
     expect(response.status).toBe(404);
@@ -366,8 +369,8 @@ describe("what the route sends: the opened bytes decide, never storage's label (
     const body = Buffer.from(await response.arrayBuffer());
     expect(JSON.parse(body.toString())).toEqual({ error: "unreadable", message: "This image can't be read." });
     expect(body.includes(PNG.subarray(0, 8))).toBe(false);
-    // The seed's own picture is one of those.
-    expect((await picture(a, a.imageItemId)).status).toBe(404);
+    // The seed's own picture is sealed since USE-143, and served.
+    expect((await picture(a, a.imageItemId)).status).toBe(200);
     const served = await picture(a, aPicture);
     expect(served.status).toBe(200);
     expect(Buffer.from(await served.arrayBuffer()).equals(PNG)).toBe(true);

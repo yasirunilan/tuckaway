@@ -121,18 +121,17 @@ const ALL_FIELDS = Object.keys(FIELDS) as Field[];
 type Content = { kind: "link" | "note" | "image"; model?: string; skipAi?: boolean; status?: "ready" | "pending" | "failed"; meaning?: string } & Partial<Record<Field, string | string[]>>;
 
 /**
- * Plant one item of `owner`'s, as USE-137 stores it: each field of `sealed`
- * in its sealed column, sealed with the owner's key for its own field and
- * the item's id, the others readable, and its words as fingerprints made
- * with that key, whichever form it is in. `meaning`: a vector for search by
- * meaning, from the fake model, scrambled with the owner's key (USE-139).
+ * Plant one item of `owner`'s, as the app stores it (USE-137, USE-143): each
+ * field in its sealed column, sealed with the owner's key for its own field
+ * and the item's id, and its words as fingerprints made with that key.
+ * `meaning`: a vector for search by meaning, from the fake model, scrambled
+ * with the owner's key (USE-139).
  */
-async function plant(owner: Account, content: Content, sealed: readonly Field[] | "all" = []): Promise<string> {
+async function plant(owner: Account, content: Content): Promise<string> {
   const id = randomUUID();
-  const isSealed = (field: Field) => sealed === "all" || sealed.includes(field);
   const items: Record<string, unknown> = { id, user_id: owner.id, kind: content.kind, skip_ai: true };
   if (content.kind === "image") items.file_path = `${owner.id}/${id}.png`;
-  const stored: Record<string, unknown> = { item_id: id, user_id: owner.id, tags: [] };
+  const stored: Record<string, unknown> = { item_id: id, user_id: owner.id };
   let described = false;
   for (const field of ALL_FIELDS) {
     const value = content[field];
@@ -140,8 +139,7 @@ async function plant(owner: Account, content: Content, sealed: readonly Field[] 
     const { table, column, list } = FIELDS[field];
     const target = table === "items" ? items : stored;
     if (table === "item_content") described = true;
-    if (!isSealed(field)) target[column] = value;
-    else target[`${column}_sealed`] = list ? sealTags(owner.key, `${table}.${column}`, id, value as string[]) : sealContent(owner.key, `${table}.${column}`, id, value as string);
+    target[`${column}_sealed`] = list ? sealTags(owner.key, `${table}.${column}`, id, value as string[]) : sealContent(owner.key, `${table}.${column}`, id, value as string);
   }
   const app = openAccountKey(owner.id, wrapAccountKey(owner.key));
   const text = (field: Field) => (content[field] as string | undefined) ?? null;
@@ -255,7 +253,6 @@ function sameShape<Row extends object>(row: Row) {
     ...("description" in record ? { description: timeless(record.description), edited: timeless(record.edited) } : {}),
   };
 }
-const withoutImage = <Row extends { thumbUrl?: unknown }>(row: Row) => ({ ...row, thumbUrl: "-" });
 
 // ---------------------------------------------------------------------------
 // What the server writes to its log
@@ -306,20 +303,15 @@ let bItem: string;
 beforeAll(async () => {
   [a, b] = await Promise.all([account("a"), account("b")]);
 
-  // The same content in both forms.
-  ids.plainLink = await plant(a, { ...LINK, ...OWNED, meaning: "quokka lantern" });
-  ids.sealedLink = await plant(a, { ...LINK, ...OWNED, meaning: "quokka lantern" }, "all");
-  ids.plainNote = await plant(a, { ...NOTE, meaning: "quokka lantern" });
-  ids.sealedNote = await plant(a, { ...NOTE, meaning: "quokka lantern" }, "all");
-  // Mixed rows, as USE-137 makes them: a readable note and link with a sealed
-  // description, and sealed owner values beside a readable description.
-  ids.readableDescribed = await plant(a, { ...LINK, note: "A note about a pelican" });
-  ids.sealedDescription = await plant(a, { ...LINK, note: "A note about a pelican" }, ["title", "summary", "type", "tags", "text"]);
-  ids.readableOwned = await plant(a, { ...NOTE, summary: "A summary about a walrus.", ...OWNED });
-  ids.sealedOwned = await plant(a, { ...NOTE, summary: "A summary about a walrus.", ...OWNED }, ["ownerTitle", "added", "removed"]);
+  ids.sealedLink = await plant(a, { ...LINK, ...OWNED, meaning: "quokka lantern" });
+  ids.sealedNote = await plant(a, { ...NOTE, meaning: "quokka lantern" });
+  ids.sealedDescription = await plant(a, { ...LINK, note: "A note about a pelican" });
+  ids.sealedOwned = await plant(a, { ...NOTE, summary: "A summary about a walrus.", ...OWNED });
+  // An item with nothing sealed: a picture with no note and no description.
+  ids.bare = await plant(a, { kind: "image" });
 
   // Notes whose sealed note won't open, each a way it can happen.
-  const broken = (meaning: string) => plant(a, { ...NOTE, meaning }, "all");
+  const broken = (meaning: string) => plant(a, { ...NOTE, meaning });
   ids.otherKey = await broken("velvet hinge");
   await sql`update public.items set user_note_sealed = ${sealContent(b.key, "items.user_note", ids.otherKey, NOTE.note)} where id = ${ids.otherKey}`;
   ids.changedByte = await broken("velvet hinge");
@@ -340,18 +332,17 @@ beforeAll(async () => {
   await sql.begin(async (tx) => {
     await tx`insert into public.items (id, user_id, kind, file_path, skip_ai) values (${ids.unreadableImage}, ${a.id}, 'image', ${path}, true)`;
     await tx`update public.items set skip_ai = false where id = ${ids.unreadableImage}`;
-    await tx`insert into public.item_content (item_id, user_id, tags, model, title_sealed)
-             values (${ids.unreadableImage}, ${a.id}, '{}', 'fake/describe-v1', ${sealContent(b.key, "item_content.title", ids.unreadableImage, "x")})`;
+    await tx`insert into public.item_content (item_id, user_id, model, title_sealed)
+             values (${ids.unreadableImage}, ${a.id}, 'fake/describe-v1', ${sealContent(b.key, "item_content.title", ids.unreadableImage, "x")})`;
   });
   // Two to correct and one to delete.
-  ids.toCorrect = await plant(a, { ...NOTE, note: "A plain note to correct" });
+  ids.toCorrect = await plant(a, { ...NOTE, note: "A note to correct" });
   ids.toDelete = await broken("velvet hinge");
   await sql`update public.items set user_note_sealed = ${sealContent(b.key, "items.user_note", ids.toDelete, "x")} where id = ${ids.toDelete}`;
 
   // B's own item, every field sealed for B, holding a marker.
-  bItem = await plant(b, { kind: "link", ...MARKERS, added: ["marker-b-added"], model: "fake/describe-v1", meaning: "copied marker" }, "all");
-  // Each of B's values copied into the same column of one of A's items, its
-  // readable twin cleared in the same statement.
+  bItem = await plant(b, { kind: "link", ...MARKERS, added: ["marker-b-added"], model: "fake/describe-v1", meaning: "copied marker" });
+  // Each of B's values copied into the same column of one of A's items.
   const copied = (kind: "link" | "note" = "link") => plant(a, { ...LINK, kind, ...(kind === "note" ? { url: undefined, finalUrl: undefined } : {}), ...OWNED, meaning: "copied marker" });
   ids.copiedNote = await copied("note");
   ids.copiedUrl = await copied();
@@ -360,13 +351,13 @@ beforeAll(async () => {
   ids.copiedTags = await copied();
   ids.copiedText = await copied();
   ids.copiedOwnerTitle = await copied();
-  await sql`update public.items set user_note = null, user_note_sealed = (select user_note_sealed from public.items where id = ${bItem}) where id = ${ids.copiedNote}`;
-  await sql`update public.items set source_url = null, final_url = null, source_url_sealed = (select source_url_sealed from public.items where id = ${bItem}) where id = ${ids.copiedUrl}`;
-  await sql`update public.item_content set title = null, title_sealed = (select title_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedTitle}`;
-  await sql`update public.item_content set summary = null, summary_sealed = (select summary_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedSummary}`;
-  await sql`update public.item_content set tags = '{}', tags_sealed = (select tags_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedTags}`;
-  await sql`update public.item_content set extracted_text = null, extracted_text_sealed = (select extracted_text_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedText}`;
-  await sql`update public.item_content set owner_title = null, owner_title_sealed = (select owner_title_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedOwnerTitle}`;
+  await sql`update public.items set user_note_sealed = (select user_note_sealed from public.items where id = ${bItem}) where id = ${ids.copiedNote}`;
+  await sql`update public.items set final_url_sealed = null, source_url_sealed = (select source_url_sealed from public.items where id = ${bItem}) where id = ${ids.copiedUrl}`;
+  await sql`update public.item_content set title_sealed = (select title_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedTitle}`;
+  await sql`update public.item_content set summary_sealed = (select summary_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedSummary}`;
+  await sql`update public.item_content set tags_sealed = (select tags_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedTags}`;
+  await sql`update public.item_content set extracted_text_sealed = (select extracted_text_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedText}`;
+  await sql`update public.item_content set owner_title_sealed = (select owner_title_sealed from public.item_content where item_id = ${bItem}) where item_id = ${ids.copiedOwnerTitle}`;
 }, 60_000);
 
 afterAll(async () => {
@@ -392,38 +383,25 @@ function expectUnreadableRecord(row: ExportRow) {
 }
 
 // ---------------------------------------------------------------------------
-// Both forms
+// What was saved
 // ---------------------------------------------------------------------------
 
-describe("an item stored sealed shows exactly as the same item stored readable (USE-136)", () => {
-  const PAIRS = [
-    ["a link, every field sealed", "plainLink", "sealedLink"],
-    ["a note, every field sealed", "plainNote", "sealedNote"],
-    ["a readable note and link with a sealed description", "readableDescribed", "sealedDescription"],
-    ["sealed owner values beside a readable description", "readableOwned", "sealedOwned"],
-  ] as const;
+describe("an item stored sealed shows what was saved (USE-136; the only form since USE-143)", () => {
+  const OPENED = ["sealedLink", "sealedNote", "sealedDescription", "sealedOwned"] as const;
 
-  it.each(PAIRS)("on home and in \"Show more\": %s", async (_what, plain, sealed) => {
+  it("on home and in \"Show more\", alike", async () => {
     for (const rows of [await homeRows(a), await listRows(a)]) {
-      expect(sameShape(by(rows, ids[sealed]))).toEqual(sameShape(by(rows, ids[plain])));
-      expect(by(rows, ids[sealed]).unreadable).toBe(false);
+      expect(by(rows, ids.sealedLink)).toMatchObject({ title: OWNED.ownerTitle, site: "example.com", kind: "link", unreadable: false });
+      expect(by(rows, ids.sealedNote)).toMatchObject({ title: NOTE.title, kind: "note", unreadable: false });
+      expect(by(rows, ids.sealedDescription)).toMatchObject({ title: LINK.title, site: "example.com", unreadable: false });
+      expect(by(rows, ids.sealedOwned)).toMatchObject({ title: OWNED.ownerTitle, unreadable: false });
     }
+    expect(sameShape(by(await homeRows(a), ids.sealedLink))).toEqual(sameShape(by(await listRows(a), ids.sealedLink)));
   });
 
-  it.each(PAIRS)("on the item page, its endpoint and its whole text: %s", async (_what, plain, sealed) => {
-    expect(sameShape(await pageItem(a, ids[sealed]))).toEqual(sameShape(await pageItem(a, ids[plain])));
-    expect(sameShape(await detailOf(a, ids[sealed]))).toEqual(sameShape(await detailOf(a, ids[plain])));
-    expect(await textOf(a, ids[sealed])).toBe(await textOf(a, ids[plain]));
-  });
-
-  it.each(PAIRS)("in the export: %s", async (_what, plain, sealed) => {
-    const rows = await exportRows(a);
-    expect(sameShape(by(rows, ids[sealed]))).toEqual(sameShape(by(rows, ids[plain])));
-  });
-
-  it("shows what each holds, so the comparisons above are not of two empty items", async () => {
-    expect(by(await homeRows(a), ids.sealedLink)).toMatchObject({ title: "My own made-up title", site: "example.com", kind: "link" });
-    expect(await pageItem(a, ids.sealedLink)).toMatchObject({
+  it("on the item page, its endpoint and its whole text", async () => {
+    const page = await pageItem(a, ids.sealedLink);
+    expect(page).toMatchObject({
       title: "My own made-up title",
       url: LINK.url,
       finalUrl: LINK.finalUrl,
@@ -435,32 +413,30 @@ describe("an item stored sealed shows exactly as the same item stored readable (
       tagsChanged: true,
       unreadable: false,
     });
-    expect(by(await exportRows(a), ids.sealedNote)).toMatchObject({ note: NOTE.note, description: { title: NOTE.title, summary: NOTE.summary, type: "note", tags: ["made-up"] }, unreadable: false });
-    expect(by(await exportRows(a), ids.sealedLink).edited).toMatchObject({ title: OWNED.ownerTitle, tagsAdded: ["mine"], tagsRemoved: ["made-up"] });
-    // No line names an item that opened.
-    const pairs = PAIRS.flatMap(([, plain, sealed]) => [ids[plain], ids[sealed]]);
-    expect(contentLines().filter((line) => pairs.includes(line.itemId as string))).toEqual([]);
+    expect(sameShape(await detailOf(a, ids.sealedLink))).toEqual(sameShape(page));
+    expect(await textOf(a, ids.sealedLink)).toBe(LINK.text);
+    expect(await pageItem(a, ids.sealedOwned)).toMatchObject({ title: OWNED.ownerTitle, note: NOTE.note, summary: "A summary about a walrus.", tags: ["mine"], unreadable: false });
   });
 
-  it("in search: found by meaning alike, and by words alike", async () => {
+  it("in the export", async () => {
+    const rows = await exportRows(a);
+    expect(by(rows, ids.sealedNote)).toMatchObject({ note: NOTE.note, description: { title: NOTE.title, summary: NOTE.summary, type: "note", tags: ["made-up"] }, unreadable: false });
+    expect(by(rows, ids.sealedLink)).toMatchObject({ url: LINK.url, finalUrl: LINK.finalUrl, description: { title: LINK.title, text: LINK.text }, unreadable: false });
+    expect(by(rows, ids.sealedLink).edited).toMatchObject({ title: OWNED.ownerTitle, tagsAdded: ["mine"], tagsRemoved: ["made-up"] });
+    // No line names an item that opened.
+    expect(contentLines().filter((line) => (OPENED as readonly string[]).map((name) => ids[name]).includes(line.itemId as string))).toEqual([]);
+  });
+
+  it("in search: found by meaning, and by words", async () => {
     process.env.AI_EMBED_PROVIDER = "fake";
     const byMeaning = await search(a, "quokka lantern");
-    for (const [, plain, sealed] of PAIRS.slice(0, 2)) {
-      const [one, two] = [by(byMeaning, ids[plain]), by(byMeaning, ids[sealed])];
-      for (const key of ["title", "site", "kind", "status", "notAnalyzed", "unreadable", "titleFrom"] as const) expect(two[key], key).toEqual(one[key]);
-    }
+    expect(by(byMeaning, ids.sealedLink)).toMatchObject({ title: OWNED.ownerTitle, site: "example.com", kind: "link", unreadable: false, match: { meaning: true } });
+    expect(by(byMeaning, ids.sealedNote)).toMatchObject({ title: NOTE.title, kind: "note", unreadable: false, match: { meaning: true } });
     delete process.env.AI_EMBED_PROVIDER;
-    // By a word of the note and of the summary: the match is the same too.
-    for (const [query, plain, sealed] of [
-      ["pelican", "readableDescribed", "sealedDescription"],
-      ["walrus", "readableOwned", "sealedOwned"],
-    ] as const) {
-      const found = await search(a, query);
-      expect(found.map((row) => row.id).sort()).toEqual([ids[plain], ids[sealed]].sort());
-      expect(withoutImage(sameShape(by(found, ids[sealed])))).toEqual(withoutImage(sameShape(by(found, ids[plain]))));
-    }
-    const pairs = PAIRS.flatMap(([, plain, sealed]) => [ids[plain], ids[sealed]]);
-    expect(contentLines().filter((line) => pairs.includes(line.itemId as string))).toEqual([]);
+    // By a word of the note and of the summary.
+    expect(await search(a, "pelican")).toEqual([expect.objectContaining({ id: ids.sealedDescription, title: LINK.title, match: { in: ["note"], meaning: false } })]);
+    expect(await search(a, "walrus")).toEqual([expect.objectContaining({ id: ids.sealedOwned, title: OWNED.ownerTitle, match: { in: ["description"], meaning: false } })]);
+    expect(contentLines().filter((line) => (OPENED as readonly string[]).map((name) => ids[name]).includes(line.itemId as string))).toEqual([]);
   });
 });
 
@@ -474,7 +450,7 @@ describe("an item whose sealed note won't open shows one fixed state, and the re
       expectUnreadableRow(by(rows, ids[name]));
       // The rest of the list is whole.
       expect(by(rows, ids.sealedNote)).toMatchObject({ title: NOTE.title, unreadable: false });
-      expect(by(rows, ids.plainLink)).toMatchObject({ title: OWNED.ownerTitle, unreadable: false });
+      expect(by(rows, ids.sealedLink)).toMatchObject({ title: OWNED.ownerTitle, unreadable: false });
     }
   });
 
@@ -689,16 +665,16 @@ describe("the sealed columns through the Data API (USE-136)", () => {
   // Since USE-137, part 2, a new item's sealed link and note are the app's
   // own saves, made with the session (tests/db/sealed-columns.test.ts).
   it("are changed by no signed-in user, not even in their own rows, and a final link not even inserted", async () => {
-    const before = await stored(ids.plainNote);
-    const value = asBytea(sealContent(a.key, "items.user_note", ids.plainNote, "x"));
+    const before = await stored(ids.sealedNote);
+    const value = asBytea(sealContent(a.key, "items.user_note", ids.sealedNote, "x"));
     for (const column of ITEMS_SEALED) {
-      expect((await a.client.from("items").update({ [column]: value }).eq("id", ids.plainNote)).error?.code, `update ${column}`).toBe("42501");
+      expect((await a.client.from("items").update({ [column]: value }).eq("id", ids.sealedNote)).error?.code, `update ${column}`).toBe("42501");
     }
-    expect((await a.client.from("items").insert({ id: randomUUID(), kind: "link", source_url: "https://example.com/", skip_ai: true, final_url_sealed: value })).error?.code).toBe("42501");
+    expect((await a.client.from("items").insert({ id: randomUUID(), kind: "link", source_url_sealed: value, skip_ai: true, final_url_sealed: value })).error?.code).toBe("42501");
     for (const column of CONTENT_SEALED) {
-      expect((await a.client.from("item_content").update({ [column]: value }).eq("item_id", ids.plainNote)).error?.code, `update ${column}`).toBe("42501");
+      expect((await a.client.from("item_content").update({ [column]: value }).eq("item_id", ids.sealedNote)).error?.code, `update ${column}`).toBe("42501");
     }
-    expect(await stored(ids.plainNote)).toBe(before);
+    expect(await stored(ids.sealedNote)).toBe(before);
   });
 });
 
@@ -707,17 +683,17 @@ describe("the sealed columns through the Data API (USE-136)", () => {
 // ---------------------------------------------------------------------------
 
 describe("an account key that can't be had shows the state on sealed items only (USE-136)", () => {
-  it("with the main key refused: each sealed item shows the state, code content_key, and plain ones show", async () => {
+  it("with the main key refused: each sealed item shows the state, code content_key, and one with nothing sealed shows", async () => {
     await withMainKey({}, async () => {
       const rows = await homeRows(a);
       expectUnreadableRow(by(rows, ids.sealedNote));
       expectUnreadableRow(by(rows, ids.sealedLink));
-      expect(by(rows, ids.plainNote)).toMatchObject({ title: NOTE.title, unreadable: false });
+      expect(by(rows, ids.bare)).toMatchObject({ kind: "image", unreadable: false });
       expectUnreadableDetail(await pageItem(a, ids.sealedNote));
-      expect(await pageItem(a, ids.plainNote)).toMatchObject({ note: NOTE.note, unreadable: false });
+      expect(await pageItem(a, ids.bare)).toMatchObject({ kind: "image", unreadable: false });
       const records = await exportRows(a);
       expectUnreadableRecord(by(records, ids.sealedNote));
-      expect(by(records, ids.plainNote).unreadable).toBe(false);
+      expect(by(records, ids.bare).unreadable).toBe(false);
     });
     const codes = new Set(contentLines().map((line) => line.code));
     expect([...codes]).toEqual(["content_key"]);
@@ -727,12 +703,12 @@ describe("an account key that can't be had shows the state on sealed items only 
     }
   });
 
-  it("with no key row: the state, code account_key, and plain items show; nothing makes a key", async () => {
+  it("with no key row: the state, code account_key, and an item with nothing sealed shows; nothing makes a key", async () => {
     const lost = await account("lost", { keyed: false });
-    const sealed = await plant(lost, { ...NOTE }, "all");
-    const plain = await plant(lost, { ...NOTE });
+    const sealed = await plant(lost, { ...NOTE });
+    const bare = await plant(lost, { kind: "image" });
     expectUnreadableRow(by(await homeRows(lost), sealed));
-    expect(by(await homeRows(lost), plain)).toMatchObject({ title: NOTE.title, unreadable: false });
+    expect(by(await homeRows(lost), bare)).toMatchObject({ kind: "image", unreadable: false });
     expectUnreadableDetail(await pageItem(lost, sealed));
     expectUnreadableRecord(by(await exportRows(lost), sealed));
     expect(new Set(contentLines().map((line) => line.code))).toEqual(new Set(["account_key"]));
@@ -745,13 +721,13 @@ describe("an account key that can't be had shows the state on sealed items only 
     await plantKeyRow(planted.id, { kekId: row.kek_id, wrapped: row.wrapped });
     // A value sealed with B's key for B, copied in, and one sealed with the account's own key.
     const copied = await plant(planted, { ...NOTE });
-    await sql`update public.items set user_note = null, user_note_sealed = (select user_note_sealed from public.items where id = ${bItem}) where id = ${copied}`;
-    const own = await plant(planted, { ...NOTE }, "all");
-    const plain = await plant(planted, { ...NOTE });
+    await sql`update public.items set user_note_sealed = (select user_note_sealed from public.items where id = ${bItem}) where id = ${copied}`;
+    const own = await plant(planted, { ...NOTE });
+    const bare = await plant(planted, { kind: "image" });
     const rows = await homeRows(planted);
     expectUnreadableRow(by(rows, copied));
     expectUnreadableRow(by(rows, own));
-    expect(by(rows, plain)).toMatchObject({ title: NOTE.title, unreadable: false });
+    expect(by(rows, bare)).toMatchObject({ kind: "image", unreadable: false });
     const page = await pageItem(planted, copied);
     expectUnreadableDetail(page);
     expect(JSON.stringify([rows, page, await exportRows(planted)])).not.toContain("marker-b");
@@ -769,7 +745,7 @@ describe("the account's key is read once per request, however many sealed items 
     process.env.AI_EMBED_PROVIDER = "fake";
     const owner = await account("once", { keyed });
     const sealed = [];
-    for (let n = 0; n < 4; n += 1) sealed.push(await plant(owner, { ...(n % 2 ? LINK : NOTE), meaning: "tundra kettle" }, "all"));
+    for (let n = 0; n < 4; n += 1) sealed.push(await plant(owner, { ...(n % 2 ? LINK : NOTE), meaning: "tundra kettle" }));
     let asked: string[] = [];
     const realFetch = globalThis.fetch;
     vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -806,11 +782,13 @@ describe("the account's key is read once per request, however many sealed items 
   });
 });
 
-describe("reads of plain items make no key and ask for none (USE-136)", () => {
+describe("reads of items with nothing sealed make no key and ask for none (USE-136)", () => {
+  // Since USE-143 every link and note is sealed: pictures with no note and no
+  // description are the items that hold nothing to open.
   it("home, the item page and the export work as before with no key row and no main key, and never reach account_keys", async () => {
     const plain = await account("plain", { keyed: false });
-    const note = await plant(plain, { ...NOTE, note: "A plain note about a heron" });
-    const link = await plant(plain, { ...LINK });
+    const first = await plant(plain, { kind: "image" });
+    const second = await plant(plain, { kind: "image" });
     const asked: string[] = [];
     const realFetch = globalThis.fetch;
     vi.spyOn(globalThis, "fetch").mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -819,12 +797,11 @@ describe("reads of plain items make no key and ask for none (USE-136)", () => {
     });
     const readAll = async () => {
       const rows = await homeRows(plain);
-      expect(by(rows, note)).toMatchObject({ title: NOTE.title, unreadable: false });
-      expect(by(rows, link)).toMatchObject({ title: LINK.title, site: "example.com", unreadable: false });
+      for (const id of [first, second]) expect(by(rows, id)).toMatchObject({ kind: "image", unreadable: false });
       expect((await listRows(plain)).map((row) => row.unreadable)).toEqual([false, false]);
-      expect(await pageItem(plain, link)).toMatchObject({ url: LINK.url, summary: LINK.summary, unreadable: false });
-      expect(await detailOf(plain, note)).toMatchObject({ note: "A plain note about a heron", unreadable: false });
-      expect(await textOf(plain, link)).toBe(LINK.text);
+      expect(await pageItem(plain, first)).toMatchObject({ kind: "image", note: null, unreadable: false });
+      expect(await detailOf(plain, second)).toMatchObject({ kind: "image", unreadable: false });
+      expect(await textOf(plain, first)).toBeNull();
       expect((await exportRows(plain)).map((row) => row.unreadable)).toEqual([false, false]);
     };
     // With the main key set, a read that asked for the key would reach the table.
@@ -843,7 +820,7 @@ describe("reads of plain items make no key and ask for none (USE-136)", () => {
 describe("a search without the account's key (USE-137)", () => {
   it("finds nothing for an account that has none, and makes none", async () => {
     const plain = await account("no-key", { keyed: false });
-    await plant(plain, { ...NOTE, note: "A plain note about a heron" });
+    await plant(plain, { ...NOTE, note: "A note about a heron" });
     expect(await search(plain, "heron")).toEqual([]);
     expect(await keyRowCount(plain.id)).toBe(0);
   });
@@ -878,11 +855,10 @@ describe("a search without the account's key (USE-137)", () => {
 
 describe("correcting an item that holds a sealed value (USE-137)", () => {
   it("is saved, sealed, and shown as the page shows it", async () => {
-    const id = await plant(a, { ...NOTE, ...OWNED }, "all");
+    const id = await plant(a, { ...NOTE, ...OWNED });
     const reply = await okJson(await send(a, "PATCH", `/api/items/${id}`, correctRoute as Handler, { id, body: JSON.stringify({ tagsAdded: ["new"], tagsRemoved: ["mine"] }) }));
     expect(reply.body).toMatchObject({ result: "saved", item: { id, title: OWNED.ownerTitle, tags: ["new"], summary: NOTE.summary, unreadable: false } });
-    const [row] = await sql`select owner_title, owner_tags_added, owner_tags_removed, owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed from public.item_content where item_id = ${id}`;
-    expect([row.owner_title, row.owner_tags_added, row.owner_tags_removed]).toEqual([null, null, null]);
+    const [row] = await sql`select owner_title_sealed, owner_tags_added_sealed, owner_tags_removed_sealed from public.item_content where item_id = ${id}`;
     const opened = (column: string, value: Buffer) => openContent(a.key, `item_content.${column}`, id, value).toString("utf8");
     expect(opened("owner_title", row.owner_title_sealed)).toBe(OWNED.ownerTitle);
     expect(JSON.parse(opened("owner_tags_added", row.owner_tags_added_sealed))).toEqual(["new"]);
@@ -899,7 +875,7 @@ describe("correcting an item that holds a sealed value (USE-137)", () => {
     expect(outcomes).toEqual(["unreadable"]);
   });
 
-  it("still corrects a plain item, and answers with it as the page shows it", async () => {
+  it("corrects an item whose values open, and answers with it as the page shows it", async () => {
     const reply = await okJson(await send(a, "PATCH", `/api/items/${ids.toCorrect}`, correctRoute as Handler, { id: ids.toCorrect, body: JSON.stringify({ title: "A corrected title" }) }));
     expect(reply.body).toMatchObject({ result: "saved", item: { id: ids.toCorrect, title: "A corrected title", titleChanged: true, unreadable: false } });
   });

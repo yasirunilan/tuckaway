@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
@@ -14,8 +15,8 @@ import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { correctAs, openedContent, scrambledFor } from "./opened";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedContent, sealedFor, sealedItem, type TestUser } from "./helpers";
+import { correctAs, openedContent, openedItem, scrambledFor } from "./opened";
 import { addNote, ageLock, claim, failArgs, NOTES_ONLY, snapshot, usageTotal } from "./queue-helpers";
 
 // USE-51: an item that has a description and no vector gets one at a later
@@ -101,14 +102,15 @@ async function described(user: TestUser, seed: { kind?: "note" | "link"; note?: 
   const id = randomUUID();
   const kind = seed.kind ?? "note";
   const note = seed.note === undefined ? `a note of ${id}` : seed.note;
-  const item = await admin.from("items").insert({ id, user_id: user.id, kind, user_note: note, source_url: kind === "link" ? `https://example.com/${id}` : null, skip_ai: true });
+  // Sealed with the account's own key, as the app stores them (USE-143).
+  const item = await admin.from("items").insert(await sealedItem({ id, user_id: user.id, kind, user_note: note, source_url: kind === "link" ? `https://example.com/${id}` : null, skip_ai: true }));
   if (item.error) throw new Error(`item: ${item.error.message}`);
   if (!seed.skipAi) await sql`update public.items set skip_ai = false where id = ${id}`;
   if (seed.content !== null) {
     const content = { title: "An AI title", summary: "An AI summary", tags: ["alpha"], text: null, model: "fake/describe-v1", ...seed.content };
     const written = await admin
       .from("item_content")
-      .insert({ item_id: id, user_id: user.id, title: content.title, summary: content.summary, tags: content.tags, extracted_text: content.text, model: content.model });
+      .insert(await sealedContent({ item_id: id, user_id: user.id, title: content.title, summary: content.summary, tags: content.tags, extracted_text: content.text, model: content.model }));
     if (written.error) throw new Error(`content: ${written.error.message}`);
   }
   return id;
@@ -198,15 +200,36 @@ async function itemRow(itemId: string) {
 
 /** The text an embed-only job sends for an item, from what is stored now. */
 async function storedText(itemId: string): Promise<string> {
-  const item = await itemRow(itemId);
+  const item = (await openedItem(itemId))!;
   const content = await openedContent(itemId);
   return embedOnlyText({
-    item: { id: item.id, userId: item.user_id, kind: item.kind, status: item.status, skipAi: item.skip_ai, userNote: item.user_note },
+    item: { id: item.id, userId: item.user_id, kind: item.kind, status: item.status, skipAi: item.skip_ai, userNote: item.user_note ?? null },
     content: content ? { title: content.title, summary: content.summary, tags: content.tags, extractedText: content.extracted_text, model: content.model } : null,
   });
 }
 
 const parseVector = (text: string) => JSON.parse(text) as number[];
+
+/**
+ * A search by meaning alone, as `client`: no words, so only the vector can
+ * find anything. "car", the query these tests stand for, shares no word with
+ * any note here.
+ */
+function meaningOnly(client: SupabaseClient, vector: number[], floor: number) {
+  const none: number[] = [];
+  return client.rpc("search_sealed_items", {
+    p_title: none,
+    p_about: none,
+    p_text: none,
+    p_note: none,
+    p_link: none,
+    p_embedding: vector,
+    p_embedding_model: EMBED_MODEL,
+    p_min_similarity: floor,
+    p_strong_similarity: null,
+    p_limit: 51,
+  });
+}
 
 const cosine = (x: number[], y: number[]) => {
   const dot = x.reduce((sum, value, n) => sum + value * y[n], 0);
@@ -240,8 +263,7 @@ describe("a ready item with a description and no vector", () => {
 
     // The query as A's search sends it: scrambled with A's key (USE-139).
     const query = await scrambledFor(a.id, fakeEmbedding("car"));
-    const byMeaning = (floor: number) =>
-      a.client.rpc("search_items", { p_query: "car", p_embedding: query, p_embedding_model: EMBED_MODEL, p_min_similarity: floor, p_limit: 51 });
+    const byMeaning = (floor: number) => meaningOnly(a.client, query, floor);
     expect((await byMeaning(0.01)).data).toEqual([]);
 
     const contentBefore = await contentRow(note.itemId);
@@ -290,7 +312,7 @@ describe("a ready item with a description and no vector", () => {
     // And never by B.
     // Not with A's query copied, nor with the model's own vector.
     for (const vector of [query, fakeEmbedding("car")]) {
-      const byB = await b.client.rpc("search_items", { p_query: "car", p_embedding: vector, p_embedding_model: EMBED_MODEL, p_min_similarity: 0.01, p_limit: 51 });
+      const byB = await meaningOnly(b.client, vector, 0.01);
       expect((byB.data as { id: string }[]).map((hit) => hit.id)).not.toContain(note.itemId);
     }
   });
@@ -320,7 +342,7 @@ describe("a ready item with a description and no vector", () => {
 
   it("a link keeps its final address and description, and its vector is made from the stored page text", async () => {
     const link = await described(a, { kind: "link", note: null, content: { title: "Page title", summary: "Page summary", tags: ["web"], text: "the page's own words" } });
-    await sql`update public.items set final_url = 'https://example.com/landed' where id = ${link}`;
+    await sql`update public.items set final_url_sealed = ${await sealedFor(a.id, "items.final_url", link, "https://example.com/landed")} where id = ${link}`;
     const itemBefore = await itemRow(link);
     const contentBefore = await contentRow(link);
     const { ai, meter } = metered();
@@ -694,7 +716,7 @@ describe("finish_embed_job", () => {
     expect(await itemRow(id)).toMatchObject({ status: "ready" });
     // Not queued again, until the item is described again.
     expect(await claimEmbeds()).toEqual([]);
-    await sql`update public.item_content set summary = 'described again' where item_id = ${id}`;
+    await sql`update public.item_content set summary_sealed = ${await sealedFor(a.id, "item_content.summary", id, "described again")} where item_id = ${id}`;
     expect((await claimEmbeds()).map((job) => job.item_id)).toEqual([id]);
   });
 
@@ -767,10 +789,14 @@ describe("across accounts", () => {
     expect(rows).toHaveLength(2);
     for (const row of rows) expect(row.job_user).toBe(row.item_user);
 
+    // A's job, claimed for real: the account's key is given only to the job
+    // that holds the claim (USE-143: every description is sealed).
+    const [mine] = (await claimEmbeds()).filter((row) => row.item_id === aItem);
+    expect(mine).toBeDefined();
     const queue = createQueue(admin);
-    const forged: ClaimedJob = { jobId: randomUUID(), userId: b.id, itemId: aItem, kind: "reindex", attempts: 1, maxAttempts: 5, lockToken: randomUUID(), priority: 1 };
+    const forged: ClaimedJob = { jobId: mine.job_id, userId: b.id, itemId: aItem, kind: "reindex", attempts: 1, maxAttempts: 5, lockToken: mine.lock_token, priority: 1 };
     expect(await queue.loadEmbedSource(forged)).toBeNull();
     // The real pair loads.
-    expect(await queue.loadEmbedSource({ ...forged, userId: a.id })).toMatchObject({ item: { id: aItem, userId: a.id }, content: { model: "fake/describe-v1" } });
+    expect(await queue.loadEmbedSource({ ...forged, userId: a.id })).toMatchObject({ item: { id: aItem, userId: a.id }, content: { model: "fake/describe-v1", title: "An AI title" } });
   });
 });

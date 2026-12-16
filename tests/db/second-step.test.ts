@@ -17,9 +17,13 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
-import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
 import { getJobForItem, makeDue, NO_CORRECTION, NOTES_ONLY } from "./queue-helpers";
+import { SEALED_LABEL } from "./sealed-files";
 import { totp, wrongCode } from "./totp";
+
+/** Bytes of a sealed file's shape, which no key opens: what the bucket takes since USE-143, for probes that never read a file. */
+const SEALED_BYTES = Buffer.concat([Buffer.from([1]), Buffer.alloc(28)]);
 
 // The authenticator app as a second step at sign-in (USE-49): the real server
 // functions, the real proxy and the real database rules, with real code
@@ -167,7 +171,6 @@ async function reach(client: SupabaseClient, token: string, own: TestUser, other
     met[`${table} delete`] = code(await client.from(table).delete().eq("user_id", other.id), "ok");
   }
   const fresh = randomUUID();
-  met.search_items = code(await client.rpc("search_items", { p_query: "title", p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_limit: 5 }), "ok");
   const none = { p_title: [], p_about: [], p_text: [], p_note: [], p_link: [] };
   met.search_sealed_items = code(await client.rpc("search_sealed_items", { ...none, p_embedding: null, p_embedding_model: null, p_min_similarity: 0, p_strong_similarity: null, p_limit: 5 }), "ok");
   met.retry_item = code(await client.rpc("retry_item", { p_item_id: fresh }), "ok");
@@ -195,7 +198,8 @@ async function reach(client: SupabaseClient, token: string, own: TestUser, other
   // Signing a download link is refused for every session since USE-130, so a
   // read of the file's details stands in for it.
   met["storage info"] = (await bucket.info(own.filePath)).error ? "error" : "ok";
-  const uploaded = await bucket.upload(`${own.id}/${fresh}.png`, PNG, { contentType: "image/png" });
+  // Of a sealed file's shape and label: the only one the bucket takes (USE-143).
+  const uploaded = await bucket.upload(`${own.id}/${fresh}.png`, SEALED_BYTES, { contentType: SEALED_LABEL });
   met["storage upload"] = uploaded.error ? "error" : "ok";
   if (!uploaded.error) await admin.storage.from("items").remove([`${own.id}/${fresh}.png`]);
   const removed = await bucket.remove([`${own.id}/${randomUUID()}.png`]);

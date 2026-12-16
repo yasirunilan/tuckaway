@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
-import { tokenSaveArgs } from "./queue-helpers";
+import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
 
 // The item limits (USE-102, threat 205): 500 items held and 50 new items a
 // UTC day per account, for every way of saving, enforced by the items insert
@@ -74,7 +74,7 @@ async function standAt(user: TestUser, total: number, today = 0) {
   const { count } = await admin.from("items").select("id", { count: "exact", head: true }).eq("user_id", user.id);
   const missing = total - (count ?? 0);
   for (let done = 0; done < missing; done += 200) {
-    const rows = Array.from({ length: Math.min(200, missing - done) }, (_, n) => ({ user_id: user.id, kind: "note", user_note: `filler ${done + n}`, skip_ai: true }));
+    const rows = Array.from({ length: Math.min(200, missing - done) }, () => ({ user_id: user.id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true }));
     const { error } = await admin.from("items").insert(rows);
     if (error) throw new Error(`filler: ${error.message}`);
   }
@@ -90,10 +90,10 @@ const leftovers = async (id: string) => {
   return { ...row };
 };
 
-/** A note saved with the account's own session, straight through the database API. */
+/** A note saved with the account's own session, straight through the database API. Its note is of the sealed shape: the limits never read it. */
 const sessionInsert = (user: TestUser, extra: Record<string, unknown> = {}) => {
   const id = randomUUID();
-  return user.client.from("items").insert({ id, kind: "note", user_note: "a note", skip_ai: true, ...extra }).then((result) => ({ id, error: result.error }));
+  return user.client.from("items").insert({ id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true, ...extra }).then((result) => ({ id, error: result.error }));
 };
 
 /** A save with the account's capture token, as the token path makes it. */
@@ -152,7 +152,7 @@ async function rawInsert(user: TestUser, headers: Record<string, string>) {
   const response = await fetch(`${local.url}/rest/v1/items`, {
     method: "POST",
     headers: { apikey: local.anonKey, authorization: `Bearer ${session.access_token}`, "content-type": "application/json", ...headers },
-    body: JSON.stringify({ id, kind: "note", user_note: "far away", skip_ai: true }),
+    body: JSON.stringify({ id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true }),
   });
   return { id, status: response.status, body: response.status >= 400 ? ((await response.json()) as { code?: string; details?: string }) : null };
 }
@@ -190,8 +190,8 @@ describe("the total: items held", () => {
 
   it("does not hold back the service key's own inserts or the database owner's, which the app never makes", async () => {
     await standAt(a, limits.itemsMax, limits.perDay);
-    expect((await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "restored", skip_ai: true })).error).toBeNull();
-    await sql`insert into public.items (user_id, kind, user_note, skip_ai) values (${a.id}, 'note', 'from the SQL Editor', true)`;
+    expect((await admin.from("items").insert({ user_id: a.id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true })).error).toBeNull();
+    await sql`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${a.id}, 'note', ${SEALED_SHAPE}, true)`;
     expect(await countItems(a)).toBe(limits.itemsMax + 2);
     // Counted in today's usage all the same, and the account itself is still refused.
     expect(await today(a)).toBe(limits.perDay + 2);
@@ -213,7 +213,7 @@ describe("the total: items held", () => {
 
   it("refuses a whole insert of several rows that would pass it, and saves none of them", async () => {
     await standAt(a, limits.itemsMax - 2);
-    const rows = Array.from({ length: 3 }, () => ({ id: randomUUID(), kind: "note", user_note: "batch", skip_ai: true }));
+    const rows = Array.from({ length: 3 }, () => ({ id: randomUUID(), kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true }));
     const { error } = await a.client.from("items").insert(rows);
     expect(error).toMatchObject({ code: "TI004" });
     expect(await countItems(a)).toBe(limits.itemsMax - 2);
@@ -237,7 +237,7 @@ describe("the total: items held", () => {
     // The token's repeat: the first save stands.
     expect((await tokenSave(a, { id: first.id })).answer).toBe("duplicate");
     // A session's repeat fails on the id, which the app answers as saved.
-    const again = await a.client.from("items").insert({ id: first.id, kind: "note", user_note: "x", skip_ai: true });
+    const again = await a.client.from("items").insert({ id: first.id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true });
     expect(again.error).toMatchObject({ code: "23505" });
   });
 });
@@ -342,7 +342,7 @@ describe("saves sent at the same moment", () => {
     await sql
       .begin(async (tx) => {
         await tx`select pg_catalog.set_config('request.jwt.claims', ${claims}, true)`;
-        await tx`insert into public.items (user_id, kind, user_note, skip_ai) values (${a.id}, 'note', 'in a transaction', true)`;
+        await tx`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${a.id}, 'note', ${SEALED_SHAPE}, true)`;
         const [{ n }] = await sql`
           select count(*)::int as n from pg_catalog.pg_locks l
            where l.locktype = 'advisory' and l.objsubid = 1 and l.granted
@@ -350,7 +350,7 @@ describe("saves sent at the same moment", () => {
              and l.objid = (private.item_limit_lock_key(${a.id}::uuid) & 4294967295)::bigint::oid`;
         expect(n).toBe(1);
         // At the limit now: a second insert in the same transaction is refused.
-        await expect(tx`insert into public.items (user_id, kind, user_note, skip_ai) values (${a.id}, 'note', 'one too many', true)`).rejects.toMatchObject({ code: "TI004" });
+        await expect(tx`insert into public.items (user_id, kind, user_note_sealed, skip_ai) values (${a.id}, 'note', ${SEALED_SHAPE}, true)`).rejects.toMatchObject({ code: "TI004" });
       })
       .catch((error: { code?: string }) => {
         if (error.code !== "TI004") throw error;

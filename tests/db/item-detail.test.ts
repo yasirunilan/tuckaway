@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
-import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedFor, sealedItem, type TestUser } from "./helpers";
 import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The item page's three data endpoints and its loader, read the way the app reads
@@ -100,15 +100,25 @@ async function seed(name: string): Promise<User> {
   if (jobs.error) throw new Error(`seed: ${jobs.error.message}`);
   const ready = await admin.from("items").update({ status: "ready" }).eq("user_id", user.id);
   if (ready.error) throw new Error(`seed: ${ready.error.message}`);
-  const text = await admin.from("item_content").update({ extracted_text: `${name} secret text ${"x".repeat(LONG)}` }).eq("item_id", user.itemId).eq("user_id", user.id);
+  const text = await admin
+    .from("item_content")
+    .update(await sealedContent({ extracted_text: `${name} secret text ${"x".repeat(LONG)}` }, { userId: user.id, itemId: user.itemId }))
+    .eq("item_id", user.itemId)
+    .eq("user_id", user.id);
   if (text.error) throw new Error(`seed: ${text.error.message}`);
-  const image = await admin.from("item_content").insert({ item_id: user.imageItemId, user_id: user.id, title: `${name} picture`, summary: `${name} picture summary`, tags: [], extracted_text: `${name} text in picture` });
+  const image = await admin
+    .from("item_content")
+    .insert(await sealedContent({ item_id: user.imageItemId, user_id: user.id, title: `${name} picture`, summary: `${name} picture summary`, tags: [], extracted_text: `${name} text in picture` }));
   if (image.error) throw new Error(`seed: ${image.error.message}`);
   // The picture as the app stores it since USE-140: sealed with the account's key for its item.
   const sealed = await admin.storage.from("items").update(user.filePath, await sealImage(user.id, user.imageItemId, PNG), { contentType: SEALED_LABEL });
   if (sealed.error) throw new Error(`seed: ${sealed.error.message}`);
   // Where the link led when it was read (USE-57).
-  const final = await admin.from("items").update({ final_url: `https://${name}-landed.example/final` }).eq("id", user.itemId).eq("user_id", user.id);
+  const final = await admin
+    .from("items")
+    .update({ final_url_sealed: await sealedFor(user.id, "items.final_url", user.itemId, `https://${name}-landed.example/final`) })
+    .eq("id", user.itemId)
+    .eq("user_id", user.id);
   if (final.error) throw new Error(`seed: ${final.error.message}`);
   return { ...user, jar: await signIn(user), name };
 }
@@ -156,7 +166,7 @@ beforeAll(async () => {
   a = await seed("alice");
   b = await seed("bob");
   // An item of A's own that is deleted again: its id once existed.
-  const gone = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "alice deleted note", skip_ai: true }).select("id").single();
+  const gone = await admin.from("items").insert(await sealedItem({ user_id: a.id, kind: "note", user_note: "alice deleted note", skip_ai: true })).select("id").single();
   if (gone.error) throw new Error(`seed: ${gone.error.message}`);
   deletedId = gone.data.id;
   const removed = await admin.from("items").delete().eq("id", deletedId).eq("user_id", a.id);

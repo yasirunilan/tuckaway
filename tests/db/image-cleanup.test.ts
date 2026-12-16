@@ -22,7 +22,7 @@ import { runWorker, type WorkerDeps } from "@/lib/worker/run";
 import { withMainKey, wrongMainKeys } from "../content-key-env";
 import { A as PATH_OWNER, REFUSED_PATHS } from "../storage-path-cases";
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
 import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The clean-up of stored images (USE-58): the queue table and its two
@@ -157,7 +157,8 @@ function track(itemId: string, path: string) {
  * could: with the service key (`by: "service"`), or with the owner's own
  * session (`by: "owner"`). The bytes can be anything, sealed with the
  * account's key for the item as the app stores them (USE-140), at the path
- * `label` names; `plain` stores them as they are, as before USE-140.
+ * `label` names; `plain` stores them as they are under the sealed label, the
+ * one way left round the app since USE-143 (threat 217).
  * `stored`: the bytes storage holds.
  */
 async function storeImage(
@@ -169,12 +170,19 @@ async function storeImage(
   const path = `${user.id}/${itemId}.${EXTENSION[label]}`;
   const client = by === "owner" ? user.client : admin;
   const stored = plain ? Buffer.from(bytes) : await sealImage(user.id, itemId, bytes);
-  const uploaded = await client.storage.from("items").upload(path, stored, { contentType: plain ? label : SEALED_LABEL });
+  const uploaded = await client.storage.from("items").upload(path, stored, { contentType: SEALED_LABEL });
   if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
   const inserted = by === "owner" ? await user.client.from("items").insert({ id: itemId, kind: "image", file_path: path, skip_ai: skipAi }) : await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "image", file_path: path, skip_ai: skipAi });
   if (inserted.error) throw new Error(`item: ${inserted.error.message}`);
   track(itemId, path);
   return { itemId, path, stored };
+}
+
+/** A row the owner's session inserts: its link and note sealed with the account's key (USE-143). A session names no `user_id`: it is not granted. */
+async function ownRow(user: SessionUser, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const sealed = await sealedItem({ user_id: user.id, ...row });
+  delete sealed.user_id;
+  return sealed;
 }
 
 type Who = { token: string; user: SessionUser } | { session: SessionUser };
@@ -392,8 +400,8 @@ describe("an image saved by any route", () => {
   });
 
   it("is the only kind that gets one, and gets exactly one", async () => {
-    const note = await a.client.from("items").insert({ kind: "note", user_note: "no picture here" }).select("id").single();
-    const link = await a.client.from("items").insert({ kind: "link", source_url: "https://example.com/no-picture" }).select("id").single();
+    const note = await a.client.from("items").insert(await ownRow(a, { kind: "note", user_note: "no picture here" })).select("id").single();
+    const link = await a.client.from("items").insert(await ownRow(a, { kind: "link", source_url: "https://example.com/no-picture" })).select("id").single();
     addedItems.push(note.data!.id, link.data!.id);
     await storeImage(a, cameraPng({ marker: MARKER }));
     const rows = await sql`select item_id, user_id from public.image_cleanups where user_id = ${a.id}`;
@@ -502,7 +510,7 @@ describe("finishing a clean-up", () => {
     const sharing = randomUUID();
     expect((await admin.from("items").insert({ id: sharing, user_id: a.id, kind: "image", file_path: deleted.path })).error).toBeNull();
     addedItems.push(sharing);
-    expect((await admin.storage.from("items").upload(deleted.path, Buffer.from(cameraPng({ marker: MARKER })), { contentType: "image/png" })).error).toBeNull();
+    expect((await admin.storage.from("items").upload(deleted.path, await sealImage(a.id, sharing, cameraPng({ marker: MARKER })), { contentType: SEALED_LABEL })).error).toBeNull();
 
     expect((await finish(claim, deleted.path)).data).toBe("stale");
     // The worker itself cannot load the deleted item, so it knows no path and
@@ -725,7 +733,7 @@ describe("a stored photo, after one worker run", () => {
     expect((await openedAt(image)).toString("latin1")).not.toContain(MARKER);
   });
 
-  it("leaves a picture stored plain, as before USE-140, byte for byte, and fails it for good as unreadable", async () => {
+  it("leaves a picture stored plain under the sealed label, round the app (threat 217), byte for byte, and fails it for good as unreadable", async () => {
     const image = await storeImage(a, cameraPng({ marker: MARKER }), { plain: true });
     const before = await objectOf(image.path);
     const { deps, lines } = cleanupDeps();
@@ -746,7 +754,7 @@ describe("a stored photo, after one worker run", () => {
     expect(lines[0]).toMatchObject({ outcome: "already_clean" });
   });
 
-  it.each(Object.entries(NOT_IMAGES).filter(([name]) => name !== "empty"))("labelled image/png but %s: never changed, and failed for good", async (_name, bytes) => {
+  it.each(Object.entries(NOT_IMAGES).filter(([name]) => name !== "empty"))("named as a PNG but %s: never changed, and failed for good", async (_name, bytes) => {
     const image = await storeImage(a, bytes);
     const before = await objectOf(image.path);
     const { deps } = cleanupDeps();
@@ -973,7 +981,7 @@ describe("a run's clean-up lane", () => {
     ["a wrong setting", new AiCallError({ kind: "config", setting: "key" }), "ai_config"],
     ["a busy provider", new AiCallError({ kind: "busy", retryAfterMs: 1000 }), "ai_busy"],
   ])("cleans when the rounds stop for %s, and calls no model for the image", async (_name, failure, status) => {
-    const note = await a.client.from("items").insert({ kind: "note", user_note: "a note that meets the provider" }).select("id").single();
+    const note = await a.client.from("items").insert(await ownRow(a, { kind: "note", user_note: "a note that meets the provider" })).select("id").single();
     addedItems.push(note.data!.id);
     const image = await storeImage(a, cameraPng({ marker: MARKER }), { skipAi: true });
     const sent: DescribeInput[] = [];
@@ -999,7 +1007,7 @@ describe("a run's clean-up lane", () => {
   });
 
   it("cleans when the owner's daily AI ceiling is reached, and calls no model", async () => {
-    const note = await a.client.from("items").insert({ kind: "note", user_note: "over the ceiling" }).select("id").single();
+    const note = await a.client.from("items").insert(await ownRow(a, { kind: "note", user_note: "over the ceiling" })).select("id").single();
     addedItems.push(note.data!.id);
     const image = await storeImage(a, cameraPng({ marker: MARKER }));
     const { ai, calls } = recordingAi();

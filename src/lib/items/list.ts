@@ -39,11 +39,10 @@ export class ItemsCursorError extends Error {
 const BAD_VALUE_CODES = new Set(["22007", "22008", "22009", "22P02"]);
 
 // The joined titles arrive as one object or as a list of at most one,
-// depending on how the database API reads the relationship. Each column has
-// its sealed twin (USE-136), absent only in rows made up by unit tests.
+// depending on how the database API reads the relationship. Content is read
+// only sealed (USE-143); a sealed column is absent only in rows made up by
+// unit tests.
 const content = z.object({
-  title: z.string().nullable(),
-  owner_title: z.string().nullish(),
   title_sealed: z.string().nullish(),
   owner_title_sealed: z.string().nullish(),
 });
@@ -52,8 +51,6 @@ const rowSchema = z.object({
   id: z.string().refine(isUuid),
   kind: z.enum(["link", "image", "note"]),
   status: z.enum(["pending", "ready", "failed"]),
-  source_url: z.string().nullable(),
-  user_note: z.string().nullable(),
   source_url_sealed: z.string().nullish(),
   user_note_sealed: z.string().nullish(),
   skip_ai: z.boolean(),
@@ -68,7 +65,7 @@ type Row = z.infer<typeof rowSchema>;
 const writeToLog = (line: string) => console.log(line);
 
 /**
- * One row as the list shows it. The fields a row uses, each in its one form
+ * One row as the list shows it. The fields a row uses, each opened
  * (src/lib/items/sealed-read.ts): the owner's title and the AI's, a link's
  * address and a note's text. A row whose fields can't be read becomes the
  * fixed state. A field the row does not show is not opened.
@@ -78,10 +75,10 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
   const opened = await openFields(
     row.id,
     {
-      ownerTitle: { field: "item_content.owner_title", readable: joined?.owner_title, sealed: joined?.owner_title_sealed },
-      title: { field: "item_content.title", readable: joined?.title, sealed: joined?.title_sealed },
-      sourceUrl: { field: "items.source_url", readable: row.kind === "link" ? row.source_url : null, sealed: row.kind === "link" ? row.source_url_sealed : null },
-      note: { field: "items.user_note", readable: row.kind === "note" ? row.user_note : null, sealed: row.kind === "note" ? row.user_note_sealed : null },
+      ownerTitle: { field: "item_content.owner_title", sealed: joined?.owner_title_sealed },
+      title: { field: "item_content.title", sealed: joined?.title_sealed },
+      sourceUrl: { field: "items.source_url", sealed: row.kind === "link" ? row.source_url_sealed : null },
+      note: { field: "items.user_note", sealed: row.kind === "note" ? row.user_note_sealed : null },
     },
     key,
     writeLine,
@@ -117,7 +114,7 @@ export async function listItems(
 ): Promise<ItemsPage> {
   let query = supabase
     .from("items")
-    .select("id, kind, status, source_url, user_note, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, item_content(title, owner_title, title_sealed, owner_title_sealed)")
+    .select("id, kind, status, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, item_content(title_sealed, owner_title_sealed)")
     .eq("user_id", userId)
     // Imported images waiting to be read are folded into home's one import
     // row (USE-24), so hundreds of them do not push everything else down.

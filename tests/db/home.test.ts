@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
-import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, PNG, sealedContent, sealedItem, type TestUser } from "./helpers";
 import { SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The home list, read the way the app reads it: the real route handler behind
@@ -101,13 +101,18 @@ async function signIn(user: TestUser): Promise<Jar> {
 async function seed(name: string): Promise<User> {
   const user = await createUserWithData(name);
   const base = Date.now() - 60 * 60_000;
-  const rows = Array.from({ length: EXTRA }, (_unused, n) => ({
-    user_id: user.id,
-    kind: "note",
-    user_note: `${name} note ${n}`,
-    skip_ai: true,
-    created_at: new Date(base - (n >= 26 && n <= 28 ? 27 : n) * 60_000).toISOString(),
-  }));
+  // Sealed with the account's key, as the app saves them (USE-143).
+  const rows = await Promise.all(
+    Array.from({ length: EXTRA }, (_unused, n) =>
+      sealedItem({
+        user_id: user.id,
+        kind: "note",
+        user_note: `${name} note ${n}`,
+        skip_ai: true,
+        created_at: new Date(base - (n >= 26 && n <= 28 ? 27 : n) * 60_000).toISOString(),
+      }),
+    ),
+  );
   const inserted = await admin.from("items").insert(rows).select("id");
   if (inserted.error) throw new Error(`seed: ${inserted.error.message}`);
   const all = await admin.from("items").select("id").eq("user_id", user.id).order("created_at", { ascending: false }).order("id", { ascending: false });
@@ -158,7 +163,7 @@ beforeAll(async () => {
   a = await seed("alice");
   b = await seed("bob");
   // Enrichment output is written by a model or taken from a page: untrusted.
-  const hostile = await admin.from("item_content").update({ title: HOSTILE_TITLE }).eq("item_id", a.itemId);
+  const hostile = await admin.from("item_content").update(await sealedContent({ title: HOSTILE_TITLE }, { userId: a.id, itemId: a.itemId })).eq("item_id", a.itemId);
   if (hostile.error) throw new Error(`seed: ${hostile.error.message}`);
 });
 
@@ -346,7 +351,9 @@ describe("thumbnails", () => {
           params: Promise.resolve({ id: a.imageItemId }),
         }),
       );
-    // The seed's picture is stored plain, as before USE-140: it can't be read.
+    // Plain bytes stored round the app under the sealed label (threat 217) can't be read.
+    const plain = await admin.storage.from("items").update(a.filePath, PNG, { contentType: SEALED_LABEL });
+    expect(plain.error).toBeNull();
     expect((await ask(a)).status).toBe(404);
     // Stored sealed, as the app stores it now, it loads.
     const sealed = await admin.storage.from("items").update(a.filePath, await sealImage(a.id, a.imageItemId, PNG), { contentType: SEALED_LABEL });

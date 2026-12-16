@@ -71,6 +71,10 @@ beforeAll(async () => {
   saver = await signIn(await createUserWithData("built-key-saver"), { secure: true });
   refused = await signIn(await createUserWithData("built-key-refused"), { secure: true });
   await parkQueuedJobs(saver, refused);
+  // The seed stores its content sealed since USE-143, which makes each
+  // account's key. These tests watch the first save make it, so the seed's
+  // keys go; nothing here opens the seed's content.
+  await sql`delete from public.account_keys where user_id in (${saver.id}, ${refused.id})`;
   // A token of the refused account's, whose value this test keeps.
   token = generateToken();
   const { error } = await admin.from("capture_tokens").insert({ user_id: refused.id, token_hash: hashToken(token), label: "built phone" });

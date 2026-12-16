@@ -22,7 +22,7 @@ describe("the object every test run keeps in the items bucket", () => {
   it("is at the top of the bucket, outside every account's folder", async () => {
     const { data, error } = await bucket.list("", { search: KEPT_OBJECT });
     expect(error).toBeNull();
-    expect((data ?? []).map((entry) => ({ name: entry.name, type: entry.metadata?.mimetype }))).toEqual([{ name: KEPT_OBJECT, type: "image/png" }]);
+    expect((data ?? []).map((entry) => ({ name: entry.name, type: entry.metadata?.mimetype }))).toEqual([{ name: KEPT_OBJECT, type: "application/octet-stream" }]);
   });
 
   it("is out of reach of an account and of a visitor, who can neither read, list nor delete it", async () => {
@@ -55,7 +55,7 @@ describe("one run's last delete and another run's upload, at the same moment", (
         folders.map(async (folder) => {
           for (let n = 0; Date.now() < end; n++) {
             const name = `${folder}/${n}.png`;
-            const uploaded = await bucket.upload(name, PNG, { contentType: "image/png" });
+            const uploaded = await bucket.upload(name, PNG, { contentType: "application/octet-stream" });
             if (uploaded.error) {
               failures.push(`upload: ${uploaded.error.message}`);
               continue;

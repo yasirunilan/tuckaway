@@ -12,8 +12,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 import { openedItemRow } from "./opened";
-import { tokenSaveArgs } from "./queue-helpers";
-import { openStoredImage } from "./sealed-files";
+import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
+import { openStoredImage, SEALED_LABEL } from "./sealed-files";
 
 // Saving with a capture token: the real route handlers, behind the real
 // proxy, against the local database and storage. A token request carries an
@@ -129,19 +129,30 @@ type ItemRow = {
   skip_ai: boolean;
   capture_token_id: string | null;
 };
-const ITEM_COLUMNS = "id, user_id, kind, status, source_url, source_url_sealed, file_path, user_note, user_note_sealed, skip_ai, capture_token_id";
+// Sealed only since USE-143; read back opened, under the readable names.
+const ITEM_COLUMNS = "id, user_id, kind, status, source_url_sealed, file_path, user_note_sealed, skip_ai, capture_token_id";
+
+/** A row as stored: its link and note sealed. */
+type StoredRow = Omit<ItemRow, "source_url" | "user_note"> & { source_url_sealed: string | null; user_note_sealed: string | null };
+
+/** A stored row with its link and note opened; null where none is stored. */
+async function openRow(row: StoredRow): Promise<ItemRow> {
+  // The sealed columns come back opened under the readable names, and gone.
+  const opened = (await openedItemRow(row)) as unknown as ItemRow;
+  return { ...opened, source_url: opened.source_url ?? null, user_note: opened.user_note ?? null };
+}
 
 /** The items a test added, opened: everything except the two each user starts with. */
 async function added(user: TestUser): Promise<ItemRow[]> {
   const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("user_id", user.id).order("created_at");
   if (error) throw new Error(`items: ${error.message}`);
-  return Promise.all((data as ItemRow[]).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId).map(openedItemRow));
+  return Promise.all((data as StoredRow[]).filter((item) => item.id !== user.itemId && item.id !== user.imageItemId).map(openRow));
 }
 
 async function itemById(id: string): Promise<ItemRow | null> {
   const { data, error } = await admin.from("items").select(ITEM_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(`item: ${error.message}`);
-  return data && openedItemRow(data as ItemRow);
+  return data && openRow(data as StoredRow);
 }
 
 async function jobsFor(itemId: string): Promise<{ status: string; kind: string; user_id: string }[]> {
@@ -804,7 +815,7 @@ describe("a deleted item's id (USE-45)", () => {
   /** A note of `user`'s, deleted by its owner as the app does. */
   async function deletedNote(user: SessionUser): Promise<string> {
     const id = randomUUID();
-    const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note: "gone", skip_ai: true });
+    const inserted = await admin.from("items").insert({ id, user_id: user.id, kind: "note", user_note_sealed: SEALED_SHAPE, skip_ai: true });
     if (inserted.error) throw new Error(`note: ${inserted.error.message}`);
     expect((await user.client.rpc("delete_item", { p_item_id: id })).data).toBe("deleted");
     return id;
@@ -979,7 +990,7 @@ describe("which token saved an item", () => {
   it("cannot be set or changed by a signed-in user, for their own token or anyone's", async () => {
     const { id } = await (await capture({ kind: "note", note: "by token" }, { token: tokenA.token })).json();
     for (const tokenId of [tokenA.id, tokenB.id, a.tokenId]) {
-      const insert = await a.client.from("items").insert({ kind: "note", user_note: "forged", capture_token_id: tokenId });
+      const insert = await a.client.from("items").insert({ kind: "note", user_note_sealed: SEALED_SHAPE, capture_token_id: tokenId });
       expect(insert.error?.code).toBe("42501");
       const update = await a.client.from("items").update({ capture_token_id: tokenId }).eq("id", a.itemId);
       expect(update.error?.code).toBe("42501");
@@ -1011,7 +1022,7 @@ describe("which token saved an item", () => {
   });
 
   it("cannot name another user's token, even when written with the service key", async () => {
-    const insert = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note: "x", capture_token_id: tokenB.id });
+    const insert = await admin.from("items").insert({ user_id: a.id, kind: "note", user_note_sealed: SEALED_SHAPE, capture_token_id: tokenB.id });
     expect(insert.error?.code).toBe("23503");
     expect(insert.error?.message).toMatch(/items_capture_token_fkey/);
     const update = await admin.from("items").update({ capture_token_id: tokenB.id }).eq("id", a.itemId).eq("user_id", a.id);
@@ -1041,8 +1052,8 @@ describe("a valid token is refused everywhere else", () => {
 
   // A real column of each table, so a refusal is about who is asking and not about the request's shape.
   const TABLES: [string, Record<string, unknown>][] = [
-    ["items", { user_note: "changed" }],
-    ["item_content", { title: "changed" }],
+    ["items", { user_note_sealed: SEALED_SHAPE }],
+    ["item_content", { title_sealed: SEALED_SHAPE }],
     ["item_embeddings", { model: "changed" }],
     ["capture_tokens", { label: "changed" }],
     ["jobs", { status: "done" }],
@@ -1081,6 +1092,8 @@ describe("a valid token is refused everywhere else", () => {
 
   it("cannot download, list, overwrite or delete files in its owner's folder", async () => {
     const storage = `${local.url}/storage/v1`;
+    // The file as stored, sealed (USE-143): no reply may carry it.
+    const stored = Buffer.from(await (await admin.storage.from("items").download(a.filePath)).data!.arrayBuffer());
     for (const headers of [{ apikey: local.anonKey, ...bearer() }, { apikey: tokenA.token, ...bearer() }]) {
       const replies = [
         await fetch(`${storage}/object/items/${a.filePath}`, { headers }),
@@ -1090,21 +1103,23 @@ describe("a valid token is refused everywhere else", () => {
         await fetch(`${storage}/object/list/items`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ prefix: a.id }) }),
         await fetch(`${storage}/object/sign/items/${a.filePath}`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ expiresIn: 60 }) }),
         await fetch(`${storage}/object/upload/sign/items/${a.id}/${randomUUID()}.png`, { method: "POST", headers }),
-        await fetch(`${storage}/object/items/${a.id}/${randomUUID()}.png`, { method: "POST", headers: { ...headers, "content-type": "image/png" }, body: PNG as BodyInit }),
-        await fetch(`${storage}/object/items/${a.filePath}`, { method: "PUT", headers: { ...headers, "content-type": "image/png" }, body: PNG as BodyInit }),
+        // With the one label the bucket takes (USE-143), so a refusal is about who is asking.
+        await fetch(`${storage}/object/items/${a.id}/${randomUUID()}.png`, { method: "POST", headers: { ...headers, "content-type": SEALED_LABEL }, body: PNG as BodyInit }),
+        await fetch(`${storage}/object/items/${a.filePath}`, { method: "PUT", headers: { ...headers, "content-type": SEALED_LABEL }, body: PNG as BodyInit }),
         await fetch(`${storage}/object/items/${a.filePath}`, { method: "DELETE", headers }),
       ];
       for (const response of replies) {
         expect(response.ok, response.url).toBe(false);
         expect(response.status, response.url).toBeGreaterThanOrEqual(400);
         const bytes = Buffer.from(await response.arrayBuffer());
-        expect(bytes.includes(PNG), response.url).toBe(false);
+        expect(bytes.includes(PNG) || bytes.includes(stored), response.url).toBe(false);
         expect(bytes.toString("utf8"), response.url).not.toContain(path.basename(a.filePath));
       }
     }
     expect(await filesOf(a)).toEqual([a.filePath]);
     const still = await admin.storage.from("items").download(a.filePath);
-    expect(Buffer.from(await still.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    // Stored sealed since USE-143: it still opens to the same picture.
+    expect((await openStoredImage(a.id, a.imageItemId, Buffer.from(await still.data!.arrayBuffer()))).equals(PNG)).toBe(true);
   });
 
   it("is not a session for the sign-in service", async () => {

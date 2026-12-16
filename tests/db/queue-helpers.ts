@@ -7,7 +7,7 @@ import { TOKENIZER_VERSION } from "@/lib/search/words";
 import { enrichNote } from "@/lib/worker/enrichers/note";
 import type { EnricherRegistry } from "@/lib/worker/enrichers/types";
 
-import { admin, type TestUser } from "./helpers";
+import { admin, sealedItem, type TestUser } from "./helpers";
 
 // For times set by the database's own clock, which the queue compares them
 // with, so "due" and "locked N seconds ago" hold however far this machine's
@@ -53,7 +53,8 @@ export type Claimed = {
 
 /** Save a note for a user. The insert trigger queues its job. */
 export async function addNote(user: TestUser, text: string): Promise<{ itemId: string; jobId: string }> {
-  const item = await admin.from("items").insert({ user_id: user.id, kind: "note", user_note: text }).select("id").single();
+  // Sealed with the account's own key, as the app saves it (USE-143).
+  const item = await admin.from("items").insert(await sealedItem({ user_id: user.id, kind: "note", user_note: text })).select("id").single();
   if (item.error) throw new Error(`add note: ${item.error.message}`);
   const job = await getJobForItem(item.data.id);
   return { itemId: item.data.id, jobId: job.id };

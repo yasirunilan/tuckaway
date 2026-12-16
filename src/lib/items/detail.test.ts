@@ -9,11 +9,11 @@ import { KeyStoreError } from "@/lib/keys/session";
 
 import { A as FOLDER_OWNER, FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
 import { contentStamps, loadItem, loadItemRef, openItem, readTextOf, takeCodePoints, TEXT_START_CODE_POINTS, toItemDetail, unreadableItemDetail, type ReadableItem, type StoredItem } from "./detail";
-import { fakeSupabase, ID, storedRow, USER } from "./detail-testing";
+import { fakeSupabase, ID, itemKey, openedRow, storedRow, USER } from "./detail-testing";
 import { ItemsBackendError } from "./list";
 import type { KeyAnswer } from "./sealed-read";
 
-const stored = (change: Record<string, unknown> = {}) => storedRow(change) as unknown as ReadableItem;
+const stored = (change: Record<string, unknown> = {}) => openedRow(change) as unknown as ReadableItem;
 const raw = (change: Record<string, unknown> = {}) => storedRow(change) as unknown as StoredItem;
 
 describe("loadItem", () => {
@@ -163,9 +163,8 @@ describe("toItemDetail", () => {
   it("reads the address a link led to with the item, by name", async () => {
     const { supabase, calls } = fakeSupabase({ rows: [storedRow({ final_url: "https://www.example.com/landing" })] });
     const row = await loadItem(supabase, USER, ID);
-    expect(calls.columns[0].split(", ")).toContain("final_url");
-    // Nothing is sealed, so opening asks for no key.
-    const opened = row && (await openItem(row, () => Promise.reject(new Error("no key is asked for")), () => {}));
+    expect(calls.columns[0].split(", ")).toContain("final_url_sealed");
+    const opened = row && (await openItem(row, async () => itemKey(), () => {}));
     expect(opened && "id" in opened && toItemDetail(opened).finalUrl).toBe("https://www.example.com/landing");
   });
 
@@ -330,7 +329,7 @@ describe("toItemDetail with the owner's corrections (USE-50)", () => {
 });
 
 describe("an item with sealed content (USE-136)", () => {
-  const key = openAccountKey(USER, newWrappedCandidate(USER));
+  const key = itemKey();
   const keyGives = (answer: KeyAnswer = key) => async () => answer;
   const noKey = () => Promise.reject(new Error("no key is asked for"));
   const content = (change: Record<string, unknown> = {}) => ({ title: null, summary: null, tags: [], extracted_text: null, owner_title: null, owner_tags_added: null, owner_tags_removed: null, ...change });
@@ -380,12 +379,12 @@ describe("an item with sealed content (USE-136)", () => {
     expect(lines).toEqual([]);
   });
 
-  it("opens the owner's sealed corrections beside a readable description", async () => {
+  it("opens the owner's sealed corrections beside a sealed description", async () => {
     const row = raw({
       item_content: content({
-        title: "AI title",
-        summary: "S",
-        tags: ["ai one", "ai two"],
+        title_sealed: sealText(key, "item_content.title", ID, "AI title"),
+        summary_sealed: sealText(key, "item_content.summary", ID, "S"),
+        tags_sealed: sealList(key, "item_content.tags", ID, ["ai one", "ai two"]),
         owner_title_sealed: sealText(key, "item_content.owner_title", ID, "Mine"),
         owner_tags_added_sealed: sealList(key, "item_content.owner_tags_added", ID, ["mine"]),
         owner_tags_removed_sealed: sealList(key, "item_content.owner_tags_removed", ID, ["ai one"]),
@@ -395,8 +394,24 @@ describe("an item with sealed content (USE-136)", () => {
     expect(toItemDetail(opened)).toMatchObject({ title: "Mine", titleChanged: true, tagsChanged: true, tags: ["ai two", "mine"], summary: "S" });
   });
 
-  it("asks for no key when nothing is sealed", async () => {
-    expect(await openItem(raw(), noKey, () => {})).not.toHaveProperty("unreadable");
+  it("asks for no key when nothing is sealed, and shows nothing of a readable value a row still carries (USE-143)", async () => {
+    const bare = { id: ID, kind: "note", status: "ready", skip_ai: false, created_at: "2026-11-12T14:05:09.5+00:00", file_path: null, item_content: null };
+    const opened = await openItem({ ...bare, user_note: "readable note" } as unknown as StoredItem, noKey, () => {});
+    expect(opened).not.toHaveProperty("unreadable");
+    expect(toItemDetail(opened as ReadableItem).note).toBeNull();
+  });
+
+  it("parses a row that still carries readable columns as its sealed columns only (USE-143)", async () => {
+    // As before the push: the readable columns set and the sealed ones null.
+    const readable = { ...storedRow({ source_url: null, user_note: null, item_content: null }), source_url: "https://readable.example/", user_note: "readable note", final_url: "https://readable.example/final", item_content: { title: "readable title", summary: "readable summary", tags: ["readable"], extracted_text: "readable text", owner_title: "readable owner title" } };
+    const { supabase, calls } = fakeSupabase({ rows: [readable] });
+    const row = await loadItem(supabase, USER, ID);
+    expect(JSON.stringify(row)).not.toContain("readable");
+    for (const column of ["source_url", "final_url", "user_note", "title", "summary", "tags", "extracted_text", "owner_title", "owner_tags_added", "owner_tags_removed"]) {
+      expect(calls.columns[0].split(/[\s,()]+/)).not.toContain(column);
+    }
+    const opened = await openItem(row!, noKey, () => {});
+    expect(JSON.stringify(toItemDetail(opened as ReadableItem))).not.toMatch(/readable (note|title|summary|text|owner)|readable\.example|"readable"/);
   });
 
   it.each([
