@@ -17,8 +17,9 @@ import { createServiceClient } from "@/lib/supabase/service";
 // is never sent, confirmed at once, so no password is ever stored (threat
 // 12). The invitation carries a marker, a random id for this one request,
 // which the database reads to hold the account to the cap at its first
-// sign-in, and to remove it if nobody claims it within an hour
-// (supabase/migrations/20261216100000_sign_ups.sql).
+// sign-in, and to remove it if nobody claims it (after an hour once its
+// newest code has expired, after 24 hours whatever its codes;
+// supabase/migrations/20261216100000_sign_ups.sql).
 
 /**
  * - `created`: this call made the account and confirmed it.

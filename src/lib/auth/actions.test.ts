@@ -167,10 +167,13 @@ describe("verifyCode", () => {
   describe("when a new account's first sign-in finds no place left", () => {
     const refusedByDatabase = { status: 500, code: "unexpected_failure", message: "Database error granting user" };
 
-    it.each(["full", "closed"])("says Tuckaway isn't taking new accounts when the state is %s, as a refusal", async (state) => {
+    // The same answer comes for an account that already counts and meets a
+    // passing 500 meanwhile, so the words hold for both, and are no error.
+    it.each(["full", "closed"])("says Tuckaway couldn't sign you in when the state is %s, as plain info", async (state) => {
       mocks.signUpState.mockResolvedValue(state);
       mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: refusedByDatabase });
-      expect(await verify({ email: EMAIL, code: CODE })).toEqual({ refusal: NO_ROOM_AT_CODE_MESSAGE });
+      expect(await verify({ email: EMAIL, code: CODE })).toEqual({ info: NO_ROOM_AT_CODE_MESSAGE });
+      expect(NO_ROOM_AT_CODE_MESSAGE).toMatch(/^Tuckaway couldn't sign you in just now\. If you already have an account, /);
       expect(mocks.signUpState).toHaveBeenCalledOnce();
       expect(mocks.redirect).not.toHaveBeenCalled();
     });
@@ -199,7 +202,7 @@ describe("verifyCode", () => {
     ])("never asks the state for any other answer (%s %s)", async (status, code) => {
       mocks.signUpState.mockResolvedValue("full");
       mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status, code, message: "refused" } });
-      expect(await verify({ email: EMAIL, code: CODE })).not.toEqual({ refusal: NO_ROOM_AT_CODE_MESSAGE });
+      expect(await verify({ email: EMAIL, code: CODE })).not.toEqual({ info: NO_ROOM_AT_CODE_MESSAGE });
       expect(mocks.signUpState).not.toHaveBeenCalled();
     });
 

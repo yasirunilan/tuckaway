@@ -3,7 +3,10 @@ import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { CODE_LIFETIME_S } from "../../../scripts/hosted-auth.mjs";
+
 import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
+import { NO_ROOM_AT_CODE_MESSAGE, SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
 
 // Guards the local sign-in settings, which the hosted project is set up to mirror.
 const root = process.cwd();
@@ -21,6 +24,20 @@ function section(name: string): Record<string, string> {
     if (match) values[match[1]] = match[2].trim();
   }
   return values;
+}
+
+/**
+ * The text of the newest migration that defines all of `names`, so a later
+ * migration that replaces the functions is the one checked.
+ */
+function latestDefinitionOf(names: string[]): string {
+  const directory = join(root, "supabase/migrations");
+  const files = readdirSync(directory).filter((name) => name.endsWith(".sql")).sort().reverse();
+  for (const file of files) {
+    const text = readFileSync(join(directory, file), "utf8");
+    if (names.every((name) => text.includes(`function ${name}(`))) return text;
+  }
+  throw new Error(`No migration defines ${names.join(" and ")}`);
 }
 
 function sourceFiles(directory: string): string[] {
@@ -260,6 +277,23 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(Number(email.otp_expiry)).toBe(600);
     expect(Number(email.otp_expiry)).toBeGreaterThanOrEqual(300);
     expect(Number(email.otp_expiry)).toBeLessThanOrEqual(900);
+  });
+
+  // USE-106. The sweep of unclaimed sign-ups keeps one whose newest code is
+  // younger than a code's lifetime, and the create-account step's words name
+  // that lifetime, so all three move together, with what `pnpm hosted:auth`
+  // sends to the hosted project.
+  it("gives the sign-up sweep, the create-account step's words and the hosted script the same code lifetime", () => {
+    const minutes = Number(email.otp_expiry) / 60;
+    expect(Number.isInteger(minutes)).toBe(true);
+    expect(CODE_LIFETIME_S).toBe(Number(email.otp_expiry));
+    const sweep = latestDefinitionOf(["public.unclaimed_sign_ups", "public.remove_unclaimed_sign_up"]);
+    const intervals = [...sweep.matchAll(/recovery_sent_at < pg_catalog\.now\(\) - interval '([^']+)'/g)].map((match) => match[1]);
+    expect(intervals).toEqual([`${minutes} minutes`, `${minutes} minutes`]);
+    for (const words of [NO_ROOM_AT_CODE_MESSAGE, SIGN_UP_CODE_MESSAGE]) {
+      expect(words).toContain(`${minutes} minutes`);
+      expect(words.match(/\d+ minutes/g)).toEqual([`${minutes} minutes`]);
+    }
   });
 
   it("sends no new code to an address within a minute of the last, and never waits longer than a code lives", () => {

@@ -10,7 +10,7 @@ import { TextArea, TextField } from "./text-field";
 // the sign-in service being busy (USE-31), sits where an error goes but is no
 // verdict on what was typed: never red, never marked invalid.
 
-const draw = (props: { helper?: string; error?: string; notice?: string; refusal?: string; inputClassName?: string }) =>
+const draw = (props: { helper?: string; error?: string; notice?: string; refusal?: string; info?: string; inputClassName?: string }) =>
   renderToStaticMarkup(createElement(TextField, { id: "code", label: "10-digit code", value: "1234567890", onChange: () => {}, ...props }));
 
 const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
@@ -37,6 +37,20 @@ describe("TextField", () => {
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("border-danger");
     expect(html).toContain("border border-border-strong");
+  });
+
+  // USE-106: no room for a new account is no error, so it is drawn as the
+  // closed view's paragraph is: plain text, no icon, no colour.
+  it("shows info as plain text, with no icon and no colour, and leaves the field valid with its usual border", () => {
+    const html = draw({ info: "Tuckaway couldn't sign you in just now.", helper: "A helper" });
+    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="text-body-sm">Tuckaway couldn&#x27;t sign you in just now.</p></div>');
+    expect(html).toContain('aria-describedby="code-note"');
+    expect(html).not.toContain("<svg");
+    expect(html).not.toContain("danger");
+    expect(html).not.toContain("text-pending");
+    expect(html).not.toContain("aria-invalid");
+    expect(html).toContain("border border-border-strong");
+    expect(html).not.toContain("A helper");
   });
 
   it("shows an error in red, marks the field invalid, and puts the error before any notice", () => {

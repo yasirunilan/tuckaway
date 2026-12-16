@@ -78,8 +78,20 @@ describe("the sign-in page's line after Google", () => {
     expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
   });
 
+  // USE-106: as the email code step says it, and no error.
+  it("no room: an info icon, both lines, not in danger, text only", () => {
+    const html = draw("no_room");
+    expect(html).toContain('<div class="mt-6 flex items-start gap-2">');
+    expect(html).toContain('<p class="text-label font-medium">Tuckaway couldn&#x27;t sign you in just now.</p>');
+    expect(html).toContain(
+      '<p class="text-meta text-muted">If you already have an account, try again. If you&#x27;re new, Tuckaway isn&#x27;t taking new accounts at the moment.</p>',
+    );
+    expect(html).not.toContain("danger");
+    expect(html).not.toMatch(/<(a|button|form)\b/);
+  });
+
   it("hides every icon from screen readers", () => {
-    for (const notice of ["no_account", "cancelled", "failed"] as const) {
+    for (const notice of ["no_account", "cancelled", "failed", "no_room"] as const) {
       for (const svg of draw(notice).match(/<svg[^>]*>/g) ?? []) expect(svg).toContain('aria-hidden="true"');
     }
   });

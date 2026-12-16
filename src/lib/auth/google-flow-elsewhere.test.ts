@@ -33,7 +33,7 @@ vi.mock("@supabase/ssr", async (importOriginal) => ({
 
 const { finishGoogleSignIn, startGoogleSignIn } = await import("./google-flow");
 
-const settings = { supabaseUrl: SUPABASE, publishableKey: "k", cookieOptions: sessionCookieOptions(false), secure: false, enabled: true };
+const settings = { supabaseUrl: SUPABASE, publishableKey: "k", cookieOptions: sessionCookieOptions(false), secure: false, enabled: true, signUpState: async () => "open" };
 const start = () => startGoogleSignIn(new NextRequest("https://app.example.com/sign-in/google?next=%2Fsettings"), [], settings);
 
 beforeEach(() => {

@@ -59,7 +59,7 @@ export function CodeStep({
 
   const requestId = receivedAt;
   // An old code and its message never show beside a newly sent code.
-  const { code, error: codeError, notice: codeNotice, refusal: codeRefusal } = codeStepView(requestId, typed, verify);
+  const { code, error: codeError, notice: codeNotice, refusal: codeRefusal, info: codeInfo } = codeStepView(requestId, typed, verify);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
@@ -70,8 +70,8 @@ export function CodeStep({
     if (verify.error) codeField.current?.focus();
     // Busy is not about what was typed: nothing in the field needs changing,
     // and on a phone the keyboard would come back up over the notice. Nor is
-    // a stopped account (USE-116).
-    else if (verify.notice || verify.refusal) signInButton.current?.focus();
+    // a stopped account (USE-116), nor no room for a new one (USE-106).
+    else if (verify.notice || verify.refusal || verify.info) signInButton.current?.focus();
   }, [verify]);
 
   // Before the first tick the clock is unset, which counts as the full wait.
@@ -106,6 +106,7 @@ export function CodeStep({
           error={codeError}
           notice={codeNotice}
           refusal={codeRefusal}
+          info={codeInfo}
           value={code}
           // Spaces and invisible characters, typed or pasted, are dropped as
           // they arrive. No maxLength: a paste with a space at either end must

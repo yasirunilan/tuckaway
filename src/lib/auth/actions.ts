@@ -7,13 +7,13 @@ import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { checkCaller, type CallerRefusal } from "./caller";
+import { refusedForRoom } from "./no-room";
 import { isSameOrigin } from "./origin";
 import { appCodePathFor, safeNextPath, SIGN_IN_PATH, signInAgainPathFor } from "./routes";
 import { checkedSession, isAuthenticatorApp, listOwnFactors, renewAfterCodeCheck } from "./second-step-read";
 import { APP_CODE_WINDOW_MS, appCodeSchema, isSessionGone, NEAR_LIMIT_MS, readCheckError, RETRY_ONCE, signInAge, type VerifyAppCodeState } from "./second-step-state";
 import { requireUser } from "./session";
 import { sessionState } from "./session-ended";
-import { askSignUpState } from "./sign-up-flow";
 import { NO_ROOM_AT_CODE_MESSAGE } from "./sign-up-state";
 import {
   CODE_FORMAT_MESSAGE,
@@ -33,27 +33,6 @@ import {
 function field(formData: FormData, name: string): unknown {
   const value = formData.get(name);
   return typeof value === "string" ? value : undefined;
-}
-
-/** The sign-in service's answers that are about the code or the caller, never the database's refusal of a new account. */
-const KNOWN_CODE_ERRORS: ReadonlySet<string> = new Set(["over_request_rate_limit", BANNED_CODE, "otp_expired"]);
-
-/**
- * Whether a failed code check was the database turning away a new
- * account's first sign-in for lack of room (sign_up_claim, decision 136).
- * The sign-in service reports that only as a 500, so the state is asked,
- * as a visitor, and only then: never for any other answer. The database
- * refuses only at a right code's sign-in, so only whoever holds the inbox
- * can see this refusal (threat 37).
- */
-async function refusedForRoom(error: { status?: number; code?: string }): Promise<boolean> {
-  if (error.status !== 500 || (typeof error.code === "string" && KNOWN_CODE_ERRORS.has(error.code))) return false;
-  try {
-    const state = await askSignUpState();
-    return state === "full" || state === "closed";
-  } catch {
-    return false;
-  }
 }
 
 // Only an error code is logged. The address and the code never are.
@@ -82,8 +61,11 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
       // The owner stopped this account (USE-116). The service says so only for a right code.
       // Not an error on the code, which was right: the field is not marked wrong.
       if (error?.code === BANNED_CODE) return { refusal: STOPPED_ACCOUNT_MESSAGE };
-      // A right code, refused because the last place went after "Send code".
-      if (error && (await refusedForRoom(error))) return { refusal: NO_ROOM_AT_CODE_MESSAGE };
+      // Most likely a right code for a new account, refused because the last
+      // place went after "Send code"; possibly a passing failure for an
+      // account that already counts. The words hold for both, and are no
+      // error: the field is not marked wrong.
+      if (error && (await refusedForRoom(error))) return { info: NO_ROOM_AT_CODE_MESSAGE };
       return { error: WRONG_CODE_MESSAGE };
     }
     // Which level the account needs, asked with the new access token: the

@@ -15,7 +15,8 @@
 --     account, so the sign-up module never touches one (see below)
 --   * unclaimed_sign_ups and remove_unclaimed_sign_up: the scheduled run
 --     removes sign-ups nobody claimed within an hour, once their newest code
---     has expired
+--     has expired, and every one nobody claimed within 24 hours, whatever
+--     its codes
 --
 -- Why the cap is checked at the first sign-in and not when the account is
 -- made (QA and the architect, 16 December 2026). If making an account took
@@ -24,11 +25,10 @@
 -- unknown address turned the state to `full` and one for a known address
 -- left it `open` (threat 37). So no request changes the count, whatever
 -- the address, and the place is taken when whoever holds the inbox enters
--- the code. The price, put to the owner with the recommendation to accept
--- it, and built on that recommendation: when the last place goes between
--- someone's "Send code" and their code, they are turned away at the code
--- step. Their code is not used up, so it works for its 10 minutes if a
--- place opens.
+-- the code. The price, accepted by the owner on 16 December 2026 (USE-106,
+-- comment a29b761d): when the last place goes between someone's "Send
+-- code" and their code, they are turned away at the code step. Their code
+-- is not used up, so it works for its 10 minutes if a place opens.
 --
 -- How an account is made. The app's server makes it, in one module that
 -- holds the service key (src/lib/auth/sign-up.ts, CLAUDE.md rule 2): an
@@ -156,6 +156,11 @@ grant execute on function public.sign_up_state() to anon;
 --
 -- Locks: the sign-in service's row lock, then this advisory lock. A removal
 -- takes only the row lock, and `owner:create` neither, so there is no cycle.
+--
+-- No role is granted EXECUTE on it, the sign-in service's included: Postgres
+-- checks that privilege when a trigger is created, not when it fires, so a
+-- grant would gate nothing. The revokes are tidiness, not a guard; a trigger
+-- function cannot be called on its own anyway.
 -- ---------------------------------------------------------------------------
 create function private.sign_up_claim()
 returns trigger
@@ -175,7 +180,6 @@ begin
 end
 $$;
 revoke all on function private.sign_up_claim() from public, anon, authenticated, service_role;
-grant execute on function private.sign_up_claim() to supabase_auth_admin;
 
 create trigger sign_up_claim
   before update of last_sign_in_at on auth.users
@@ -216,17 +220,21 @@ revoke all on function public.sign_up_address_taken(text) from public, anon, aut
 grant execute on function public.sign_up_address_taken(text) to service_role;
 
 -- ---------------------------------------------------------------------------
--- unclaimed_sign_ups: the sign-ups nobody claimed within an hour
+-- unclaimed_sign_ups: the sign-ups nobody claimed
 --
--- Ids only, oldest first: sign-ups never signed in, more than an hour old,
--- and with no code that could still be used. The sign-in service stamps
--- recovery_sent_at with each code it sends, and a code lives 10 minutes
--- (supabase/config.toml, otp_expiry), so a sign-up whose holder pressed
--- "Send a new code" in the last 10 minutes is kept until that code expires.
--- The hour no longer frees a place (an unclaimed sign-up takes none); it
--- only limits how long a typed address is held. For the scheduled run
--- (src/lib/worker/sign-ups.ts), which removes them one at a time with
--- remove_unclaimed_sign_up.
+-- Ids only, oldest first: sign-ups never signed in, and either more than an
+-- hour old with no code that could still be used, or more than 24 hours old
+-- whatever their codes. The sign-in service stamps recovery_sent_at with
+-- each code it sends, and a code lives 10 minutes (supabase/config.toml,
+-- otp_expiry; src/lib/auth/config.test.ts holds the two together), so a
+-- sign-up whose holder pressed "Send a new code" in the last 10 minutes is
+-- kept until that code expires. Anyone can ask for a code for any address,
+-- so without the 24 hours a stranger asking every 9 minutes would keep a
+-- typed address held for ever; past it, a code that is still live goes with
+-- the account. The hours no longer free a place (an unclaimed sign-up takes
+-- none); they only limit how long a typed address is held. For the
+-- scheduled run (src/lib/worker/sign-ups.ts), which removes them one at a
+-- time with remove_unclaimed_sign_up.
 -- ---------------------------------------------------------------------------
 create function public.unclaimed_sign_ups(p_limit integer)
 returns setof uuid
@@ -244,8 +252,9 @@ begin
       from auth.users u
      where u.raw_user_meta_data ? 'tuckaway_sign_up'
        and u.last_sign_in_at is null
-       and u.created_at < pg_catalog.now() - interval '1 hour'
-       and (u.recovery_sent_at is null or u.recovery_sent_at < pg_catalog.now() - interval '10 minutes')
+       and (u.created_at < pg_catalog.now() - interval '24 hours'
+            or (u.created_at < pg_catalog.now() - interval '1 hour'
+                and (u.recovery_sent_at is null or u.recovery_sent_at < pg_catalog.now() - interval '10 minutes')))
      order by u.created_at, u.id
      limit p_limit;
 end
@@ -261,9 +270,10 @@ grant execute on function public.unclaimed_sign_ups(integer) to service_role;
 -- sign-in in progress holds the row lock, so the removal waits for it: if it
 -- commits, last_sign_in_at is set, the row no longer matches, and nothing is
 -- deleted. Without `for update` the delete would wait on the same lock and
--- then delete the account just claimed. (A code that can still be used
--- keeps the account out of reach anyway, by recovery_sent_at; the lock is
--- what holds if that clock and the sign-in service's ever disagree.) The sign-in
+-- then delete the account just claimed. (Within its first 24 hours, a code
+-- that can still be used keeps the account out of reach anyway, by
+-- recovery_sent_at; after them, and if that clock and the sign-in service's
+-- ever disagree, the lock is what holds.) The sign-in
 -- service's own rows (identities, sessions, factors) and every app table go
 -- with the account (on delete cascade). True when it deleted the account.
 -- ---------------------------------------------------------------------------
@@ -284,8 +294,9 @@ begin
    where u.id = p_user_id
      and u.raw_user_meta_data ? 'tuckaway_sign_up'
      and u.last_sign_in_at is null
-     and u.created_at < pg_catalog.now() - interval '1 hour'
-     and (u.recovery_sent_at is null or u.recovery_sent_at < pg_catalog.now() - interval '10 minutes')
+     and (u.created_at < pg_catalog.now() - interval '24 hours'
+          or (u.created_at < pg_catalog.now() - interval '1 hour'
+              and (u.recovery_sent_at is null or u.recovery_sent_at < pg_catalog.now() - interval '10 minutes')))
    for update;
   if v_id is null then
     return false;

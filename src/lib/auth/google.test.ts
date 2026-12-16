@@ -31,10 +31,15 @@ describe("the notices after Google", () => {
       },
       // docs/DESIGN.md, "Limits", section 8 (USE-116).
       stopped: { first: "This account can't sign in.", second: "If you think this is a mistake, ask whoever runs this Tuckaway." },
+      // USE-106: true for a new account at the cap and for one that already counts. Awaiting the designer's words.
+      no_room: {
+        first: "Tuckaway couldn't sign you in just now.",
+        second: "If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts at the moment.",
+      },
     });
   });
 
-  it.each(["no_account", "cancelled", "failed", "stopped"])("reads %s from the address", (value) => {
+  it.each(["no_account", "cancelled", "failed", "stopped", "no_room"])("reads %s from the address", (value) => {
     expect(googleNoticeOf(value)).toBe(value);
   });
 

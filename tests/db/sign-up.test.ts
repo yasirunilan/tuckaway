@@ -523,15 +523,17 @@ describe("the cap, checked at a sign-up's first sign-in", () => {
     expect((await sql`select 1 from auth.users where id = ${claiming.id}`).length).toBe(1);
   });
 
-  it("is run by the sign-in service only, and the old trigger is gone", async () => {
+  // Tidiness, not a guard: Postgres checks EXECUTE on a trigger function when
+  // the trigger is created, not when it fires, and a trigger function cannot
+  // be called on its own. The sign-in service holds no grant either, and the
+  // first sign-ins above still run the trigger.
+  it("is granted to no role", async () => {
     const [row] = await sql`
       select has_function_privilege('anon', 'private.sign_up_claim()', 'execute') as anon,
              has_function_privilege('authenticated', 'private.sign_up_claim()', 'execute') as authenticated,
              has_function_privilege('service_role', 'private.sign_up_claim()', 'execute') as service_role,
-             has_function_privilege('supabase_auth_admin', 'private.sign_up_claim()', 'execute') as auth_admin,
-             to_regprocedure('private.sign_up_room()') is null as room_function_gone,
-             not exists (select 1 from pg_trigger where tgname = 'sign_up_room') as room_trigger_gone`;
-    expect({ ...row }).toEqual({ anon: false, authenticated: false, service_role: false, auth_admin: true, room_function_gone: true, room_trigger_gone: true });
+             has_function_privilege('supabase_auth_admin', 'private.sign_up_claim()', 'execute') as auth_admin`;
+    expect({ ...row }).toEqual({ anon: false, authenticated: false, service_role: false, auth_admin: false });
   });
 });
 
@@ -602,6 +604,30 @@ describe("sign-ups nobody claimed", () => {
     expect((await admin.rpc("unclaimed_sign_ups", { p_limit: 50 })).data).toContain(pressed.id);
     expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: pressed.id })).data).toBe(true);
     expect((await sql`select 1 from auth.users where id = ${pressed.id}`).length).toBe(0);
+  });
+
+  // Anyone can ask for a code for any address, so asking every 9 minutes
+  // would keep a sign-up's newest code live for ever. Past 24 hours it goes,
+  // whatever its codes; before them, a live code keeps it.
+  it("removes one nobody claimed within 24 hours even while a code is live, and keeps a younger one with a live code", async () => {
+    const day = await madeSignUp("signup-day-old");
+    const younger = await madeSignUp("signup-under-a-day");
+    await age(day.id, 24 * 60 + 1);
+    await age(younger.id, 24 * 60 - 1);
+    await sql`update auth.users set recovery_sent_at = now() where id in ${sql([day.id, younger.id])}`;
+    const listed = (await admin.rpc("unclaimed_sign_ups", { p_limit: 50 })).data as string[];
+    expect(listed).toContain(day.id);
+    expect(listed).not.toContain(younger.id);
+    expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: younger.id })).data).toBe(false);
+    expect((await sql`select 1 from auth.users where id = ${younger.id}`).length).toBe(1);
+    expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: day.id })).data).toBe(true);
+    expect((await sql`select 1 from auth.users where id = ${day.id}`).length).toBe(0);
+    // A claimed account, or one with an item, is kept at any age.
+    for (const name of ["claimed", "with_item"]) {
+      await age(ids[name], 48 * 60);
+      expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: ids[name] })).data, name).toBe(false);
+      await age(ids[name], 61);
+    }
   });
 
   it("removes it, keeps every other one, and checks again under the lock", async () => {

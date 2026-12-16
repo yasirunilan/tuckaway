@@ -30,6 +30,8 @@ const LINES: Record<Exclude<SignInNotice, null>, Line> = {
   failed: { ...GOOGLE_NOTICES.failed, icon: "error" },
   // In the step's error slot, as the code step shows it (docs/DESIGN.md, "Limits", section 8).
   stopped: { ...GOOGLE_NOTICES.stopped, icon: "error" },
+  // Not an error: as the email code step shows it (USE-106).
+  no_room: { ...GOOGLE_NOTICES.no_room, icon: "info" },
 };
 
 // While sign-ups are open (USE-106), "no account" also points to the

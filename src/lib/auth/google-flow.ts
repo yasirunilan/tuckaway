@@ -16,6 +16,7 @@ import {
   noticeForCallbackError,
   verifierCookieName,
 } from "./google";
+import { refusedForRoom } from "./no-room";
 import { appCodePathFor, safeNextPath, signInPathFor } from "./routes";
 
 /** The setting that shows "Continue with Google" and opens its two steps. */
@@ -69,6 +70,9 @@ export type GoogleFlowSettings = {
   /** Tests only: Supabase's endpoints, mocked. */
   fetch?: typeof fetch;
 };
+
+/** The callback's settings: those of the start step, and how to ask `public.sign_up_state()`, as a visitor, after a 500 only (no-room.ts). It may throw. */
+export type GoogleCallbackSettings = GoogleFlowSettings & { signUpState: () => Promise<unknown> };
 
 // Only an error code is logged: never the address, the one-time code, a
 // token, or any text Google or Supabase wrote.
@@ -220,7 +224,7 @@ export async function startGoogleSignIn(request: NextRequest, cookies: Cookie[],
  * to the app-code step first for an account with an authenticator app.
  * Every outcome clears the verifier and the after-sign-in cookie.
  */
-export async function finishGoogleSignIn(request: NextRequest, cookies: Cookie[], settings: GoogleFlowSettings): Promise<NextResponse> {
+export async function finishGoogleSignIn(request: NextRequest, cookies: Cookie[], settings: GoogleCallbackSettings): Promise<NextResponse> {
   const base = baseName(settings);
   const after = afterSignInCookie(settings.secure);
   const next = safeNextPath(cookies.find(({ name }) => name === after.name)?.value);
@@ -243,7 +247,7 @@ export async function finishGoogleSignIn(request: NextRequest, cookies: Cookie[]
     // allowance that every visitor's session refresh shares (threat 201).
     to = googleNoticePath(next, "failed");
   } else {
-    to = await exchange(client(settings, cookies, pending), code.data, next);
+    to = await exchange(client(settings, cookies, pending), code.data, next, settings.signUpState);
   }
 
   const response = redirect(to);
@@ -271,13 +275,17 @@ export async function finishGoogleSignIn(request: NextRequest, cookies: Cookie[]
   return response;
 }
 
-async function exchange(supabase: ReturnType<typeof client>, code: string, next: string): Promise<string> {
+async function exchange(supabase: ReturnType<typeof client>, code: string, next: string, signUpState: () => Promise<unknown>): Promise<string> {
   try {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (error || !data.session) {
       logFailure("Google sign-in", error ?? { code: "no_session" });
       // The owner stopped this account (USE-116).
-      return googleNoticePath(next, error?.code === "user_banned" ? "stopped" : "failed");
+      if (error?.code === "user_banned") return googleNoticePath(next, "stopped");
+      // A new account's first sign-in with no place left, as at the email
+      // code step (USE-106, decision 136).
+      if (error && (await refusedForRoom(error, signUpState))) return googleNoticePath(next, "no_room");
+      return googleNoticePath(next, "failed");
     }
     // Which level the account needs, asked with the new access token, as
     // after an email code (verifyCode in actions.ts). If it cannot say, the
