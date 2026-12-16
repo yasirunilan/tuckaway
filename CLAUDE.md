@@ -20,6 +20,7 @@ A private, open-source "save it now, find it later" app. Read `README.md` for se
 5. No secrets, personal data or item content in the repository or in logs.
 6. This is an independent implementation. Do not read or copy code, text or assets from other bookmarking or read-later products.
 7. No features that read, import or log chat messages.
+8. Saved content is stored only sealed with its account's key: no readable content column, no unsealed file and no unscrambled vector. A new content column is a `bytea` `<name>_sealed` with a shape check.
 
 ## Commands
 
