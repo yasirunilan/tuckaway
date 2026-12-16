@@ -180,8 +180,10 @@ describe("sealed pictures on the built app (USE-140)", () => {
     expect(one(reply, "cache-control")).toBe("private, no-store");
     expect(JSON.parse(reply.body.toString())).toEqual({ error: "unreadable", message: "This image can't be read." });
     expect(reply.body.includes(PNG.subarray(0, 8))).toBe(false);
-    // Its server log line names the item and a fixed code only.
-    expect(readFileSync(app.log, "utf8")).toContain(JSON.stringify({ source: "content", event: "unreadable", itemId: other.imageItemId, code: "unreadable" }));
+    // The content line goes to stdout, which start-app.ts does not keep; its
+    // shape is tested in src/lib/items/image-handler.test.ts. The server's
+    // error output holds no error from opening.
+    expect(readFileSync(app.log, "utf8")).not.toMatch(/SealedValueError|EnvelopeError|sealed (content|value)/);
   });
 });
 
