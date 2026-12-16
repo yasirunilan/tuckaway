@@ -48,8 +48,17 @@ export const SHARE_TARGET_PATH = "/share-target";
  */
 export const GOOGLE_START_PATH = "/sign-in/google";
 export const GOOGLE_CALLBACK_PATH = "/sign-in/google/callback";
+/**
+ * The create-account step (USE-106): reached signed out, so public, matched
+ * exactly like the sign-in page. Under `/sign-in`, so the deployment's rate
+ * rule on POSTs to paths starting `/sign-in` covers it, and a path of its own
+ * that only sign-ups POST to, for the bot check (USE-103). Its server
+ * function checks its caller itself (src/lib/auth/sign-up-flow.ts).
+ */
+export const SIGN_UP_PATH = "/sign-in/create";
 export const PUBLIC_PATHS: readonly string[] = [
   SIGN_IN_PATH,
+  SIGN_UP_PATH,
   GOOGLE_START_PATH,
   GOOGLE_CALLBACK_PATH,
   WORKER_RUN_PATH,
@@ -188,6 +197,11 @@ export function signInPathFor(next: string): string {
  */
 export const SIGN_IN_AGAIN_PARAM = "again";
 
+/** The create-account step, leading back to `next` (already checked with safeNextPath). It never carries an address. */
+export function signUpPathFor(next: string): string {
+  return next === "/" ? SIGN_UP_PATH : `${SIGN_UP_PATH}?next=${encodeURIComponent(next)}`;
+}
+
 /** The email step after "Sign in again" and its kin: leading back to `next`, with the email field focused. */
 export function signInAgainPathFor(next: string): string {
   const path = signInPathFor(next);
@@ -218,9 +232,9 @@ export function decideRoute(pathname: string, session: SessionKind, search = "")
     return { action: "redirect", to: session === "complete" ? nextOf(search) : signInPathFor(nextOf(search)) };
   }
   if (isPublicPath(pathname)) {
-    // Only the sign-in page is pointless with a session. A public endpoint
-    // answers the same whoever calls it.
-    if (page !== SIGN_IN_PATH || session === "none") return { action: "continue" };
+    // Only the sign-in page and the create-account step are pointless with a
+    // session. A public endpoint answers the same whoever calls it.
+    if ((page !== SIGN_IN_PATH && page !== SIGN_UP_PATH) || session === "none") return { action: "continue" };
     return { action: "redirect", to: session === "complete" ? "/" : appCodePathFor(nextOf(search)) };
   }
   // No route can have an address that cannot be decoded. A signed-in caller

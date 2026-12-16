@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { APP_CODE_PATH, appCodePathFor, decideRoute, GOOGLE_CALLBACK_PATH, GOOGLE_START_PATH, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, signInAgainPathFor, signInPathFor, trailingSlashTarget } from "./routes";
+import { APP_CODE_PATH, appCodePathFor, decideRoute, GOOGLE_CALLBACK_PATH, GOOGLE_START_PATH, PUBLIC_PATHS, safeNextPath, SIGN_IN_PATH, signInAgainPathFor, signInPathFor, signUpPathFor, trailingSlashTarget } from "./routes";
 
 describe("safeNextPath", () => {
   it.each([
@@ -116,6 +116,25 @@ describe("decideRoute", () => {
     expect(decideRoute("/sign-in", "complete")).toEqual({ action: "redirect", to: "/" });
   });
 
+  // USE-106: the create-account step, reached signed out like the sign-in page.
+  it("lets a signed-out visitor open the create-account step, and sends a session away from it as from sign-in", () => {
+    expect(decideRoute("/sign-in/create", "none")).toEqual({ action: "continue" });
+    expect(decideRoute("/sign-in/create/", "none")).toEqual({ action: "continue" });
+    expect(decideRoute("/sign-in/create", "none", "?next=%2Fshare")).toEqual({ action: "continue" });
+    expect(decideRoute("/sign-in/create", "complete")).toEqual({ action: "redirect", to: "/" });
+    expect(decideRoute("/sign-in/create", "email_code", "?next=%2Fsettings")).toEqual({ action: "redirect", to: `${APP_CODE_PATH}?next=%2Fsettings` });
+  });
+
+  it.each(["/sign-in/create/x", "/sign-in/created", "/sign-in/creat", "/x/sign-in/create"])("does not treat %s as public", (path) => {
+    expect(decideRoute(path, "none").action).toBe("redirect");
+  });
+
+  it("builds the create-account address with next kept and nothing else", () => {
+    expect(signUpPathFor("/")).toBe("/sign-in/create");
+    expect(signUpPathFor("/share?id=x")).toBe("/sign-in/create?next=%2Fshare%3Fid%3Dx");
+    expect(safeNextPath("/sign-in/create")).toBe("/");
+  });
+
   it.each(["/sign-in-extra", "/sign-in/extra", "/sign-inn", "/x/sign-in"])(
     "does not treat %s as public",
     (path) => {
@@ -180,9 +199,11 @@ describe("decideRoute", () => {
   // saves nothing, so a signed-out share is not replayed to the sign-in page.
   // Changed with USE-119: the two steps of "Continue with Google", which are
   // reached signed out.
-  it("lists exactly the sign-in page, Google's start and return, the worker trigger, the two capture endpoints and the share target's fallback as public", () => {
+  // Changed with USE-106: the create-account step, reached signed out.
+  it("lists exactly the sign-in page, the create-account step, Google's start and return, the worker trigger, the two capture endpoints and the share target's fallback as public", () => {
     expect(PUBLIC_PATHS).toEqual([
       "/sign-in",
+      "/sign-in/create",
       "/sign-in/google",
       "/sign-in/google/callback",
       "/api/worker/run",

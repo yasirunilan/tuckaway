@@ -111,13 +111,17 @@ describe("the checks on a payload", () => {
     ]);
   });
 
-  it.each([300, 600, 900])("accepts a code lifetime of %i seconds", (lifetime) => {
-    expect(payloadProblems({ ...good, mailer_otp_exp: lifetime })).toEqual([]);
+  it("accepts a code lifetime of 600 seconds", () => {
+    expect(payloadProblems({ ...good, mailer_otp_exp: 600 })).toEqual([]);
   });
 
-  // 3600 was the lifetime of decision 74, which USE-119 replaced.
-  it.each([0, 299, 901, 3600, 600.5, Number.NaN])("refuses a code lifetime of %s seconds", (lifetime) => {
-    expect(payloadProblems({ ...good, mailer_otp_exp: lifetime })).toContain("mailer_otp_exp must be 300 to 900 seconds (threat 35).");
+  // 3600 was the lifetime of decision 74, which USE-119 replaced. 300 and
+  // 900 were within USE-119's bounds, until USE-106's sweep of unclaimed
+  // sign-ups and its code step's words counted on exactly 10 minutes.
+  it.each([0, 299, 300, 599, 601, 900, 901, 3600, 600.5, "600", Number.NaN])("refuses a code lifetime of %s seconds", (lifetime) => {
+    expect(payloadProblems({ ...good, mailer_otp_exp: lifetime })).toContain(
+      "mailer_otp_exp must be 600 seconds, the lifetime the sign-up sweep and the code step count on (threat 35).",
+    );
   });
 
   it.each([60, 300, 600])("accepts an interval of %i seconds for a code that lives 600", (interval) => {

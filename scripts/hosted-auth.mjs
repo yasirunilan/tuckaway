@@ -85,19 +85,26 @@ const CODE = "{{ .Token }}";
 // What would put a link, or something that becomes one, into an email.
 const LINK_MARKERS = ["href", "http", "ConfirmationURL", "TokenHash", "RedirectTo", "SiteURL"];
 
-// The code settings the threat model allows (USE-119). A code lives 5 to 15
-// minutes: long enough for a slow email, short enough that one left unused
-// stops working soon (threat 35). The interval is at least a minute, so a
-// stranger replaces a code at most once a minute, and never longer than a
-// code lives, so nobody waits for a code that has already expired (threat
-// 36). The hourly allowance is at most the mail provider's 100 a day.
-const CODE_LIFETIME = { min: 300, max: 900 };
+// The code settings the threat model allows (USE-119). A code lives exactly
+// 10 minutes: long enough for a slow email, short enough that one left
+// unused stops working soon (threat 35). Exactly, not a range, because the
+// sweep of unclaimed sign-ups and the code step's words count on it (USE-106,
+// supabase/migrations/20261216100000_sign_ups.sql; src/lib/auth/config.test.ts
+// holds them together). The interval is at least a minute, so a stranger
+// replaces a code at most once a minute, and never longer than a code lives,
+// so nobody waits for a code that has already expired (threat 36). The
+// hourly allowance is at most the mail provider's 100 a day.
+export const CODE_LIFETIME_S = 600;
 const MIN_INTERVAL = 60;
 const MAX_EMAILS_AN_HOUR = 100;
 
 // Values the script does not set but the README's table asks for. Shown next
 // to what the project holds, so a dashboard setting that was missed stands out.
 const DASHBOARD = [
+  // Stays on for good, also once sign-ups open (USE-106, decision 135): the
+  // app's server makes every new account after its own checks, and the
+  // account API works with this on. Off, anyone holding the public key could
+  // make an account past the app's switch, bot check and cap.
   ["disable_signup", true],
   ["external_anonymous_users_enabled", false],
   ["external_email_enabled", true],
@@ -213,8 +220,8 @@ export function payloadProblems(payload) {
   const problems = [];
   if (payload.mailer_otp_length !== 10) problems.push("mailer_otp_length must be 10, the length the sign-in screen asks for (threat 147).");
   const lifetime = payload.mailer_otp_exp;
-  if (!Number.isInteger(lifetime) || lifetime < CODE_LIFETIME.min || lifetime > CODE_LIFETIME.max) {
-    problems.push(`mailer_otp_exp must be ${CODE_LIFETIME.min} to ${CODE_LIFETIME.max} seconds (threat 35).`);
+  if (lifetime !== CODE_LIFETIME_S) {
+    problems.push(`mailer_otp_exp must be ${CODE_LIFETIME_S} seconds, the lifetime the sign-up sweep and the code step count on (threat 35).`);
   }
   const interval = payload.smtp_max_frequency;
   if (!Number.isInteger(interval) || interval < MIN_INTERVAL || !(interval <= lifetime)) {

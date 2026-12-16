@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
@@ -16,6 +16,9 @@ import { SignInForm } from "./sign-in-form";
 const auth = vi.hoisted(() => ({ requestCode: vi.fn(), verifyCode: vi.fn() }));
 vi.mock("@/lib/auth/request-code", () => ({ requestCode: auth.requestCode }));
 vi.mock("@/lib/auth/actions", () => ({ verifyCode: auth.verifyCode }));
+vi.mock("next/link", () => ({
+  default: ({ href, className, children }: { href: string; className?: string; children?: ReactNode }) => createElement("a", { href, className }, children),
+}));
 // The Google button's font is made by Next.js's compiler, which tests do not run.
 vi.mock("next/font/google", () => ({ Google_Sans: () => ({ variable: "google-sans-variable", className: "google-sans" }) }));
 
@@ -83,5 +86,43 @@ describe("the sign-in form, waiting to send a new code", () => {
     expect((resend as HTMLButtonElement).disabled).toBe(true);
     expect(resend.className.split(/\s+/)).toContain("tabular-nums");
     expect(screen.getByRole("status").textContent).toBe("");
+  });
+});
+
+// USE-106: one line leads to the create-account step, only while sign-ups
+// are open. It keeps next and never carries the typed address.
+describe("the sign-in form, the way to create an account", () => {
+  it("is not there while sign-ups are closed, on either step", async () => {
+    auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/" }));
+    expect(screen.queryByText("New to Tuckaway?")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
+    expect(screen.getByText("Private by default. Nobody else using Tuckaway can see what you save.")).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("textbox", { name: "10-digit code" });
+    expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
+  });
+
+  it("is a link after Send code while they are open, and again on the code step, with next and without the address", async () => {
+    auth.requestCode.mockResolvedValue({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/share?id=x", signUps: true }));
+    const link = screen.getByRole("link", { name: "Create an account" });
+    expect(link.getAttribute("href")).toBe("/sign-in/create?next=%2Fshare%3Fid%3Dx");
+    expect(link.parentElement?.textContent).toBe("New to Tuckaway?Create an account");
+    // After Send code in the tab order.
+    const send = screen.getByRole("button", { name: "Send code" });
+    expect(send.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    await user.click(send);
+    await screen.findByRole("textbox", { name: "10-digit code" });
+    const again = screen.getByRole("link", { name: "Create an account" });
+    expect(again.getAttribute("href")).toBe("/sign-in/create?next=%2Fshare%3Fid%3Dx");
+    expect(again.getAttribute("href")).not.toContain("example");
+    const resend = screen.getByRole("button", { name: /^Send a new code/ });
+    expect(resend.compareDocumentPosition(again) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

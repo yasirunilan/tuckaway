@@ -41,6 +41,8 @@ describe("startWorkerRun", () => {
       const deps = await start({ sweepOrphans: true });
       expect(deps.orphans).toBeDefined();
       expect(deps.orphans).toBe(deps.queue);
+      // USE-106: unclaimed sign-ups are removed on the same scheduled runs only.
+      expect(deps.signUps).toBe(deps.queue);
     });
 
     it.each([
@@ -50,6 +52,7 @@ describe("startWorkerRun", () => {
     ])("is left out with %s, while the clean-up and embed-only lanes stay on", async (_name, options) => {
       const deps = await start(options);
       expect(deps.orphans).toBeUndefined();
+      expect(deps.signUps).toBeUndefined();
       expect(deps.cleanups).toBe(deps.queue);
       expect(deps.embedOnly).toBe(deps.queue);
     });

@@ -10,7 +10,8 @@ import { createRunState, enrichers as defaultEnrichers, INPUT_TYPES, processJob,
 import type { EnricherRegistry } from "./enrichers/types";
 import type { WorkerLogger } from "./log";
 import { runOrphanLane } from "./orphans";
-import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, type OrphanQueue, type Queue } from "./queue";
+import { MAX_SKIPPED_JOBS, type ClaimedJob, type CleanupQueue, type EmbedQueue, type OrphanQueue, type Queue, type SignUpQueue } from "./queue";
+import { runSignUpLane } from "./sign-ups";
 
 /**
  * Fixed time limits. They depend on each other:
@@ -160,6 +161,12 @@ export type WorkerDeps = {
    * import check never sweep, and neither does a test that leaves it out.
    */
   orphans?: OrphanQueue;
+  /**
+   * The removal of sign-ups nobody claimed within an hour (USE-106): given,
+   * the run removes them after the sweep of unconfirmed uploads. Only the
+   * secret-protected worker route gives it (start.ts), as for the sweep.
+   */
+  signUps?: SignUpQueue;
 };
 
 /**
@@ -170,6 +177,7 @@ export type WorkerDeps = {
  * later or failed for good), or whose outcome could not be recorded.
  * `orphansRemoved`: unconfirmed uploads the sweep removed (USE-28).
  * `orphansNotRemoved`: ones it sent to storage that were not removed.
+ * `signUpsRemoved`: sign-ups nobody claimed within an hour, removed (USE-106).
  */
 export type WorkerCounts = {
   claimed: number;
@@ -183,6 +191,7 @@ export type WorkerCounts = {
   cleanupFailed: number;
   orphansRemoved: number;
   orphansNotRemoved: number;
+  signUpsRemoved: number;
 };
 
 export type WorkerResult = WorkerCounts & {
@@ -234,7 +243,7 @@ const EMBED_COUNTED: Record<EmbedJobOutcome, keyof WorkerCounts> = {
  */
 export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions> = {}): Promise<WorkerResult> {
   const settings = { ...DEFAULT_WORKER_OPTIONS, ...options };
-  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 };
+  const counts: WorkerCounts = { claimed: 0, done: 0, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0, signUpsRemoved: 0 };
   const started = deps.now();
   // Whether the run still starts work: the rounds and the clean-up lane stop
   // claiming at the same moment.
@@ -249,7 +258,11 @@ export async function runWorker(deps: WorkerDeps, options: Partial<WorkerOptions
   // whatever the AI's state, and it stops starting steps when the window
   // closes. It spends nothing, so the held-import and ceiling skip lists do
   // not apply to it.
-  const sweep = deps.orphans ? runOrphanLane({ queue: deps.orphans, log: deps.log, now: deps.now }, { open }, counts) : Promise.resolve();
+  // Unclaimed sign-ups (USE-106) follow the sweep, under the same rules.
+  const signUps = deps.signUps;
+  const sweep = (deps.orphans ? runOrphanLane({ queue: deps.orphans, log: deps.log, now: deps.now }, { open }, counts) : Promise.resolve()).then(() =>
+    signUps ? runSignUpLane({ queue: signUps, log: deps.log, now: deps.now }, { open }, counts) : undefined,
+  );
   const finish = async (status: WorkerResult["status"]): Promise<WorkerResult> => {
     await Promise.all([lane, sweep]);
     deps.log({ event: "run_finished", outcome: status, ms: deps.now() - started });

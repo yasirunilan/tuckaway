@@ -13,8 +13,12 @@ import { GOOGLE_CALLBACK_PATH, GOOGLE_START_PATH, signInPathFor } from "./routes
  * - `cancelled`: the person said no on Google's screen.
  * - `failed`: anything else, including an address that cannot use Google
  *   (the database refuses it, and Supabase reports only a generic failure).
+ * - `stopped`: the owner stopped the account (USE-116).
+ * - `no_room`: a 500 while sign-ups are full or closed, most likely a new
+ *   account's first sign-in with no place left (USE-106, as the email code
+ *   step's NO_ROOM_AT_CODE_MESSAGE).
  */
-export type GoogleNotice = "no_account" | "cancelled" | "failed" | "stopped";
+export type GoogleNotice = "no_account" | "cancelled" | "failed" | "stopped" | "no_room";
 
 /** The query parameter on the sign-in page that names the notice. */
 export const GOOGLE_NOTICE_PARAM = "google";
@@ -37,6 +41,12 @@ export const GOOGLE_NOTICES: Record<GoogleNotice, { first: string; second: strin
   stopped: {
     first: "This account can't sign in.",
     second: "If you think this is a mistake, ask whoever runs this Tuckaway.",
+  },
+  // USE-106. True for a new account turned away at the cap and for one that
+  // already counts and met a passing failure. The designer's words, 16 December 2026.
+  no_room: {
+    first: "Tuckaway couldn't sign you in just now.",
+    second: "If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts right now.",
   },
 };
 

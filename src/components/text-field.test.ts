@@ -4,13 +4,14 @@ import { describe, expect, it } from "vitest";
 
 import { classesOf, sideInset, TEXT_FIELD_INSET } from "../../tests/side-inset";
 
+import { InfoIcon } from "./icons";
 import { TextArea, TextField } from "./text-field";
 
 // The field's three messages (docs/DESIGN.md, Text field). A notice, such as
 // the sign-in service being busy (USE-31), sits where an error goes but is no
 // verdict on what was typed: never red, never marked invalid.
 
-const draw = (props: { helper?: string; error?: string; notice?: string; refusal?: string; inputClassName?: string }) =>
+const draw = (props: { helper?: string; error?: string; notice?: string; refusal?: string; info?: string; inputClassName?: string }) =>
   renderToStaticMarkup(createElement(TextField, { id: "code", label: "10-digit code", value: "1234567890", onChange: () => {}, ...props }));
 
 const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
@@ -37,6 +38,24 @@ describe("TextField", () => {
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("border-danger");
     expect(html).toContain("border border-border-strong");
+  });
+
+  // USE-106: no room for a new account is no error, but it is the answer to
+  // "Continue", so it is drawn as a notice is: an icon and `label` text, here
+  // the info icon in the text colour (the designer, 16 December 2026).
+  it("shows info with the info icon in the text colour, and leaves the field valid with its usual border", () => {
+    const html = draw({ info: "Tuckaway couldn't sign you in just now.", helper: "A helper" });
+    expect(html).toContain(
+      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(InfoIcon, { className: "mt-0.5" }))}<span>Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
+    );
+    // 16px, and hidden from screen readers: the words carry the meaning.
+    expect(html).toMatch(/<svg width="16" height="16" [^>]*aria-hidden="true"/);
+    expect(html).toContain('aria-describedby="code-note"');
+    expect(html).not.toContain("danger");
+    expect(html).not.toContain("text-pending");
+    expect(html).not.toContain("aria-invalid");
+    expect(html).toContain("border border-border-strong");
+    expect(html).not.toContain("A helper");
   });
 
   it("shows an error in red, marks the field invalid, and puts the error before any notice", () => {

@@ -327,7 +327,9 @@ export class QueueError extends Error {
       | "remove_file"
       | "orphan_owners"
       | "list_orphans"
-      | "remove_orphans",
+      | "remove_orphans"
+      | "unclaimed_sign_ups"
+      | "remove_sign_up",
   ) {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
@@ -490,6 +492,18 @@ export type OrphanQueue = {
   removeFiles(owner: FileOwner, paths: readonly string[]): Promise<{ removed: number; refused: number }>;
 };
 
+/**
+ * The removal of sign-ups nobody claimed within an hour (USE-106). The
+ * database lists them and checks each again before it deletes; every
+ * removal names one account.
+ */
+export type SignUpQueue = {
+  /** Up to `limit` (1 to 50) unclaimed sign-ups, oldest first. Ids only. Throws `QueueError`. */
+  unclaimedSignUps(limit: number): Promise<string[]>;
+  /** Removes the one account if it is still an unclaimed sign-up with no items. True when it was removed. Throws `QueueError`. */
+  removeUnclaimedSignUp(userId: string): Promise<boolean>;
+};
+
 /** The one bucket that holds saved images. */
 const BUCKET = "items";
 
@@ -562,7 +576,7 @@ export function createQueue(
     fileTimeoutMs = DEFAULT_FILE_TIMEOUT_MS,
     orphanRemoveTimeoutMs = DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
   }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number } = {},
-): Queue & CleanupQueue & EmbedQueue & OrphanQueue {
+): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue {
   /** `Queue.accountKey`, below. */
   async function accountKey(job: ClaimedJob): Promise<AccountKey> {
     // A wrong main key makes nothing, and asks the database nothing.
@@ -1010,6 +1024,21 @@ export function createQueue(
         if (error || !rows.success) throw new QueueError("remove_orphans");
         return { removed: Math.min(rows.data.length, allowed.length), refused };
       });
+    },
+
+    // --- Sign-ups nobody claimed (USE-106) -------------------------------
+
+    async unclaimedSignUps(limit) {
+      const { data, error } = await bounded("unclaimed_sign_ups", timeoutMs, (signal) => client.rpc("unclaimed_sign_ups", { p_limit: limit }).abortSignal(signal));
+      const rows = z.array(z.uuid()).safeParse(data);
+      if (error || !rows.success) throw new QueueError("unclaimed_sign_ups");
+      return rows.data;
+    },
+
+    async removeUnclaimedSignUp(userId) {
+      const { data, error } = await bounded("remove_sign_up", timeoutMs, (signal) => client.rpc("remove_unclaimed_sign_up", { p_user_id: userId }).abortSignal(signal));
+      if (error || typeof data !== "boolean") throw new QueueError("remove_sign_up");
+      return data;
     },
 
     async finishCleanup(claim, filePath, failure) {

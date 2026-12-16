@@ -47,6 +47,12 @@ describe("codeStepView", () => {
     expect(view.error).toBeUndefined();
   });
 
+  it("keeps info, such as no room for a new account, only while the same code request is current", () => {
+    const info = "Tuckaway couldn't sign you in just now.";
+    expect(codeStepView(first, { requestId: first, code: "1234567890" }, { requestId: first, info })).toEqual({ code: "1234567890", info });
+    expect(codeStepView(second, { requestId: first, code: "1234567890" }, { requestId: first, info })).toEqual({ code: "" });
+  });
+
   it("removes the busy notice when a new code has been requested", () => {
     const view = codeStepView(second, { requestId: first, code: "1234567890" }, { requestId: first, notice: SIGN_IN_BUSY_MESSAGE });
     expect(view).toEqual({ code: "", error: undefined, notice: undefined });

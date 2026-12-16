@@ -42,7 +42,8 @@ export type LogFields = {
    * How a run, a job or a clean-up ended. For `image_cleanup` (USE-58):
    * `cleaned`, `already_clean`, `retry`, `failed`, `stale`, `gone` or
    * `error`, or `claim_failed` for the lane. For `orphan_sweep` (USE-28):
-   * `ok`, `list_failed` or `owners_failed`. Never a path, a size or a byte.
+   * `ok`, `list_failed` or `owners_failed`. For `sign_up_sweep` (USE-106):
+   * `ok`, `list_failed` or `remove_failed`. Never a path, a size or a byte.
    */
   outcome?: string;
   errorCode?: string;
@@ -62,7 +63,9 @@ export type LogFields = {
   /**
    * The sweep of unconfirmed uploads (USE-28), counts only: files storage
    * removed, files sent and not removed, names the path rule refused, and
-   * accounts worked on. Never which account or which file.
+   * accounts worked on. Never which account or which file. For
+   * `sign_up_sweep` (USE-106): sign-ups removed, and listed ones kept
+   * (`notRemoved`). Never which account.
    */
   removed?: number;
   notRemoved?: number;

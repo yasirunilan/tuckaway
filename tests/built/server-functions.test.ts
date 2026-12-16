@@ -30,6 +30,16 @@ describe("the build's server functions", () => {
     ]);
   });
 
+  // USE-106: the create-account step makes the account on the server, and
+  // the browser then asks for the code itself, as on sign-in.
+  it("give the create-account step exactly two: starting a sign-up, and checking a code", () => {
+    const onStep = functions.filter((entry) => Object.keys(entry.workers ?? {}).includes("app/sign-in/create/page"));
+    expect(onStep.map((entry) => [entry.filename, entry.exportedName]).sort()).toEqual([
+      ["src/lib/auth/actions.ts", "verifyCode"],
+      ["src/lib/auth/sign-up-actions.ts", "startSignUp"],
+    ]);
+  });
+
   it("include none that asks for a code", () => {
     // Fails closed: the list is read and has entries.
     expect(functions.length).toBeGreaterThan(0);
