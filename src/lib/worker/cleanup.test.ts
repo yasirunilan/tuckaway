@@ -354,7 +354,8 @@ describe("the clean-up lane", () => {
 
   it.each(wrongMainKeys().map(({ name, settings }) => [name, settings] as const))("claims nothing with %s, so no clean-up loses an attempt (USE-140)", async (_name, settings) => {
     let asked = 0;
-    const { deps } = memory({ change: { claimCleanups: async () => (asked++, claims(1)) } });
+    // One due clean-up: a lane that claimed would take it once, then find none.
+    const { deps } = memory({ change: { claimCleanups: async () => (asked++ === 0 ? claims(1) : []) } });
     const counts = { cleaned: 0, cleanupFailed: 0 };
     await withMainKey(settings, () => runCleanupLane(deps, { open: () => true, timeoutMs: 1000, visibilitySeconds: 300 }, counts));
     expect(asked).toBe(0);
