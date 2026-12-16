@@ -394,6 +394,9 @@ describe("the rest of the schema", () => {
     "capture_token_limits",
     "capture_token_space",
     "capture_with_token",
+    // USE-108: the scheduled run's capacity check, tied to no account and
+    // answering four numbers (tests/db/capacity.test.ts).
+    "check_capacity",
     "claim_embed_jobs",
     "claim_image_cleanups",
     "claim_jobs",

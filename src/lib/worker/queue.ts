@@ -22,7 +22,9 @@ import { openOwnerValues, sealDescription, shownWords, type SealedDescription } 
 // content key (USE-137) comes from job_account_key, which answers only for the
 // job's own id, user and lock token, and a clean-up's (USE-140) from
 // cleanup_account_key, which answers only for the clean-up's own item, user
-// and lock token; each opens only for that user.
+// and lock token; each opens only for that user. One call carries no user:
+// the scheduled run's capacity check (USE-108), which reads whole-project
+// totals and answers four numbers (the owner's decision of 16 December 2026).
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -320,7 +322,8 @@ export class QueueError extends Error {
       | "list_orphans"
       | "remove_orphans"
       | "unclaimed_sign_ups"
-      | "remove_sign_up",
+      | "remove_sign_up"
+      | "capacity",
   ) {
     super(`queue ${operation} failed`);
     this.name = "QueueError";
@@ -495,6 +498,31 @@ export type SignUpQueue = {
   removeUnclaimedSignUp(userId: string): Promise<boolean>;
 };
 
+/**
+ * The capacity check of the scheduled run (USE-108, decision 140). The one
+ * call made with the service key that is tied to no account (the owner's
+ * decision of 16 December 2026, question 2, as for `ai_admit_job`): it reads
+ * whole-project totals and answers four numbers, never a row or an id.
+ */
+export type CapacityQueue = {
+  /** Measures, stores, and closes sign-ups past `share`. Whole percents of each limit. Throws `QueueError`. */
+  checkCapacity(args: CapacityCheckArgs): Promise<CapacityAnswer>;
+};
+
+export type CapacityCheckArgs = { share: number; dbLimit: number; storageLimit: number; egressLimit: number; otherPercent: number };
+export type CapacityAnswer = { db: number; storage: number; egress: number; closed: boolean };
+
+const capacityAnswerSchema = z
+  .array(
+    z.strictObject({
+      db_percent: z.number().int().min(0),
+      storage_percent: z.number().int().min(0),
+      egress_percent: z.number().int().min(0),
+      closed: z.boolean(),
+    }),
+  )
+  .length(1);
+
 /** The one bucket that holds saved images. */
 const BUCKET = "items";
 
@@ -567,7 +595,7 @@ export function createQueue(
     fileTimeoutMs = DEFAULT_FILE_TIMEOUT_MS,
     orphanRemoveTimeoutMs = DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS,
   }: { timeoutMs?: number; fileTimeoutMs?: number; orphanRemoveTimeoutMs?: number } = {},
-): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue {
+): Queue & CleanupQueue & EmbedQueue & OrphanQueue & SignUpQueue & CapacityQueue {
   /** `Queue.accountKey`, below. */
   async function accountKey(job: ClaimedJob): Promise<AccountKey> {
     // A wrong main key makes nothing, and asks the database nothing.
@@ -1030,6 +1058,26 @@ export function createQueue(
       const { data, error } = await bounded("remove_sign_up", timeoutMs, (signal) => client.rpc("remove_unclaimed_sign_up", { p_user_id: userId }).abortSignal(signal));
       if (error || typeof data !== "boolean") throw new QueueError("remove_sign_up");
       return data;
+    },
+
+    // --- The capacity check (USE-108) ---------------------------------------
+
+    async checkCapacity(args) {
+      const { data, error } = await bounded("capacity", timeoutMs, (signal) =>
+        client
+          .rpc("check_capacity", {
+            p_share: args.share,
+            p_db_limit: args.dbLimit,
+            p_storage_limit: args.storageLimit,
+            p_egress_limit: args.egressLimit,
+            p_other_percent: args.otherPercent,
+          })
+          .abortSignal(signal),
+      );
+      const rows = capacityAnswerSchema.safeParse(data);
+      if (error || !rows.success) throw new QueueError("capacity");
+      const [row] = rows.data;
+      return { db: row.db_percent, storage: row.storage_percent, egress: row.egress_percent, closed: row.closed };
     },
 
     async finishCleanup(claim, filePath, failure) {

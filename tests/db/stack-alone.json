@@ -2,6 +2,7 @@
   "tests/db/analyze.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/app-ceiling.test.ts": "sums every account's AI spend today, counts every running job, and changes the whole-app marks, which are read across all accounts",
   "tests/db/budget.test.ts": "changes the AI-credit record, which is read across all accounts, and runs the worker, which claims from both queues",
+  "tests/db/capacity.test.ts": "sets the one latch every sign-up reads, sums every account's image count and every stored file, and changes the cap on accounts",
   "tests/db/ceiling-keeps-place.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/config-answers.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
   "tests/db/correct.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",

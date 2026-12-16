@@ -11,6 +11,7 @@ const isUuid = (value: unknown): value is string => typeof value === "string" &&
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 const isTrue = (value: unknown): value is true => value === true;
+const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 
 const ALLOWED = {
   event: isCode,
@@ -30,6 +31,11 @@ const ALLOWED = {
   notRemoved: isCount,
   skipped: isCount,
   owners: isCount,
+  db: isCount,
+  storage: isCount,
+  egress: isCount,
+  closed: isBoolean,
+  ping: isCode,
   ms: isCount,
 } as const;
 
@@ -43,7 +49,8 @@ export type LogFields = {
    * `cleaned`, `already_clean`, `retry`, `failed`, `stale`, `gone` or
    * `error`, or `claim_failed` for the lane. For `orphan_sweep` (USE-28):
    * `ok`, `list_failed` or `owners_failed`. For `sign_up_sweep` (USE-106):
-   * `ok`, `list_failed` or `remove_failed`. Never a path, a size or a byte.
+   * `ok`, `list_failed` or `remove_failed`. For `capacity` (USE-108): `ok`,
+   * `check_failed` or `setting_wrong`. Never a path, a size or a byte.
    */
   outcome?: string;
   errorCode?: string;
@@ -71,14 +78,25 @@ export type LogFields = {
   notRemoved?: number;
   skipped?: number;
   owners?: number;
+  /**
+   * The capacity check (USE-108): each measure in whole percents of its free
+   * limit, whether sign-ups are closed by the latch, and how the warning's
+   * ping went (`ok`, `failed`, `off` or `setting_wrong`). Never a size, an
+   * address or an account.
+   */
+  db?: number;
+  storage?: number;
+  egress?: number;
+  closed?: boolean;
+  ping?: string;
   ms?: number;
 };
 
 export type WorkerLogger = (fields: LogFields) => void;
 
 /** Keep only the allow-listed fields whose values have the expected shape. */
-export function safeLogFields(fields: Record<string, unknown>): Record<string, string | number | true> {
-  const safe: Record<string, string | number | true> = {};
+export function safeLogFields(fields: Record<string, unknown>): Record<string, string | number | boolean> {
+  const safe: Record<string, string | number | boolean> = {};
   for (const [name, accepts] of Object.entries(ALLOWED)) {
     const value = fields[name];
     if (accepts(value)) safe[name] = value;
