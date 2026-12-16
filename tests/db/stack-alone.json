@@ -22,6 +22,7 @@
   "tests/db/retry.test.ts": "runs the worker, which claims from both queues, and takes the claim lock",
   "tests/db/scrambled-vectors.test.ts": "runs the worker, which claims from both queues, and queues embed-only work for every account with a candidate item",
   "tests/db/sealed-descriptions.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/sealed-images.test.ts": "runs the worker, which claims from both queues, and takes clean-ups' leases by hand",
   "tests/db/search-route.test.ts": "times searches against 1,000 items",
   "tests/db/search-words.test.ts": "times the largest hostile texts, and one account's search beside another's store",
   "tests/db/second-step.test.ts": "runs the worker, which claims from both queues",

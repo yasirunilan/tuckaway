@@ -49,6 +49,9 @@ export const enrichImage: Enricher<FileEnrichContext> = async (item, { readFile 
   // same bytes.
   if (file.status === "missing") throw new EnrichError("file_missing", false);
   if (file.status === "too_large") throw new EnrichError("file_too_large", false);
+  // The file won't open with the account's key (USE-140): the same code and
+  // permanence as a link or a note that won't open. No model is asked.
+  if (file.status === "unreadable") throw new EnrichError("unreadable", false);
 
   const image = checkImage(file.data);
   if (image.status === "not_an_image") throw new EnrichError("not_an_image", false);

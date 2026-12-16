@@ -16,13 +16,17 @@ export {
 } from "./account-key";
 export {
   LIST_LIMITS,
+  openFile,
   openList,
   openText,
+  SEALED_FILE_LABEL,
   sealedFromDatabase,
+  sealFile,
   sealList,
   sealText,
   SealedValueError,
   type ListField,
+  type SealedFile,
   type SealedHex,
   type TextField,
 } from "./content";

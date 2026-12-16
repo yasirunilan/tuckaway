@@ -8,6 +8,7 @@ import { DEFAULT_WEEKLY_IMAGE_CAP } from "@/lib/export/limits";
 
 import { signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
 
 // Full export (USE-46): the three endpoints, read the way the app reads them,
 // through the real proxy and the real route handlers, with real session
@@ -80,6 +81,8 @@ async function seed(name: string): Promise<Seeded> {
   const deleted = await must(admin.from("items").insert({ user_id: id, kind: "link", source_url: `https://example.com/${marker}/deleted` }).select("id").single(), "deleted");
   const missingImageId = randomUUID();
   await must(admin.from("items").insert({ id: missingImageId, user_id: id, kind: "image", file_path: `${id}/${missingImageId}.png` }).select("id").single(), "missing image");
+  // The picture as the app stores it since USE-140: sealed with the account's key for its item.
+  await must(admin.storage.from("items").update(user.filePath, await sealImage(id, user.imageItemId, PNG), { contentType: SEALED_LABEL }), "sealed picture");
   const orphanPath = `${id}/${randomUUID()}.png`;
   await must(admin.storage.from("items").upload(orphanPath, PNG, { contentType: "image/png" }), "orphan");
   await must(admin.from("item_content").update({ title: `${marker} title`, extracted_text: `${marker} text` }).eq("item_id", user.itemId).select("item_id"), "marker content");
@@ -195,11 +198,12 @@ describe("the plan", () => {
     expect(plan.owner).toBe(a.id);
     expect(plan.items).toBe(a.live.length);
     expect(plan.images).toBe(1);
-    expect(plan.parts).toEqual([{ number: 1, bytes: PNG.length, images: [{ id: a.imageItemId, bytes: PNG.length }] }]);
+    // Sizes as storage holds them: sealed, 29 bytes longer than the picture (USE-140).
+    expect(plan.parts).toEqual([{ number: 1, bytes: PNG.length + SEALED_OVERHEAD, images: [{ id: a.imageItemId, bytes: PNG.length + SEALED_OVERHEAD }] }]);
     // The image whose file is gone (threat 114's state) is named as missing.
     expect(plan.missingIds).toEqual([a.missingImageId]);
     // The file that belongs to no item is not counted.
-    expect(plan.bytes).toBe(PNG.length);
+    expect(plan.bytes).toBe(PNG.length + SEALED_OVERHEAD);
     expect(text).not.toContain(a.deletedId);
     expectNothingOf(b, text);
   });

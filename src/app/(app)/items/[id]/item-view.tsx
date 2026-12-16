@@ -216,16 +216,29 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     unreadableTitle.current?.focus();
   }, [item.unreadable]);
 
+  // The picture's file won't open with the account's key (USE-140): the item
+  // is one that can't be read. Only the picture's own check learns it; the
+  // item's replies can't, so none of them turns the page back.
+  const pictureUnreadable = useRef(false);
+  const kept = (next: ItemDetail): ItemDetail => (pictureUnreadable.current && !next.unreadable ? { ...next, unreadable: true } : next);
+  const pictureCantBeRead = () => {
+    pictureUnreadable.current = true;
+    // The effect above tells the list, and the one below moves focus.
+    setItem((before) => kept(before));
+  };
+
   // An item from a reply. The list is told as it lands, not only once it is
   // drawn: a page the router has hidden runs no effects, and Back pressed
   // the moment Save is leaves before the reply comes (USE-154).
-  const showItem = (next: ItemDetail) => {
+  const showItem = (reply: ItemDetail) => {
+    const next = kept(reply);
     noteRow(owner, next);
     setItem(next);
   };
   // After a correction, a reply that carries no address for the picture
   // leaves the one on screen.
-  const takeItem = (next: ItemDetail) => {
+  const takeItem = (reply: ItemDetail) => {
+    const next = kept(reply);
     noteRow(owner, next);
     setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
   };
@@ -302,7 +315,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         />
       ) : null}
       {item.status === "failed" ? <FailedBlock item={item} owner={owner} paused={retryPaused === true} onItem={showItem} say={say} settle={settle} moveFocus={moveFocus} focus={focusTo?.target === "retry" ? focusTo : null} /> : null}
-      {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} /> : null}
+      {item.image ? <Picture id={item.id} owner={owner} initialUrl={item.image.url} settle={settle} onUnreadable={pictureCantBeRead} /> : null}
       {item.kind === "link" && item.url ? <LinkBlock address={item.url} finalUrl={item.finalUrl} /> : null}
       {item.note ? (
         <section className={BLOCK}>
@@ -1132,7 +1145,14 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
   );
 }
 
-type PictureProps = { id: string; owner: string; initialUrl: string | null; settle: Settle };
+type PictureProps = {
+  id: string;
+  owner: string;
+  initialUrl: string | null;
+  settle: Settle;
+  /** The route said the picture's file won't open (USE-140): the page turns into "This item can't be read". */
+  onUnreadable: () => void;
+};
 
 /**
  * The stored picture, from the app's own image route (USE-130), which reads
@@ -1147,7 +1167,7 @@ type PictureProps = { id: string; owner: string; initialUrl: string | null; sett
  * the router hid the page, while the picture and "View full size" still used
  * it (fix round 2).
  */
-function Picture({ id, owner, initialUrl, settle }: PictureProps) {
+function Picture({ id, owner, initialUrl, settle, onUnreadable }: PictureProps) {
   // The route's address, as the page arrived with it.
   const [route] = useState(initialUrl);
   // The bytes a check brought: only ever a JPEG, PNG or WebP (`checkImage`).
@@ -1195,6 +1215,12 @@ function Picture({ id, owner, initialUrl, settle }: PictureProps) {
     setSlowed(isSlowed(result) ? { slowDown: result.slowDown, pressed } : null);
     if (isSlowed(result)) {
       fail("failed");
+      return;
+    }
+    if (result === "unreadable") {
+      // Not this block's failure: the whole item can't be read.
+      fail("failed");
+      onUnreadable();
       return;
     }
     if (isRefusal(result)) {

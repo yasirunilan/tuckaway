@@ -334,7 +334,8 @@ beforeAll(async () => {
   // and is still exported.
   ids.unreadableImage = randomUUID();
   const path = `${a.id}/${ids.unreadableImage}.png`;
-  const uploaded = await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+  // Stored as the app stores a picture since USE-140: sealed with A's key for this item.
+  const uploaded = await admin.storage.from("items").upload(path, sealContent(a.key, "storage.items", ids.unreadableImage, PNG), { contentType: "application/octet-stream" });
   if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
   await sql.begin(async (tx) => {
     await tx`insert into public.items (id, user_id, kind, file_path, skip_ai) values (${ids.unreadableImage}, ${a.id}, 'image', ${path}, true)`;
@@ -512,7 +513,7 @@ describe("an item whose sealed note won't open shows one fixed state, and the re
     expect(plan.parts.flatMap((part: { images: { id: string }[] }) => part.images.map((image) => image.id))).toContain(ids.unreadableImage);
     const links = await okJson(await send(a, "POST", "/api/export/links", linksRoute as Handler, { body: JSON.stringify({ ids: [ids.unreadableImage] }) }));
     expect(links.body.links).toEqual([{ id: ids.unreadableImage, link: `/api/items/${ids.unreadableImage}/image` }]);
-    // The image route opens no content, so it still serves the picture the export fetches.
+    // The image route opens only the picture's own file, never its description, so it still serves the picture the export fetches.
     const picture = await send(a, "GET", `/api/items/${ids.unreadableImage}/image`, imageRoute as Handler, { id: ids.unreadableImage });
     expect(picture.status).toBe(200);
     expect(Buffer.from(await picture.arrayBuffer()).equals(PNG)).toBe(true);

@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 // the command that put the owner's checkout back on main ran only after a
 // push that worked. These hold the note to QA's fix. USE-136's migration goes
 // the same way, and its note was found with the same faults, so it is held to
-// the same rules, and so are both parts of USE-137's.
+// the same rules, and so are both parts of USE-137's and USE-140's.
 
 const root = process.cwd();
 const readme = readFileSync(path.join(root, "README.md"), "utf8").split("\n");
@@ -59,6 +59,11 @@ const NOTES = [
     issue: "USE-106",
     heading: "### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them",
     migration: "20261216100000_sign_ups.sql",
+  },
+  {
+    issue: "USE-140",
+    heading: "### USE-140: saved images are stored encrypted, and still show, export and get described as today",
+    migration: "20261216090000_sealed_images.sql",
   },
   {
     issue: "USE-137, part 2",
@@ -164,5 +169,32 @@ describe("the README's upgrade note for USE-137, part 2, the owner's push still 
     expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/use-137-sealed-notes-and-links &&");
     expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
     expect(text).toContain("Until this pull request merges, push nothing from `main`.");
+  });
+});
+
+describe("the README's upgrade note for USE-140, the owner's push still to come", () => {
+  const { heading, migration } = NOTES.find((note) => note.issue === "USE-140")!;
+  const text = section(heading).join("\n");
+
+  it("has the push list exactly its own migration, the one the hosted project lacks", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration]);
+    expect(text).toContain(`should list exactly one migration to apply, \`${migration}\``);
+    expect(text).toContain("If it lists any other migration, answer no and tell the team.");
+    // USE-137, part 2's is the last one applied there.
+    const migrations = readdirSync(path.join(root, "supabase", "migrations")).filter((file) => file.endsWith(".sql")).sort();
+    expect(migrations.slice(migrations.indexOf("20261212090000_sealed_notes_and_links.sql") + 1, migrations.indexOf(migration) + 1)).toEqual(named);
+  });
+
+  it("pushes from its own branch, only once that is up to date with main, and nothing from main until the merge", () => {
+    expect(shellBlocks(section(heading)).flat()[0]).toContain("git switch --detach origin/use-140-sealed-images &&");
+    expect(text).toContain("Push only when the pull request says its branch is up to date with `main`,");
+    expect(text).toContain("Until this pull request merges, push nothing from `main`.");
+  });
+
+  it("names the migration's own stop in its own words", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(text).toContain("`the items bucket keeps earlier versions of files`");
+    expect(sql).toContain("raise exception 'the items bucket keeps earlier versions of files; see USE-140'");
   });
 });

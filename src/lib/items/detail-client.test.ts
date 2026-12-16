@@ -190,6 +190,9 @@ describe("checkImage (USE-130)", () => {
   it("tells signed out, not found, another account, the limits and failure apart", async () => {
     expect(await checkImage(reply({ error: "unauthorized" }, 401), ID, USER)).toBe("signed_out");
     expect(await checkImage(reply({ error: "not_found" }, 404), ID, USER)).toBe("not_found");
+    // USE-140: the picture's file won't open, so the item can't be read.
+    expect(await checkImage(reply({ error: "unreadable", message: "This image can't be read." }, 404), ID, USER)).toBe("unreadable");
+    expect(await checkImage(async () => new Response("not json", { status: 404 }), ID, USER)).toBe("not_found");
     expect(await checkImage(reply({ error: "account_changed" }, 409), ID, USER)).toBe("account_changed");
     expect(await checkImage(reply({ error: "something_else" }, 409), ID, USER)).toBe("failed");
     expect(await checkImage(reply({ error: "server_error" }, 500), ID, USER)).toBe("failed");

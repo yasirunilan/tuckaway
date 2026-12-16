@@ -13,6 +13,7 @@ import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from ".
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
 import { openedItemRow } from "./opened";
 import { tokenSaveArgs } from "./queue-helpers";
+import { openStoredImage } from "./sealed-files";
 
 // Saving with a capture token: the real route handlers, behind the real
 // proxy, against the local database and storage. A token request carries an
@@ -106,7 +107,8 @@ const capture = (body: unknown, options?: SendOptions) => send("/api/capture", b
 const reserve = (description: Record<string, unknown>, options: SendOptions = {}) => {
   const { contentType, size, ...rest } = description;
   const query = new URLSearchParams(Object.entries(rest).map(([name, value]) => [name, String(value)])).toString();
-  const bytes = size === PNG.byteLength ? PNG : new Uint8Array(typeof size === "number" ? size : 0);
+  // The PNG itself, or that many bytes that start as a PNG does: the upload checks the signature (USE-140).
+  const bytes = size === PNG.byteLength ? PNG : typeof size === "number" && size > 0 ? Buffer.concat([PNG.subarray(0, Math.min(8, size)), Buffer.alloc(Math.max(0, size - 8))]) : new Uint8Array(0);
   return send("/api/capture/upload", null, {
     ...options,
     query: query ? `?${query}` : "",
@@ -265,9 +267,12 @@ describe("saving with a token", () => {
     ]);
     expect(await jobsFor(id)).toEqual([{ status: "queued", kind: "enrich", user_id: a.id }]);
 
-    // The owner reads the file back through their own session. B cannot.
+    // The owner reads the file back through their own session, sealed with
+    // the account's key for this item (USE-140), as a session's upload is. B cannot.
     const mine = await a.client.storage.from("items").download(filePath);
-    expect(Buffer.from(await mine.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    const raw = Buffer.from(await mine.data!.arrayBuffer());
+    expect(raw.length).toBe(PNG.length + 29);
+    expect((await openStoredImage(a.id, id, raw)).equals(PNG)).toBe(true);
     expect((await b.client.storage.from("items").download(filePath)).data).toBeNull();
     expect(await filesOf(b)).toEqual([b.filePath]);
   });
@@ -277,7 +282,7 @@ describe("saving with a token", () => {
     const again = await reserve({ contentType: "image/png", size: 10, id }, { token: tokenA.token });
     expect(await show(again)).toMatch(/^409 .*upload_exists/);
     const kept = await admin.storage.from("items").download(`${a.id}/${id}.png`);
-    expect(Buffer.from(await kept.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await openStoredImage(a.id, id, Buffer.from(await kept.data!.arrayBuffer()))).equals(PNG)).toBe(true);
     // B's id names a file in A's folder, never in B's.
     expect((await reserve({ contentType: "image/png", size: PNG.byteLength, id: b.imageItemId }, { token: tokenA.token })).status).toBe(201);
     expect(await filesOf(b)).toEqual([b.filePath]);

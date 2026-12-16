@@ -4,7 +4,7 @@ import { z } from "zod";
 import { budgetArgs, type BudgetSettings, type BudgetVerdict } from "@/lib/ai/budget";
 import { JOB_TOKEN_BOUND } from "@/lib/ai/job-bound";
 import { appArgs, priceArgs, type Line } from "@/lib/budget/lines";
-import { AccountKeyError, bytesForDatabase, ContentKeyError, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type AccountKey, type ScrambledVector, type WrappedKey } from "@/lib/crypto";
+import { AccountKeyError, bytesForDatabase, ContentKeyError, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, SEALED_FILE_LABEL, type AccountKey, type ScrambledVector, type SealedFile, type WrappedKey } from "@/lib/crypto";
 import { isUnreadable, openFields, type KeyAnswer, type Unreadable } from "@/lib/items/sealed-read";
 import { isObjectNotFound } from "@/lib/storage-errors";
 import { isInOwnFolder } from "@/lib/storage-path";
@@ -20,7 +20,9 @@ import { openOwnerValues, sealDescription, shownWords, type SealedDescription } 
 // user's folder. The calls that hand out work (the claims, and the sweep's
 // list of accounts) return each piece of it with its own user. A job's
 // content key (USE-137) comes from job_account_key, which answers only for the
-// job's own id, user and lock token, and it opens only for that user.
+// job's own id, user and lock token, and a clean-up's (USE-140) from
+// cleanup_account_key, which answers only for the clean-up's own item, user
+// and lock token; each opens only for that user.
 // Nothing else in the worker can reach the client.
 
 export const ITEM_KINDS = ["note", "link", "image"] as const;
@@ -261,7 +263,13 @@ export type FileRead =
   | { status: "refused" }
   | { status: "missing" }
   /** The file is longer than the caller allows. Reading stopped at the limit. */
-  | { status: "too_large" };
+  | { status: "too_large" }
+  /**
+   * The file was read and won't open with the account's key (USE-140):
+   * another account's or item's, changed, or saved before images were
+   * sealed. Only a reader that opens what it reads answers this.
+   */
+  | { status: "unreadable" };
 
 export type ReadFileOptions = { maxBytes: number; signal?: AbortSignal };
 
@@ -312,6 +320,7 @@ export class QueueError extends Error {
       | "budget"
       | "credit"
       | "claim_cleanups"
+      | "cleanup_key"
       | "finish_cleanup"
       | "file_info"
       | "replace_file"
@@ -413,16 +422,26 @@ export type CleanupQueue = {
   claimCleanups(options: { limit: number; visibilitySeconds: number }): Promise<ClaimedCleanup[]>;
   /** The item, read with its owner, or null when it no longer exists. Throws `QueueError`. */
   loadItem(owner: ItemOwner): Promise<WorkerItem | null>;
+  /**
+   * The content key of the clean-up's account, while the clean-up is still
+   * this claim's (USE-140). Never makes one. Null when no row comes back: the
+   * account has no key, or the claim was lost. Throws `AccountKeyError` when
+   * the row won't open, `ContentKeyError` when the main key is refused, and
+   * `QueueError` when the database fails.
+   */
+  cleanupKey(claim: ClaimedCleanup): Promise<AccountKey | null>;
   /** What storage recorded for the file. Throws `QueueError` when storage fails or takes too long. */
   fileInfo(owner: FileOwner, path: string): Promise<FileInfo>;
   /** As `Queue.readFile`. */
   readFile(owner: FileOwner, path: string, options: ReadFileOptions): Promise<FileRead>;
   /**
-   * Write `data` over the file, with the type and cache setting storage
-   * recorded for it. Throws `QueueError` when storage fails or takes too
-   * long; the write may still have happened.
+   * Write a sealed file over the file, labelled `application/octet-stream`
+   * as every sealed file is, with the cache setting storage recorded for it.
+   * Only a `SealedFile` is taken, so a plain picture cannot be written
+   * (USE-140). Throws `QueueError` when storage fails or takes too long; the
+   * write may still have happened.
    */
-  replaceFile(owner: FileOwner, path: string, data: Uint8Array, recorded: { contentType: string; cacheControl: string }): Promise<"replaced" | "refused">;
+  replaceFile(owner: FileOwner, path: string, sealed: SealedFile, recorded: { cacheControl: string }): Promise<"replaced" | "refused">;
   /** Remove the file. Removing one that is not there is not an error. Throws `QueueError`. */
   removeFile(owner: FileOwner, path: string): Promise<"removed" | "refused">;
   /**
@@ -921,6 +940,21 @@ export function createQueue(
       return rows.data.map((row) => ({ itemId: row.item_id, userId: row.user_id, lockToken: row.lock_token, attempts: row.attempts }));
     },
 
+    async cleanupKey(claim) {
+      // A wrong main key asks the database nothing.
+      requireMainKey();
+      const { data, error } = await bounded("cleanup_key", timeoutMs, (signal) =>
+        client.rpc("cleanup_account_key", { p_item_id: claim.itemId, p_user_id: claim.userId, p_lock_token: claim.lockToken }).abortSignal(signal),
+      );
+      if (error) throw new QueueError("cleanup_key");
+      const found: unknown = Array.isArray(data) ? data[0] : data;
+      if (found === undefined || found === null) return null;
+      const row = keyRowFromDatabase(found);
+      if (!row) throw new AccountKeyError("malformed_row");
+      // The clean-up's user binds the wrap, so another account's key would not open here.
+      return openAccountKey(claim.userId, row);
+    },
+
     async fileInfo(owner, path) {
       // As for a read: the folder first, before storage is asked anything.
       if (!isInOwnFolder(owner.userId, path)) return { status: "refused" };
@@ -936,13 +970,13 @@ export function createQueue(
       });
     },
 
-    async replaceFile(owner, path, data, recorded) {
-      // The worker's one write. Only into the owner's folder, and only with
-      // the type and cache setting storage recorded for the file, sent back
-      // as they were.
+    async replaceFile(owner, path, sealed, recorded) {
+      // The worker's one write. Only into the owner's folder, only sealed,
+      // with the one label every sealed file has, and with the cache setting
+      // storage recorded for the file, sent back as it was.
       if (!isInOwnFolder(owner.userId, path)) return "refused";
       return bounded("replace_file", fileTimeoutMs, async () => {
-        const { error } = await client.storage.from(BUCKET).update(path, data, { contentType: recorded.contentType, headers: { "cache-control": recorded.cacheControl } });
+        const { error } = await client.storage.from(BUCKET).update(path, sealed, { contentType: SEALED_FILE_LABEL, headers: { "cache-control": recorded.cacheControl } });
         if (error) throw new QueueError("replace_file");
         return "replaced" as const;
       });

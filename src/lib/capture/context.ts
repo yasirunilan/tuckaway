@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { AccountKey, SealedHex } from "@/lib/crypto";
+import { SEALED_FILE_LABEL, type AccountKey, type SealedFile, type SealedHex } from "@/lib/crypto";
 import { sessionAccountKey } from "@/lib/keys/session";
 import { requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
 
@@ -83,12 +83,14 @@ export type CaptureContext = {
    */
   insertItem(row: NewItem): Promise<Inserted>;
   /**
-   * Store one image's bytes at exactly this path, in one request, never
-   * over a file already there (USE-101). `exists`: a file is already there.
-   * Throws `CaptureBackendError("store")` when storage refuses it otherwise,
-   * the account's space included.
+   * Store one sealed image at exactly this path, in one request, never over
+   * a file already there (USE-101), labelled `application/octet-stream`
+   * (USE-140): only a `SealedFile` is taken, so a plain picture cannot be
+   * stored. `exists`: a file is already there. Throws
+   * `CaptureBackendError("store")` when storage refuses it otherwise, the
+   * account's space included.
    */
-  storeFile(path: string, bytes: Uint8Array, contentType: string): Promise<"stored" | "exists">;
+  storeFile(path: string, sealed: SealedFile): Promise<"stored" | "exists">;
   /** True when `id` is one of the caller's own deleted items (USE-45): no file may be uploaded for it again. */
   idDeleted(id: string): Promise<boolean>;
   /** What storage holds at this path, or null when there is no file the caller can see. */
@@ -181,11 +183,12 @@ function storageStatus(error: unknown): string {
  */
 export function storageSteps(supabase: SupabaseClient, timeoutMs: number, storeTimeoutMs: number = STORE_TIMEOUT_MS): Pick<CaptureContext, "storeFile" | "fileInfo"> {
   return {
-    async storeFile(path, bytes, contentType) {
+    async storeFile(path, sealed) {
       // `upsert` is never set, so a file already there is never overwritten.
       // The bytes go up in one request, which storage records with its size
-      // in one transaction: the account's space is held there (USE-101).
-      const { error } = await within(supabase.storage.from(BUCKET).upload(path, bytes, { contentType, upsert: false }), storeTimeoutMs, "store");
+      // in one transaction: the account's space is held there (USE-101). The
+      // label is fixed: storage is never told what the picture is (USE-140).
+      const { error } = await within(supabase.storage.from(BUCKET).upload(path, sealed, { contentType: SEALED_FILE_LABEL, upsert: false }), storeTimeoutMs, "store");
       if (error) {
         if (storageStatus(error) === "409") return "exists";
         throw new CaptureBackendError("store");

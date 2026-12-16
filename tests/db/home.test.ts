@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
-import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The home list, read the way the app reads it: the real route handler behind
 // the real proxy, and the page's own loader, with real session cookies against
@@ -345,9 +346,15 @@ describe("thumbnails", () => {
           params: Promise.resolve({ id: a.imageItemId }),
         }),
       );
+    // The seed's picture is stored plain, as before USE-140: it can't be read.
+    expect((await ask(a)).status).toBe(404);
+    // Stored sealed, as the app stores it now, it loads.
+    const sealed = await admin.storage.from("items").update(a.filePath, await sealImage(a.id, a.imageItemId, PNG), { contentType: SEALED_LABEL });
+    expect(sealed.error).toBeNull();
     const loaded = await ask(a);
     expect(loaded.status).toBe(200);
     expect(loaded.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await loaded.arrayBuffer()).equals(PNG)).toBe(true);
     // The session is what opens the file: without it, or with another's, the address gives nothing.
     expect((await ask(null)).status).toBe(401);
     expect((await ask(b)).status).toBe(404);

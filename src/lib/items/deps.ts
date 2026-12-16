@@ -103,6 +103,8 @@ export const imageDeps: ImageDeps = {
     const { url, publishableKey } = supabaseEnv();
     return readOwnImage({ storageUrl: url, publishableKey, accessToken, userId: who.userId, path, ifNoneMatch });
   },
+  // With the session's own client, never made: the same reader every read of sealed content uses.
+  accountKey: (who) => readKeyOnce(who.supabase, who.userId)(),
   log: itemsDeps.log,
   now: Date.now,
   sessionEnded: cookieSessionEnded,

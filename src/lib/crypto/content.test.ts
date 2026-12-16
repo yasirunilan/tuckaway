@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
 
 import { newWrappedCandidate, openAccountKey } from "./account-key";
-import { LIST_LIMITS, openList, openText, sealedFromDatabase, sealList, sealText, SealedValueError, type ListField, type SealedHex, type TextField } from "./content";
+import { SEALED_FILE_OVERHEAD } from "@/lib/capture/file-size";
+
+import {
+  LIST_LIMITS,
+  openFile,
+  openList,
+  openText,
+  SEALED_FILE_LABEL,
+  sealedFromDatabase,
+  sealFile,
+  sealList,
+  sealText,
+  SealedValueError,
+  type ListField,
+  type SealedFile,
+  type SealedHex,
+  type TextField,
+} from "./content";
+import { ENVELOPE_OVERHEAD } from "./envelope";
 
 // The codec for sealed content (USE-136, decision 125), under the run's
 // made-up main key (tests/content-key-setup.ts). Every key is made here.
@@ -190,5 +208,63 @@ describe("SealedHex", () => {
     // @ts-expect-error A value sealed for one field is not one for another.
     const other: SealedHex<"item_content.summary"> = sealed;
     expect([plain, other]).toHaveLength(2);
+  });
+});
+
+describe("stored images (USE-140)", () => {
+  const image = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("MADE-UP-MARKER and some picture bytes")]);
+
+  it("seals a file whole, 29 bytes longer, with a new IV each time, and opens it to exactly what was sealed", () => {
+    const key = keyOf(A);
+    const one = sealFile(key, ITEM, image);
+    const two = sealFile(key, ITEM, image);
+    expect(one.length).toBe(image.length + 29);
+    expect(one[0]).toBe(0x01);
+    expect(one.equals(two)).toBe(false);
+    expect(one.includes(Buffer.from("MADE-UP-MARKER"))).toBe(false);
+    expect(openFile(key, ITEM, one).equals(image)).toBe(true);
+    expect(openFile(key, ITEM, sealFile(key, ITEM, new Uint8Array(0)))).toHaveLength(0);
+  });
+
+  it.each([
+    ["another item", () => openFile(keyOf(A), OTHER_ITEM, sealFile(keyOf(A), ITEM, image))],
+    ["another account", () => openFile(keyOf(B), ITEM, sealFile(keyOf(A), ITEM, image))],
+    ["another field: a note sealed with the same key and item", () => {
+      const key = keyOf(A);
+      return openFile(key, ITEM, bytesOf(sealText(key, "items.user_note", ITEM, "a note")));
+    }],
+    ["a plain picture, as stored before USE-140", () => openFile(keyOf(A), ITEM, image)],
+    ["a changed byte", () => {
+      const key = keyOf(A);
+      const sealed = Buffer.from(sealFile(key, ITEM, image));
+      sealed[40] ^= 1;
+      return openFile(key, ITEM, sealed);
+    }],
+  ])("refuses a file for %s with SealedValueError", (_name, open) => {
+    expect(open).toThrow(SealedValueError);
+  });
+
+  it("binds a file to `storage.items`: it opens as no text field", () => {
+    const key = keyOf(A);
+    expect(() => openText(key, "items.user_note", ITEM, sealFile(key, ITEM, Buffer.from("a note")))).toThrow(SealedValueError);
+  });
+
+  it("passes a malformed id through as the caller's fault", () => {
+    expect(() => sealFile(keyOf(A), "not-an-id", image)).toThrow(RangeError);
+    expect(() => openFile(keyOf(A), "not-an-id", sealFile(keyOf(A), ITEM, image))).toThrow(RangeError);
+  });
+
+  it("is made only by sealFile: plain bytes are not a SealedFile", () => {
+    const sealed: SealedFile = sealFile(keyOf(A), ITEM, image);
+    // @ts-expect-error Plain bytes are not a sealed file.
+    const plain: SealedFile = Buffer.from(image);
+    // @ts-expect-error A sealed column value is not a sealed file.
+    const column: SealedFile = sealText(keyOf(A), "items.user_note", ITEM, "x");
+    expect([sealed, plain, column]).toHaveLength(3);
+  });
+
+  it("holds the browser's number for the overhead equal to the format's, and stores every file with one label", () => {
+    expect(SEALED_FILE_OVERHEAD).toBe(ENVELOPE_OVERHEAD);
+    expect(SEALED_FILE_LABEL).toBe("application/octet-stream");
   });
 });
