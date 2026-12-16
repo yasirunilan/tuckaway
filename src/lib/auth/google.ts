@@ -43,10 +43,10 @@ export const GOOGLE_NOTICES: Record<GoogleNotice, { first: string; second: strin
     second: "If you think this is a mistake, ask whoever runs this Tuckaway.",
   },
   // USE-106. True for a new account turned away at the cap and for one that
-  // already counts and met a passing failure. Awaiting the designer's words.
+  // already counts and met a passing failure. The designer's words, 16 December 2026.
   no_room: {
     first: "Tuckaway couldn't sign you in just now.",
-    second: "If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts at the moment.",
+    second: "If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts right now.",
   },
 };
 

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { CODE_LIFETIME_S } from "../../../scripts/hosted-auth.mjs";
 
 import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
-import { NO_ROOM_AT_CODE_MESSAGE, SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
+import { SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
 
 // Guards the local sign-in settings, which the hosted project is set up to mirror.
 const root = process.cwd();
@@ -290,10 +290,8 @@ describe("sign-in settings in supabase/config.toml", () => {
     const sweep = latestDefinitionOf(["public.unclaimed_sign_ups", "public.remove_unclaimed_sign_up"]);
     const intervals = [...sweep.matchAll(/recovery_sent_at < pg_catalog\.now\(\) - interval '([^']+)'/g)].map((match) => match[1]);
     expect(intervals).toEqual([`${minutes} minutes`, `${minutes} minutes`]);
-    for (const words of [NO_ROOM_AT_CODE_MESSAGE, SIGN_UP_CODE_MESSAGE]) {
-      expect(words).toContain(`${minutes} minutes`);
-      expect(words.match(/\d+ minutes/g)).toEqual([`${minutes} minutes`]);
-    }
+    expect(SIGN_UP_CODE_MESSAGE).toContain(`${minutes} minutes`);
+    expect(SIGN_UP_CODE_MESSAGE.match(/\d+ minutes/g)).toEqual([`${minutes} minutes`]);
   });
 
   it("sends no new code to an address within a minute of the last, and never waits longer than a code lives", () => {

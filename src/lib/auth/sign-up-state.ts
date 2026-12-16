@@ -53,11 +53,12 @@ export const CLOSED_PARAGRAPH = "Tuckaway isn't taking new accounts right now. I
  * are seen by whoever enters a right code for a new account at the cap, and
  * by anyone the sign-in service fails with a passing 500 meanwhile. The
  * code is not used up, so it works if a place opens while it is still
- * valid. Shown as plain text, not as an error. Plain words in the style of
- * docs/DESIGN.md, awaiting the designer's.
+ * valid, but the words promise nothing (the closed view promises nothing
+ * either). Shown with an info icon, not as an error. The designer's words,
+ * 16 December 2026.
  */
 export const NO_ROOM_AT_CODE_MESSAGE =
-  "Tuckaway couldn't sign you in just now. If you already have an account, try the same code again. If you're new, Tuckaway isn't taking new accounts at the moment; if that changes within 10 minutes of the email, the same code will work.";
+  "Tuckaway couldn't sign you in just now. If you already have an account, try the same code again. If you're new, Tuckaway isn't taking new accounts right now.";
 
 /** The padlock line on sign-in and on this step (owner's decision 5, 16 December 2026). */
 export const PRIVACY_LINE = "Private by default. Nobody else using Tuckaway can see what you save.";

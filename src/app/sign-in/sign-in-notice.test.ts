@@ -84,7 +84,7 @@ describe("the sign-in page's line after Google", () => {
     expect(html).toContain('<div class="mt-6 flex items-start gap-2">');
     expect(html).toContain('<p class="text-label font-medium">Tuckaway couldn&#x27;t sign you in just now.</p>');
     expect(html).toContain(
-      '<p class="text-meta text-muted">If you already have an account, try again. If you&#x27;re new, Tuckaway isn&#x27;t taking new accounts at the moment.</p>',
+      '<p class="text-meta text-muted">If you already have an account, try again. If you&#x27;re new, Tuckaway isn&#x27;t taking new accounts right now.</p>',
     );
     expect(html).not.toContain("danger");
     expect(html).not.toMatch(/<(a|button|form)\b/);

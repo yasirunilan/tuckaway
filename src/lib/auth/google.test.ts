@@ -31,10 +31,10 @@ describe("the notices after Google", () => {
       },
       // docs/DESIGN.md, "Limits", section 8 (USE-116).
       stopped: { first: "This account can't sign in.", second: "If you think this is a mistake, ask whoever runs this Tuckaway." },
-      // USE-106: true for a new account at the cap and for one that already counts. Awaiting the designer's words.
+      // USE-106: true for a new account at the cap and for one that already counts. The designer's words, 16 December 2026.
       no_room: {
         first: "Tuckaway couldn't sign you in just now.",
-        second: "If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts at the moment.",
+        second: "If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts right now.",
       },
     });
   });

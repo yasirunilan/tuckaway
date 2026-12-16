@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { classesOf, sideInset, TEXT_FIELD_INSET } from "../../tests/side-inset";
 
+import { InfoIcon } from "./icons";
 import { TextArea, TextField } from "./text-field";
 
 // The field's three messages (docs/DESIGN.md, Text field). A notice, such as
@@ -39,13 +40,17 @@ describe("TextField", () => {
     expect(html).toContain("border border-border-strong");
   });
 
-  // USE-106: no room for a new account is no error, so it is drawn as the
-  // closed view's paragraph is: plain text, no icon, no colour.
-  it("shows info as plain text, with no icon and no colour, and leaves the field valid with its usual border", () => {
+  // USE-106: no room for a new account is no error, but it is the answer to
+  // "Continue", so it is drawn as a notice is: an icon and `label` text, here
+  // the info icon in the text colour (the designer, 16 December 2026).
+  it("shows info with the info icon in the text colour, and leaves the field valid with its usual border", () => {
     const html = draw({ info: "Tuckaway couldn't sign you in just now.", helper: "A helper" });
-    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="text-body-sm">Tuckaway couldn&#x27;t sign you in just now.</p></div>');
+    expect(html).toContain(
+      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(InfoIcon, { className: "mt-0.5" }))}<span>Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
+    );
+    // 16px, and hidden from screen readers: the words carry the meaning.
+    expect(html).toMatch(/<svg width="16" height="16" [^>]*aria-hidden="true"/);
     expect(html).toContain('aria-describedby="code-note"');
-    expect(html).not.toContain("<svg");
     expect(html).not.toContain("danger");
     expect(html).not.toContain("text-pending");
     expect(html).not.toContain("aria-invalid");

@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 
-import { ClockIcon, ErrorIcon } from "./icons";
+import { ClockIcon, ErrorIcon, InfoIcon } from "./icons";
 
 type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
   id: string;
@@ -22,8 +22,9 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
   refusal?: string;
   /**
    * An answer that is no error, such as Tuckaway taking no new accounts
-   * (USE-106): plain text, as the closed view's paragraph, with no icon and
-   * no colour. The border stays and the field is not marked invalid.
+   * (USE-106): drawn as a notice is, so it reads as the answer to the press,
+   * but with the info icon and in the text colour. The border stays and the
+   * field is not marked invalid.
    */
   info?: string;
   inputClassName?: string;
@@ -68,7 +69,10 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
             <span>{notice}</span>
           </p>
         ) : info ? (
-          <p className="text-body-sm">{info}</p>
+          <p className="flex items-start gap-2 text-label text-foreground">
+            <InfoIcon className="mt-0.5" />
+            <span>{info}</span>
+          </p>
         ) : helper ? (
           <p className="text-meta text-muted">{helper}</p>
         ) : null}
