@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Embedder, EmbedResult } from "@/lib/ai/adapter";
 import type { BudgetSettings } from "@/lib/ai/budget";
 import { readOwnBudget } from "@/lib/budget/status";
-import { AccountKeyError, ContentKeyError, type AccountKey } from "@/lib/crypto";
+import { AccountKeyError, ContentKeyError, isScramblable, type AccountKey, type ScrambledVector } from "@/lib/crypto";
 import { isUuid, toCursorTime } from "@/lib/items/cursor";
 import { imageUrlOf } from "@/lib/items/image-url";
 import { isUnreadable, openFields } from "@/lib/items/sealed-read";
@@ -19,19 +19,17 @@ import { MATCH_FIELDS, RESULT_LIMIT, type MatchField, type SearchItem, type Sear
 // call to the database function `search_sealed_items` with the caller's own
 // session. The keyword half is the search: the query's words go as
 // fingerprints made with the account's own key (USE-138), so the database
-// never sees them. The meaning half is an extra. Whatever goes wrong on the
-// way to a vector (no model, the cap, a slow or failing provider, a vector
-// that cannot be used) the search goes on without one.
+// never sees them. The meaning half is an extra: the query's vector goes
+// scrambled with the same key, as the account's stored vectors are
+// (USE-139), so it is compared with them and with nobody else's. Whatever
+// goes wrong on the way to a vector (no model, the cap, a slow or failing
+// provider, a vector that cannot be used) the search goes on without one.
 
 /** The database gets this long for one call. */
 export const SEARCH_DB_TIMEOUT_MS = 5000;
 // The counter read decides whether a model may be called. It is not worth
 // waiting long for: without an answer the search simply goes on by keyword.
 const COUNTER_TIMEOUT_MS = 2000;
-// What the database function accepts (see the migration). A vector outside
-// these bounds would be ignored there; it is dropped here first.
-const MAX_VECTOR_LENGTH = 4096;
-const MAX_VECTOR_VALUE = 1e30;
 // The most tokens one query embedding is counted at: the database refuses
 // more (USE-100, threat 204). A query of 200 characters is far below it.
 const MAX_COUNTED_TOKENS = 1_000;
@@ -115,14 +113,11 @@ function deadline(timeoutMs: number): { passed: Promise<"timeout">; clear(): voi
   return { passed, clear: () => clearTimeout(timer) };
 }
 
+// A vector that can't be scrambled is dropped here first. Its bounds are
+// tighter than the database function's (see the migration), so the query's
+// vector, once scrambled, is never one that function would ignore.
 function usableVector(result: EmbedResult | null): result is EmbedResult {
-  const vector = result?.embedding;
-  return (
-    Array.isArray(vector) &&
-    vector.length >= 1 &&
-    vector.length <= MAX_VECTOR_LENGTH &&
-    vector.every((value) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_VECTOR_VALUE)
-  );
+  return isScramblable(result?.embedding);
 }
 
 /** Whether the user may still cause a query embedding today. Any doubt is a no: the cap exists to bound cost. */
@@ -208,6 +203,9 @@ async function recordEmbedding(supabase: SupabaseClient, tokens: number): Promis
   }
 }
 
+/** The query's vector as search sends it: scrambled with the account's key. */
+type QueryVector = { embedding: ScrambledVector; model: string };
+
 /** The floor and the strong mark passed to the database. `strong` is null when the meaning half is off. */
 type Similarity = { min: number; strong: number | null };
 
@@ -217,7 +215,7 @@ type Similarity = { min: number; strong: number | null };
  * in the request body. It must never be made a GET (`{ get: true }`): they
  * would then be in an address, and addresses are logged.
  */
-async function callSearch(supabase: SupabaseClient, words: QueryWords, vector: EmbedResult | null, similarity: Similarity): Promise<Row[] | null> {
+async function callSearch(supabase: SupabaseClient, words: QueryWords, vector: QueryVector | null, similarity: Similarity): Promise<Row[] | null> {
   try {
     const { data, error } = await supabase
       .rpc("search_sealed_items", {
@@ -391,8 +389,9 @@ export async function searchItems(supabase: SupabaseClient, userId: string, quer
     }
   }
 
-  let rows = await callSearch(supabase, words, vector, similarity);
-  if (!rows && vector) {
+  const scrambled: QueryVector | null = vector ? { embedding: key.scramble(vector.embedding), model: vector.model } : null;
+  let rows = await callSearch(supabase, words, scrambled, similarity);
+  if (!rows && scrambled) {
     // The call with a vector failed. Keyword results are still worth having.
     embed = "failed";
     rows = await callSearch(supabase, words, null, similarity);

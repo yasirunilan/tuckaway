@@ -26,7 +26,7 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 
 import { admin } from "./helpers";
-import { foundByWords, openedContent } from "./opened";
+import { foundByWords, openedContent, scrambledFor } from "./opened";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
 
 // USE-36, through the worker's own job code and the local database: the two
@@ -397,7 +397,8 @@ describe("a screenshot full of text", () => {
     expect((await openedContent(job.itemId))!.title).toBe(note);
     const vectors = await vectorsOf(job.itemId);
     expect(vectors).toHaveLength(1);
-    expect(JSON.parse(vectors[0].embedding)).toEqual(fakeEmbedding(`${note}\nsecond line`).map((value) => expect.closeTo(value, 5)));
+    // Scrambled with the account's key, as every stored vector is (USE-139).
+    expect(JSON.parse(vectors[0].embedding)).toEqual((await scrambledFor(a.id, fakeEmbedding(`${note}\nsecond line`))).map((value) => expect.closeTo(value, 5)));
     // Two invalid replies, both billed, both counted, and the embedding too.
     expect(meter.describe).toHaveLength(2);
     expect(added(await counted(a), before)).toEqual(fakeBilled(meter));

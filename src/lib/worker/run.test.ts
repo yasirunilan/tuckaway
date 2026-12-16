@@ -362,6 +362,38 @@ describe("runWorker", () => {
     expect(JSON.stringify(lines)).not.toContain("SENTINEL");
   });
 
+  it("stores the vector scrambled with the job's own account's key, never as the model returned it (USE-139)", async () => {
+    const memory = memoryQueue(["one"]);
+    const ai = okAi({
+      async embed() {
+        return { embedding: [0.6, 0.8], dimensions: 2, model: "test/embed", tokens: 3 };
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, ai);
+    await runWorker(workerDeps);
+    const { content, embedding } = memory.completed[0].result;
+    expect(embedding).toEqual({ vector: content!.key.scramble([0.6, 0.8]), model: "test/embed" });
+    expect(embedding!.vector).not.toEqual([0.6, 0.8]);
+    expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ outcome: "done", vector: "stored" });
+  });
+
+  it.each([
+    ["no numbers", []],
+    ["a number that isn't one", [0.6, Number.NaN]],
+    ["too many numbers", new Array(4097).fill(0.01)],
+  ])("stores the description without a vector when the model's vector holds %s (USE-139)", async (_name, vector) => {
+    const memory = memoryQueue(["one"]);
+    const ai = okAi({
+      async embed() {
+        return { embedding: vector, dimensions: vector.length, model: "test/embed", tokens: 3 };
+      },
+    });
+    const { deps: workerDeps, lines } = deps(memory.queue, ai);
+    expect(await runWorker(workerDeps)).toMatchObject({ done: 1, failed: 0 });
+    expect(memory.completed[0].result).toMatchObject({ content: expect.objectContaining({ title: "T" }), embedding: null });
+    expect(lines.find((line) => line.event === "job_finished")).toMatchObject({ outcome: "done", vector: "failed" });
+  });
+
   it("counts the tokens of an embed request that was billed before a later one failed", async () => {
     const memory = memoryQueue(["one"]);
     const ai = okAi({

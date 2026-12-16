@@ -2,7 +2,7 @@ import type { AiAdapter, CallOptions, DescribeResult, EmbedResult } from "@/lib/
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 import { AiCallError, type AiSetting } from "@/lib/ai/errors";
 import { probeDescribe, type InputType, type ProbeOutcome } from "@/lib/ai/probe";
-import { AccountKeyError, ContentKeyError } from "@/lib/crypto";
+import { AccountKeyError, ContentKeyError, isScramblable, type ScrambledVector } from "@/lib/crypto";
 
 import { enrichImage } from "./enrichers/image";
 import { enrichLink } from "./enrichers/link";
@@ -662,6 +662,7 @@ async function buildResult(
   // vector cannot be made the item is stored without one. Keyword search
   // still finds it.
   let embedded: EmbedResult | null = null;
+  let vector: ScrambledVector | null = null;
   notes.vector = "none";
   if (embedText.trim()) {
     try {
@@ -684,7 +685,13 @@ async function buildResult(
       }
       notes.vector = "failed";
     }
-    if (embedded) notes.vector = "stored";
+    // Stored scrambled with the account's key, as the description is sealed
+    // with it (USE-139). A vector that can't be scrambled (empty, too long,
+    // a number that isn't one) is no vector: the item is found by its words.
+    if (embedded) {
+      vector = isScramblable(embedded.embedding) ? key.scramble(embedded.embedding) : null;
+      notes.vector = vector ? "stored" : "failed";
+    }
   }
 
   // Describe answered, and embed too when one was made: the AI accounts can pay.
@@ -692,7 +699,7 @@ async function buildResult(
 
   return {
     content,
-    embedding: embedded ? { vector: embedded.embedding, model: embedded.model } : null,
+    embedding: embedded && vector ? { vector, model: embedded.model } : null,
     ...spent,
   };
 }

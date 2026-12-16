@@ -54,7 +54,7 @@ export async function seedForBoth(user: Pick<SearchUser, "id">, seeds: Seed[], w
 /**
  * `seedItems` for the app's own search (USE-137): the account gets a made-up
  * key of its own, as `account_keys` holds one, and each item its words as
- * fingerprints made with it.
+ * fingerprints made with it, and its vector scrambled with it (USE-139).
  */
 export async function seedForApp(user: Pick<SearchUser, "id">, seeds: Seed[]): Promise<string[]> {
   const made = wrapAccountKey(madeUpAccountKey(user.id));
@@ -64,7 +64,9 @@ export async function seedForApp(user: Pick<SearchUser, "id">, seeds: Seed[]): P
   } finally {
     await sql.end();
   }
-  return seedForBoth(user, seeds, openAccountKey(user.id, made));
+  const app = openAccountKey(user.id, made);
+  const scrambled = seeds.map((seed) => (seed.vector ? { ...seed, vector: { model: seed.vector.model, values: app.scramble(seed.vector.values) } } : seed));
+  return seedForBoth(user, scrambled, app);
 }
 
 /** What one of the functions takes a query's words as. */

@@ -21,6 +21,8 @@ const ORIGIN = `https://${HOST}`;
 // A query that would be recognised anywhere it leaked to.
 const QUERY = "SENTINEL-7f3a9c divorce lawyer";
 const VECTOR = [0.6, 0.8];
+/** The query's vector as search sends it: scrambled with the signed-in account's key (USE-139). */
+const SENT = () => stubKey(USER).scramble(VECTOR);
 
 let lines: string[];
 let signedInAs: string | null;
@@ -409,7 +411,9 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     expect(model.asked[0].options?.maxRetries).toBe(0);
     expect(model.asked[0].options?.signal).toBeInstanceOf(AbortSignal);
     expect(calls.search).toHaveLength(1);
-    expect(calls.search[0].args).toMatchObject({ ...wordArgs(QUERY), p_embedding: VECTOR, p_embedding_model: "test/embed", p_min_similarity: 0.42, p_strong_similarity: 0.61 });
+    expect(calls.search[0].args).toMatchObject({ ...wordArgs(QUERY), p_embedding: SENT(), p_embedding_model: "test/embed", p_min_similarity: 0.42, p_strong_similarity: 0.61 });
+    // Never the vector the model returned (USE-139).
+    expect(calls.search[0].args.p_embedding).not.toEqual(VECTOR);
     // The counter was read for this user and today, and took the call.
     expect(calls.usage[0].filters).toEqual([
       ["user_id", USER],
@@ -722,7 +726,7 @@ describe("POST /api/search: the meaning half never fails a search", () => {
     const response = await searchFor({ q: QUERY });
     expect(response.status).toBe(200);
     expect((await response.json()).items).toHaveLength(1);
-    expect(calls.search.map((call) => call.args.p_embedding)).toEqual([VECTOR, null]);
+    expect(calls.search.map((call) => call.args.p_embedding)).toEqual([SENT(), null]);
     expect(embedOf()).toBe("failed");
     expectNoLeak();
   });

@@ -29,3 +29,4 @@ export {
 export { EnvelopeError } from "./envelope";
 export { AccountKeyError, ContentKeyError, type AccountKeyCode, type ContentKeyCode } from "./errors";
 export { CONTENT_FIELDS, type ContentField, type SearchField } from "./fields";
+export { isScramblable, MAX_VECTOR_LENGTH, type ScrambledVector } from "./vector";

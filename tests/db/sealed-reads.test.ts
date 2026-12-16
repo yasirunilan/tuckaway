@@ -18,7 +18,7 @@ import { TOKENIZER_VERSION } from "@/lib/search/words";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { withMainKey } from "../content-key-env";
-import { asBytea, madeUpAccountKey, openContent, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
+import { asBytea, madeUpAccountKey, openContent, scrambleVector, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createAccount, deleteAccount, PNG, signInWithCode, type TestUser } from "./helpers";
 
@@ -125,7 +125,7 @@ type Content = { kind: "link" | "note" | "image"; model?: string; skipAi?: boole
  * in its sealed column, sealed with the owner's key for its own field and
  * the item's id, the others readable, and its words as fingerprints made
  * with that key, whichever form it is in. `meaning`: a vector for search by
- * meaning, from the fake model.
+ * meaning, from the fake model, scrambled with the owner's key (USE-139).
  */
 async function plant(owner: Account, content: Content, sealed: readonly Field[] | "all" = []): Promise<string> {
   const id = randomUUID();
@@ -160,7 +160,7 @@ async function plant(owner: Account, content: Content, sealed: readonly Field[] 
     if (described || content.model) await tx`insert into public.item_content ${tx(stored)}`;
     if (content.meaning) {
       await tx`insert into public.item_embeddings (item_id, user_id, model, dimensions, embedding)
-               values (${id}, ${owner.id}, ${MODEL}, 64, ${`[${fakeEmbedding(content.meaning).join(",")}]`}::extensions.vector)`;
+               values (${id}, ${owner.id}, ${MODEL}, 64, ${`[${scrambleVector(owner.key, fakeEmbedding(content.meaning)).join(",")}]`}::extensions.vector)`;
     }
   });
   return id;

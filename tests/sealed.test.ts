@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { newWrappedCandidate, openAccountKey, openList, openText, sealedFromDatabase, sealList, sealText, SealedValueError, type ListField, type SearchField, type TextField } from "@/lib/crypto";
 
-import { asBytea, fingerprintOf, madeUpAccountKey, openContent, sealContent, sealTags, unwrapAccountKey, wrapAccountKey } from "./sealed";
+import { asBytea, fingerprintOf, madeUpAccountKey, openContent, scrambleVector, sealContent, sealTags, unwrapAccountKey, wrapAccountKey } from "./sealed";
 
 // The tests' own copy of the sealed format (tests/sealed.ts) against the
 // app's codec (src/lib/crypto/content.ts), both ways, under the run's
@@ -93,6 +93,17 @@ describe("the tests' copy of the sealed format", () => {
     expect(new Set(all).size).toBe(15);
     for (const number of all) expect(number).toBe(number | 0);
     for (const field of ["", "l", "body", "constructor"]) expect(() => app.fingerprint(field as SearchField, "hotel")).toThrow(RangeError);
+  });
+
+  it.each([1536, 64, 100, 3, 1])("scrambles a vector of %i numbers exactly as the app does", (length) => {
+    const { made, app } = pair();
+    const vector = Array.from({ length }, (_, k) => Math.sin(k + 1));
+    const ours = scrambleVector(made, vector);
+    const theirs = app.scramble(vector);
+    expect(ours).toHaveLength(theirs.length);
+    ours.forEach((value, k) => expect(value).toBeCloseTo(theirs[k], 12));
+    // Another account's copy is another rotation (a short one could match by chance).
+    if (length >= 64) expect(scrambleVector(madeUpAccountKey(OTHER_USER), vector)).not.toEqual(ours);
   });
 
   it("writes bytes in the form the database API takes", () => {

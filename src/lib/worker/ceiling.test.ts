@@ -202,7 +202,9 @@ describe("the embed step", () => {
 
     expect(calls).toEqual({ describe: 1, embed: 1 });
     expect(memory.checks).toHaveLength(2);
-    expect(memory.completed[0].result.embedding).toEqual({ vector: [0.1, 0.2], model: "test/embed" });
+    // Scrambled with the job's key (USE-139): madeUpKey's, so only its shape is known here.
+    expect(memory.completed[0].result.embedding).toEqual({ vector: [expect.any(Number), expect.any(Number)], model: "test/embed" });
+    expect(memory.completed[0].result.embedding?.vector).not.toEqual([0.1, 0.2]);
     expect(memory.completed[0].result).toMatchObject({ aiInputTokens: 10, aiOutputTokens: 5, embeddingTokens: 3 });
     expect(lines).toContainEqual(expect.objectContaining({ event: "job_finished", outcome: "done", vector: "stored" }));
   });

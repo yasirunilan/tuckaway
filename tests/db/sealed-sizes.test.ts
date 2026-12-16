@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { fakeEmbedding } from "@/lib/ai/fake";
 import { ITEMS_PAGE_BYTES, ITEMS_PAGE_ROWS } from "@/lib/export/limits";
 
-import { madeUpAccountKey, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
+import { madeUpAccountKey, scrambleVector, sealContent, sealTags, wrapAccountKey, type TestAccountKey } from "../sealed";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { createAccount, deleteAccount, type TestUser } from "./helpers";
 
@@ -150,7 +150,7 @@ beforeAll(async () => {
     await sql.begin(async (tx) => {
       await tx`insert into public.items (id, user_id, kind, skip_ai, user_note_sealed) values (${id}, ${notesAccount.id}, 'note', true, ${sealContent(notesAccount.key, "items.user_note", id, WIDE.repeat(10_000))})`;
       await tx`insert into public.item_embeddings (item_id, user_id, model, dimensions, embedding)
-               values (${id}, ${notesAccount.id}, 'fake/embed-v2', 64, ${`[${fakeEmbedding("lighthouse keeper").join(",")}]`}::extensions.vector)`;
+               values (${id}, ${notesAccount.id}, 'fake/embed-v2', 64, ${`[${scrambleVector(notesAccount.key, fakeEmbedding("lighthouse keeper")).join(",")}]`}::extensions.vector)`;
     });
   }
 }, 300_000);
