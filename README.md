@@ -99,7 +99,7 @@ A deployment can also offer "Continue with Google" (USE-119), for an account tha
 
 You can also turn on an authenticator app in Settings > Sign-in (USE-49). Signing in then needs the code from your email and, within 15 minutes of it, the 6-digit code from the app on your phone, so someone who can read your email still cannot get in. Until both codes are given, the session reaches nothing, through the app or the database. Turning it on signs out your other devices; capture tokens keep working. Turning it off needs a current code from the app, and signs out your other devices too. There are no backup codes: if you lose the app, whoever runs the deployment removes it in the Supabase dashboard (see "If you lose your authenticator app" below), so keep a backup of the setup key on a second device or in a password manager.
 
-Nobody can create an account from the sign-in screen. Sign-ups are switched off, and the screen gives the same reply for every address. The deployer creates each account from a terminal:
+A new person can create an account from the sign-in page with an email code (USE-106), but only while the deployer has sign-ups open: see "Opening and closing sign-ups" under "Deploying on free plans". They are closed until then, and closed by default. While they are closed, nobody can create an account from the sign-in screen, and the sign-in page looks as it did before. Either way the screens give the same reply for every address, and the deployer can create an account from a terminal:
 
 ```sh
 pnpm owner:create you@example.com
@@ -123,7 +123,7 @@ Set these in the Supabase dashboard, under Authentication, to match `supabase/co
 | Setting | Value |
 |---|---|
 | Your own mail provider (Emails > SMTP Settings) | Required. See "Sign-in emails" under "Deploying on free plans" for the settings and a worked example |
-| Allow new users to sign up | Off |
+| Allow new users to sign up | Off, for good, also once sign-ups are open (USE-106, decision 135). The app's own server makes each new account, after its switch, its bot check and its cap on accounts; with this on, anyone holding the publishable key could make one past them. `pnpm hosted:auth` reads it back as `disable_signup: true` |
 | Allow anonymous sign-ins | Off |
 | Email provider | On |
 | Email code length | 10. Script |
@@ -172,17 +172,17 @@ The ref is in the project's address, `https://<project ref>.supabase.co`. The to
 
 It ends with "Every setting the script sent reads back as sent." If it says that something differs, or a dashboard value is marked, stop and tell the team: without these values a stranger can keep you from signing in (threats 36 and 148). Check any "unknown" setting against the table in the dashboard. Run it again after any change to the templates, to `supabase/config.toml` or to the script: since USE-117 it also raises the code-check limit, so a project set up before then needs one more run.
 
-Apply the migrations to the hosted database too (`pnpm exec supabase db push --remote`, as in step A2 under "Deploying on free plans"). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). Afterwards, check in the SQL editor:
+Apply the migrations to the hosted database too (`pnpm exec supabase db push --remote`, as in step A2 under "Deploying on free plans"). One of them, `20261206150000_no_passwords_no_phones.sql`, adds the hook's function and a trigger on `auth.users` that refuses any password or phone number written to an account, whichever way it is written. Another, `20261207050000_reopen_code_window.sql`, added a second trigger that let you ask for a new code as soon as one was used (USE-31); `20261209020000_drop_reopen_code_window.sql` removes it again, because with a minute between codes it saved at most that minute (USE-119). `20261207060000_second_step.sql` (USE-49) adds three triggers on Supabase's sessions and authenticators: the app code must follow the email code within 15 minutes, an account has one authenticator app, and removing it through Supabase needs a code from it given in the last 5 minutes. It also puts a guard policy on every table a signed-in user can reach, and on storage. `20261209050000_google_identities.sql` (USE-119) adds a trigger on `auth.identities` that refuses a Google identity unless its address is a verified Gmail address or a Workspace address with a matching `hd`, and is its account's own address (threat 200). `20261216100000_sign_ups.sql` (USE-106) adds `sign_up_room` on `auth.users`, which holds accounts made by the create-account step to the cap on accounts. Afterwards, check in the SQL editor:
 
 ```sql
 select count(*) from auth.users where coalesce(encrypted_password, '') <> '' or phone is not null; -- expect 0
-select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 5 rows: refuse_account_password, second_step_in_time, one_authenticator, removal_needs_code, google_identity_allowed
+select tgname, tgrelid::regclass from pg_trigger where tgrelid in ('auth.users'::regclass, 'auth.sessions'::regclass, 'auth.mfa_factors'::regclass, 'auth.identities'::regclass) and not tgisinternal order by 2, 1; -- expect 6 rows: refuse_account_password, sign_up_room, second_step_in_time, one_authenticator, removal_needs_code, google_identity_allowed
 select rolconfig from pg_roles where rolname = 'authenticator'; -- expect it to contain pgrst.db_pre_request=guard.check_request
 select tablename, policyname from pg_policies where permissive = 'RESTRICTIVE' order by 1; -- expect 12 rows: the nine *_guard policies (account_keys_guard among them), items_files_guard, items_files_app_names and items_files_no_download_links
 select user_id, factor_type, status, created_at from auth.mfa_factors; -- expect nothing before you turn the authenticator app on, and later only yours
 ```
 
-If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). A fifth row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200).
+If the hosted project refuses any trigger, tell the team. Without `refuse_account_password` the length and the hook still close the gap, but the backstop is missing (threat 90). Another row, `reopen_code_window`, means the migration that removes it has not been applied yet: it does no harm, but run `pnpm exec supabase db push --remote` again. Without the three USE-49 triggers an intercepted email code gives unlimited time to guess the app code, and a complete session can add or remove an authenticator app through Supabase without a code (threats 152, 154 and 158). Without `google_identity_allowed`, do not turn the Google provider on: Supabase would link a Google identity on any address Google calls verified (threat 200). Without `sign_up_room` (USE-106), do not open sign-ups: two sign-ups at the same moment could pass the cap on accounts (decision 136).
 
 The third check is the session check from `20261206230000_session_liveness.sql` (USE-48), which USE-49 extends: the database refuses a signed-in token whose session has ended, so "Sign out everywhere" takes effect on other devices at their next request instead of up to an hour later, and once you have an authenticator app it refuses a session that has given only the email code. If the setting is missing, the app still sends such a session to sign-in or to the app-code step, and the guard policies of the fourth check still refuse it on every table and in storage, but the database's functions answer it; tell the team (threats 124 and 158).
 
@@ -348,7 +348,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
    pnpm exec supabase migration list --remote             # every migration should now be listed on both sides
    ```
    Supabase CLI 3 works on your local stack unless a command says `--remote`. Without it, `db push` and `migration list` go to the local stack, and the hosted database is left as it was. Never run `supabase config push`, through pnpm or otherwise. It would copy the local test settings to the hosted project (threat 90).
-3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second five rows, `refuse_account_password`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth twelve rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names` and `items_files_no_download_links`; the fifth no rows yet.
+3. **Check the migrations took.** Open SQL Editor in the dashboard and run the five checks under "On a hosted Supabase project" above. The first should give `0`; the second six rows, `refuse_account_password`, `sign_up_room`, `second_step_in_time`, `one_authenticator`, `removal_needs_code` and `google_identity_allowed`; the third a list that contains `pgrst.db_pre_request=guard.check_request`; the fourth twelve rows, the nine `*_guard` policies (`account_keys_guard` among them), `items_files_guard`, `items_files_app_names` and `items_files_no_download_links`; the fifth no rows yet.
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026.
@@ -388,7 +388,7 @@ Decided by the owner on 9 December 2026 (USE-119, answers 2, 3, 5, 6, 9 and 10).
 Do this after the deployment above works, in this order. The trigger must be in place before the provider is on.
 
 1. **Deploy the version that has it.** Leave `GOOGLE_SIGN_IN` unset: the sign-in page shows no Google button, and `/sign-in/google` sends visitors back to the sign-in page.
-2. **Apply the migration.** `pnpm exec supabase db push --remote`, then the SQL checks under "On a hosted Supabase project": the trigger query should list five rows, `google_identity_allowed` among them. If it is missing, stop here.
+2. **Apply the migration.** `pnpm exec supabase db push --remote`, then the SQL checks under "On a hosted Supabase project": the trigger query should list `google_identity_allowed` among its rows. If it is missing, stop here.
 3. **Set the redirect URL, then run `pnpm hosted:auth <project ref>`.** In Supabase, Authentication > URL Configuration > Redirect URLs: exactly `https://<app>/sign-in/google/callback`, and nothing else (step B5); it does nothing until Google is on. The script fails while it holds anything else. The script turns "Skip nonce check" and manual linking off and reads them back. It should end with "Every setting the script sent reads back as sent."
 4. **Create the Google Cloud project.** Sign in to [console.cloud.google.com](https://console.cloud.google.com) with your own Google account, with 2-Step Verification on. Create a project, for example "Tuckaway". No billing account is needed.
 5. **Set up the consent screen** (Google Auth Platform):
@@ -462,6 +462,8 @@ Anyone who can deploy code to the Vercel project can read the key (threat 209), 
 | `AI_EMBED_API_KEY` | **Yes** | Production only | Only with a real provider |
 | `AI_GATEWAY_ONLY_PROVIDERS`, `AI_GATEWAY_ZERO_DATA_RETENTION` | No | Production | Only with `gateway`. See "Where saved content goes". Zero data retention needs a paid Vercel account: on free credits leave it blank, or every call is refused and items wait. For the project's own deployment, decided by the owner on 6 December 2026: `AI_GATEWAY_ZERO_DATA_RETENTION=true`, and an `AI_GATEWAY_ONLY_PROVIDERS` list that includes a company offering zero data retention for each model (`azure` for the embedding model). Recommended by the USE-39 live check: `AI_GATEWAY_ONLY_PROVIDERS=anthropic,azure` |
 | `AI_DAILY_CEILING_PER_USER_USD`, `AI_DAILY_CEILING_APP_USD`, `AI_DESCRIBE_INPUT_PRICE_PER_MTOK`, `AI_DESCRIBE_OUTPUT_PRICE_PER_MTOK`, `AI_EMBED_PRICE_PER_MTOK` | No | Production | Blank for $0.10 a user a day, $1.00 a day for the whole app, and the default prices of the default models. The ceilings take up to 4 decimal places. Another model needs its prices. See "The daily AI ceiling" |
+| `SIGN_UPS` | No | Production, optional | Blank keeps sign-ups closed. Exactly `open` opens them, together with the three below; anything else stays closed. Redeploy after a change. See "Opening and closing sign-ups" (USE-106) |
+| `TERMS_URL`, `PRIVACY_URL`, `TERMS_VERSION` | No | Production, optional | Needed only with `SIGN_UPS=open`: the `https` addresses of the terms of use and the privacy policy, and the date of their versions as `YYYY-MM-DD`, which each new account records. Without all three valid, sign-ups stay closed |
 | `GOOGLE_SIGN_IN` | No | Production, optional | `on` shows "Continue with Google" and opens its two steps; anything else, or blank, leaves them off. Set it only after "Continue with Google (optional)" steps 1 to 7, then redeploy |
 | `ANDROID_APP_PACKAGE`, `ANDROID_APP_SHA256` | No: served publicly at `/.well-known/assetlinks.json` | Production, optional | Blank unless you build the Android app. Both or neither. See "Android app (Play Store)" |
 | `REQUEST_LIMIT_SEARCH`, `REQUEST_LIMIT_EXPORT`, `REQUEST_LIMIT_ITEM`, `REQUEST_LIMIT_CAPTURE`, `REQUEST_LIMIT_IMAGE` | No | Production, optional | Each account's requests of one kind, written `<per minute>/<per day>`, such as `20/300`; for images, units of 256 KiB. Blank uses the defaults in the table below. A value in any other form refuses those requests with a server error, and the log names the setting once, without its value. See "Request limits for each account" |
@@ -606,18 +608,20 @@ The database enforces both in the items insert trigger, so a save over either is
 
 The database enforces it with a trigger on `storage.objects`, the row storage writes for every file it keeps: a file that would take its account past the limit is refused, and storage removes its bytes. Uploads in parts (storage's resumable uploads and the S3 protocol's multipart uploads) are refused for the `items` bucket, because their unfinished parts are kept where no limit can count them; the app never uses them. So is signing an upload link, for anyone, because any link also opens storage's resumable route (threat 206; decision 116, the owner's of 9 December 2026): every image's bytes go through the app, at most 4 MB each, and the app stores them in one request. Storage also opened that resumable route with the token of a signed **download** link (QA stored about 41 MB with 2,000 bytes counted). Since USE-130 no download link for the bucket is signed: the app shows and exports every picture through its own route, and the database refuses to sign one for any signed-in session (threat 206). Uploads sent at the same moment cannot pass it. The worker's clean copy of an image (USE-58) replaces the file under the same name and may grow by one byte, which is allowed at the limit. An image's bytes come to the app, which checks the space used against the image's real size before it stores anything, and answers 429 `storage_full` (with `limitBytes`) instead; the app's pages never retry it by themselves. Settings shows "Space for images" under "Limits", uploads not yet saved included.
 
-**The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API or uploads straight to storage. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500, 50 and 26214400 (the space in bytes):
+**The numbers live in the database, not in Vercel settings,** because a Vercel setting cannot bind someone who saves through the database API or uploads straight to storage. To change them, open SQL Editor in the Supabase dashboard and run, with your numbers in place of 500, 50, 26214400 (the space in bytes) and 30 (the cap on accounts, USE-106; see "Opening and closing sign-ups"):
 
 ```sql
-create or replace function private.account_limits(out items_max integer, out items_per_day integer, out files_bytes_max bigint)
+create or replace function private.account_limits(out items_max integer, out items_per_day integer, out files_bytes_max bigint, out accounts_max integer)
 returns record
 language sql
 stable
 set search_path = ''
 as $$
-  select 500, 50, 26214400::bigint
+  select 500, 50, 26214400::bigint, 30
 $$;
 ```
+
+Before USE-106's migration is applied, leave out `out accounts_max integer` and `, 30`: the function has three numbers until then, and the four-number version fails.
 
 It takes effect for the next save or upload; nothing needs redeploying. The grants stay as they are. If you lower a limit below what an account already holds, nothing is deleted: that account's saves (or images) are refused until it has room. Check the result with `select * from private.account_limits();`. Settings shows the space limit as a whole number of MB, so use a multiple of 1,048,576 bytes.
 
@@ -645,6 +649,30 @@ The numbers are Vercel settings, not database numbers, because only the app's ow
 
 **What they do not cover.** A refused request still counts as an invocation. Page loads and the proxy are not counted. Requests straight to the database API, or reads of its own files straight from storage, with an account's own session load Supabase, not Vercel. 30 accounts working together at their limits could still use up the month's allowance. For any of these, stop the account.
 
+### Opening and closing sign-ups
+
+Since USE-106 a new person can create an account from the sign-in page: "New to Tuckaway? Create an account" leads to `/sign-in/create`, where they type an email address, tick "I'm 18 or over, I agree to the terms of use, and I've read the privacy policy.", get a code and type it in. Nothing else is asked, and there is no password. **Sign-ups are closed by default** and stay closed until you open them, which is USE-113's step, after every protection in its list is checked on the live app.
+
+**Two switches, and only one of them is ever turned on.**
+
+1. **The app setting, `SIGN_UPS` on Vercel (Production).** Exactly `open` opens sign-ups; anything else, blank, `on` or `OPEN` included, keeps them closed. Open also needs `TERMS_URL` and `PRIVACY_URL`, the `https` addresses of the terms of use and the privacy policy (USE-99), and `TERMS_VERSION`, the date of the versions a new account agrees to, written `YYYY-MM-DD`; it is recorded on each new account. Without all three valid the step stays closed, and the server log says so once, naming the settings and never their values. A change takes effect at the next deployment, so redeploy after setting it.
+2. **The hosted setting, "Allow new users to sign up" in Supabase: it stays Off, for good** (decision 135). The app's own server makes each new account, after its checks, with the secret key, the way `pnpm owner:create` does; Supabase's account API works with sign-ups off. With the hosted setting on, anyone holding the publishable key could make an account straight from Supabase, past the app's switch, its bot check and its cap. `pnpm hosted:auth` reads it back as `disable_signup: true` and marks anything else.
+
+**The order for opening** (USE-113, with the owner's go-ahead on the day): first every protection in USE-113's list is in place on the live app (the bot check of USE-103 above all: until it is built, the step's bot-check slot lets every request through); then apply this upgrade's migration if it is not applied yet; then set `TERMS_URL`, `PRIVACY_URL` and `TERMS_VERSION`, then `SIGN_UPS=open`, and redeploy. Leave the hosted setting Off throughout.
+
+**Closing at once, with no redeploy.** Set the cap on accounts to 0: run the SQL Editor step under "Item limits for each account" with `0` as its fourth number. The create-account step then says "Sign-ups are closed" to everyone, whatever address is typed, and makes no account. Signing in is unchanged for everyone who has an account. Put `30` back to reopen. For a lasting change, also set `SIGN_UPS` to blank and redeploy; that also hides "New to Tuckaway? Create an account" on the sign-in page.
+
+**The cap on accounts: 30** (the owner's decision of 9 December 2026, USE-98 question 20). Every account counts, the owner's and testers' included, but for a sign-up whose code was never entered within an hour. At the cap the step says "Sign-ups are closed", the same words as the switch, and names no reason; `pnpm owner:create` is not held back by it. Two sign-ups at the same moment cannot pass it: a trigger on `auth.users`, `sign_up_room`, counts again for each one. To see where you are, in the SQL Editor:
+
+```sql
+select public.sign_up_state();   -- open, full or closed
+select private.counted_accounts() as counted, accounts_max from private.account_limits();
+```
+
+**Sign-ups nobody claimed.** "Send code" makes the account at once, confirmed and with no password, and then the browser asks for the code as on sign-in. If the code is never entered, the account holds nothing, stops counting toward the cap after an hour, and the scheduled worker run removes it, with its address, at most 20 a run. An account that has signed in once, or has an item, is never removed this way.
+
+**What the step says to everyone.** After "Send code" every address gets the same code step, whether it was new or already had an account: an address with an account gets its usual sign-in code and signs in to its own account, its authenticator app included. Each answer waits until 2 seconds after the request, so a new address and one with an account take the same time (threat 37). Only "Sign-ups are closed" and a request that never got through differ, and those are the same for every address.
+
 ### Stopping an account
 
 To stop an abusive account at once, open SQL Editor in the Supabase dashboard and run, with the account's address:
@@ -665,7 +693,7 @@ That lifts the ban only. Its tokens stay revoked, and "Don't analyze new items" 
 
 ### Deleting an account
 
-The app has no button for it: an account is deleted in the Supabase dashboard (Authentication > Users) or with the account-administration API. Its items, tokens and other rows go with it at once. Its stored images do not, since the database cannot reach storage: once the USE-89 migration is applied, the scheduled worker runs remove them, 200 per run, starting with the next run after the deletion; an image uploaded in the account's last 24 hours goes once it is 24 hours old. Do not delete an account while its items are being processed (threat 92). If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
+The app has no button for it: an account is deleted in the Supabase dashboard (Authentication > Users) or with the account-administration API. Its items, tokens and other rows go with it at once. Its stored images do not, since the database cannot reach storage: once the USE-89 migration is applied, the scheduled worker runs remove them, 200 per run, starting with the next run after the deletion; an image uploaded in the account's last 24 hours goes once it is 24 hours old. Do not delete an account while its items are being processed (threat 92). A sign-up whose code was never entered within an hour is removed by the scheduled run by itself (USE-106; see "Opening and closing sign-ups"). If you ever restore a backup into a project whose worker schedule is running, restore the items with or before the images, or leave `CRON_SECRET` unset until the restore is finished: otherwise the sweep can take a restored image whose item is not back yet for a deleted account's and remove it once it is 24 hours old (threat 197).
 
 ### Which AI setting to start with
 
@@ -929,6 +957,14 @@ Do these after the first deployment and after any change to the settings. Use on
     ```
     It should show your embedding model and `2048`: the 1,536 numbers the model returned, padded and scrambled with the account's key. `1536` means the vector was stored as the model returned it: tell the team. Then search in the app for a word the note doesn't hold but means much the same, such as `laundry`. The note should be in the results with "Similar in meaning". Whether one word is close enough depends on the model (USE-27 measured such pairs at 0.31 to 0.56, against the floor of 0.30), so if it isn't found, try a short phrase that means the same, such as `clothes to collect from the cleaner`. If nothing that means the same finds it, tell the team. Notes described before USE-139 are no longer found this way; their words still find them.
 
+27. **Sign-ups stay closed, and the database answers about them** (USE-106). Open `https://<app>/sign-in`: there is no "New to Tuckaway? Create an account" line. Open `https://<app>/sign-in/create`: it says "Sign-ups are closed" and shows no form. Then, in the SQL Editor:
+    ```sql
+    select public.sign_up_state();                                                            -- open, or full at 30 accounts
+    select private.counted_accounts() as counted, accounts_max from private.account_limits();  -- your accounts, and 30
+    select tgname from pg_trigger where tgrelid = 'auth.users'::regclass and tgname = 'sign_up_room';  -- one row
+    ```
+    The first should give `open` (the app's own switch is what keeps sign-ups closed), and `full` if you already hold 30 accounts. Anything else, or an error, means the migration is missing: tell the team.
+
 ### Phones
 
 - **Android** (USE-22, checked so far in desktop Chrome only). On the deployed address in Chrome, then record each result in USE-22:
@@ -946,6 +982,26 @@ Do these after the first deployment and after any change to the settings. Use on
 ## Upgrade notes
 
 Newest first.
+
+### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them
+
+**Only the owner applies `20261216100000_sign_ups.sql` to the hosted project, from the pull request's branch before the merge.** Nothing is opened by it: sign-ups stay closed until `SIGN_UPS=open` is set on Vercel (USE-113). There is nothing to delete first, and no Vercel setting to change.
+
+1. **Push only when the pull request says its branch is up to date with `main`,** from the repository's folder on your computer. Run the first line, then the second whatever the first showed, which puts your checkout back on `main`:
+   ```sh
+   git fetch origin && git switch --detach origin/use-106-sign-up && pnpm install && pnpm exec supabase db push --remote
+   git switch main && pnpm install
+   ```
+   It asks for the database password and should list exactly one migration to apply, `20261216100000_sign_ups.sql`. Then answer yes.
+   - If it lists any other migration, answer no and tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, the branch lacks a migration the hosted project has. **Run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`: repair would mark a migration that is applied on the hosted project as reverted. Tell the team.
+   - If it stops with anything else, tell the team.
+2. **Until this pull request merges, push nothing from `main`.** The hosted project then holds a migration that `main` lacks, so `db push` from `main` stops with the same message.
+3. **Tell the team it is applied.** The team merges the pull request, and Vercel deploys it within a few minutes.
+4. **After the deploy,** run health check 27 and the trigger check under "On a hosted Supabase project", which now lists six rows. Leave "Allow new users to sign up" Off in Supabase, for good.
+
+- **What changes now.** The sign-in page's quiet line reads "Private by default. Nobody else using Tuckaway can see what you save." Nothing else on it changes while sign-ups are closed. `/sign-in/create` exists and says "Sign-ups are closed". The scheduled run also looks for sign-ups nobody claimed, and finds none.
+- **The SQL Editor step to change a limit now has four numbers** (`accounts_max` added). The three-number version fails once this is applied.
 
 ### USE-139: search by meaning works on vectors scrambled with each account's key
 

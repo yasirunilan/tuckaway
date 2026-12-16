@@ -50,6 +50,16 @@ describe("the sign-in page's line after Google", () => {
     expect(html).not.toContain("danger");
   });
 
+  // USE-106: while sign-ups are open, line 2 points to the create-account step too.
+  it("no account while sign-ups are open: line 2 adds the way to create an account, as text only", () => {
+    const html = renderToStaticMarkup(createElement(SignInNoticeLine, { notice: "no_account", signUps: true }));
+    expect(html).toContain('<p class="text-label font-medium">No Tuckaway account uses this Google address.</p>');
+    expect(html).toContain('<p class="text-meta text-muted">Try a different Google account, or sign in with an email code. New to Tuckaway? Create an account with your email first.</p>');
+    expect(html).not.toMatch(/<(a|button|form)\b/);
+    // The other notices do not change.
+    expect(renderToStaticMarkup(createElement(SignInNoticeLine, { notice: "failed", signUps: true }))).toBe(draw("failed"));
+  });
+
   it("cancelled: an info icon and one line only, not in danger", () => {
     const html = draw("cancelled");
     expect(html).toContain('<p class="text-label font-medium">Google sign-in was cancelled.</p>');

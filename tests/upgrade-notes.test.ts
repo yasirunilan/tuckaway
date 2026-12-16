@@ -56,6 +56,11 @@ function shellBlocks(lines: string[]): string[][] {
 
 const NOTES = [
   {
+    issue: "USE-106",
+    heading: "### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them",
+    migration: "20261216100000_sign_ups.sql",
+  },
+  {
     issue: "USE-137, part 2",
     heading: "### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved",
     migration: "20261212090000_sealed_notes_and_links.sql",

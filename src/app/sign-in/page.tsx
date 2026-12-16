@@ -3,6 +3,7 @@ import { Suspense } from "react";
 
 import { googleSignInEnabled } from "@/lib/auth/google-flow";
 import { SIGN_IN_AGAIN_PARAM } from "@/lib/auth/routes";
+import { readSignUpSettings } from "@/lib/auth/sign-up-settings";
 
 import { SignInForm } from "./sign-in-form";
 
@@ -30,6 +31,15 @@ async function Form({ searchParams }: Pick<PageProps<"/sign-in">, "searchParams"
   const { next, [SIGN_IN_AGAIN_PARAM]: again } = await searchParams;
   // Passed through as typed; the server checks it before redirecting. After
   // "Use a different account" or "Start again" the email field takes focus.
-  // "Continue with Google" shows only where the deployment turned it on.
-  return <SignInForm next={typeof next === "string" ? next : ""} focusEmail={again === "1"} google={googleSignInEnabled()} />;
+  // "Continue with Google" shows only where the deployment turned it on, and
+  // "Create an account" only while sign-ups are open (USE-106). Both are read
+  // from the settings: nothing is asked of the database.
+  return (
+    <SignInForm
+      next={typeof next === "string" ? next : ""}
+      focusEmail={again === "1"}
+      google={googleSignInEnabled()}
+      signUps={readSignUpSettings().open}
+    />
+  );
 }

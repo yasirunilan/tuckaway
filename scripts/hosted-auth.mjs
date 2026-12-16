@@ -98,6 +98,10 @@ const MAX_EMAILS_AN_HOUR = 100;
 // Values the script does not set but the README's table asks for. Shown next
 // to what the project holds, so a dashboard setting that was missed stands out.
 const DASHBOARD = [
+  // Stays on for good, also once sign-ups open (USE-106, decision 135): the
+  // app's server makes every new account after its own checks, and the
+  // account API works with this on. Off, anyone holding the public key could
+  // make an account past the app's switch, bot check and cap.
   ["disable_signup", true],
   ["external_anonymous_users_enabled", false],
   ["external_email_enabled", true],

@@ -234,7 +234,7 @@ describe("runWorker", () => {
     const { deps: workerDeps } = deps(memory.queue, okAi());
     const result = await runWorker(workerDeps);
     // No clean-up queue was given, so the clean-up counts stay at zero (USE-58).
-    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 });
+    expect(result).toEqual({ status: "ok", claimed: 3, done: 3, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0, signUpsRemoved: 0 });
     expect(memory.completed).toHaveLength(3);
     expect(memory.completed[0].result).toMatchObject({ content: { title: "T", model: "test/describe" }, embedding: null, aiInputTokens: 10, aiOutputTokens: 5 });
   });
@@ -624,7 +624,7 @@ describe("the clean-up lane of a run (USE-58)", () => {
     const cleanups = memoryCleanups(3, { file: cameraPng({ marker: "SENTINEL" }) });
     const { deps: workerDeps, lines } = deps(memory.queue, okAi());
     const result = await runWorker({ ...workerDeps, cleanups: cleanups.queue });
-    expect(result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 3, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 });
+    expect(result).toEqual({ status: "ok", claimed: 1, done: 1, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 3, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0, signUpsRemoved: 0 });
     expect(cleanups.limits.every((limit) => limit === 1)).toBe(true);
     expect(cleanups.written).toHaveLength(3);
     expect(events(lines).filter((event) => event.startsWith("image_cleanup"))).toEqual(["image_cleanup:cleaned", "image_cleanup:cleaned", "image_cleanup:cleaned"]);
@@ -811,7 +811,7 @@ describe("the embed-only lane of a run (USE-51)", () => {
     const embeds = memoryEmbeds(3);
     const { deps: workerDeps } = deps(memory.queue, embeddingAi());
     const result = await runWorker({ ...workerDeps, embedOnly: embeds.queue });
-    expect(result).toEqual({ status: "ok", claimed: 4, done: 4, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0 });
+    expect(result).toEqual({ status: "ok", claimed: 4, done: 4, retried: 0, failed: 0, stale: 0, released: 0, errors: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 0, orphansNotRemoved: 0, signUpsRemoved: 0 });
     // Round 1: one enrich job, so one slot of two is left. Then two at a time.
     expect(embeds.claims.map((claim) => claim.limit)).toEqual([1, 2, 2]);
     expect(embeds.claims[0]).toEqual({ limit: 1, globalMax: 4, perUserMax: 2, skipBackgroundUsers: [], skipUsers: [] });
@@ -968,7 +968,7 @@ describe("the sweep of unconfirmed uploads in a run (USE-28)", () => {
     const memory = memoryQueue(["one"]);
     const { deps: workerDeps, lines } = deps(memory.queue, okAi());
     const result = await runWorker(workerDeps);
-    expect(result).toMatchObject({ orphansRemoved: 0, orphansNotRemoved: 0 });
+    expect(result).toMatchObject({ orphansRemoved: 0, orphansNotRemoved: 0, signUpsRemoved: 0 });
     expect(lines.some((line) => line.event === "orphan_sweep")).toBe(false);
   });
 
@@ -983,6 +983,35 @@ describe("the sweep of unconfirmed uploads in a run (USE-28)", () => {
     expect(ends).toEqual(["orphan_sweep", "run_finished"]);
     expect(JSON.stringify(lines)).not.toContain(OWNER);
     expect(JSON.stringify(lines)).not.toContain(".png");
+  });
+
+  // USE-106: sign-ups nobody claimed are removed after the sweep, on the same runs.
+  it("removes unclaimed sign-ups after the sweep, one account per call, and logs counts only", async () => {
+    const memory = memoryQueue(["one"]);
+    const orphans = memoryOrphans(1);
+    const order: string[] = [];
+    const removed: string[] = [];
+    const ids = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
+    const signUps = {
+      async unclaimedSignUps(limit: number) {
+        order.push(`list ${limit}`);
+        return ids;
+      },
+      async removeUnclaimedSignUp(id: string) {
+        order.push("remove");
+        removed.push(id);
+        return id === ids[0];
+      },
+    };
+    const { deps: workerDeps, lines } = deps(memory.queue, okAi());
+    const result = await runWorker({ ...workerDeps, orphans: orphans.queue, signUps });
+    expect(result).toMatchObject({ status: "ok", orphansRemoved: 1, signUpsRemoved: 1 });
+    expect(order).toEqual(["list 20", "remove", "remove"]);
+    expect(removed).toEqual(ids);
+    const ends = lines.map((line) => line.event).filter((event) => typeof event === "string" && ["orphan_sweep", "sign_up_sweep", "run_finished"].includes(event));
+    expect(ends).toEqual(["orphan_sweep", "sign_up_sweep", "run_finished"]);
+    expect(lines.find((line) => line.event === "sign_up_sweep")).toMatchObject({ outcome: "ok", removed: 1, notRemoved: 1 });
+    for (const id of ids) expect(JSON.stringify(lines)).not.toContain(id);
   });
 
   it("still sweeps when the AI settings cannot be read, and claims no AI job", async () => {

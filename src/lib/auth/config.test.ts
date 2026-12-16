@@ -346,17 +346,20 @@ describe("the app's source", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("does not use the secret key in sign-in code", () => {
+  it("does not use the secret key in sign-in code, but for the sign-up module", () => {
     // The worker's client is the one file here that may read the key. A lint
-    // rule lets only the worker import it; this test keeps sign-in away too.
+    // rule lets only the worker, the token modules and the sign-up module
+    // import it; this test keeps the rest of sign-in away too. The sign-up
+    // module (USE-106) is named in CLAUDE.md rule 2: it creates and confirms
+    // the account for the one address a visitor typed.
     const workerClient = /src\/lib\/supabase\/service\.ts$/;
     const signIn = files.filter(
       (file) => /src\/(lib\/(auth|supabase)|app)\/|src\/proxy\.ts$/.test(file) && !workerClient.test(file),
     );
     expect(signIn.length).toBeGreaterThan(5);
-    const offenders = signIn.filter((file) =>
+    const users = signIn.filter((file) =>
       /SUPABASE_SECRET_KEY|service_role|supabase\/service|\.\/service["']/.test(readFileSync(file, "utf8")),
     );
-    expect(offenders).toEqual([]);
+    expect(users.map((file) => relative(root, file))).toEqual([join("src", "lib", "auth", "sign-up.ts")]);
   });
 });

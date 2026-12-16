@@ -366,14 +366,23 @@ describe("the rest of the schema", () => {
     );
   });
 
-  it("exposes no function to signed-out visitors or to everyone", async () => {
+  // USE-106: sign_up_state, the one function a signed-out visitor may call.
+  // It answers open, full or closed, never a number, and nothing about any
+  // address (tests/db/sign-up.test.ts).
+  it("exposes exactly sign_up_state to signed-out visitors, and nothing to everyone", async () => {
     const functions = await sql`
       select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public'
         and (has_function_privilege('anon', p.oid, 'execute')
           -- a grant to PUBLIC, which every role inherits
           or exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0 and acl.privilege_type = 'EXECUTE'))`;
-    expect(functions.map((row) => row.proname)).toEqual([]);
+    expect(functions.map((row) => row.proname)).toEqual(["sign_up_state"]);
+    const [state] = await sql`
+      select pg_get_function_identity_arguments(p.oid) as arguments, pg_get_function_result(p.oid) as result, p.prosecdef as definer,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated, has_function_privilege('service_role', p.oid, 'execute') as service_role,
+             exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0) as everyone
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'sign_up_state'`;
+    expect({ ...state }).toEqual({ arguments: "", result: "text", definer: true, authenticated: false, service_role: false, everyone: false });
   });
 
   it("lets no API function name a user, and keeps the service key away from them", async () => {
@@ -421,7 +430,12 @@ describe("the rest of the schema", () => {
     "record_ai_credit",
     "record_ai_quota",
     "release_job",
+    // USE-106: the sign-up module's address check, and the scheduled run's
+    // removal of sign-ups nobody claimed (tests/db/sign-up.test.ts).
+    "remove_unclaimed_sign_up",
+    "sign_up_address_taken",
     "token_account_key",
+    "unclaimed_sign_ups",
     "verify_capture_token",
   ];
 
@@ -439,7 +453,8 @@ describe("the rest of the schema", () => {
   // refusing a password or a phone number (USE-29, threat 12). It runs as the
   // sign-in service only (tests/db/no-password.test.ts). The trigger that
   // reopened the interval between codes (USE-31) was dropped in USE-119, when
-  // that interval became a minute (tests/db/sign-in-codes.test.ts).
+  // that interval became a minute (tests/db/sign-in-codes.test.ts). USE-106
+  // added the cap on accounts made by sign-up (tests/db/sign-up.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's accounts", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function
@@ -447,6 +462,7 @@ describe("the rest of the schema", () => {
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal order by 1`;
     expect(triggers.map((row) => ({ ...row }))).toEqual([
       { name: "refuse_account_password", function: "private.refuse_account_password()" },
+      { name: "sign_up_room", function: "private.sign_up_room()" },
     ]);
   });
 
