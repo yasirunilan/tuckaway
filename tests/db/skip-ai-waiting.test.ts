@@ -16,6 +16,7 @@ import { runWorker } from "@/lib/worker/run";
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, type TestUser } from "./helpers";
 import { completeArgs } from "./queue-helpers";
+import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
 // USE-54: turning "Don't analyze new items" on also stops items still
 // waiting, the rest of an import in progress, and "Try again" (threats 103
@@ -435,7 +436,8 @@ describe("the worker, with fake AI only", () => {
     const image = await pendingItem(a, "image");
     const path = `${a.id}/${image}.png`;
     const marker = `PRIVATE-${randomUUID()}`;
-    const uploaded = await admin.storage.from("items").upload(path, Buffer.from(cameraPng({ marker })), { contentType: "image/png" });
+    // Sealed with A's key for the item, as the app stores it (USE-140).
+    const uploaded = await admin.storage.from("items").upload(path, await sealImage(a.id, image, cameraPng({ marker })), { contentType: SEALED_LABEL });
     expect(uploaded.error).toBeNull();
     try {
       await setSetting(a, true);
@@ -451,7 +453,9 @@ describe("the worker, with fake AI only", () => {
       expect(result).toMatchObject({ claimed: 0, cleaned: 1 });
       expect(calls).toEqual({ describe: 0, embed: 0 });
       const stored = await admin.storage.from("items").download(path);
-      expect(Buffer.from(await stored.data!.arrayBuffer()).toString("latin1")).not.toContain(marker);
+      const opened = await openStoredImage(a.id, image, Buffer.from(await stored.data!.arrayBuffer()));
+      expect(opened.toString("latin1")).not.toContain(marker);
+      expect(opened.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
       expect((await sql`select status from public.image_cleanups where item_id = ${image}`)[0].status).toBe("done");
       await expectStopped(image);
     } finally {

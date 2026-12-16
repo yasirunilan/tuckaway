@@ -1,7 +1,8 @@
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
-import { sniffImage, SNIFF_BYTES } from "@/lib/images/sniff";
+import { openFile, SealedValueError } from "@/lib/crypto";
+import { sniffImage } from "@/lib/images/sniff";
 import { imageUnits, refusedRequest, type TakeImageRequest } from "@/lib/limits/requests";
 import { IMAGE_REPLY_HEADERS } from "@/lib/security/headers";
 import { isOwnImagePath } from "@/lib/storage-path";
@@ -12,6 +13,8 @@ import { loadItemRef } from "./detail";
 import type { Who } from "./detail-handlers";
 import type { ItemsDeps } from "./handlers";
 import { itemLogLine, type ItemLogFields } from "./log";
+import type { KeyAnswer } from "./sealed-read";
+import { unreadableLine } from "./unreadable";
 
 // `GET /api/items/[id]/image`: one of the signed-in account's own pictures,
 // the only way a stored picture reaches a browser (USE-130, decision 118).
@@ -19,11 +22,20 @@ import { itemLogLine, type ItemLogFields } from "./log";
 // decides whether the item exists for them and storage's folder rule applies
 // as well. No link to storage is made, so none can be reused (threat 206).
 //
+// Since USE-140 the file is sealed with the account's own key, bound to the
+// item (decision 134). It is read whole, opened, and only then looked at: a
+// sealed value is checked only at its end, so not one byte is sent before
+// the whole file has opened. A file that won't open (another account's or
+// item's, changed, or saved before USE-140) is answered 404 `unreadable`,
+// and the item page then shows "This item can't be read" (USE-136).
+//
 // The bytes are served from the app's own origin, so they must never be
 // taken for a page or a script there (threat 208): the type is read from the
-// file's first bytes and anything but a JPEG, PNG or WebP is never sent, and
-// the reply carries nosniff, a sandboxing policy and same-origin CORP. An
-// error is JSON, never `text/*`, and never cached.
+// opened bytes, anything but a JPEG, PNG or WebP is never sent, and it must
+// be the type the path's extension names, which the server chose from the
+// image's own bytes at upload. The reply carries nosniff, a sandboxing
+// policy and same-origin CORP. An error is JSON, never `text/*`, and never
+// cached.
 //
 // A picture is cached privately by the browser for a day, then revalidated
 // with its ETag: a 304 carries no bytes, so a library view does not download
@@ -34,6 +46,12 @@ export type ImageDeps = Pick<ItemsDeps, "authenticate" | "log" | "sessionEnded">
   takeImage: TakeImageRequest;
   /** Read one of the caller's own files with their session. `path` has passed `isOwnImagePath`. */
   readImage(who: Who, path: string, ifNoneMatch: string | null): Promise<OwnImage>;
+  /**
+   * The caller's own account key, read with their session and never made
+   * (`readKeyOnce`), or why there is none. Asked only once a file has come
+   * to be opened, never for a 304. Throws when the key could not be read.
+   */
+  accountKey(who: Who): Promise<KeyAnswer>;
   now(): number;
 };
 
@@ -57,6 +75,10 @@ const MESSAGES = {
   // well formed, one that never existed, another account's, a note, a
   // missing file and a file that is not a picture.
   not_found: "There is nothing at this address.",
+  // The item is the caller's, and its file won't open (USE-140). Said only
+  // after the item was found with the caller's own session, so it tells
+  // nothing about anyone else's.
+  unreadable: "This image can't be read.",
   server_error: "The image could not be loaded. Try again.",
 } as const;
 
@@ -71,57 +93,23 @@ function refuse(status: number, code: Code): Response {
 // document, a frame, a script, a style or a worker.
 const DESTINATIONS = new Set(["image", "empty"]);
 
-/** Read from `reader` until at least `need` bytes have come or the body ends. */
-async function readHead(reader: ReadableStreamDefaultReader<Uint8Array>, need: number): Promise<{ head: Uint8Array; done: boolean }> {
-  const chunks: Uint8Array[] = [];
+/**
+ * The whole of `reader`, which must be exactly `length` bytes: a body that
+ * ends short or runs long is an error, so no cut file is ever opened, and
+ * never more than `length` bytes are held.
+ */
+async function readWhole(reader: ReadableStreamDefaultReader<Uint8Array>, length: number): Promise<Buffer> {
+  const whole = Buffer.alloc(length);
   let size = 0;
-  while (size < need) {
+  for (;;) {
     const { done, value } = await reader.read();
-    if (done) return { head: Buffer.concat(chunks, size), done: true };
-    chunks.push(value);
+    if (done) break;
+    if (size + value.byteLength > length) throw new Error("image body ran long");
+    whole.set(value, size);
     size += value.byteLength;
   }
-  return { head: chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size), done: false };
-}
-
-/**
- * `head` and then the rest of `reader`, never more than `length` bytes in
- * all. A body that ends short is an error, so the browser never keeps a cut
- * picture as whole.
- */
-function boundedBody(head: Uint8Array, headDone: boolean, reader: ReadableStreamDefaultReader<Uint8Array>, length: number): ReadableStream<Uint8Array> {
-  let sent = 0;
-  const finish = (controller: ReadableStreamDefaultController<Uint8Array>) => {
-    controller.close();
-    void reader.cancel().catch(() => {});
-  };
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      const first = head.subarray(0, length);
-      if (first.byteLength > 0) controller.enqueue(first);
-      sent = first.byteLength;
-      if (sent >= length) finish(controller);
-      else if (headDone) controller.error(new Error("image body ended early"));
-    },
-    async pull(controller) {
-      try {
-        const { done, value } = await reader.read();
-        if (done) {
-          controller.error(new Error("image body ended early"));
-          return;
-        }
-        const part = value.subarray(0, length - sent);
-        sent += part.byteLength;
-        controller.enqueue(part);
-        if (sent >= length) finish(controller);
-      } catch {
-        controller.error(new Error("image body failed"));
-      }
-    },
-    cancel() {
-      return reader.cancel().catch(() => {});
-    },
-  });
+  if (size !== length) throw new Error("image body ended early");
+  return whole;
 }
 
 /** `GET /api/items/[id]/image`. `id` is the text from the address, as it came. */
@@ -199,17 +187,32 @@ async function serve(request: Request, id: unknown, deps: ImageDeps): Promise<Re
       }
     }
 
-    const { head, done } = await readHead(body, Math.min(SNIFF_BYTES, read.length));
-    const sniffed = sniffImage(head.subarray(0, Math.min(head.byteLength, read.length)));
-    // Never sent as anything but what its bytes are: storage's label and the
-    // file's extension are not read.
-    if (sniffed.extension === "bin") return refused(404, "not_found", "not_an_image", found);
-
-    const reader = body;
+    // The whole file before anything is sent: it is checked only at its end.
+    const sealed = await readWhole(body, read.length);
     body = null;
-    return new Response(boundedBody(head, done, reader, read.length), {
+    const unreadable = (code: Parameters<typeof unreadableLine>[1]) => {
+      deps.log(unreadableLine(item.id, code));
+      log({ itemId: item.id, kind: item.kind, outcome: "unreadable" });
+      return refuse(404, "unreadable");
+    };
+    const key = await deps.accountKey(who);
+    if (typeof key === "string") return unreadable(key);
+    let opened: Buffer;
+    try {
+      opened = openFile(key, item.id, sealed);
+    } catch (error) {
+      if (error instanceof SealedValueError) return unreadable("unreadable");
+      throw error;
+    }
+
+    const sniffed = sniffImage(opened);
+    // Never sent as anything but what its bytes are, and only when they are
+    // what the path's extension says: storage's label is not read.
+    if (sniffed.extension === "bin" || !item.file_path.endsWith(`.${sniffed.extension}`)) return refused(404, "not_found", "not_an_image", found);
+
+    return new Response(new Uint8Array(opened), {
       status: 200,
-      headers: { ...cacheHeaders, "content-type": sniffed.type, "content-length": String(read.length) },
+      headers: { ...cacheHeaders, "content-type": sniffed.type, "content-length": String(opened.byteLength) },
     });
   } catch {
     // The error is not logged: a database or storage error can name a row or a path.

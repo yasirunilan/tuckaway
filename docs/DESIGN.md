@@ -5183,6 +5183,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 - **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, which is the only place to delete it.
 - **Calm, not an error.** No `danger`, no error icon, no try button and no "Couldn't". The page has one action, "Delete item", and does not urge it: an item in this state may show again later (the architect's plan on USE-136, question 1).
 - **No picture either.** An image item in this state shows no picture or thumbnail, though its export still holds the file. Part 7 (USE-140) uses this same state for a picture that won't open.
+- **A picture that won't open (USE-140).** An image item turns into this state on its page when the image route answers that its picture's file won't open: the page draws the state as for a reply that turns the item (focus to the heading), and keeps it for the rest of the visit, whatever the item's later replies say. Until the page is opened, home and search can't know, and its row shows the kind's icon in place of the thumbnail, as for any picture that fails to load. No new screen; the export lists the picture as missing.
 
 | Words | Verdict |
 |---|---|

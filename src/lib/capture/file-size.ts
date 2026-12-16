@@ -14,3 +14,10 @@ export const MAX_FILE_BYTES = 4 * 1024 * 1024;
 
 /** The cap as the words say it: "4 MB". */
 export const MAX_FILE_MB = `${MAX_FILE_BYTES / (1024 * 1024)} MB`;
+
+// What sealing adds to each stored image (USE-140): the sealed format's
+// version byte, IV and tag (src/lib/crypto/envelope.ts, ENVELOPE_OVERHEAD,
+// which a test holds equal). Written here as a number because the browser's
+// export code needs it and may not import the crypto module. The 4 MB cap
+// above is the image itself; storage holds it 29 bytes longer.
+export const SEALED_FILE_OVERHEAD = 29;

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { AccountKeyError, ContentKeyError, newWrappedCandidate, openAccountKey, openText, sealedFromDatabase, sealText, type AccountKey } from "@/lib/crypto";
+import { AccountKeyError, ContentKeyError, newWrappedCandidate, openAccountKey, openFile, openText, sealedFromDatabase, sealText, type AccountKey } from "@/lib/crypto";
 import { RequestCountError, type RequestVerdict } from "@/lib/limits/requests";
 import { ownWords } from "@/lib/search/fingerprints";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
@@ -21,11 +21,16 @@ const SENTINEL = "SENTINEL-7f3a9c";
 const OTHER_ID = "4a3d2b65-0c2f-4d8b-9e3a-7b6c5d4e3f2a";
 /** The fake's space for images: a test value, not the deployment's number. */
 const SPACE_MAX = 1_000_000;
+/** The label every stored image has since USE-140, and what sealing adds to it. */
+const SEALED = "application/octet-stream";
+const OVERHEAD = 29;
 
 /** An in-memory stand-in for the database and storage, as one user sees them. */
 function fakeBackend() {
   const items = new Map<string, NewItem & { owner: string }>();
   const files = new Map<string, StoredFile>();
+  /** The bytes each upload handed storage. */
+  const sealedFiles = new Map<string, Uint8Array>();
   const storedPaths: string[] = [];
   /** Import id to its owner. */
   const imports = new Map<string, string>();
@@ -108,14 +113,16 @@ function fakeBackend() {
       items.set(row.id, item);
       return { outcome: "created", skipAi: stored(item) };
     },
-    async storeFile(path, bytes, contentType) {
+    async storeFile(path, sealed) {
       asked.push(`storeFile ${userId}`);
       if (failing) throw new Error(`storage said: ${SENTINEL}`);
       if (files.has(path)) return "exists";
       // Storage's trigger refuses a file that would take the account past its limit (USE-101).
       const own = space.get(userId);
-      if (own && own.used + bytes.byteLength > own.max) throw new CaptureBackendError("store");
-      files.set(path, { size: bytes.byteLength, contentType });
+      if (own && own.used + sealed.byteLength > own.max) throw new CaptureBackendError("store");
+      // As the real contexts do: every sealed file has the one label.
+      files.set(path, { size: sealed.byteLength, contentType: SEALED });
+      sealedFiles.set(path, sealed);
       storedPaths.push(path);
       return "stored";
     },
@@ -141,6 +148,7 @@ function fakeBackend() {
     saved,
     keyOf,
     files,
+    sealedFiles,
     storedPaths,
     imports,
     fullImports,
@@ -202,8 +210,23 @@ function uploadRequest(description: Record<string, unknown>, { headers = {}, raw
     if (value === null) all.delete(name);
     else all.set(name, value);
   }
-  const body = raw !== undefined ? raw : typeof size === "number" && size > 0 ? new Uint8Array(size) : null;
+  const body = raw !== undefined ? raw : typeof size === "number" && size > 0 ? imageBody(contentType, size) : null;
   return new Request(url, { method: "POST", headers: all, body });
+}
+
+// The first bytes of each accepted type, as the upload route checks them (USE-140).
+const SIGNATURES: Readonly<Record<string, readonly number[]>> = {
+  "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  "image/jpeg": [0xff, 0xd8, 0xff],
+  "image/webp": [...Buffer.from("RIFF"), 0, 0, 0, 0, ...Buffer.from("WEBP")],
+};
+
+/** `size` bytes that start as an image of `contentType` does, when it is one of the three. */
+function imageBody(contentType: unknown, size: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(size);
+  const signature = typeof contentType === "string" ? SIGNATURES[contentType] : undefined;
+  if (signature) bytes.set(signature.slice(0, size));
+  return bytes;
 }
 
 const upload = (description: Record<string, unknown>, options?: Options) => handleUpload(uploadRequest(description, options), deps);
@@ -293,7 +316,7 @@ describe("handleCapture: saving", () => {
   });
 
   it("sends an image with no note with a list of no words", async () => {
-    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: "image/png" });
+    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: SEALED });
     expect((await capture({ kind: "image", id: ID, contentType: "image/png", note: "  " })).status).toBe(201);
     const row = backend.items.get(ID)!;
     expect(row).toMatchObject({ own_words: [], words_version: TOKENIZER_VERSION });
@@ -467,8 +490,35 @@ describe("images", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ id: ID, status: "uploaded" });
     expect(backend.storedPaths).toEqual([path]);
-    expect(backend.files.get(path)).toEqual({ size: 2048, contentType: "image/png" });
+    expect(backend.files.get(path)).toEqual({ size: 2048 + OVERHEAD, contentType: SEALED });
     expect(backend.items.size).toBe(0);
+  });
+
+  it("stores the image sealed with the caller's own key, bound to this item, and nothing of the image in the clear (USE-140)", async () => {
+    const image = imageBody("image/png", 64);
+    image.set(Buffer.from("MADE-UP-MARKER"), 20);
+    expect((await upload({ contentType: "image/png", id: ID }, { raw: image })).status).toBe(201);
+    const sealed = Buffer.from(backend.sealedFiles.get(path)!);
+    expect(sealed.length).toBe(64 + OVERHEAD);
+    expect(sealed[0]).toBe(0x01);
+    expect(sealed.includes(Buffer.from("MADE-UP-MARKER"))).toBe(false);
+    expect(openFile(backend.keyOf(USER), ID, sealed).equals(Buffer.from(image))).toBe(true);
+    // Bound to this item and this account: it opens for no other.
+    expect(() => openFile(backend.keyOf(USER), OTHER_ID, sealed)).toThrow();
+    expect(() => openFile(backend.keyOf(OTHER), ID, sealed)).toThrow();
+  });
+
+  it.each([
+    ["HTML", "image/png", Buffer.from("<!doctype html><script>alert(1)</script>")],
+    ["an SVG", "image/png", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')],
+    ["a text file renamed", "image/jpeg", Buffer.from("just some made-up text, nothing more")],
+    ["a PNG announced as a JPEG", "image/jpeg", Buffer.from(imageBody("image/png", 40))],
+    ["a JPEG announced as a WebP", "image/webp", Buffer.from(imageBody("image/jpeg", 40))],
+  ])("refuses %s sent as an image with 415, stores nothing and reads no key (USE-140)", async (_name, contentType, bytes) => {
+    await expectRefused(await upload({ contentType, id: ID }, { raw: new Uint8Array(bytes) }), 415, "unsupported_file_type");
+    expect(backend.storedPaths).toEqual([]);
+    expect(backend.asked.filter((call) => call.startsWith("accountKey"))).toEqual([]);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ event: "upload_store", outcome: "unsupported_file_type" });
   });
 
   it("takes exactly the cap, and refuses one byte more before storing anything", async () => {
@@ -494,7 +544,7 @@ describe("images", () => {
     ["image/png", "png"],
     ["image/webp", "webp"],
   ])("names the file for %s with .%s", async (contentType, extension) => {
-    const { id } = await (await upload({ contentType, size: 1 })).json();
+    const { id } = await (await upload({ contentType, size: 16 })).json();
     expect(backend.storedPaths).toEqual([`${USER}/${id}.${extension}`]);
   });
 
@@ -514,16 +564,16 @@ describe("images", () => {
   });
 
   it("applies the same gate to the upload endpoint", async () => {
-    await expectRefused(await upload({ contentType: "image/png", size: 1 }, { headers: { origin: "https://evil.example" } }), 403, "forbidden_origin");
+    await expectRefused(await upload({ contentType: "image/png", size: 12 }, { headers: { origin: "https://evil.example" } }), 403, "forbidden_origin");
     // An HTML form can send only its own types, none of them an image.
-    await expectRefused(await upload({ contentType: "image/png", size: 1 }, { headers: { "content-type": "text/plain" } }), 415, "unsupported_file_type");
+    await expectRefused(await upload({ contentType: "image/png", size: 12 }, { headers: { "content-type": "text/plain" } }), 415, "unsupported_file_type");
     signedInAs = null;
-    await expectRefused(await upload({ contentType: "image/png", size: 1 }), 401, "unauthorized");
+    await expectRefused(await upload({ contentType: "image/png", size: 12 }), 401, "unauthorized");
     expect(backend.storedPaths).toEqual([]);
   });
 
   it("answers 409 when a file is already there", async () => {
-    backend.files.set(path, { size: 10, contentType: "image/png" });
+    backend.files.set(path, { size: 39, contentType: SEALED });
     await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
   });
 
@@ -544,7 +594,7 @@ describe("images", () => {
   });
 
   it("confirms an uploaded image and points the item at the rebuilt path", async () => {
-    backend.files.set(path, { size: 70, contentType: "image/png" });
+    backend.files.set(path, { size: 70, contentType: SEALED });
     const response = await capture({ kind: "image", id: ID, contentType: "image/png", note: "receipt" });
     expect(response.status).toBe(201);
     expect(backend.saved(ID)).toEqual({ id: ID, kind: "image", file_path: path, user_note: "receipt", owner: USER });
@@ -555,13 +605,21 @@ describe("images", () => {
   });
 
   it("looks only in the caller's own folder", async () => {
-    backend.files.set(`${OTHER}/${ID}.png`, { size: 70, contentType: "image/png" });
+    backend.files.set(`${OTHER}/${ID}.png`, { size: 70, contentType: SEALED });
     await expectRefused(await capture({ kind: "image", id: ID, contentType: "image/png" }), 400, "upload_missing");
   });
 
+  it("confirms a sealed file of exactly the cap: an image of 4 MB, stored 29 bytes longer (USE-140)", async () => {
+    backend.files.set(path, { size: MAX_FILE_BYTES + OVERHEAD, contentType: SEALED });
+    expect((await capture({ kind: "image", id: ID, contentType: "image/png" })).status).toBe(201);
+  });
+
   it.each([
-    ["is larger than 10 MB", { size: 10_485_761, contentType: "image/png" }],
-    ["is empty", { size: 0, contentType: "image/png" }],
+    ["is larger than the cap once sealed", { size: MAX_FILE_BYTES + OVERHEAD + 1, contentType: SEALED }],
+    ["is larger than 10 MB", { size: 10_485_761, contentType: SEALED }],
+    ["is empty", { size: 0, contentType: SEALED }],
+    ["holds no image once opened: 29 bytes", { size: OVERHEAD, contentType: SEALED }],
+    ["was stored as a picture, unsealed, as before USE-140", { size: 70, contentType: "image/png" }],
     ["was stored as another type", { size: 70, contentType: "image/webp" }],
     ["was stored as HTML", { size: 70, contentType: "text/html" }],
   ])("refuses to confirm a file that %s", async (_name, file) => {
@@ -570,7 +628,7 @@ describe("images", () => {
   });
 
   it("refuses a file uploaded more than 23 hours ago with 409 upload_expired, saves nothing and starts no run (USE-28)", async () => {
-    backend.files.set(path, { size: 70, contentType: "image/png" });
+    backend.files.set(path, { size: 70, contentType: SEALED });
     backend.expired.add(path);
     const { response, startsRun } = await handleCaptureRequest(post("/api/capture", { kind: "image", id: ID, contentType: "image/png" }), deps);
     expect(await response.clone().json()).toEqual({ error: "upload_expired", message: "This upload is too old to save. Start again with a new id." });
@@ -588,7 +646,7 @@ describe("imported images (USE-24)", () => {
   const captureRequest = (body: unknown, options?: Options) => handleCaptureRequest(post("/api/capture", body, options), deps);
 
   beforeEach(() => {
-    backend.files.set(path, { size: 70, contentType: "image/png" });
+    backend.files.set(path, { size: 70, contentType: SEALED });
     backend.imports.set(IMPORT, USER);
   });
 
@@ -723,7 +781,7 @@ describe("a request with a capture token", () => {
   });
 
   it("stores an upload in the token owner's folder", async () => {
-    const response = await upload({ contentType: "image/png", size: 5, id: ID }, { headers: bearer(TOKEN) });
+    const response = await upload({ contentType: "image/png", size: 12, id: ID }, { headers: bearer(TOKEN) });
     expect(response.status).toBe(201);
     expect(backend.storedPaths).toEqual([`${OTHER}/${ID}.png`]);
   });
@@ -735,7 +793,7 @@ describe("a request with a capture token", () => {
       await capture({ kind: "note", note: "x" }, { headers: bearer("tka_short") }),
       await capture({ kind: "note", note: "x" }, { headers: { authorization: "Bearer", origin: null } }),
       await capture({ kind: "note", note: "x" }, { headers: { origin: null } }),
-      await upload({ contentType: "image/png", size: 5 }, { headers: bearer(generateToken()) }),
+      await upload({ contentType: "image/png", size: 12 }, { headers: bearer(generateToken()) }),
     ];
     const texts = await Promise.all(replies.map(async (response) => `${response.status} ${await response.text()}`));
     expect(new Set(texts)).toEqual(new Set(['401 {"error":"unauthorized","message":"Sign in first."}']));
@@ -761,7 +819,7 @@ describe("a request with a capture token", () => {
       // Same origin and a good cookie: everything a session request needs.
       const response = await capture({ kind: "note", note: "x" }, { headers: { authorization: value } });
       await expectRefused(response, 401, "unauthorized");
-      await expectRefused(await upload({ contentType: "image/png", size: 5 }, { headers: { authorization: value } }), 401, "unauthorized");
+      await expectRefused(await upload({ contentType: "image/png", size: 12 }, { headers: { authorization: value } }), 401, "unauthorized");
     }
     expect(backend.items.size).toBe(0);
     expect(backend.storedPaths).toEqual([]);
@@ -784,7 +842,7 @@ describe("a request with a capture token", () => {
       await capture({ kind: "note", note: "x" }, { headers: { authorization: `Basic ${TOKEN}`, origin: null } }),
       await capture({ kind: "note", note: "x" }, { headers: { authorization: TOKEN, origin: null } }),
       await capture({ kind: "note", note: "x" }),
-      await upload({ contentType: "image/png", size: 5 }, { headers: { authorization: "Basic dXNlcjpwYXNz" } }),
+      await upload({ contentType: "image/png", size: 12 }, { headers: { authorization: "Basic dXNlcjpwYXNz" } }),
     ];
     const texts = await Promise.all(replies.map(async (response) => `${response.status} ${await response.text()}`));
     expect(new Set(texts)).toEqual(new Set(['401 {"error":"unauthorized","message":"Sign in first."}']));
@@ -847,7 +905,7 @@ describe("a request with a capture token", () => {
       await capture(null, { raw: "{not json", headers: bearer(TOKEN) }),
       await capture({ kind: "note", note: "x" }, { headers: bearer(stray) }),
       await capture({ kind: "note", note: "x" }, { headers: bearer(`${TOKEN}x`) }),
-      await upload({ contentType: "image/png", size: 5 }, { headers: bearer(TOKEN) }),
+      await upload({ contentType: "image/png", size: 12 }, { headers: bearer(TOKEN) }),
       await upload({ contentType: "text/html", size: 5 }, { headers: bearer(TOKEN) }),
     ];
     refuseAtInsert = "over_limit";
@@ -901,7 +959,7 @@ describe("logs and replies carry no content", () => {
   it("logs the event, the item id, the kind and the outcome", async () => {
     await capture({ kind: "link", url: secretLink, id: ID });
     await capture({ kind: "note", note: " " });
-    await upload({ contentType: "image/png", size: 5, id: ID });
+    await upload({ contentType: "image/png", size: 12, id: ID });
     expect(lines.map((line) => JSON.parse(line))).toEqual([
       { source: "capture", event: "capture", itemId: ID, kind: "link", auth: "session", outcome: "created", ms: 5 },
       { source: "capture", event: "capture", auth: "session", outcome: "empty_note", ms: 5 },
@@ -912,7 +970,7 @@ describe("logs and replies carry no content", () => {
   it("answers a backend failure with a fixed 500 and logs no detail", async () => {
     backend.fail();
     const saved = await capture({ kind: "note", note: SENTINEL });
-    const reserved = await upload({ contentType: "image/png", size: 5 });
+    const reserved = await upload({ contentType: "image/png", size: 12 });
     for (const response of [saved, reserved]) {
       expect(response.status).toBe(500);
       const text = await response.text();
@@ -1102,7 +1160,7 @@ describe("the account's limits (USE-102)", () => {
   });
 
   it("refuses a confirmed image the same way", async () => {
-    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: "image/png" });
+    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: SEALED });
     backend.limits.set(USER, { outcome: "daily_limit", limit: 50 });
     const response = await capture({ kind: "image", id: ID, contentType: "image/png" });
     expect(response.status).toBe(429);
@@ -1124,7 +1182,7 @@ describe("the account's request limits (USE-116)", () => {
 
   it("counts every capture and every upload, each once, before anything else is asked", async () => {
     await capture({ kind: "note", note: "x", id: ID });
-    await upload({ contentType: "image/png", size: 5, id: OTHER_ID });
+    await upload({ contentType: "image/png", size: 12, id: OTHER_ID });
     expect(backend.asked.filter((call) => call.startsWith("takeRequest"))).toEqual([`takeRequest ${USER}`, `takeRequest ${USER}`]);
     expect(backend.asked[0]).toBe(`takeRequest ${USER}`);
     expect(backend.asked[backend.asked.indexOf(`insertItem ${USER}`) + 1]).toBe(`takeRequest ${USER}`);
@@ -1133,7 +1191,7 @@ describe("the account's request limits (USE-116)", () => {
   it.each([
     ["a save", () => capture({ kind: "note", note: "x", id: ID })],
     ["an image's confirm", () => capture({ kind: "image", contentType: "image/png", id: ID })],
-    ["an upload", () => upload({ contentType: "image/png", size: 5, id: ID })],
+    ["an upload", () => upload({ contentType: "image/png", size: 12, id: ID })],
   ])("answers %s over a limit with 429 slow_down and Retry-After, and reads, stores and saves nothing", async (_name, send) => {
     backend.verdicts.set(USER, { outcome: "slow_down", retryAfter: 37 });
     const response = await send();
@@ -1156,21 +1214,21 @@ describe("the account's request limits (USE-116)", () => {
   it("answers signed out when the database refused the session before counting", async () => {
     backend.verdicts.set(USER, { outcome: "signed_out" });
     await expectRefused(await capture({ kind: "note", note: "x", id: ID }), 401, "unauthorized");
-    await expectRefused(await upload({ contentType: "image/png", size: 5, id: ID }), 401, "unauthorized");
+    await expectRefused(await upload({ contentType: "image/png", size: 12, id: ID }), 401, "unauthorized");
     expect(backend.asked).toEqual([`takeRequest ${USER}`, `takeRequest ${USER}`]);
   });
 
   it("fails, and does nothing else, when the count cannot be taken", async () => {
     backend.verdicts.set(USER, "fails");
     await expectRefused(await capture({ kind: "note", note: "x", id: ID }), 500, "server_error");
-    await expectRefused(await upload({ contentType: "image/png", size: 5, id: ID }), 500, "server_error");
+    await expectRefused(await upload({ contentType: "image/png", size: 12, id: ID }), 500, "server_error");
     expect(backend.asked).toEqual([`takeRequest ${USER}`, `takeRequest ${USER}`]);
   });
 
   it("does not count a request turned away before it: from another site, or for another account", async () => {
     await capture({ kind: "note", note: "x", id: ID }, { headers: { origin: "https://evil.example" } });
     await capture({ kind: "note", note: "x", id: ID }, { headers: { "x-tuckaway-account": OTHER } });
-    await upload({ contentType: "image/png", size: 5, id: ID }, { headers: { origin: null } });
+    await upload({ contentType: "image/png", size: 12, id: ID }, { headers: { origin: null } });
     expect(backend.asked).toEqual([]);
   });
 
@@ -1183,8 +1241,9 @@ describe("the account's request limits (USE-116)", () => {
 describe("the account's space for images (USE-101)", () => {
   const path = `${USER}/${ID}.png`;
 
-  it("gives no link for an image that would pass the space: 429 storage_full with the limit, no Retry-After", async () => {
-    backend.space.set(USER, { used: SPACE_MAX - 10, max: SPACE_MAX });
+  it("gives no link for an image that would pass the space once sealed: 429 storage_full with the limit, no Retry-After", async () => {
+    // Room for 10 bytes of image: an 11-byte image is 40 bytes stored (USE-140).
+    backend.space.set(USER, { used: SPACE_MAX - (10 + OVERHEAD), max: SPACE_MAX });
     const response = await upload({ contentType: "image/png", size: 11, id: ID });
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({
@@ -1197,16 +1256,25 @@ describe("the account's space for images (USE-101)", () => {
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ event: "upload_store", outcome: "storage_full" });
   });
 
-  it("stores an image that exactly fills the space", async () => {
-    backend.space.set(USER, { used: SPACE_MAX - 10, max: SPACE_MAX });
+  it("stores an image that exactly fills the space once sealed", async () => {
+    backend.space.set(USER, { used: SPACE_MAX - (10 + OVERHEAD), max: SPACE_MAX });
     const response = await upload({ contentType: "image/png", size: 10, id: ID });
     expect(response.status).toBe(201);
-    expect(backend.files.get(path)).toEqual({ size: 10, contentType: "image/png" });
+    expect(backend.files.get(path)).toEqual({ size: 10 + OVERHEAD, contentType: SEALED });
+  });
+
+  it("counts the sealed size, not the image's: an image that fits by up to 29 bytes is refused before storage (USE-140)", async () => {
+    // The image fits; sealed, it is 1 byte over.
+    backend.space.set(USER, { used: SPACE_MAX - (10 + OVERHEAD - 1), max: SPACE_MAX });
+    const response = await upload({ contentType: "image/png", size: 10, id: ID });
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: SPACE_MAX });
+    expect(backend.asked).not.toContain(`storeFile ${USER}`);
   });
 
   it("answers storage_full, not a server error, when storage refuses to sign for an account already at its limit", async () => {
     backend.space.set(USER, { used: SPACE_MAX, max: SPACE_MAX });
-    const response = await upload({ contentType: "image/png", size: 1, id: ID });
+    const response = await upload({ contentType: "image/png", size: 12, id: ID });
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: SPACE_MAX });
   });
@@ -1218,18 +1286,18 @@ describe("the account's space for images (USE-101)", () => {
       ...deps,
       authenticate: async () => ({ ...backend.context(USER), fileSpace: async () => ({ used: 0, max: SPACE_MAX }) }),
     };
-    await expectRefused(await upload({ contentType: "image/png", size: 1, id: ID }), 500, "server_error");
+    await expectRefused(await upload({ contentType: "image/png", size: 12, id: ID }), 500, "server_error");
   });
 
   it("still answers upload_exists for a file already uploaded, though it is counted in the space used", async () => {
     // The file of an earlier try whose confirm was lost: its own bytes must not refuse it.
-    backend.files.set(path, { size: 10, contentType: "image/png" });
+    backend.files.set(path, { size: 39, contentType: SEALED });
     backend.space.set(USER, { used: SPACE_MAX - 5, max: SPACE_MAX });
     await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
   });
 
   it("sends the image to storage when the space can't be read: storage's trigger decides", async () => {
-    backend.space.set(USER, { used: SPACE_MAX - 15, max: SPACE_MAX });
+    backend.space.set(USER, { used: SPACE_MAX - (15 + OVERHEAD), max: SPACE_MAX });
     backend.spaceUnreadable();
     // It fits: stored.
     expect((await upload({ contentType: "image/png", size: 10, id: ID })).status).toBe(201);
@@ -1261,7 +1329,7 @@ describe("the account's space for images (USE-101)", () => {
   it("gives a token's request the same answer", async () => {
     deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
     backend.space.set(OTHER, { used: SPACE_MAX, max: SPACE_MAX });
-    const response = await upload({ contentType: "image/png", size: 5 }, { headers: { origin: null } });
+    const response = await upload({ contentType: "image/png", size: 12 }, { headers: { origin: null } });
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "storage_full", limitBytes: SPACE_MAX });
   });
@@ -1274,13 +1342,13 @@ describe("the account's space for images (USE-101)", () => {
 
 describe("the account's content key (USE-134)", () => {
   // A file already uploaded for the image's confirm, as the upload leaves it.
-  const uploaded = () => backend.files.set(`${USER}/${ID}.png`, { size: 5, contentType: "image/png" });
+  const uploaded = () => backend.files.set(`${USER}/${ID}.png`, { size: 34, contentType: SEALED });
 
   it.each([
     ["a link", () => capture({ kind: "link", url: "https://example.com/a", id: ID }), "insertItem"],
     ["a note", () => capture({ kind: "note", note: "x", id: ID }), "insertItem"],
     ["an image's confirm", () => (uploaded(), capture({ kind: "image", contentType: "image/png", id: ID })), "fileInfo"],
-    ["an upload", () => upload({ contentType: "image/png", size: 5, id: ID }), "idDeleted"],
+    ["an upload", () => upload({ contentType: "image/png", size: 12, id: ID }), "idDeleted"],
   ])("is asked for once by %s, after the request is counted and before anything is looked up or stored", async (_name, send, next) => {
     expect((await send()).status).toBe(201);
     expect(backend.asked.slice(0, 3)).toEqual([`takeRequest ${USER}`, `accountKey ${USER}`, `${next} ${USER}`]);
@@ -1308,7 +1376,7 @@ describe("the account's content key (USE-134)", () => {
 
     beforeEach(() => {
       deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
-      backend.files.set(`${OTHER}/${ID}.png`, { size: 5, contentType: "image/png" });
+      backend.files.set(`${OTHER}/${ID}.png`, { size: 34, contentType: SEALED });
       // The token's owner owns the import, so only the rule for tokens refuses it.
       backend.imports.set(IMPORT, OTHER);
     });
@@ -1334,7 +1402,7 @@ describe("the account's content key (USE-134)", () => {
     for (const send of [
       () => capture({ kind: "note", note: "x", id: OTHER_ID }),
       () => capture({ kind: "image", contentType: "image/png", id: ID }),
-      () => upload({ contentType: "image/png", size: 5, id: OTHER_ID }),
+      () => upload({ contentType: "image/png", size: 12, id: OTHER_ID }),
     ]) {
       await expectRefused(await send(), 500, "server_error");
       expect(JSON.parse(lines.at(-1)!)).toMatchObject({ outcome });
@@ -1350,7 +1418,7 @@ describe("the account's content key (USE-134)", () => {
     deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
     backend.keyFails(new CaptureRefused("unauthorized"));
     await expectRefused(await capture({ kind: "note", note: "x" }, { headers: { origin: null } }), 401, "unauthorized");
-    await expectRefused(await upload({ contentType: "image/png", size: 5 }, { headers: { origin: null } }), 401, "unauthorized");
+    await expectRefused(await upload({ contentType: "image/png", size: 12 }, { headers: { origin: null } }), 401, "unauthorized");
     expect(backend.storedPaths).toEqual([]);
   });
 });

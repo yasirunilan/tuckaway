@@ -23,6 +23,7 @@ import { runWorker, type WorkerOptions } from "@/lib/worker/run";
 import { admin, createUserWithData, deleteUser, type TestUser } from "./helpers";
 import { foundByWords, openedContent } from "./opened";
 import { addNote, deleteNotes, getJob, getJobForItem, itemStatus, makeDue, snapshot, usageTotal } from "./queue-helpers";
+import { SEALED_LABEL, sealImage } from "./sealed-files";
 
 // Saved images through the whole worker, the local database and the local
 // file storage. The images are synthetic and built in code; the models are
@@ -89,22 +90,25 @@ function cleanedOf(bytes: Uint8Array): Uint8Array {
 }
 
 /**
- * Save an image the way capture does: the file first, under the type it is
- * labelled with, then the item that points at it. The insert trigger queues
- * the job. `bytes` can be anything: storage believes the label.
+ * Save an image the way capture does: the file first, sealed with the
+ * account's key for the item and labelled as every sealed file is (USE-140),
+ * at the path `label` names, then the item that points at it. The insert
+ * trigger queues the job. `bytes` can be anything. `plain` stores them as
+ * they are, as before USE-140. `stored`: the bytes storage holds.
  */
-async function addImage(user: TestUser, bytes: Uint8Array, options: { label?: Label; note?: string; skipAi?: boolean } = {}) {
+async function addImage(user: TestUser, bytes: Uint8Array, options: { label?: Label; note?: string; skipAi?: boolean; plain?: boolean } = {}) {
   const label = options.label ?? "image/png";
   const itemId = randomUUID();
   const path = `${user.id}/${itemId}.${EXTENSION[label]}`;
-  const uploaded = await admin.storage.from("items").upload(path, Buffer.from(bytes), { contentType: label });
+  const stored = options.plain ? Buffer.from(bytes) : await sealImage(user.id, itemId, bytes);
+  const uploaded = await admin.storage.from("items").upload(path, stored, { contentType: options.plain ? label : SEALED_LABEL });
   if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
   addedFiles.push(path);
   const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "image", file_path: path, user_note: options.note ?? null, skip_ai: options.skipAi ?? false });
   if (item.error) throw new Error(`add image: ${item.error.message}`);
   addedItems.push(itemId);
   const jobId = options.skipAi ? null : (await getJobForItem(itemId)).id;
-  return { itemId, jobId: jobId as string, path, bytes };
+  return { itemId, jobId: jobId as string, path, bytes, stored };
 }
 
 const vectorsOf = async (itemId: string) => (await admin.from("item_embeddings").select("user_id, model").eq("item_id", itemId)).data;
@@ -240,7 +244,7 @@ describe("a saved image, with the fake AI setting", () => {
     expect(await foundByWords(b, word)).toEqual([]);
   });
 
-  it("goes by the bytes, not the label: a JPEG stored as image/png is described as a JPEG", async () => {
+  it("goes by the opened bytes, not the path: a JPEG stored at a .png path is described as a JPEG", async () => {
     const bytes = uniqueJpeg();
     const image = await addImage(a, bytes, { label: "image/png" });
     const { ai, sent } = recordingAi();
@@ -268,7 +272,7 @@ describe("a saved image, with the fake AI setting", () => {
     // lane; the lane that replaces the file with its clean copy (USE-58) is
     // tested in image-cleanup.test.ts.
     const stored = await admin.storage.from("items").download(image.path);
-    expect(Buffer.from(await stored.data!.arrayBuffer()).equals(Buffer.from(withMetadata))).toBe(true);
+    expect(Buffer.from(await stored.data!.arrayBuffer()).equals(image.stored)).toBe(true);
   });
 
   it("sends no thumbnail: a smaller picture stored in the file's header does not reach the model", async () => {
@@ -466,6 +470,33 @@ describe("a stored file that is not really an image", () => {
   });
 });
 
+describe("a stored file that won't open with the account's key (USE-140)", () => {
+  it.each([
+    ["stored plain, as before USE-140", async () => addImage(a, uniquePng(), { plain: true })],
+    [
+      "copied from another of the account's items",
+      async () => {
+        const other = await addImage(a, uniquePng(), { skipAi: true });
+        const image = await addImage(a, uniquePng());
+        expect((await admin.storage.from("items").update(image.path, other.stored, { contentType: SEALED_LABEL })).error).toBeNull();
+        return { ...image, bytes: other.bytes };
+      },
+    ],
+  ])("fails for good as unreadable when it is %s, with no model call", async (_name, make) => {
+    const image = await make();
+    const { ai, wasSent } = recordingAi();
+    const { queue, reads } = watchedQueue();
+    const { result, lines } = run(ai, { queue });
+    expect(await result).toMatchObject({ status: "ok" });
+    expect(reads).toContain(image.path);
+    expect(wasSent(image.bytes)).toBe(false);
+    expect(await getJob(image.jobId)).toMatchObject({ status: "failed", attempts: 1, last_error: "unreadable", lock_token: null });
+    expect(await itemStatus(image.itemId)).toBe("failed");
+    expect(await openedContent(image.itemId)).toBeNull();
+    expect(finishedLine(lines, image.jobId)).toMatchObject({ outcome: "failed", errorCode: "unreadable", attempt: 1 });
+  });
+});
+
 describe("a stored file the worker cannot get", () => {
   it("fails at once, with no model call, when the file was deleted before the run", async () => {
     const image = await addImage(a, uniquePng());
@@ -487,10 +518,11 @@ describe("a stored file the worker cannot get", () => {
     const image = await addImage(a, uniquePng());
     const job = await claimedJob(image, a);
     const queue = createQueue(admin);
-    expect(await queue.readFile(job, image.path, { maxBytes: image.bytes.length - 1 })).toEqual({ status: "too_large" });
-    const whole = await queue.readFile(job, image.path, { maxBytes: image.bytes.length });
+    // The queue reads what storage holds: the sealed file, 29 bytes longer.
+    expect(await queue.readFile(job, image.path, { maxBytes: image.stored.length - 1 })).toEqual({ status: "too_large" });
+    const whole = await queue.readFile(job, image.path, { maxBytes: image.stored.length });
     expect(whole.status).toBe("ok");
-    if (whole.status === "ok") expect(Buffer.from(whole.data).equals(Buffer.from(image.bytes))).toBe(true);
+    if (whole.status === "ok") expect(Buffer.from(whole.data).equals(image.stored)).toBe(true);
     expect(await queue.readFile(job, `${a.id}/${randomUUID()}.png`, { maxBytes: 100 })).toEqual({ status: "missing" });
   });
 
@@ -745,7 +777,7 @@ describe("one user's image job and another user's file", () => {
     // above is the rule and not a reader that reads nothing.
     const own = await queue.readFile(job, mine.path, { maxBytes: 1_000_000 });
     expect(own.status).toBe("ok");
-    if (own.status === "ok") expect(Buffer.from(own.data).equals(Buffer.from(mine.bytes))).toBe(true);
+    if (own.status === "ok") expect(Buffer.from(own.data).equals(mine.stored)).toBe(true);
     expect(storageRequests).toEqual([`/storage/v1/object/items/${mine.path}`]);
 
     // And Bob's job reads Bob's file, not Alice's.

@@ -1,9 +1,10 @@
-import { sealText, type AccountKey } from "@/lib/crypto";
+import { SEALED_FILE_LABEL, sealFile, sealText, type AccountKey } from "@/lib/crypto";
 import { fitsInSpace } from "@/lib/limits/limits";
 import { ownWords } from "@/lib/search/fingerprints";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
 import { CaptureBackendError, type CaptureContext, type LimitReached, type NewItem } from "./context";
+import { SEALED_FILE_OVERHEAD } from "./file-size";
 import { IMAGE_TYPES, MAX_FILE_BYTES, type CaptureInput, type ImageType, type UploadInput } from "./schema";
 
 export type CaptureResult =
@@ -64,11 +65,14 @@ export async function captureItem(
 
   if (input.kind === "image") {
     // The file must already be in storage, at the one path this caller and
-    // this id can have, and be what the request says it is.
+    // this id can have, and be what the upload route stores: a sealed image
+    // (USE-140), with the fixed label, holding at least one byte and at most
+    // MAX_FILE_BYTES. Its type was checked before it was sealed, and is
+    // named by the path's extension.
     const path = imagePath(ctx.userId, id, input.contentType);
     const file = await ctx.fileInfo(path);
     if (!file) return { outcome: "upload_missing" };
-    if (file.size <= 0 || file.size > MAX_FILE_BYTES || file.contentType !== input.contentType) {
+    if (file.size <= SEALED_FILE_OVERHEAD || file.size > MAX_FILE_BYTES + SEALED_FILE_OVERHEAD || file.contentType !== SEALED_FILE_LABEL) {
       return { outcome: "upload_invalid" };
     }
     row.file_path = path;
@@ -88,12 +92,18 @@ export async function captureItem(
  * The bytes come to the app in one request and go to storage in one request
  * (USE-101): no upload link is signed, because any upload link also opens
  * storage's resumable route, whose unfinished parts no limit can count. The
- * size was capped while the body was read (MAX_FILE_BYTES). The space check
- * here is a courtesy that gives the person a clear answer; the trigger on
- * storage.objects holds the limit, races included.
+ * size was capped while the body was read (MAX_FILE_BYTES), and its type
+ * checked against its bytes. The space check here is a courtesy that gives
+ * the person a clear answer; the trigger on storage.objects holds the limit,
+ * races included.
+ *
+ * The image is stored sealed with the account's own key, bound to this item
+ * (USE-140), so storage holds it 29 bytes longer than it is, and the space
+ * it is checked against is that size.
  */
 export async function storeUpload(
   ctx: CaptureContext,
+  key: AccountKey,
   input: UploadInput,
   newId: () => string = () => crypto.randomUUID(),
 ): Promise<StoreResult> {
@@ -109,9 +119,11 @@ export async function storeUpload(
   // its confirm must still go through.
   if (input.id !== undefined && (await ctx.fileInfo(path)) !== null) return { outcome: "upload_exists" };
 
+  // What storage will hold, and count against the account's space.
+  const storedBytes = input.bytes.byteLength + SEALED_FILE_OVERHEAD;
   const full = async (): Promise<StoreResult | null> => {
     const space = await ctx.fileSpace();
-    return space !== null && !fitsInSpace(space, input.bytes.byteLength) ? { outcome: "storage_full", limitBytes: space.max } : null;
+    return space !== null && !fitsInSpace(space, storedBytes) ? { outcome: "storage_full", limitBytes: space.max } : null;
   };
   // An image that cannot fit is not sent to storage at all.
   const refused = await full();
@@ -119,7 +131,7 @@ export async function storeUpload(
 
   let stored: Awaited<ReturnType<CaptureContext["storeFile"]>>;
   try {
-    stored = await ctx.storeFile(path, input.bytes, input.contentType);
+    stored = await ctx.storeFile(path, sealFile(key, id, input.bytes));
   } catch (error) {
     // Another upload of the account's can take the room between the look
     // above and the bytes: storage's trigger then refuses them. Read again,

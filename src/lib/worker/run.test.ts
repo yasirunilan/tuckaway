@@ -8,7 +8,7 @@ import { maxDuration as workerMaxDuration } from "@/app/api/worker/run/route";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
 import { AiCallError } from "@/lib/ai/errors";
-import { AccountKey } from "@/lib/crypto";
+import { AccountKey, newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
 
 import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
 import { EMBED_JOB_TIMEOUT_MS } from "./embed-only";
@@ -581,7 +581,13 @@ describe("a job whose item was marked \"don't analyze\" while it ran (USE-54)", 
  * A clean-up queue in memory: `count` stored images of USER, each holding
  * `file`. Every call is recorded; `overrides` change any step.
  */
+// USER's own made-up key: each stored image is sealed with it, for its own item (USE-140).
+const CLEANUP_KEY = openAccountKey(USER, newWrappedCandidate(USER));
+/** `bytes` as storage holds them for the clean-up `owner` is: sealed for its item. */
+const storedFor = (owner: unknown, bytes: Uint8Array) => sealFile(CLEANUP_KEY, (owner as ClaimedCleanup).itemId, bytes);
+
 function memoryCleanups(count: number, { file = PNG_SAMPLE, overrides = {} }: { file?: Uint8Array; overrides?: Partial<CleanupQueue> } = {}) {
+  const key = CLEANUP_KEY;
   const pending: ClaimedCleanup[] = Array.from({ length: count }, (_, index) => ({ itemId: uuid(500 + index), userId: USER, lockToken: uuid(600 + index), attempts: 1 }));
   const limits: number[] = [];
   const written: Uint8Array[] = [];
@@ -597,8 +603,11 @@ function memoryCleanups(count: number, { file = PNG_SAMPLE, overrides = {} }: { 
     async fileInfo() {
       return { status: "ok", version: "v1", contentType: "image/png", cacheControl: "max-age=3600" };
     },
-    async readFile() {
-      return { status: "ok", data: file };
+    async cleanupKey() {
+      return key;
+    },
+    async readFile(owner) {
+      return { status: "ok", data: storedFor(owner, file) };
     },
     async replaceFile(_owner, _path, data) {
       written.push(data);
@@ -615,6 +624,52 @@ function memoryCleanups(count: number, { file = PNG_SAMPLE, overrides = {} }: { 
   };
   return { queue, pending, limits, written, finished };
 }
+
+describe("describing a sealed image (USE-140)", () => {
+  /** One image job of USER, whose stored file is `stored(job)`; the job's key is CLEANUP_KEY. */
+  function imageJob(stored: (job: ClaimedJob) => Uint8Array) {
+    const reads: string[] = [];
+    const memory = memoryQueue(["unused"], {
+      accountKey: async () => CLEANUP_KEY,
+      async loadItem(job) {
+        return { id: job.itemId, userId: job.userId, kind: "image", sourceUrl: null, filePath: `${job.userId}/${job.itemId}.png`, userNote: null, skipAi: false };
+      },
+      async readFile(job, path) {
+        reads.push(path);
+        return { status: "ok", data: stored(job) };
+      },
+    });
+    const sent: unknown[] = [];
+    const ai = okAi({
+      async describe(input, options) {
+        sent.push(input);
+        return okAi().describe(input, options);
+      },
+    });
+    return { memory, sent, reads, ai };
+  }
+
+  it("opens the file with the job's key, for its own item, and sends the model the picture", async () => {
+    const { memory, sent, ai } = imageJob((job) => sealFile(CLEANUP_KEY, job.itemId, PNG_SAMPLE));
+    const { deps: workerDeps } = deps(memory.queue, ai);
+    expect(await runWorker(workerDeps)).toMatchObject({ done: 1, failed: 0 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ kind: "image", mediaType: "image/png" });
+  });
+
+  it.each([
+    ["sealed for another item", () => sealFile(CLEANUP_KEY, uuid(4242), PNG_SAMPLE)],
+    ["sealed with another account's key", (job: ClaimedJob) => sealFile(openAccountKey(USER, newWrappedCandidate(USER)), job.itemId, PNG_SAMPLE)],
+    ["stored as a plain picture, as before USE-140", () => PNG_SAMPLE],
+  ])("fails a file %s for good as unreadable, and asks no model", async (_name, stored) => {
+    const { memory, sent, reads, ai } = imageJob(stored);
+    const { deps: workerDeps } = deps(memory.queue, ai);
+    expect(await runWorker(workerDeps)).toMatchObject({ done: 0, failed: 1 });
+    expect(reads).toHaveLength(1);
+    expect(sent).toEqual([]);
+    expect(memory.failures.map(({ failure }) => ({ code: failure.code, retryable: failure.retryable }))).toEqual([{ code: "unreadable", retryable: false }]);
+  });
+});
 
 describe("the clean-up lane of a run (USE-58)", () => {
   const events = (lines: Record<string, unknown>[]) => lines.map((line) => `${line.event}:${line.outcome}`);
@@ -722,9 +777,9 @@ describe("the clean-up lane of a run (USE-58)", () => {
     const memory = memoryQueue(["one"]);
     const cleanups = memoryCleanups(1, {
       overrides: {
-        readFile: async () => {
+        readFile: async (owner) => {
           await new Promise((resolve) => setTimeout(resolve, 60));
-          return { status: "ok", data: PNG_SAMPLE };
+          return { status: "ok", data: storedFor(owner, PNG_SAMPLE) };
         },
       },
     });
@@ -739,7 +794,7 @@ describe("the clean-up lane of a run (USE-58)", () => {
     let reads = 0;
     const cleanups = memoryCleanups(2, {
       overrides: {
-        readFile: async () => (++reads === 1 ? { status: "missing" } : { status: "ok", data: PNG_SAMPLE }),
+        readFile: async (owner) => (++reads === 1 ? { status: "missing" } : { status: "ok", data: storedFor(owner, PNG_SAMPLE) }),
       },
     });
     const { deps: workerDeps } = deps(memory.queue, okAi());
@@ -997,14 +1052,17 @@ describe("the sweep of unconfirmed uploads in a run (USE-28)", () => {
   });
 
   // USE-137: without the main key nothing could be stored, so no job may lose
-  // an attempt to it. Cleaning stored images and the sweep need no key.
-  it.each(wrongMainKeys())("claims no job, and still cleans and sweeps, with $name", async ({ settings }) => {
+  // an attempt to it. Since USE-140 a stored image opens only with its
+  // account's key, so no clean-up is claimed either; the sweep needs no key.
+  it.each(wrongMainKeys())("claims no job and no clean-up, and still sweeps, with $name", async ({ settings }) => {
     const memory = memoryQueue(["one"]);
     const cleanups = memoryCleanups(2);
     const orphans = memoryOrphans(2);
     const { deps: workerDeps, lines } = deps(memory.queue, okAi());
     const result = await withMainKey(settings, () => runWorker({ ...workerDeps, cleanups: cleanups.queue, orphans: orphans.queue }));
-    expect(result).toMatchObject({ status: "content_key", claimed: 0, cleaned: 2, orphansRemoved: 2 });
+    expect(result).toMatchObject({ status: "content_key", claimed: 0, cleaned: 0, cleanupFailed: 0, orphansRemoved: 2 });
+    expect(cleanups.limits).toEqual([]);
+    expect(cleanups.pending).toHaveLength(2);
     expect(memory.claims()).toBe(0);
     expect(lines).toContainEqual(expect.objectContaining({ event: "run_finished", outcome: "content_key" }));
   });

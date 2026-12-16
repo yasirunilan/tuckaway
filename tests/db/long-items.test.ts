@@ -27,6 +27,7 @@ import { createQueue, type ClaimedJob } from "@/lib/worker/queue";
 
 import { admin } from "./helpers";
 import { foundByWords, openedContent, scrambledFor } from "./opened";
+import { SEALED_LABEL, sealImage } from "./sealed-files";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
 
 // USE-36, through the worker's own job code and the local database: the two
@@ -89,7 +90,8 @@ async function saveAndClaim(user: SearchUser, saved: Saved): Promise<ClaimedJob>
   let filePath: string | null = null;
   if (saved.kind === "image") {
     filePath = `${user.id}/${itemId}.png`;
-    const uploaded = await admin.storage.from("items").upload(filePath, Buffer.from(saved.bytes), { contentType: "image/png" });
+    // Sealed with the account's key for the item, as the app stores it (USE-140).
+    const uploaded = await admin.storage.from("items").upload(filePath, await sealImage(user.id, itemId, saved.bytes), { contentType: SEALED_LABEL });
     if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
     addedFiles.push(filePath);
   }

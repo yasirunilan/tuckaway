@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AccountKeyError, bytesForDatabase, ContentKeyError, newWrappedCandidate, openAccountKey, sealText } from "@/lib/crypto";
+import { AccountKeyError, bytesForDatabase, ContentKeyError, newWrappedCandidate, openAccountKey, sealFile, sealText } from "@/lib/crypto";
 
 import { withMainKey } from "../../../tests/content-key-env";
 import { A as PATH_OWNER, FILE as PATH_FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
@@ -290,12 +290,15 @@ describe("saving with a token", () => {
 });
 
 describe("storage with a token", () => {
+  // A sealed file of `size` image bytes (USE-140), with a made-up key.
+  const sealed = (size: number) => sealFile(openAccountKey(OWNER, newWrappedCandidate(OWNER)), ID, new Uint8Array(size));
+
   it("stores, never over a file, and looks up a path in the owner's folder (USE-101: no upload link is signed)", async () => {
     const ctx = await open();
     const path = `${OWNER}/${ID}.png`;
-    expect(await ctx!.storeFile(path, new Uint8Array(68), "image/png")).toBe("stored");
+    expect(await ctx!.storeFile(path, sealed(39))).toBe("stored");
     expect(await ctx!.fileInfo(path)).toEqual({ size: 68, contentType: "image/png" });
-    expect(storageCalls).toEqual([`upload items ${path} 68 image/png upsert=false`, `info items ${path}`]);
+    expect(storageCalls).toEqual([`upload items ${path} 68 application/octet-stream upsert=false`, `info items ${path}`]);
   });
 
   // The service key is not held to the folder rules, so this check is the rule.
@@ -308,7 +311,7 @@ describe("storage with a token", () => {
     ["an empty path", ""],
   ])("refuses %s without calling storage", async (_name, path) => {
     const ctx = await open();
-    await expect(ctx!.storeFile(path, new Uint8Array(1), "image/png")).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx!.storeFile(path, sealed(1))).rejects.toBeInstanceOf(CaptureBackendError);
     await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
     expect(storageCalls).toEqual([]);
   });
@@ -319,7 +322,7 @@ describe("storage with a token", () => {
     replies.verify_capture_token = { data: { user_id: PATH_OWNER, retry_after_seconds: 0 }, error: null };
     const ctx = await open();
     expect(ctx?.userId).toBe(PATH_OWNER);
-    await expect(ctx!.storeFile(path, new Uint8Array(1), "image/png")).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx!.storeFile(path, sealed(1))).rejects.toBeInstanceOf(CaptureBackendError);
     await expect(ctx!.fileInfo(path)).rejects.toBeInstanceOf(CaptureBackendError);
     expect(storageCalls).toEqual([]);
     // Only the token lookup reached the database.
@@ -330,9 +333,9 @@ describe("storage with a token", () => {
     replies.verify_capture_token = { data: { user_id: PATH_OWNER, retry_after_seconds: 0 }, error: null };
     const ctx = await open();
     const path = `${PATH_OWNER}/${PATH_FILE}`;
-    await ctx!.storeFile(path, new Uint8Array(1), "image/png");
+    await ctx!.storeFile(path, sealed(1));
     await ctx!.fileInfo(path);
-    expect(storageCalls).toEqual([`upload items ${path} 1 image/png upsert=false`, `info items ${path}`]);
+    expect(storageCalls).toEqual([`upload items ${path} 30 application/octet-stream upsert=false`, `info items ${path}`]);
   });
 });
 

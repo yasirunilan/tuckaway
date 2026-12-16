@@ -3,8 +3,15 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 
+import { cleanOne } from "@/lib/worker/cleanup";
+import { cleanStoredImage } from "@/lib/worker/enrichers/image-bytes";
+import { WEBP_LOSSLESS_SAMPLE, webpChunk, webpFile } from "@/lib/worker/enrichers/image-samples";
+import { createWorkerLogger } from "@/lib/worker/log";
+import { createQueue } from "@/lib/worker/queue";
+
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
 
 // The account's space for files (USE-101, threat 206): 25 MB per account,
 // held by a trigger on storage.objects, the row storage writes for every file
@@ -16,6 +23,10 @@ import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type 
 // size and no bytes. The trigger sees them as it sees any file. They are
 // removed the same way after each test. The files under test are real
 // uploads, through the account's session, an upload link, or the service key.
+//
+// Since USE-140 the app stores an image sealed, 29 bytes longer than it is
+// (SEALED_OVERHEAD): the limit counts what is stored, and the 4 MB cap is the
+// image itself.
 
 vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
@@ -28,6 +39,7 @@ process.env.SUPABASE_SECRET_KEY = local.serviceRoleKey;
 delete process.env.CAPTURE_TOKEN_DAILY_CAP;
 
 const { POST: uploadRoute } = await import("@/app/api/capture/upload/route");
+const { POST: captureRoute } = await import("@/app/api/capture/route");
 const { DELETE: deleteRoute } = await import("@/app/api/items/[id]/route");
 const { createToken } = await import("@/lib/tokens/manage");
 
@@ -96,12 +108,19 @@ async function once502<T extends { error: unknown }>(call: () => Promise<T>): Pr
   return String(status) === "502" ? call() : first;
 }
 
+/** `size` bytes that start as a PNG does: the upload route checks the image's signature (USE-140). */
+function pngBody(size: number): Uint8Array<ArrayBuffer> {
+  const body = new Uint8Array(size);
+  body.set(PNG.subarray(0, Math.min(8, size)));
+  return body;
+}
+
 /** An image's bytes to the app's upload route with `user`'s session, as the add sheet sends them (USE-101). */
 function imageRequest(user: TestUser, size: number, id: string = randomUUID()): Request {
   return new Request(`http://localhost:3000/api/capture/upload?id=${id}`, {
     method: "POST",
     headers: { ...PAGE_HEADERS, "content-type": "image/png", "x-tuckaway-account": user.id },
-    body: new Uint8Array(size),
+    body: pngBody(size),
   });
 }
 
@@ -136,8 +155,8 @@ describe("uploads at the limit", () => {
     expect(await rowExists(over.path)).toBe(false);
     expect(await used(a)).toBe(max - 1000);
 
-    // Positive cases: exactly filling the space is allowed, and B is untouched by A.
-    const exact = await appUpload(a, 1000);
+    // Positive cases: exactly filling the space, once sealed, is allowed, and B is untouched by A.
+    const exact = await appUpload(a, 1000 - SEALED_OVERHEAD);
     expect(exact.status).toBe(201);
     expect(await used(a)).toBe(max);
     expect((await appUpload(b, 1000)).status).toBe(201);
@@ -189,7 +208,7 @@ describe("uploads sent at the same moment", () => {
 
   it("store no more than the limit through the app: each sees room, two are kept, the rest are told storage_full", async () => {
     const size = 200 * 1024;
-    await standAt(a, max - 2 * size);
+    await standAt(a, max - 2 * (size + SEALED_OVERHEAD));
     const results = await Promise.all(Array.from({ length: 5 }, () => appUpload(a, size)));
     expect(results.filter((result) => result.status === 201)).toHaveLength(2);
     for (const refused of results.filter((result) => result.status !== 201)) {
@@ -208,9 +227,10 @@ describe("what counts", () => {
     expect(unconfirmed.status).toBe(201);
     // No item names it, and it counts.
     expect((await sql`select 1 from public.items where file_path = ${unconfirmed.path}`).length).toBe(0);
-    expect(await used(a)).toBe(start + 5000);
+    // Counted as stored: sealed, 29 bytes longer (USE-140).
+    expect(await used(a)).toBe(start + 5000 + SEALED_OVERHEAD);
     const { data } = await a.client.rpc("my_limits");
-    expect(Number(data[0].files_bytes)).toBe(start + 5000);
+    expect(Number(data[0].files_bytes)).toBe(start + 5000 + SEALED_OVERHEAD);
 
     await standAt(a, max);
     refusedForSpace((await directUpload(a, 1)).error);
@@ -466,6 +486,35 @@ describe("the worker's clean copy, which replaces a file under the same name", (
     expect(await used(a)).toBe(max);
   });
 
+  it("still lets the clean-up write a sealed WebP's copy that gained its padding byte, at the limit (USE-140)", async () => {
+    // A WebP whose last chunk is odd and lacks its padding byte: its clean copy is one byte longer.
+    const odd = webpFile(webpChunk("VP8L", WEBP_LOSSLESS_SAMPLE.subarray(20, 47)));
+    const original = Uint8Array.from(odd.subarray(0, odd.length - 1));
+    Buffer.from(original.buffer).writeUInt32LE(original.length - 8, 4);
+    const cleaned = cleanStoredImage(original);
+    if (cleaned.status !== "ok") throw new Error("the sample must clean");
+    expect(cleaned.data.length).toBe(original.length + 1);
+
+    const itemId = randomUUID();
+    const path = `${a.id}/${itemId}.webp`;
+    expect((await admin.storage.from("items").upload(path, await sealImage(a.id, itemId, original), { contentType: SEALED_LABEL })).error).toBeNull();
+    expect((await admin.from("items").insert({ id: itemId, user_id: a.id, kind: "image", file_path: path, skip_ai: true })).error).toBeNull();
+    try {
+      await standAt(a, max);
+      const lockToken = randomUUID();
+      await sql`update public.image_cleanups set status = 'running', locked_at = now(), lock_token = ${lockToken}, attempts = attempts + 1 where item_id = ${itemId}`;
+      const lines: string[] = [];
+      const outcome = await cleanOne({ itemId, userId: a.id, lockToken, attempts: 1 }, { queue: createQueue(admin), log: createWorkerLogger((line) => lines.push(line)), now: Date.now }, 60_000);
+      expect(outcome, lines.join("\n")).toBe("cleaned");
+      expect(await used(a)).toBe(max + 1);
+      const stored = Buffer.from(await (await admin.storage.from("items").download(path)).data!.arrayBuffer());
+      expect(stored.length).toBe(original.length + 1 + SEALED_OVERHEAD);
+      expect((await openStoredImage(a.id, itemId, stored)).equals(Buffer.from(cleaned.data))).toBe(true);
+    } finally {
+      await sql`delete from public.items where id = ${itemId}`;
+    }
+  });
+
   it("does not let a user replace a file: there is no update policy, whatever the space", async () => {
     const path = newPath(a);
     expect((await directUpload(a, 100, path)).error).toBeNull();
@@ -521,14 +570,31 @@ describe("the app's upload route", () => {
       limitBytes: max,
     });
     expect(await rowExists(over.path)).toBe(false);
-    // An image that exactly fits is stored.
-    expect((await appUpload(a, 100)).status).toBe(201);
+    // An image that exactly fits once sealed is stored.
+    expect((await appUpload(a, 100 - SEALED_OVERHEAD)).status).toBe(201);
+    expect(await used(a)).toBe(max);
     expect((await appUpload(b, 101)).status).toBe(201);
+  });
+
+  it("counts the sealed size: an image that fits by 1 to 29 bytes is refused before storage, and one that fits sealed is stored (USE-140)", async () => {
+    const n = 1000;
+    // The image itself fits, with 28 bytes to spare; sealed, it is one byte over.
+    await standAt(a, max - (n + SEALED_OVERHEAD - 1));
+    const over = await appUpload(a, n);
+    expect(over.status).toBe(429);
+    expect(over.body).toMatchObject({ error: "storage_full", limitBytes: max });
+    expect(await rowExists(over.path)).toBe(false);
+    // One byte smaller fits exactly, sealed.
+    const fits = await appUpload(a, n - 1);
+    expect(fits.status).toBe(201);
+    expect(await used(a)).toBe(max);
+    const [row] = await sql`select (metadata->>'size')::int as size, metadata->>'mimetype' as type from storage.objects where bucket_id = 'items' and name = ${fits.path}`;
+    expect(row).toEqual({ size: n - 1 + SEALED_OVERHEAD, type: SEALED_LABEL });
   });
 
   it("answers storage_full, not a server error, for an account already at its limit", async () => {
     await standAt(a, max);
-    const response = await appUpload(a, 1);
+    const response = await appUpload(a, 8);
     expect(response.status).toBe(429);
     expect(response.body.error).toBe("storage_full");
   });
@@ -541,6 +607,33 @@ describe("the app's upload route", () => {
     expect((await appUpload(a, 4 * 1024 * 1024)).status).toBe(201);
   });
 
+  it("takes an image of exactly 4 MB, stores it 29 bytes longer, and saves it when it is confirmed (USE-140)", async () => {
+    const id = randomUUID();
+    const image = pngBody(4 * 1024 * 1024);
+    image.set(Buffer.from("MADE-UP-MARKER"), 100);
+    const response = await withJar(a.jar, () =>
+      uploadRoute(new Request(`http://localhost:3000/api/capture/upload?id=${id}`, { method: "POST", headers: { ...PAGE_HEADERS, "content-type": "image/png", "x-tuckaway-account": a.id }, body: image })),
+    );
+    expect(response.status).toBe(201);
+    const path = `${a.id}/${id}.png`;
+    const [row] = await sql`select (metadata->>'size')::int as size, metadata->>'mimetype' as type from storage.objects where bucket_id = 'items' and name = ${path}`;
+    expect(row).toEqual({ size: 4 * 1024 * 1024 + SEALED_OVERHEAD, type: SEALED_LABEL });
+    const stored = Buffer.from(await (await admin.storage.from("items").download(path)).data!.arrayBuffer());
+    expect(stored.includes(Buffer.from("MADE-UP-MARKER"))).toBe(false);
+    expect((await openStoredImage(a.id, id, stored)).equals(Buffer.from(image))).toBe(true);
+    const confirmed = await withJar(a.jar, () =>
+      captureRoute(
+        new Request("http://localhost:3000/api/capture", {
+          method: "POST",
+          headers: { ...PAGE_HEADERS, "content-type": "application/json", "x-tuckaway-account": a.id },
+          body: JSON.stringify({ kind: "image", id, contentType: "image/png", skipAi: true }),
+        }),
+      ),
+    );
+    expect(confirmed.status).toBe(201);
+    await sql`delete from public.items where id = ${id}`;
+  });
+
   it("answers a real capture token the same way, storing in its own owner's folder only", async () => {
     const issued = await withJar(a.jar, () => createToken(a.id, "space"));
     if (!issued.ok) throw new Error(`issue: ${issued.error}`);
@@ -549,7 +642,7 @@ describe("the app's upload route", () => {
         new Request(`http://localhost:3000/api/capture/upload?id=${id}`, {
           method: "POST",
           headers: { host: "localhost:3000", "content-type": "image/png", authorization: `Bearer ${issued.token}` },
-          body: new Uint8Array(size),
+          body: pngBody(size),
         }),
       );
     await standAt(b, max);
@@ -568,7 +661,7 @@ describe("the app's upload route", () => {
 
   it("still saves a link or a note for an account whose space is full", async () => {
     await standAt(a, max);
-    const response = await appUpload(a, 1);
+    const response = await appUpload(a, 8);
     expect(response.status).toBe(429);
     const { error } = await a.client.from("items").insert({ kind: "note", user_note: "still fits", skip_ai: true });
     expect(error).toBeNull();

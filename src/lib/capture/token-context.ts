@@ -221,10 +221,10 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
       return outcome === "conflict" || outcome === "upload_expired" ? { outcome } : { outcome, skipAi: null };
     },
 
-    async storeFile(path, bytes, contentType) {
+    async storeFile(path, sealed) {
       // Into the token owner's folder only, checked before storage is asked.
       if (!ownFolder(path)) throw new CaptureBackendError("store");
-      return storage.storeFile(path, bytes, contentType);
+      return storage.storeFile(path, sealed);
     },
 
     async idDeleted(id) {

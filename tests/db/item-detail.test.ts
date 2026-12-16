@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin, anon, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
+import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The item page's three data endpoints and its loader, read the way the app reads
 // them: the real route handlers behind the real proxy, with real session
@@ -103,6 +104,9 @@ async function seed(name: string): Promise<User> {
   if (text.error) throw new Error(`seed: ${text.error.message}`);
   const image = await admin.from("item_content").insert({ item_id: user.imageItemId, user_id: user.id, title: `${name} picture`, summary: `${name} picture summary`, tags: [], extracted_text: `${name} text in picture` });
   if (image.error) throw new Error(`seed: ${image.error.message}`);
+  // The picture as the app stores it since USE-140: sealed with the account's key for its item.
+  const sealed = await admin.storage.from("items").update(user.filePath, await sealImage(user.id, user.imageItemId, PNG), { contentType: SEALED_LABEL });
+  if (sealed.error) throw new Error(`seed: ${sealed.error.message}`);
   // Where the link led when it was read (USE-57).
   const final = await admin.from("items").update({ final_url: `https://${name}-landed.example/final` }).eq("id", user.itemId).eq("user_id", user.id);
   if (final.error) throw new Error(`seed: ${final.error.message}`);
@@ -495,7 +499,7 @@ describe("the item read itself", () => {
     }
     // The file is a real one: its owner's session still reads it.
     const own = await b.client.storage.from("items").download(b.filePath);
-    expect(Buffer.from(await own.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await openStoredImage(b.id, b.imageItemId, Buffer.from(await own.data!.arrayBuffer()))).equals(PNG)).toBe(true);
   });
 
   it("cannot be pointed at another user's file through the item: the database refuses the path", async () => {

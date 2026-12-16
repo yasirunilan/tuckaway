@@ -196,9 +196,11 @@ const PICTURE_TYPES = ["image/jpeg", "image/png", "image/webp"];
  * page's account. `{ picture }`: the route served it now, and its bytes are
  * kept, so the page shows them from a `blob:` address instead of asking the
  * route a second time (USE-130: each request is counted in image units).
- * Anything else says why it is not shown.
+ * `unreadable`: the picture's file won't open with the account's key
+ * (USE-140), so the item is one that can't be read (USE-136). Anything else
+ * says why it is not shown.
  */
-export async function checkImage(fetcher: Fetcher, id: string, owner: string): Promise<{ picture: Blob } | Refusal | Slowed> {
+export async function checkImage(fetcher: Fetcher, id: string, owner: string): Promise<{ picture: Blob } | "unreadable" | Refusal | Slowed> {
   if (!isUuid(id)) return "not_found";
   try {
     const response = await fetcher(imageRoute(id), {
@@ -218,7 +220,10 @@ export async function checkImage(fetcher: Fetcher, id: string, owner: string): P
       return picture.size > 0 ? { picture: new Blob([picture], { type }) } : "failed";
     }
     if (response.status === 401) return "signed_out";
-    if (response.status === 404) return "not_found";
+    if (response.status === 404) {
+      const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      return refusal?.error === "unreadable" ? "unreadable" : "not_found";
+    }
     const slowDown = await readSlowDown(response, Date.now());
     if (slowDown) return { slowDown };
     if (response.status === 409) {

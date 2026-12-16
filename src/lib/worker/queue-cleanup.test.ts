@@ -1,6 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
+import { bytesForDatabase, newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
+
+import { withMainKey, wrongMainKeys } from "../../../tests/content-key-env";
 import { A as PATH_OWNER, FILE as PATH_FILE, REFUSED_PATHS } from "../../../tests/storage-path-cases";
 
 import { createQueue, QueueError, type ClaimedCleanup } from "./queue";
@@ -10,7 +13,10 @@ import { createQueue, QueueError, type ClaimedCleanup } from "./queue";
 
 const claim: ClaimedCleanup = { itemId: "00000000-0000-4000-8000-000000000003", userId: PATH_OWNER, lockToken: "00000000-0000-4000-8000-000000000004", attempts: 1 };
 const PATH = `${PATH_OWNER}/${PATH_FILE}`;
-const RECORDED = { contentType: "image/png", cacheControl: "public, max-age=31536000" };
+const RECORDED = { cacheControl: "public, max-age=31536000" };
+// A sealed file (USE-140): the only thing the write takes.
+const KEY = openAccountKey(PATH_OWNER, newWrappedCandidate(PATH_OWNER));
+const sealed = (bytes: Uint8Array) => sealFile(KEY, claim.itemId, bytes);
 
 type Seen = { method: string; url: string; headers: Headers; body: Uint8Array | null };
 type Answer = (seen: Seen) => Response | Promise<Response>;
@@ -40,7 +46,7 @@ describe("every storage call of a clean-up stays in the owner's folder", () => {
   it.each(REFUSED_PATHS)("refuses %s for a look-up, a write and a removal without asking storage", async (_name, path) => {
     const { queue, requests } = service(() => json({}));
     expect(await queue.fileInfo(claim, path)).toEqual({ status: "refused" });
-    expect(await queue.replaceFile(claim, path, Uint8Array.of(1, 2, 3), RECORDED)).toBe("refused");
+    expect(await queue.replaceFile(claim, path, sealed(Uint8Array.of(1, 2, 3)), RECORDED)).toBe("refused");
     expect(await queue.removeFile(claim, path)).toBe("refused");
     expect(await queue.readFile(claim, path, { maxBytes: 100 })).toEqual({ status: "refused" });
     expect(requests).toEqual([]);
@@ -76,21 +82,21 @@ describe("looking a file up", () => {
 });
 
 describe("writing the clean copy", () => {
-  it("sends exactly the bytes, with the type and cache setting storage recorded, over the same path", async () => {
+  it("sends exactly the sealed bytes, labelled as every sealed file is, with the cache setting storage recorded, over the same path", async () => {
     const { queue, requests } = service(() => json({ Id: "x", Key: `items/${PATH}` }));
-    const data = new Uint8Array(64).fill(7).subarray(8, 40);
+    const data = sealed(new Uint8Array(64).fill(7).subarray(8, 40));
     expect(await queue.replaceFile(claim, PATH, data, RECORDED)).toBe("replaced");
     expect(requests).toHaveLength(1);
     const [request] = requests;
     expect(`${request.method} ${request.url}`).toBe(`PUT http://127.0.0.1:9/storage/v1/object/items/${PATH}`);
-    expect(request.headers.get("content-type")).toBe(RECORDED.contentType);
+    expect(request.headers.get("content-type")).toBe("application/octet-stream");
     expect(request.headers.get("cache-control")).toBe(RECORDED.cacheControl);
     expect(Buffer.from(request.body!).equals(Buffer.from(data))).toBe(true);
   });
 
   it("turns a refusal into a QueueError that carries nothing from storage", async () => {
     const { queue } = service(() => json({ statusCode: "413", error: "Payload too large", message: `SENTINEL ${PATH}` }, 400));
-    const error = await queue.replaceFile(claim, PATH, Uint8Array.of(1), RECORDED).catch((caught) => caught);
+    const error = await queue.replaceFile(claim, PATH, sealed(Uint8Array.of(1)), RECORDED).catch((caught) => caught);
     expect(error).toBeInstanceOf(QueueError);
     expect(error.message).toBe("queue replace_file failed");
     expect(`${error.message} ${error.stack}`).not.toMatch(/SENTINEL|\.png/);
@@ -99,7 +105,7 @@ describe("writing the clean copy", () => {
   it("gives up after the file timeout when storage never answers", async () => {
     const { queue } = service(() => new Promise<Response>(() => {}), { fileTimeoutMs: 60 });
     const started = Date.now();
-    await expect(queue.replaceFile(claim, PATH, Uint8Array.of(1), RECORDED)).rejects.toBeInstanceOf(QueueError);
+    await expect(queue.replaceFile(claim, PATH, sealed(Uint8Array.of(1)), RECORDED)).rejects.toBeInstanceOf(QueueError);
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
@@ -145,6 +151,37 @@ describe("the clean-up's database calls", () => {
     const done = service(() => json("done"));
     expect(await done.queue.finishCleanup(claim, null, null)).toBe("done");
     expect(JSON.parse(new TextDecoder().decode(done.requests[0].body!))).toMatchObject({ p_file_path: null, p_error_code: null, p_retryable: false });
+  });
+
+  it("asks for the clean-up's key with the claim's own item, user and token, and opens it for that user only (USE-140)", async () => {
+    const wrapped = newWrappedCandidate(PATH_OWNER);
+    const { queue, requests } = service(() => json([{ kek_id: wrapped.kekId, wrapped: bytesForDatabase(wrapped.wrapped) }]));
+    const key = await queue.cleanupKey(claim);
+    expect(key).not.toBeNull();
+    // The key that came back is the one wrapped for this owner.
+    const file = sealFile(openAccountKey(PATH_OWNER, wrapped), claim.itemId, Uint8Array.of(1, 2, 3));
+    expect(key!.open("storage.items", claim.itemId, file)).toEqual(Buffer.of(1, 2, 3));
+    expect(requests[0].url).toBe("http://127.0.0.1:9/rest/v1/rpc/cleanup_account_key");
+    expect(JSON.parse(new TextDecoder().decode(requests[0].body!))).toEqual({ p_item_id: claim.itemId, p_user_id: claim.userId, p_lock_token: claim.lockToken });
+  });
+
+  it("answers null when no row comes back, and never offers a key", async () => {
+    const { queue, requests } = service(() => json([]));
+    expect(await queue.cleanupKey(claim)).toBeNull();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("refuses another account's key, a row it can't read and a database error", async () => {
+    const theirs = newWrappedCandidate("00000000-0000-4000-8000-0000000000bb");
+    await expect(service(() => json([{ kek_id: theirs.kekId, wrapped: bytesForDatabase(theirs.wrapped) }])).queue.cleanupKey(claim)).rejects.toMatchObject({ name: "AccountKeyError" });
+    await expect(service(() => json([{ kek_id: "k0", wrapped: "\\x01" }])).queue.cleanupKey(claim)).rejects.toMatchObject({ name: "AccountKeyError" });
+    await expect(service(() => json({ message: "SENTINEL" }, 500)).queue.cleanupKey(claim)).rejects.toBeInstanceOf(QueueError);
+  });
+
+  it.each(wrongMainKeys().map(({ name, settings }) => [name, settings] as const))("asks the database nothing with %s", async (_name, settings) => {
+    const { queue, requests } = service(() => json([]));
+    await expect(withMainKey(settings, () => queue.cleanupKey(claim))).rejects.toMatchObject({ name: "ContentKeyError" });
+    expect(requests).toEqual([]);
   });
 
   it.each(["done", "retry", "failed", "stale", "gone"])("takes %s from finish_image_cleanup", async (word) => {

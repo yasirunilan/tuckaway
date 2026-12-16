@@ -3,6 +3,7 @@ import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { AccountKeyError, ContentKeyError } from "@/lib/crypto";
+import { sniffImage } from "@/lib/images/sniff";
 import { nextUtcMidnight, secondsUntil } from "@/lib/limits/limits";
 import { slowDownResponse } from "@/lib/limits/requests";
 
@@ -366,9 +367,17 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
       log({ auth, outcome: body.code });
       return refuse(body.code === "file_too_large" ? 413 : 400, body.code);
     }
-    // Before the file is stored, as for a save (USE-134).
-    await ctx.accountKey();
-    const result = await storeUpload(ctx, { ...target.value, bytes: body.bytes });
+    // The image itself must be the type it was sent as (USE-131's second
+    // point, USE-140): once sealed, storage can't tell, and its label is
+    // fixed. Before the key is read, so a refused upload makes no key.
+    if (sniffImage(body.bytes).type !== target.value.contentType) {
+      log({ auth, outcome: "unsupported_file_type" });
+      return refuse(415, "unsupported_file_type");
+    }
+    // Before the file is stored, as for a save (USE-134): the image is
+    // sealed with it.
+    const key = await ctx.accountKey();
+    const result = await storeUpload(ctx, key, { ...target.value, bytes: body.bytes });
     if (result.outcome === "upload_exists") {
       log({ kind: "image", auth, outcome: result.outcome });
       return refuse(409, "upload_exists");

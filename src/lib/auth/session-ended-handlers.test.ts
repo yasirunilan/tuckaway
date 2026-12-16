@@ -105,6 +105,7 @@ describe("the item endpoints", () => {
       authenticate: async () => ({ userId: USER, supabase: refusedClient() }),
       takeImage: allowEveryImageRequest,
       readImage,
+      accountKey: async () => "account_key" as const,
       log: () => {},
       now: () => 0,
       sessionEnded: asked,
@@ -214,9 +215,11 @@ describe("the capture endpoints", () => {
     return { captureDeps, asked };
   }
   const save = () => post("/api/capture", { id: ITEM, kind: "note", note: "a note" });
-  // An image's bytes to the upload route (USE-101).
+  // An image's bytes to the upload route (USE-101): 100 bytes that start as a PNG does, which the route checks (USE-140).
+  const PNG_BODY = new Uint8Array(100);
+  PNG_BODY.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const reserve = () =>
-    new Request(`${ORIGIN}/api/capture/upload?id=${ITEM}`, { method: "POST", headers: { ...pageHeaders(), "content-type": "image/png" }, body: new Uint8Array(100) });
+    new Request(`${ORIGIN}/api/capture/upload?id=${ITEM}`, { method: "POST", headers: { ...pageHeaders(), "content-type": "image/png" }, body: PNG_BODY });
 
   it("a session's save and upload answer signed out for an ended session", async () => {
     await expectSignedOut((await handleCaptureRequest(save(), deps("session", true).captureDeps)).response);

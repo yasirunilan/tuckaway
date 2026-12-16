@@ -1,3 +1,4 @@
+import { AccountKeyError, ContentKeyError, openFile, requireMainKey, sealFile, SealedValueError, type AccountKey } from "@/lib/crypto";
 import { isInOwnFolder } from "@/lib/storage-path";
 
 import { MAX_IMAGE_BYTES } from "./enrichers/image";
@@ -10,10 +11,17 @@ import type { ClaimedCleanup, CleanupFinish, CleanupQueue, FileInfo } from "./qu
 // route and whether it is analyzed or not. A worker run takes them one at a
 // time beside its AI rounds: it reads the file, builds a clean copy of the
 // same picture (`cleanStoredImage`), and writes the copy over the original,
-// at the same path, with the type and cache setting storage recorded for it.
+// at the same path, with the cache setting storage recorded for it.
+//
+// Since USE-140 the file is sealed with its account's key, bound to its item:
+// it is opened with the key `cleanup_account_key` gives this claim, cleaned,
+// and the clean copy sealed again before it is written. A file that won't
+// open is left byte for byte as it is.
 //
 // Storage keeps each write as a new version of the object and switches to it
 // in one step, so a reader gets the original or the clean copy, never a mix.
+// The items bucket keeps no earlier version (its versioning is off, which the
+// USE-140 migration requires), so the replaced bytes are deleted.
 // A failure at any step leaves one of the two whole, and the clean-up is
 // tried again later. A file that is clean already is not written, and a file
 // that is not a whole JPEG, PNG or WebP is never changed.
@@ -33,10 +41,15 @@ type FailureCode =
   | "file_too_large"
   | "not_an_image"
   | "clean_unverified"
+  // The file won't open with the account's key (USE-140).
+  | "unreadable"
+  // The account has no key, or its stored key won't open.
+  | "account_key"
   // Something that can pass: tried again with the queue's usual waits.
   | "file_unreadable"
   | "file_changed"
   | "file_write_failed"
+  | "content_key"
   | "database_error"
   | "timeout"
   | "internal";
@@ -107,6 +120,17 @@ export async function cleanOne(claim: ClaimedCleanup, deps: CleanupDeps, timeout
     // service key; the queue makes the second with the clean-up's own user.
     if (!isInOwnFolder(claim.userId, path)) throw new Failure("file_outside_folder", false);
 
+    // Before any storage read: the file opens only with this key.
+    let key: AccountKey | null;
+    try {
+      key = await queue.cleanupKey(claim);
+    } catch (error) {
+      if (error instanceof AccountKeyError) throw new Failure("account_key", false);
+      if (error instanceof ContentKeyError) throw new Failure("content_key", true);
+      throw new Failure("database_error", true);
+    }
+    if (!key) throw new Failure("account_key", false);
+
     const before = await lookUp(path);
     let file;
     try {
@@ -117,15 +141,25 @@ export async function cleanOne(claim: ClaimedCleanup, deps: CleanupDeps, timeout
     if (file.status === "refused") throw new Failure("file_outside_folder", false);
     if (file.status === "missing") throw new Failure("file_missing", false);
     if (file.status === "too_large") throw new Failure("file_too_large", false);
+    // Only a reader that opens what it reads says this; this one doesn't.
+    if (file.status === "unreadable") throw new Failure("unreadable", false);
 
-    const result = clean(file.data);
+    let opened: Uint8Array;
+    try {
+      opened = openFile(key, claim.itemId, file.data);
+    } catch (error) {
+      if (error instanceof SealedValueError) throw new Failure("unreadable", false);
+      throw error;
+    }
+    const result = clean(opened);
     // Not a whole image, or a copy that did not pass the check: the file is
     // left exactly as it is.
     if (result.status === "not_an_image") throw new Failure("not_an_image", false);
     if (result.status === "unverified") throw new Failure("clean_unverified", false);
     if (!result.changed) return;
+    const sealed = sealFile(key, claim.itemId, result.data);
     // A WebP can gain one padding byte, which the bucket would refuse at its limit.
-    if (result.data.length > MAX_IMAGE_BYTES) throw new Failure("file_too_large", false);
+    if (sealed.length > MAX_IMAGE_BYTES) throw new Failure("file_too_large", false);
 
     // Just before writing: the file must still be the version that was read.
     // The owner may have deleted it, or deleted it and saved again at the
@@ -138,7 +172,7 @@ export async function cleanOne(claim: ClaimedCleanup, deps: CleanupDeps, timeout
     wrote = true;
     let answer;
     try {
-      answer = await queue.replaceFile(claim, path, result.data, { contentType: before.contentType, cacheControl: before.cacheControl });
+      answer = await queue.replaceFile(claim, path, sealed, { cacheControl: before.cacheControl });
     } catch {
       throw new Failure("file_write_failed", true);
     }
@@ -214,6 +248,16 @@ export type LaneOptions = {
  */
 export async function runCleanupLane(deps: CleanupDeps, options: LaneOptions, counts: LaneCounts): Promise<void> {
   try {
+    // No file opens without the main key (USE-140), and a claim uses one of
+    // a clean-up's attempts: with a wrong key nothing is claimed, so every
+    // clean-up is left as it was (USE-153). src/lib/crypto has said why in
+    // the log, once per process.
+    try {
+      requireMainKey();
+    } catch (error) {
+      if (error instanceof ContentKeyError) return;
+      throw error;
+    }
     while (options.open()) {
       let claims: ClaimedCleanup[];
       try {

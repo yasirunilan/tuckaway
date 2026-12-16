@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { SEALED_FILE_OVERHEAD } from "@/lib/capture/file-size";
 import { sessionVerdict, type SessionVerdict } from "@/lib/auth/session-watch";
 import { sniffImage, type Sniffed } from "@/lib/images/sniff";
 import { isUuid } from "@/lib/items/cursor";
@@ -177,14 +178,20 @@ const IMAGE_ROUTE = /^\/api\/items\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
  * is a whole image: shorter, or a WebP whose clean copy gained its padding
  * byte (`WEBP_PADDING`).
  *
+ * The plan's size is what storage holds, which since USE-140 is the image
+ * sealed, 29 bytes longer than the picture the route sends once it has
+ * opened it; the sizes compared here are the picture's.
+ *
  * Every body goes through the worker's own cleaner before it is kept, so an
  * image the worker has not reached yet still leaves without its location,
  * time or device details. The CRC, the size and the extension are those of
  * the clean bytes, which are kept as a Blob. A file that cannot be cleaned is
  * never exported as it is (the owner's decision of 7 December 2026).
  */
-export async function downloadImage(fetcher: Fetcher, link: string, expected: number, signal?: AbortSignal): Promise<Downloaded | DownloadFailure> {
+export async function downloadImage(fetcher: Fetcher, link: string, stored: number, signal?: AbortSignal): Promise<Downloaded | DownloadFailure> {
   if (!IMAGE_ROUTE.test(link)) return "refused";
+  // The picture inside the sealed file the plan counted.
+  const expected = stored - SEALED_FILE_OVERHEAD;
   let response: Response;
   try {
     response = await fetcher(link, { method: "GET", credentials: "same-origin", referrerPolicy: "same-origin", cache: "no-store", signal });

@@ -2,7 +2,7 @@ import type { AiAdapter, CallOptions, DescribeResult, EmbedResult } from "@/lib/
 import type { BudgetSettings, BudgetVerdict } from "@/lib/ai/budget";
 import { AiCallError, type AiSetting } from "@/lib/ai/errors";
 import { probeDescribe, type InputType, type ProbeOutcome } from "@/lib/ai/probe";
-import { AccountKeyError, ContentKeyError, isScramblable, type ScrambledVector } from "@/lib/crypto";
+import { AccountKeyError, ContentKeyError, isScramblable, openFile, SealedValueError, type ScrambledVector } from "@/lib/crypto";
 
 import { enrichImage } from "./enrichers/image";
 import { enrichLink } from "./enrichers/link";
@@ -452,8 +452,20 @@ async function buildResult(
   if (!enricher) throw new EnrichError("unsupported_kind", true);
   const enriched = await enricher(item, {
     signal,
-    // Tied to this job, so an enricher cannot read for any other user.
-    readFile: (path, maxBytes) => deps.queue.readFile(job, path, { maxBytes, signal }),
+    // Tied to this job, so an enricher cannot read for any other user, and
+    // opened with this job's key, bound to this item (USE-140): a file
+    // copied from another item or account, or saved before images were
+    // sealed, is `unreadable`, and never reaches a model.
+    readFile: async (path, maxBytes) => {
+      const read = await deps.queue.readFile(job, path, { maxBytes, signal });
+      if (read.status !== "ok") return read;
+      try {
+        return { status: "ok", data: openFile(key, job.itemId, read.data) };
+      } catch (error) {
+        if (error instanceof SealedValueError) return { status: "unreadable" };
+        throw error;
+      }
+    },
   });
 
   // With nothing yet answered for this type in the run, a probe of it that

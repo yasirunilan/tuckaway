@@ -828,6 +828,56 @@ describe("an item whose saved content can't be read", () => {
   });
 });
 
+// USE-140: a picture whose file won't open with the account's key. Only the
+// picture's own check learns it, so the page turns then, and no reply about
+// the item that comes later can turn it back.
+describe("a picture whose file can't be read", () => {
+  afterEach(() => resetOpened());
+  const IMAGE = { kind: "image", image: { url: `/api/items/${ID}/image` } } satisfies Partial<ItemDetail>;
+  const unreadable = () => Response.json({ error: "unreadable", message: "This image can't be read." }, { status: 404 });
+
+  it("turns the page into the state for an item that can't be shown, with focus on its heading, and tells the list", async () => {
+    const network = heldFetch();
+    draw(detail({ ...IMAGE, status: "ready", title: "A made-up picture" }));
+    // The simulated page loads no picture, so the page asks the route once by itself.
+    expect(network.stub.mock.calls[0][0]).toBe(`/api/items/${ID}/image`);
+    await network.answer(unreadable());
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading.textContent).toBe("Image: This item can't be shown");
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Delete item"]);
+    expect(document.body.textContent).not.toContain("A made-up picture");
+    expect(document.querySelector("img")).toBeNull();
+    expect(seenFor(OWNER).get(ID)?.unreadable).toBe(true);
+  });
+
+  it("stays in that state when a reply about the item, readable, comes after", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    draw(detail({ ...IMAGE, status: "pending" }));
+    // The picture's check is on its way; "Check now" is pressed beside it.
+    const button = screen.getByRole("button", { name: "Check now" });
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(network.stub).toHaveBeenCalledTimes(2);
+    await network.answer(unreadable());
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Image: This item can't be shown");
+    // The item's own endpoint can't know the file won't open: it answers readable.
+    await network.answer(reply({ owner: OWNER, item: detail({ ...IMAGE, status: "ready", title: "A made-up picture" }) }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Image: This item can't be shown");
+    expect(document.body.textContent).not.toContain("A made-up picture");
+    expect(seenFor(OWNER).get(ID)?.unreadable).toBe(true);
+  });
+
+  it("is only the picture's failure when the route says not found: the item is still shown", async () => {
+    const network = heldFetch();
+    draw(detail({ ...IMAGE, status: "ready", title: "A made-up picture" }));
+    await network.answer(Response.json({ error: "not_found", message: "There is nothing at this address." }, { status: 404 }));
+    expect(screen.getByText("Couldn't show this image.")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("A made-up picture");
+  });
+});
+
 // docs/DESIGN.md, "This item can't be read (USE-136)", section 2: a reply that
 // turns the open item into this state redraws the page, closes an open edit
 // sheet and keeps nothing, and moves focus to the heading, which is read

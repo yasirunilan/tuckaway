@@ -8,6 +8,7 @@ import { cameraJpeg } from "@/lib/worker/enrichers/image-samples";
 
 import { clientWithJar, cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { SEALED_LABEL, sealImage } from "./sealed-files";
 import { totp } from "./totp";
 
 // Pictures through the app (USE-130, decision 118, threats 206 and 208). A
@@ -23,6 +24,11 @@ import { totp } from "./totp";
 //
 // Every test runs as two accounts: A is the owner, B the other account, and
 // every refusal has a positive case beside it.
+//
+// Since USE-140 a stored picture is sealed with its account's key, bound to
+// its item, and the route opens it before it looks at it. The pictures served
+// here are stored that way; the seed's own picture (tests/db/helpers.ts) is a
+// plain one, as stored before USE-140, and is shown as unreadable.
 
 vi.mock("next/headers", async () => (await import("./app-session")).nextHeaders);
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }));
@@ -47,6 +53,9 @@ const b64 = (text: string) => Buffer.from(text).toString("base64");
 
 let a: SessionUser;
 let b: SessionUser;
+/** A's and B's own sealed pictures, a PNG each, kept for the whole file. */
+let aPicture: string;
+let bPicture: string;
 let max: number;
 /** Ballast rows planted by the test that is running, removed after it. */
 const ballast: string[] = [];
@@ -59,6 +68,10 @@ beforeAll(async () => {
   await parkQueuedJobs(a, b);
   const [row] = await sql`select files_bytes_max from private.account_limits()`;
   max = Number(row.files_bytes_max);
+  aPicture = (await storedImage(a, PNG)).itemId;
+  bPicture = (await storedImage(b, PNG)).itemId;
+  // Kept for the whole file, not removed after the first test.
+  added.length = 0;
 }, 60_000);
 
 beforeEach(async () => {
@@ -97,11 +110,16 @@ async function standAt(user: TestUser, total: number) {
   expect(await used(user)).toBe(total);
 }
 
-/** An image item of `user`'s whose file holds `bytes`, written with the service key under the type `label`. */
-async function storedImage(user: TestUser, bytes: Uint8Array, label = "image/png", extension = "png") {
+/**
+ * An image item of `user`'s whose file holds `bytes` sealed with the
+ * account's key for the item, as the app stores it (USE-140), written with
+ * the service key; or `bytes` as they are with `plain`, as stored before.
+ */
+async function storedImage(user: TestUser, bytes: Uint8Array, extension = "png", { plain = false }: { plain?: boolean } = {}) {
   const itemId = randomUUID();
   const path = `${user.id}/${itemId}.${extension}`;
-  const upload = await admin.storage.from("items").upload(path, bytes, { contentType: label });
+  const stored = plain ? bytes : await sealImage(user.id, itemId, bytes);
+  const upload = await admin.storage.from("items").upload(path, stored, { contentType: plain ? "image/png" : SEALED_LABEL });
   if (upload.error) throw new Error(`store: ${upload.error.message}`);
   const item = await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "image", status: "ready", file_path: path, skip_ai: true });
   if (item.error) throw new Error(`store: ${item.error.message}`);
@@ -214,7 +232,7 @@ describe("QA's probe10: no session can sign a download link for the items bucket
 
 describe("GET /api/items/[id]/image across accounts", () => {
   it("serves A's picture to A, with the headers that keep it a private picture", async () => {
-    const response = await picture(a, a.imageItemId);
+    const response = await picture(a, aPicture);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/png");
     expect(response.headers.get("cache-control")).toBe("private, max-age=86400");
@@ -228,22 +246,22 @@ describe("GET /api/items/[id]/image across accounts", () => {
     const reference = await whole(await picture(b, UNKNOWN));
     expect(reference.status).toBe(404);
     expect(JSON.parse(reference.body.toString())).toEqual(NOT_FOUND);
-    const etag = (await picture(a, a.imageItemId)).headers.get("etag")!;
+    const etag = (await picture(a, aPicture)).headers.get("etag")!;
     expect(etag).toMatch(/^"/);
     for (const headers of [{}, { "if-none-match": etag }] as Record<string, string>[]) {
-      const reply = await whole(await picture(b, a.imageItemId, { headers }));
+      const reply = await whole(await picture(b, aPicture, { headers }));
       expect(reply).toEqual(reference);
       expect(reply.body.includes(PNG)).toBe(false);
     }
     // And B's own is served, so the refusal is about whose it is.
-    expect((await picture(b, b.imageItemId)).status).toBe(200);
+    expect((await picture(b, bPicture)).status).toBe(200);
   });
 
   it("answers the browser's copy 304 with no bytes while the file is unchanged", async () => {
-    const first = await picture(a, a.imageItemId);
+    const first = await picture(a, aPicture);
     const etag = first.headers.get("etag")!;
     await first.arrayBuffer();
-    const again = await picture(a, a.imageItemId, { headers: { "if-none-match": etag } });
+    const again = await picture(a, aPicture, { headers: { "if-none-match": etag } });
     expect(again.status).toBe(304);
     expect(again.headers.get("etag")).toBe(etag);
     expect((await again.arrayBuffer()).byteLength).toBe(0);
@@ -251,7 +269,7 @@ describe("GET /api/items/[id]/image across accounts", () => {
 
   it("refuses a signed-out request at the proxy and at the route", async () => {
     for (const skipProxy of [false, true]) {
-      const response = await picture(null, a.imageItemId, { skipProxy });
+      const response = await picture(null, aPicture, { skipProxy });
       expect(response.status).toBe(401);
       expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
     }
@@ -261,9 +279,9 @@ describe("GET /api/items/[id]/image across accounts", () => {
     const issued = await withJar(a.jar, () => createToken(a.id, "picture probe"));
     if (!issued.ok) throw new Error(`token: ${issued.error}`);
     // Through the proxy, a token alone is a signed-out caller; past it, the route refuses the scheme.
-    const alone = await picture(null, a.imageItemId, { headers: { authorization: `Bearer ${issued.token}` } });
+    const alone = await picture(null, aPicture, { headers: { authorization: `Bearer ${issued.token}` } });
     expect(alone.status).toBe(401);
-    const beside = await picture(a, a.imageItemId, { skipProxy: true, headers: { authorization: `Bearer ${issued.token}` } });
+    const beside = await picture(a, aPicture, { skipProxy: true, headers: { authorization: `Bearer ${issued.token}` } });
     expect(beside.status).toBe(401);
     expect(Buffer.from(await beside.arrayBuffer()).includes(PNG)).toBe(false);
     await admin.from("capture_tokens").delete().eq("user_id", a.id).eq("label", "picture probe");
@@ -273,35 +291,36 @@ describe("GET /api/items/[id]/image across accounts", () => {
 describe("sessions that may not read", () => {
   it("refuses a session that has been ended, with no bytes", async () => {
     const ended = await signIn(a);
-    expect((await picture(ended, a.imageItemId)).status).toBe(200);
+    expect((await picture(ended, aPicture)).status).toBe(200);
     // That one session ends, as "Sign out everywhere" ends each of them.
     const sessionId = (await clientWithJar(ended.jar).auth.getClaims()).data?.claims.session_id;
     expect(sessionId).toEqual(expect.any(String));
     await sql`delete from auth.sessions where id = ${String(sessionId)}::uuid`;
     for (const skipProxy of [false, true]) {
-      const response = await picture(ended, a.imageItemId, { skipProxy });
+      const response = await picture(ended, aPicture, { skipProxy });
       expect(response.status).toBe(401);
       expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
     }
     // A's other session still reads, so the refusal is about the ended one.
-    expect((await picture(a, a.imageItemId)).status).toBe(200);
+    expect((await picture(a, aPicture)).status).toBe(200);
   });
 
   it("refuses a session that has given only the email code on an account with an authenticator app", async () => {
     const user = await signIn(await createUserWithData("picture-app"));
     try {
       await parkQueuedJobs(user);
+      const userPicture = (await storedImage(user, PNG)).itemId;
       const client = clientWithJar(user.jar);
       const enrolled = await client.auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
       if (enrolled.error) throw enrolled.error;
       const verified = await client.auth.mfa.challengeAndVerify({ factorId: enrolled.data.id, code: totp(enrolled.data.totp.secret) });
       if (verified.error) throw verified.error;
       // The session that passed the app's code reads its picture.
-      expect((await picture(user, user.imageItemId)).status).toBe(200);
+      expect((await picture(user, userPicture)).status).toBe(200);
       // A new sign-in with the email code alone does not.
       const halfway = await signIn(user);
       for (const skipProxy of [false, true]) {
-        const response = await picture(halfway, user.imageItemId, { skipProxy });
+        const response = await picture(halfway, userPicture, { skipProxy });
         expect(response.status).toBe(401);
         expect(Buffer.from(await response.arrayBuffer()).includes(PNG)).toBe(false);
       }
@@ -311,10 +330,10 @@ describe("sessions that may not read", () => {
   });
 });
 
-describe("what the route sends: the bytes decide, never storage's label (threat 208)", () => {
-  it("never sends a page stored as a picture: the not-found reply, as JSON, with none of its bytes", async () => {
+describe("what the route sends: the opened bytes decide, never storage's label (threat 208)", () => {
+  it("never sends a page sealed as a picture: the not-found reply, as JSON, with none of its bytes", async () => {
     const page = Buffer.from("<!doctype html><html><body><script>document.title='SENTINEL-208'</script></body></html>");
-    const { itemId } = await storedImage(a, page, "image/png");
+    const { itemId } = await storedImage(a, page);
     const reference = await whole(await picture(a, UNKNOWN));
     const response = await picture(a, itemId);
     expect(response.headers.get("content-type")).toContain("application/json");
@@ -323,29 +342,46 @@ describe("what the route sends: the bytes decide, never storage's label (threat 
     expect(reply.body.toString()).not.toContain("SENTINEL-208");
   });
 
-  it("sends a JPEG labelled as a PNG as a JPEG, and a PNG labelled as a JPEG as a PNG", async () => {
+  it("sends a JPEG at a .jpg path as a JPEG, byte for byte, and never one at a .png path (USE-140)", async () => {
     const jpeg = cameraJpeg({ marker: "image-route" });
-    const asPng = await storedImage(a, jpeg, "image/png", "png");
-    const response = await picture(a, asPng.itemId);
+    const right = await storedImage(a, jpeg, "jpg");
+    const response = await picture(a, right.itemId);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("image/jpeg");
+    expect(response.headers.get("content-length")).toBe(String(jpeg.length));
     expect(Buffer.from(await response.arrayBuffer()).equals(Buffer.from(jpeg))).toBe(true);
 
-    const asJpeg = await storedImage(a, PNG, "image/jpeg", "jpg");
-    const other = await picture(a, asJpeg.itemId);
-    expect(other.headers.get("content-type")).toBe("image/png");
-    expect(Buffer.from(await other.arrayBuffer()).equals(PNG)).toBe(true);
+    const reference = await whole(await picture(a, UNKNOWN));
+    const wrong = await storedImage(a, jpeg, "png");
+    expect(await whole(await picture(a, wrong.itemId))).toEqual(reference);
+    const pngAsJpeg = await storedImage(a, PNG, "jpg");
+    expect(await whole(await picture(a, pngAsJpeg.itemId))).toEqual(reference);
+  });
+
+  it("answers a picture stored plain, as before USE-140, 404 unreadable with none of its bytes, while a sealed one is served", async () => {
+    const plain = await storedImage(a, PNG, "png", { plain: true });
+    const response = await picture(a, plain.itemId);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const body = Buffer.from(await response.arrayBuffer());
+    expect(JSON.parse(body.toString())).toEqual({ error: "unreadable", message: "This image can't be read." });
+    expect(body.includes(PNG.subarray(0, 8))).toBe(false);
+    // The seed's own picture is one of those.
+    expect((await picture(a, a.imageItemId)).status).toBe(404);
+    const served = await picture(a, aPicture);
+    expect(served.status).toBe(200);
+    expect(Buffer.from(await served.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
   it("refuses a page, a frame or a script asking for the picture, and another site", async () => {
-    for (const destination of ["document", "iframe", "script", "style"]) expect((await picture(a, a.imageItemId, { headers: { "sec-fetch-dest": destination } })).status, destination).toBe(403);
-    expect((await picture(a, a.imageItemId, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
-    expect((await picture(a, a.imageItemId, { headers: { "sec-fetch-dest": "empty" } })).status).toBe(200);
+    for (const destination of ["document", "iframe", "script", "style"]) expect((await picture(a, aPicture, { headers: { "sec-fetch-dest": destination } })).status, destination).toBe(403);
+    expect((await picture(a, aPicture, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
+    expect((await picture(a, aPicture, { headers: { "sec-fetch-dest": "empty" } })).status).toBe(200);
   });
 });
 
 describe("image units (USE-130, threat 207)", () => {
-  it("counts a picture of about 1 MB as 4 units, a small one as 1, and a 304 as 1", async () => {
+  it("counts a picture of about 1 MB as 4 units, a small one as 1, and a 304 as 1: units of what storage holds, sealed", async () => {
     const bytes = Buffer.alloc(1_000_000);
     PNG.copy(bytes);
     const { itemId } = await storedImage(a, bytes);
@@ -353,11 +389,11 @@ describe("image units (USE-130, threat 207)", () => {
     expect(big.status).toBe(200);
     await big.arrayBuffer();
     expect(await counted(a)).toMatchObject({ day_count: 4 });
-    const small = await picture(a, a.imageItemId);
+    const small = await picture(a, aPicture);
     const etag = small.headers.get("etag")!;
     await small.arrayBuffer();
     expect(await counted(a)).toMatchObject({ day_count: 5 });
-    expect((await picture(a, a.imageItemId, { headers: { "if-none-match": etag } })).status).toBe(304);
+    expect((await picture(a, aPicture, { headers: { "if-none-match": etag } })).status).toBe(304);
     expect(await counted(a)).toMatchObject({ day_count: 6 });
     // B's count is its own.
     expect(await counted(b)).toBeNull();
@@ -379,14 +415,14 @@ describe("image units (USE-130, threat 207)", () => {
     const body = Buffer.from(await second.arrayBuffer());
     expect(body.includes(PNG)).toBe(false);
     expect(JSON.parse(body.toString())).toMatchObject({ error: "slow_down" });
-    const refused = await picture(a, a.imageItemId);
+    const refused = await picture(a, aPicture);
     expect(refused.status).toBe(429);
     // B is not held back by A's count.
-    expect((await picture(b, b.imageItemId)).status).toBe(200);
+    expect((await picture(b, bPicture)).status).toBe(200);
   });
 
   it("counts ten requests sent at once one after the other", async () => {
-    const replies = await Promise.all(Array.from({ length: 10 }, () => picture(a, a.imageItemId)));
+    const replies = await Promise.all(Array.from({ length: 10 }, () => picture(a, aPicture)));
     for (const reply of replies) {
       expect(reply.status).toBe(200);
       await reply.arrayBuffer();
