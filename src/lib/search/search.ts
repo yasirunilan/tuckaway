@@ -113,8 +113,9 @@ function deadline(timeoutMs: number): { passed: Promise<"timeout">; clear(): voi
   return { passed, clear: () => clearTimeout(timer) };
 }
 
-// A vector the database function would ignore (see the migration), or that
-// can't be scrambled, is dropped here first: the same bounds.
+// A vector that can't be scrambled is dropped here first. Its bounds are
+// tighter than the database function's (see the migration), so the query's
+// vector, once scrambled, is never one that function would ignore.
 function usableVector(result: EmbedResult | null): result is EmbedResult {
   return isScramblable(result?.embedding);
 }

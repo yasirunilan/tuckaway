@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { madeUpAccountKey, wrapAccountKey } from "../../../tests/sealed";
 import { openAccountKey } from "./account-key";
-import { isScramblable, MAX_VECTOR_LENGTH, paddedLength, Rotation } from "./vector";
+import { isScramblable, MAX_VECTOR_LENGTH, MAX_VECTOR_VALUE, paddedLength, Rotation } from "./vector";
 
 // Meaning vectors scrambled with the account's key (USE-139). Everything
 // here is made up: the account keys, and vectors drawn from a fixed seed.
@@ -108,6 +108,7 @@ describe("a scrambled vector", () => {
     ["NaN", [0.1, Number.NaN]],
     ["infinity", [0.1, Number.POSITIVE_INFINITY]],
     ["a number past 1e30", [0.1, 2e30]],
+    ["a number past 1e30 / 64", [0.1, 1e30 / 64 + 1e15]],
     ["a string", [0.1, "0.2"]],
     ["not a list", "0.1,0.2"],
   ])("is refused for %s", (_name, vector) => {
@@ -116,8 +117,30 @@ describe("a scrambled vector", () => {
   });
 
   it("accepts the largest numbers allowed, and stays finite", () => {
-    const turned = keyFor(A).scramble(new Array(MAX_VECTOR_LENGTH).fill(1e30));
+    const turned = keyFor(A).scramble(new Array(MAX_VECTOR_LENGTH).fill(MAX_VECTOR_VALUE));
     expect(turned.every((value) => Number.isFinite(value) && Math.abs(value) < 3.4e38)).toBe(true);
+  });
+
+  // Search's database function ignores a query vector with any number past
+  // 1e30, and the search would then go on without its meaning half while
+  // reporting it used. A rotation can make one number up to sqrt(n) times the
+  // largest given, so the bound must hold after scrambling, not only before.
+  it("stays within 1e30 after scrambling, for the allowed vector that grows one number most", () => {
+    const key = keyFor(A);
+    for (const size of [64, MAX_VECTOR_LENGTH]) {
+      // Place 0 of the turned vector is the dot product of the given one with
+      // this column, so numbers of the largest size, with its signs, make it largest.
+      const column = Array.from({ length: size }, (_, j) => {
+        const basis = new Array<number>(size).fill(0);
+        basis[j] = 1;
+        return key.scramble(basis)[0];
+      });
+      const worst = column.map((value) => (value < 0 ? -MAX_VECTOR_VALUE : MAX_VECTOR_VALUE));
+      expect(isScramblable(worst)).toBe(true);
+      const turned = key.scramble(worst);
+      expect(Math.abs(turned[0])).toBeGreaterThan(MAX_VECTOR_VALUE * 4);
+      expect(turned.every((value) => Math.abs(value) <= 1e30)).toBe(true);
+    }
   });
 });
 

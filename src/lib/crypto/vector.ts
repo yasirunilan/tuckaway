@@ -16,8 +16,11 @@ import { createCipheriv, hkdfSync, type KeyObject } from "node:crypto";
 //   fast Walsh-Hadamard transform scaled by 1/sqrt(n).
 // Each is orthogonal, so their product is too. A vector is first padded with
 // zeros to the next power of two: text-embedding-3-small's 1,536 numbers
-// become 2,048. Padding changes no distance, and the size keeps vectors
-// stored before USE-139 (1,536 numbers) out of every search.
+// become 2,048. Padding changes no distance, and for text-embedding-3-small
+// the size keeps vectors stored before USE-139 (1,536 numbers) out of every
+// search. That holds only because 1,536 is not a power of two: a model whose
+// own size is 1,024, 2,048 or 4,096 stores plain and scrambled vectors at the
+// same size, so USE-143 would need another marker before relying on size.
 //
 // The signs and orders come from a keystream: AES-256-CTR with a zero IV,
 // under HKDF-SHA-256(vector subkey, salt "tuckaway:1", info "rotation:<n>").
@@ -36,14 +39,21 @@ export type ScrambledVector = number[] & { readonly [scrambled]: true };
 
 /** Longest vector that is scrambled, before padding: what search's database function takes. */
 export const MAX_VECTOR_LENGTH = 4096;
-/** Largest number a vector may hold. Past it the turned numbers could leave the range the database stores. */
-export const MAX_VECTOR_VALUE = 1e30;
+/**
+ * Largest number a vector may hold: 1e30, what search's database function
+ * takes (it ignores a query vector with any number past it), divided by 64.
+ * The bound is on the turned numbers, not the given ones. A rotation keeps a
+ * vector's length, and no number can exceed the length, which is at most
+ * sqrt(4096) = 64 times the largest number given, so the turned ones stay
+ * within 1e30 too.
+ */
+export const MAX_VECTOR_VALUE = 1e30 / 64;
 
 const ROUNDS = 3;
 const SALT = "tuckaway:1";
 const STREAM_CHUNK = 4096;
 
-/** Whether `vector` can be scrambled: 1 to 4,096 finite numbers, none larger than 1e30. */
+/** Whether `vector` can be scrambled: 1 to 4,096 finite numbers, none larger than 1e30 / 64. */
 export function isScramblable(vector: unknown): vector is readonly number[] {
   return (
     Array.isArray(vector) &&

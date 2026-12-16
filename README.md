@@ -921,7 +921,7 @@ Do these after the first deployment and after any change to the settings. Use on
      where i.kind = 'note' order by i.created_at desc limit 1;
     ```
     It should show `true`, `01`, `01` and `true`.
-26. **Vectors are stored scrambled, and search by meaning still finds new items** (USE-139, threat 224). Needs an embedding model set. Save a throwaway note such as `Pick up the dry cleaning on Friday`. When it is described, run this, which reads no content:
+26. **Vectors are stored scrambled, and search by meaning still finds new items** (USE-139, threat 224). Needs an embedding model set. Save a throwaway note such as `Pick up the dry cleaning on Friday`. Wait until the new note shows its description in the app, and only then run this, which reads no content. It shows the newest note that already has a vector, so run before that it shows an older note:
     ```sql
     select e.model, e.dimensions
       from public.items i join public.item_embeddings e on e.item_id = i.id and e.user_id = i.user_id
