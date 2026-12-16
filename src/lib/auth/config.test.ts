@@ -3,7 +3,10 @@ import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { CODE_LIFETIME_S } from "../../../scripts/hosted-auth.mjs";
+
 import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
+import { SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
 
 // Guards the local sign-in settings, which the hosted project is set up to mirror.
 const root = process.cwd();
@@ -21,6 +24,20 @@ function section(name: string): Record<string, string> {
     if (match) values[match[1]] = match[2].trim();
   }
   return values;
+}
+
+/**
+ * The text of the newest migration that defines all of `names`, so a later
+ * migration that replaces the functions is the one checked.
+ */
+function latestDefinitionOf(names: string[]): string {
+  const directory = join(root, "supabase/migrations");
+  const files = readdirSync(directory).filter((name) => name.endsWith(".sql")).sort().reverse();
+  for (const file of files) {
+    const text = readFileSync(join(directory, file), "utf8");
+    if (names.every((name) => text.includes(`function ${name}(`))) return text;
+  }
+  throw new Error(`No migration defines ${names.join(" and ")}`);
 }
 
 function sourceFiles(directory: string): string[] {
@@ -262,6 +279,21 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(Number(email.otp_expiry)).toBeLessThanOrEqual(900);
   });
 
+  // USE-106. The sweep of unclaimed sign-ups keeps one whose newest code is
+  // younger than a code's lifetime, and the create-account step's words name
+  // that lifetime, so all three move together, with what `pnpm hosted:auth`
+  // sends to the hosted project.
+  it("gives the sign-up sweep, the create-account step's words and the hosted script the same code lifetime", () => {
+    const minutes = Number(email.otp_expiry) / 60;
+    expect(Number.isInteger(minutes)).toBe(true);
+    expect(CODE_LIFETIME_S).toBe(Number(email.otp_expiry));
+    const sweep = latestDefinitionOf(["public.unclaimed_sign_ups", "public.remove_unclaimed_sign_up"]);
+    const intervals = [...sweep.matchAll(/recovery_sent_at < pg_catalog\.now\(\) - interval '([^']+)'/g)].map((match) => match[1]);
+    expect(intervals).toEqual([`${minutes} minutes`, `${minutes} minutes`]);
+    expect(SIGN_UP_CODE_MESSAGE).toContain(`${minutes} minutes`);
+    expect(SIGN_UP_CODE_MESSAGE.match(/\d+ minutes/g)).toEqual([`${minutes} minutes`]);
+  });
+
   it("sends no new code to an address within a minute of the last, and never waits longer than a code lives", () => {
     expect(seconds(email.max_frequency)).toBe(60);
     expect(seconds(email.max_frequency)).toBeGreaterThanOrEqual(60);
@@ -346,17 +378,20 @@ describe("the app's source", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("does not use the secret key in sign-in code", () => {
+  it("does not use the secret key in sign-in code, but for the sign-up module", () => {
     // The worker's client is the one file here that may read the key. A lint
-    // rule lets only the worker import it; this test keeps sign-in away too.
+    // rule lets only the worker, the token modules and the sign-up module
+    // import it; this test keeps the rest of sign-in away too. The sign-up
+    // module (USE-106) is named in CLAUDE.md rule 2: it creates and confirms
+    // the account for the one address a visitor typed.
     const workerClient = /src\/lib\/supabase\/service\.ts$/;
     const signIn = files.filter(
       (file) => /src\/(lib\/(auth|supabase)|app)\/|src\/proxy\.ts$/.test(file) && !workerClient.test(file),
     );
     expect(signIn.length).toBeGreaterThan(5);
-    const offenders = signIn.filter((file) =>
+    const users = signIn.filter((file) =>
       /SUPABASE_SECRET_KEY|service_role|supabase\/service|\.\/service["']/.test(readFileSync(file, "utf8")),
     );
-    expect(offenders).toEqual([]);
+    expect(users.map((file) => relative(root, file))).toEqual([join("src", "lib", "auth", "sign-up.ts")]);
   });
 });

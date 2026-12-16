@@ -375,6 +375,8 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45) and of [Sign out everywhere](#sign-out-everywhere-use-48); it still never appears on a page itself, only inside a confirmation.
 
+**Checkbox.** Specified under [Create an account (USE-106)](#create-an-account-use-106), section 3.
+
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill. Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used once: "Delete item" at the end of the item page (USE-45).
 
 ## Logo (USE-73)
@@ -474,7 +476,7 @@ Stitch: Sign in - Email.
 | Helper | We'll email you a 10-digit code. There is no password. (USE-31; was "We'll email you an 8-digit code. …") |
 | Button | Send code |
 | Button while sending | Sending… |
-| Quiet line, padlock icon | Private by default. Only you can see what you save. |
+| Quiet line, padlock icon | Private by default. Nobody else using Tuckaway can see what you save. (USE-106, the owner's decision of 16 December 2026; was "Private by default. Only you can see what you save.") |
 | Error, address not valid | Enter a valid email address, like name@example.com. |
 | Error, request could not be sent at all | Something went wrong. Check your connection and try again. |
 
@@ -518,7 +520,7 @@ The same column, 400px wide, centred horizontally, starting 20% down the window.
 
 ### Do not approximate
 
-- No password field and no "create account" link anywhere. Until 9 December 2026 this line also said "no social sign-in button anywhere". The owner then approved one button, "Continue with Google", for existing accounts (USE-119). It is specified in [Continue with Google (USE-119)](#continue-with-google-use-119). There is no other sign-in button.
+- No password field anywhere. One "Create an account" link, shown only while sign-ups are open (USE-106); see [Create an account (USE-106)](#create-an-account-use-106). "Continue with Google" is specified in [Continue with Google (USE-119)](#continue-with-google-use-119). There is no other sign-in button.
 - The wording of the paragraph and of the two code errors, which come from the architect's plan.
 - Field text at 16px or more.
 - Error shown with icon, text and border together.
@@ -577,9 +579,10 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 
 | `google=` | Icon and colour | Line 1 | Line 2 |
 |---|---|---|---|
-| `no_account` | info-circle, `foreground` | No Tuckaway account uses this Google address. | Try a different Google account, or sign in with an email code to the address your account uses. |
+| `no_account` | info-circle, `foreground` | No Tuckaway account uses this Google address. | Try a different Google account, or sign in with an email code to the address your account uses. While sign-ups are open (USE-106): "Try a different Google account, or sign in with an email code. New to Tuckaway? Create an account with your email first." |
 | `cancelled` | info-circle, `foreground` | Google sign-in was cancelled. | None |
 | `failed` | error icon, `danger` (icon and line 1) | Google sign-in didn't work. | It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code. |
+| `no_room` (USE-106; designer, 16 December 2026) | info-circle, `foreground` | Tuckaway couldn't sign you in just now. | If you already have an account, try again. If you're new, Tuckaway isn't taking new accounts right now. |
 
 - **Any other value, or none,** shows no line.
 - **"Cancelled" is not an error,** and neither is "no account": the person chose, or used an address with no account. Only "failed" uses `danger`, always with the error icon and words.
@@ -612,7 +615,188 @@ When the flow returns to `/sign-in?google=…`, one line shows above the "Sign i
 ### Open points
 
 - **For the architect, not blocking.** The "failed" and "no account" notices differ. Someone whose Google account uses a non-Gmail address they no longer own sees "failed" when that address has a Tuckaway account, and "no account" when it hasn't. That tells them an account exists. The "failed" words are general, so the signal is weak. Showing the "failed" words for `no_account` too would close it, at the cost of a less specific message for the common case. This is awaiting the architect's view on threat 37.
-- **Stage 2** (sign-up with Google, USE-106) will need its own design: the terms box before the button, and USE-106's "sign-ups are closed" words. Not designed here.
+- **Stage 2** (sign-up with Google, USE-106) will need its own design: the terms box before the button, and USE-106's "sign-ups are closed" words. Not designed here. USE-106 designed sign-up by email only. A Google button on the create-account step is still not designed.
+
+## Create an account (USE-106)
+
+Designed on 16 December 2026 against main at `73d550e`. No Stitch render. The create-account step uses the sign-in page's own column and parts, with one new part, the **Checkbox**. Every state is specified below in words, from the tokens in this file. Copy in tables and quotes is exact. The owner accepted every recommendation on 16 December 2026; see "Decided by the owner" at the end of this section.
+
+### Decisions (USE-106)
+
+* **Its own step, reached by one link.** Sign-in stays as it is for existing users: no checkbox, no choice and no extra step. One line under it, "New to Tuckaway? Create an account", opens the create-account step at its own address. That way the landing page and the Play listing can link straight to it.
+
+| Variant | What shows | Verdict |
+| -- | -- | -- |
+| A. A link under the sign-in form opens a create-account step | Sign-in as today, plus one line. The new step has the email field, the agreement box and "Send code" | **Taken.** Existing users see one more line and press nothing more. "Closed" and "full today" are said to everyone on this step, and sign-in is never touched by them |
+| B. One email step for both, with the agreement box always shown | The box on every sign-in | Not taken. It adds a tick to every sign-in, which the issue rules out. "Sign-ups are closed" could not be said on it without stopping existing users too |
+| C. A first screen with two buttons, "Sign in" and "Create an account" | A choice before any field | Not taken. It adds a screen and a tap to every sign-in |
+
+* **The same reply for every address.** After "Send code" the step shows the same code step whatever address was typed: a new one, one with an account, or one the bot check turned away (threat 37). Only states that are the same for everyone differ: closed, full for today, and a request that never got through.
+* **Agreeing is a box the person ticks.** It is never ticked for them, and pressing "Send code" is not taken as agreeing (owner question 1). The links to the terms and the privacy policy sit on their own line under the box, not inside its label, so a tap meant for the box never opens a page. A screen reader also hears the box's name without two links in it.
+* **Closed is said before anything is typed.** The setting is the same for everyone, so the step says so as soon as it opens.
+* **While sign-ups are closed, sign-in shows no "Create an account"** (owner question 4). Sign-in then looks as it does today. The create-account address still works and shows "Sign-ups are closed", for anyone who follows an old link.
+* **No Google on this step.** Sign-up with Google is out of scope. The create-account step has no "or" line and no Google button.
+
+### 1. Sign-in: the way in
+
+Both lines below show only while sign-ups are open. The server draws the page knowing the setting.
+
+| Where | Measurement and style | Text |
+| -- | -- | -- |
+| Email step | 24px below "Send code", or below "Continue with Google" when it shows. The words in `body-sm` `muted`, 4px, then a text button (a link): `accent`, `label` weight 500, underlined because it sits in a line of text, at least 44px tall. The padlock line follows 32px below, as before | New to Tuckaway? **Create an account** |
+| Code step | 24px below "Send a new code". The same line | New to Tuckaway? **Create an account** |
+
+* "Create an account" is a link to the create-account step, with `next` kept. It never carries the typed address: an address is never put in a URL. The create step opens with an empty field.
+* On the code step it helps the person who typed a new address into sign-in and is waiting for a code that will not come. It shows for everyone, so it says nothing about any address.
+* **Tab order:** after "Send code" (or after "Continue with Google"); on the code step, after "Send a new code".
+
+### 2. The create-account step
+
+At its own address, suggested `/sign-in/create`, inside the sign-in layout. It is the sign-in page's column: 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The wordmark and the tagline are the same as on sign-in. Browser tab title: "Create an account · Tuckaway".
+
+| Element | Measurement and style | Text |
+| -- | -- | -- |
+| Heading, the `h1` | 40px below the tagline. `heading` | Create an account |
+| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Create an account to save what you shared. Nothing is saved until you do. |
+| Email field | 24px below the heading or the share line. The Text field, as on sign-in | Label "Email". Placeholder "name@example.com". Helper "We'll email you a 10-digit code. There is no password." |
+| Agreement | 20px below the field's helper (or its error). The **Checkbox** (section 3) | I'm 18 or over, I agree to the terms of use, and I've read the privacy policy. |
+| Checkbox error, when it shows | 8px below the checkbox row. The Text field's error line: 16px error icon, `label`, `danger` | To create an account, select this box. |
+| Links line | 4px below the checkbox row, or 8px below its error. Indented with the label's text (36px from the column's edge). Two links, 16px apart, each `label` weight 500, `accent`, underlined, at least 44px tall, each followed by a 16px external-link icon | Terms of use / Privacy policy |
+| Bot check, only if USE-103 shows one | 16px below the links line | USE-103's |
+| "Send code" | 24px below the links line. **Button, primary**, full width | Send code / Sending… |
+| Back to sign-in | 24px below the button. The same line style as in section 1 | Already have an account? **Sign in** |
+| Padlock line | 32px below. As on sign-in | Private by default. Nobody else using Tuckaway can see what you save. (owner question 5) |
+
+* **The links** open the terms and the privacy policy in a new tab. That way the typed address and the tick are still there on return. In the installed app, a new tab opens in the browser. Each link's name is its words, then " (opens in a new tab)" as visually hidden text. The icon is hidden from screen readers.
+* **"Sign in"** goes back to the sign-in email step, with `next` kept.
+* **Return in the email field** does the same as "Send code".
+* **"Send code" is always enabled.** It checks the field and the box in the browser first. A disabled button would not say why, as on the token sheet.
+
+### 3. Checkbox (new component)
+
+A native `input type="checkbox"`, drawn with `appearance: none`, inside a `label` that holds the box and its text.
+
+| Part | Spec |
+| -- | -- |
+| Box | 24 by 24px, fixed in px at every text size, as the switch is. 6px radius (`radius-control`). Top-aligned with the first line of the text |
+| Off | `surface` fill and a 2px `border-strong` border. With a mouse over it: `sunken` fill |
+| On | `accent` fill and border, with a 16px check mark (the existing check icon, 2px stroke) in `on-accent` |
+| Text | 12px right of the box. `body-sm`, `foreground`. It wraps under itself, never under the box |
+| Row | The whole `label` is the touch target. It is at least 44px tall, with 10px above and below the box when the text is one line |
+| Focus | The 2px `accent` outline with a 2px offset, around the box, for keyboard focus |
+| Error | A 2px `danger` border on the box (on as well as off) and `aria-invalid="true"`. The error line under the row is the box's description. The error clears when the box is ticked |
+| Contrast | The border is 3.5 to 1 on `background` in light and 4.7 in dark. The on fill is 7.0 and 9.4. The check on `accent` is 7.5 and 8.5 |
+
+Space toggles it. It is never ticked for the person, by default or from a stored value.
+
+### 4. Answers to "Send code"
+
+| Answer | What shows |
+| -- | -- |
+| Not a valid address | Field error: "Enter a valid email address, like name@example.com." Focus goes to the field |
+| Box not ticked | Checkbox error: "To create an account, select this box." Focus goes to the box. The browser checks this before sending. If the server refuses for the same reason, it shows the same thing |
+| Both | Both errors. Focus goes to the field |
+| Any answer from the sign-in service, for any address | The code step (section 5). Nothing on it changes with the answer. This covers a code sent, an address that already has an account, a request the bot check turned away, a request within the minute and any other refusal |
+| Sign-ups closed | The closed view (section 7) replaces the step |
+| Full for today (USE-104) | The full-today view (section 7) replaces the step |
+| Too many requests from this network (USE-103) | Whatever USE-103 designs for the sign-in step, in the same place and words |
+| No usable answer | Field error: "Something went wrong. Check your connection and try again.", as on sign-in |
+
+### 5. The code step on this path
+
+It is the sign-in code step (USE-12, USE-31 and USE-119), with these differences only:
+
+| Element | Text |
+| -- | -- |
+| Heading | Check your email (unchanged) |
+| Paragraph, 16px below the heading, `body-sm` `foreground` | Look in your email for a code from Tuckaway. A code works for 10 minutes, and a new code replaces the one before it. Try the newest code you have first, then any that arrived at the same time. |
+| Spam line, 8px below the paragraph. `meta` `muted`, 16px info icon | If it isn't there in a few minutes, look in your spam folder. |
+| Primary button | Continue |
+| Primary button while checking | Checking… |
+
+* **"Look in your email for"** asks the person to look. It does not promise that a code was sent, which would be untrue after a refusal (USE-31's rule). It reads the same for every address.
+* **"Continue", not "Create account".** An address that already has an account signs in to it from here (see assumption A2). "Create account" would be untrue then.
+* **"Change"** goes back to the create step with the address and the tick kept.
+* **"Send a new code"** asks again on this path, with the same wait (60 seconds, counted down as m:ss) and the same words.
+* No "New to Tuckaway?" line on this step.
+
+### 6. Answers to "Continue"
+
+| Answer | What shows |
+| -- | -- |
+| Not 10 digits, wrong or expired, busy, stopped account, no usable answer | As on the sign-in code step, word for word |
+| Signed in | `next`, or home. A new account lands on home's first screen (USE-107) |
+| An existing account with the authenticator app on | The app-code step, as after sign-in |
+| Sign-ups closed after the code was sent, for an address with no account | The closed view. This may differ by address, because whoever entered the code has just shown the address is theirs (for the architect to confirm against threat 37). **Words and style (designer, 16 December 2026):** the architect confirmed it, and added that the code is not used up, so it still works for its 10 minutes if a place opens; the words don't promise that, as the closed view promises nothing. So the code step stays, and the answer shows under the code field. The app knows only that the sign-in service answered 500 while sign-ups were full or closed, so an existing account that meets a passing failure then gets the same words, and they hold for both: "Tuckaway couldn't sign you in just now. If you already have an account, try the same code again. If you're new, Tuckaway isn't taking new accounts right now." Drawn as the field's other answers are, not as a paragraph: a 16px info-circle icon (hidden from screen readers), top-aligned with the first line, then 8px, then the text in `label` size, weight 400, `foreground` (the busy notice's layout with the info icon and `foreground`). Not an error: no `danger`, the field's border unchanged and not marked invalid; announced by the field's alert region, and focus goes to "Continue". |
+
+### 7. Sign-ups closed, and full for today
+
+Each view replaces the heading and everything below it. The wordmark and the tagline stay. The layout: heading (`h1`); 16px; paragraph, `body-sm` `foreground`; 24px; "Sign in", **Button, primary**, full width, a link to the sign-in email step with `next` kept.
+
+| Element | Sign-ups closed | Full for today (USE-104: provisional, its issue owns these words) |
+| -- | -- | -- |
+| Heading | Sign-ups are closed | No new accounts today |
+| Paragraph | Tuckaway isn't taking new accounts right now. If you already have an account, sign in as usual. | Tuckaway has taken all the new accounts it can for today. Try again from {time}. If you already have an account, sign in as usual. |
+| Button | Sign in | Sign in |
+
+* **When it shows.** When the page is drawn while sign-ups are closed, or full for the day. Also when "Send code" or "Continue" is answered that way while the page is open. It is the same for every address, typed or not.
+* **The owner's switch and the account cap (USE-108) both show "Sign-ups are closed."** The words name neither, and say nothing about when it opens.
+* `{time}` follows the Limits rules: "01:00 tomorrow", in the browser's time zone and clock style, from the server's reset time. When the reply carries no time: "Try again tomorrow."
+* No icon and no `danger`. Nothing is broken, and the words carry it.
+* The typed address is dropped when a view replaces the form.
+
+### 8. Focus and announcements
+
+* **On arrival** nothing is focused, as on sign-in. The heading is the first thing after the tagline.
+* **Errors** are announced from the field's and the box's alert regions, as on sign-in. Focus goes as in section 4.
+* **The checkbox** is named by its label text: "I'm 18 or over, I agree to the terms of use, and I've read the privacy policy." Its error is its description while it shows.
+* **A view that replaces the form after a reply** moves focus to its heading (`tabindex="-1"`, no visible outline). The paragraph is read next. This is USE-49's rule for the timed-out view.
+* **Never in an announcement or an attribute:** the typed address. It is page text on the code step only, as on sign-in.
+
+### 9. Phone, desktop, 320px, 200% text and dark theme
+
+* **390px.** The column is 342px. The box's text runs to two lines. "Send code" sits at about two thirds of the screen's height, in thumb reach, and the whole step fits in one screen on an 844px-tall phone.
+* **320px.** The column is 272px and the box's text runs to three lines. The two links fit on one line. Nothing scrolls sideways.
+* **200% text.** The side margins grow with the text, as on sign-in. At 320px the column is 224px and the box's text column is 188px. The text wraps to about eight lines, and the box stays 24px, top-aligned with the first line. The two links stack, each on its own line. Every button grows with its label. The page scrolls; nothing is cut.
+* **Desktop.** The 400px column. Nothing else changes.
+* **Dark theme.** Tokens only. The box is off: `surface` `#24201C` with a 2px `#8C8275` border. On: `#8FC7B4` with a `#12241E` check. The links are `#8FC7B4`, 9.4 to 1.
+
+### 10. Do not approximate
+
+* Existing users' sign-in has no box, no extra screen and no extra press. Its only change is the "New to Tuckaway?" line, shown while sign-ups are open.
+* The box is never ticked for the person, and the links are not inside its label.
+* Every address gets the same code step after "Send code". Only closed, full today and "never got through" differ, and these are the same for everyone.
+* "Look in your email for a code from Tuckaway", never "a code is on its way" or "we sent".
+* "Continue" on this path's code step, never "Create account".
+* The closed view names no reason and no date.
+* No address in a URL, an announcement or an attribute.
+
+### 11. For the architect and developer (USE-106): what the screens assume from the server
+
+* **A1.** One deployment setting says whether sign-ups are open. The sign-in page and the create step are drawn knowing it. Nothing per address is known before the code is entered.
+* **A2.** "Send code" on the create path gives the same reply for every address. Recommended: an address that already has an account gets its usual sign-in code and lands in its own account after "Continue". If instead it gets no code, add this line under the spam line, for everyone: "Already have an account with this address? No code is sent for it here. Sign in instead."
+* **A3.** No account is usable, listed or counted before its code is entered. If the account is made when the code is sent, it holds nothing and goes if it is never confirmed.
+* **A4.** The answers named in sections 4 and 6 exist as distinct answers: `closed`, `full_today` (USE-104), the box refused, and "never got through". Every other answer to "Send code" reads as sent.
+* **A5.** The terms and privacy policy addresses are deployment settings (USE-99). The create path is offered only when both are set. The server records that the box was ticked, with the date of the terms and policy versions agreed to. The screen shows none of this.
+* **A6.** Any USE-103 bot check is invisible for most people. If it ever shows something, it goes in the place given in section 2.
+* **A7.** The email is the existing sign-in email, word for word (`magic_link.html`). If the chosen mechanism sends the "Confirm signup" template instead, that template gets the sign-in email's subject and words.
+* **A8.** The sign-in page needs no other change. The `no_account` Google notice gains its new line 2 while sign-ups are open (see the edits below).
+
+### Decided by the owner (USE-106, 16 December 2026)
+
+1. **A box to tick**, not a sentence by the button.
+2. **The box's words:** "I'm 18 or over, I agree to the terms of use, and I've read the privacy policy."
+3. **The closed view promises nothing:** "Tuckaway isn't taking new accounts right now.", with no date and no waiting list.
+4. **"Create an account" is hidden on sign-in while sign-ups are closed.**
+5. **The padlock line,** on sign-in and on this step, is "Private by default. Nobody else using Tuckaway can see what you save." Home's own line is USE-107's question.
+
+### Built in USE-106
+
+* The step is at `/sign-in/create`. The answer named "full" in the server's reply (the cap of 30 accounts) shows the closed view, as section 7 says for the account cap. The full-today view and its words are left for USE-104, and the bot check's place for USE-103.
+* A2 is built as recommended: an address that already has an account gets its usual sign-in code and signs in to its own account.
+* A3: the account is made when "Send code" is pressed, confirmed and holding nothing. It is used only with the code, stops counting toward the cap after an hour, and is then removed by the scheduled run.
+* A7: no email is sent by making the account. The code comes from the browser's own code request, so it is the sign-in email, word for word.
+* Section 6's last row cannot happen: the account exists once "Send code" is answered, so "Continue" signs in to it.
 
 ## Home (USE-18)
 
@@ -5310,6 +5494,8 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
 - A button that shows a busy label, such as "Loading…" or "Checking…", keeps keyboard focus while busy and after. It is marked `aria-disabled`, never `disabled`.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
+- A box that records agreement is never ticked for the person, and its links are outside its label.
+- A step that cannot create accounts says so to everyone, the same way, whatever address is typed.
 - Two buttons with the same visible label on one page ("Show all", "Try again") have different accessible names.
 - An accessible name that includes saved data is made of text nodes, visible or visually hidden, never of an attribute.
 - Words that are not controls, such as tags, are never styled as controls.
@@ -5426,6 +5612,7 @@ Three looks were shown on the same home screen before Quiet Paper was taken.
 
 ## Not designed yet
 
+- Sign-up with Google, invite codes and a waiting list (out of scope in USE-106).
 - Importing an export back in, scheduled exports, and an export of only some items (out of scope in USE-46).
 - Showing on an item that its stored file couldn't be cleaned and still holds whatever details it had. Since USE-58 the owner learns of such files only in the export, as counts.
 - Importing by drag and drop on desktop, and importing anything other than JPEG, PNG and WebP images.

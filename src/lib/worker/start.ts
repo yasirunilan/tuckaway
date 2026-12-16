@@ -9,10 +9,10 @@ export type StartedRun = WorkerResult | { status: "config_error" };
 
 export type StartOptions = {
   /**
-   * Also sweep uploaded files that never became items (USE-28). Only the
-   * secret-protected worker route asks for it, so the sweep runs on the
-   * schedule and never in a run that a capture, a retry or an import check
-   * starts.
+   * Also sweep uploaded files that never became items (USE-28), and then
+   * remove sign-ups nobody claimed (USE-106). Only the secret-protected
+   * worker route asks for it, so both run on the schedule and never in a run
+   * that a capture, a retry or an import check starts.
    */
   sweepOrphans?: boolean;
 };
@@ -36,6 +36,7 @@ export async function startWorkerRun(options: StartOptions = {}): Promise<Starte
         cleanups: queue,
         embedOnly: queue,
         orphans: options.sweepOrphans === true ? queue : undefined,
+        signUps: options.sweepOrphans === true ? queue : undefined,
         createAi: createAiAdapterFromConfig,
         readBudget: readBudgetSettings,
         now: Date.now,

@@ -10,9 +10,10 @@ export type RequestCodeState =
 /**
  * An error is a verdict on what was typed. A notice is not: the code was
  * never checked. A refusal is not either: the code was right, and the
- * account may not sign in (USE-116).
+ * account may not sign in (USE-116). Info is no verdict and no error at all:
+ * Tuckaway had no room for a new account (USE-106).
  */
-export type VerifyCodeState = { error?: string; notice?: string; refusal?: string };
+export type VerifyCodeState = { error?: string; notice?: string; refusal?: string; info?: string };
 
 export const INITIAL_REQUEST_STATE: RequestCodeState = { step: "email" };
 export const INITIAL_VERIFY_STATE: VerifyCodeState = {};
@@ -77,13 +78,14 @@ export function codeStepView(
   requestId: number,
   typed: { requestId: number; code: string },
   verified: VerifyCodeState & { requestId: number },
-): { code: string; error?: string; notice?: string; refusal?: string } {
+): { code: string; error?: string; notice?: string; refusal?: string; info?: string } {
   const current = verified.requestId === requestId;
   return {
     code: typed.requestId === requestId ? typed.code : "",
     error: current ? verified.error : undefined,
     notice: current ? verified.notice : undefined,
     refusal: current ? verified.refusal : undefined,
+    info: current ? verified.info : undefined,
   };
 }
 

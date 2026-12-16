@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sessionCookieOptions } from "@/lib/supabase/cookie-options";
 
-import { finishGoogleSignIn, googleSignInEnabled, startGoogleSignIn, type GoogleFlowSettings } from "./google-flow";
+import { finishGoogleSignIn, googleSignInEnabled, startGoogleSignIn, type GoogleCallbackSettings } from "./google-flow";
 
 // "Continue with Google", stage 1 (USE-119), through the real sign-in
 // library with Supabase's endpoints mocked: nothing here calls Google or
@@ -19,6 +19,7 @@ type Call = { method: string; path: string; body: unknown };
 let calls: Call[] = [];
 let tokenReply: () => Response;
 let factors: { status: string }[] = [];
+let signUpState: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
 
 function base64url(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -49,8 +50,8 @@ const fakeFetch: typeof fetch = async (input, init) => {
   throw new Error(`unexpected call ${url.pathname}`);
 };
 
-function settings(secure: boolean, overrides: Partial<GoogleFlowSettings> = {}): GoogleFlowSettings {
-  return { supabaseUrl: SUPABASE, publishableKey: ["sb", "publishable", "test"].join("_"), cookieOptions: sessionCookieOptions(secure), secure, enabled: true, fetch: fakeFetch, ...overrides };
+function settings(secure: boolean, overrides: Partial<GoogleCallbackSettings> = {}): GoogleCallbackSettings {
+  return { supabaseUrl: SUPABASE, publishableKey: ["sb", "publishable", "test"].join("_"), cookieOptions: sessionCookieOptions(secure), secure, enabled: true, fetch: fakeFetch, signUpState, ...overrides };
 }
 
 type Cookie = { name: string; value: string };
@@ -90,6 +91,7 @@ beforeEach(() => {
   calls = [];
   factors = [];
   tokenReply = () => Response.json(session());
+  signUpState = vi.fn(async (): Promise<unknown> => "open");
   errors = [];
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void errors.push(args.join(" ")));
 });
@@ -328,6 +330,47 @@ describe.each([
     expect(location(response)).toBe("/sign-in?next=%2Fsettings&google=stopped");
     expect(jarAfter(response, jar).some((cookie) => cookie.name === base || cookie.name === `${base}.0`)).toBe(false);
     expectFlowCleared(response, jar);
+  });
+
+  // USE-106, decision 136: the database refuses a new account's first
+  // sign-in when there is no place left, and Supabase reports that only as a
+  // 500. The state is asked then, and only then, as at the email code step.
+  describe("when a new account's first sign-in finds no place left", () => {
+    const refusedByDatabase = () => Response.json({ code: "unexpected_failure", error_code: "unexpected_failure", msg: "Database error granting user" }, { status: 500 });
+
+    it.each(["full", "closed"])("says Tuckaway couldn't sign you in, as no error, when the state is %s, and writes no session", async (state) => {
+      signUpState.mockResolvedValue(state);
+      tokenReply = refusedByDatabase;
+      const jar = await started(secure, "/settings");
+      const response = await finishGoogleSignIn(get(`/sign-in/google/callback?code=${CODE}`), jar, settings(secure));
+      expect(location(response)).toBe("/sign-in?next=%2Fsettings&google=no_room");
+      expect(signUpState).toHaveBeenCalledOnce();
+      expect(jarAfter(response, jar).some((cookie) => cookie.name === base || cookie.name === `${base}.0`)).toBe(false);
+      expectFlowCleared(response, jar);
+    });
+
+    it("says it failed for a 500 when there is room, or when the state can't be asked", async () => {
+      tokenReply = refusedByDatabase;
+      for (const answer of [async () => "open", async () => "OPEN", async () => null, async () => Promise.reject(new Error("network"))]) {
+        signUpState.mockImplementationOnce(answer);
+        const jar = await started(secure, "/settings");
+        const response = await finishGoogleSignIn(get(`/sign-in/google/callback?code=${CODE}`), jar, settings(secure));
+        expect(location(response)).toBe("/sign-in?next=%2Fsettings&google=failed");
+      }
+    });
+
+    it.each([
+      ["a banned account", () => Response.json({ code: "user_banned", error_code: "user_banned", msg: "x" }, { status: 403 }), "stopped"],
+      ["a refused verifier", () => Response.json({ code: "bad_code_verifier", error_code: "bad_code_verifier", msg: "x" }, { status: 400 }), "failed"],
+      ["Supabase's rate limit", () => Response.json({ code: "over_request_rate_limit", error_code: "over_request_rate_limit", msg: "x" }, { status: 429 }), "failed"],
+    ])("never asks the state after %s", async (_what, reply, notice) => {
+      signUpState.mockResolvedValue("full");
+      tokenReply = reply;
+      const jar = await started(secure, "/settings");
+      const response = await finishGoogleSignIn(get(`/sign-in/google/callback?code=${CODE}`), jar, settings(secure));
+      expect(location(response)).toBe(`/sign-in?next=%2Fsettings&google=${notice}`);
+      expect(signUpState).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 
 import { finishGoogleSignIn, googleSignInEnabled } from "@/lib/auth/google-flow";
+import { askSignUpState } from "@/lib/auth/sign-up-flow";
 import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
@@ -21,5 +22,6 @@ export async function GET(request: NextRequest): Promise<Response> {
     cookieOptions,
     secure: SECURE_COOKIES,
     enabled: googleSignInEnabled(),
+    signUpState: askSignUpState,
   });
 }

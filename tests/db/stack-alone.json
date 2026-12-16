@@ -25,6 +25,7 @@
   "tests/db/sealed-images.test.ts": "runs the worker, which claims from both queues, and takes clean-ups' leases by hand",
   "tests/db/search-route.test.ts": "times searches against 1,000 items",
   "tests/db/second-step.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/sign-up.test.ts": "changes the cap on accounts, which every sign-up reads, and counts every account on the stack",
   "tests/db/skip-ai-waiting.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/skip-ai.test.ts": "claims from the job queue and runs the worker, which claims from both queues",
   "tests/db/stack-lock.test.ts": "tests the stack lock itself, and sets aside test accounts' work",

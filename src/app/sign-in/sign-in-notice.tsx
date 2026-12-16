@@ -30,12 +30,22 @@ const LINES: Record<Exclude<SignInNotice, null>, Line> = {
   failed: { ...GOOGLE_NOTICES.failed, icon: "error" },
   // In the step's error slot, as the code step shows it (docs/DESIGN.md, "Limits", section 8).
   stopped: { ...GOOGLE_NOTICES.stopped, icon: "error" },
+  // Not an error: as the email code step shows it (USE-106).
+  no_room: { ...GOOGLE_NOTICES.no_room, icon: "info" },
 };
 
-/** The line, or nothing. Drawn inside the page's polite status region, so it is announced once. */
-export function SignInNoticeLine({ notice }: { notice: SignInNotice }) {
+// While sign-ups are open (USE-106), "no account" also points to the
+// create-account step, which makes accounts by email only.
+const NO_ACCOUNT_WHILE_OPEN = "Try a different Google account, or sign in with an email code. New to Tuckaway? Create an account with your email first.";
+
+/**
+ * The line, or nothing. Drawn inside the page's polite status region, so it
+ * is announced once. `signUps`: sign-ups are open.
+ */
+export function SignInNoticeLine({ notice, signUps = false }: { notice: SignInNotice; signUps?: boolean }) {
   if (notice === null) return null;
-  const { first, second, icon } = LINES[notice];
+  const { first, icon } = LINES[notice];
+  const second = notice === "no_account" && signUps ? NO_ACCOUNT_WHILE_OPEN : LINES[notice].second;
   const error = icon === "error";
   const Icon = icon === "done" ? CheckCircleIcon : error ? ErrorIcon : InfoIcon;
   return (

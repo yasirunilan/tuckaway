@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 
-import { ClockIcon, ErrorIcon } from "./icons";
+import { ClockIcon, ErrorIcon, InfoIcon } from "./icons";
 
 type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
   id: string;
@@ -20,13 +20,20 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
    * and the field is not marked invalid, because the code was right.
    */
   refusal?: string;
+  /**
+   * An answer that is no error, such as Tuckaway taking no new accounts
+   * (USE-106): drawn as a notice is, so it reads as the answer to the press,
+   * but with the info icon and in the text colour. The border stays and the
+   * field is not marked invalid.
+   */
+  info?: string;
   inputClassName?: string;
 };
 
 /** The text field of docs/DESIGN.md: label above, helper, error or notice below. */
-export function TextField({ id, label, helper, error, notice, refusal, inputClassName, ...props }: TextFieldProps) {
+export function TextField({ id, label, helper, error, notice, refusal, info, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
-  const message = error || refusal || notice;
+  const message = error || refusal || notice || info;
   // The side padding is in px, not rem, so it does not double with the text
   // size: at 200% text on a 320px screen a 6-digit code still fits (USE-75).
   // One pixel less padding with the 2px border, so the text does not move. A
@@ -60,6 +67,11 @@ export function TextField({ id, label, helper, error, notice, refusal, inputClas
           <p className="flex items-start gap-2 text-label text-pending">
             <ClockIcon className="mt-0.5" />
             <span>{notice}</span>
+          </p>
+        ) : info ? (
+          <p className="flex items-start gap-2 text-label text-foreground">
+            <InfoIcon className="mt-0.5" />
+            <span>{info}</span>
           </p>
         ) : helper ? (
           <p className="text-meta text-muted">{helper}</p>

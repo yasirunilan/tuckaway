@@ -7,12 +7,14 @@ import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { checkCaller, type CallerRefusal } from "./caller";
+import { refusedForRoom } from "./no-room";
 import { isSameOrigin } from "./origin";
 import { appCodePathFor, safeNextPath, SIGN_IN_PATH, signInAgainPathFor } from "./routes";
 import { checkedSession, isAuthenticatorApp, listOwnFactors, renewAfterCodeCheck } from "./second-step-read";
 import { APP_CODE_WINDOW_MS, appCodeSchema, isSessionGone, NEAR_LIMIT_MS, readCheckError, RETRY_ONCE, signInAge, type VerifyAppCodeState } from "./second-step-state";
 import { requireUser } from "./session";
 import { sessionState } from "./session-ended";
+import { NO_ROOM_AT_CODE_MESSAGE } from "./sign-up-state";
 import {
   CODE_FORMAT_MESSAGE,
   codeSchema,
@@ -59,6 +61,11 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
       // The owner stopped this account (USE-116). The service says so only for a right code.
       // Not an error on the code, which was right: the field is not marked wrong.
       if (error?.code === BANNED_CODE) return { refusal: STOPPED_ACCOUNT_MESSAGE };
+      // Most likely a right code for a new account, refused because the last
+      // place went after "Send code"; possibly a passing failure for an
+      // account that already counts. The words hold for both, and are no
+      // error: the field is not marked wrong.
+      if (error && (await refusedForRoom(error))) return { info: NO_ROOM_AT_CODE_MESSAGE };
       return { error: WRONG_CODE_MESSAGE };
     }
     // Which level the account needs, asked with the new access token: the
