@@ -122,6 +122,10 @@ describe("a file the image enricher cannot use", () => {
     expect(await failure(image(), { status: "too_large" })).toMatchObject({ code: "file_too_large", retryable: false });
   });
 
+  it("fails at once, as a link or note that won't open does, when the file won't open with the account's key (USE-140)", async () => {
+    expect(await failure(image(), { status: "unreadable" })).toMatchObject({ code: "unreadable", retryable: false });
+  });
+
   it("is tried again when storage fails, and nothing from the failure is kept", async () => {
     const result = await failure(image(), new Error(`storage said no for ${A}/${ITEM}.png SENTINEL`));
     expect(result).toMatchObject({ code: "file_unreadable", retryable: true });

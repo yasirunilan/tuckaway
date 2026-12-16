@@ -1,9 +1,13 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { request } from "node:http";
 
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
-import { createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpers";
+import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpers";
+import { fileKeyOf, openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "../db/sealed-files";
+import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // The image route through the real server (USE-130, threat 208). The proxy
 // sets its own policy, with a nonce, and `private, no-store` on every reply
@@ -12,18 +16,26 @@ import { createUserWithData, deleteUser, parkQueuedJobs, PNG } from "../db/helpe
 // checked: it must carry the route's sandboxing policy and its day of
 // private caching, not the page policy and no-store. And the sign-in page,
 // signed out, must clear the browser's cache of this site.
+//
+// Since USE-140 a picture is stored sealed with its account's key, and the
+// route opens it before it sends a byte. The server here runs with the run's
+// own made-up main key, so the account keys planted for these accounts open
+// there; the uploads below go through the same server.
 // Needs `pnpm build` (against the local stack) and the local Supabase stack.
 
-const BASE = inject("builtApp");
+const local = inject("supabase");
+let BASE: string;
+let app: BuiltApp;
 const IMAGE_POLICY = "default-src 'none'; img-src 'self'; sandbox";
 
 type Reply = { status: number; headers: Map<string, string[]>; body: Buffer };
 
 /** One request, no redirects followed, every header line kept so a repeat is seen. */
-function send(pathname: string, options: { method?: string; cookie?: string; headers?: Record<string, string> } = {}): Promise<Reply> {
+function send(pathname: string, options: { method?: string; cookie?: string; headers?: Record<string, string>; body?: Buffer } = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = { ...options.headers };
     if (options.cookie) headers.cookie = options.cookie;
+    if (options.body) headers["content-length"] = String(options.body.byteLength);
     const base = new URL(BASE);
     const req = request({ host: base.hostname, port: base.port, path: pathname, method: options.method ?? "GET", headers }, (res) => {
       const lines = new Map<string, string[]>();
@@ -36,7 +48,7 @@ function send(pathname: string, options: { method?: string; cookie?: string; hea
       res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: lines, body: Buffer.concat(chunks) }));
     });
     req.on("error", reject);
-    req.end();
+    req.end(options.body);
   });
 }
 
@@ -50,14 +62,22 @@ let owner: SessionUser;
 let other: SessionUser;
 
 beforeAll(async () => {
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!, SUPABASE_SECRET_KEY: local.serviceRoleKey });
+  BASE = app.base;
   owner = await signIn(await createUserWithData("built-picture-owner"), { secure: true });
   other = await signIn(await createUserWithData("built-picture-other"), { secure: true });
   await parkQueuedJobs(owner, other);
-});
+  // The owner's picture as the app stores it since USE-140: sealed for its item.
+  const sealed = await admin.storage.from("items").update(owner.filePath, await sealImage(owner.id, owner.imageItemId, PNG), { contentType: SEALED_LABEL });
+  if (sealed.error) throw new Error(`seal: ${sealed.error.message}`);
+  // The other account has a key too; its own picture stays plain, as stored before USE-140.
+  await fileKeyOf(other.id);
+}, 60_000);
 
 afterAll(async () => {
   await deleteUser(owner);
   await deleteUser(other);
+  await app?.stop();
 });
 
 const AS_IMAGE = { "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" };
@@ -73,9 +93,7 @@ describe("GET /api/items/[id]/image on the built app", () => {
     expect(one(reply, "x-content-type-options")).toBe("nosniff");
     expect(one(reply, "cross-origin-resource-policy")).toBe("same-origin");
     expect(one(reply, "etag")).toMatch(/^"[^"]+"$/);
-    // The route streams the body and sets Content-Length; `next start` sends
-    // a streamed body chunked and drops that header. The body is still never
-    // longer than storage's declared length (src/lib/items/image-handler.test.ts).
+    // The opened picture, never the sealed file: 29 bytes shorter than what storage holds.
     expect(reply.body.byteLength).toBe(PNG.byteLength);
     // The framing rule from next.config.ts is still there.
     expect(one(reply, "x-frame-options")).toBe("DENY");
@@ -116,6 +134,56 @@ describe("GET /api/items/[id]/image on the built app", () => {
     const reply = await send(`/api/items/${owner.imageItemId}/image`, { cookie: cookieHeader(owner.jar), headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "document" } });
     expect(reply.status).toBe(403);
     expect(reply.body.includes(PNG)).toBe(false);
+  });
+});
+
+describe("sealed pictures on the built app (USE-140)", () => {
+  const asPage = (user: SessionUser) => ({ cookie: cookieHeader(user.jar), origin: BASE, "sec-fetch-site": "same-origin", "x-tuckaway-account": user.id });
+
+  it("stores an upload sealed, labelled as sealed, and the route then sends the picture byte for byte", async () => {
+    const id = randomUUID();
+    const marked = Buffer.concat([PNG, Buffer.from("MADE-UP-MARKER")]);
+    const uploaded = await send(`/api/capture/upload?id=${id}`, { method: "POST", body: marked, headers: { ...asPage(owner), "content-type": "image/png" } });
+    expect(uploaded.status).toBe(201);
+    const path = `${owner.id}/${id}.png`;
+    const stored = Buffer.from(await (await admin.storage.from("items").download(path)).data!.arrayBuffer());
+    expect(stored.length).toBe(marked.length + SEALED_OVERHEAD);
+    expect(stored.includes(Buffer.from("MADE-UP-MARKER"))).toBe(false);
+    expect((await openStoredImage(owner.id, id, stored)).equals(marked)).toBe(true);
+    expect((await admin.storage.from("items").info(path)).data?.contentType).toBe(SEALED_LABEL);
+
+    const confirmed = await send("/api/capture", {
+      method: "POST",
+      body: Buffer.from(JSON.stringify({ kind: "image", id, contentType: "image/png", skipAi: true })),
+      headers: { ...asPage(owner), "content-type": "application/json" },
+    });
+    expect(confirmed.status).toBe(201);
+    const reply = await send(`/api/items/${id}/image`, { cookie: cookieHeader(owner.jar), headers: AS_IMAGE });
+    expect(reply.status).toBe(200);
+    expect(one(reply, "content-type")).toBe("image/png");
+    expect(reply.body.equals(marked)).toBe(true);
+  });
+
+  it("refuses an upload whose bytes are not the image it was sent as, with 415, and stores nothing", async () => {
+    const id = randomUUID();
+    const page = Buffer.from("<!doctype html><script>alert(1)</script>");
+    const refused = await send(`/api/capture/upload?id=${id}`, { method: "POST", body: page, headers: { ...asPage(owner), "content-type": "image/png" } });
+    expect(refused.status).toBe(415);
+    expect(JSON.parse(refused.body.toString()).error).toBe("unsupported_file_type");
+    expect((await admin.storage.from("items").info(`${owner.id}/${id}.png`)).error).not.toBeNull();
+  });
+
+  it("answers a picture stored plain, as before USE-140, 404 unreadable as JSON that is never cached, with no bytes", async () => {
+    const reply = await send(`/api/items/${other.imageItemId}/image`, { cookie: cookieHeader(other.jar), headers: AS_IMAGE });
+    expect(reply.status).toBe(404);
+    expect(one(reply, "content-type")).toMatch(/^application\/json/);
+    expect(one(reply, "cache-control")).toBe("private, no-store");
+    expect(JSON.parse(reply.body.toString())).toEqual({ error: "unreadable", message: "This image can't be read." });
+    expect(reply.body.includes(PNG.subarray(0, 8))).toBe(false);
+    // The content line goes to stdout, which start-app.ts does not keep; its
+    // shape is tested in src/lib/items/image-handler.test.ts. The server's
+    // error output holds no error from opening.
+    expect(readFileSync(app.log, "utf8")).not.toMatch(/SealedValueError|EnvelopeError|sealed (content|value)/);
   });
 });
 

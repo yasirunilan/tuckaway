@@ -410,6 +410,7 @@ describe("the rest of the schema", () => {
     "claim_embed_jobs",
     "claim_image_cleanups",
     "claim_jobs",
+    "cleanup_account_key",
     "complete_enrich_job",
     "create_capture_token",
     "fail_job",
@@ -521,7 +522,7 @@ describe("the rest of the schema", () => {
   // their owner's rights, because nobody may write account_keys, and each
   // finds its one account itself: the session's, a live token's owner, or a
   // running job's user under its lock (tests/db/account-keys.test.ts).
-  it("gives the content key's three functions exactly their reviewed parameters and callers, with their owner's rights", async () => {
+  it("gives the content key's four functions exactly their reviewed parameters and callers, with their owner's rights", async () => {
     const functions = await sql`
       select p.proname as name, pg_get_function_identity_arguments(p.oid) as arguments, pg_get_function_result(p.oid) as result, p.prosecdef as definer,
              has_function_privilege('anon', p.oid, 'execute') as anon,
@@ -532,6 +533,8 @@ describe("the rest of the schema", () => {
       order by p.proname`;
     const result = "TABLE(kek_id text, wrapped bytea)";
     expect(functions.map((row) => ({ ...row }))).toEqual([
+      // USE-140: the image clean-up's key, for one running claim; it reads and never inserts.
+      { name: "cleanup_account_key", arguments: "p_item_id uuid, p_user_id uuid, p_lock_token uuid", result, definer: true, anon: false, authenticated: false, service_role: true },
       { name: "create_account_key", arguments: "p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: true, service_role: false },
       { name: "job_account_key", arguments: "p_job_id uuid, p_user_id uuid, p_lock_token uuid, p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: false, service_role: true },
       { name: "token_account_key", arguments: "p_token_hash text, p_kek_id text, p_wrapped bytea", result, definer: true, anon: false, authenticated: false, service_role: true },

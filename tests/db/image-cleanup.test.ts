@@ -9,6 +9,7 @@ import type { AiAdapter, DescribeInput } from "@/lib/ai/adapter";
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import { AiCallError } from "@/lib/ai/errors";
 import { probeInput } from "@/lib/ai/probe";
+import { newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
 import { cleanOne } from "@/lib/worker/cleanup";
 import { enrichImage } from "@/lib/worker/enrichers/image";
 import { checkImage, cleanStoredImage } from "@/lib/worker/enrichers/image-bytes";
@@ -18,9 +19,11 @@ import { createWorkerLogger } from "@/lib/worker/log";
 import { createQueue, QueueError, type ClaimedCleanup, type CleanupQueue } from "@/lib/worker/queue";
 import { runWorker, type WorkerDeps } from "@/lib/worker/run";
 
+import { withMainKey, wrongMainKeys } from "../content-key-env";
 import { A as PATH_OWNER, REFUSED_PATHS } from "../storage-path-cases";
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The clean-up of stored images (USE-58): the queue table and its two
 // functions, the insert trigger, and the worker's clean-up against the local
@@ -30,6 +33,11 @@ import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, type TestU
 // A is the owner. B is the other account: in every cross-account test, B has
 // rows and files that could change, and something of A's really is cleaned,
 // so no test passes on an empty database.
+//
+// Since USE-140 every file is stored sealed with its account's key, bound to
+// its item, as the app stores it: the clean-up opens it, cleans it, and
+// writes the clean copy back sealed. What a test checks of a picture is the
+// file opened with the tests' own copy of the format (./sealed-files.ts).
 //
 // A claim takes clean-ups from the whole table. Every row this file does not
 // claim on purpose is parked (made due in a year), and every item a test adds
@@ -147,22 +155,26 @@ function track(itemId: string, path: string) {
 /**
  * Store a file and save an image item for it, as a direct database API client
  * could: with the service key (`by: "service"`), or with the owner's own
- * session (`by: "owner"`). The bytes can be anything: storage believes the label.
+ * session (`by: "owner"`). The bytes can be anything, sealed with the
+ * account's key for the item as the app stores them (USE-140), at the path
+ * `label` names; `plain` stores them as they are, as before USE-140.
+ * `stored`: the bytes storage holds.
  */
 async function storeImage(
   user: SessionUser,
   bytes: Uint8Array,
-  { label = "image/png", skipAi = false, by = "service" }: { label?: Label; skipAi?: boolean; by?: "service" | "owner" } = {},
-): Promise<{ itemId: string; path: string }> {
+  { label = "image/png", skipAi = false, by = "service", plain = false }: { label?: Label; skipAi?: boolean; by?: "service" | "owner"; plain?: boolean } = {},
+): Promise<{ itemId: string; path: string; stored: Buffer }> {
   const itemId: string = randomUUID();
   const path = `${user.id}/${itemId}.${EXTENSION[label]}`;
   const client = by === "owner" ? user.client : admin;
-  const uploaded = await client.storage.from("items").upload(path, Buffer.from(bytes), { contentType: label });
+  const stored = plain ? Buffer.from(bytes) : await sealImage(user.id, itemId, bytes);
+  const uploaded = await client.storage.from("items").upload(path, stored, { contentType: plain ? label : SEALED_LABEL });
   if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
   const inserted = by === "owner" ? await user.client.from("items").insert({ id: itemId, kind: "image", file_path: path, skip_ai: skipAi }) : await admin.from("items").insert({ id: itemId, user_id: user.id, kind: "image", file_path: path, skip_ai: skipAi });
   if (inserted.error) throw new Error(`item: ${inserted.error.message}`);
   track(itemId, path);
-  return { itemId, path };
+  return { itemId, path, stored };
 }
 
 type Who = { token: string; user: SessionUser } | { session: SessionUser };
@@ -203,6 +215,16 @@ async function storedAt(path: string): Promise<Buffer | null> {
   if (error) return null;
   return Buffer.from(await data.arrayBuffer());
 }
+
+/** The picture inside the stored file of `image`, opened with its owner's key for its item. Throws when there is none, or it does not open. */
+async function openedAt(image: { itemId: string; path: string }): Promise<Buffer> {
+  const stored = await storedAt(image.path);
+  if (!stored) throw new Error("no file");
+  return openStoredImage(image.path.split("/")[0], image.itemId, stored);
+}
+
+/** A sealed file the app's own way, with a made-up key, for a write that must be refused before storage. */
+const madeUpSealed = (userId: string, bytes: Uint8Array) => sealFile(openAccountKey(userId, newWrappedCandidate(userId)), randomUUID(), bytes);
 
 /** Storage's own record of a file: its id, version, owner, type and cache setting. */
 async function objectOf(path: string) {
@@ -400,8 +422,10 @@ describe("saving with a capture token (threat 14)", () => {
     const { id } = await uploaded.json();
     const path = `${a.id}/${id}.jpg`;
     addedFiles.push(path);
-    // Stored as it was sent: the app passes the bytes on and reads nothing in them.
-    expect((await storedAt(path))!.equals(Buffer.from(original))).toBe(true);
+    // Stored sealed (USE-140): it opens to exactly what was sent, and nothing of it is plain.
+    const raw = (await storedAt(path))!;
+    expect(raw.toString("latin1")).not.toContain(MARKER);
+    expect((await openStoredImage(a.id, id, raw)).equals(Buffer.from(original))).toBe(true);
 
     const storage: string[] = [];
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
@@ -416,7 +440,7 @@ describe("saving with a capture token (threat 14)", () => {
     }
     addedItems.push(id);
     expect(storage).toEqual([`GET /storage/v1/object/info/items/${path}`]);
-    expect((await storedAt(path))!.equals(Buffer.from(original))).toBe(true);
+    expect((await storedAt(path))!.equals(raw)).toBe(true);
     expect(await rowOf(id)).toMatchObject({ status: "queued", priority: 0 });
   });
 });
@@ -595,7 +619,7 @@ describe("a clean-up's storage calls", () => {
     const claim: ClaimedCleanup = { itemId: randomUUID(), userId: PATH_OWNER, lockToken: randomUUID(), attempts: 1 };
     expect(await queue.readFile(claim, path, { maxBytes: 1000 })).toEqual({ status: "refused" });
     expect(await queue.fileInfo(claim, path)).toEqual({ status: "refused" });
-    expect(await queue.replaceFile(claim, path, Uint8Array.of(1), { contentType: "image/png", cacheControl: "max-age=3600" })).toBe("refused");
+    expect(await queue.replaceFile(claim, path, madeUpSealed(PATH_OWNER, Uint8Array.of(1)), { cacheControl: "max-age=3600" })).toBe("refused");
     expect(await queue.removeFile(claim, path)).toBe("refused");
     expect(storagePaths).toEqual([]);
   });
@@ -607,11 +631,14 @@ describe("a clean-up's storage calls", () => {
     for (const [claimant, other] of [[a, theirs], [b, mine]] as const) {
       const claim: ClaimedCleanup = { itemId: randomUUID(), userId: claimant.id, lockToken: randomUUID(), attempts: 1 };
       expect(await queue.fileInfo(claim, other.path)).toEqual({ status: "refused" });
-      expect(await queue.replaceFile(claim, other.path, cleanCopy(cameraPng({ marker: MARKER })), { contentType: "image/png", cacheControl: "max-age=3600" })).toBe("refused");
+      expect(await queue.replaceFile(claim, other.path, madeUpSealed(claimant.id, cleanCopy(cameraPng({ marker: MARKER }))), { cacheControl: "max-age=3600" })).toBe("refused");
       expect(await queue.removeFile(claim, other.path)).toBe("refused");
     }
     expect(storagePaths).toEqual([]);
-    for (const image of [mine, theirs]) expect((await storedAt(image.path))!.toString("latin1")).toContain(MARKER);
+    for (const image of [mine, theirs]) {
+      expect((await storedAt(image.path))!.equals(image.stored)).toBe(true);
+      expect((await openedAt(image)).toString("latin1")).toContain(MARKER);
+    }
   });
 
   it("of A's image read, write and look up in A's folder only, and every row and file of B stays as it was", async () => {
@@ -643,7 +670,12 @@ describe("a stored photo, after one worker run", () => {
     const { result, lines } = await runWithLane();
     expect(result).toMatchObject({ status: "ok", cleaned: 1, cleanupFailed: 0 });
 
-    const stored = (await storedAt(image.path))!;
+    // Written back sealed (USE-140): nothing of the picture is plain in storage.
+    const raw = (await storedAt(image.path))!;
+    expect(raw[0]).toBe(0x01);
+    expect(raw.length).toBe(cleanCopy(original).length + 29);
+    expect(raw.includes(cleanCopy(original).subarray(0, 64))).toBe(false);
+    const stored = await openedAt(image);
     expect(stored.equals(cleanCopy(original))).toBe(true);
     expect(stored.toString("latin1")).not.toContain(MARKER);
     // Of EXIF only the orientation, in the fixed block after the plain JFIF header; then the profile; then the sample's own tables, frame and scan.
@@ -654,9 +686,10 @@ describe("a stored photo, after one worker run", () => {
 
     expect(await rowOf(image.itemId)).toMatchObject({ status: "done", attempts: 1, last_error: null, lock_token: null });
     expect(await itemState(image.itemId, a)).toBe(item);
-    // The same object, a new version, and the type and cache setting it had.
+    // The same object, a new version, and the sealed label and cache setting it had.
     const after = await objectOf(image.path);
-    expect(after).toMatchObject({ id: object.id, type: "image/jpeg", cache: object.cache });
+    expect(object.type).toBe(SEALED_LABEL);
+    expect(after).toMatchObject({ id: object.id, type: SEALED_LABEL, cache: object.cache });
     expect(after.version).not.toBe(object.version);
     expect(lines.find((line) => line.event === "image_cleanup")).toEqual({ source: "worker", event: "image_cleanup", itemId: image.itemId, outcome: "cleaned", attempt: 1, ms: expect.any(Number) });
   });
@@ -671,7 +704,7 @@ describe("a stored photo, after one worker run", () => {
     const image = await storeImage(a, original, { label });
     const { deps } = cleanupDeps();
     const outcome = await cleanOne(await lease(image.itemId), deps, 60_000);
-    const stored = (await storedAt(image.path))!;
+    const stored = await openedAt(image);
     expect(stored.equals(cleanCopy(original))).toBe(true);
     expect(stored.toString("latin1")).not.toContain(MARKER);
     expect(outcome).toBe(stored.equals(Buffer.from(original)) ? "already_clean" : "cleaned");
@@ -681,15 +714,26 @@ describe("a stored photo, after one worker run", () => {
       return checked.status === "ok" ? Buffer.from(checked.data).toString("hex") : checked.status;
     };
     expect(model(stored)).toBe(model(original));
-    expect((await objectOf(image.path)).type).toBe(label);
+    expect((await objectOf(image.path)).type).toBe(SEALED_LABEL);
   });
 
-  it("keeps the type storage recorded, even when the bytes are another format", async () => {
+  it("keeps the sealed label, whatever the bytes inside are (USE-140)", async () => {
     const image = await storeImage(a, cameraJpeg({ marker: MARKER }), { label: "image/png" });
     const { deps } = cleanupDeps();
     expect(await cleanOne(await lease(image.itemId), deps, 60_000)).toBe("cleaned");
-    expect((await objectOf(image.path)).type).toBe("image/png");
-    expect((await storedAt(image.path))!.toString("latin1")).not.toContain(MARKER);
+    expect((await objectOf(image.path)).type).toBe(SEALED_LABEL);
+    expect((await openedAt(image)).toString("latin1")).not.toContain(MARKER);
+  });
+
+  it("leaves a picture stored plain, as before USE-140, byte for byte, and fails it for good as unreadable", async () => {
+    const image = await storeImage(a, cameraPng({ marker: MARKER }), { plain: true });
+    const before = await objectOf(image.path);
+    const { deps, lines } = cleanupDeps();
+    expect(await cleanOne(await lease(image.itemId), deps, 60_000)).toBe("failed");
+    expect(await rowOf(image.itemId)).toMatchObject({ status: "failed", last_error: "unreadable" });
+    expect(await objectOf(image.path)).toEqual(before);
+    expect((await storedAt(image.path))!.equals(image.stored)).toBe(true);
+    expect(lines[0]).toMatchObject({ outcome: "failed", errorCode: "unreadable" });
   });
 
   it("drawn again by the app's own pages is clean already: nothing is written, and storage's version stays", async () => {
@@ -709,7 +753,7 @@ describe("a stored photo, after one worker run", () => {
     expect(await cleanOne(await lease(image.itemId), deps, 60_000)).toBe("failed");
     expect(await rowOf(image.itemId)).toMatchObject({ status: "failed", last_error: "not_an_image" });
     expect(await objectOf(image.path)).toEqual(before);
-    expect((await storedAt(image.path))!.equals(Buffer.from(bytes))).toBe(true);
+    expect((await storedAt(image.path))!.equals(image.stored)).toBe(true);
   });
 
   it("deleted from storage before the clean-up: failed with file_missing, and nothing is written", async () => {
@@ -739,20 +783,20 @@ describe("a stored photo, after one worker run", () => {
     const outcomes: string[] = [];
     for (attempt = 1; attempt <= 5; attempt++) {
       outcomes.push(await cleanOne(await lease(image.itemId), deps, 60_000));
-      const stored = (await storedAt(image.path))!;
+      const stored = await openedAt(image);
       expect(stored.equals(Buffer.from(original)) || stored.equals(cleanCopy(original))).toBe(true);
     }
     // The fifth found the copy written by the fourth already clean.
     expect(outcomes).toEqual(["retry", "retry", "retry", "retry", "already_clean"]);
     expect(await rowOf(image.itemId)).toMatchObject({ status: "done", attempts: 5 });
-    expect((await storedAt(image.path))!.equals(cleanCopy(original))).toBe(true);
+    expect((await openedAt(image)).equals(cleanCopy(original))).toBe(true);
 
     // A file that can never be read fails after five.
     const stuck = await storeImage(a, original);
     const broken: CleanupQueue = { ...real, readFile: () => Promise.reject(new QueueError("read_file")) };
     for (let count = 1; count <= 5; count++) await cleanOne(await lease(stuck.itemId), cleanupDeps(broken).deps, 60_000);
     expect(await rowOf(stuck.itemId)).toMatchObject({ status: "failed", attempts: 5, last_error: "file_unreadable" });
-    expect((await storedAt(stuck.path))!.equals(Buffer.from(original))).toBe(true);
+    expect((await storedAt(stuck.path))!.equals(stuck.stored)).toBe(true);
   });
 
   it("writes nothing over a file the owner replaced while it was read, and cleans the new one next time", async () => {
@@ -766,17 +810,17 @@ describe("a stored photo, after one worker run", () => {
         // Just before the second look: the owner's session deletes the file and saves another at the same path.
         if (++looks === 2) {
           expect((await a.client.storage.from("items").remove([path])).error).toBeNull();
-          expect((await a.client.storage.from("items").upload(path, Buffer.from(replacement), { contentType: "image/png" })).error).toBeNull();
+          expect((await a.client.storage.from("items").upload(path, await sealImage(a.id, image.itemId, replacement), { contentType: SEALED_LABEL })).error).toBeNull();
         }
         return real.fileInfo(owner, path);
       },
     };
     expect(await cleanOne(await lease(image.itemId), cleanupDeps(queue).deps, 60_000)).toBe("retry");
     expect(await rowOf(image.itemId)).toMatchObject({ status: "queued", last_error: "file_changed" });
-    expect((await storedAt(image.path))!.equals(Buffer.from(replacement))).toBe(true);
+    expect((await openedAt(image)).equals(Buffer.from(replacement))).toBe(true);
 
     expect(await cleanOne(await lease(image.itemId), cleanupDeps().deps, 60_000)).toBe("cleaned");
-    expect((await storedAt(image.path))!.equals(cleanCopy(replacement))).toBe(true);
+    expect((await openedAt(image)).equals(cleanCopy(replacement))).toBe(true);
   });
 
   it("can still be listed, read and deleted by its owner, and still not by another account", async () => {
@@ -793,9 +837,9 @@ describe("a stored photo, after one worker run", () => {
     const clean = cleanCopy(cameraPng({ marker: MARKER }));
 
     expect(((await a.client.storage.from("items").list(a.id)).data ?? []).map((file) => file.name)).toContain(name);
-    // The owner's own read after the clean-up gives the clean copy.
+    // The owner's own read after the clean-up gives the clean copy, sealed.
     const read = await a.client.storage.from("items").download(image.path);
-    expect(Buffer.from(await read.data!.arrayBuffer()).equals(clean)).toBe(true);
+    expect((await openStoredImage(a.id, image.itemId, Buffer.from(await read.data!.arrayBuffer()))).equals(clean)).toBe(true);
     expect(((await b.client.storage.from("items").list(a.id)).data ?? []).map((file) => file.name)).not.toContain(name);
     expect((await b.client.storage.from("items").createSignedUrl(image.path, 60)).error).not.toBeNull();
     expect((await b.client.storage.from("items").download(image.path)).data).toBeNull();
@@ -895,7 +939,7 @@ describe("a run's clean-up lane", () => {
     const { result } = await runWithLane({ createAi: () => ai, enrichers: IMAGES_AND_NOTES });
     expect(result).toMatchObject({ cleaned: 1 });
     expect(calls).toEqual([]);
-    expect((await storedAt(image.path))!.toString("latin1")).not.toContain(MARKER);
+    expect((await openedAt(image)).toString("latin1")).not.toContain(MARKER);
     expect(await rowOf(image.itemId)).toMatchObject({ status: "done" });
   });
 
@@ -922,7 +966,7 @@ describe("a run's clean-up lane", () => {
     const image = await storeImage(a, cameraPng({ marker: MARKER }));
     const { result } = await runWithLane(change);
     expect(result).toMatchObject({ status, claimed: 0, cleaned: 1 });
-    expect((await storedAt(image.path))!.toString("latin1")).not.toContain(MARKER);
+    expect((await openedAt(image)).toString("latin1")).not.toContain(MARKER);
   });
 
   it.each([
@@ -951,7 +995,7 @@ describe("a run's clean-up lane", () => {
     const probe = probeInput("image");
     if (probe.kind !== "image") throw new Error("the image probe sends a picture");
     for (const input of sent) if (input.kind === "image") expect(Buffer.from(input.data).equals(Buffer.from(probe.data))).toBe(true);
-    expect((await storedAt(image.path))!.toString("latin1")).not.toContain(MARKER);
+    expect((await openedAt(image)).toString("latin1")).not.toContain(MARKER);
   });
 
   it("cleans when the owner's daily AI ceiling is reached, and calls no model", async () => {
@@ -962,6 +1006,42 @@ describe("a run's clean-up lane", () => {
     const { result } = await runWithLane({ createAi: () => ai, enrichers: IMAGES_AND_NOTES, readBudget: () => ({ ...FAR_CEILINGS, userCeilingUsd: 0 }) });
     expect(result).toMatchObject({ cleaned: 1 });
     expect(calls).toEqual([]);
-    expect((await storedAt(image.path))!.toString("latin1")).not.toContain(MARKER);
+    expect((await openedAt(image)).toString("latin1")).not.toContain(MARKER);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sealed files (USE-140)
+// ---------------------------------------------------------------------------
+
+describe("the items bucket keeps no earlier version of a file", () => {
+  // With storage's object versioning on, a replaced or deleted file's bytes
+  // would be kept, so the clean-up's write-over would leave the original
+  // behind. The USE-140 migration refuses to run unless it is off; this pins
+  // it off on the local stack, as the hosted check found it (DISABLED).
+  it("has versioning off for items, and one object per name after a write-over", async () => {
+    const [bucket] = await sql`select versioning_status::text as status from storage.buckets where id = 'items'`;
+    expect(bucket.status).toBe("DISABLED");
+    const image = await storeImage(a, cameraJpeg({ marker: MARKER }), { label: "image/jpeg" });
+    expect(await cleanOne(await lease(image.itemId), cleanupDeps().deps, 60_000)).toBe("cleaned");
+    const rows = await sql`select version from storage.objects where bucket_id = 'items' and name = ${image.path}`;
+    expect(rows).toHaveLength(1);
+  });
+});
+
+describe("a clean-up with a wrong main key", () => {
+  it.each(wrongMainKeys().map(({ name, settings }) => [name, settings] as const))("claims nothing with %s: the row and the file stay byte for byte, and the right key then cleans it", async (_name, settings) => {
+    const image = await storeImage(a, cameraJpeg({ marker: MARKER }), { label: "image/jpeg" });
+    const [before] = await sql`select * from public.image_cleanups where item_id = ${image.itemId}`;
+    const object = await objectOf(image.path);
+    const { result } = await withMainKey(settings, () => runWithLane());
+    expect(result).toMatchObject({ status: "content_key", claimed: 0, cleaned: 0, cleanupFailed: 0 });
+    const [after] = await sql`select * from public.image_cleanups where item_id = ${image.itemId}`;
+    expect(after).toEqual(before);
+    expect(await objectOf(image.path)).toEqual(object);
+    // With the run's own key, the same image is cleaned.
+    const { result: right } = await runWithLane();
+    expect(right).toMatchObject({ cleaned: 1 });
+    expect((await openedAt(image)).toString("latin1")).not.toContain(MARKER);
   });
 });

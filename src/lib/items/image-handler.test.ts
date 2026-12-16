@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
+import { newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
 import { recordImageRequests } from "@/lib/limits/requests-testing";
 import type { OwnImage } from "@/lib/storage/read-own-image";
 
 import { FILE } from "../../../tests/storage-path-cases";
 import { fakeSupabase, ID, OTHER, storedRow, USER, type FakeOptions } from "./detail-testing";
 import { handleItemImage, handleItemImageHead, IMAGE_MAX_AGE_SECONDS, MAX_IMAGE_BYTES, type ImageDeps } from "./image-handler";
+import type { KeyAnswer } from "./sealed-read";
 
 const ORIGIN = "https://tuckaway.example";
 const PATH = `${USER}/${FILE}`;
@@ -18,6 +20,13 @@ const WEBP_HEAD = new Uint8Array([...Buffer.from("RIFF"), 20, 0, 0, 0, ...Buffer
 const HTML = Buffer.from("<!doctype html><script>alert(document.cookie)</script>");
 
 const imageRow = (change: Record<string, unknown> = {}) => storedRow({ kind: "image", source_url: null, file_path: PATH, ...change });
+
+// The account's own made-up key, and another account's (USE-140).
+const KEY = openAccountKey(USER, newWrappedCandidate(USER));
+const OTHER_KEY = openAccountKey(OTHER, newWrappedCandidate(OTHER));
+/** `bytes` as storage holds them since USE-140: sealed with the account's key, bound to the item. */
+const sealed = (bytes: Uint8Array, key = KEY, itemId = ID) => sealFile(key, itemId, bytes);
+const SEALED_PNG = sealed(PNG);
 
 /** A body that hands out `chunks` one at a time, and says whether it was let go. */
 function body(...chunks: Uint8Array[]) {
@@ -35,7 +44,7 @@ function body(...chunks: Uint8Array[]) {
   return { stream, state };
 }
 
-type Setup = FakeOptions & { signedIn?: boolean; read?: OwnImage | (() => OwnImage); verdicts?: Parameters<typeof recordImageRequests>[0] };
+type Setup = FakeOptions & { signedIn?: boolean; read?: OwnImage | (() => OwnImage); verdicts?: Parameters<typeof recordImageRequests>[0]; key?: KeyAnswer | (() => never) };
 
 function setup(options: Setup = {}) {
   const { supabase, calls } = fakeSupabase({ rows: options.rows ?? [imageRow()] });
@@ -50,8 +59,14 @@ function setup(options: Setup = {}) {
     readImage: async (_who, path, ifNoneMatch) => {
       events.push("read_image");
       asked.push({ path, ifNoneMatch });
-      const read = options.read ?? { status: 200, etag: ETAG, length: PNG.byteLength, body: body(PNG).stream };
+      const read = options.read ?? { status: 200, etag: ETAG, length: SEALED_PNG.byteLength, body: body(SEALED_PNG).stream };
       return typeof read === "function" ? read() : read;
+    },
+    accountKey: async (who) => {
+      events.push("account_key");
+      expect(who.userId).toBe(USER);
+      const key = options.key ?? KEY;
+      return typeof key === "function" ? key() : key;
     },
     log: (line) => lines.push(line),
     now: () => (clock += 5),
@@ -70,12 +85,12 @@ async function whole(response: Response) {
 }
 
 describe("GET /api/items/[id]/image (USE-130)", () => {
-  it("counts one unit, reads the item with the session, then its file, and sends the bytes typed by the bytes", async () => {
-    const { deps, events, units, asked, calls, lines } = setup({ read: { status: 200, etag: ETAG, length: PNG.byteLength, body: body(PNG.subarray(0, 5), PNG.subarray(5)).stream } });
+  it("counts one unit, reads the item with the session, then its file, opens it with the account's key, and sends the picture typed by its bytes", async () => {
+    const { deps, events, units, asked, calls, lines } = setup({ read: { status: 200, etag: ETAG, length: SEALED_PNG.byteLength, body: body(SEALED_PNG.subarray(0, 5), SEALED_PNG.subarray(5)).stream } });
     const response = await ask(deps);
     expect(response.status).toBe(200);
     expect(Buffer.from(await response.arrayBuffer()).equals(PNG)).toBe(true);
-    expect(events).toEqual(["take_image_request", "read_image"]);
+    expect(events).toEqual(["take_image_request", "read_image", "account_key"]);
     expect(units).toEqual([1]);
     expect(calls.filters).toEqual([`id=${ID}`, `user_id=${USER}`]);
     expect(asked).toEqual([{ path: PATH, ifNoneMatch: null }]);
@@ -100,38 +115,100 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
   });
 
   it.each([
-    ["a JPEG", JPEG_HEAD, "image/jpeg"],
-    ["a WebP", WEBP_HEAD, "image/webp"],
-  ])("types %s by its bytes, whatever its path says", async (_what, bytes, type) => {
-    const { deps } = setup({ read: { status: 200, etag: null, length: bytes.byteLength, body: body(bytes).stream } });
+    ["a JPEG", JPEG_HEAD, "jpg", "image/jpeg"],
+    ["a WebP", WEBP_HEAD, "webp", "image/webp"],
+  ])("types %s by its opened bytes, at a path that names the same type", async (_what, bytes, extension, type) => {
+    const file = sealed(bytes);
+    const { deps } = setup({ rows: [imageRow({ file_path: `${USER}/${ID}.${extension}` })], read: { status: 200, etag: null, length: file.byteLength, body: body(file).stream } });
     const response = await ask(deps);
     expect(response.headers.get("content-type")).toBe(type);
     expect(response.headers.get("etag")).toBeNull();
+    expect(Buffer.from(await response.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
   });
 
-  it("reads past a first chunk too short to tell the type", async () => {
-    const { deps } = setup({ read: { status: 200, etag: ETAG, length: PNG.byteLength, body: body(PNG.subarray(0, 3), PNG.subarray(3, 9), PNG.subarray(9)).stream } });
+  it("reads the whole file, in as many chunks as it comes, before it opens it", async () => {
+    const chunks = [SEALED_PNG.subarray(0, 3), SEALED_PNG.subarray(3, 9), SEALED_PNG.subarray(9, 40), SEALED_PNG.subarray(40)];
+    const { deps } = setup({ read: { status: 200, etag: ETAG, length: SEALED_PNG.byteLength, body: body(...chunks).stream } });
     const response = await ask(deps);
     expect(response.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await response.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
-  it("never sends a file that is not a picture: the not-found reply, as JSON, and the file is let go", async () => {
+  it.each([
+    ["HTML", HTML],
+    ["an SVG", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')],
+  ])("never sends %s that opens: the not-found reply, as JSON, and nothing of it", async (_what, bytes) => {
     const reference = await whole(await ask(setup({ rows: [] }).deps));
-    // More of the file waits behind the first chunk, as for a large one.
-    const file = body(HTML, HTML, HTML);
-    const { deps, lines } = setup({ read: { status: 200, etag: ETAG, length: HTML.byteLength * 3, body: file.stream } });
+    const file = sealed(bytes);
+    const { deps, lines } = setup({ read: { status: 200, etag: ETAG, length: file.byteLength, body: body(file).stream } });
     const response = await ask(deps);
     const got = await whole(response);
     expect(got).toEqual(reference);
     expect(got.body).not.toContain("script");
     expect(response.headers.get("content-type")).toContain("application/json");
-    expect(file.state.cancelled).toBe(true);
     expect(JSON.parse(lines[0])).toMatchObject({ event: "image", itemId: ID, kind: "image", outcome: "not_an_image" });
   });
 
-  it("answers the browser's copy 304 with its ETag and the same caching, and no body", async () => {
-    const { deps, asked } = setup({ read: { status: 304, etag: ETAG } });
+  it.each([
+    ["a PNG at a .jpg path", PNG, "jpg"],
+    ["a JPEG at a .png path", JPEG_HEAD, "png"],
+    ["a WebP at a .jpg path", WEBP_HEAD, "jpg"],
+  ])("never sends %s: the type its bytes have must be the one its path names", async (_what, bytes, extension) => {
+    const reference = await whole(await ask(setup({ rows: [] }).deps));
+    const file = sealed(bytes);
+    const { deps, lines } = setup({ rows: [imageRow({ file_path: `${USER}/${ID}.${extension}` })], read: { status: 200, etag: ETAG, length: file.byteLength, body: body(file).stream } });
+    expect(await whole(await ask(deps))).toEqual(reference);
+    expect(JSON.parse(lines[0])).toMatchObject({ event: "image", itemId: ID, outcome: "not_an_image" });
+  });
+
+  describe("a file that won't open (USE-140)", () => {
+    const UNREADABLE = { error: "unreadable", message: "This image can't be read." };
+    const plainPng = new Uint8Array(PNG);
+    it.each([
+      ["sealed for another item", () => sealed(PNG, KEY, OTHER)],
+      ["sealed with another account's key", () => sealed(PNG, OTHER_KEY)],
+      ["stored as a plain picture, as before USE-140", () => plainPng],
+      ["changed after it was sealed", () => Buffer.concat([SEALED_PNG.subarray(0, -1), Buffer.of(SEALED_PNG.at(-1)! ^ 1)])],
+      ["cut short to its first bytes", () => SEALED_PNG.subarray(0, 28)],
+    ])("is answered 404 unreadable when it is %s, with nothing of the file, and one line for each log", async (_what, make) => {
+      const file = make();
+      const { deps, lines } = setup({ read: { status: 200, etag: ETAG, length: file.byteLength, body: body(file).stream } });
+      const response = await ask(deps);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.get("content-type")).toContain("application/json");
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual(UNREADABLE);
+      expect(text).not.toContain("PNG");
+      expect(lines.map((line) => JSON.parse(line))).toEqual([
+        { source: "content", event: "unreadable", itemId: ID, code: "unreadable" },
+        { source: "items", event: "image", itemId: ID, kind: "image", outcome: "unreadable", ms: expect.any(Number) },
+      ]);
+    });
+
+    it.each(["account_key", "content_key"] as const)("is answered 404 unreadable when the key answers %s, after the whole file is read", async (code) => {
+      const { deps, lines, events } = setup({ key: code });
+      const response = await ask(deps);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual(UNREADABLE);
+      expect(events).toEqual(["take_image_request", "read_image", "account_key"]);
+      expect(JSON.parse(lines[0])).toEqual({ source: "content", event: "unreadable", itemId: ID, code });
+    });
+
+    it("answers 500 when the key can't be read at all, and sends nothing", async () => {
+      const { deps } = setup({
+        key: () => {
+          throw new Error("key store said: secret");
+        },
+      });
+      const response = await ask(deps);
+      expect(response.status).toBe(500);
+      expect((await response.json()).error).toBe("server_error");
+    });
+  });
+
+  it("answers the browser's copy 304 with its ETag and the same caching, and no body, and reads no key", async () => {
+    const { deps, asked, events } = setup({ read: { status: 304, etag: ETAG } });
     const response = await ask(deps, { headers: { "if-none-match": ETAG } });
     expect(response.status).toBe(304);
     expect(response.headers.get("etag")).toBe(ETAG);
@@ -139,18 +216,48 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(await response.text()).toBe("");
     expect(asked).toEqual([{ path: PATH, ifNoneMatch: ETAG }]);
+    expect(events).not.toContain("account_key");
   });
 
-  it("never sends more than the length storage declared", async () => {
-    const { deps } = setup({ read: { status: 200, etag: ETAG, length: PNG.byteLength, body: body(PNG, new Uint8Array(1000)).stream } });
-    expect((await (await ask(deps)).arrayBuffer()).byteLength).toBe(PNG.byteLength);
-  });
-
-  it("ends the reply in an error when the file is shorter than declared, so no cut picture is kept as whole", async () => {
-    const { deps } = setup({ read: { status: 200, etag: ETAG, length: PNG.byteLength + 100, body: body(PNG).stream } });
+  it("answers 500, sending nothing, when the file runs past the length storage declared", async () => {
+    const { deps, events } = setup({ read: { status: 200, etag: ETAG, length: SEALED_PNG.byteLength, body: body(SEALED_PNG, new Uint8Array(1000)).stream } });
     const response = await ask(deps);
-    expect(response.status).toBe(200);
-    await expect(response.arrayBuffer()).rejects.toThrow();
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).toBe("server_error");
+    expect(events).not.toContain("account_key");
+  });
+
+  it("answers 500, sending nothing, when the file is shorter than declared, so no cut picture is ever sent", async () => {
+    const { deps, events } = setup({ read: { status: 200, etag: ETAG, length: SEALED_PNG.byteLength + 100, body: body(SEALED_PNG).stream } });
+    const response = await ask(deps);
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).toBe("server_error");
+    expect(events).not.toContain("account_key");
+  });
+
+  it("sends not one byte before the whole file has come and opened", async () => {
+    // Storage hands over the first part, then waits: the route must not answer yet.
+    let release: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        pulls++;
+        if (pulls === 1) controller.enqueue(SEALED_PNG.subarray(0, 40));
+        else if (pulls === 2) {
+          await waiting;
+          controller.enqueue(SEALED_PNG.subarray(40));
+        } else controller.close();
+      },
+    });
+    const { deps } = setup({ read: { status: 200, etag: ETAG, length: SEALED_PNG.byteLength, body: stream } });
+    let answered = false;
+    const reply = ask(deps).then((response) => ((answered = true), response));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(answered).toBe(false);
+    release();
+    const response = await reply;
+    expect(Buffer.from(await response.arrayBuffer()).equals(PNG)).toBe(true);
   });
 
   it("answers 500 for a file larger than the bucket allows, and lets it go", async () => {
@@ -166,10 +273,11 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     [262_145, [1, 1]],
     [1_048_576, [1, 3]],
     [10 * 1024 * 1024, [1, 39]],
-  ])("counts a file of %i bytes in 256 KiB units: %j", async (length, expected) => {
-    const bytes = new Uint8Array(length);
+  ])("counts a stored file of %i bytes in 256 KiB units: %j", async (length, expected) => {
+    const bytes = new Uint8Array(length - 29);
     bytes.set(PNG);
-    const { deps, units } = setup({ read: { status: 200, etag: ETAG, length, body: body(bytes).stream } });
+    const file = sealed(bytes);
+    const { deps, units } = setup({ read: { status: 200, etag: ETAG, length, body: body(file).stream } });
     const response = await ask(deps);
     expect(response.status).toBe(200);
     await response.arrayBuffer();
@@ -190,8 +298,8 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
   it("answers 429 and lets the file go when a larger file's extra units pass the limit", async () => {
     const bytes = new Uint8Array(600_000);
     bytes.set(PNG);
-    const file = body(bytes);
-    const { deps, units } = setup({ verdicts: [{ outcome: "allowed" }, { outcome: "slow_down", retryAfter: 30 }], read: { status: 200, etag: ETAG, length: bytes.byteLength, body: file.stream } });
+    const file = body(sealed(bytes));
+    const { deps, units } = setup({ verdicts: [{ outcome: "allowed" }, { outcome: "slow_down", retryAfter: 30 }], read: { status: 200, etag: ETAG, length: bytes.byteLength + 29, body: file.stream } });
     const response = await ask(deps);
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("30");

@@ -15,6 +15,7 @@ import { runWorker } from "@/lib/worker/run";
 import { A, B, FILE, REFUSED_PATHS } from "../storage-path-cases";
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, anon, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { SEALED_LABEL, sealImage } from "./sealed-files";
 
 // The sweep of uploaded files that never became items (USE-28), and the
 // confirm deadline that makes it safe, against the local database and file
@@ -115,10 +116,10 @@ async function removeEverywhere(names: string[]) {
   });
 }
 
-/** A file in the user's folder, uploaded by the user's own session, the way an upload link stores it. */
+/** A file in the user's folder, uploaded by the user's own session, sealed and labelled as the app stores it (USE-140). */
 async function upload(user: TestUser, id: string = randomUUID()): Promise<string> {
   const path = `${user.id}/${id}.png`;
-  const { error } = await user.client.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+  const { error } = await user.client.storage.from("items").upload(path, await sealImage(user.id, id, PNG), { contentType: SEALED_LABEL });
   if (error) throw new Error(`upload: ${error.message}`);
   return path;
 }
@@ -566,6 +567,8 @@ describe("the folders of deleted accounts", () => {
     const kept = pair[1 - goneIndex];
     const keptFiles = files.get(kept.id)!;
     const keptItems = (await snapshot(kept)).items;
+    const bytesOf = async (path: string) => Buffer.from(await (await admin.storage.from("items").download(path)).data!.arrayBuffer());
+    const keptBytes = new Map([[keptFiles.confirmed, await bytesOf(keptFiles.confirmed)], [keptFiles.young, await bytesOf(keptFiles.young)]]);
 
     await deleteAccount(gone.id, { keepFiles: true });
 
@@ -590,10 +593,7 @@ describe("the folders of deleted accounts", () => {
     // byte, and its items as they were; its old unconfirmed upload goes, as
     // USE-28 says.
     expect(await namesIn(kept.id)).toEqual([keptFiles.confirmed, keptFiles.young].sort());
-    for (const path of [keptFiles.confirmed, keptFiles.young]) {
-      const { data } = await admin.storage.from("items").download(path);
-      expect(Buffer.from(await data!.arrayBuffer()).equals(PNG)).toBe(true);
-    }
+    for (const path of [keptFiles.confirmed, keptFiles.young]) expect((await bytesOf(path)).equals(keptBytes.get(path)!)).toBe(true);
     expect((await snapshot(kept)).items).toEqual(keptItems);
     // Every listing and every removal named one account and only that
     // account's own folder, and the deleted account's files were really sent.

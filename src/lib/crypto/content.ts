@@ -104,6 +104,38 @@ export function openList(key: AccountKey, field: ListField, itemId: string, byte
 }
 
 /**
+ * A stored image sealed whole for `storage.items` (USE-140, decision 134):
+ * one sealed value per file, 29 bytes longer than the image. Only `sealFile`
+ * makes one, and the two storage writes (capture's `storeFile`, the
+ * clean-up's `replaceFile`) take nothing else, so no path can hand storage a
+ * plain picture.
+ */
+export type SealedFile = Buffer & { readonly [brand]: "storage.items" };
+
+/** The one label every sealed file is stored with. The type comes from the path's extension and a check after opening. */
+export const SEALED_FILE_LABEL = "application/octet-stream";
+
+/** `bytes`, an image already checked to be one, sealed for item `itemId`'s file with the account's own key. */
+export function sealFile(key: AccountKey, itemId: string, bytes: Uint8Array): SealedFile {
+  return key.seal("storage.items", itemId, bytes) as SealedFile;
+}
+
+/**
+ * The image inside a stored file, or `SealedValueError` for a file sealed for
+ * another account or item, changed, or never sealed (one saved before
+ * USE-140). The caller owns the bytes, and they are still untrusted: what
+ * opens is only what was sealed, so its type is checked after.
+ */
+export function openFile(key: AccountKey, itemId: string, bytes: Uint8Array): Buffer {
+  try {
+    return key.open("storage.items", itemId, bytes);
+  } catch (error) {
+    if (error instanceof EnvelopeError) throw new SealedValueError();
+    throw error;
+  }
+}
+
+/**
  * The bytes of a sealed column as the database API sends them: Postgres's
  * hex form, `\x` and lower-case pairs. Null for anything else. Whether a
  * column is set is decided from its SQL null before this is asked, so a set

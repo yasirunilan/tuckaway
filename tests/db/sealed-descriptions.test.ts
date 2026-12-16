@@ -30,6 +30,7 @@ import { withMainKey, wrongMainKeys } from "../content-key-env";
 import { openContent } from "../sealed";
 import { admin } from "./helpers";
 import { accountKeyOf, correctAs, describeAs, foundByWords, openedContent, openedFinalUrl, readableColumnsOf } from "./opened";
+import { SEALED_LABEL, sealImage } from "./sealed-files";
 import { createSearchUser, deleteSearchUser, type SearchUser } from "./search-helpers";
 
 // Descriptions, final links and corrections stored sealed (USE-137, part 1,
@@ -86,7 +87,8 @@ async function save(user: SearchUser, { note, url, image }: Saved): Promise<stri
   const id = randomUUID();
   if (image) {
     const file_path = `${user.id}/${id}.png`;
-    const uploaded = await admin.storage.from("items").upload(file_path, Buffer.from(image), { contentType: "image/png" });
+    // Sealed with the account's key for the item, as the upload route stores it (USE-140).
+    const uploaded = await admin.storage.from("items").upload(file_path, await sealImage(user.id, id, image), { contentType: SEALED_LABEL });
     if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
     files.push(file_path);
   }

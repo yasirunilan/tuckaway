@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 
+import { newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
 import { BACKEND_TIMEOUT_MS, CaptureBackendError, sessionContext, STORE_TIMEOUT_MS, type NewItem } from "./context";
@@ -16,6 +17,16 @@ const ORIGIN = `https://${HOST}`;
 const TEST_TIMEOUT_MS = 40;
 
 const never = () => new Promise<never>(() => {});
+
+/** `size` bytes that start as a PNG does: the upload route checks only the signature before sealing. */
+function pngBytes(size: number): Uint8Array {
+  const bytes = new Uint8Array(size);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return bytes;
+}
+
+/** A sealed file, as the capture core hands storage one (USE-140), with a made-up key. */
+const sealed = (size: number) => sealFile(openAccountKey(USER, newWrappedCandidate(USER)), ID, pngBytes(size));
 
 type Storage = { upload(path: string, bytes: Uint8Array, options: unknown): Promise<unknown>; info(path: string): Promise<unknown> };
 
@@ -98,7 +109,7 @@ describe("storage that never answers", () => {
   it("makes the context give up on storing and on the file lookup", async () => {
     const ctx = sessionContext(USER, clientWith(silent).client, TEST_TIMEOUT_MS, TEST_TIMEOUT_MS);
     const started = Date.now();
-    await expect(ctx.storeFile(`${USER}/${ID}.png`, new Uint8Array(10), "image/png")).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx.storeFile(`${USER}/${ID}.png`, sealed(10))).rejects.toBeInstanceOf(CaptureBackendError);
     await expect(ctx.fileInfo(`${USER}/${ID}.png`)).rejects.toBeInstanceOf(CaptureBackendError);
     expect(Date.now() - started).toBeLessThan(2000);
   });
@@ -110,7 +121,7 @@ describe("storage that never answers", () => {
   it("gets the upload step a fixed 500 and a log line, not a hung request", async () => {
     const lines: string[] = [];
     const started = Date.now();
-    const response = await handleUpload(uploadRequest(ID, new Uint8Array(10)), depsFor(clientWith(silent).client, lines));
+    const response = await handleUpload(uploadRequest(ID, pngBytes(10)), depsFor(clientWith(silent).client, lines));
     expect(Date.now() - started).toBeLessThan(2000);
     expect(response.status).toBe(500);
     expect(response.headers.get("content-type")).toContain("application/json");
@@ -135,17 +146,20 @@ describe("storage that answers", () => {
   // Without these, the tests above would pass if the context always failed.
   // A file exists once it is uploaded, as in storage.
   const working = (): Storage => {
-    const stored = new Map<string, number>();
+    const stored = new Map<string, { size: number; contentType: string }>();
     return {
-      upload: async (path, bytes) => (stored.has(path) ? { data: null, error: { statusCode: "409" } } : (stored.set(path, bytes.byteLength), { data: { path }, error: null })),
-      info: async (path) => (stored.has(path) ? { data: { size: stored.get(path), contentType: "image/png" }, error: null } : { data: null, error: { statusCode: "404" } }),
+      upload: async (path, bytes, options) =>
+        stored.has(path)
+          ? { data: null, error: { statusCode: "409" } }
+          : (stored.set(path, { size: bytes.byteLength, contentType: (options as { contentType: string }).contentType }), { data: { path }, error: null }),
+      info: async (path) => (stored.has(path) ? { data: stored.get(path), error: null } : { data: null, error: { statusCode: "404" } }),
     };
   };
 
   it("is used within the time limit", async () => {
     const lines: string[] = [];
     const { client, inserts, selected } = clientWith(working());
-    const uploaded = await handleUpload(uploadRequest(ID, new Uint8Array(70)), depsFor(client, lines));
+    const uploaded = await handleUpload(uploadRequest(ID, pngBytes(70)), depsFor(client, lines));
     expect(uploaded.status).toBe(201);
     expect(await uploaded.json()).toEqual({ id: ID, status: "uploaded" });
     const saved = await handleCapture(post("/api/capture", { kind: "image", id: ID, contentType: "image/png" }), depsFor(client, lines));
@@ -163,7 +177,7 @@ describe("storage that answers", () => {
       info: never,
     };
     const ctx = sessionContext(USER, clientWith(late).client, TEST_TIMEOUT_MS, TEST_TIMEOUT_MS);
-    await expect(ctx.storeFile(`${USER}/${ID}.png`, new Uint8Array(10), "image/png")).rejects.toBeInstanceOf(CaptureBackendError);
+    await expect(ctx.storeFile(`${USER}/${ID}.png`, sealed(10))).rejects.toBeInstanceOf(CaptureBackendError);
   });
 
   it("passes on storage's own answers: no file, and a file already there", async () => {
@@ -176,18 +190,18 @@ describe("storage that answers", () => {
       TEST_TIMEOUT_MS,
       TEST_TIMEOUT_MS,
     );
-    expect(await ctx.storeFile(`${USER}/${ID}.png`, new Uint8Array(10), "image/png")).toBe("exists");
+    expect(await ctx.storeFile(`${USER}/${ID}.png`, sealed(10))).toBe("exists");
     expect(await ctx.fileInfo(`${USER}/${ID}.png`)).toBeNull();
   });
 
-  it("never overwrites: it asks storage for a new file with the image's own type", async () => {
+  it("never overwrites: it asks storage for a new file, labelled as every sealed file is (USE-140)", async () => {
     const calls: unknown[] = [];
     const ctx = sessionContext(
       USER,
       clientWith({ upload: async (path, bytes, options) => (calls.push({ path, size: bytes.byteLength, options }), { data: { path }, error: null }), info: never }).client,
     );
-    expect(await ctx.storeFile(`${USER}/${ID}.png`, new Uint8Array(12), "image/png")).toBe("stored");
-    expect(calls).toEqual([{ path: `${USER}/${ID}.png`, size: 12, options: { contentType: "image/png", upsert: false } }]);
+    expect(await ctx.storeFile(`${USER}/${ID}.png`, sealed(12))).toBe("stored");
+    expect(calls).toEqual([{ path: `${USER}/${ID}.png`, size: 12 + 29, options: { contentType: "application/octet-stream", upsert: false } }]);
   });
 });
 

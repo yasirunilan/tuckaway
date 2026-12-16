@@ -6,9 +6,11 @@ import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
+import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-samples";
 
 import { admin, createUserWithData, deleteUser, PNG, type TestUser } from "./helpers";
-import { openedItemRow } from "./opened";
+import { accountKeyOf, openedItemRow } from "./opened";
+import { openStoredImage, SEALED_LABEL, SEALED_OVERHEAD } from "./sealed-files";
 
 // These tests call the real route handlers, behind the real proxy, with real
 // session cookies, against the local database and storage. The one stand-in is
@@ -175,8 +177,11 @@ async function snapshot(user: TestUser): Promise<string> {
   return JSON.stringify(tables);
 }
 
+/** A whole image of each accepted type: the upload route checks that the bytes are the type they are sent as (USE-140). */
+const IMAGES: Readonly<Record<string, Uint8Array>> = { "image/png": PNG, "image/jpeg": JPEG_SAMPLE, "image/webp": WEBP_LOSSLESS_SAMPLE };
+
 /** Store an image through the app and return its id. */
-async function stored(user: User, contentType: string, bytes: Uint8Array = PNG, id?: string): Promise<string> {
+async function stored(user: User, contentType: string, bytes: Uint8Array = IMAGES[contentType], id?: string): Promise<string> {
   const response = await upload(user, bytes, contentType, { id });
   if (response.status !== 201) throw new Error(`upload: ${response.status}`);
   return (await response.json()).id;
@@ -363,9 +368,16 @@ describe("saving an image", () => {
     expect(await jobsFor(id)).toEqual([{ status: "queued", kind: "enrich", user_id: a.id }]);
     expect(await capturesCounted(a)).toBe(before + 1);
 
-    // The owner can read the file back through their own session, byte for byte.
+    // Stored sealed (USE-140): the owner reads back through their own session
+    // a file labelled as sealed, 29 bytes longer, holding nothing of the
+    // picture in the clear, which opens with the account's key for this item
+    // to the picture byte for byte.
     const file = await a.client.storage.from("items").download(path);
-    expect(Buffer.from(await file.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    const raw = Buffer.from(await file.data!.arrayBuffer());
+    expect(raw.length).toBe(PNG.length + SEALED_OVERHEAD);
+    expect(raw.includes(PNG.subarray(16, 48))).toBe(false);
+    expect((await openStoredImage(a.id, id, raw)).equals(PNG)).toBe(true);
+    expect((await a.client.storage.from("items").info(path)).data?.contentType).toBe(SEALED_LABEL);
   });
 
   it.each([
@@ -384,7 +396,7 @@ describe("saving an image", () => {
     expect(again.status).toBe(409);
     expect((await again.json()).error).toBe("upload_exists");
     const kept = await admin.storage.from("items").download(`${a.id}/${id}.png`);
-    expect(Buffer.from(await kept.data!.arrayBuffer()).equals(PNG)).toBe(true);
+    expect((await openStoredImage(a.id, id, Buffer.from(await kept.data!.arrayBuffer()))).equals(PNG)).toBe(true);
   });
 
   it("hands out no upload link, so nothing but the app can write the bytes", async () => {
@@ -403,9 +415,10 @@ describe("saving an image", () => {
 
   it("takes an image of exactly 4 MB, and refuses one byte more before storing anything", async () => {
     expect(MAX_FILE_BYTES).toBe(4 * 1024 * 1024);
-    const atCap = await upload(a, new Uint8Array(MAX_FILE_BYTES), "image/png");
+    const pngOf = (size: number) => Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(size - 8)]);
+    const atCap = await upload(a, pngOf(MAX_FILE_BYTES), "image/png");
     expect(atCap.status).toBe(201);
-    const over = await upload(a, new Uint8Array(MAX_FILE_BYTES + 1), "image/png");
+    const over = await upload(a, pngOf(MAX_FILE_BYTES + 1), "image/png");
     expect(over.status).toBe(413);
     expect((await over.json()).error).toBe("file_too_large");
     expect(await filesOf(a)).toEqual([a.filePath, `${a.id}/${(await atCap.json()).id}.png`].sort());
@@ -435,16 +448,31 @@ describe("saving an image", () => {
     expect(await added(a)).toEqual([]);
   });
 
-  // Known limit, recorded as threat 18: the declared type is believed and
-  // capture does not read the bytes. The worker's image step checks the bytes
-  // before anything is sent to a model (tests/db/image.test.ts). This test pins
-  // capture's behaviour so that the limit is visible, not hidden.
-  it("does not look inside the file: bytes that are not an image are saved if they are labelled as one", async () => {
-    const id = await stored(a, "image/png", Buffer.from("<html><script>alert(1)</script>"));
-    expect((await capture(a, { kind: "image", id, contentType: "image/png" })).status).toBe(201);
-    // It is stored and served as image/png, never as HTML.
-    const info = await a.client.storage.from("items").info(`${a.id}/${id}.png`);
-    expect(info.data?.contentType).toBe("image/png");
+  // Threat 18, since USE-140: once sealed, storage can't tell what a file is,
+  // so the upload checks the image itself before it is sealed. The worker's
+  // image step still checks the bytes before anything is sent to a model
+  // (tests/db/image.test.ts), and the image route after it opens a file.
+  it.each([
+    ["HTML", "image/png", Buffer.from("<html><script>alert(1)</script>")],
+    ["an SVG", "image/png", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')],
+    ["a PNG", "image/jpeg", PNG],
+    ["a JPEG", "image/webp", Buffer.from(JPEG_SAMPLE)],
+  ])("looks inside the file: %s sent as %s is refused with 415, nothing is stored, and no key is made (USE-140)", async (_name, contentType, bytes) => {
+    const fresh = await signIn(await createUserWithData("capture-typed"));
+    try {
+      expect(await accountKeyOf(fresh.id)).toBeNull();
+      const response = await upload(fresh, bytes, contentType);
+      expect(response.status).toBe(415);
+      expect((await response.json()).error).toBe("unsupported_file_type");
+      expect(await filesOf(fresh)).toEqual([fresh.filePath]);
+      expect(await accountKeyOf(fresh.id)).toBeNull();
+      // The same account's real image is stored, and makes its key.
+      expect((await upload(fresh, IMAGES[contentType], contentType)).status).toBe(201);
+      expect(await accountKeyOf(fresh.id)).not.toBeNull();
+    } finally {
+      await cleanUp(fresh);
+      await deleteUser(fresh);
+    }
   });
 
   it('saves an image marked "don\'t analyze" as ready, with no job', async () => {
@@ -709,9 +737,10 @@ describe("cross-account", () => {
   it("is stopped by the storage policy even if the endpoint built a path in another user's folder", async () => {
     const before = await snapshot(b);
     const confused = sessionContext(b.id, a.client);
-    await expect(storeUpload(confused, { contentType: "image/png", bytes: PNG })).rejects.toBeInstanceOf(CaptureBackendError);
+    const key = await sessionContext(a.id, a.client).accountKey();
+    await expect(storeUpload(confused, key, { contentType: "image/png", bytes: PNG })).rejects.toBeInstanceOf(CaptureBackendError);
     // B's file is invisible to A's session, so it cannot be confirmed either.
-    expect(await captureItem(confused, await sessionContext(a.id, a.client).accountKey(), { kind: "image", id: b.imageItemId, contentType: "image/png" })).toEqual({ outcome: "upload_missing" });
+    expect(await captureItem(confused, key, { kind: "image", id: b.imageItemId, contentType: "image/png" })).toEqual({ outcome: "upload_missing" });
     expect(await snapshot(b)).toBe(before);
     expect(await filesOf(b)).toEqual([b.filePath]);
   });

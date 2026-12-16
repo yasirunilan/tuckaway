@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, i
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { admin, createAccount, createUserWithData, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
 import { claim, completeArgs, tokenSaveArgs, type Claimed } from "./queue-helpers";
+import { storeSealedImage } from "./sealed-files";
 
 // Screenshot import (USE-24, threats 104 to 108): the imports table, an
 // item's import, the background lane in claim_jobs, check_import and
@@ -210,7 +211,7 @@ describe("imports between accounts", () => {
     // Through the endpoint, with a real upload in B's own folder.
     const id = randomUUID();
     const path = `${b.id}/${id}.png`;
-    await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+    await storeSealedImage(admin, path, b.id, id, PNG);
     try {
       const response = await withJar(b.jar, () => captureRoute(pageRequest("/api/capture", { kind: "image", id, contentType: "image/png", importId: theirs }, b)));
       expect(response.status).toBe(400);
@@ -492,7 +493,7 @@ describe("an import's own rules", () => {
     expect((await insertImported(a, own)).result.error?.code).toBe("TI001");
     const id = randomUUID();
     const path = `${a.id}/${id}.png`;
-    await admin.storage.from("items").upload(path, PNG, { contentType: "image/png" });
+    await storeSealedImage(admin, path, a.id, id, PNG);
     try {
       const response = await withJar(a.jar, () => captureRoute(pageRequest("/api/capture", { kind: "image", id, contentType: "image/png", importId: own }, a)));
       expect(response.status).toBe(400);
