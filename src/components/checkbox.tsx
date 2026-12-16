@@ -15,14 +15,16 @@ type CheckboxProps = Omit<ComponentProps<"input">, "id" | "type" | "children"> &
  * the box and its text, so the whole row is the touch target. The box keeps
  * 24px at every text size, as the switch does, and is top-aligned with the
  * first line of the text, which wraps under itself. It is never ticked for
- * the person: nothing here sets `checked` or `defaultChecked`.
+ * the person: nothing here sets `checked` or `defaultChecked`. The 12px gap
+ * is in px too, so the text starts where the links line below it does
+ * (`pl-[36px]` on the create-account step) at every text size.
  */
 export function Checkbox({ id, label, error, className, ...props }: CheckboxProps) {
   const errorId = `${id}-error`;
   const border = error ? "border-danger checked:border-danger" : "border-border-strong checked:border-accent";
   return (
     <div className={`flex flex-col ${className ?? ""}`}>
-      <label htmlFor={id} className="flex min-h-11 cursor-pointer items-start gap-3 py-[10px]">
+      <label htmlFor={id} className="flex min-h-11 cursor-pointer items-start gap-[12px] py-[10px]">
         <span className="relative flex size-[24px] shrink-0">
           <input
             id={id}

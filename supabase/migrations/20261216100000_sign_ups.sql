@@ -3,16 +3,32 @@
 --
 --   * account_limits: gains accounts_max, 30 (the owner's answer to USE-98
 --     question 20). 0 closes sign-ups at once, with no redeploy.
---   * counted_accounts: the accounts that take a place under accounts_max
+--   * counted_accounts: the accounts that take a place under accounts_max.
+--     A sign-up nobody has claimed yet (never signed in) takes none.
 --   * sign_up_state: open, full or closed, for the create-account step. The
 --     one place later issues add reasons to (USE-104's full_today, USE-108's
 --     sign-ups closed by themselves).
---   * sign_up_room and its trigger on auth.users: the backstop, so two
---     sign-ups at the same moment cannot pass accounts_max
+--   * sign_up_claim and its trigger on auth.users: the cap itself, checked
+--     at a sign-up's first sign-in, so two first sign-ins at the same moment
+--     cannot pass accounts_max
 --   * sign_up_address_taken: whether the typed address already has an
 --     account, so the sign-up module never touches one (see below)
 --   * unclaimed_sign_ups and remove_unclaimed_sign_up: the scheduled run
---     removes sign-ups nobody claimed within an hour
+--     removes sign-ups nobody claimed within an hour, once their newest code
+--     has expired
+--
+-- Why the cap is checked at the first sign-in and not when the account is
+-- made (QA and the architect, 16 December 2026). If making an account took
+-- a place, the state would change with whether the address already had an
+-- account, and anyone could read it: with one place left, a sign-up for an
+-- unknown address turned the state to `full` and one for a known address
+-- left it `open` (threat 37). So no request changes the count, whatever
+-- the address, and the place is taken when whoever holds the inbox enters
+-- the code. The price, put to the owner with the recommendation to accept
+-- it, and built on that recommendation: when the last place goes between
+-- someone's "Send code" and their code, they are turned away at the code
+-- step. Their code is not used up, so it works for its 10 minutes if a
+-- place opens.
 --
 -- How an account is made. The app's server makes it, in one module that
 -- holds the service key (src/lib/auth/sign-up.ts, CLAUDE.md rule 2): an
@@ -64,11 +80,12 @@ revoke all on function private.account_limits() from public, anon, authenticated
 -- ---------------------------------------------------------------------------
 -- counted_accounts: the accounts that take a place under accounts_max
 --
--- Every account, but for sign-ups nobody claimed within an hour: made by
--- the create-account step (the marker), never signed in, and more than an
--- hour old. Those stop counting, and the scheduled run removes them
--- (remove_unclaimed_sign_up). Accounts made by the deployer, the dashboard
--- or the tests carry no marker and always count.
+-- Every account but a sign-up nobody has claimed: made by the create-account
+-- step (the marker) and never signed in, whatever its age. A sign-up takes
+-- its place at its first sign-in (sign_up_claim, below), so the count never
+-- changes with a request to create an account, and nothing it answers can
+-- depend on the address typed. Accounts made by the deployer, the dashboard
+-- or the tests carry no marker and always count, signed in or not.
 -- ---------------------------------------------------------------------------
 create function private.counted_accounts()
 returns bigint
@@ -79,9 +96,8 @@ set search_path = ''
 as $$
   select pg_catalog.count(*)
     from auth.users u
-   where not (u.raw_user_meta_data ? 'tuckaway_sign_up'
-              and u.last_sign_in_at is null
-              and u.created_at < pg_catalog.now() - interval '1 hour')
+   where not (coalesce(u.raw_user_meta_data ? 'tuckaway_sign_up', false)
+              and u.last_sign_in_at is null)
 $$;
 revoke all on function private.counted_accounts() from public, anon, authenticated, service_role;
 
@@ -117,20 +133,31 @@ revoke all on function public.sign_up_state() from public, anon, authenticated, 
 grant execute on function public.sign_up_state() to anon;
 
 -- ---------------------------------------------------------------------------
--- sign_up_room: the backstop under sign_up_state
+-- sign_up_claim: the cap, at a sign-up's first sign-in
 --
--- Two sign-ups can both read `open` with one place left. This trigger runs
--- inside the sign-in service's insert of the account, takes one advisory
--- lock in a key space of its own (not the item, file, skip or claim keys),
--- and counts again: the second insert waits for the first to commit, sees
--- it, and is refused with TA001. The sign-in service answers that with a
--- 500, "Database error saving new user", which the server function reads as
--- "ask sign_up_state again".
+-- Runs inside the sign-in service's update of the account when a right code
+-- is entered for a sign-up that has never signed in (the marker, and
+-- last_sign_in_at going from null to a time). The sign-in service has
+-- locked the account's row by then. This takes one advisory lock in a key
+-- space of its own (not the item, file, skip or claim keys), so first
+-- sign-ins of different sign-ups wait for each other, then counts: the
+-- account being claimed is not counted yet, so with no place left it is
+-- refused with TA001. The sign-in service answers that with a 500,
+-- "Database error granting user", and rolls everything back: no session,
+-- last_sign_in_at still null, and the code not used up, so it works if a
+-- place opens while it is valid. The app reads that 500 as "ask
+-- sign_up_state" (verifyCode).
 --
--- A row with no marker is let through at once: `pnpm owner:create`, the
--- dashboard and the tests make accounts this does not limit.
+-- Every first sign-in goes through it, however late, so the cap holds for a
+-- claim after an hour too. An account with no marker (`pnpm owner:create`,
+-- the dashboard, the tests) is never refused here, and an account that has
+-- signed in before is not either: the trigger's `when` lets only a first
+-- sign-in of a sign-up through.
+--
+-- Locks: the sign-in service's row lock, then this advisory lock. A removal
+-- takes only the row lock, and `owner:create` neither, so there is no cycle.
 -- ---------------------------------------------------------------------------
-create function private.sign_up_room()
+create function private.sign_up_claim()
 returns trigger
 language plpgsql
 security definer
@@ -139,10 +166,7 @@ as $$
 declare
   v_max integer;
 begin
-  if not coalesce(new.raw_user_meta_data ? 'tuckaway_sign_up', false) then
-    return new;
-  end if;
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tuckaway.sign_up_room', 0));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('tuckaway.sign_up_claim', 0));
   select l.accounts_max into v_max from private.account_limits() l;
   if v_max is null or v_max <= 0 or private.counted_accounts() >= v_max then
     raise exception 'no room for a new account' using errcode = 'TA001';
@@ -150,12 +174,16 @@ begin
   return new;
 end
 $$;
-revoke all on function private.sign_up_room() from public, anon, authenticated, service_role;
-grant execute on function private.sign_up_room() to supabase_auth_admin;
+revoke all on function private.sign_up_claim() from public, anon, authenticated, service_role;
+grant execute on function private.sign_up_claim() to supabase_auth_admin;
 
-create trigger sign_up_room
-  before insert on auth.users
-  for each row execute function private.sign_up_room();
+create trigger sign_up_claim
+  before update of last_sign_in_at on auth.users
+  for each row
+  when (old.last_sign_in_at is null
+        and new.last_sign_in_at is not null
+        and coalesce(old.raw_user_meta_data ? 'tuckaway_sign_up', false))
+  execute function private.sign_up_claim();
 
 -- ---------------------------------------------------------------------------
 -- sign_up_address_taken: whether an account already uses this address
@@ -190,9 +218,15 @@ grant execute on function public.sign_up_address_taken(text) to service_role;
 -- ---------------------------------------------------------------------------
 -- unclaimed_sign_ups: the sign-ups nobody claimed within an hour
 --
--- Ids only, oldest first, the rows counted_accounts leaves out. For the
--- scheduled run (src/lib/worker/sign-ups.ts), which removes them one at a
--- time with remove_unclaimed_sign_up.
+-- Ids only, oldest first: sign-ups never signed in, more than an hour old,
+-- and with no code that could still be used. The sign-in service stamps
+-- recovery_sent_at with each code it sends, and a code lives 10 minutes
+-- (supabase/config.toml, otp_expiry), so a sign-up whose holder pressed
+-- "Send a new code" in the last 10 minutes is kept until that code expires.
+-- The hour no longer frees a place (an unclaimed sign-up takes none); it
+-- only limits how long a typed address is held. For the scheduled run
+-- (src/lib/worker/sign-ups.ts), which removes them one at a time with
+-- remove_unclaimed_sign_up.
 -- ---------------------------------------------------------------------------
 create function public.unclaimed_sign_ups(p_limit integer)
 returns setof uuid
@@ -211,6 +245,7 @@ begin
      where u.raw_user_meta_data ? 'tuckaway_sign_up'
        and u.last_sign_in_at is null
        and u.created_at < pg_catalog.now() - interval '1 hour'
+       and (u.recovery_sent_at is null or u.recovery_sent_at < pg_catalog.now() - interval '10 minutes')
      order by u.created_at, u.id
      limit p_limit;
 end
@@ -222,9 +257,13 @@ grant execute on function public.unclaimed_sign_ups(integer) to service_role;
 -- remove_unclaimed_sign_up: delete one sign-up nobody claimed
 --
 -- Locks the one account row, then checks again under that lock everything
--- unclaimed_sign_ups checked, and that the account has no items. A code
--- check that lands at the same moment waits on the row lock: if it commits
--- first, last_sign_in_at is set and nothing is deleted. The sign-in
+-- unclaimed_sign_ups checked, and that the account has no items. A first
+-- sign-in in progress holds the row lock, so the removal waits for it: if it
+-- commits, last_sign_in_at is set, the row no longer matches, and nothing is
+-- deleted. Without `for update` the delete would wait on the same lock and
+-- then delete the account just claimed. (A code that can still be used
+-- keeps the account out of reach anyway, by recovery_sent_at; the lock is
+-- what holds if that clock and the sign-in service's ever disagree.) The sign-in
 -- service's own rows (identities, sessions, factors) and every app table go
 -- with the account (on delete cascade). True when it deleted the account.
 -- ---------------------------------------------------------------------------
@@ -246,6 +285,7 @@ begin
      and u.raw_user_meta_data ? 'tuckaway_sign_up'
      and u.last_sign_in_at is null
      and u.created_at < pg_catalog.now() - interval '1 hour'
+     and (u.recovery_sent_at is null or u.recovery_sent_at < pg_catalog.now() - interval '10 minutes')
    for update;
   if v_id is null then
     return false;

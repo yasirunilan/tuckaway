@@ -455,7 +455,8 @@ describe("the rest of the schema", () => {
   // sign-in service only (tests/db/no-password.test.ts). The trigger that
   // reopened the interval between codes (USE-31) was dropped in USE-119, when
   // that interval became a minute (tests/db/sign-in-codes.test.ts). USE-106
-  // added the cap on accounts made by sign-up (tests/db/sign-up.test.ts).
+  // added the cap on accounts, checked at a sign-up's first sign-in
+  // (tests/db/sign-up.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's accounts", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function
@@ -463,8 +464,19 @@ describe("the rest of the schema", () => {
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal order by 1`;
     expect(triggers.map((row) => ({ ...row }))).toEqual([
       { name: "refuse_account_password", function: "private.refuse_account_password()" },
-      { name: "sign_up_room", function: "private.sign_up_room()" },
+      { name: "sign_up_claim", function: "private.sign_up_claim()" },
     ]);
+  });
+
+  // USE-106: the cap is checked at a sign-up's first sign-in, and only
+  // there. Its `when` is what keeps it to that (tests/db/sign-up.test.ts).
+  it("checks the cap only at a sign-up's first sign-in", async () => {
+    const [row] = await sql`
+      select pg_get_triggerdef(t.oid) as definition from pg_trigger t
+      where t.tgrelid = 'auth.users'::regclass and t.tgname = 'sign_up_claim'`;
+    expect(row.definition).toBe(
+      "CREATE TRIGGER sign_up_claim BEFORE UPDATE OF last_sign_in_at ON auth.users FOR EACH ROW WHEN (((old.last_sign_in_at IS NULL) AND (new.last_sign_in_at IS NOT NULL) AND COALESCE((old.raw_user_meta_data ? 'tuckaway_sign_up'::text), false))) EXECUTE FUNCTION private.sign_up_claim()",
+    );
   });
 
   // USE-101: the account's space for files, held where storage records every

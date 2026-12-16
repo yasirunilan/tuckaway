@@ -3,13 +3,15 @@ import type { SignUpQueue } from "./queue";
 
 // The removal of sign-ups nobody claimed (USE-106, decision 136, threat
 // 228). The create-account step makes an account before its code is
-// entered; one whose code is never entered stops counting toward the cap
-// on accounts after an hour, and this lane removes it, with its address.
+// entered. Until then it takes no place under the cap on accounts; if its
+// code is never entered, this lane removes it, with its address, after an
+// hour, once its newest code has expired.
 //
 // The database decides what may go, with its own clock: `unclaimed_sign_ups`
 // lists ids only, and `remove_unclaimed_sign_up` locks that one account,
 // checks everything again under the lock (the sign-up marker, never signed
-// in, more than an hour old, no items) and deletes it. The lane only asks,
+// in, more than an hour old, no code sent in the last 10 minutes, no items)
+// and deletes it. The lane only asks,
 // one account per call. It runs on scheduled runs only, after the sweep of
 // unconfirmed uploads, and its one log line holds counts: never an account.
 

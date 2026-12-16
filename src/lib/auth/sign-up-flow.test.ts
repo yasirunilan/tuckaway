@@ -169,20 +169,23 @@ describe("runSignUp, the same for every address", () => {
     expect(found.elapsed()).toBe(SIGN_UP_HOLD_MS);
   });
 
-  it("answers full when making the account failed because the last place went meanwhile, after the same wait", async () => {
-    let asked = 0;
-    const { deps, elapsed } = recording({
-      signUpState: async () => (++asked === 1 ? "open" : "full"),
-      makeAccount: async () => "failed",
+  // A second read of the state after a failure was the last place the reply
+  // could differ with the address (QA, 16 Dec 2026). A failure is failed,
+  // after the same wait, and the state is asked once only.
+  it("answers one fixed failure when making the account failed, after the hold, without asking the state again", async () => {
+    const { deps, calls, logged, elapsed } = recording({
+      signUpState: async () => {
+        calls.push("state");
+        return calls.filter((call) => call === "state").length === 1 ? "open" : "full";
+      },
+      makeAccount: async () => {
+        calls.push("make");
+        return "failed";
+      },
     });
-    expect(await runSignUp(form(GOOD), deps)).toEqual({ step: "refused", reason: "full" });
-    expect(asked).toBe(2);
-    expect(elapsed()).toBe(SIGN_UP_HOLD_MS);
-  });
-
-  it("answers one fixed failure when making the account failed with room left", async () => {
-    const { deps, logged } = recording({ makeAccount: async () => "failed" });
     expect(await runSignUp(form(GOOD), deps)).toEqual({ step: "failed" });
+    expect(calls.filter((call) => call === "state" || call === "make")).toEqual(["state", "make"]);
+    expect(elapsed()).toBe(SIGN_UP_HOLD_MS);
     expect(logged).toEqual(["Sign-up failed: account"]);
   });
 

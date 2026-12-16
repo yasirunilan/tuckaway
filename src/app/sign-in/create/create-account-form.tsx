@@ -173,7 +173,8 @@ export function CreateAccountForm({ next, termsUrl, privacyUrl, termsVersion }: 
         className="mt-5"
       />
       {/* Outside the box's label, so a tap meant for the box never opens a page. */}
-      <p className={`${agreeError ? "mt-2" : "mt-1"} flex flex-wrap gap-x-4 pl-9`}>
+      {/* In px, as the box and its gap are, so the links line up with the box's text at 200% text too. */}
+      <p className={`${agreeError ? "mt-2" : "mt-1"} flex flex-wrap gap-x-4 pl-[36px]`}>
         <PolicyLink href={termsUrl}>Terms of use</PolicyLink>
         <PolicyLink href={privacyUrl}>Privacy policy</PolicyLink>
       </p>
@@ -197,11 +198,14 @@ function PolicyLink({ href, children }: { href: string; children: string }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex min-h-11 items-center gap-1 text-label font-medium text-accent underline underline-offset-2 ${FOCUS}`}
+      className={`inline-flex min-h-11 items-center text-label font-medium text-accent underline underline-offset-2 ${FOCUS}`}
     >
-      {children}
-      <span className="sr-only"> (opens in a new tab)</span>
-      <ExternalLinkIcon />
+      {/* One run of text, so when the words wrap the icon follows the last word, not the column's edge. */}
+      <span>
+        {children}
+        <span className="sr-only"> (opens in a new tab)</span>
+        <ExternalLinkIcon className="ml-1 inline-block align-[-3px]" />
+      </span>
     </a>
   );
 }

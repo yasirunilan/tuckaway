@@ -32,7 +32,9 @@ import { AGREE_VALUE, SIGN_UP_HOLD_MS, type SignUpFormError, type SignUpReply } 
 //    began, so a new address and one with an account take the same time.
 //
 // Steps 1 to 4 never read the address, so every refusal they make is the
-// same for everyone (threat 37). Only fixed codes are logged, never the
+// same for everyone (threat 37). Nothing after step 5 reads the state
+// again, and the state does not change with whether this request made an
+// account: an unclaimed sign-up takes no place. Only fixed codes are logged, never the
 // address.
 
 export type SignUpDeps = {
@@ -96,17 +98,15 @@ export async function runSignUp(formData: FormData, deps: SignUpDeps): Promise<S
   }
 
   // 6. The account.
+  // A failure is answered as it is, and the state is not read again: a
+  // second read was the one place the reply could differ with the address.
+  // Making an account never takes a place now; the first sign-in does
+  // (sign_up_claim, decision 136), so `full` is said at the code step.
   const outcome = await deps.makeAccount(email.data, settings.termsVersion);
   let reply: SignUpReply = { step: "code", email: email.data };
   if (outcome === "failed") {
-    // The database's backstop refuses an account when the last place was
-    // taken a moment ago; the sign-in service reports only that it failed.
-    const after = await room(deps);
-    if (after !== "open") reply = { step: "refused", reason: after };
-    else {
-      deps.log("Sign-up failed: account");
-      reply = FAILED;
-    }
+    deps.log("Sign-up failed: account");
+    reply = FAILED;
   }
 
   // 7. The wait.

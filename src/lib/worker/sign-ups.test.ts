@@ -76,6 +76,30 @@ describe("the unclaimed sign-up lane", () => {
     expect(counts.signUpsRemoved).toBe(0);
   });
 
+  // The run's window can close between removals; the lane stops then, and
+  // leaves the rest for the next run.
+  it("stops before the next removal once the run's window closes", async () => {
+    let open = true;
+    const removed: string[] = [];
+    const { run, counts, written } = lane(
+      {
+        async unclaimedSignUps() {
+          return [ID(1), ID(2), ID(3)];
+        },
+        async removeUnclaimedSignUp(id) {
+          removed.push(id);
+          open = false;
+          return true;
+        },
+      },
+      () => open,
+    );
+    await run;
+    expect(removed).toEqual([ID(1)]);
+    expect(counts.signUpsRemoved).toBe(1);
+    expect(JSON.parse(written[0])).toMatchObject({ outcome: "ok", removed: 1, notRemoved: 0 });
+  });
+
   it("goes on after a failed removal, and ends quietly when the listing fails", async () => {
     const failing = lane({
       async unclaimedSignUps() {

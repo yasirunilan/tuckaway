@@ -53,7 +53,12 @@ describe("the create-account step, as it opens", () => {
       expect(link.getAttribute("rel")).toBe("noopener noreferrer");
       expect(link.closest("label")).toBeNull();
       expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+      // The icon is in the same run of text as the words, so a wrapped link ends with it.
+      expect(link.querySelector("svg")?.parentElement).toBe(link.firstElementChild);
     }
+    // In px, as the box and its 12px gap are, so the links line up with its text at 200% text too.
+    expect(terms.parentElement?.className).toContain("pl-[36px]");
+    expect(box().closest("label")?.className).toContain("gap-[12px]");
     expect(box().closest("label")?.querySelector("a")).toBeNull();
     expect(screen.getByRole("button", { name: "Send code" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");

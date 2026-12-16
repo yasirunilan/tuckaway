@@ -16,13 +16,19 @@ import { createServiceClient } from "@/lib/supabase/service";
 // The account is made as `pnpm owner:create` makes one: an invitation that
 // is never sent, confirmed at once, so no password is ever stored (threat
 // 12). The invitation carries a marker, a random id for this one request,
-// which the database reads to count the sign-up and to remove it if nobody
-// claims it within an hour (supabase/migrations/20261216100000_sign_ups.sql).
+// which the database reads to hold the account to the cap at its first
+// sign-in, and to remove it if nobody claims it within an hour
+// (supabase/migrations/20261216100000_sign_ups.sql).
 
 /**
  * - `created`: this call made the account and confirmed it.
  * - `existing`: an account already uses the address, or the sign-in service
- *   returned one this call did not make. Nothing was changed.
+ *   returned one this call did not make. This call confirms nothing and
+ *   records no terms on it. One case does change it: an account for the
+ *   address made by someone else between the address check and the
+ *   invitation, and not yet confirmed, has its invitation rewritten
+ *   (`confirmation_token`, `invited_at`, `confirmation_sent_at`), as any
+ *   invitation for an unconfirmed address does. It stays unconfirmed.
  * - `failed`: anything else. An account this call made but could not
  *   confirm is left for the scheduled run, which removes it after an hour.
  */

@@ -726,7 +726,7 @@ It is the sign-in code step (USE-12, USE-31 and USE-119), with these differences
 | Not 10 digits, wrong or expired, busy, stopped account, no usable answer | As on the sign-in code step, word for word |
 | Signed in | `next`, or home. A new account lands on home's first screen (USE-107) |
 | An existing account with the authenticator app on | The app-code step, as after sign-in |
-| Sign-ups closed after the code was sent, for an address with no account | The closed view. This may differ by address, because whoever entered the code has just shown the address is theirs (for the architect to confirm against threat 37) |
+| Sign-ups closed after the code was sent, for an address with no account | The closed view. This may differ by address, because whoever entered the code has just shown the address is theirs (for the architect to confirm against threat 37). **As built (QA fix round 1, words awaiting the designer):** the architect confirmed it, and added that the code is not used up, so it works for its 10 minutes if a place opens. So the code step stays, and the refusal shows under the code field, as a stopped account's does: "Tuckaway isn't taking new accounts right now, so this code didn't create one. If that changes within 10 minutes of the email, the same code will work." |
 
 ### 7. Sign-ups closed, and full for today
 

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   refreshSession: vi.fn(),
   setSession: vi.fn(),
   rpc: vi.fn(),
+  signUpState: vi.fn(),
   headers: { value: new Headers() },
   checkCaller: vi.fn(),
   requireUser: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
 vi.mock("next/headers", () => ({ headers: async () => mocks.headers.value }));
 vi.mock("./session", () => ({ requireUser: mocks.requireUser }));
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
+vi.mock("./sign-up-flow", () => ({ askSignUpState: mocks.signUpState }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     auth: {
@@ -43,6 +45,7 @@ vi.mock("@/lib/supabase/server", () => ({
 import * as actions from "./actions";
 import { signInAgain, signOut, signOutEverywhere, verifyAppCode, verifyCode } from "./actions";
 import { CODE_FORMAT_MESSAGE, SIGN_IN_BUSY_MESSAGE, STOPPED_ACCOUNT_MESSAGE, WRONG_CODE_MESSAGE } from "./sign-in-state";
+import { NO_ROOM_AT_CODE_MESSAGE } from "./sign-up-state";
 
 const PAGE = { host: "tuckaway.example", origin: "https://tuckaway.example", "sec-fetch-site": "same-origin" };
 
@@ -78,6 +81,11 @@ describe("the sign-in server functions", () => {
 
 describe("verifyCode", () => {
   const verify = (fields: Record<string, string>) => verifyCode({}, form(fields));
+
+  beforeEach(() => {
+    mocks.signUpState.mockReset();
+    mocks.signUpState.mockResolvedValue("open");
+  });
 
   it.each([
     "",
@@ -150,6 +158,60 @@ describe("verifyCode", () => {
   ])("says the code is wrong for every other refusal (%i %s)", async (status, code) => {
     mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status, code, message: "refused" } });
     expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: WRONG_CODE_MESSAGE });
+  });
+
+  // USE-106, decision 136: the database refuses a new account's first
+  // sign-in when the last place went after "Send code", and the sign-in
+  // service reports that only as a 500. The state is asked then, and only
+  // then, so no other answer can depend on it.
+  describe("when a new account's first sign-in finds no place left", () => {
+    const refusedByDatabase = { status: 500, code: "unexpected_failure", message: "Database error granting user" };
+
+    it.each(["full", "closed"])("says Tuckaway isn't taking new accounts when the state is %s, as a refusal", async (state) => {
+      mocks.signUpState.mockResolvedValue(state);
+      mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: refusedByDatabase });
+      expect(await verify({ email: EMAIL, code: CODE })).toEqual({ refusal: NO_ROOM_AT_CODE_MESSAGE });
+      expect(mocks.signUpState).toHaveBeenCalledOnce();
+      expect(mocks.redirect).not.toHaveBeenCalled();
+    });
+
+    it("says the code is wrong for a 500 when there is room, or when the state can't be asked", async () => {
+      mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: refusedByDatabase });
+      expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: WRONG_CODE_MESSAGE });
+      for (const odd of ["OPEN", null, 1]) {
+        mocks.signUpState.mockResolvedValueOnce(odd);
+        expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: WRONG_CODE_MESSAGE });
+      }
+      mocks.signUpState.mockRejectedValueOnce(new Error("network"));
+      expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: WRONG_CODE_MESSAGE });
+    });
+
+    it.each([
+      [403, "otp_expired"],
+      [429, "over_request_rate_limit"],
+      [403, "user_banned"],
+      [500, "otp_expired"],
+      [500, "over_request_rate_limit"],
+      [500, "user_banned"],
+      [422, "validation_failed"],
+      [429, undefined],
+      [undefined, undefined],
+    ])("never asks the state for any other answer (%s %s)", async (status, code) => {
+      mocks.signUpState.mockResolvedValue("full");
+      mocks.verifyOtp.mockResolvedValue({ data: { session: null }, error: { status, code, message: "refused" } });
+      expect(await verify({ email: EMAIL, code: CODE })).not.toEqual({ refusal: NO_ROOM_AT_CODE_MESSAGE });
+      expect(mocks.signUpState).not.toHaveBeenCalled();
+    });
+
+    it("never asks the state for a right code, a wrong format or an unreachable service", async () => {
+      mocks.verifyOtp.mockRejectedValueOnce(new Error("fetch failed"));
+      await verify({ email: EMAIL, code: CODE });
+      await verify({ email: EMAIL, code: "123" });
+      mocks.verifyOtp.mockResolvedValueOnce({ data: { session: { access_token: "t" } }, error: null });
+      mocks.assuranceLevel.mockResolvedValueOnce({ data: { currentLevel: "aal1", nextLevel: "aal1" }, error: null });
+      await expect(verify({ email: EMAIL, code: CODE })).rejects.toThrow("REDIRECT:/");
+      expect(mocks.signUpState).not.toHaveBeenCalled();
+    });
   });
 
   it("never sends a code for a malformed address", async () => {

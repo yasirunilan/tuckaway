@@ -40,7 +40,7 @@ let limits: { items_max: number; items_per_day: number; files_bytes_max: string;
 const address = (name: string) => `${name}-${randomUUID()}@example.com`;
 
 /** The create-account step's server function, as it runs in the app, with `settings` and a record of calls to the module. */
-function signUp(email: string, { settings = OPEN, calls = [] as string[], firstStateOpen = false } = {}) {
+function signUp(email: string, { settings = OPEN, calls = [] as string[] } = {}) {
   const data = new FormData();
   data.set("email", email);
   data.set("agree", "yes");
@@ -53,8 +53,6 @@ function signUp(email: string, { settings = OPEN, calls = [] as string[], firstS
     botCheck: noBotCheckYet,
     signUpState: async () => {
       calls.push("state");
-      // A read taken just before another sign-up took the last place.
-      if (firstStateOpen && calls.filter((call) => call === "state").length === 1) return "open";
       return askSignUpState();
     },
     makeAccount: async (typed, version) => {
@@ -89,6 +87,36 @@ async function setAccountsMax(max: number) {
 
 /** Room for every test that wants sign-ups open. */
 const roomForAll = async () => setAccountsMax((await counted()) + 100);
+
+/** A sign-in code for `email`, made without sending mail. It works for 10 minutes, and until it is used. */
+async function codeFor(email: string): Promise<string> {
+  const link = await admin.auth.admin.generateLink({ type: "magiclink", email });
+  const code = link.data.properties?.email_otp;
+  if (!code) throw new Error(`sign-in code: ${link.error?.message}`);
+  return code;
+}
+
+/** Enters `code` for `email`, as verifyCode does, from a fresh browser. */
+async function enter(email: string, code: string) {
+  const client = createClient(local.url, local.anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { data, error } = await client.auth.verifyOtp({ email, token: code, type: "email" });
+  return { session: data.session, error };
+}
+
+/** What the sign-in service holds for the account: a first sign-in, sessions, refresh tokens. */
+async function signedInState(id: string) {
+  const [row] = await sql`select (select last_sign_in_at from auth.users where id = ${id}) as last_sign_in_at,
+                                 (select count(*)::int from auth.sessions where user_id = ${id}) as sessions,
+                                 (select count(*)::int from auth.refresh_tokens where user_id = ${id}::text) as refresh_tokens`;
+  return { ...row };
+}
+
+/** A sign-up made by the module, with room, its id recorded for clean-up. */
+async function madeSignUp(name: string): Promise<{ email: string; id: string }> {
+  const email = address(name);
+  expect(await makeSignUpAccount(email, VERSION, admin)).toBe("created");
+  return { email, id: (await idOf(email))! };
+}
 
 /** Signs in with the emailed code, as a person would: the browser asks for the code, the email arrives. */
 async function signInFromMail(email: string): Promise<SupabaseClient> {
@@ -269,6 +297,23 @@ describe("the same reply for every address", () => {
     expect(Math.abs(median(times.new) - median(times.existing))).toBeLessThan(250);
   });
 
+  // QA, 16 Dec 2026: with one place left, a sign-up for an unknown address
+  // turned the state to full, and one for a known address left it open, so
+  // anyone could tell them apart. No request takes a place now.
+  it("with one place left, leaves the state open and the count unchanged for every address, and past the last place", async () => {
+    await setAccountsMax((await counted()) + 1);
+    const before = await counted();
+    const emails = [address("signup-last-new"), kinds.existing.email, kinds.stopped.email, kinds.invited.email, kinds.authenticator.email];
+    for (const email of [...emails, address("signup-past-1"), address("signup-past-2"), address("signup-past-3")]) {
+      const { reply } = await signUp(email);
+      await idOf(email);
+      expect(reply).toEqual({ step: "code", email });
+      expect((await anon.rpc("sign_up_state")).data, email).toBe("open");
+      expect(await counted(), email).toBe(before);
+    }
+    await roomForAll();
+  });
+
   it("changed no existing account, byte for byte, and made none for them", async () => {
     for (const [name, kind] of Object.entries(kinds)) {
       expect(await rowOf(kind.id), name).toBe(kind.before);
@@ -329,34 +374,164 @@ describe("closed and full", () => {
     await roomForAll();
     expect((await anon.rpc("sign_up_state")).data).toBe("open");
   });
+});
 
-  it("makes exactly one account from two sign-ups at once with one place left, and the script still makes one at the limit", async () => {
-    await setAccountsMax((await counted()) + 1);
-    const [one, two] = [address("signup-race-a"), address("signup-race-b")];
-    const before = await accounts();
-    // The module itself, both at once: each finds room, and the trigger decides.
-    const outcomes = await Promise.all([one, two].map((email) => makeSignUpAccount(email, VERSION, admin)));
-    await Promise.all([idOf(one), idOf(two)]);
-    expect(outcomes.sort()).toEqual(["created", "failed"]);
-    expect(await accounts()).toBe(before + 1);
+// Decision 136, threats 37 and 226: an unclaimed sign-up takes no place, and
+// the cap is checked when its code is first entered (sign_up_claim).
+describe("the cap, checked at a sign-up's first sign-in", () => {
+  it("lets the first of two sign-ups in at the last place and turns the second away without a session, until a place opens", async () => {
+    const [first, second] = [await madeSignUp("signup-claim-a"), await madeSignUp("signup-claim-b")];
+    const max = (await counted()) + 1;
+    await setAccountsMax(max);
+    const [firstCode, secondCode] = [await codeFor(first.email), await codeFor(second.email)];
+
+    expect((await enter(first.email, firstCode)).session).not.toBeNull();
+    const refused = await enter(second.email, secondCode);
+    expect(refused.session).toBeNull();
+    // verifyCode reads this answer, and only this one, as "ask the state".
+    expect(refused.error?.status).toBe(500);
+    expect(await signedInState(second.id)).toEqual({ last_sign_in_at: null, sessions: 0, refresh_tokens: 0 });
+    expect(await counted()).toBe(max);
     expect((await anon.rpc("sign_up_state")).data).toBe("full");
-    // The deployer's script carries no marker, so the cap does not stop it.
-    made.push(await createAccount(address("signup-script-at-limit")));
-    expect(await accounts()).toBe(before + 2);
+
+    // The refusal used nothing up: the same code works once there is room.
+    await setAccountsMax(max + 1);
+    expect((await enter(second.email, secondCode)).session).not.toBeNull();
+    expect(await counted()).toBe(max + 1);
   });
 
-  it("answers full, after the hold, when the last place went after room was checked", async () => {
+  it("holds the cap for a claim more than an hour late, and lets it in when there is room", async () => {
+    const late = await madeSignUp("signup-late");
+    await sql`update auth.users set created_at = now() - interval '61 minutes' where id = ${late.id}`;
+    const max = await counted();
+    await setAccountsMax(max);
+    const code = await codeFor(late.email);
+    expect((await enter(late.email, code)).session).toBeNull();
+    expect(await counted()).toBeLessThanOrEqual(max);
+    expect((await signedInState(late.id)).last_sign_in_at).toBeNull();
+    await setAccountsMax(max + 1);
+    expect((await enter(late.email, code)).session).not.toBeNull();
+  });
+
+  it("counts a claimed sign-up whatever its age, and never lists it", async () => {
+    await roomForAll();
+    const before = await counted();
+    const claimed = await madeSignUp("signup-claimed-old");
+    expect(await counted()).toBe(before);
+    await signInWithCode(claimed.email);
+    expect(await counted()).toBe(before + 1);
+    await sql`update auth.users set created_at = now() - interval '61 minutes' where id = ${claimed.id}`;
+    expect(await counted()).toBe(before + 1);
+    expect((await admin.rpc("unclaimed_sign_ups", { p_limit: 50 })).data).not.toContain(claimed.id);
+  });
+
+  it("counts an account with no marker from the start, never lists or removes it, and never refuses its first sign-in", async () => {
+    await roomForAll();
+    const before = await counted();
+    const email = address("signup-unmarked");
+    const id = await createAccount(email);
+    made.push(id);
+    expect(await counted()).toBe(before + 1);
+    await sql`update auth.users set created_at = now() - interval '2 hours' where id = ${id}`;
+    expect(await counted()).toBe(before + 1);
+    expect((await admin.rpc("unclaimed_sign_ups", { p_limit: 50 })).data).not.toContain(id);
+    expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: id })).data).toBe(false);
     await setAccountsMax(await counted());
-    const email = address("signup-late");
-    const before = await accounts();
-    const calls: string[] = [];
-    const { reply, ms } = await signUp(email, { calls, firstStateOpen: true });
-    // The trigger refused the account; the second read says why.
-    expect(reply).toEqual({ step: "refused", reason: "full" });
-    expect(calls).toEqual(["state", "make", "state"]);
-    expect(ms).toBeGreaterThanOrEqual(SIGN_UP_HOLD_MS - 5);
-    expect(await accounts()).toBe(before);
-    expect(await idOf(email)).toBeNull();
+    expect((await enter(email, await codeFor(email))).session).not.toBeNull();
+  });
+
+  it("lets an account already claimed sign in again at the cap and over it", async () => {
+    await roomForAll();
+    const claimed = await madeSignUp("signup-again");
+    await signInWithCode(claimed.email);
+    await setAccountsMax(await counted());
+    expect((await enter(claimed.email, await codeFor(claimed.email))).session).not.toBeNull();
+    await setAccountsMax((await counted()) - 1);
+    expect((await enter(claimed.email, await codeFor(claimed.email))).session).not.toBeNull();
+  });
+
+  it("refuses every first sign-in at accounts_max = 0", async () => {
+    await roomForAll();
+    const closed = await madeSignUp("signup-zero-claim");
+    await setAccountsMax(0);
+    const code = await codeFor(closed.email);
+    expect((await enter(closed.email, code)).session).toBeNull();
+    expect((await signedInState(closed.id)).last_sign_in_at).toBeNull();
+    await roomForAll();
+    expect((await enter(closed.email, code)).session).not.toBeNull();
+  });
+
+  /** Two more connections, for one transaction to hold while another waits on it. */
+  async function twoConnections<T>(run: (one: postgres.Sql, two: postgres.Sql) => Promise<T>): Promise<T> {
+    const one = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    const two = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    try {
+      return await run(one, two);
+    } finally {
+      await Promise.all([one.end(), two.end()]);
+    }
+  }
+
+  /** Waits until a statement matching `like` waits on a lock, for at most 5 seconds; false if none did. */
+  async function waitingOnLock(like: string): Promise<boolean> {
+    for (const deadline = Date.now() + 5_000; Date.now() < deadline; ) {
+      const [row] = await sql`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike ${like}`;
+      if (row.n > 0) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  }
+
+  it("makes a second first sign-in at the last place wait for the first, then refuses it with TA001", async () => {
+    const [first, second] = [await madeSignUp("signup-lock-a"), await madeSignUp("signup-lock-b")];
+    await setAccountsMax((await counted()) + 1);
+    const refusal = await twoConnections(async (one, two) => {
+      let pending: Promise<unknown> | undefined;
+      let waited = false;
+      await one.begin(async (tx) => {
+        await tx`update auth.users set last_sign_in_at = now() where id = ${first.id}`;
+        pending = two`update auth.users set last_sign_in_at = now() where id = ${second.id}`.then(
+          () => null,
+          (error: unknown) => error,
+        );
+        waited = await waitingOnLock("update auth.users set last_sign_in_at%");
+      });
+      expect(waited).toBe(true);
+      return pending;
+    });
+    expect((refusal as { code?: string } | null)?.code).toBe("TA001");
+    expect((await signedInState(first.id)).last_sign_in_at).not.toBeNull();
+    expect((await signedInState(second.id)).last_sign_in_at).toBeNull();
+  });
+
+  it("makes a removal wait for a first sign-in in progress, and then keep the account", async () => {
+    await roomForAll();
+    const claiming = await madeSignUp("signup-lock-remove");
+    await sql`update auth.users set created_at = now() - interval '61 minutes' where id = ${claiming.id}`;
+    const removed = await twoConnections(async (one, two) => {
+      let pending: Promise<unknown> | undefined;
+      let waited = false;
+      await one.begin(async (tx) => {
+        await tx`update auth.users set last_sign_in_at = now() where id = ${claiming.id}`;
+        pending = two`select public.remove_unclaimed_sign_up(${claiming.id}) as removed`.then(([row]) => row.removed);
+        waited = await waitingOnLock("select public.remove_unclaimed_sign_up%");
+      });
+      expect(waited).toBe(true);
+      return pending;
+    });
+    expect(removed).toBe(false);
+    expect((await sql`select 1 from auth.users where id = ${claiming.id}`).length).toBe(1);
+  });
+
+  it("is run by the sign-in service only, and the old trigger is gone", async () => {
+    const [row] = await sql`
+      select has_function_privilege('anon', 'private.sign_up_claim()', 'execute') as anon,
+             has_function_privilege('authenticated', 'private.sign_up_claim()', 'execute') as authenticated,
+             has_function_privilege('service_role', 'private.sign_up_claim()', 'execute') as service_role,
+             has_function_privilege('supabase_auth_admin', 'private.sign_up_claim()', 'execute') as auth_admin,
+             to_regprocedure('private.sign_up_room()') is null as room_function_gone,
+             not exists (select 1 from pg_trigger where tgname = 'sign_up_room') as room_trigger_gone`;
+    expect({ ...row }).toEqual({ anon: false, authenticated: false, service_role: false, auth_admin: true, room_function_gone: true, room_trigger_gone: true });
   });
 });
 
@@ -408,9 +583,25 @@ describe("sign-ups nobody claimed", () => {
     expect(ours.sort()).toEqual([ids.old, ids.with_item].sort());
   });
 
-  it("stops counting it toward the cap", async () => {
-    const [row] = await sql`select private.counted_accounts() as counted, (select count(*) from auth.users) as total`;
-    expect(Number(row.total) - Number(row.counted)).toBeGreaterThanOrEqual(2);
+  // "Send a new code" at minute 58 must not lose the account at minute 60
+  // while that code still works. The sign-in service stamps recovery_sent_at
+  // with each code it sends; the account is kept until that code expires.
+  it("keeps one whose newest code was sent less than 10 minutes ago, until that code expires", async () => {
+    const pressed = await madeSignUp("signup-new-code");
+    await age(pressed.id, 61);
+    expect(await requestCode(pressed.email)).toMatchObject({ step: "code", email: pressed.email });
+    await waitForMail(pressed.email);
+    const [stamped] = await sql`select recovery_sent_at > now() - interval '1 minute' as recent from auth.users where id = ${pressed.id}`;
+    expect(stamped.recent).toBe(true);
+    expect((await admin.rpc("unclaimed_sign_ups", { p_limit: 50 })).data).not.toContain(pressed.id);
+    expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: pressed.id })).data).toBe(false);
+    await sql`update auth.users set recovery_sent_at = now() - interval '9 minutes' where id = ${pressed.id}`;
+    expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: pressed.id })).data).toBe(false);
+    // Positive case: once the code has expired, it goes.
+    await sql`update auth.users set recovery_sent_at = now() - interval '11 minutes' where id = ${pressed.id}`;
+    expect((await admin.rpc("unclaimed_sign_ups", { p_limit: 50 })).data).toContain(pressed.id);
+    expect((await admin.rpc("remove_unclaimed_sign_up", { p_user_id: pressed.id })).data).toBe(true);
+    expect((await sql`select 1 from auth.users where id = ${pressed.id}`).length).toBe(0);
   });
 
   it("removes it, keeps every other one, and checks again under the lock", async () => {

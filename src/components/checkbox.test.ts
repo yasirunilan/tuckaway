@@ -12,7 +12,7 @@ const draw = (props: { error?: string; checked?: boolean } = {}) =>
 describe("Checkbox", () => {
   it("is a real checkbox inside the label that holds its words, never ticked by itself", () => {
     const html = draw();
-    expect(html).toMatch(/^<div class="flex flex-col "><label for="agree" class="flex min-h-11 cursor-pointer items-start gap-3 py-\[10px\]">/);
+    expect(html).toMatch(/^<div class="flex flex-col "><label for="agree" class="flex min-h-11 cursor-pointer items-start gap-\[12px\] py-\[10px\]">/);
     expect(html).toContain('type="checkbox"');
     expect(html).not.toMatch(/ checked=|defaultChecked/);
     expect(html).not.toContain("aria-invalid");

@@ -43,5 +43,16 @@ export const SIGN_UP_SPAM_LINE = "If it isn't there in a few minutes, look in yo
 export const CLOSED_HEADING = "Sign-ups are closed";
 export const CLOSED_PARAGRAPH = "Tuckaway isn't taking new accounts right now. If you already have an account, sign in as usual.";
 
+/**
+ * The code step's refusal when the first sign-in of a new account finds no
+ * place left: the last one went between "Send code" and the code (decision
+ * 136; the price put to the owner with the recommendation to accept it).
+ * Only someone who holds a right code sees it. The code is not used up by
+ * the refusal, so it works if a place opens while it is still valid. Plain
+ * words in the style of docs/DESIGN.md, awaiting the designer's.
+ */
+export const NO_ROOM_AT_CODE_MESSAGE =
+  "Tuckaway isn't taking new accounts right now, so this code didn't create one. If that changes within 10 minutes of the email, the same code will work.";
+
 /** The padlock line on sign-in and on this step (owner's decision 5, 16 December 2026). */
 export const PRIVACY_LINE = "Private by default. Nobody else using Tuckaway can see what you save.";
